@@ -4,6 +4,8 @@ import { cn } from "./cn.js";
 
 /** How long the thumb stays after the last scroll, in ms. */
 const LINGER = 900;
+/** How long after a key, touch or wheel in the pane a scroll counts as the person's, in ms. */
+const GESTURE = 1000;
 
 export interface ScrollAreaProps extends ComponentProps<typeof ScrollAreaPrimitive.Root> {
   /** The element that scrolls. Focus, scroll position and scroll events live here. */
@@ -18,10 +20,10 @@ export interface ScrollAreaProps extends ComponentProps<typeof ScrollAreaPrimiti
 
 /**
  * A pane with Rome's scrollbar: a rounded thumb with no track, inset from the
- * edge, that shows while the pointer is over the pane or it scrolls, by any
- * means, keyboard included. It floats
- * over the content, so the content keeps the same edge whether it scrolls or
- * not, and it looks the same on every platform. Wheel, touch and keyboard
+ * edge, that shows while the pointer is over the pane or the person scrolls
+ * it, keyboard and touch included. A scroll the code makes does not show it.
+ * It floats over the content, so the content keeps the same edge whether it
+ * scrolls or not, and it looks the same on every platform. Wheel, touch and keyboard
  * scrolling are the browser's own. Built on Radix ScrollArea.
  *
  * Give the pane a height, as for any scroller. Content sits in a block that is
@@ -39,12 +41,17 @@ export function ScrollArea({
   const linger = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(linger.current), []);
 
-  // Radix's hover mode reacts to the pointer only; a scroll from the keyboard
-  // shows the thumb too.
+  // Radix's hover mode reacts to the pointer only, so a scroll the person
+  // makes with the keyboard or a touch shows the thumb too. A scroll the code
+  // makes, such as following a streamed reply, does not.
+  const gesture = useRef(-Infinity);
+  const onGesture = () => {
+    gesture.current = performance.now();
+  };
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     viewportProps?.onScroll?.(event);
     const el = root.current;
-    if (!el) return;
+    if (!el || performance.now() - gesture.current > GESTURE) return;
     el.dataset.scrolling = "";
     clearTimeout(linger.current);
     linger.current = setTimeout(() => delete el.dataset.scrolling, LINGER);
@@ -60,6 +67,18 @@ export function ScrollArea({
       <ScrollAreaPrimitive.Viewport
         {...viewportProps}
         onScroll={onScroll}
+        onKeyDown={(event) => {
+          onGesture();
+          viewportProps?.onKeyDown?.(event);
+        }}
+        onTouchMove={(event) => {
+          onGesture();
+          viewportProps?.onTouchMove?.(event);
+        }}
+        onWheel={(event) => {
+          onGesture();
+          viewportProps?.onWheel?.(event);
+        }}
         ref={viewportRef}
         data-slot="scroll-area-viewport"
         // Radix wraps the content in a `display: table` block, which lets
