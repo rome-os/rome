@@ -35,9 +35,15 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** One card in either grid: Connected and Add read as the same anatomy. */
 const CARD = "h-auto w-full bg-surface p-3 text-left hover:bg-accent";
-/** A tile under Add: not itself a button, since it holds its Connect. */
+/** A tile under Add: not itself a button, since it holds its Connect. It
+ *  darkens on hover as a card does, and its name opens the detail from
+ *  anywhere on it but its own actions (`TILE_ACTIONS`). */
 const ADD_TILE =
-  "flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3";
+  "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors hover:bg-accent";
+/** Stretches a tile's name button over the whole tile. */
+const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
+/** Keeps a tile's own actions above its stretched name. */
+const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
 /** How long the first load waits for the Composio services before showing
  *  the lists without them. */
 export const COMPOSIO_WAIT_MS = 3_000;
@@ -239,28 +245,30 @@ export function ConnectionsSection({
           type="button"
           onClick={() => select(card.route)}
           title={describe(card) || undefined}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className={TILE_NAME}
           aria-label={`Open ${card.label}`}
         >
           <ConnectionBrandBadge connection={card.service} />
           <span className="truncate text-ui text-foreground">{card.label}</span>
         </button>
-        {/* A service the host cannot offer says so instead of offering a connect. */}
-        {card.connect?.available === false ? (
-          <StatusIndicator card={card} />
-        ) : opensDetailToConnect(card) ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => select(card.route)}
-            aria-label={t("connections.connectService", { name: card.label })}
-          >
-            {t("common.connect")}
-          </Button>
-        ) : (
-          <TileConnect card={card} onRefresh={() => void onRefresh(true)} onFlash={onFlash} />
-        )}
+        <span className={TILE_ACTIONS}>
+          {/* A service the host cannot offer says so instead of offering a connect. */}
+          {card.connect?.available === false ? (
+            <StatusIndicator card={card} />
+          ) : opensDetailToConnect(card) ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => select(card.route)}
+              aria-label={t("connections.connectService", { name: card.label })}
+            >
+              {t("common.connect")}
+            </Button>
+          ) : (
+            <TileConnect card={card} onRefresh={() => void onRefresh(true)} onFlash={onFlash} />
+          )}
+        </span>
       </div>,
     );
 
