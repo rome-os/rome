@@ -31,6 +31,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
+import { PlatformPanels } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
@@ -173,8 +174,9 @@ export function TeamSection() {
   const { cloudEmailAccess: emails, joined, invites, guardian, avatars = {} } = team.data;
   const joinedSet = new Set(joined);
   const discordNames = discord.data?.members ?? {};
-  // Slack's panels show only while a workspace is connected to this Rome.
-  const slackOn = (slack.data?.workspaces?.length ?? 0) > 0;
+  // A person's account panels show while Rome's Discord bot is on or a Slack
+  // workspace is connected to this Rome.
+  const platformsOn = discord.data?.on === true || (slack.data?.workspaces?.length ?? 0) > 0;
   const me = identity.data;
   const myEmail = me?.kind === "visitor" ? me.email.toLowerCase() : null;
   const guardianName = guardian?.name ?? guardian?.email ?? t("team.discord.guardian");
@@ -184,20 +186,20 @@ export function TeamSection() {
       name={guardianName}
       detail={guardian.name ? (guardian.email ?? undefined) : undefined}
       below={
-        <DiscordPanel
-          discord={discord.data}
-          mine={me?.kind === "guardian"}
-          account={discord.data?.guardian ?? undefined}
-          beside={
-            slackOn && (
-              <SlackPanels
-                slack={slack.data}
-                mine={me?.kind === "guardian"}
-                accountIn={(workspace) => workspace.guardian ?? undefined}
-              />
-            )
-          }
-        />
+        platformsOn && (
+          <PlatformPanels mine={me?.kind === "guardian"}>
+            <DiscordPanel
+              discord={discord.data}
+              mine={me?.kind === "guardian"}
+              account={discord.data?.guardian ?? undefined}
+            />
+            <SlackPanels
+              slack={slack.data}
+              mine={me?.kind === "guardian"}
+              accountIn={(workspace) => workspace.guardian ?? undefined}
+            />
+          </PlatformPanels>
+        )
       }
       end={
         <Badge variant="muted" className="shrink-0">
@@ -228,20 +230,20 @@ export function TeamSection() {
                   name={email}
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
                   below={
-                    <DiscordPanel
-                      discord={discord.data}
-                      mine={email.toLowerCase() === myEmail}
-                      account={discordNames[email]}
-                      beside={
-                        slackOn && (
-                          <SlackPanels
-                            slack={slack.data}
-                            mine={email.toLowerCase() === myEmail}
-                            accountIn={(workspace) => workspace.members[email]}
-                          />
-                        )
-                      }
-                    />
+                    platformsOn && (
+                      <PlatformPanels mine={email.toLowerCase() === myEmail}>
+                        <DiscordPanel
+                          discord={discord.data}
+                          mine={email.toLowerCase() === myEmail}
+                          account={discordNames[email]}
+                        />
+                        <SlackPanels
+                          slack={slack.data}
+                          mine={email.toLowerCase() === myEmail}
+                          accountIn={(workspace) => workspace.members[email]}
+                        />
+                      </PlatformPanels>
+                    )
                   }
                   end={
                     <>

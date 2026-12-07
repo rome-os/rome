@@ -14,10 +14,8 @@ import {
 import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
-import {
-  openDiscordPage,
-  reserveDiscordTab,
-} from "@/components/connections/discord-servers-section";
+import { reservePageTab } from "@/lib/external-page";
+import { openDiscordPage } from "@/components/connections/discord-servers-section";
 import { DiscordAppView } from "@/components/connections/discord-app-view";
 
 // Every Talk channel connects through the setup: the card
@@ -162,7 +160,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
-      reserve: reserveDiscordTab,
+      reserve: reservePageTab,
       open: openDiscordPage,
       failedKey: "channels.discordApp.addFailed",
     },
