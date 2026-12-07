@@ -83,6 +83,7 @@ Rome credits are an account-wide allowance that Rome Cloud serves through its in
 - Moving between Codex on a ChatGPT login and Codex on Rome credits keeps the chat's thread: it is a login change, not a provider switch.
 - A custom tier mapping, a [model pin](sessions.md#model-pin), or a selected model that the current login cannot run fails with `model_unavailable` until the guardian selects another model or the session ends. Under credits that is a model the gateway does not serve. Under a ChatGPT plan it is a model the plan does not include. A pin that one login runs can therefore fail after the login changes.
 - An agent pinned to Codex by tier, such as the image generation agent, still needs the ChatGPT login, because the credits gateway rejects ChatGPT's hosted tools.
+- `system:generate_image` uses the guardian's ChatGPT login first. When that login cannot make the image, Rome asks Rome Cloud for it and Rome Cloud charges the account's Rome credits. This holds whichever AI accounts the guardian is logged in to: the only conditions are a signed-in instance and a balance, and Rome Cloud checks the balance on each request. The image model's credential stays in Rome Cloud.
 - The gateway answers a used-up balance with `402 insufficient_credits`. The turn fails with `credits_used_up`. The instance does not check the balance before each turn, so a balance used up between reads fails turns this way until the next read ends Rome credits.
 
 ## Voice input

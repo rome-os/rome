@@ -15,7 +15,14 @@
 // keeping that stringly-typed seam in one typed place instead of scattered
 // across action bodies.
 
+import type {
+  ImageGenerationProvider,
+  ImageGenerationRequest,
+  ImageProviderAvailability,
+  ImageProviderGenerateResult,
+} from "@rome-os/app-runtime";
 import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-client.js";
+import { ROME_CREDITS_IMAGE_PROVIDER } from "../capabilities/image-generation/index.js";
 import { getCurrentHookInvocationContext } from "../core/hook-recursion.js";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { CreateRoutineResult, RoutineCreationService } from "../routines/create.js";
@@ -470,6 +477,34 @@ export class AgentNamesProxy implements AgentNamesService {
 export class CloudProfileProxy implements CloudProfileService {
   get(): Promise<CloudProfileOutcome> {
     return callMain<CloudProfileOutcome>("cloudProfile.get", {});
+  }
+}
+
+/** One image can take minutes: over Rome Cloud's 240s request budget, with headroom. */
+const ROME_CREDITS_IMAGE_RPC_TIMEOUT_MS = 270 * 1000;
+
+/**
+ * Rome credits image generation, for a worker. The instance's credential lives
+ * in main, so main makes the Rome Cloud request and reads the input images.
+ */
+export class RomeCreditsImageProviderProxy implements ImageGenerationProvider {
+  readonly id = ROME_CREDITS_IMAGE_PROVIDER.id;
+  readonly displayName = ROME_CREDITS_IMAGE_PROVIDER.displayName;
+
+  /** Always available here: main's `generate` is the gate. */
+  async availability(): Promise<ImageProviderAvailability> {
+    return { available: true };
+  }
+
+  generate(request: ImageGenerationRequest): Promise<ImageProviderGenerateResult> {
+    return callMain<ImageProviderGenerateResult>(
+      "romeCredits.generateImage",
+      {
+        prompt: request.prompt,
+        ...(request.inputImagePaths ? { inputImagePaths: request.inputImagePaths } : {}),
+      },
+      { timeoutMs: ROME_CREDITS_IMAGE_RPC_TIMEOUT_MS },
+    );
   }
 }
 

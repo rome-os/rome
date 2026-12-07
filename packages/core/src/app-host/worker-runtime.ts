@@ -30,6 +30,7 @@ import { wakeGateLoader } from "../participation/wake-gate/index.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "../profile-memory.js";
 import {
   ActionRegistryProxy,
+  RomeCreditsImageProviderProxy,
   AppManagerProxy,
   AppStoreProxy,
   ChatSettingsControlProxy,
@@ -252,7 +253,10 @@ export async function createWorkerActionEngine(): Promise<ActionEngine> {
       // pinned image_gen agent's model resolution failing closed in main, whose
       // error streams back over RPC with its machine-readable code.
       imageGeneration: createImageGenerationService({
-        providers: [createCodexImageGenerationProvider({ agentRunner })],
+        providers: [
+          createCodexImageGenerationProvider({ agentRunner }),
+          new RomeCreditsImageProviderProxy(),
+        ],
       }),
     },
     {
