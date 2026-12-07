@@ -44,7 +44,7 @@ describe("connect_service", () => {
     expect(await toolOutput("github", true)).toMatchObject({
       pendingInteraction: true,
       appId: "core",
-      render: { componentId: "connect-card", props: { kind: "github" }, builtin: true },
+      render: { componentId: "connect-card", props: { kind: "github_app" }, builtin: true },
     });
     const ui = connectCardUiFromProps({ kind: "github" });
     expect(ui && checkWidgetUi(ui)).toEqual([]);
@@ -67,10 +67,11 @@ describe("connect_service", () => {
       ((await toolOutput("github", true, sources)) as { render: { props: { kind: string } } })
         .render.props.kind;
 
-    expect(await kindShown({ connected: () => false })).toBe("github");
-    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "true");
     expect(await kindShown({ connected: () => false })).toBe("github_app");
     expect(await kindShown({ connected: (kind) => kind === "github" })).toBe("github");
+    // A Rome Cloud with no GitHub App set up turns it off: the OAuth card is back.
+    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "false");
+    expect(await kindShown({ connected: () => false })).toBe("github");
   });
 
   it("names the GitHub App's card GitHub, as Settings does", async () => {
