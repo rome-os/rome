@@ -184,6 +184,43 @@ it("redirects the retired telegram-user route to a Telegram card on an opaque ch
   });
 });
 
+it("opens github_app's own route, where connecting it returns, at the one GitHub card", async () => {
+  mockApi([
+    oauth("github"),
+    connection({
+      connectionKind: "github_app",
+      id: null,
+      grants: { user: "unauthorized" },
+      connect: { url: "https://oauth/github_app", available: true, unavailableReason: null },
+    }),
+  ]);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const locations: string[] = [];
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/settings/connections/github_app?installed=1"]}>
+        <Routes>
+          <Route
+            path="/settings/connections/:serviceId"
+            element={
+              <>
+                <LocationCapture onLocation={(p) => locations.push(p)} />
+                <ConnectionDetailPage />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "Advanced" })).toBeTruthy();
+  expect(locations.at(-1)).toBe("/settings/connections/github");
+});
+
 describe("ConnectionDetailPage — load failure", () => {
   it("stays on the detail route and retries the connections request", async () => {
     let connectionRequests = 0;

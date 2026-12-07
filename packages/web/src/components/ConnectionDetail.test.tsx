@@ -349,6 +349,66 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
   });
 });
 
+describe("ConnectionDetailBody — the one GitHub card", () => {
+  function githubCard(grants: { github?: GrantState; github_app?: GrantState }) {
+    const card = buildConnectionCards([
+      connection({
+        connectionKind: "github",
+        ...(grants.github
+          ? { grants: { user: grants.github } }
+          : { id: null, grants: { user: "unauthorized" } }),
+        display: { user: grantDisplay({ displayName: "Ada Lovelace" }) },
+        connect: oauthConnect("github"),
+      }),
+      connection({
+        connectionKind: "github_app",
+        ...(grants.github_app
+          ? { grants: { user: grants.github_app } }
+          : { id: null, grants: { user: "unauthorized" } }),
+        display: { user: grantDisplay({ displayName: "Ada Lovelace" }) },
+        connect: oauthConnect("github_app"),
+      }),
+    ]).find((entry) => entry.route === "github");
+    if (!card) throw new Error("no GitHub card");
+    return card;
+  }
+
+  it("leads with the GitHub App, and keeps the OAuth app folded under Advanced until opened", async () => {
+    renderBody(githubCard({}));
+
+    expect(
+      screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(1);
+    const advanced = screen.getByRole("button", { name: "Advanced" });
+    expect(advanced.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/Connect your whole account with OAuth/)).toBeNull();
+
+    await userEvent.click(advanced);
+
+    expect(advanced.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Connect your whole account with OAuth/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Work with your repositories, issues, pull requests, and project boards as you",
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
+  });
+
+  it("says which way a connected guardian connected, with no Advanced", () => {
+    renderBody(githubCard({ github: "authorized" }));
+    expect(screen.getByText("Connected with OAuth (whole account)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+    cleanup();
+
+    renderBody(githubCard({ github_app: "authorized" }));
+    expect(screen.getByText("Connected with Rome's GitHub App (by repository)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+  });
+});
+
 describe("ConnectionDetailBody — remaining channels", () => {
   const officialDiscord = (state: "authorized" | "degraded") =>
     cardFor(

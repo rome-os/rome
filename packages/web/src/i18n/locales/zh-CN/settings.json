@@ -195,6 +195,14 @@
       "reconnect": "重新连接",
       "reconnecting": "正在重新连接账户…",
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
+      "advanced": {
+        "toggle": "高级",
+        "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
+      },
+      "githubMethod": {
+        "app": "连接方式：Rome 的 GitHub App（按仓库授权）",
+        "oauth": "连接方式：OAuth（整个账号）"
+      },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
         "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",

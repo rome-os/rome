@@ -96,6 +96,18 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
  */
 export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 
+/**
+ * The GitHub connection a request to connect GitHub starts, as Settings shows
+ * it: Rome's GitHub App when it is offered, unless Rome's OAuth app is already
+ * connected (working or broken), which keeps its own connection.
+ */
+export function githubConnectKind(input: {
+  oauthConnected: boolean;
+  appOffered: boolean;
+}): "github" | "github_app" {
+  return input.appOffered && !input.oauthConnected ? "github_app" : "github";
+}
+
 export function isOAuthProvider(value: string): value is OAuthProvider {
   return OAUTH_PROVIDERS.includes(value as OAuthProvider);
 }
