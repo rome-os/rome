@@ -353,6 +353,7 @@ final class AccessBroker: @unchecked Sendable {
     func release(_ id: UInt64, _ claim: LeaseClaim) throws -> [String: Any] {
         try locked {
             _ = try admittedCaller(id)
+            expire()
             guard lease?.holder == Holder(connection: id, chat: claim.chat) else { return ["released": false] }
             endLease("released")
             return ["released": true]

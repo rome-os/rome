@@ -43,8 +43,12 @@ func terminationSignals(_ handler: @escaping @Sendable () -> Void) -> [any Dispa
     }
 }
 
-// Ends the lease, lets the window worker release any pressed button, and exits.
+private let finishing = NSLock()
+
+// Ends the lease, lets the window worker release any pressed button, and exits. A signal and the
+// server thread can both get here, and only the first one runs.
 func finish(_ broker: AccessBroker, worker: DispatchQueue, listener: Listener, code: Int32) -> Never {
+    finishing.lock()
     broker.shutdown()
     let drained = DispatchSemaphore(value: 0)
     worker.async { drained.signal() }
