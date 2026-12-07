@@ -141,7 +141,7 @@
       "response": {
         "ok": false,
         "code": "lease_ended",
-        "message": "The lease ended: session_expired.",
+        "message": "The lease ended: session_expired. Bind and observe again, then use a new actionId for any input still needed.",
         "details": { "reason": "session_expired", "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ" }
       }
     }

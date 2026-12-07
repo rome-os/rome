@@ -440,7 +440,11 @@ export class ComputerUseHost {
     if (code === "needs_system_permission")
       return failure(code, missingPermissions(error.details.missing), extra);
     if (code === "lease_ended")
-      return failure(code, `The lease ended: ${error.details.reason}.`, extra);
+      return failure(
+        code,
+        `The lease ended: ${error.details.reason}. Bind and observe again, then use a new actionId for any input still needed.`,
+        extra,
+      );
     if (code === "window_occluded" && occluder) {
       const { app, pid, layer } = occluder;
       // The owner name is only trusted when the helper could not read a bundle ID.
