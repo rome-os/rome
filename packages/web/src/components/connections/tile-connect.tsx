@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Spinner } from "@rome-os/ui/spinner";
@@ -86,9 +86,8 @@ export function TileConnect({
   const ended = state?.status === "failed" || state?.status === "cancelled";
   const failure = state?.status === "failed" ? state.reason : null;
   const { reset } = setup;
-  useEffect(() => {
-    if (!ended) return;
-    if (failure) onFlash(failure);
+  // Puts the tile back to Connect.
+  const close = useCallback(() => {
     pageAfter.current?.close();
     pageAfter.current = undefined;
     opened.current = null;
@@ -96,13 +95,20 @@ export function TileConnect({
     setDialog(false);
     setBlockedPage(null);
     reset();
-  }, [ended, failure, onFlash, reset]);
+  }, [reset]);
   useEffect(() => {
-    if (setup.error && started) {
+    if (!ended) return;
+    if (failure) onFlash(failure);
+    close();
+  }, [ended, failure, onFlash, close]);
+  // A start that failed says why. An error inside the dialog stays there,
+  // next to the answer it refused.
+  useEffect(() => {
+    if (setup.error && started && !dialog) {
       onFlash(setup.error);
-      setStarted(false);
+      close();
     }
-  }, [setup.error, started, onFlash]);
+  }, [setup.error, started, dialog, onFlash, close]);
 
   const connect = () => {
     if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
@@ -110,12 +116,10 @@ export function TileConnect({
     setStarted(true);
     setup.start();
   };
+  // Closes the tile at once, even when the setup is already gone.
   const cancel = () => {
-    if (setup.cid) setup.cancel();
-    else {
-      setStarted(false);
-      reset();
-    }
+    setup.cancel();
+    close();
   };
 
   const waiting = started && !dialog && (setup.busy || (state !== null && !asks));
@@ -132,9 +136,11 @@ export function TileConnect({
           ) : (
             <Spinner size="sm" label={t("common.connecting")} />
           )}
-          <Button type="button" size="sm" variant="outline" onClick={cancel}>
-            {t("common.cancel")}
-          </Button>
+          {setup.cid ? (
+            <Button type="button" size="sm" variant="outline" onClick={cancel}>
+              {t("common.cancel")}
+            </Button>
+          ) : null}
         </span>
       ) : (
         <Button

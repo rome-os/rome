@@ -153,6 +153,36 @@ describe("TileConnect", () => {
     expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.");
   });
 
+  it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    });
+    const { onFlash } = renderTile("telegram", "bot");
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
+
+    fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    await within(dialog).findByText("This setup is no longer active.");
+    expect(onFlash).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Connect Telegram" })).toBeTruthy();
+  });
+
+  it("offers Cancel only once the setup has started, so no start lands after it", async () => {
+    rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+
+    await screen.findByRole("status");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
   it("waits on the tile for a setup that needs nothing from the guardian", async () => {
     const server = fakeSetups({
       status: "presenting",
