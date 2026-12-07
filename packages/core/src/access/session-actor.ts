@@ -149,6 +149,14 @@ export function canControlComputer(actor: { kind: string } | undefined): boolean
   return actor?.kind === "guardian";
 }
 
+/**
+ * Whether a message from `actor` lifts a Stop on a Mac: the guardian speaking for themselves.
+ * Rome's own loopback work, such as the agent's shell, never does.
+ */
+export function guardianSpeaks(actor: SessionActor | undefined): boolean {
+  return actor?.kind === "guardian" && actor.via !== "loopback";
+}
+
 /** Whether `actor` is the guardian at their own signed-in browser, not Rome's loopback work. */
 export function guardianSignedIn(actor: SessionActor | undefined): boolean {
   return actor?.kind === "guardian" && actor.via === "cookie";

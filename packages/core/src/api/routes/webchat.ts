@@ -128,7 +128,7 @@ import {
   normalizeConversationTitle,
 } from "../../core/conversation-title.js";
 import {
-  canControlComputer,
+  guardianSpeaks,
   currentChatOwner,
   currentSessionActor,
   guardianActor,
@@ -4851,13 +4851,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // Stop on a Mac holds until the guardian speaks again. Input another agent
     // writes on their behalf, such as a Concierge task, and a loopback caller
     // such as the agent's own shell, gets no stamp, so it cannot lift a Stop.
-    if (
-      canControlComputer(actor) &&
-      !saidBy &&
-      actor?.kind === "guardian" &&
-      actor.via !== "loopback"
-    )
-      deps.stopMarks?.stamp(inputId);
+    if (!saidBy && guardianSpeaks(actor)) deps.stopMarks?.stamp(inputId);
     logInboundMessage({
       channel: "webchat",
       threadId: sessionId,
