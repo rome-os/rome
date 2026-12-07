@@ -43,6 +43,11 @@ export interface ConnectOptions {
    * such a caller: asking for Allow any caller, and turning it or the switch off.
    */
   allowUnadmitted?: boolean;
+  /**
+   * False opens a connection that never raises the Allow any caller question, for passive reads
+   * such as `state` and the stop-mark watch. An unadmitted caller is then refused at once.
+   */
+  ask?: boolean;
 }
 
 export type ObserveResult = Omit<Results["observe"], "screenshot"> & {
@@ -169,6 +174,7 @@ export class HelperConnection {
           protocol: COMPUTER_USE_PROTOCOL,
           caller: options.caller,
           ...(options.locale && { locale: options.locale }),
+          ...(options.ask === false && { ask: false as const }),
         },
         { timeoutMs: AUTHENTICATION_TIMEOUT_MS, signal },
       );

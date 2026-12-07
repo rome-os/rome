@@ -126,13 +126,28 @@ class Model {
   readonly notices = new Set<string>();
   lastStopAt = -1;
   coreEpoch = 0;
+  /** When the helper last asked about Allow any caller. */
+  lastAsk = -Infinity;
 
-  /** Opens a connection the way the helper admits one: the Rome app, Allow any caller, or a yes. */
-  open(key: "host" | "script", kind: CallerKind | "other"): ModelConnection | undefined {
+  /**
+   * Opens a connection the way the helper admits one: the Rome app, Allow any caller, or a yes.
+   * Only a connection that may ask raises the question, at most once per interval for the helper.
+   */
+  open(
+    key: "host" | "script",
+    kind: CallerKind | "other",
+    now: number,
+    ask = true,
+  ): ModelConnection | undefined {
     let via: ModelConnection["via"];
     if (kind === "rome_app") via = "rome_app";
     else if (this.settings.allowAnyCaller) via = "any_caller";
-    else if (!this.settings.declined) {
+    else if (
+      ask &&
+      !this.settings.declined &&
+      now - this.lastAsk >= FAKE_HELPER_LIMITS.allowAnyCallerAskIntervalMs
+    ) {
+      this.lastAsk = now;
       if (this.confirms) {
         this.settings.allowAnyCaller = true;
         via = "any_caller";
@@ -142,9 +157,9 @@ class Model {
     return { key, gen: ++this.gens, via };
   }
 
-  /** The host's connection, opened if it has none. */
-  hostConnection(): ModelConnection | undefined {
-    this.host ??= this.open("host", this.hostKind);
+  /** The host's connection, opened if it has none. A watch opens it without asking. */
+  hostConnection(now: number, ask = true): ModelConnection | undefined {
+    this.host ??= this.open("host", this.hostKind, now, ask);
     return this.host;
   }
 
@@ -386,7 +401,7 @@ export class World {
         const chat = this.chat(step.chat);
         if (step.watched && model.deviceSwitch) {
           // What StopMarkWatcher does on each connected Mac: read the helper's current mark.
-          model.hostConnection();
+          model.hostConnection(this.clock, false);
           const watched = await this.runAction(DEVICE, "computer.watch", { protocol: 2 });
           this.marks.hold(
             DEVICE,
@@ -510,7 +525,7 @@ export class World {
     else if (!model.deviceSwitch) expected = { status: "switch_off" };
     else
       expected = model.call(
-        model.hostConnection(),
+        model.hostConnection(this.clock),
         {
           chat: chat.id,
           message: chat.message,
@@ -538,7 +553,7 @@ export class World {
       this.script?.close();
       this.script = undefined;
       this.scriptBinding = undefined;
-      model.script = model.open("script", "other");
+      model.script = model.open("script", "other", this.clock);
       try {
         this.script = await HelperConnection.open({
           caller: { kind: "other", version: "1.0.0" },

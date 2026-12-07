@@ -38,8 +38,11 @@ export interface FakeHelperOptions {
   windows?: FakeWindow[];
   /** Whether a caller that says it is the Rome app passes the signature check. */
   romeAppSigned?: boolean;
-  /** Answers the Allow any caller question. Without it, the person cancels. */
-  authenticate?: (peer: string) => boolean;
+  /**
+   * Answers the Allow any caller question: true confirms, false cancels, and undefined leaves it
+   * unanswered until it times out, which is not a decline. Without it, the person cancels.
+   */
+  authenticate?: (peer: string) => boolean | undefined;
   helperBuild?: number;
 }
 
@@ -170,7 +173,13 @@ class FakeConnection {
     if (!this.via) {
       if (caller?.kind === "rome_app" && this.helper.romeAppSigned) this.via = "rome_app";
       else if (this.helper.settings.allowAnyCaller) this.via = "any_caller";
-      else if (first && !this.helper.settings.declined && this.helper.ask(String(caller?.kind)))
+      else if (
+        first &&
+        params.ask !== false &&
+        !this.helper.settings.declined &&
+        this.helper.helloMayAsk() &&
+        this.helper.ask(String(caller?.kind))
+      )
         this.via = "any_caller";
     }
     if (!this.via) return failure(id, "not_admitted");
@@ -206,7 +215,7 @@ export class FakeHelper {
   private readonly windows: FakeWindow[];
   private readonly issued: string[] = [];
   private readonly caps = new Map<string, { message: string; capStart: number }>();
-  private lastExplicitAsk = -Infinity;
+  private lastAsk = -Infinity;
 
   private readonly options: FakeHelperOptions;
 
@@ -308,14 +317,22 @@ export class FakeHelper {
     };
   }
 
+  /** Whether a hello may ask now, under the helper-wide limit that explicit requests share. Asking starts the interval. */
+  helloMayAsk(): boolean {
+    if (this.now() - this.lastAsk < FAKE_HELPER_LIMITS.allowAnyCallerAskIntervalMs) return false;
+    this.lastAsk = this.now();
+    return true;
+  }
+
   ask(_peer: string): boolean {
     this.asks++;
-    const allowed = this.options.authenticate?.(_peer) ?? false;
-    if (allowed) {
+    const answer = this.options.authenticate ? this.options.authenticate(_peer) : false;
+    if (answer === undefined) return false;
+    if (answer) {
       this.settings.allowAnyCaller = true;
       this.settings.declined = false;
     } else this.settings.declined = true;
-    return allowed;
+    return answer;
   }
 
   allowAnyCaller(connection: FakeConnection, id: unknown, params: Json): Json {
@@ -324,10 +341,9 @@ export class FakeHelper {
       return connection.via ? reply(id, this.state()) : reply(id, { allowAnyCaller: false });
     }
     if (connection.via !== "rome_app") {
-      const wait =
-        this.lastExplicitAsk + FAKE_HELPER_LIMITS.allowAnyCallerAskIntervalMs - this.now();
+      const wait = this.lastAsk + FAKE_HELPER_LIMITS.allowAnyCallerAskIntervalMs - this.now();
       if (!connection.via && wait > 0) return failure(id, "rate_limited", { retryAfterMs: wait });
-      if (!connection.via) this.lastExplicitAsk = this.now();
+      if (!connection.via) this.lastAsk = this.now();
     }
     if (!this.ask("explicit")) return failure(id, "not_admitted");
     connection.via ??= "any_caller";

@@ -264,12 +264,15 @@ final class AccessBroker: @unchecked Sendable {
             caller.locale = resolveLocale(requested: params.locale, preferred: environment.preferredLanguages)
             callers[id] = caller
             if !admitted(caller) {
-                // A connection asks at most once, never after a decline, and never while another question is open.
-                guard !settings.declined, !asking, !caller.asked else { throw Failure("not_admitted") }
+                // A connection asks at most once, only when its hello allows it, never after a decline, never while
+                // another question is open, and at most once per ask interval across the whole helper.
+                let now = environment.clock()
+                guard params.ask ?? true, !settings.declined, !asking, !caller.asked,
+                      lastAsk.map({ now - $0 >= environment.limits.askInterval }) ?? true else { throw Failure("not_admitted") }
                 caller.asked = true
                 callers[id] = caller
                 asking = true
-                lastAsk = environment.clock()
+                lastAsk = now
                 try apply(ask(caller))
                 guard let current = callers[id], admitted(current) else { throw Failure("not_admitted") }
                 caller = current

@@ -129,7 +129,8 @@ it with Touch ID or the login password (`LAPolicy.deviceOwnerAuthentication`).
 The question names the executable of the program that asked, and says that
 every program the person runs will be able to use Computer Use.
 
-- On the first `hello` of a connection that is not admitted, the helper asks once. It does not ask after a decline, or while another question is open.
+- On the first `hello` of a connection that is not admitted, the helper asks once. It does not ask after a decline, while another question is open, or within 10 minutes of the last question, counted for the whole helper.
+- A `hello` with `ask: false` never asks. A caller that is not admitted gets `not_admitted` at once. The host sends it for passive reads (`system.info` and `computer.watch`), so only a window call or an explicit `allow_any_caller` raises the question.
 - A confirmation turns Allow any caller on and clears the decline.
 - A cancel or a failed authentication records a decline. The caller gets `not_admitted`.
 - A question that nobody answers within two minutes is withdrawn. It is not a decline.
@@ -314,7 +315,7 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `protocol: 2`, `caller: {kind: "rome_app"\|"cli"\|"other", version}`, optional `locale` | `protocol`, `helperVersion`, `helperBuild`, `admitted: true`, `via: "rome_app"\|"any_caller"`, `stopMark` |
+| `hello` | `protocol: 2`, `caller: {kind: "rome_app"\|"cli"\|"other", version}`, optional `locale`, optional `ask: false` | `protocol`, `helperVersion`, `helperBuild`, `admitted: true`, `via: "rome_app"\|"any_caller"`, `stopMark` |
 | `state` | | `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
 | `allow_any_caller` | `on` | The `state` result, or `{allowAnyCaller: false}` for a caller that is not admitted |
 | `open_permission_guide` | | `opened`, `missing` |

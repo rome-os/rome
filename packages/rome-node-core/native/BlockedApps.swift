@@ -82,6 +82,15 @@ enum BlockedApps {
         }
     }
 
+    // The windows list hides only what it can tell without walking a window: a blocked app, and System Settings when its
+    // title names Privacy & Security. Walking a browser's pages would spend the list's deadline and leave out other apps.
+    // Every call that reaches a window runs the full check.
+    static func hiddenFromList(bundleID: String?, title: () -> String?) -> Bool {
+        guard let bundleID else { return false }
+        if blockedBundle(bundleID) { return true }
+        return bundleID == systemSettings && title().map(privacyPaneNames.contains) == true
+    }
+
     // System Settings is blocked unless the helper can read that it shows another pane.
     static func blocked(bundleID: String?, settingsPane: () -> SettingsPane, addresses: () -> [String],
                         origins: Set<BlockedOrigin>) -> Bool {

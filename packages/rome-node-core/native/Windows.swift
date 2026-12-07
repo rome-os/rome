@@ -643,7 +643,8 @@ final class Windows: @unchecked Sendable {
             }
             for match in matches(rows, pid: row.pid, deadline: deadline) {
                 if windows.count == 64 { break }
-                if blocked(match.app.bundleIdentifier, match.root) { continue }
+                if BlockedApps.hiddenFromList(bundleID: match.app.bundleIdentifier,
+                                              title: { readable(match.root, kAXTitleAttribute) }) { continue }
                 if bindings.count != 0, match.row.fitsCaptureBadge,
                    let subrole = attribute(match.root, kAXSubroleAttribute) as? String {
                     let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
