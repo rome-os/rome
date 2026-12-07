@@ -42,7 +42,8 @@ electronFuses:
   onlyLoadAppFromAsar: true
 beforePack: ./scripts/check-computer-use.mjs
 afterPack: ./scripts/check-computer-use.mjs
-# Fails a signed build whose fuses or entitlements break what RomeCallerAdmission promises.
+# Fails a Mac pack, signed or not, whose fuses or entitlements break what
+# RomeCallerAdmission promises.
 afterSign: ./scripts/check-hardening.mjs
 
 protocols:

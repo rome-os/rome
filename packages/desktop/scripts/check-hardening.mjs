@@ -38,7 +38,7 @@ export function admissionProblems({ fuses, info, entitlements }) {
 function plistJson(args) {
   const xml = execFileSync("/usr/bin/codesign", args, {
     encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "inherit"],
   });
   return xml.trim()
     ? JSON.parse(
