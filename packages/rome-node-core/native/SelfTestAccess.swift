@@ -379,6 +379,16 @@ extension SelfTest {
                    BlockedApps.blocked(bundleID: settings, settingsPane: { .unknown }, addresses: { [] }, origins: []) &&
                    !BlockedApps.blocked(bundleID: settings, settingsPane: { .other }, addresses: { [] }, origins: []),
                    "System Settings is blocked on Privacy & Security and when its pane cannot be read")
+        for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
+            try expect(BlockedApps.hiddenFromList(bundleID: bundle, title: { nil }), "the windows list leaves out \(bundle)")
+        }
+        try expect(BlockedApps.hiddenFromList(bundleID: settings, title: { "Privacy & Security" }) &&
+                   !BlockedApps.hiddenFromList(bundleID: settings, title: { "Wi-Fi" }) &&
+                   !BlockedApps.hiddenFromList(bundleID: settings, title: { nil }),
+                   "the windows list leaves out System Settings only when its title names Privacy & Security")
+        var walked = false
+        try expect(!BlockedApps.hiddenFromList(bundleID: "com.google.Chrome", title: { walked = true; return "romeos.cc" }) && !walked,
+                   "the windows list does not read a browser window to hide it")
         try expect(BlockedApps.privacyPaneNames.isSuperset(of: ["Privacy & Security", "隐私与安全性", "隱私權與安全性",
                                                                "プライバシーとセキュリティ"]), "the pane name covers the helper's locales")
         for address in ["https://romeos.cc/chat/1", "romeos.cc", "https://app.romeos.cc", "APP.ROMEOS.CC./x",
