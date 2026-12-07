@@ -200,6 +200,14 @@
       "reconnect": "重新连接",
       "reconnecting": "正在重新连接账户…",
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
+      "advanced": {
+        "toggle": "高级",
+        "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
+      },
+      "githubMethod": {
+        "app": "连接方式：Rome 的 GitHub App（按仓库授权）",
+        "oauth": "连接方式：OAuth（整个账号）"
+      },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
         "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
@@ -897,12 +905,15 @@
       "connected": "已连接",
       "notConnected": "未连接",
       "needsReauth": "需要重新登录",
+      "quotaUsedUp": "额度已用完",
+      "quotaUnknown": "额度状态未知",
       "apiKeyActive": "API 密钥生效中",
       "apiKeyNeedsUpdate": "API 密钥需要更新",
       "signedInWith": "已通过 <1>{{method}}</1> 登录",
       "signedIn": "已登录",
       "justNow": "刚刚"
     },
+    "quotaUnknownNote": "{{provider}} 曾达到使用额度上限，目前读不到用量，无法确认是否已恢复。在聊天中点 Retry 或发一条消息即可检查。",
     "authSource": {
       "environmentApiKey": "运行环境中的 API 密钥"
     },

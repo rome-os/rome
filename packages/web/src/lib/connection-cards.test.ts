@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@rstest/core";
 import {
+  accountRoute,
   buildConnectionCards,
+  cardRoute,
   connectionAccountType,
   isConnectedCard,
 } from "@/lib/connection-cards";
@@ -575,5 +577,80 @@ describe("Connected cards", () => {
     expect(cards.map((card) => [card.service, isConnectedCard(card)])).toEqual([
       ["telegram", true],
     ]);
+  });
+});
+
+describe("buildConnectionCards — one GitHub card", () => {
+  const oauthPlaceholder = conn({
+    connectionKind: "github",
+    id: null,
+    grants: { user: "unauthorized" },
+  });
+  const appPlaceholder = conn({
+    connectionKind: "github_app",
+    id: null,
+    grants: { user: "unauthorized" },
+  });
+
+  it("leads with Rome's GitHub App and folds the OAuth app under Advanced while neither is connected", () => {
+    const cards = buildConnectionCards([oauthPlaceholder, appPlaceholder]);
+    const github = cards.filter((card) => card.service.startsWith("github"));
+    expect(github).toHaveLength(1);
+    expect(github[0]).toMatchObject({
+      route: "github",
+      service: "github_app",
+      label: "GitHub",
+      githubMethod: "app",
+    });
+    expect(github[0].advanced?.service).toBe("github");
+    expect(isConnectedCard(github[0])).toBe(false);
+  });
+
+  it("shows the GitHub App connection without Advanced once it is connected", () => {
+    const cards = buildConnectionCards([
+      oauthPlaceholder,
+      conn({ connectionKind: "github_app", grants: { user: "authorized" } }),
+    ]);
+    const github = cards.filter((card) => card.service.startsWith("github"));
+    expect(github).toHaveLength(1);
+    expect(github[0]).toMatchObject({
+      route: "github",
+      service: "github_app",
+      githubMethod: "app",
+    });
+    expect(github[0].advanced).toBeUndefined();
+    expect(isConnectedCard(github[0])).toBe(true);
+    expect(accountRoute(cards, "conn-github_app")).toBe("github");
+  });
+
+  it("keeps a guardian connected through the OAuth app on that connection, working or broken", () => {
+    for (const grant of ["authorized", "degraded"] as const) {
+      const cards = buildConnectionCards([
+        conn({ connectionKind: "github", grants: { user: grant } }),
+        appPlaceholder,
+      ]);
+      const github = cards.filter((card) => card.service.startsWith("github"));
+      expect(github).toHaveLength(1);
+      expect(github[0]).toMatchObject({
+        route: "github",
+        service: "github",
+        githubMethod: "oauth",
+      });
+      expect(github[0].advanced).toBeUndefined();
+      expect(isConnectedCard(github[0])).toBe(true);
+    }
+  });
+
+  it("leaves the GitHub card as it was when Rome's GitHub App is not offered", () => {
+    const cards = buildConnectionCards([oauthPlaceholder]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].githubMethod).toBeUndefined();
+    expect(cards[0].advanced).toBeUndefined();
+  });
+
+  it("opens github_app's own route at the one GitHub card", () => {
+    const folded = buildConnectionCards([oauthPlaceholder, appPlaceholder]);
+    expect(cardRoute(folded, "github_app")).toBe("github");
+    expect(cardRoute(folded, "google")).toBe("google");
   });
 });

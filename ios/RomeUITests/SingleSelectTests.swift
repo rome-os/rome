@@ -2,8 +2,8 @@ import XCTest
 
 /// A single-select list keeps every row's text in one column: the picked
 /// row's check sits in a column all rows keep, never in front of its text
-/// alone. A menu row hands XCUITest only its frame, so the test reads where
-/// each name starts off a screenshot of the open menu, which it keeps.
+/// alone. The test reads where each name starts off a screenshot of the
+/// list, which it keeps.
 final class SingleSelectTests: XCTestCase {
     private let voices = ["Iris", "Grace", "Nina", "Adrian", "Daniel", "Reid"]
 
@@ -12,7 +12,7 @@ final class SingleSelectTests: XCTestCase {
     }
 
     /// The demo picks Grace, so a row that is not picked sits above and below
-    /// it. Then Daniel is picked from the menu.
+    /// it. Then Daniel is picked from the list on the Voice page.
     @MainActor
     func testConversationVoiceRowsLineUp() throws {
         let app = XCUIApplication.forUITests()
@@ -27,56 +27,49 @@ final class SingleSelectTests: XCTestCase {
         let settings = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "settings")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "the navigation has no settings")
         settings.tap()
-        let menu = app.buttons["conversation-voice"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10), "Settings has no conversation voice")
-        let picked = expectation(for: NSPredicate(format: "value == %@", "Grace"), evaluatedWith: menu)
-        wait(for: [picked], timeout: 10)
-        if !menu.isHittable { app.swipeUp() }
-        menu.tap()
+        let voiceRow = app.buttons["settings-voice"]
+        XCTAssertTrue(voiceRow.waitForExistence(timeout: 10), "Settings has no Voice row")
+        let summary = expectation(for: NSPredicate(format: "value BEGINSWITH %@", "Grace"), evaluatedWith: voiceRow)
+        wait(for: [summary], timeout: 10)
+        if !voiceRow.isHittable { app.swipeUp() }
+        voiceRow.tap()
 
         let rows = voices.map { voice in
-            app.collectionViews.cells.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", voice)).firstMatch
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "conversation-voice-option", voice)).firstMatch
         }
         for (voice, row) in zip(voices, rows) {
-            XCTAssertTrue(row.waitForExistence(timeout: 10), "the menu has no \(voice)")
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the Voice page has no \(voice)")
         }
-        // The menu has finished opening.
+        let picked = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: rows[1])
+        wait(for: [picked], timeout: 10)
+        // The push has finished.
         Thread.sleep(forTimeInterval: 1)
 
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = "conversation voice menu"
+        attachment.name = "conversation voice list"
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        // The app draws no mark of its own: a row with an image the others
-        // lack puts it in front of its name alone. Older systems keep a
-        // column for any image and hide that, so it is checked here too.
-        let images = Set(rows.map(\.identifier))
-        XCTAssertEqual(images.count, 1, "the rows differ in their images: \(zip(voices, rows).map { "\($0) \"\($1.identifier)\"" })")
-
-        // Where each name starts. The system's check sits left of the names,
-        // so on the picked row only ink from the others' start on counts.
+        // Where each name starts: the row's button spans the card, so the
+        // sample button at its start stays out; the check sits at its far end.
         let ink = try XCTUnwrap(Ink(screenshot.image), "the screenshot has no pixels")
-        // Inset, so the page under the menu's rounded corners stays out.
-        let frames = rows.map { $0.frame.insetBy(dx: 12, dy: 0) }
-        let others = zip(rows, frames).filter { !$0.0.isSelected }.compactMap { ink.leftmost(in: $0.1) }
-        XCTAssertEqual(others.count, voices.count - 1, "one row is picked, and every other row has a name")
-        let column = try XCTUnwrap(others.min())
-        let starts = zip(voices, zip(rows, frames)).map { voice, pair in
-            (voice, ink.leftmost(in: pair.0.isSelected ? pair.1.divided(atDistance: column - 2 - pair.1.minX, from: .minXEdge).remainder : pair.1))
+        let starts = zip(voices, rows).map { voice, row in
+            (voice, ink.leftmost(in: row.frame.divided(atDistance: 56, from: .minXEdge).remainder))
         }
         let report = starts.map { "\($0.0) \($0.1.map { String(format: "%.1f", $0) } ?? "-")" }.joined(separator: ", ")
+        let column = try XCTUnwrap(starts.compactMap(\.1).min(), "no name found: \(report)")
         for (voice, start) in starts {
             let start = try XCTUnwrap(start, "no name found in the \(voice) row")
             // Letters differ by a point or two where their ink starts; a check
             // in front of one name moves it by more than 20.
             XCTAssertLessThanOrEqual(abs(start - column), 4, "the names start at different x: \(report)")
         }
+        XCTAssertEqual(rows.filter(\.isSelected).count, 1, "more than one voice is picked")
 
         // A row picks its voice.
         rows[4].tap()
-        let moved = expectation(for: NSPredicate(format: "value == %@", voices[4]), evaluatedWith: menu)
+        let moved = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: rows[4])
         wait(for: [moved], timeout: 10)
     }
 }

@@ -6914,6 +6914,37 @@ describe("Concierge connect_card", () => {
     ]);
   });
 
+  it("connects GitHub through the GitHub App, unless GitHub's OAuth app is already connected", async () => {
+    const appConnect = { kind: "dashboard" } as const;
+    const github = (state: string | null) => ({
+      service: "github",
+      label: "GitHub",
+      state,
+      connect: { kind: "dashboard" },
+    });
+    const app = {
+      service: "github_app",
+      label: "GitHub (by repository)",
+      state: null,
+      connect: appConnect,
+    };
+
+    const s = setup();
+    withServices(s, [github(null), app]);
+    await s.tool("connect_card", { service: "github" });
+    expect(cards(s)[0][0]).toMatchObject({ service: "github_app" });
+
+    const broken = setup();
+    withServices(broken, [github("broken"), app]);
+    await broken.tool("connect_card", { service: "github" });
+    expect(cards(broken)[0][0]).toMatchObject({ service: "github" });
+
+    const notOffered = setup();
+    withServices(notOffered, [github(null)]);
+    await notOffered.tool("connect_card", { service: "github" });
+    expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
+  });
+
   it("falls back to Settings for a service that is not connected and lists no entry", async () => {
     const s = setup();
     withServices(s, [{ service: "code", label: "Code host", state: null, connect: null }]);

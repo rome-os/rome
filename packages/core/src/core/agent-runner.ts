@@ -323,6 +323,7 @@ export class AgentRunner {
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
+        ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
       },
     );
     held.submitted = true;

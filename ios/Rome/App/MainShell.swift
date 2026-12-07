@@ -39,6 +39,12 @@ enum SettingsRoute: Hashable {
     case aiData
     /// The members of this Rome.
     case team
+    /// The microphone, and the voice conversation's voice and speed.
+    case voice
+    /// Feedback to the Rome team.
+    case feedback
+    /// One of Rome Cloud's pages: the privacy policy or the terms.
+    case legal(LegalPage)
 }
 
 /// The signed-in app: Chat as the home screen, the drawer that pushes it aside,
@@ -695,7 +701,8 @@ struct MainShell: View {
     }
 
     /// Settings slides up with its own stack, so its pages (instances,
-    /// Connections, Shared links) push inside the sheet and the X closes all of it.
+    /// Connections, Voice, Shared links, Rome Cloud's terms) push inside the
+    /// sheet and the X closes all of it.
     private var settingsSheet: some View {
         NavigationStack(path: $settingsPath) {
             SettingsScreen(
@@ -706,6 +713,9 @@ struct MainShell: View {
                 onSharedLinks: { settingsPath.append(.sharedLinks) },
                 onAIData: { settingsPath.append(.aiData) },
                 onTeam: { settingsPath.append(.team) },
+                onVoice: { settingsPath.append(.voice) },
+                onFeedback: { settingsPath.append(.feedback) },
+                onLegal: { settingsPath.append(.legal($0)) },
                 onClose: { showSettings = false }
             )
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -745,6 +755,12 @@ struct MainShell: View {
                         AIDataSharingScreen(workspace: workspace)
                     case .team:
                         TeamScreen(backend: workspace.backend)
+                    case .voice:
+                        VoiceScreen(workspace: workspace)
+                    case .feedback:
+                        FeedbackScreen(backend: workspace.backend)
+                    case .legal(let page):
+                        LegalPageScreen(page: page)
                     }
                 }
                 .background(SwipeBackEnabler())

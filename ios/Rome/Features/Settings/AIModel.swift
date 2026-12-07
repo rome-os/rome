@@ -368,16 +368,13 @@ final class AIModelStore {
 /// the AI Tools page. With nothing set up, it offers [Connect] too.
 struct AIModelRow: View {
     let summary: AIModelSummary
+    var last = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .romeFont(15)
-                    .foregroundStyle(Palette.fg)
-                    .frame(width: 30, height: 30)
-                    .background(Palette.secondaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                SettingsIcon(systemImage: "sparkles")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("AI Tools").romeFont(17).foregroundStyle(Palette.fg)
                     if summary != .loading {
@@ -399,13 +396,13 @@ struct AIModelRow: View {
                         .frame(height: CardScale.actionHeight)
                         .background(Palette.primary, in: Capsule())
                 } else {
-                    Image(systemName: "chevron.right")
-                        .romeFont(13, .semibold)
-                        .foregroundStyle(Palette.sub)
+                    SettingsChevron()
                 }
             }
-            .frame(minHeight: 60)
-            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .rowHairline(hidden: last)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())

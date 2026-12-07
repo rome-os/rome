@@ -207,6 +207,9 @@ final class Workspace {
     let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
+    /// The voice and speed a voice conversation speaks with, as Settings'
+    /// Voice row and page show them.
+    let conversationVoice: ConversationVoiceModel
     /// The release the instance runs, kept on this phone, for the features
     /// that check it.
     let release: InstanceRelease
@@ -225,6 +228,7 @@ final class Workspace {
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
+        conversationVoice = ConversationVoiceModel(backend: backend)
         release = InstanceRelease(backend: backend, host: host, defaults: defaults)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)

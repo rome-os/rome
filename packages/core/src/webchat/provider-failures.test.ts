@@ -66,7 +66,8 @@ function harness(
 ) {
   const messages = new Map<string, { chatId: string; parts: unknown[] }>();
   const settings = options.settings ?? new Map<string, unknown>();
-  const runs: Array<{ threadId: string; prompt: string; actor?: unknown }> = [];
+  const runs: Array<{ threadId: string; prompt: string; actor?: unknown; askedByGuardian?: true }> =
+    [];
   const pushes: string[] = [];
   const pushedTo: string[] = [];
   const swaps: string[] = [];
@@ -172,6 +173,7 @@ function harness(
           threadId: params.threadId,
           prompt: params.prompt,
           ...(runOptions?.actor ? { actor: runOptions.actor } : {}),
+          ...(runOptions?.askedByGuardian ? { askedByGuardian: true } : {}),
         });
         await options.onRun?.(params, failures);
         return options.outcome ?? "completed";
@@ -835,11 +837,23 @@ describe("a card's button", () => {
     const h = harness({ chat: {} }, { anthropic: reportOf("available") });
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
+    await h.failures.continueCard(card!.messageId, { askedByGuardian: true });
+    await flush();
+    expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
+    // The guardian's click asks for the turn: it may check a limit Rome cannot confirm.
+    expect(h.runs[0]).toMatchObject({ askedByGuardian: true });
+    expect(h.kept).toEqual([]);
+    expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "recovered", continued: true });
+  });
+
+  it("does not let a click the guardian did not make check a usage limit", async () => {
+    const h = harness({ chat: {} }, { anthropic: reportOf("available") });
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
     await h.failures.continueCard(card!.messageId);
     await flush();
     expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
-    expect(h.kept).toEqual([]);
-    expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "recovered", continued: true });
+    expect(h.runs[0]).not.toHaveProperty("askedByGuardian");
   });
 
   it("runs the turn once when clicked twice", async () => {

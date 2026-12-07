@@ -25,6 +25,8 @@ export interface BackendTurnOptions {
   actor?: SessionActor;
   /** The reasoning effort of this turn alone (RunParams.reasoningEffort). Absent, the session's. */
   reasoningEffort?: ReasoningEffort;
+  /** The guardian asked for this turn just now, as with a card's Retry (RunParams.askedByGuardian). */
+  askedByGuardian?: true;
 }
 
 /** How a backend turn ended: `stopped` when a Stop request cut it short,

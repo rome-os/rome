@@ -202,6 +202,8 @@ export class AgentInputQueue {
     const joined = [...turn.interrupted, ...turn.prompted];
     const mixedSource = joined.some((part) => !sameSource(part.options, first.options));
     const mixed = joined.some((part) => !sameActor(part.options.actor, first.options.actor));
+    // The guardian asked for the turn when any of its inputs is theirs.
+    const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
     const handle = this.startTurn(
       joinPrompts(
@@ -209,7 +211,11 @@ export class AgentInputQueue {
         turn.prompted.map((part) => part.input),
         turn.interrupted.map((part) => part.input),
       ),
-      { ...(mixed ? rest : first.options), ...(mixedSource && { mixedInputSource: true }) },
+      {
+        ...(mixed ? rest : first.options),
+        ...(mixedSource && { mixedInputSource: true }),
+        ...(askedByGuardian && { askedByGuardian: true as const }),
+      },
     );
     const newest = joined.reduce((a, b) => (b.arrival > a.arrival ? b : a), first);
     this.active = {

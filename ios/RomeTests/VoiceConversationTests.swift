@@ -848,7 +848,7 @@ private final class WordsSink: VoiceConversationWords {
         // Heard in full, it plays again without asking the provider.
         player.done?(true)
         #expect(!model.samplePlaying)
-        model.toggleSample()
+        model.toggleSample(voice: "Reid")
         #expect(player.played.count == 2 && backend.sampleAsks.count == 1)
         // The same pick again changes nothing.
         await model.pick(voice: "Reid")
@@ -880,10 +880,45 @@ private final class WordsSink: VoiceConversationWords {
         let backend = FakeBackend()
         let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
         await model.load()
-        model.toggleSample()
+        model.toggleSample(voice: "Iris")
         #expect(model.sampleLoading)
         await waitUntil { !model.sampleLoading }
         #expect(model.sampleFailed && model.status == "This voice couldn't play. Try again.")
+    }
+
+    /// A voice's ▶ plays it at the picked speed and picks nothing; ▶ again stops it.
+    @Test func aVoicesSampleButtonPlaysItWithoutPickingIt() async {
+        let backend = FakeBackend()
+        backend.sample = Data("wav".utf8)
+        backend.speaking = VoiceSpeaking(voice: "Iris", speed: 1.2)
+        let player = StubPlayer()
+        let model = ConversationVoiceModel(backend: backend, player: player)
+        await model.load()
+        model.toggleSample(voice: "Adrian")
+        await waitUntil { !player.played.isEmpty }
+        #expect(backend.sampleAsks.map(\.0) == [VoiceSpeaking(voice: "Adrian", speed: 1.2)])
+        #expect(model.sampleVoice == "Adrian" && model.samplePlaying)
+        #expect(model.speaking == VoiceSpeaking(voice: "Iris", speed: 1.2) && backend.savedSpeaking.isEmpty)
+        model.toggleSample(voice: "Adrian")
+        #expect(!model.samplePlaying && player.stops > 0)
+    }
+
+    /// The Settings row and the Voice page share the model: a read on its way
+    /// while a voice is picked does not put the older voice back.
+    @Test func aReadOnItsWayKeepsAPickMadeMeanwhile() async {
+        let backend = FakeBackend()
+        let model = ConversationVoiceModel(backend: backend, player: StubPlayer())
+        await model.load()
+        backend.duringSpeakingRead = {
+            backend.duringSpeakingRead = nil
+            await model.pick(voice: "Nina")
+        }
+        await model.load()
+        #expect(backend.speaking.voice == "Nina")
+        #expect(model.speaking?.voice == "Nina")
+        // A later read answers as the server holds it.
+        await model.load()
+        #expect(model.speaking?.voice == "Nina")
     }
 
     /// A streamed WAV leaves its sizes unknown; the player gets them filled in.

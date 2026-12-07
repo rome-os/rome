@@ -2,15 +2,12 @@ import SwiftUI
 
 /// Settings' Connections row: the page with this phone's connections.
 struct ConnectionsRow: View {
+    var last = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            SettingsRow(systemImage: "point.3.connected.trianglepath.dotted", title: "Connections", last: true) {
-                Image(systemName: "chevron.right")
-                    .romeFont(13, .semibold)
-                    .foregroundStyle(Palette.sub)
-            }
+            SettingsRow(systemImage: "point.3.connected.trianglepath.dotted", title: "Connections", last: last) { SettingsChevron() }
         }
         .buttonStyle(RowPressStyle())
     }
@@ -61,7 +58,7 @@ struct ConnectionsScreen: View {
                     }
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
                     SettingsGroup {
-                        let capabilities = node.registry.capabilities
+                        let capabilities = connectedFirst(node.registry.capabilities)
                         ForEach(Array(capabilities.enumerated()), id: \.element.id) { index, capability in
                             let state = state(capability)
                             Button { onConnection(capability.id) } label: {
@@ -90,6 +87,12 @@ struct ConnectionsScreen: View {
         .floatingTopBar { PageHeader(title: "Connections", inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// The connected capabilities first, each part in the registry's order.
+    private func connectedFirst(_ capabilities: [any NodeCapability]) -> [any NodeCapability] {
+        let connected = capabilities.filter { model.connections.isConnected($0) }
+        return connected + capabilities.filter { !model.connections.isConnected($0) }
     }
 
     private func state(_ capability: any NodeCapability) -> (connected: Bool, live: Bool, sync: HealthSyncStatus?) {

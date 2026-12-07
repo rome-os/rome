@@ -73,6 +73,7 @@ import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
 import { type QuickStart, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
+import { refusedLaunchSwitches } from "./launch-switches";
 
 const log = createLogger("main");
 
@@ -534,6 +535,21 @@ async function bootstrap() {
     dialog.showErrorBox("Rome can't start", err instanceof Error ? err.message : String(err));
     app.quit();
   }
+}
+
+// Chromium opens the debugging endpoint and launches child processes after
+// this script runs, so exiting here keeps a packaged build from doing either
+// under a launcher's switches.
+const refusedSwitches = refusedLaunchSwitches(
+  app.isPackaged,
+  (name) => app.commandLine.hasSwitch(name),
+  process.env,
+);
+if (refusedSwitches.length > 0) {
+  const message = `This build does not start with ${refusedSwitches.join(", ")}`;
+  log.error(message);
+  dialog.showErrorBox("Rome can't start", `${message}. Remove it and open Rome again.`);
+  process.exit(1);
 }
 
 registerProtocolClient();

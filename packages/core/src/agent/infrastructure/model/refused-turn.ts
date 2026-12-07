@@ -10,6 +10,13 @@ export type RefusedTurn =
 
 export interface LearnsRefusedTurns {
   refusedTurn(refusal: RefusedTurn): void;
+  /**
+   * The provider answered a turn sent at `sentAt` (ms) on the account: a
+   * usage limit the account holds no longer stands, whatever a usage read
+   * could not confirm, unless the account saw a refusal after `sentAt`.
+   * Absent, the account learns it from its next usage read.
+   */
+  servedTurn?(sentAt: number): void;
 }
 
 /**

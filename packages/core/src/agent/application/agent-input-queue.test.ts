@@ -317,7 +317,7 @@ describe("who an input turn acts for", () => {
   const visitor = { kind: "visitor", accountId: "acct-v" };
 
   function actorSetup() {
-    const startedWith: Array<{ actor?: object }> = [];
+    const startedWith: Array<{ actor?: object; askedByGuardian?: true }> = [];
     const mixed: string[] = [];
     const mixedSources: string[] = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
@@ -397,5 +397,24 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
     expect(s.startedWith[1]).not.toHaveProperty("actor");
+  });
+
+  it("starts a bundled turn as the guardian's ask when any of its inputs is theirs", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", guardian);
+    // A routine's input comes first, the guardian's own message after it.
+    s.queue.submit(
+      { inputId: "b", prompt: "routine" },
+      { actor: guardian, initiatedBy: "system", priority: "now" },
+    );
+    s.queue.submit(
+      { inputId: "c", prompt: "guardian" },
+      { actor: guardian, initiatedBy: "user", askedByGuardian: true, priority: "now" },
+    );
+    s.queue.finish(a.turnId);
+    await tick();
+    expect(s.startedWith).toHaveLength(2);
+    expect(s.startedWith[0]).not.toHaveProperty("askedByGuardian");
+    expect(s.startedWith[1]).toMatchObject({ askedByGuardian: true });
   });
 });
