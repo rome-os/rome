@@ -41,6 +41,10 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
   private inFlight: Promise<void> | null = null;
   private poll: NodeJS.Timeout | null = null;
   private disposed = false;
+  // Whether Rome Cloud listed `instance` for the signed-in account during this
+  // launch. The saved target is a file other programs can change, so its origin
+  // is only a hint until then: nothing loads it and no page there is trusted.
+  private verified = false;
 
   constructor(
     private instance: RemoteInstanceRef | null,
@@ -59,7 +63,12 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
   }
 
   getDashboardUrl(): string {
-    return this.instance?.origin ?? PLACEHOLDER_URL;
+    return this.verifiedInstance()?.origin ?? PLACEHOLDER_URL;
+  }
+
+  /** The instance Rome Cloud returned for the signed-in account, or null until it has. */
+  verifiedInstance(): RemoteInstanceRef | null {
+    return this.verified ? this.instance : null;
   }
 
   ensureReady(): Promise<void> {
@@ -89,7 +98,8 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
   }
 
   isServing(): Promise<boolean> {
-    return this.instance ? this.probeHealth(this.instance.origin) : Promise.resolve(false);
+    const instance = this.verifiedInstance();
+    return instance ? this.probeHealth(instance.origin) : Promise.resolve(false);
   }
 
   /**
@@ -152,6 +162,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
       this.select(picked);
       return picked;
     }
+    this.verified = false;
     if (instances.length === 0) {
       this.instance = null;
       this.waitForUser(
@@ -209,6 +220,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
     const next = refOf(instance);
     const current = this.instance;
     this.instance = next;
+    this.verified = true;
     // The origin and name follow Rome Cloud, so a rename or move is saved too.
     if (
       !current ||

@@ -41,6 +41,21 @@ export class RuntimeController {
     return this.active;
   }
 
+  /**
+   * The open Rome once Rome Cloud has listed it for the signed-in account, or
+   * null before then and under an override. Only this origin may be trusted:
+   * the saved target names which Rome to open, but another program can rewrite
+   * its origin.
+   */
+  verifiedInstance(): RemoteInstanceRef | null {
+    const inner = this.runtime.inner;
+    return inner instanceof RemoteRuntime ? inner.verifiedInstance() : null;
+  }
+
+  verifiedOrigin(): string | null {
+    return this.verifiedInstance()?.origin ?? null;
+  }
+
   setTarget(target: RuntimeTarget): TargetChange {
     this.deps.writeTarget(target);
     if (!this.canSwitchInPlace()) {
