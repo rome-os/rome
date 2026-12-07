@@ -558,11 +558,13 @@ async function bootstrap() {
 // Chromium opens the debugging endpoint and launches child processes after
 // this script runs, so exiting here keeps a packaged build from doing either
 // under a launcher's switches.
-const refusedSwitches = refusedLaunchSwitches(app.isPackaged, (name) =>
-  app.commandLine.hasSwitch(name),
+const refusedSwitches = refusedLaunchSwitches(
+  app.isPackaged,
+  (name) => app.commandLine.hasSwitch(name),
+  process.env,
 );
 if (refusedSwitches.length > 0) {
-  log.error(`This build does not start with --${refusedSwitches.join(", --")}`);
+  log.error(`This build does not start with ${refusedSwitches.join(", ")}`);
   process.exit(1);
 }
 
