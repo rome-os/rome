@@ -26,7 +26,7 @@ describe("connect_service", () => {
     expect(tool?.formerNames).toEqual(["connect_account"]);
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
       pendingInteraction: true,
-      render: { componentId: "connect-card", props: { kind: "github" }, builtin: true },
+      render: { componentId: "connect-card", props: { kind: "github_app" }, builtin: true },
     });
   });
 

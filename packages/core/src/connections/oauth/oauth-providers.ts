@@ -125,10 +125,11 @@ export function showMicrosoftOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_MICROSOFT_OAUTH);
 }
 
-/** Opt-in until a real install, connect, renewal and follow through Rome's
- *  GitHub App have been verified. */
+/** Offered unless turned off, for a Rome Cloud that has no GitHub App set up:
+ *  Rome can't tell from here, and a Connect there could only fail. */
 export function showGithubAppOAuth(): boolean {
-  return envFlagEnabled(process.env.SHOW_GITHUB_APP_OAUTH);
+  const value = process.env.SHOW_GITHUB_APP_OAUTH?.trim().toLowerCase() ?? "";
+  return !["0", "false", "no", "off"].includes(value);
 }
 
 export function getEnabledOAuthProviders(): OAuthProvider[] {
