@@ -215,7 +215,11 @@ final class AccessBroker: @unchecked Sendable {
             try environment.store.write(next)
             settings = next
         } catch {
-            if safer { settings = next }
+            // A change that only turns something off must last past a restart, so drop the item when it cannot be saved.
+            if safer {
+                settings = next
+                if !next.allowAnyCaller && environment.store.remove() { return }
+            }
             throw Failure("key_store_unavailable")
         }
     }
@@ -274,6 +278,7 @@ final class AccessBroker: @unchecked Sendable {
                 asking = true
                 lastAsk = now
                 try apply(ask(caller))
+                statusChanged()
                 guard let current = callers[id], admitted(current) else { throw Failure("not_admitted") }
                 caller = current
             }

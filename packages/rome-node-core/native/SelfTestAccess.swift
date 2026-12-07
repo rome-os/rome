@@ -65,6 +65,13 @@ final class MemoryKeychainItems: KeychainItems, @unchecked Sendable {
             return errSecSuccess
         }
     }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        lock.withLock {
+            guard let key = Self.key(query) else { return errSecParam }
+            return records.removeValue(forKey: key) == nil ? errSecItemNotFound : errSecSuccess
+        }
+    }
 }
 
 final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
@@ -454,12 +461,19 @@ extension SelfTest {
         items.failWrites = true
         try rejects("key_store_unavailable") { try store.write(HelperSettings(allowAnyCaller: true)) }
 
-        // Turning Allow any caller off holds in memory even when the keychain refuses the write.
+        // Turning Allow any caller off lasts past a restart even when the keychain refuses the update: the item goes.
         let access = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
         let rome = access.connect(romeApp: true)
         access.items.failWrites = true
-        try rejects("key_store_unavailable") { _ = try access.broker.allowAnyCaller(rome, on: false) }
+        _ = try access.broker.allowAnyCaller(rome, on: false)
         try expect(!access.broker.status.allowAnyCaller, "a failed write still turns Allow any caller off")
+        try expect(!SettingsStore(accessGroup: SettingsStore.accessGroup, items: access.items).read().allowAnyCaller,
+                   "the stored item no longer reads as on after a failed revoke")
+        let revoked = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
+        revoked.items.failWrites = true
+        revoked.broker.revokeAnyCaller()
+        try expect(!SettingsStore(accessGroup: SettingsStore.accessGroup, items: revoked.items).read().allowAnyCaller,
+                   "a menu-bar revoke that cannot be saved does not come back after a restart")
         access.answer(.confirmed)
         try rejects("key_store_unavailable") { _ = try access.broker.allowAnyCaller(rome, on: true) }
         try expect(!access.broker.status.allowAnyCaller, "a failed write never turns Allow any caller on")
@@ -514,8 +528,13 @@ extension SelfTest {
         try refuses("not_admitted", "a hello that must not ask") { _ = try passive.hello(watcher, ask: false) }
         try refuses("not_admitted", "a second hello that must not ask") { _ = try passive.hello(passive.connect(romeApp: false), ask: false) }
         try expect(passive.reasons.isEmpty && passive.settings == HelperSettings(), "a hello that must not ask raises no question")
+        let reported = NSLock()
+        nonisolated(unsafe) var shown: [BrokerStatus] = []
+        passive.broker.onStatus = { status in reported.withLock { shown.append(status) } }
         try expect(try passive.hello(watcher)["via"] as? String == "any_caller" && passive.reasons.count == 1,
                    "the same connection's asking hello still asks")
+        try expect(reported.withLock { shown.last?.allowAnyCaller == true },
+                   "a hello that confirms Allow any caller updates the menu bar")
         try expect(try passive.hello(passive.connect(romeApp: true), ask: false)["via"] as? String == "rome_app",
                    "a hello that must not ask still admits an admitted caller")
 

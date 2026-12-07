@@ -13,6 +13,7 @@ protocol KeychainItems: Sendable {
     func copy(_ query: [String: Any]) -> (OSStatus, Any?)
     func add(_ item: [String: Any]) -> OSStatus
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus
+    func delete(_ query: [String: Any]) -> OSStatus
 }
 
 struct SettingsStore: Sendable {
@@ -66,6 +67,12 @@ struct SettingsStore: Sendable {
             throw Failure("key_store_unavailable")
         }
     }
+
+    // A missing item reads as off, so deleting it keeps a revoke even when the update failed.
+    func remove() -> Bool {
+        let status = items.delete(query)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
 }
 
 #if !SELF_TEST_BUILD
@@ -82,6 +89,10 @@ struct SystemKeychainItems: KeychainItems {
 
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
         SecItemUpdate(query as CFDictionary, values as CFDictionary)
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        SecItemDelete(query as CFDictionary)
     }
 }
 #endif
