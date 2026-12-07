@@ -245,8 +245,8 @@ final class DesktopAccess: @unchecked Sendable {
     }
 
     static func visibleLayersClear(_ rows: [[String: Any]]?,
-                                   isWindowServer: (pid_t) -> Bool = ConsentOcclusion.isWindowServer,
-                                   executablePath: (pid_t) -> String? = ConsentOcclusion.executablePath,
+                                   isWindowServer: (pid_t) -> Bool = WindowOcclusion.isWindowServer,
+                                   executablePath: (pid_t) -> String? = WindowOcclusion.executablePath,
                                    trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Bool {
         guard let rows, !rows.isEmpty else { return false }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
@@ -256,7 +256,7 @@ final class DesktopAccess: @unchecked Sendable {
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return false }
             if layer == CGWindowLevelForKey(.cursorWindow),
                row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { return true }
-            // Consent and input perform target-specific hit testing after this console check.
+            // Input performs target-specific hit testing after this console check.
             if layer >= CGShieldingWindowLevel() { return trustedOverlay(row) }
             guard let path = executablePath(pid), path.hasPrefix("/") else { return false }
             let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
@@ -314,6 +314,92 @@ private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
           attribute(root, kAXMinimizedAttribute) as? Bool == false,
           attribute(root, kAXModalAttribute) as? Bool != true else { return nil }
     return boundsOfElement(root)
+}
+
+typealias BlockCheck = @Sendable (_ bundleID: String?, _ root: AXUIElement) -> Bool
+
+private func readable(_ node: AXUIElement, _ key: String) -> String? {
+    (attribute(node, key) as? String).map { String($0.unicodeScalars.prefix(512)) }
+}
+
+// Walks an accessibility tree breadth first within a node and time budget. Visit returns false to skip a subtree.
+private func walk(_ root: AXUIElement, depth limit: Int, nodes: Int, seconds: TimeInterval,
+                  visit: (AXUIElement, String?) -> Bool) {
+    let deadline = ProcessInfo.processInfo.systemUptime + seconds
+    var queue: [(AXUIElement, Int)] = [(root, 0)]
+    var visited = 0
+    while !queue.isEmpty, visited < nodes, ProcessInfo.processInfo.systemUptime < deadline {
+        let (node, depth) = queue.removeFirst()
+        visited += 1
+        AXUIElementSetMessagingTimeout(node, 0.04)
+        guard visit(node, attribute(node, kAXRoleAttribute) as? String), depth < limit,
+              let children = elements(node, kAXChildrenAttribute, limit: 64) else { continue }
+        queue += children.map { ($0, depth + 1) }
+    }
+}
+
+// Reads which pane a System Settings window shows from the selected sidebar row and the window title.
+private func settingsPane(_ root: AXUIElement) -> BlockedApps.SettingsPane {
+    let names = BlockedApps.privacyPaneNames
+    if let title = readable(root, kAXTitleAttribute), names.contains(title) { return .privacy }
+    var selected: [String] = []
+    walk(root, depth: 10, nodes: 400, seconds: 0.3) { node, role in
+        guard role == kAXOutlineRole || role == kAXTableRole else { return true }
+        for row in elements(node, kAXSelectedRowsAttribute, limit: 4) ?? [] {
+            walk(row, depth: 4, nodes: 32, seconds: 0.1) { cell, _ in
+                selected += [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { readable(cell, $0) }
+                return true
+            }
+        }
+        return false
+    }
+    if selected.contains(where: names.contains) { return .privacy }
+    return selected.isEmpty ? .unknown : .other
+}
+
+// Collects the page addresses a browser window exposes: its document, its web areas and its address field.
+private func browserAddresses(_ root: AXUIElement) -> [String] {
+    var found: [String] = []
+    if let document = readable(root, kAXDocumentAttribute) { found.append(document) }
+    let hints = ["address", "url", "location", "omnibox", "search"]
+    walk(root, depth: 30, nodes: 600, seconds: 0.25) { node, role in
+        if role == "AXWebArea" {
+            if let url = attribute(node, kAXURLAttribute) as? URL { found.append(url.absoluteString) }
+            return false
+        }
+        if role == kAXTextFieldRole || role == kAXComboBoxRole {
+            let labels = [kAXIdentifierAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+                .compactMap { readable(node, $0)?.lowercased() }
+            if labels.contains(where: { label in hints.contains { label.contains($0) } }),
+               let value = readable(node, kAXValueAttribute) { found.append(value) }
+        }
+        return true
+    }
+    return found
+}
+
+extension Windows {
+    static func blockCheck(origins: @escaping @Sendable () -> Set<BlockedOrigin>) -> BlockCheck {
+        { bundleID, root in
+            BlockedApps.blocked(bundleID: bundleID, settingsPane: { settingsPane(root) },
+                                addresses: { browserAddresses(root) }, origins: origins())
+        }
+    }
+
+    // Checks a window by ID before any lease holds it. System Settings stays blocked when its window cannot be read.
+    static func windowBlocked(_ id: CGWindowID, check: BlockCheck) -> Bool {
+        guard let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first,
+              let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+              let app = NSRunningApplication(processIdentifier: pid),
+              let bounds = WindowOcclusion.bounds(row) else { return false }
+        let bundleID = app.bundleIdentifier
+        if bundleID.map(BlockedApps.blockedBundle) == true { return true }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.06)
+        guard let root = elements(axApp, kAXWindowsAttribute, limit: 129)?.first(where: { eligibleRoot($0, pid: pid) == bounds })
+        else { return bundleID == BlockedApps.systemSettings }
+        return check(bundleID, root)
+    }
 }
 
 func validBounds(_ bounds: CGRect) -> Bool {
@@ -423,41 +509,33 @@ final class Windows: @unchecked Sendable {
     var bindingCount: Int { bindings.count }
     let access: DesktopAccess
     private let verifySession: () throws -> Void
-    private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let onRevocation: @Sendable (Int) -> Void
     private let accessibilityGranted: () -> Bool
+    private let blocked: BlockCheck
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
          accessibilityGranted: @escaping () -> Bool = { PermissionChecks.accessibilityGranted() },
          pointer: any PointerOverlayControlling = VirtualPointer(),
+         blocked: @escaping BlockCheck = { _, _ in false },
          onRevocation: @escaping @Sendable (Int) -> Void) {
         self.worker = worker
         self.access = access
         self.verifySession = live
         self.accessibilityGranted = accessibilityGranted
+        self.blocked = blocked
         bindings = WindowBindings(pointer: pointer)
         self.onRevocation = onRevocation
     }
 
     func stopAll() { bindings.stopAll() }
 
-    // Only the serial window worker installs an execution, for the duration of one request.
-    func withExecution<T>(_ execution: SessionPermissions.Execution?, _ operation: () throws -> T) throws -> T {
-        self.execution = execution
-        defer { self.execution = nil }
-        try execution?.whileCurrent {}
-        return try operation()
-    }
-
-    private func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
-        if let execution { return try execution.whileCurrent(dispatch) }
-        return try dispatch()
-    }
-
     private func live() throws {
         try verifySession()
-        try execution?.whileCurrent {}
+    }
+
+    private func requireAllowed(_ match: Match) throws {
+        if blocked(match.app.bundleIdentifier, match.root) { throw Failure("blocked_app") }
     }
 
     private func captureEnded(_ id: String) {
@@ -565,6 +643,7 @@ final class Windows: @unchecked Sendable {
             }
             for match in matches(rows, pid: row.pid, deadline: deadline) {
                 if windows.count == 64 { break }
+                if blocked(match.app.bundleIdentifier, match.root) { continue }
                 if bindings.count != 0, match.row.fitsCaptureBadge,
                    let subrole = attribute(match.root, kAXSubroleAttribute) as? String {
                     let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
@@ -585,6 +664,7 @@ final class Windows: @unchecked Sendable {
         guard let row = rows.first(where: { $0.id == id }),
               let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
+        try requireAllowed(match)
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
         let binding = try bindings.bind(window: id, context: Context(match: match), makeCapture: {
@@ -693,6 +773,7 @@ final class Windows: @unchecked Sendable {
     func observe(_ id: String, element: String?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         var value = try bindings.current(id)
         let match = try revalidate(value)
+        try requireAllowed(match)
         let now = ProcessInfo.processInfo.systemUptime
         let deadline = now + 0.6
         let previous = value.context.expires > now ? value.context.refs : [:]
@@ -764,6 +845,7 @@ final class Windows: @unchecked Sendable {
     func act(_ id: String, element ref: String, action: String, input: Request.Value?) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
+        try requireAllowed(match)
         let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
                                        at: ProcessInfo.processInfo.systemUptime) { belongs($0, to: match) }
         guard let role = text(node, kAXRoleAttribute) else { throw Failure("element_unavailable") }
@@ -797,13 +879,11 @@ final class Windows: @unchecked Sendable {
             try access.check()
             return latest.row
         }) {
-            try whileCurrent {
-                if let property {
-                    return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
-                }
-                let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
-                return AXUIElementPerformAction(node, name as CFString)
+            if let property {
+                return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
             }
+            let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
+            return AXUIElementPerformAction(node, name as CFString)
         }
     }
 
@@ -861,7 +941,7 @@ final class Windows: @unchecked Sendable {
 
     func post(_ events: [CGEvent], to pid: pid_t, dispatch: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) throws {
         try requireAccessibility()
-        try whileCurrent { for event in events { dispatch(event, pid) } }
+        for event in events { dispatch(event, pid) }
     }
 
     func releaseDrag(_ event: CGEvent, identity: ProcessIdentity,
@@ -876,6 +956,7 @@ final class Windows: @unchecked Sendable {
     func input(_ id: String, _ action: WindowInput) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
+        try requireAllowed(match)
         let row = match.row
         let app = AXUIElementCreateApplication(row.pid)
         AXUIElementSetMessagingTimeout(app, 0.06)
@@ -897,7 +978,7 @@ final class Windows: @unchecked Sendable {
                 }
             }
             try WindowInput.verifyStack(rows, target: row, point: point, refreshRows: Self.onScreen,
-                                        isWindowServer: ConsentOcclusion.isWindowServer,
+                                        isWindowServer: WindowOcclusion.isWindowServer,
                                         windowHit: { point in
                 DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
             })
@@ -913,7 +994,7 @@ final class Windows: @unchecked Sendable {
                         // Switching a foreground sibling would move the user's keyboard focus.
                         guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != row.pid,
                               !match.app.isActive,
-                              try whileCurrent({ AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue) })
+                              AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue)
                                 == .success else { return nil }
                         let recovered = focusedRoot(app)
                         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier

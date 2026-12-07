@@ -8,9 +8,24 @@ let repository = package.deletingLastPathComponent().deletingLastPathComponent()
 let native = package.appendingPathComponent("native", isDirectory: true)
 let appName = "Rome Computer Use.app"
 let executableName = "RomeComputerUse"
-let bundleID = "com.rome.computer-use"
-let releaseSigningRequirement = #"anchor apple generic and identifier "com.rome.computer-use" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "4YWXB26F39""#
+let bundleID = "com.rome.computer-use.helper"
+let releaseTeam = "4YWXB26F39"
+let generationKey = "RomeHelperGeneration"
 let testKey = "RomeComputerUseSelfTest"
+
+// macOS grants permissions to this requirement, so raising the generation in Info.plist retires older helpers.
+func designatedRequirement(team: String, generation: String) -> String {
+    #"identifier "\#(bundleID)" and anchor apple generic and certificate leaf[subject.OU] = "\#(team)" and info[\#(generationKey)] = "\#(generation)""#
+}
+
+func releaseSigningRequirement(generation: String) -> String {
+    designatedRequirement(team: releaseTeam, generation: generation) +
+        " and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13]"
+}
+
+func validTeam(_ team: String) -> Bool {
+    team.utf8.count == 10 && team.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) }
+}
 
 struct BuildError: Error, CustomStringConvertible {
     let description: String
@@ -112,7 +127,8 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
     let info = try plist(infoPath)
     guard info["CFBundleIdentifier"] as? String == bundleID,
           info["CFBundleExecutable"] as? String == executableName,
-          info["CFBundlePackageType"] as? String == "APPL" else {
+          info["CFBundlePackageType"] as? String == "APPL",
+          let generation = info[generationKey] as? String, !generation.isEmpty else {
         throw BuildError("The helper bundle identity is incorrect.")
     }
     guard info["CFBundleIconFile"] as? String == "icon",
@@ -132,7 +148,7 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
     }
     if signed || release {
         guard info[testKey] as? Bool == false else { throw BuildError("A compile-only helper cannot be released or installed.") }
-        let expression = release ? releaseSigningRequirement : "anchor apple generic and identifier \"\(bundleID)\""
+        let expression = release ? releaseSigningRequirement(generation: generation) : "anchor apple generic and identifier \"\(bundleID)\""
         var requirement: SecRequirement?
         var code: SecStaticCode?
         guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess,
@@ -140,6 +156,14 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess else {
             throw BuildError(release ? "The release helper needs a valid Developer ID Application signature." :
                 "The helper needs a valid Apple-issued signature.")
+        }
+        // The designated requirement names the generation, so permissions granted to this build skip older ones.
+        var designated: SecRequirement?
+        var text: CFString?
+        guard SecCodeCopyDesignatedRequirement(code, [], &designated) == errSecSuccess, let designated,
+              SecRequirementCopyString(designated, [], &text) == errSecSuccess,
+              let text = text as String?, text.contains(#"info[\#(generationKey)] = "\#(generation)""#) else {
+            throw BuildError("The helper's designated requirement must name its generation.")
         }
     }
     if release { try run("/usr/bin/xcrun", ["stapler", "validate", app.path]) }
@@ -232,21 +256,24 @@ func withPublication(_ output: URL, _ stageApp: (URL) throws -> Void) throws {
     }
 }
 
-func applicationIdentifier(in profile: [String: Any]) throws -> String {
-    let failure = BuildError("The macOS provisioning profile must authorize \(bundleID).")
+// The helper's keychain access group is "<team>.<bundle ID>", so the profile's prefix must be the compiled team.
+func applicationIdentifier(in profile: [String: Any], team: String) throws -> String {
+    let failure = BuildError("The macOS provisioning profile must authorize \(team).\(bundleID).")
     guard let platforms = profile["Platform"] as? [String], platforms.contains("OSX"),
           let entitlements = profile["Entitlements"] as? [String: Any],
           let appID = entitlements["com.apple.application-identifier"] as? String,
-          let separator = appID.firstIndex(of: "."), separator != appID.startIndex else { throw failure }
+          let separator = appID.firstIndex(of: "."), appID[..<separator] == team else { throw failure }
     let app = appID[appID.index(after: separator)...]
     guard app == bundleID || app == "*" else { throw failure }
-    return appID[...separator] + bundleID
+    return team + "." + bundleID
 }
 
-func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, iconPath: String?, assetsPath: String?) throws {
+func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, team: String?, iconPath: String?,
+           assetsPath: String?) throws {
     guard selfTest ? identity == nil && profile == nil : identity != nil && identity != "-" && identity != "" else {
         throw BuildError("Choose either --self-test-build or an Apple code-signing --identity.")
     }
+    guard team.map(validTeam) ?? true else { throw BuildError("--team takes a 10-character Apple team ID.") }
     let icons = repository.appendingPathComponent("packages/desktop/build", isDirectory: true)
     let icon = iconPath.map { URL(fileURLWithPath: $0) } ?? icons.appendingPathComponent("icon.icns")
     let assets = assetsPath.map { URL(fileURLWithPath: $0) } ?? icons.appendingPathComponent("Assets.car")
@@ -263,17 +290,28 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, i
         let metadata = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         try metadata.write(to: infoPlist(app), options: .atomic)
 
-        let sources = try files.contentsOfDirectory(at: native, includingPropertiesForKeys: nil)
+        var sources = try files.contentsOfDirectory(at: native, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+        // A local signing team replaces the compiled constant. The helper never reads its team at runtime.
+        if let team {
+            let teamSource = app.deletingLastPathComponent().appendingPathComponent("HelperTeam.swift")
+            try Data("let helperTeam = \"\(team)\"\n".utf8).write(to: teamSource)
+            sources = sources.map { URL(fileURLWithPath: $0).lastPathComponent == "HelperTeam.swift" ? teamSource.path : $0 }
+        }
         var args = ["swiftc", "-O", "-swift-version", "5", "-target", "arm64-apple-macosx14.0"]
         if selfTest {
             args += ["-D", "SELF_TEST_BUILD"]
-            let fixtures = native.appendingPathComponent("fixtures/cloud-certificates.json")
-            try files.copyItem(at: fixtures, to: bundleIcon(app).deletingLastPathComponent().appendingPathComponent(fixtures.lastPathComponent))
+            let fixtures = try files.contentsOfDirectory(at: native.appendingPathComponent("fixtures"), includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+            for fixture in fixtures {
+                try files.copyItem(at: fixture, to: bundleIcon(app).deletingLastPathComponent().appendingPathComponent(fixture.lastPathComponent))
+            }
         }
         try run("/usr/bin/xcrun", args + sources + ["-o", executable(app).path])
         if let identity {
-            var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity]
+            let generation = try require(info[generationKey] as? String, "The helper's Info.plist lacks \(generationKey).")
+            var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity,
+                           "--requirements", "=designated => " + designatedRequirement(team: team ?? releaseTeam, generation: generation)]
             if let profile {
                 let embedded = app.appendingPathComponent("Contents/embedded.provisionprofile")
                 try files.copyItem(at: URL(fileURLWithPath: profile), to: embedded)
@@ -281,7 +319,7 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, i
                 let decoded = stage.appendingPathComponent("profile.plist")
                 try run("/usr/bin/security", ["cms", "-D", "-i", embedded.path, "-o", decoded.path])
                 let key = "com.apple.application-identifier"
-                let appID = try applicationIdentifier(in: plist(decoded))
+                let appID = try applicationIdentifier(in: plist(decoded), team: team ?? releaseTeam)
                 let path = stage.appendingPathComponent("entitlements.plist")
                 let data = try PropertyListSerialization.data(fromPropertyList: [key: appID], format: .xml, options: 0)
                 try data.write(to: path)
@@ -291,6 +329,11 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, i
         }
         try validate(app, signed: !selfTest)
     }
+}
+
+func require<T>(_ value: T?, _ message: String) throws -> T {
+    guard let value else { throw BuildError(message) }
+    return value
 }
 
 func test(_ app: URL) throws {
@@ -305,16 +348,24 @@ func test(_ app: URL) throws {
         ["Platform": [platform], "Entitlements": ["com.apple.application-identifier": id]]
     }
     let explicitID = "TESTTEAM00.\(bundleID)"
-    guard try applicationIdentifier(in: profile(explicitID)) == explicitID,
-          try applicationIdentifier(in: profile("TESTTEAM00.*")) == explicitID else {
+    guard try applicationIdentifier(in: profile(explicitID), team: "TESTTEAM00") == explicitID,
+          try applicationIdentifier(in: profile("TESTTEAM00.*"), team: "TESTTEAM00") == explicitID else {
         throw BuildError("Expected a concrete helper application identifier.")
     }
-    for invalid in [profile("TESTTEAM00.com.example.other"), profile("TESTTEAM00.*", platform: "iOS"), profile(".*")] {
-        try rejects("The macOS provisioning profile must authorize \(bundleID).") { _ = try applicationIdentifier(in: invalid) }
+    for invalid in [profile("TESTTEAM00.com.example.other"), profile("TESTTEAM00.*", platform: "iOS"), profile(".*"),
+                    profile("OTHERTEAM0.\(bundleID)"), profile("TESTTEAM00.com.rome.computer-use")] {
+        try rejects("The macOS provisioning profile must authorize TESTTEAM00.\(bundleID).") {
+            _ = try applicationIdentifier(in: invalid, team: "TESTTEAM00")
+        }
+    }
+    guard validTeam(releaseTeam), !validTeam("4ywxb26f39"), !validTeam("4YWXB26F3"), !validTeam("4YWXB26F39\""),
+          designatedRequirement(team: releaseTeam, generation: "1") ==
+            #"identifier "com.rome.computer-use.helper" and anchor apple generic and certificate leaf[subject.OU] = "4YWXB26F39" and info[RomeHelperGeneration] = "1""# else {
+        throw BuildError("Expected the helper's designated requirement to name its team and generation.")
     }
     let root = try temporaryDirectory("/private/tmp/rome-native-build.XXXXXX", failure: "Cannot make test directory.")
     defer { try? files.removeItem(at: root) }
-    try testNodeHandshake(app, state: root)
+    try testNodeClient(app, state: root)
     let installed = root.appendingPathComponent(appName, isDirectory: true)
     try rejects("The arm64 helper app or its executable is missing.") { try validate(installed, release: true) }
     try rejects("A compile-only helper cannot be released or installed.") { try validate(app, release: true) }
@@ -348,83 +399,106 @@ func test(_ app: URL) throws {
         try data.write(to: infoPlist(candidate), options: .atomic)
     }
     try rejects("The release helper needs a valid Developer ID Application signature.") { try validate(installed, release: true) }
-    print("Bundle checks passed (icon, profile authorization, build lock, staging, atomic replacement, absent and unsigned release rejection).")
+    print("Bundle checks passed (icon, profile authorization, designated requirement, build lock, staging, atomic replacement, absent and unsigned release rejection).")
 }
 
-func testNodeHandshake(_ app: URL, state: URL) throws {
+// A Node client speaks protocol 2 to a helper serving the fixture state on a real socket.
+func testNodeClient(_ app: URL, state: URL) throws {
     let source = #"""
         import assert from 'node:assert/strict';
         import { spawn } from 'node:child_process';
-        import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
         import { once } from 'node:events';
-        import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+        import { existsSync, mkdirSync } from 'node:fs';
         import { createConnection } from 'node:net';
         import { setTimeout as delay } from 'node:timers/promises';
 
-        const [executable, state] = process.argv.slice(1);
-        const socketPath = state + '/helper.sock';
-        const key = randomBytes(32);
-        const nonce = randomBytes(32).toString('base64');
-        const mac = (...fields) => createHmac('sha256', key)
-          .update(['rome-computer-use-v1', ...fields].join('\n')).digest();
-        writeFileSync(state + '/bootstrap.json', JSON.stringify({
-          secret: key.toString('hex'), hostPid: process.pid, hostExecutable: realpathSync(process.execPath),
-        }), { flag: 'wx', mode: 0o600 });
-
-        const helper = spawn(executable, ['--self-test-server', state, 'allow'], { stdio: 'inherit' });
+        const [executable, root] = process.argv.slice(1);
+        const run = root + '/run';
+        mkdirSync(run, { mode: 0o700 });
+        const socketPath = run + '/helper.sock';
+        const helper = spawn(executable, ['--self-test-server', run, 'any-caller'], { stdio: 'inherit' });
         const exited = once(helper, 'exit');
         exited.catch(() => {});
-        let socket;
-        const timeout = setTimeout(() => {
-          socket?.destroy(new Error('Node handshake timed out'));
-          helper.kill('SIGKILL');
-        }, 6_000);
-        try {
-          for (let attempt = 0; attempt < 200; attempt++) {
+        const timeout = setTimeout(() => helper.kill('SIGKILL'), 8_000);
+
+        async function connect() {
+          for (let attempt = 0; attempt < 300; attempt++) {
             if (existsSync(socketPath)) {
-              socket = createConnection(socketPath);
+              const socket = createConnection(socketPath);
               try {
                 await once(socket, 'connect');
-                break;
+                return socket;
               } catch (error) {
                 socket.destroy();
-                socket = undefined;
                 if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED') throw error;
               }
             }
             await delay(10);
           }
-          assert(socket, 'Connect to helper.');
-          const body = Buffer.from(JSON.stringify({
-            v: 1, id: 'node-host', method: 'hello',
-            params: { nonce, proof: mac('host', process.pid, nonce).toString('base64') },
-          }));
-          const header = Buffer.alloc(8);
-          header.writeUInt32BE(body.length);
-          socket.write(Buffer.concat([header, body]));
+          throw new Error('Connect to helper.');
+        }
 
-          let frame = Buffer.alloc(0);
-          for await (const chunk of socket) {
-            frame = Buffer.concat([frame, chunk]);
-            if (frame.length >= 8 && frame.length >= 8 + frame.readUInt32BE(0)) break;
-          }
-          assert(frame.length >= 8, 'Receive handshake frame.');
-          assert.equal(frame.readUInt32BE(0), frame.length - 8);
-          assert.equal(frame.readUInt32BE(4), 0);
-          const { v, id, ok, result } = JSON.parse(frame.subarray(8));
-          assert.equal(v, 1);
-          assert.equal(id, 'node-host');
-          assert.equal(ok, true);
-          const { instance, helperPid: pid, helperProof: proof } = result;
-          assert(Number.isSafeInteger(pid) && pid > 0);
-          assert.match(instance, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
-          assert(timingSafeEqual(Buffer.from(proof, 'base64'), mac('helper', process.pid, pid, nonce, instance)));
-          assert.equal(pid, helper.pid);
+        function client(socket) {
+          let buffer = Buffer.alloc(0);
+          const waiting = [];
+          const frames = [];
+          let ended = false;
+          socket.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk]);
+            while (buffer.length >= 8 && buffer.length >= 8 + buffer.readUInt32BE(0) + buffer.readUInt32BE(4)) {
+              const length = buffer.readUInt32BE(0);
+              frames.push(JSON.parse(buffer.subarray(8, 8 + length)));
+              buffer = buffer.subarray(8 + length + buffer.readUInt32BE(4));
+            }
+            while (frames.length && waiting.length) waiting.shift()(frames.shift());
+          });
+          socket.on('close', () => { ended = true; while (waiting.length) waiting.shift()(null); });
+          return {
+            send(message) {
+              const body = Buffer.from(JSON.stringify(message));
+              const header = Buffer.alloc(8);
+              header.writeUInt32BE(body.length);
+              socket.write(Buffer.concat([header, body]));
+            },
+            next() {
+              if (frames.length) return Promise.resolve(frames.shift());
+              if (ended) return Promise.resolve(null);
+              return new Promise((resolve) => waiting.push(resolve));
+            },
+          };
+        }
+
+        try {
+          const old = client(await connect());
+          old.send({ v: 1, id: 'old', method: 'hello', params: {} });
+          assert.deepEqual(await old.next(), {
+            v: 2, id: 'old', ok: false, error: { code: 'upgrade_required', helperProtocol: 2, update: 'caller' },
+          });
+          assert.equal(await old.next(), null, 'The helper closes an old caller.');
+
+          const peer = client(await connect());
+          peer.send({ v: 2, id: 'h', method: 'hello', params: { protocol: 2, caller: { kind: 'cli', version: '0.2.0' } } });
+          const hello = await peer.next();
+          assert.equal(hello.ok, true);
+          assert.equal(hello.result.via, 'any_caller');
+          assert.match(hello.result.stopMark, /^[A-Za-z0-9_-]{22}$/);
+          peer.send({ v: 2, id: 's', method: 'state' });
+          const state = await peer.next();
+          assert.deepEqual(state.result, {
+            switch: true, allowAnyCaller: true, permissions: { accessibility: true, screenRecording: true },
+            lease: 'idle', stopMark: hello.result.stopMark,
+          });
+          const lease = { chat: 'chat-1', turn: 'turn-1', message: 'message-1', mark: hello.result.stopMark };
+          peer.send({ v: 2, id: 'w', method: 'windows', params: { lease } });
+          assert.deepEqual((await peer.next()).error, { code: 'desktop_disabled' });
+          peer.send({ v: 2, id: 'r', method: 'release', params: { lease } });
+          assert.deepEqual((await peer.next()).result, { released: true });
+          helper.kill('SIGTERM');
           assert.deepEqual(await exited, [0, null]);
-          console.log(`Node ${process.versions.node} completed the handshake without using the helper PID in the request.`);
+          assert.equal(existsSync(socketPath), false, 'The helper removes its socket.');
+          console.log(`Node ${process.versions.node} spoke protocol 2 to the helper.`);
         } finally {
           clearTimeout(timeout);
-          socket?.destroy();
           if (helper.exitCode === null && helper.signalCode === null) helper.kill('SIGKILL');
           await exited.catch(() => {});
         }
@@ -441,7 +515,8 @@ func main() throws {
     while let option = args.first {
         args.removeFirst()
         if ["--self-test-build", "--release"].contains(option), flags.insert(option).inserted { continue }
-        guard ["--app", "--source", "--identity", "--provisioning-profile", "--icon", "--assets-car"].contains(option), options[option] == nil,
+        guard ["--app", "--source", "--identity", "--provisioning-profile", "--team", "--icon", "--assets-car"].contains(option),
+              options[option] == nil,
               let value = args.first, !value.hasPrefix("--") else { throw BuildError("Invalid option \(option).") }
         options[option] = value
         args.removeFirst()
@@ -450,10 +525,11 @@ func main() throws {
         repository.appendingPathComponent(".scratch/rome-node-native/\(appName)", isDirectory: true)
     let buildOptions = Set(options.keys).subtracting(["--app"])
     switch command {
-    case "build" where buildOptions.isSubset(of: ["--identity", "--provisioning-profile", "--icon", "--assets-car"]) &&
+    case "build" where buildOptions.isSubset(of: ["--identity", "--provisioning-profile", "--team", "--icon", "--assets-car"]) &&
         flags.isSubset(of: ["--self-test-build"]):
         try build(output, selfTest: flags.contains("--self-test-build"), identity: options["--identity"],
-                  profile: options["--provisioning-profile"], iconPath: options["--icon"], assetsPath: options["--assets-car"])
+                  profile: options["--provisioning-profile"], team: options["--team"], iconPath: options["--icon"],
+                  assetsPath: options["--assets-car"])
         print(output.path)
     case "verify" where buildOptions.isEmpty && (flags.isEmpty || flags == ["--release"] || flags == ["--self-test-build"]):
         try validate(output, signed: !flags.contains("--self-test-build"), release: flags.contains("--release"))

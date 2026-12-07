@@ -1,17 +1,38 @@
-import CryptoKit
 import Darwin
 import Darwin.libproc
 import Darwin.sys.proc_info
 import Foundation
 import Security
 
+enum FailureDetail: Equatable, Sendable {
+    case string(String), int(Int), bool(Bool), strings([String])
+
+    var json: Any {
+        switch self {
+        case .string(let value): value
+        case .int(let value): value
+        case .bool(let value): value
+        case .strings(let value): value
+        }
+    }
+}
+
 struct Failure: Error {
     let code: String
     let occluder: WindowOccluder?
+    let details: [String: FailureDetail]
 
-    init(_ code: String, occluder: WindowOccluder? = nil) {
+    init(_ code: String, occluder: WindowOccluder? = nil, details: [String: FailureDetail] = [:]) {
         self.code = code
         self.occluder = occluder
+        self.details = details
+    }
+
+    static func leaseEnded(_ reason: String) -> Self { Self("lease_ended", details: ["reason": .string(reason)]) }
+
+    var reason: String? {
+        if case .string(let reason)? = details["reason"] { return reason }
+        return nil
     }
 }
 
@@ -89,28 +110,38 @@ struct Peer {
         let isAdHoc: Bool
     }
 
+    struct Credentials {
+        let uid: uid_t
+        let gid: gid_t
+        let pid: pid_t
+        let token: audit_token_t
+    }
+
     let identity: ProcessIdentity
     let audit: Data
     let signingSummary: SigningSummary?
 
-    static func authenticate(_ fd: Int32, expecting expected: ProcessIdentity, signed: Bool) throws -> Self {
+    // The kernel's record of the process at the other end of a connected Unix socket.
+    static func credentials(_ fd: Int32) -> Credentials? {
         var uid: uid_t = 0, gid: gid_t = 0, pid: pid_t = 0
         var token = audit_token_t()
         var pidSize = socklen_t(MemoryLayout.size(ofValue: pid))
         var tokenSize = socklen_t(MemoryLayout.size(ofValue: token))
-        guard getpeereid(fd, &uid, &gid) == 0, uid == getuid(), uid == expected.uid,
-              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0,
-              pidSize == MemoryLayout.size(ofValue: pid), pid == expected.pid,
+        guard getpeereid(fd, &uid, &gid) == 0,
+              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0, pidSize == MemoryLayout.size(ofValue: pid),
               getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
               tokenSize == MemoryLayout.size(ofValue: token),
-              token.val.1 == uid, token.val.2 == gid, token.val.5 == UInt32(pid),
-              token.val.7 == expected.generation.idVersion else {
-            throw Failure("peer_rejected")
-        }
+              token.val.1 == uid, token.val.2 == gid, token.val.5 == UInt32(pid) else { return nil }
+        return Credentials(uid: uid, gid: gid, pid: pid, token: token)
+    }
 
-        try expected.verify()
-        // Keep the token from authentication as a snapshot of the admitted peer.
-        let audit = withUnsafeBytes(of: token) { Data($0) }
+    // Accepts only a peer of this user whose audit token matches the process read by PID.
+    static func read(_ fd: Int32, signed: Bool) throws -> Self {
+        guard let credentials = credentials(fd), credentials.uid == getuid(),
+              let identity = try? ProcessIdentity.read(credentials.pid), identity.uid == credentials.uid,
+              credentials.token.val.7 == identity.generation.idVersion else { throw Failure("peer_rejected") }
+        // Keep the token from admission as a snapshot of the peer.
+        let audit = withUnsafeBytes(of: credentials.token) { Data($0) }
         var signingSummary: SigningSummary?
         if signed {
             var code: SecCode?
@@ -129,9 +160,25 @@ struct Peer {
             }
             signingSummary = SigningSummary(identifier: identifier, teamID: info[kSecCodeInfoTeamIdentifier as String] as? String,
                                             isAdHoc: flags.uint32Value & SecCodeSignatureFlags.adhoc.rawValue != 0)
-            try expected.verify()
         }
-        return Self(identity: expected, audit: audit, signingSummary: signingSummary)
+        try identity.verify()
+        return Self(identity: identity, audit: audit, signingSummary: signingSummary)
+    }
+
+    // The audit token names one process generation, so a PID reused after exec cannot pass for the app.
+    func satisfies(_ expression: String, hardenedRuntime: Bool) -> Bool {
+        var requirement: SecRequirement?
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var rawInfo: CFDictionary?
+        let attributes = [kSecGuestAttributeAudit as String: audit] as CFDictionary
+        guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess, let requirement,
+              SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              SecCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &rawInfo) == errSecSuccess,
+              let flags = (rawInfo as? [String: Any])?[kSecCodeInfoFlags as String] as? NSNumber else { return false }
+        return !hardenedRuntime || flags.uint32Value & SecCodeSignatureFlags.runtime.rawValue != 0
     }
 }
 
@@ -146,24 +193,6 @@ struct FileIdentity: Equatable {
     let inode: ino_t
 
     init(_ info: stat) { device = info.st_dev; inode = info.st_ino }
-}
-
-private struct Bootstrap: Decodable {
-    let secret: String
-    let hostPid: pid_t
-    let hostExecutable: String
-
-    func key() throws -> SymmetricKey {
-        let hex = Array(secret.utf8)
-        guard hex.count == 64, hex.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-            throw Failure("authentication_failed")
-        }
-        func nibble(_ byte: UInt8) -> UInt8 { byte <= 57 ? byte - 48 : byte - 87 }
-        let bytes = stride(from: 0, to: hex.count, by: 2).map { index in
-            nibble(hex[index]) << 4 | nibble(hex[index + 1])
-        }
-        return SymmetricKey(data: bytes)
-    }
 }
 
 final class StateDirectory: Sendable {
@@ -197,32 +226,6 @@ final class StateDirectory: Sendable {
         var info = stat()
         return lstat(path, &info) == 0 && info.st_uid == getuid() &&
             info.st_mode & (S_IFMT | 0o7777) == S_IFDIR | 0o700 && FileIdentity(info) == identity
-    }
-
-    func consumeBootstrap() throws -> (host: ProcessIdentity, key: SymmetricKey) {
-        let name = "bootstrap.json"
-        let input = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard input >= 0 else { throw Failure("authentication_failed") }
-        defer { close(input) }
-        var opened = stat(), current = stat()
-        guard fstat(input, &opened) == 0,
-              opened.st_uid == getuid(), opened.st_mode & (S_IFMT | 0o7777) == S_IFREG | 0o600,
-              opened.st_nlink == 1,
-              fstatat(fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-              FileIdentity(current) == FileIdentity(opened) else { throw Failure("authentication_failed") }
-
-        // The open descriptor keeps the file readable after it is consumed.
-        guard unlinkat(fd, name, 0) == 0, (1...16384).contains(opened.st_size),
-              let data = try? readBytes(input, count: Int(opened.st_size)) else {
-            throw Failure("authentication_failed")
-        }
-        var extra: UInt8 = 0
-        guard read(input, &extra, 1) == 0, let bootstrap = try? JSONDecoder().decode(Bootstrap.self, from: data),
-              bootstrap.hostExecutable.hasPrefix("/"), !bootstrap.hostExecutable.utf8.contains(0),
-              let executable = canonicalPath(bootstrap.hostExecutable),
-              let host = try? ProcessIdentity.read(bootstrap.hostPid),
-              host.uid == getuid(), host.executable == executable else { throw Failure("authentication_failed") }
-        return (host, try bootstrap.key())
     }
 
     func socketIdentity() -> FileIdentity? {

@@ -225,7 +225,7 @@ jobs:
             test "$helper_copies" = "$helper"
             test -x "$helper/Contents/MacOS/RomeComputerUse"
             test "$(lipo -archs "$helper/Contents/MacOS/RomeComputerUse")" = arm64
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = com.rome.computer-use
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = com.rome.computer-use.helper
           else
             test -z "$helper_copies"
           fi
@@ -235,7 +235,7 @@ jobs:
             if [ "$BUILD_ARCH" = arm64 ]; then
               codesign --verify --strict --verbose=2 "$helper"
               helper_signature="$(codesign --display --verbose=4 "$helper" 2>&1)"
-              printf '%s\n' "$helper_signature" | grep -Fx 'Identifier=com.rome.computer-use'
+              printf '%s\n' "$helper_signature" | grep -Fx 'Identifier=com.rome.computer-use.helper'
               printf '%s\n' "$helper_signature" | grep -q '^Authority=Developer ID Application:'
               helper_team="$(printf '%s\n' "$helper_signature" | sed -n 's/^TeamIdentifier=//p')"
               app_team="$(codesign --display --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
