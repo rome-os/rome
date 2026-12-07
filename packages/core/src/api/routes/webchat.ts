@@ -4847,9 +4847,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         inputState: existing.inputState,
       });
     }
-    // A guardian's message holds the stop marks Core has when it arrives, so a
-    // Stop on a Mac holds until the guardian speaks again.
-    if (canControlComputer(actor)) deps.stopMarks?.stamp(inputId);
+    // A guardian's own message holds the stop marks Core has when it arrives, so a
+    // Stop on a Mac holds until the guardian speaks again. Input another agent
+    // writes on their behalf, such as a Concierge task, gets no stamp, so it
+    // cannot lift a Stop.
+    if (canControlComputer(actor) && !saidBy) deps.stopMarks?.stamp(inputId);
     logInboundMessage({
       channel: "webchat",
       threadId: sessionId,

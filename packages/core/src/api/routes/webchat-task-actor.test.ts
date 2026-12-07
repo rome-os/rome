@@ -13,7 +13,7 @@ const visitor: SessionActor = { kind: "visitor", accountId: "v", email: "v@examp
 const speaker = { platform: "webchat", id: "core:concierge" };
 const body = { text: "inspect metadata, not a data request" };
 
-function harness(owner = "guardian") {
+function harness(owner = "guardian", stamp = rs.fn((_inputId: string) => {})) {
   let active = true;
   const inputs = new Map<string, { inputState: InputStatusEvent["state"]; turnId?: string }>();
   const rows = new Map([
@@ -120,6 +120,7 @@ function harness(owner = "guardian") {
     },
     guardianPerson: async () => null,
     sessionOpeningFor: () => ({}),
+    stopMarks: { stamp },
     concierge: {
       deps: {
         tasks: {
@@ -163,6 +164,13 @@ function harness(owner = "guardian") {
 }
 
 describe("webchat task actor admission without a database or provider", () => {
+  it("stamps no stop mark on a Concierge task input, so it cannot lift a Stop on a Mac", async () => {
+    const stamp = rs.fn((_inputId: string) => {});
+    const s = harness("guardian", stamp);
+    expect(await s.send()).toMatchObject({ ok: true });
+    expect(stamp).not.toHaveBeenCalled();
+  });
+
   it("hands the verified guardian through the actual post route to submit", async () => {
     const s = harness();
     expect(await s.send()).toMatchObject({ ok: true });
