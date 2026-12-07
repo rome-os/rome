@@ -347,18 +347,16 @@ describe("ConnectionsSection — Connected and Add", () => {
   });
 
   it("offers no Reconnect where the connection still works", () => {
+    // Rome's GitHub App on no repository: the guardian installs it on GitHub.
     renderSection([
       connection({
-        connectionKind: "linkedin",
-        grants: { session: "authorized" },
-        capabilities: {
-          chat: { state: "unlocked", degradation: { reason: "LinkedIn is slow.", retryAt: null } },
-          act: { state: "unsupported" },
-          watch: { state: "unsupported" },
-        },
+        connectionKind: "github_app",
+        grants: { user: "authorized" },
+        install: { url: "https://github.com/apps/rome/installations/new", installations: 0 },
       }),
     ]);
-    expect(within(attentionList()).getByRole("button", { name: "Open LinkedIn" })).toBeTruthy();
+    const tile = within(attentionList()).getByRole("button", { name: /^Open GitHub/ });
+    expect(within(tile).getByText("Working")).toBeTruthy();
     expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
   });
 
