@@ -38,4 +38,17 @@ describe("ScrollArea", () => {
     fireEvent.scroll(viewport.current!);
     expect(root.dataset.scrolling).toBe("");
   });
+
+  it("keeps showing the thumb while a flick scrolls on after the finger lifts", () => {
+    const viewport = createRef<HTMLDivElement>();
+    const { container } = render(
+      <ScrollArea viewportRef={viewport}>
+        <p>Content</p>
+      </ScrollArea>,
+    );
+    const root = container.querySelector<HTMLElement>("[data-slot=scroll-area]")!;
+    fireEvent.touchEnd(viewport.current!);
+    fireEvent.scroll(viewport.current!);
+    expect(root.dataset.scrolling).toBe("");
+  });
 });

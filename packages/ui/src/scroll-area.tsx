@@ -4,7 +4,7 @@ import { cn } from "./cn.js";
 
 /** How long the thumb stays after the last scroll, in ms. */
 const LINGER = 900;
-/** How long after a key, touch or wheel in the pane a scroll counts as the person's, in ms. */
+/** How long after a key, touch or wheel in the pane, or a finger lifting, a scroll counts as the person's, in ms. */
 const GESTURE = 1000;
 
 export interface ScrollAreaProps extends ComponentProps<typeof ScrollAreaPrimitive.Root> {
@@ -74,6 +74,11 @@ export function ScrollArea({
         onTouchMove={(event) => {
           onGesture();
           viewportProps?.onTouchMove?.(event);
+        }}
+        // A flick keeps scrolling after the finger lifts.
+        onTouchEnd={(event) => {
+          onGesture();
+          viewportProps?.onTouchEnd?.(event);
         }}
         onWheel={(event) => {
           onGesture();
