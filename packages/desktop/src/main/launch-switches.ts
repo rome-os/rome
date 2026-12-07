@@ -16,13 +16,23 @@ export const REFUSED_SWITCHES = [
   // any page at the dashboard origin.
   "ignore-certificate-errors",
   "ignore-certificate-errors-spki-list",
+  // The renderers lose the operating system sandbox. Electron turns
+  // ELECTRON_DISABLE_SANDBOX into this switch before the main script runs.
+  "no-sandbox",
   // TLS session keys and network logs expose sign-in traffic.
   "ssl-key-log-file",
   "log-net-log",
 ];
 
-/** Environment variables Chromium reads the same way, such as a TLS key log path. */
-export const REFUSED_ENV = ["SSLKEYLOGFILE"];
+/**
+ * Environment variables with the same reach: a TLS key log path, and Node's
+ * switch that accepts any certificate on the device connection to Rome Cloud.
+ */
+export const REFUSED_ENV = [
+  "SSLKEYLOGFILE",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "ELECTRON_DISABLE_SANDBOX",
+];
 
 /**
  * The refused switches (`--name`) and environment variables a packaged build

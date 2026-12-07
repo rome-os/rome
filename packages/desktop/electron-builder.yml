@@ -16,13 +16,17 @@ files:
   - "!**/node_modules/koffi/build/koffi/!(darwin_*)/**"
 extraMetadata:
   main: dist/main/index.js
-asar: true
+# Only the native binaries leave app.asar, where library validation covers
+# them. Smart unpacking would also move their packages' JavaScript out of the
+# archive, beyond the integrity check.
+asar:
+  smartUnpack: false
 # The only native module, better-sqlite3, ships as native/better_sqlite3.node
 # (scripts/rebuild-native.mjs). Rebuilding node_modules would only recompile
 # the workspace copy that Rome Core uses, which the app never loads.
 npmRebuild: false
 asarUnpack:
-  - "native/**/*.node"
+  - "**/*.node"
 extraResources:
   - from: native/
     to: native/
