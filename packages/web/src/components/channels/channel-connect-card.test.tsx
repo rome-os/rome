@@ -477,7 +477,7 @@ describe("ChannelConnectCard — custom components", () => {
 
     const img = (await screen.findByAltText("二维码")) as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
-    expect(screen.getByText("扫码创建应用")).toBeTruthy();
+    expect(screen.getByText("用飞书 App 扫码")).toBeTruthy();
     expect(screen.getByText(/使用飞书或 Lark 手机客户端扫描此二维码/)).toBeTruthy();
     expect(screen.getByText(`二维码将于 ${expectedTime} 过期。`)).toBeTruthy();
     expect(screen.queryByText(new RegExp(expiresAt))).toBeNull();

@@ -44,6 +44,9 @@ export function TileConnect({
   // or the dialog.
   const [started, setStarted] = useState(false);
   const [dialog, setDialog] = useState(false);
+  // Whether the guardian took the other way through the setup's first form.
+  const [other, setOther] = useState(false);
+  const presets = config?.presets;
 
   const setup = useSetup({
     idOrKind: slot?.connectionId ?? config?.service ?? card.service,
@@ -69,6 +72,18 @@ export function TileConnect({
   });
 
   const state = started ? setup.state : null;
+  // The first form a tile answers by itself, unless the guardian chose the
+  // other way.
+  const presetForm =
+    presets !== undefined && state?.status === "awaiting-input" && state.form.id === presets.form;
+  const answered = useRef<string | null>(null);
+  const { submit } = setup;
+  useEffect(() => {
+    if (!presetForm || other || !setup.cid || answered.current === setup.cid) return;
+    answered.current = setup.cid;
+    submit(presets.answers);
+  }, [presetForm, other, setup.cid, presets, submit]);
+
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
   useEffect(() => {
@@ -94,6 +109,7 @@ export function TileConnect({
     opened.current = null;
     setStarted(false);
     setDialog(false);
+    setOther(false);
     setBlockedPage(null);
     reset();
   }, [ended, failure, onFlash, reset]);
@@ -107,6 +123,7 @@ export function TileConnect({
   const connect = () => {
     if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
+    setOther(false);
     setStarted(true);
     setup.start();
   };
@@ -156,7 +173,11 @@ export function TileConnect({
           </div>
         </DialogHeader>
         <DialogBody>
-          {setup.state && setup.state.status !== "done" ? (
+          {presetForm && !other ? (
+            <div className="flex justify-center py-6">
+              <Spinner label={t("common.connecting")} />
+            </div>
+          ) : setup.state && setup.state.status !== "done" ? (
             <SetupRenderer
               state={setup.state}
               busy={setup.busy}
@@ -167,6 +188,22 @@ export function TileConnect({
               renderPresenting={config?.renderPresenting}
               labels={{ submit: t("common.connect") }}
               plain
+              preset={presetForm && other ? presets.other.answers : undefined}
+              aside={
+                presets && !other ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    onClick={() => {
+                      setOther(true);
+                      setup.start(true);
+                    }}
+                  >
+                    {t(presets.other.labelKey)}
+                  </Button>
+                ) : undefined
+              }
             />
           ) : null}
         </DialogBody>

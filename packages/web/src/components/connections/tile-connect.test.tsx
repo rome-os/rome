@@ -206,6 +206,58 @@ describe("TileConnect", () => {
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
   });
 
+  it("shows Feishu's QR code first, with an existing app as the other way", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+          { name: "domain", label: "Domain", secret: false, options: ["feishu", "lark"] },
+        ],
+      },
+    };
+    const qr: SetupState = {
+      status: "presenting",
+      view: {
+        id: "feishu.qr",
+        title: "Scan to create the agent app",
+        links: [{ id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" }],
+      },
+    };
+    const answers: unknown[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) return json({ cid: `cid-${answers.length}`, state: modeForm });
+      if (url.endsWith("/input")) {
+        answers.push(JSON.parse(String(init?.body)).answers);
+        return json({ accepted: true, state: qr });
+      }
+      return json({ state: qr });
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    expect(
+      await within(dialog).findByRole("img", { name: "Scan with the Feishu app" }),
+    ).toBeTruthy();
+    expect(answers).toEqual([{ mode: "agent-ready", domain: "feishu" }]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use an existing app" }));
+
+    await within(dialog).findByText("Domain");
+    expect(within(dialog).queryByText("Setup method")).toBeNull();
+    expect(answers).toHaveLength(1);
+  });
+
   it("waits on the tile for a setup that needs nothing from the guardian", async () => {
     const server = fakeSetups({
       status: "presenting",

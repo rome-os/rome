@@ -7,7 +7,7 @@
  * standard renderer.
  */
 
-import { useId, useState, type ComponentType, type ReactElement } from "react";
+import { useId, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Spinner } from "@rome-os/ui/spinner";
@@ -42,6 +42,11 @@ export interface SetupRenderProps {
   /** Shows only what the guardian acts on: the fields, a QR code, links and
    *  the buttons, with no instructions, notes or how-to steps. */
   plain?: boolean;
+  /** Answers given ahead for some of a form's fields: those fields stay
+   *  hidden, and their answers go with the guardian's. */
+  preset?: Record<string, string>;
+  /** Shown under a plain view, above its buttons. */
+  aside?: ReactNode;
 }
 
 /** Generic button/heading labels; server copy carries everything else. */
@@ -191,7 +196,9 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const setField = (name: string, value: string): void =>
     setValues((prev) => ({ ...prev, [name]: value }));
 
-  const complete = form.fields.every((f) => (values[f.name] ?? "").trim().length > 0);
+  const fields = form.fields.filter((field) => !(props.preset && field.name in props.preset));
+  const complete = fields.every((f) => (values[f.name] ?? "").trim().length > 0);
+  const submit = () => props.onSubmit({ ...props.preset, ...values });
   const { plain } = props;
   const instructions =
     form.instructions && !plain ? translateFormText("instructions", form.instructions) : undefined;
@@ -202,7 +209,7 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
       {instructions && <p className="text-aux text-muted-foreground">{instructions}</p>}
       {plain ? null : <StepList steps={form.steps} />}
       <LinkList links={form.links} />
-      {form.fields.map((field) => {
+      {fields.map((field) => {
         const fieldLabel = translateFormText(`fields.${field.name}.label`, field.label);
         const fieldDescription =
           field.description && !plain
@@ -263,13 +270,13 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
           <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
             {labels.cancel}
           </Button>
-          <Button onClick={() => props.onSubmit(values)} disabled={props.busy || !complete}>
+          <Button onClick={submit} disabled={props.busy || !complete}>
             {props.busy && <Spinner data-icon="inline-start" label={labels.submit} />}
             {labels.submit}
           </Button>
         </div>
       ) : (
-        <Button size="sm" onClick={() => props.onSubmit(values)} disabled={props.busy || !complete}>
+        <Button size="sm" onClick={submit} disabled={props.busy || !complete}>
           {labels.submit}
         </Button>
       )}
@@ -378,6 +385,7 @@ function PlainPresenting(
         </p>
       )}
       <LinkList links={links} />
+      {props.aside}
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
       <div className="flex w-full justify-end pt-2">
         <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
