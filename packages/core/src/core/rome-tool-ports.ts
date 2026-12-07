@@ -61,6 +61,8 @@ export interface RomeToolPortsDeps {
   deviceState?: (kind: string, turn: LiveTurn) => DeviceKindState | undefined;
   /** The guardian's language (`en`, `zh-CN`), which a device connect card's words follow. */
   guardianLanguage?: () => Promise<string | null>;
+  /** Whether a connection of `kind` gives Rome access, working or broken. */
+  connected?: (kind: string) => boolean;
 }
 
 export interface RomeToolPorts {
@@ -303,6 +305,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           deviceState: (kind) =>
             deps.deviceState?.(kind, { askingDeviceId: askingDeviceOf(turn.threadContext()) }),
           language: deps.guardianLanguage,
+          connected: deps.connected,
           devicesOnly: provided.some((tool) => tool.name === "connect_card"),
         }),
         ...shareLocationTools({

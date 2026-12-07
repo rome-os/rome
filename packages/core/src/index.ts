@@ -1687,6 +1687,8 @@ async function main() {
           return typeof stored === "string" ? stored : null;
         },
         deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
+        connected: (kind) =>
+          connectionRegistry.find(kind).some((connection) => connection.state() !== null),
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),

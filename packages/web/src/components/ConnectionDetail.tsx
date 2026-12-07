@@ -11,7 +11,9 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
 import { Section, SectionHeader, SectionHeading } from "@rome-os/ui/page";
-import { useId } from "react";
+import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -65,7 +67,9 @@ export function ConnectionDetailBody({
         const showAvailableToAdd = isSecondary && slot.state === null;
         const role = isSecondary ? "secondary" : "primary";
         return (
-          <div key={slot.key} className="space-y-2">
+          // Keyed by service too: the one GitHub card swaps which connection
+          // it shows once one of the two connects.
+          <div key={`${card.service}:${slot.key}`} className="space-y-2">
             {showAvailableToAdd && <AvailableToAddLabel />}
             <SlotEntry
               card={card}
@@ -95,7 +99,71 @@ export function ConnectionDetailBody({
     </div>
   );
 
-  return card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body;
+  // One wrapper whether or not Advanced shows, so the connection above it
+  // keeps its state when Advanced goes as it connects: in the desktop shell
+  // its section goes on to GitHub's install page once the count arrives.
+  return (
+    <div className="space-y-6">
+      {card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body}
+      {card.advanced ? (
+        <AdvancedConnection card={card.advanced} onRefresh={onRefresh} onFlash={onFlash} />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Another way to connect the card's service, folded away by default: the
+ * GitHub card's OAuth app. It opens by itself while a connect through it is
+ * under way, so a guardian back from GitHub sees where it stands.
+ */
+function AdvancedConnection({
+  card,
+  onRefresh,
+  onFlash,
+}: {
+  card: ConnectionCard;
+  onRefresh: () => void;
+  onFlash: (message: string) => void;
+}) {
+  const { t } = useTranslation("settings");
+  const slot = card.slots[0];
+  const [open, setOpen] = useState(() => slot?.activeSetupCid != null);
+  const panelId = useId();
+  if (!slot) return null;
+  return (
+    <section className="space-y-3">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t("connections.oauth.advanced.toggle")}
+        <ChevronDown
+          data-icon="inline-end"
+          className={open ? "rotate-180 transition-transform" : "transition-transform"}
+          aria-hidden
+        />
+      </Button>
+      {open && (
+        <div id={panelId} className="space-y-3">
+          <p className="text-ui text-muted-foreground">
+            {t(`connections.oauth.advanced.${card.service}`)}
+          </p>
+          <OAuthConnectionSection
+            card={card}
+            slot={slot}
+            role="primary"
+            onRefresh={onRefresh}
+            onFlash={onFlash}
+          />
+        </div>
+      )}
+    </section>
+  );
 }
 
 /** One account's chat rules, under a heading of its own. */

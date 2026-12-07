@@ -5,9 +5,13 @@ every repository the guardian can reach, and the token never expires.
 `github_app` is Rome's GitHub App: it reaches only the repositories where the
 app is installed, with the permissions the app was registered with, and its
 user access token lasts 8 hours. Only one of the two can be connected; setup of
-one is refused while the other is connected. The `github_app` card is opt-in
-under `SHOW_GITHUB_APP_OAUTH` until a real install, connect, renewal and follow
-are verified.
+one is refused while the other is connected. The `github_app` connection is
+opt-in under `SHOW_GITHUB_APP_OAUTH` until a real install, connect, renewal and
+follow are verified. Once it is offered, Settings → Connections shows both as one
+GitHub card: the GitHub App's Connect first, the OAuth app under "Advanced"
+while neither is connected, and whichever is connected once one is. A connect
+card in a chat asked for `github` connects the GitHub App too, unless the OAuth
+app is already connected.
 
 Rome Cloud brokers the user access token with GitHub's web application flow,
 with `state` and PKCE, and renews it with the refresh token. Each refresh

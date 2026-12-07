@@ -25,6 +25,7 @@ import {
   showCardDescription,
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
+import { githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import type { SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
@@ -2219,9 +2220,20 @@ export async function buildConciergeTools(
           const named = connectors.filter(
             (entry) => entry.label.toLowerCase() === wanted.toLowerCase(),
           );
-          const connector =
+          const asked =
             connectors.find((entry) => entry.service === wanted) ??
             (named.length === 1 ? named[0] : undefined);
+          // GitHub connects through Rome's GitHub App, as Settings offers it
+          // first, unless Rome's OAuth app is the GitHub connection already there.
+          const githubApp = connectors.find((entry) => entry.service === "github_app");
+          const connector =
+            asked?.service === "github" &&
+            githubConnectKind({
+              oauthConnected: asked.state !== null,
+              appOffered: githubApp !== undefined,
+            }) === "github_app"
+              ? githubApp
+              : asked;
           if (!connector) {
             throw new Error(
               named.length > 0

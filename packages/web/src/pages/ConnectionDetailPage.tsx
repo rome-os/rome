@@ -11,7 +11,7 @@ import { useSettingsBack } from "@/hooks/use-settings-back";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { accountRoute, buildConnectionCards } from "@/lib/connection-cards";
+import { accountRoute, buildConnectionCards, cardRoute } from "@/lib/connection-cards";
 import { connectionsRefreshInterval, fetchConnections } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
@@ -132,6 +132,18 @@ export default function ConnectionDetailPage() {
     return (
       <Navigate
         to={folded ? `${BACK_TO_LIST}/${encodeURIComponent(folded.route)}` : BACK_TO_LIST}
+        replace
+      />
+    );
+  }
+  // Connecting GitHub by repository returns to its own route, which the one
+  // GitHub card now holds.
+  const route = serviceId ? cardRoute(cards, serviceId) : serviceId;
+  if (route !== serviceId) {
+    const query = searchParams.toString();
+    return (
+      <Navigate
+        to={`${BACK_TO_LIST}/${encodeURIComponent(route ?? "")}${query ? `?${query}` : ""}`}
         replace
       />
     );

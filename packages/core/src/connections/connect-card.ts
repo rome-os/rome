@@ -2,6 +2,7 @@ import { WIDGET_UI_ICONS, type WidgetUi, type WidgetUiIcon } from "@rome-os/app-
 import { promptCardUi } from "@rome/api-types/prompt-card";
 import {
   getEnabledOAuthProviders,
+  githubConnectKind,
   isOAuthProvider,
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
@@ -246,6 +247,8 @@ export interface ConnectCardSources {
   language?: () => Promise<string | null>;
   /** Only device kinds, beside a session's own card for the rest. */
   devicesOnly?: boolean;
+  /** Whether a connection of `kind` gives Rome access, working or broken. */
+  connected?: (kind: string) => boolean;
 }
 
 /** The connect card for the kind `input` names, or why there is none. */
@@ -256,7 +259,17 @@ export async function connectCardRequest(
   const devices = sources.devices ?? [];
   const parsed = parseConnectServiceInput(input, devices, { devicesOnly: sources.devicesOnly });
   if (!parsed.ok) return { status: "refused", error: parsed.error };
-  if (!parsed.device) return oauthCardRequest(parsed.kind);
+  if (!parsed.device) {
+    // GitHub connects through Rome's GitHub App, as Settings offers it first.
+    const kind =
+      parsed.kind === "github"
+        ? githubConnectKind({
+            oauthConnected: sources.connected?.("github") ?? false,
+            appOffered: connectableKinds().includes("github_app"),
+          })
+        : parsed.kind;
+    return oauthCardRequest(kind);
+  }
   // A device kind that already works needs no card: read as it stands now.
   const now = sources.deviceState?.(parsed.kind);
   if (now?.state === "working") {

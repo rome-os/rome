@@ -53,6 +53,8 @@ export function connectServiceTools(input: {
   /** The guardian's language, which a device card's words follow. */
   language?: () => Promise<string | null>;
   devicesOnly?: boolean;
+  /** Whether a connection of `kind` gives Rome access, working or broken. */
+  connected?: (kind: string) => boolean;
 }): RomeTool[] {
   const widgetsShow = input.widgets === "card";
   const devices = input.devices ?? [];
@@ -89,6 +91,7 @@ export function connectServiceTools(input: {
           deviceState: input.deviceState,
           language: input.language,
           devicesOnly: input.devicesOnly,
+          connected: input.connected,
         });
         if (request.status === "refused") {
           return { content: [{ type: "text", text: request.error }], isError: true };
