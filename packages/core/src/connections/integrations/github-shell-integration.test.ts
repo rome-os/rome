@@ -38,8 +38,8 @@ function mockGhSuccess() {
     child.stdin = { end: rs.fn() };
     child.kill = rs.fn();
     let code = 0;
-    if (command === "git" && args[2] === "--get") {
-      const value = gitConfig.get(args[3]);
+    if (command === "git" && args.includes("--get")) {
+      const value = gitConfig.get(args[args.length - 1]);
       if (value === undefined) code = 1;
       else queueMicrotask(() => child.stdout.emit("data", `${value}\n`));
     } else if (command === "git") {
@@ -52,7 +52,7 @@ function mockGhSuccess() {
 
 function gitConfigWrites() {
   return childProcess.spawn.mock.calls.filter(
-    ([command, args]) => command === "git" && args[2] !== "--get",
+    ([command, args]) => command === "git" && !args.includes("--get"),
   );
 }
 
@@ -160,6 +160,12 @@ describe("github shell integration", () => {
     );
 
     expect(gitConfigWrites()).toEqual([]);
+    // An identity kept in an included file counts as set.
+    expect(childProcess.spawn).toHaveBeenCalledWith(
+      "git",
+      ["config", "--global", "--includes", "--get", "user.email"],
+      expect.any(Object),
+    );
     expect(Object.fromEntries(gitConfig)).toEqual({
       "user.name": "Mona Lisa",
       "user.email": "mona@example.com",

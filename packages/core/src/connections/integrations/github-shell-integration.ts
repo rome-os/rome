@@ -94,8 +94,11 @@ async function configureGitIdentity(profile: ProfileRecord): Promise<void> {
   const identity = githubNoreplyIdentity(profile);
   if (!identity) return;
   for (const [key, value] of Object.entries(identity)) {
-    // `git config --get` exits 1 when the key is unset.
-    const current = await runCli("git", ["config", "--global", "--get", key]).catch(() => "");
+    // `git config --get` exits 1 when the key is unset. `--includes` reads an
+    // identity kept in an included file too, which `--global` skips by default.
+    const current = await runCli("git", ["config", "--global", "--includes", "--get", key]).catch(
+      () => "",
+    );
     if (current.trim()) continue;
     await runCli("git", ["config", "--global", key, value]);
   }
