@@ -90,11 +90,11 @@ final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
     // How many operations passed the gate and would have sent input.
     var dispatched: Int { lock.withLock { dispatches } }
 
-    func perform(_ request: Request, body: Data) throws -> Data {
+    func perform(_ request: Request, body: Data) throws -> WindowOutcome {
         try gate.check()
         if let failure = lock.withLock({ failure }) { throw failure }
         lock.withLock { dispatches += 1 }
-        return try Wire.reply(request.id, result: ["dispatched": true])
+        return WindowOutcome(frame: try Wire.reply(request.id, result: ["dispatched": true]), succeeded: true)
     }
 
     func end() { lock.withLock { endCount += 1 } }
@@ -224,8 +224,10 @@ final class AccessFixture: @unchecked Sendable {
     // Runs the operation the way the server's window worker does, and returns the refusal it reports.
     func run(_ ticket: LeaseTicket, _ method: String = "observe") -> Failure? {
         var error: Error?
-        do { _ = try ticket.executor.perform(try Self.request(method), body: Data()) } catch let failure { error = failure }
-        return broker.finishWindowCall(ticket, method: method, error: error)
+        var succeeded = false
+        do { succeeded = try ticket.executor.perform(try Self.request(method), body: Data()).succeeded }
+        catch let failure { error = failure }
+        return broker.finishWindowCall(ticket, method: method, succeeded: succeeded, error: error)
     }
 
     func hello(_ id: UInt64, protocol version: Int = 2, ask: Bool? = nil) throws -> [String: Any] {
@@ -769,6 +771,17 @@ extension SelfTest {
         failed.advance(2 * minute)
         failed.broker.tick()
         try expect(held.gate.endReason == "session_expired", "a failed action is not activity")
+
+        // The fresh process of an execution handoff answers a failure as a frame, not an error.
+        let forwarded = AccessFixture()
+        let forwarding = forwarded.connect(romeApp: true)
+        let kept = try forwarded.call(forwarding)
+        forwarded.advance(29 * minute)
+        try expect(forwarded.broker.finishWindowCall(kept, method: "act", succeeded: false, error: nil) == nil,
+                   "a forwarded failure frame is sent unchanged")
+        forwarded.advance(2 * minute)
+        forwarded.broker.tick()
+        try expect(kept.gate.endReason == "session_expired", "a failure forwarded from an execution handoff is not activity")
     }
 
     func leaseEnds() throws {
@@ -1155,15 +1168,21 @@ extension SelfTest {
         let origins: Set<BlockedOrigin> = [try require(BlockedOrigin("https://rome.example.org:8443"), "origin")]
         let request = try Wire.frame(["v": 2, "id": "test", "method": "windows"])
         let response = try Wire.reply("test", result: ["windows": []])
-        try sendBytes(client, Data(count: 4) + response)
+        try sendBytes(client, Data([ExecutionHandoff.Status.succeeded.rawValue]) + Data(count: 4) + response)
         let forwarded = try execution.execute(Data(request.dropFirst(8)), origins: origins, gate: gate)
         let header = try readBytes(client, count: 8)
         let (length, _) = try Wire.lengths(header, request: true)
         let sent = try JSONSerialization.jsonObject(with: readBytes(client, count: length)) as? [String: Any]
-        try expect(forwarded == response && sent?["method"] as? String == "windows" &&
+        try expect(forwarded.frame == response && forwarded.succeeded && sent?["method"] as? String == "windows" &&
                    sent?["blockedOrigins"] as? [String] == ["https://rome.example.org:8443"],
                    "the private socket forwards the request with the blocked origins and returns the framed reply")
-        try sendBytes(client, Data(repeating: 0xff, count: 4) + Wire.failure("test", "accessibility_permission_required"))
+        let blocked = try Wire.failure("test", "blocked_app")
+        try sendBytes(client, Data([ExecutionHandoff.Status.failed.rawValue]) + Data(count: 4) + blocked)
+        let refused = try execution.execute(Data(request.dropFirst(8)), origins: [], gate: gate)
+        try expect(refused.frame == blocked && !refused.succeeded, "a failure the fresh process answered is forwarded as a failure")
+        _ = try readBytes(client, count: Wire.lengths(readBytes(client, count: 8), request: true).0)
+        try sendBytes(client, Data([ExecutionHandoff.Status.permissionMissing.rawValue]) + Data(count: 4) +
+                      Wire.failure("test", "accessibility_permission_required"))
         try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8)), origins: [], gate: gate) }
         let (second, _) = try Wire.lengths(readBytes(client, count: 8), request: true)
         _ = try readBytes(client, count: second)

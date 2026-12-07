@@ -39,9 +39,16 @@ protocol PermissionSource: Sendable {
     func openGuide(_ locale: HelperLocale) -> Bool
 }
 
+// The framed answer to a window operation. A failure the operation answered itself is framed too, and only
+// a success counts as activity.
+struct WindowOutcome {
+    let frame: Data
+    let succeeded: Bool
+}
+
 // Window work for one lease. The broker calls end once, from any thread, when the lease ends.
 protocol LeaseExecutor: AnyObject, Sendable {
-    func perform(_ request: Request, body: Data) throws -> Data
+    func perform(_ request: Request, body: Data) throws -> WindowOutcome
     func end()
 }
 
@@ -479,10 +486,12 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     // Maps the outcome of a window operation, recording activity and reporting an ended lease once.
-    func finishWindowCall(_ ticket: LeaseTicket, method: String, error: Error?) -> Failure? {
+    func finishWindowCall(_ ticket: LeaseTicket, method: String, succeeded: Bool = true, error: Error?) -> Failure? {
         locked {
             guard let error else {
-                if ["observe", "act"].contains(method), lease?.gate === ticket.gate { lease?.lastActivity = environment.clock() }
+                if succeeded, ["observe", "act"].contains(method), lease?.gate === ticket.gate {
+                    lease?.lastActivity = environment.clock()
+                }
                 return nil
             }
             let failure = error as? Failure ?? Failure("internal_error")

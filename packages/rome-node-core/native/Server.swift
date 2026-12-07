@@ -364,10 +364,14 @@ final class HelperServer: @unchecked Sendable {
                 ? try broker.heldLease(id, claim) : try broker.beginWindowCall(id, request, claim)
             worker.async { [broker] in
                 var response: Data?
+                var succeeded = false
                 var error: Error?
-                do { response = try ticket.executor.perform(request, body: body) }
-                catch let failure { error = failure }
-                if let failure = broker.finishWindowCall(ticket, method: request.method, error: error) {
+                do {
+                    let outcome = try ticket.executor.perform(request, body: body)
+                    response = outcome.frame
+                    succeeded = outcome.succeeded
+                } catch let failure { error = failure }
+                if let failure = broker.finishWindowCall(ticket, method: request.method, succeeded: succeeded, error: error) {
                     response = try? Wire.failure(request, failure)
                 }
                 if let response { try? connection.send(response) }
