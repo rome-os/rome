@@ -99,12 +99,15 @@ export function ConnectionDetailBody({
     </div>
   );
 
-  const main = card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body;
-  if (!card.advanced) return main;
+  // One wrapper whether or not Advanced shows, so the connection above it
+  // keeps its state when Advanced goes as it connects: in the desktop shell
+  // its section goes on to GitHub's install page once the count arrives.
   return (
     <div className="space-y-6">
-      {main}
-      <AdvancedConnection card={card.advanced} onRefresh={onRefresh} onFlash={onFlash} />
+      {card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body}
+      {card.advanced ? (
+        <AdvancedConnection card={card.advanced} onRefresh={onRefresh} onFlash={onFlash} />
+      ) : null}
     </div>
   );
 }

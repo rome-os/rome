@@ -396,6 +396,31 @@ describe("ConnectionDetailBody — the one GitHub card", () => {
     expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
   });
 
+  it("keeps the GitHub App's section mounted when connecting it takes Advanced away", () => {
+    const view = renderBody(githubCard({}));
+    const bullet = screen.getByText(
+      "Work with the repositories where you install Rome's GitHub App, as you",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ConnectionDetailBody
+            card={githubCard({ github_app: "authorized" })}
+            composio={null}
+            onRefresh={() => {}}
+            onFlash={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+    expect(
+      screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
+    ).toBe(bullet);
+  });
+
   it("says which way a connected guardian connected, with no Advanced", () => {
     renderBody(githubCard({ github: "authorized" }));
     expect(screen.getByText("Connected with OAuth (whole account)")).toBeTruthy();
