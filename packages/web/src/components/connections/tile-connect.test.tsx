@@ -73,12 +73,12 @@ function renderTile(kind: string, grant: string) {
   const onRefresh = rs.fn();
   const onFlash = rs.fn();
   const card = buildConnectionCards([connection(kind, grant)])[0]!;
-  render(
+  const { unmount } = render(
     <MemoryRouter>
       <TileConnect card={card} onRefresh={onRefresh} onFlash={onFlash} />
     </MemoryRouter>,
   );
-  return { onRefresh, onFlash };
+  return { onRefresh, onFlash, unmount };
 }
 
 let opened: string[];
@@ -111,6 +111,18 @@ describe("TileConnect", () => {
     server.connect();
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
     expect(toast.success).toHaveBeenCalledWith("Connected to Google.");
+  });
+
+  it("still says it connected when a refresh moved the card before the setup answered", async () => {
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const { unmount } = renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    unmount();
+    server.connect();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Connected to Google."), POLL);
   });
 
   it("cancels a sign-in from the tile and offers Connect again", async () => {
