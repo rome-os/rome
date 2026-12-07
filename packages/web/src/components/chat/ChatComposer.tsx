@@ -788,7 +788,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         saveNewChatDraft(
           {
             ...currentDraft,
-            skill: currentDraft.skill ?? skill,
+            skill: clearsOptimistically ? (currentDraft.skill ?? skill) : currentDraft.skill,
           },
           authEpoch,
         );
