@@ -127,7 +127,7 @@ export function OverlayScroll({
         onPointerDown={drag}
         onWheel={wheel}
         className={cn(
-          "absolute top-0 right-1 w-1.5 touch-none rounded-full bg-foreground/20 opacity-0 forced-colors:bg-[CanvasText]",
+          "absolute top-0 right-1 w-1.5 touch-none rounded-full bg-foreground/20 opacity-0 forced-color-adjust-none",
           "transition-[opacity,width,background-color] duration-200 ease-out",
           "group-hover/overlay-scroll:opacity-100 data-[active]:opacity-100 data-[dragging]:opacity-100",
           "hover:w-2 hover:bg-foreground/35 data-[dragging]:w-2 data-[dragging]:bg-foreground/45",
