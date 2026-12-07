@@ -24,6 +24,8 @@ final class ConversationVoiceModel {
     private(set) var samplePlaying = false
     /// The last sample could not play.
     private(set) var sampleFailed = false
+    /// The voice of the sample loading, playing or last played.
+    private(set) var sampleVoice: String?
 
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let player: VoiceSamplePlaying
@@ -82,6 +84,21 @@ final class ConversationVoiceModel {
         }
     }
 
+    /// A voice's sample button: plays that voice at the picked speed, or
+    /// stops its sample. Hearing a voice does not pick it.
+    func toggleSample(voice: String) {
+        if sampleVoice == voice, samplePlaying || sampleLoading {
+            stopSample()
+        } else if let speaking {
+            play(VoiceSpeaking(voice: voice, speed: speaking.speed))
+        }
+    }
+
+    /// "Iris · 1×", for the row that opens the Voice page; nil until read.
+    var summary: String? {
+        speaking.map { "\($0.voice) · \(VoiceSpeaking.speedText($0.speed))" }
+    }
+
     func stopSample() {
         fetching?.cancel()
         fetching = nil
@@ -93,6 +110,7 @@ final class ConversationVoiceModel {
     private func play(_ pick: VoiceSpeaking) {
         stopSample()
         sampleFailed = false
+        sampleVoice = pick.voice
         if let wav = heard[pick] {
             start(wav, pick: pick)
             return
@@ -204,125 +222,5 @@ final class WAVSamplePlayer: NSObject, VoiceSamplePlaying, AVAudioPlayerDelegate
         write(fixed.count - 8, at: 4)
         write(fixed.count - header, at: 40)
         return fixed
-    }
-}
-
-/// Settings' voice group, untitled, as the web keeps voice input and voice
-/// conversations together: the voice input rows first, then, where a voice
-/// conversation is offered to the guardian, its voice with a sample button,
-/// and its speed.
-struct VoiceSettingsGroup<Input: View>: View {
-    /// The voice conversation's voice and speed show: the guardian's, where offered.
-    let speaks: Bool
-    @ViewBuilder let input: () -> Input
-    @State private var model: ConversationVoiceModel
-
-    init(backend: RomeBackend, speaks: Bool, @ViewBuilder input: @escaping () -> Input) {
-        self.speaks = speaks
-        self.input = input
-        _model = State(initialValue: ConversationVoiceModel(backend: backend))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SettingsGroup {
-                input()
-                if speaks { conversationRows }
-            }
-            if speaks, let status = model.status {
-                Text(verbatim: status)
-                    .romeFont(13)
-                    .foregroundStyle(Palette.destructive)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
-        }
-        .task(id: speaks) { if speaks { await model.load() } }
-        .onDisappear { model.stopSample() }
-    }
-
-    @ViewBuilder
-    private var conversationRows: some View {
-        SettingsRow(systemImage: "waveform", title: "Conversation voice") {
-            HStack(spacing: 4) {
-                sampleButton
-                // System toggles: the check of the picked voice takes a column
-                // every row keeps, so the names line up, and a toggle keeps
-                // the description under each name, which a Picker's rows drop.
-                Menu {
-                    ForEach(VoiceSpeaking.voices, id: \.self) { voice in
-                        Toggle(isOn: Binding(
-                            get: { voice == model.speaking?.voice },
-                            set: { on in if on { Task { await model.pick(voice: voice) } } }
-                        )) {
-                            Text(verbatim: voice)
-                            Text(verbatim: VoiceSpeaking.describe(voice))
-                        }
-                    }
-                } label: {
-                    menuLabel(model.speaking?.voice ?? "")
-                }
-                .disabled(model.speaking == nil || model.saving)
-                .accessibilityLabel("Conversation voice")
-                .accessibilityValue(Text(verbatim: model.speaking?.voice ?? ""))
-                .accessibilityIdentifier("conversation-voice")
-            }
-        }
-        SettingsRow(systemImage: "gauge.with.dots.needle.50percent", title: "Conversation speed", last: true) {
-            Menu {
-                Picker("Conversation speed", selection: Binding(
-                    get: { model.speaking?.speed ?? 1 },
-                    set: { speed in Task { await model.pick(speed: speed) } }
-                )) {
-                    ForEach(VoiceSpeaking.speeds, id: \.self) { speed in
-                        Text(verbatim: VoiceSpeaking.speedText(speed)).tag(speed)
-                    }
-                }
-            } label: {
-                menuLabel(model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? "")
-            }
-            .disabled(model.speaking == nil || model.saving)
-            .accessibilityLabel("Conversation speed")
-            .accessibilityValue(Text(verbatim: model.speaking.map { VoiceSpeaking.speedText($0.speed) } ?? ""))
-            .accessibilityIdentifier("conversation-speed")
-        }
-    }
-
-    /// Play, a spinner while the sample comes, then Stop while it plays.
-    private var sampleButton: some View {
-        Button { model.toggleSample() } label: {
-            Group {
-                if model.sampleLoading {
-                    Spinner(size: 14, color: Palette.fg)
-                } else {
-                    Image(systemName: model.samplePlaying ? "stop.fill" : "play.fill")
-                        .romeFont(13, .semibold)
-                        .foregroundStyle(Palette.fg)
-                }
-            }
-            .frame(width: 32, height: 32)
-            .background(model.samplePlaying || model.sampleLoading ? Palette.fillStrong : Color.clear, in: Circle())
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleStyle())
-        .disabled(model.speaking == nil)
-        .accessibilityLabel(model.sampleLoading ? Text("Loading the sample") : model.samplePlaying ? Text("Stop the sample") : Text("Play a sample"))
-        .accessibilityIdentifier("conversation-voice-sample")
-    }
-
-    private func menuLabel(_ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: value)
-                .romeFont(17)
-                .foregroundStyle(Palette.sub)
-                .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .romeFont(12, .semibold)
-                .foregroundStyle(Palette.sub)
-        }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
     }
 }

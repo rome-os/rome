@@ -387,6 +387,22 @@ enum SnapshotRunner {
                 }
                 model.workspace?.voiceInput.debugOfferVoice(false)
             }
+            // The Voice page: the microphone, the voices with their samples, the speed.
+            if only.isEmpty || only.contains("11l-settings-voice") {
+                model.debugCommand = .settings([])
+                try? await Task.sleep(for: .seconds(1.5))
+                model.workspace?.voiceInput.debugOfferVoice()
+                await capture("11l-settings-voice", style: styleName, in: directory, wait: 1.5) {
+                    model.debugCommand = .settings([.voice])
+                }
+                model.workspace?.voiceInput.debugOfferVoice(false)
+            }
+            await capture("11m-settings-feedback", style: styleName, in: directory, wait: 1.5) {
+                model.debugCommand = .settings([.feedback])
+            }
+            await capture("11n-settings-privacy", style: styleName, in: directory, wait: 4) {
+                model.debugCommand = .settings([.legal(.privacy)])
+            }
             await capture("11b-settings-shared-links", style: styleName, in: directory, wait: 1.5) {
                 model.debugCommand = .settings([.sharedLinks])
             }

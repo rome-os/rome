@@ -65,15 +65,12 @@ final class TeamStore {
 
 /// The Settings row that opens Team.
 struct TeamRow: View {
+    var last = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            SettingsRow(systemImage: "person.2", title: "Team", last: true) {
-                Image(systemName: "chevron.right")
-                    .romeFont(13, .semibold)
-                    .foregroundStyle(Palette.sub)
-            }
+            SettingsRow(systemImage: "person.2", title: "Team", last: last) { SettingsChevron() }
         }
         .buttonStyle(RowPressStyle())
     }

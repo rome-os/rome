@@ -61,6 +61,8 @@ struct SettingsGroup<Content: View>: View {
     static var textInset: CGFloat { 16 }
 
     var header: LocalizedStringKey? = nil
+    /// The header in capitals, as Settings' own sections have it.
+    var caps = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -68,9 +70,12 @@ struct SettingsGroup<Content: View>: View {
             if let header {
                 // In line with the rows' text, like every section header.
                 Text(header)
-                    .romeFont(13, .medium)
+                    .romeFont(13, caps ? .semibold : .medium)
+                    .textCase(caps ? .uppercase : nil)
+                    .tracking(caps ? 0.4 : 0)
                     .foregroundStyle(Palette.sub)
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    .accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0, content: content)
                 .background(Palette.secondaryCard, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
@@ -80,8 +85,12 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
-/// A row with a 30 pt icon tile, a label, and a trailing accessory.
+/// A row with its icon, a label, and a trailing accessory. Its hairline
+/// starts where the label does and runs to the card's edge.
 struct SettingsRow<Trailing: View>: View {
+    /// Where a row's label starts, from the card's edge.
+    static var textLeading: CGFloat { 52 }
+
     let systemImage: String
     let title: LocalizedStringKey
     var last = false
@@ -89,29 +98,82 @@ struct SettingsRow<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .romeFont(15)
-                .foregroundStyle(Palette.fg)
-                .frame(width: 30, height: 30)
-                .background(Palette.secondaryFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            HStack {
-                Text(title).romeFont(17).foregroundStyle(Palette.fg)
-                Spacer(minLength: 8)
-                trailing()
-            }
-            .frame(minHeight: 52)
-            .overlay(alignment: .bottom) {
-                if !last { Rectangle().fill(Palette.hair).frame(height: 0.5) }
-            }
+            SettingsIcon(systemImage: systemImage)
+            Text(title).romeFont(17).foregroundStyle(Palette.fg)
+            Spacer(minLength: 8)
+            trailing()
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 14)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .rowHairline(hidden: last)
         .contentShape(Rectangle())
     }
 }
 
-/// Board 3: account, AI Tools, Connections, Team, the app's
-/// own settings and links, sign out and account deletion. Groups carry no titles.
+/// A Settings row's icon: a plain line glyph in a column every row keeps.
+struct SettingsIcon: View {
+    let systemImage: String
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .romeFont(17)
+            .foregroundStyle(Palette.fg)
+            .frame(width: 24)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A row that opens the next page, pushed from the right.
+struct SettingsChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .romeFont(13, .semibold)
+            .foregroundStyle(Palette.sub)
+    }
+}
+
+/// A row that leaves the app, as for the Settings app.
+struct LeavesAppMark: View {
+    var body: some View {
+        Image(systemName: "arrow.up.right")
+            .romeFont(13, .semibold)
+            .foregroundStyle(Palette.sub)
+    }
+}
+
+extension View {
+    /// The hairline under a row of a card, from where its text starts to the
+    /// card's edge. None under a card's last row.
+    func rowHairline(hidden: Bool, leading: CGFloat = SettingsRow<EmptyView>.textLeading) -> some View {
+        overlay(alignment: .bottom) {
+            if !hidden { Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.leading, leading) }
+        }
+    }
+}
+
+/// Rome Cloud's own pages that Settings opens: the app's terms are the service's.
+enum LegalPage: Hashable {
+    case privacy, terms
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .privacy: return "Privacy policy"
+        case .terms: return "Terms of service"
+        }
+    }
+
+    func url(origin: URL) -> URL {
+        switch self {
+        case .privacy: return CloudPages.privacy(origin: origin)
+        case .terms: return CloudPages.terms(origin: origin)
+        }
+    }
+}
+
+/// Board 3: the account; Rome (AI Tools, Connections, Team); General
+/// (Appearance, Language, Voice, Notifications); Data & privacy; About; then
+/// sign out and account deletion. › opens the next page, pushed from the
+/// right; ↗ leaves the app.
 struct SettingsScreen: View {
     let workspace: Workspace
     let onInstances: () -> Void
@@ -120,35 +182,37 @@ struct SettingsScreen: View {
     var onSharedLinks: () -> Void = {}
     var onAIData: () -> Void = {}
     var onTeam: () -> Void = {}
+    var onVoice: () -> Void = {}
+    var onFeedback: () -> Void = {}
+    var onLegal: (LegalPage) -> Void = { _ in }
     let onClose: () -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State private var confirmSignOut = false
-    @State private var legalPage: InAppSafari.Page?
-    @State private var showFeedback = false
     @State private var notificationsOn = false
 
     var body: some View {
+        // Voice: the microphone voice input records from, and how Rome
+        // speaks in a voice conversation. That is one setting for the
+        // whole Rome, so the guardian's alone.
+        let speaks = VoicePage.speaks(workspace)
+        let voiceShown = VoicePage.shown(workspace)
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 accountCard
-                    .padding(.horizontal, 16)
                     .padding(.top, 8)
-                // The guardian's own model and accounts: not a visitor's to see.
-                if !workspace.isVisitor {
-                    SettingsGroup {
+                SettingsGroup(header: "Rome", caps: true) {
+                    // The guardian's own model and accounts: not a visitor's to see.
+                    if !workspace.isVisitor {
                         AIModelRow(summary: workspace.aiModel.summary, action: onAIModel)
                     }
-                    .padding(.horizontal, 16)
+                    ConnectionsRow(action: onConnections)
+                    // Who else uses this Rome, and removing them.
+                    TeamRow(last: true, action: onTeam)
                 }
-                SettingsGroup { ConnectionsRow(action: onConnections) }
-                    .padding(.horizontal, 16)
-                // Who else uses this Rome, and removing them.
-                SettingsGroup { TeamRow(action: onTeam) }
-                    .padding(.horizontal, 16)
-                SettingsGroup {
+                SettingsGroup(header: "General", caps: true) {
                     SettingsRow(systemImage: "circle.lefthalf.filled", title: "Appearance") {
                         Menu {
                             Picker("Appearance", selection: Binding(get: { model.appearance.current }, set: { model.appearance.set($0) })) {
@@ -176,14 +240,12 @@ struct SettingsScreen: View {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     } label: {
-                        SettingsRow(systemImage: "globe", title: "Language", last: true) {
+                        SettingsRow(systemImage: "globe", title: "Language", last: workspace.isVisitor && !voiceShown) {
                             HStack(spacing: 6) {
                                 Text(verbatim: AppLanguage.name(Bundle.main.preferredLocalizations.first))
                                     .romeFont(17)
                                     .foregroundStyle(Palette.sub)
-                                Image(systemName: "arrow.up.right")
-                                    .romeFont(13, .semibold)
-                                    .foregroundStyle(Palette.sub)
+                                LeavesAppMark()
                             }
                         }
                     }
@@ -193,11 +255,29 @@ struct SettingsScreen: View {
                     .accessibilityValue(Text(verbatim: AppLanguage.name(Bundle.main.preferredLocalizations.first)))
                     .accessibilityHint("Opens Settings")
                     .accessibilityAddTraits(.isButton)
-                }
-                .padding(.horizontal, 16)
-                // Pushes reach the guardian only: a visitor has no Notifications group.
-                if !workspace.isVisitor {
-                    SettingsGroup {
+                    if voiceShown {
+                        Button(action: onVoice) {
+                            SettingsRow(systemImage: "waveform", title: "Voice", last: workspace.isVisitor) {
+                                HStack(spacing: 6) {
+                                    if speaks, let summary = workspace.conversationVoice.summary {
+                                        Text(verbatim: summary)
+                                            .romeFont(17)
+                                            .foregroundStyle(Palette.sub)
+                                            .lineLimit(1)
+                                    }
+                                    SettingsChevron()
+                                }
+                            }
+                        }
+                        .buttonStyle(RowPressStyle())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Voice")
+                        .accessibilityValue(Text(verbatim: speaks ? workspace.conversationVoice.summary ?? "" : ""))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("settings-voice")
+                    }
+                    // Pushes reach the guardian only: a visitor has no Notifications row.
+                    if !workspace.isVisitor {
                         SettingsRow(systemImage: "bell", title: "Notifications", last: true) {
                             // A closure, not the method itself: Swift 6.3 crashes making the
                             // thunk from a main-actor method to the setter's plain type.
@@ -213,93 +293,36 @@ struct SettingsScreen: View {
                             .transition(.opacity)
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
-                // Voice: the microphone voice input records from, and how Rome
-                // speaks in a voice conversation. That is one setting for the
-                // whole Rome, so the guardian's alone.
-                let speaks = !workspace.isVisitor && workspace.voiceInput.conversationAvailable
-                if workspace.voiceInput.available || speaks {
-                    VoiceSettingsGroup(backend: workspace.backend, speaks: speaks) {
-                        if workspace.voiceInput.available {
-                            // Only while Rome Cloud cannot serve voice input: why.
-                            if let problem = workspace.voiceInput.info?.problemText {
-                                SettingsRow(systemImage: "mic", title: "Voice input") {
-                                    Text(verbatim: problem)
-                                        .romeFont(15)
-                                        .foregroundStyle(Palette.sub)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("Voice input")
-                                .accessibilityValue(Text(verbatim: problem))
-                                .accessibilityIdentifier("voice-input-place")
-                            }
-                            MicrophoneRow(last: !speaks)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                // About: links, feedback and the version. Version
-                // is always there, so the group never ends up empty.
-                SettingsGroup {
+                SettingsGroup(header: "Data & privacy", caps: true) {
                     // Every link of the signed-in person, from all their
                     // chats: no chat screen lists them.
-                    Button(action: onSharedLinks) {
-                        SettingsRow(systemImage: "link", title: "Shared links") {
-                            Image(systemName: "chevron.right")
-                                .romeFont(13, .semibold)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
-                    .buttonStyle(RowPressStyle())
+                    pageRow(systemImage: "link", title: "Shared links", action: onSharedLinks)
+                    // What goes to the AI companies, as the consent page said.
+                    pageRow(systemImage: "checkmark.shield", title: "AI and your data", action: onAIData)
+                    pageRow(systemImage: "lock", title: "Privacy policy", last: true) { onLegal(.privacy) }
+                }
+                // Version is always there, so the group never ends up empty.
+                SettingsGroup(header: "About", caps: true) {
                     // Feedback goes out as the guardian's.
                     if !workspace.isVisitor {
-                        Button { showFeedback = true } label: {
-                            SettingsRow(systemImage: "bubble.left.and.text.bubble.right", title: "Send feedback") {
-                                Image(systemName: "chevron.right")
-                                    .romeFont(13, .semibold)
-                                    .foregroundStyle(Palette.sub)
-                            }
-                        }
-                        .buttonStyle(RowPressStyle())
+                        pageRow(systemImage: "bubble.left", title: "Send feedback", action: onFeedback)
                     }
-                    // What goes to the AI companies, as the consent page said.
-                    Button(action: onAIData) {
-                        SettingsRow(systemImage: "checkmark.shield", title: "AI and your data") {
-                            Image(systemName: "chevron.right")
-                                .romeFont(13, .semibold)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
-                    .buttonStyle(RowPressStyle())
-                    // Rome Cloud's own pages: the app's terms are the service's.
-                    Button { legalPage = InAppSafari.Page(url: CloudPages.privacy(origin: model.cloud.origin)) } label: {
-                        SettingsRow(systemImage: "hand.raised", title: "Privacy policy") { webPageMark }
-                    }
-                    .buttonStyle(RowPressStyle())
-                    Button { legalPage = InAppSafari.Page(url: CloudPages.terms(origin: model.cloud.origin)) } label: {
-                        SettingsRow(systemImage: "doc.text", title: "Terms of service") { webPageMark }
-                    }
-                    .buttonStyle(RowPressStyle())
+                    pageRow(systemImage: "doc.text", title: "Terms of service") { onLegal(.terms) }
                     SettingsRow(systemImage: "info.circle", title: "Version", last: true) {
                         Text(appVersion)
                             .romeFont(17, monospacedDigits: true)
                             .foregroundStyle(Palette.sub)
                     }
                 }
-                .padding(.horizontal, 16)
                 SettingsGroup {
                     Button { confirmSignOut = true } label: { destructiveLabel("Sign out") }
                         .buttonStyle(RowPressStyle())
-                    Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.horizontal, 14)
+                    Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.leading, SettingsRow<EmptyView>.textLeading)
                     Button { AccountDeletion.openPage(webAuthenticationSession, model: model) } label: { destructiveLabel("Delete account") }
                         .buttonStyle(RowPressStyle())
                         .accessibilityHint("Opens your Rome Cloud account page")
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 2)
                 #if DEBUG
                 // The snapshot runner reads the page's end too. A reader finds
                 // only the ids inside it, so the end is marked in here.
@@ -314,6 +337,7 @@ struct SettingsScreen: View {
                 }
                 #endif
             }
+            .padding(.horizontal, 16)
             .padding(.bottom, 32)
         }
         .softTopScrollEdge()
@@ -322,6 +346,8 @@ struct SettingsScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .task { if !workspace.isVisitor { await workspace.aiModel.refresh() } }
         .task { await workspace.voiceInput.refresh(now: true) }
+        // The Voice row shows the voice and speed a voice conversation speaks with.
+        .task(id: speaks) { if speaks { await workspace.conversationVoice.load() } }
         .task {
             await model.push.refresh()
             notificationsOn = model.push.isOn
@@ -335,15 +361,14 @@ struct SettingsScreen: View {
             Button("Sign out", role: .destructive) { Task { await model.signOut() } }
             Button("Cancel", role: .cancel) {}
         }
-        .sheet(item: $legalPage) { page in
-            InAppSafari(url: page.url).ignoresSafeArea()
+    }
+
+    /// A row that pushes its page from the right.
+    private func pageRow(systemImage: String, title: LocalizedStringKey, last: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SettingsRow(systemImage: systemImage, title: title, last: last) { SettingsChevron() }
         }
-        .sheet(isPresented: $showFeedback) {
-            FeedbackSheet(backend: workspace.backend)
-                .presentationDetents([.medium])
-                .presentationBackground(Palette.sheet)
-                .presentationCornerRadius(22)
-        }
+        .buttonStyle(RowPressStyle())
     }
 
     private var accountCard: some View {
@@ -397,13 +422,6 @@ struct SettingsScreen: View {
             .contentShape(Rectangle())
     }
 
-    /// A page on the web, opened over Settings.
-    private var webPageMark: some View {
-        Image(systemName: "arrow.up.right")
-            .romeFont(13, .semibold)
-            .foregroundStyle(Palette.sub)
-    }
-
     /// The switch moves at once and settles on what the system and the
     /// preference allow, so it springs back when the system says no.
     private func setNotifications(_ on: Bool) {
@@ -422,7 +440,7 @@ struct SettingsScreen: View {
 }
 
 /// Under the Notifications row when the system has notifications off for
-/// the app: only the Settings app can turn them back on.
+/// the app: only the Settings app can turn them back on, so it leaves the app (↗).
 private struct SystemSettingsNote: View {
     let open: () -> Void
 
@@ -433,18 +451,25 @@ private struct SystemSettingsNote: View {
                 .foregroundStyle(Palette.sub)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Open Settings", action: open)
-                .romeFont(14, .semibold)
+            Button(action: open) {
+                HStack(spacing: 4) {
+                    Text("Open Settings").romeFont(14, .semibold)
+                    Image(systemName: "arrow.up.right").romeFont(11, .semibold)
+                }
                 .foregroundStyle(Palette.primaryText)
-                .buttonStyle(PressScaleStyle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Open Settings")
         }
-        .padding(.leading, 56)
-        .padding(.trailing, 14)
+        .padding(.leading, SettingsRow<EmptyView>.textLeading)
+        .padding(.trailing, 16)
         .padding(.bottom, 12)
     }
 }
 
-struct FeedbackSheet: View {
+/// Settings → Send feedback, a page pushed from the right. Once sent, it
+/// says thank you and goes back.
+struct FeedbackScreen: View {
     let backend: RomeBackend
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -455,11 +480,6 @@ struct FeedbackSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Send feedback").romeFont(24, .bold).tracking(-0.6)
-                Spacer()
-                SheetCloseButton { dismiss() }
-            }
             if sent {
                 VStack(spacing: 10) {
                     StatusGlyph(tone: .done, size: 36)
@@ -473,20 +493,27 @@ struct FeedbackSheet: View {
                     .lineLimit(5...10)
                     .focused($focused)
                     .padding(14)
-                    .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .hairline(radius: 16)
+                    .background(Palette.secondaryCard, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
+                    .hairline(radius: Metrics.groupRadius)
                 if failed {
                     Text("Could not send. Please try again.")
                         .romeFont(13, .medium)
                         .foregroundStyle(Palette.destructive)
+                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 PrimaryButton(title: "Send", loading: sending, disabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                     send()
                 }
             }
         }
-        .padding(20)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .floatingTopBar { PageHeader(title: "Send feedback", inSheet: true) }
+        .secondaryPageBackground()
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear { focused = true }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: sent)
     }
