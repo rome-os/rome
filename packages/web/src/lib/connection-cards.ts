@@ -421,3 +421,11 @@ function labelAccounts(cards: ConnectionCard[]): void {
 export function isConnectedCard(card: ConnectionCard): boolean {
   return card.slots.some((slot) => slot.state !== null);
 }
+
+/** The kind of account a card stands for, as its tile names it: its first
+ *  connected account's, else its first slot's. Undefined for the Composio
+ *  account, which is no account Rome talks through. */
+export function cardAccountType(card: ConnectionCard): ConnectionAccountType | undefined {
+  const connected = card.slots.find((slot) => slot.state !== null);
+  return (connected ?? card.slots[0])?.accountType;
+}

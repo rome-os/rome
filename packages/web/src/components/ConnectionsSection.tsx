@@ -21,7 +21,9 @@ import { slotCardCopy } from "@/lib/connection-capability-copy";
 import {
   accountRoute,
   buildConnectionCards,
+  cardAccountType,
   isConnectedCard,
+  type ConnectionAccountType,
   type ConnectionCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
@@ -38,11 +40,13 @@ const CARD = "h-auto w-full bg-surface py-2 text-left hover:bg-accent";
 export const COMPOSIO_WAIT_MS = 3_000;
 
 /**
- * The Connections tab: a search box, then two grids of the same cards,
- * Connected and Add.
+ * The Connections tab: a search box, then three grids of the same cards,
+ * Needs attention, Connected and Add. Each card names its service and, under
+ * it, the kind of account it is.
  *
- * Connected lists every service that gives Rome access, Rome's own and
- * Composio's, attention first; each card shows its status and opens its
+ * Needs attention and Connected list every service that gives Rome access,
+ * Rome's own and Composio's, split by whether it needs the guardian; each card
+ * shows its status and opens its
  * detail as a pane in place of the grids. Add lists the rest; each card opens
  * its connect ceremony, and a Composio service starts its authorization in a
  * new tab. Composio services need the Composio account first, so while it is
@@ -126,11 +130,15 @@ export function ConnectionsSection({
 
   const connectedCards = cards.filter(isConnectedCard);
   const connectedServices = composioServices.rows.connected;
-  const shownConnected: (ConnectionCard | ComposioServiceRow)[] = [
+  const workingCards = connectedCards.filter((card) => !needsAttention(card));
+  const workingServices = connectedServices.filter((row) => !row.needsAttention);
+  const shownAttention: (ConnectionCard | ComposioServiceRow)[] = [
     ...connectedCards.filter((card) => needsAttention(card) && matches(card, false)),
     ...connectedServices.filter((row) => row.needsAttention && matchesService(row, false)),
-    ...connectedCards.filter((card) => !needsAttention(card) && matches(card, false)),
-    ...connectedServices.filter((row) => !row.needsAttention && matchesService(row, false)),
+  ];
+  const shownConnected: (ConnectionCard | ComposioServiceRow)[] = [
+    ...workingCards.filter((card) => matches(card, false)),
+    ...workingServices.filter((row) => matchesService(row, false)),
   ];
   // Signed out, the Composio sign-in stands in for the Composio account tile.
   const shownAvailable = cards.filter(
@@ -151,6 +159,7 @@ export function ConnectionsSection({
   const nothingMatches =
     needle !== "" &&
     !showComposioSignIn &&
+    shownAttention.length === 0 &&
     shownConnected.length === 0 &&
     shownAvailable.length === 0 &&
     shownAvailableServices.length === 0;
@@ -174,6 +183,18 @@ export function ConnectionsSection({
     card?.querySelector("button")?.focus({ preventScroll: true });
   }, [paneCard]);
 
+  // The service's name, and under it the kind of account it is.
+  const tileName = (label: string, type: ConnectionAccountType | undefined) => (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate text-ui text-foreground">{label}</span>
+      {type ? (
+        <span className="truncate text-aux text-muted-foreground">
+          {t(`connections.accountTypes.${type}`)}
+        </span>
+      ) : null}
+    </span>
+  );
+
   const cardSlot = (id: string, card: ReactNode) => (
     <div key={id} data-card={id} className="min-w-0">
       {card}
@@ -195,7 +216,7 @@ export function ConnectionsSection({
           >
             <span className="flex min-w-0 items-center gap-3">
               <ConnectionBrandBadge connection={row.service} />
-              <span className="truncate text-ui text-foreground">{row.label}</span>
+              {tileName(row.label, cardAccountType(row))}
             </span>
             <StatusIndicator card={row} />
           </Button>,
@@ -226,13 +247,12 @@ export function ConnectionsSection({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ConnectionBrandBadge connection={card.service} />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-ui text-foreground">{card.label}</span>
-            {/* A service the host cannot offer says so instead of offering a connect. */}
-            {card.connect?.available === false ? <StatusIndicator card={card} /> : null}
-          </span>
+          {tileName(card.label, cardAccountType(card))}
         </span>
-        {card.connect?.available === false ? null : (
+        {/* A service the host cannot offer says so instead of offering a connect. */}
+        {card.connect?.available === false ? (
+          <StatusIndicator card={card} />
+        ) : (
           <Plus className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         )}
       </Button>,
@@ -341,11 +361,21 @@ export function ConnectionsSection({
                 {t("connections.search.noMatch.all", { query: query.trim() })}
               </p>
             ) : null}
+            {shownAttention.length > 0 ? (
+              <section className="flex flex-col gap-2" aria-labelledby="attention-heading">
+                <h3 id="attention-heading" className="text-section text-foreground">
+                  {t("connections.sections.attention")}
+                </h3>
+                <ListCollection className={TILE_GRID}>
+                  {shownAttention.map(renderRow)}
+                </ListCollection>
+              </section>
+            ) : null}
             {shownConnected.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
                 <h3 id="connected-heading" className="text-section text-foreground">
                   {t("connections.sections.connected", {
-                    count: connectedCards.length + connectedServices.length,
+                    count: workingCards.length + workingServices.length,
                   })}
                 </h3>
                 <ListCollection className={TILE_GRID}>

@@ -212,7 +212,7 @@ export function ComposioServiceRowButton({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ComposioServiceBadge glyph={row.glyph} />
-          <span className="truncate text-ui text-foreground">{row.name}</span>
+          <ComposioServiceName name={row.name} />
         </span>
         {busy ? (
           <Spinner size="sm" label={t("common.connecting")} />
@@ -235,7 +235,7 @@ export function ComposioServiceRowButton({
     >
       <span className="flex min-w-0 items-center gap-3">
         <ComposioServiceBadge glyph={row.glyph} />
-        <span className="truncate text-ui text-foreground">{row.name}</span>
+        <ComposioServiceName name={row.name} />
       </span>
       {connected ? (
         <StatusIndicator status={rowStatus(row)} />
@@ -243,6 +243,20 @@ export function ComposioServiceRowButton({
         <Spinner size="sm" label={t("common.connecting")} />
       ) : null}
     </Button>
+  );
+}
+
+/** A Composio service's name, and under it the kind of account it is: each
+ *  is a person's own account on that service. */
+function ComposioServiceName({ name }: { name: string }) {
+  const { t } = useTranslation("settings");
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate text-ui text-foreground">{name}</span>
+      <span className="truncate text-aux text-muted-foreground">
+        {t("connections.accountTypes.personal")}
+      </span>
+    </span>
   );
 }
 

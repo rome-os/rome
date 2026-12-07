@@ -382,6 +382,7 @@
       }
     },
     "sections": {
+      "attention": "需要处理",
       "connected": "已连接 · {{count}}",
       "add": "添加连接"
     },
