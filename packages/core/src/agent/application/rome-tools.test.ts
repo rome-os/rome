@@ -282,8 +282,6 @@ describe("defer", () => {
     expect(event.required).toEqual(["eventName"]);
     expect(event.properties).not.toHaveProperty("deadline");
     expect(event.properties).toMatchObject({
-      afterRevision: { type: "integer", minimum: 0 },
-      expiresInMs: { type: "integer", minimum: 0 },
       filter: { items: { required: ["field", "equals"] } },
     });
     const result = await tools({ defer: { schedule, finalText: "deliver" } }).callTool(

@@ -212,11 +212,7 @@ export function createNodeDevicesService(
       try {
         client ??= createClient();
         if (!client.runBinary) throw new Error("Binary transport unavailable");
-        const { response, body } = await client.runBinary(
-          deviceId,
-          "computer.scoped.observe",
-          args,
-        );
+        const { response, body } = await client.runBinary(deviceId, "computer.observe", args);
         if (!response.ok)
           return {
             ok: false,

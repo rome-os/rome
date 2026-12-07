@@ -322,7 +322,6 @@ export class AgentRunner {
         ...(params.initiatedBy === undefined ? { explicitInitiatedBy: false } : {}),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
-        ...(params.resumeRoutineId ? { resumeRoutineId: params.resumeRoutineId } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
       },
     );

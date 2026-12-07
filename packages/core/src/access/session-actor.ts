@@ -144,7 +144,7 @@ export function sessionOwnerKey(actor: SessionActor | undefined): string | null 
   return null;
 }
 
-/** The Mac consent prompt and its stop card belong to the guardian's seat. */
+/** Only the guardian's seat may use Computer Use on a Mac. */
 export function canControlComputer(actor: { kind: string } | undefined): boolean {
   return actor?.kind === "guardian";
 }

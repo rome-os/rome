@@ -103,24 +103,6 @@ export class RoutineRunsRepository {
     return row.firedBy ?? (row.trigger as { type: string } | null)?.type ?? null;
   }
 
-  /** The event routine whose root action is continuing a session. Manual runs have no such authority. */
-  async eventRoutineFor(executionId: string, eventName: string): Promise<string | undefined> {
-    const row = this.db
-      .select({ id: routineRuns.routineId, trigger: routines.trigger })
-      .from(routineRuns)
-      .innerJoin(routines, eq(routines.id, routineRuns.routineId))
-      .where(
-        and(
-          eq(routineRuns.executionId, executionId),
-          eq(routineRuns.firedBy, "event-bus"),
-          eq(routineRuns.status, "running"),
-        ),
-      )
-      .get();
-    const trigger = row?.trigger as { type?: string; eventName?: string } | null;
-    return trigger?.type === "event-bus" && trigger.eventName === eventName ? row?.id : undefined;
-  }
-
   async findByRoutineId(
     routineId: string,
     opts: { limit?: number; offset?: number } = {},

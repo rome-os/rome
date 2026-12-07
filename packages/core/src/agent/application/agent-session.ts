@@ -280,7 +280,6 @@ export interface SendTurnOptions {
   initiatedBy?: "user" | "system";
   /** False when a wrapper defaulted initiatedBy; currentTurnSource treats omitted origin as non-user. */
   explicitInitiatedBy?: boolean;
-  resumeRoutineId?: string;
   mixedInputSource?: boolean;
   /** Pushes the messages said in the turn at this level (RunParams.pushLevel). */
   pushLevel?: PushLevel;
@@ -1648,6 +1647,7 @@ async function openSession(
     pushLevel: () => PushLevel | undefined = () => undefined,
     reportedTask: () => string | undefined = () => undefined,
     source?: TurnFacts["source"],
+    newestInput?: TurnFacts["newestInput"],
   ): TurnFacts => ({
     agentName: key.agentName,
     continuityKey: key.channelThreadKey,
@@ -1669,6 +1669,7 @@ async function openSession(
     pushLevel,
     actor: refs.getActor,
     source,
+    newestInput,
     live: () => refs.isLive?.() === true,
     captureTaskInputLiveness: refs.captureTaskInputLiveness,
     reportedTask,
@@ -1679,6 +1680,7 @@ async function openSession(
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
     () => impl.currentTurnSource,
+    () => impl.currentTurnNewestInput,
   );
 
   const makeExecuteSubagent =
@@ -2270,7 +2272,8 @@ interface TurnSink {
   currentId?: number | null;
   initiatedBy?: "user" | "system";
   turnOrigin?: "user" | "system";
-  resumeRoutineId?: string;
+  /** The id of the input the turn started from, when it has one. */
+  inputId?: string;
   mixedInputSource?: boolean;
   pushLevel?: PushLevel;
   actor?: TurnActor;
@@ -2653,8 +2656,14 @@ class AgentSessionImpl implements AgentSession {
     const sink = this.currentSink;
     if (!sink || sink.mixedInputSource) return;
     if (sink.turnOrigin === "user") return { kind: "user" };
-    if (sink.turnOrigin === "system") return { kind: "system", routineId: sink.resumeRoutineId };
+    if (sink.turnOrigin === "system") return { kind: "system" };
     return;
+  }
+
+  get currentTurnNewestInput(): string | undefined {
+    const sink = this.currentSink;
+    if (!sink) return;
+    return this.inputs.newestInput(sink.turnId) ?? sink.inputId;
   }
 
   get currentTurnActorRef(): TurnActor | undefined {
@@ -4065,7 +4074,7 @@ class AgentSessionImpl implements AgentSession {
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,
-      resumeRoutineId: options?.resumeRoutineId,
+      ...(input.inputId ? { inputId: input.inputId } : {}),
       mixedInputSource: options?.mixedInputSource,
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,

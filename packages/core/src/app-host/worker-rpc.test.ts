@@ -41,10 +41,7 @@ interface SubprocessEngine {
 
 // An in-memory IPC channel standing in for a forked worker: the server serves
 // one end, and the test calls from the other like a worker would.
-function connect(
-  server: WorkerRpcServer,
-  assignedAction?: () => ActionWorkerPayload | undefined,
-): IpcRpc {
+function connect(server: WorkerRpcServer): IpcRpc {
   const toMain = new Set<(message: IpcMessage) => void>();
   const toWorker = new Set<(message: IpcMessage) => void>();
   const end = (
@@ -63,7 +60,7 @@ function connect(
     },
     onDisconnect: () => () => undefined,
   });
-  server.register(new IpcRpc(end(toMain, toWorker), "main", { assignedAction }));
+  server.register(new IpcRpc(end(toMain, toWorker), "main"));
   return new IpcRpc(end(toWorker, toMain), "worker");
 }
 
@@ -607,67 +604,9 @@ describe("WorkerRpcServer param validation", () => {
     expect(appManager.setEnabled).not.toHaveBeenCalled();
   });
 
-  it("forwards the exact AgentSession identity for the assigned execution", async () => {
+  it("forwards the exact AgentSession identity for session.continue", async () => {
     const { server, services } = makeServer({});
-    const target = {
-      agentName: "main",
-      sessionId: "agent-session-1",
-      channel: "webchat",
-      threadId: "sess-1",
-    };
-    const dispatch = {
-      actionName: "system:resume_session",
-      args: target,
-      context: { executionId: "e-1" },
-    };
-    const worker = connect(server, () => dispatch);
-    const params = { ...target, prompt: "continue" };
-    const response = await actionExecutionContext.run(
-      {
-        ...dispatch.context,
-        actionName: dispatch.actionName,
-        rootExecutionId: "e-1",
-        initiator: "routine",
-      },
-      () => rpc(worker, "session.continue", params),
-    );
-    expect(response).toEqual({ result: { ok: true } });
-    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, undefined);
-  });
-
-  it("continues an ordinary app worker's session for its actor without consent resume authority", async () => {
-    const { server, services } = makeServer({});
-    const actor = { kind: "visitor", accountId: "v", email: "v@example.com" } as const;
-    const dispatch = {
-      actionName: "notes:follow_up",
-      args: {},
-      context: { executionId: "notes-1", actor },
-    };
-    const worker = connect(server, () => dispatch);
-    const params = {
-      agentName: "main",
-      sessionId: "notes-session",
-      channel: "webchat",
-      threadId: "notes-chat",
-      prompt: "Summarize my notes",
-    };
-    services.eventRoutineFor = rs.fn(async () => "consent-routine");
-    const response = await actionExecutionContext.run(
-      {
-        ...dispatch.context,
-        actionName: dispatch.actionName,
-        rootExecutionId: "notes-1",
-        initiator: "routine",
-      },
-      () => rpc(worker, "session.continue", { ...params, resumeRoutineId: "consent-routine" }),
-    );
-    expect(response).toEqual({ result: { ok: true } });
-    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, { actor });
-    expect(services.eventRoutineFor).not.toHaveBeenCalled();
-  });
-
-  it("forwards the exact AgentSession identity for session.continue without an action context", async () => {
-    const { server, services } = makeServer({});
+    const fake = connect(server);
     const params = {
       agentName: "main",
       sessionId: "agent-session-1",
@@ -675,53 +614,38 @@ describe("WorkerRpcServer param validation", () => {
       threadId: "sess-1",
       prompt: "continue",
     };
-    expect(await rpc(connect(server), "session.continue", params)).toEqual({
-      result: { ok: true },
-    });
+
+    const response = await rpc(fake, "session.continue", params);
+
+    expect(response.error).toBeUndefined();
+    expect(response.result).toEqual({ ok: true });
     expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, undefined);
   });
 
-  it("binds the resumed actor, routine and target to main's live dispatch on the calling worker", async () => {
+  it("wakes the turn for the person of the action that woke it, such as a reminder's creator", async () => {
     const { server, services } = makeServer({});
-    const actor = { kind: "visitor", accountId: "acct-v", email: "v@example.com" } as const;
-    const target = {
+    const worker = connect(server);
+    const visitor = { kind: "visitor", accountId: "acct-v", email: "v@example.com" } as const;
+    const params = {
       agentName: "main",
       sessionId: "agent-session-1",
       channel: "webchat",
       threadId: "sess-1",
+      prompt: "remind",
     };
-    const dispatch = {
-      actionName: "system:resume_session",
-      args: target,
-      context: { executionId: "e-1", actor },
-    };
-    let assigned: ActionWorkerPayload | undefined = dispatch;
-    const worker = connect(server, () => assigned);
-    const other = connect(server, () => ({ ...dispatch, context: { executionId: "e-2" } }));
-    services.eventRoutineFor = rs.fn(async () => "routine-1");
-    const params = { ...target, prompt: "remind" };
-    const call = (peer: IpcRpc, turn = params) =>
-      actionExecutionContext.run(
-        {
-          actionName: dispatch.actionName,
-          executionId: "e-1",
-          rootExecutionId: "e-1",
-          initiator: "routine",
-        },
-        () => rpc(peer, "session.continue", turn),
-      );
-
-    expect((await call(other)).error).toContain("not assigned");
-    expect((await call(worker, { ...params, threadId: "other" })).error).toContain("target");
-    expect(services.backendTurnRunner.runAndDeliver).not.toHaveBeenCalled();
-    expect((await call(worker)).result).toEqual({ ok: true });
+    await actionExecutionContext.run(
+      {
+        actionName: "system:resume_session",
+        executionId: "e-1",
+        rootExecutionId: "e-1",
+        initiator: "routine:remind me",
+        actor: visitor,
+      },
+      () => worker.call("session.continue", params),
+    );
     expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
-      actor,
-      resumeRoutineId: "routine-1",
+      actor: visitor,
     });
-    assigned = undefined;
-    expect((await call(worker)).error).toContain("not assigned");
-    expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledTimes(1);
   });
 
   it("rejects session.continue without the exact AgentSession identity", async () => {

@@ -11,15 +11,12 @@
  * too, and an event on it can answer the agent, so only the drain writes one.
  * A provider failure card and an outage notice change the default provider
  * and resend turns, so only the host writes them.
- * A Computer Use card's Cancel stops a request on the guardian's Mac and its
- * row receives the host's status, so only the host writes it.
  */
 const HOST_ONLY_PART_TYPES: ReadonlySet<string> = new Set([
   "routine_draft_card",
   "quota_switch",
   "provider_failure",
   "provider_outage",
-  "computer_access",
   "connect_card",
   "widget",
   "pending_interaction",

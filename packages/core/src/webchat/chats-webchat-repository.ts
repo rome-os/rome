@@ -13,8 +13,7 @@ import { automatedSource, speaksForGuardian } from "./automated-source.js";
 // WebChatRepository at startup. The contract step folds it into that class.
 
 import { randomUUID } from "node:crypto";
-import { v7 as uuidv7 } from "uuid";
-import type { ComputerAccessPart, TranscriptPart } from "@rome/api-types/chat";
+import type { TranscriptPart } from "@rome/api-types/chat";
 import type {
   Account,
   AgentInputState,
@@ -783,49 +782,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
 
   override async getMessages(sessionId: string) {
     return this.selectLines([sessionId]);
-  }
-
-  /** Check the broker's persisted session binding under the same write lock as the card. */
-  writeComputerAccessCard(
-    sessionId: string,
-    part: ComputerAccessPart,
-    messageId: string | undefined,
-    eligible: () => boolean,
-  ): boolean {
-    const message = this.db.transaction(() => {
-      if (!eligible()) return;
-      const standing = this.standingOf(sessionId);
-      if (!standing) return;
-      if (!messageId) return this.recordAssistantLine(standing, uuidv7(), [part]);
-      if (!this.lines.setParts(standing.place.chat, messageId, JSON.stringify([part]))) return;
-      return this.selectLines([sessionId], sql`WHERE id = ${messageId}`)[0];
-    });
-    if (!message) return false;
-    if (messageId) this.emitMessageUpdated(message);
-    else this.emitMessageInserted(message);
-    return true;
-  }
-
-  async findComputerAccessCard(
-    chatId: string,
-    deviceId: string,
-    requestId: string,
-  ): Promise<{ id: string; content: string } | null> {
-    return (
-      this.db.get<{ id: string; content: string }>(sql`
-        SELECT m.key AS id, m.parts AS content
-        FROM ${CHAT_MESSAGES} m
-        JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = ${WEBCHAT_PLATFORM}
-        WHERE m.chat_id = (SELECT chat_id FROM ${romeSessions} WHERE id = ${chatId})
-          AND m.sender_agent IS NOT NULL
-          AND json_array_length(m.parts) = 1
-          AND json_extract(m.parts, '$[0].type') = 'computer_access'
-          AND json_extract(m.parts, '$[0].deviceId') = ${deviceId}
-          AND json_extract(m.parts, '$[0].requestId') = ${requestId}
-        ORDER BY m.said_at DESC, m.seq DESC
-        LIMIT 1
-      `) ?? null
-    );
   }
 
   /** A dashboard line that holds a widget, by its key, read from one row:

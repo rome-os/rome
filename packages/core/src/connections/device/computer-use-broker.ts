@@ -1,8 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { isUuid } from "@rome-os/node-core";
+import {
+  COMPUTER_USE_PROTOCOL,
+  type ComputerUseCapability,
+  isCapability,
+  isUuid,
+  type Lease,
+  stopMarkOf,
+} from "@rome-os/node-core";
 import sharp from "sharp";
 import type { createNodeDevicesService, DeviceRunResult } from "../../desktops/node-devices.js";
-import type { InstanceIdentity } from "../../instance/instance-identity.js";
+import { computerUseCapabilityOf, type StopMarks } from "./computer-use-marks.js";
 
 // Keep inline screenshots under Anthropic's 2000px multi-image and 5MB base64 limits.
 const INLINE_PNG_MAX_EDGE = 1568;
@@ -73,14 +80,12 @@ async function fitInlinePng(
 }
 
 export const computerOperations = [
-  "request_access",
-  "status",
   "windows",
   "bind",
+  "unbind",
   "observe",
   "act",
-  "unbind",
-  "cancel",
+  "release",
 ] as const;
 type Operation = (typeof computerOperations)[number];
 type Fields = Record<string, unknown>;
@@ -92,146 +97,70 @@ type Chat = {
   ownerKey?: string | null;
   name: string | null;
 };
-type Binding = { chat: Chat; version: number };
-type Scope = { scopeId: string; chatName?: string; instanceId?: string; instanceName?: string };
 interface Turn {
   readonly sessionId: string;
   readonly isSubagent: boolean;
   turnId(): string | undefined;
   actor(): { kind: string } | undefined;
-  source?(): { kind: "user" } | { kind: "system"; routineId?: string } | undefined;
+  source?(): { kind: "user" | "system" } | undefined;
   live?(): boolean;
+  /** The newest message the running turn has taken in, steered or queued. */
+  newestInput?(): string | undefined;
   threadContext(): { channel?: string; threadId?: string } | undefined;
 }
 export const computerUseTurn = new AsyncLocalStorage<Turn>();
-type Ref = { deviceId: string; scopeId?: string; requestId: string };
-type Reader = { session?: { id: string; version: number }; live: () => boolean };
-
-interface Held {
-  connectionId: string;
-  chat: string;
-  bindingVersion: number;
-  sessionId: string;
-  scope: Scope;
-  requestToken: string;
-  grantToken?: string;
-  routines: Set<string>;
-  reading?: { result: Promise<Result>; readers: Set<Reader> };
-  expiry: NodeJS.Timeout;
-}
 
 interface BrokerDeps {
   inlinePng(png: Uint8Array): object;
-  bindingOfSession(sessionId: string): Binding | null;
+  chatOfSession(sessionId: string): Chat | null;
   exclusiveDashboard(): boolean;
   ownsChat(chat: Chat): boolean;
   canControl(actor: ReturnType<Turn["actor"]>): boolean;
-  identity(): Promise<Pick<InstanceIdentity, "instanceId" | "hostedSlug"> | undefined>;
+  /** This instance's public https origin, which the helper blocks in browsers. */
+  origin(): string | undefined;
+  marks: StopMarks;
   devices: Pick<ReturnType<typeof createNodeDevicesService>, "runAction" | "observeScreenshot">;
 }
 
-function key(ref: Ref) {
-  return JSON.stringify([ref.deviceId, ref.scopeId, ref.requestId]);
-}
-
-function matchesBinding(
-  binding: Binding | null,
-  id: string,
-  scopeId: string,
-  version: number,
-): binding is Binding {
-  return (
-    binding?.version === version &&
-    binding.chat.id === id &&
-    `chat:${binding.chat.chatId}` === scopeId
-  );
-}
-
-function scopedConnection(info: DeviceRunResult): string | undefined {
-  if (!info.ok) return;
-  const fields = info.result as Fields | null;
-  if (fields?.computerUseScopeVersion !== 1 || !Array.isArray(fields.capabilities)) return;
-  const id = fields.capabilities.find((c) => c?.id === "computer_use")?.connectionId;
-  return isUuid(id) ? id : undefined;
-}
-
-function isToken(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
-}
+const forbidden = {
+  status: "forbidden",
+  reason: "Computer Use requires the guardian in a live, guardian-exclusive dashboard chat.",
+};
 
 function invalidResponse() {
   return { status: "invalid_response", reason: "The Mac returned an invalid response." };
 }
 
-function ended(requestId?: string) {
+function isObject(value: unknown): value is Fields {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The refusal or failure as the agent reads it: the host's code, its message and details. */
+function refusal(response: Extract<DeviceRunResult, { ok: false }>): Result {
+  const status = /^[a-z_]+$/.test(response.code) ? response.code : "device_error";
+  const reason = response.message || "The Mac could not complete this operation.";
+  const { stopMark: _mark, ...details } = isObject(response.details) ? response.details : {};
+  return { ...details, status, reason };
+}
+
+/** Why Core does not forward to this host, or undefined when it speaks this protocol. */
+function protocolRefusal(capability: unknown): Result | undefined {
+  if (capability === undefined)
+    return { status: "unsupported", reason: "This device does not offer Computer Use." };
+  if (isCapability(capability) && capability.protocol === COMPUTER_USE_PROTOCOL) return;
+  const newer =
+    isObject(capability) &&
+    typeof capability.protocol === "number" &&
+    capability.protocol > COMPUTER_USE_PROTOCOL;
   return {
-    status: "not_found",
-    requestId,
-    reason: "This request has ended. Ask the guardian to request access again in this chat.",
+    status: "upgrade_required",
+    reason: newer
+      ? "This Mac speaks a newer Computer Use protocol than this Rome. Update Rome."
+      : "This Mac speaks an older Computer Use protocol. Update the Rome app or rome-node on the Mac, whichever connects it.",
   };
 }
 
-function label(value: string) {
-  return new TextDecoder().decode(Buffer.from(value).subarray(0, 256), { stream: true });
-}
-
-function scrubValue(value: unknown, secrets: string[]): unknown {
-  if (typeof value === "string") {
-    return secrets.reduce((text, secret) => text.replaceAll(secret, "[redacted]"), value);
-  }
-  if (Array.isArray(value)) return value.map((item) => scrubValue(item, secrets));
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(
-          ([k]) =>
-            k !== "requestToken" && k !== "grantToken" && !secrets.some((s) => k.includes(s)),
-        )
-        .map(([k, v]) => [k, scrubValue(v, secrets)]),
-    );
-  return value;
-}
-
-// Host results can include nested AX data. Keep the credential envelope and
-// its values out of every result that leaves the broker.
-function publicResult(response: DeviceRunResult, secrets: string[]): Result {
-  if (!response.ok) {
-    const code =
-      /^[a-z_]+$/.test(response.code) && !secrets.some((s) => response.code.includes(s))
-        ? response.code
-        : "device_error";
-    const message =
-      code === "busy"
-        ? "This Mac is serving another request."
-        : response.message
-          ? String(scrubValue(response.message, secrets))
-          : "The Mac could not complete this operation.";
-    const details =
-      response.details && typeof response.details === "object"
-        ? scrubValue(response.details, secrets)
-        : undefined;
-    return {
-      status: code,
-      reason: message,
-      message,
-      ...(details !== undefined ? { details } : {}),
-    };
-  }
-  if (!response.result || typeof response.result !== "object" || Array.isArray(response.result))
-    return invalidResponse();
-  const envelope = response.result as Fields;
-  secrets = [
-    ...new Set(
-      [...secrets, envelope.requestToken, envelope.grantToken].filter(
-        (s): s is string => typeof s === "string" && s.length > 0,
-      ),
-    ),
-  ];
-  return scrubValue(response.result, secrets) as Result;
-}
-
 export class ComputerUseBroker {
-  private readonly requests = new Map<string, Held>();
   constructor(private readonly deps: BrokerDeps) {}
 
   private exclusive(chat: Chat | null): chat is Chat & { chatId: number } {
@@ -247,217 +176,68 @@ export class ComputerUseBroker {
     );
   }
 
+  /** The chat a live guardian turn in a guardian-exclusive dashboard chat runs in, or undefined. */
   private admit(turn?: Turn) {
     const turnId = turn?.turnId();
-    const source = turn?.source?.();
+    if (!turn || !turnId) return;
+    const chatId = this.deps.chatOfSession(turn.sessionId)?.id;
     const live = () => {
-      const current = turn?.source?.();
+      const chat = this.deps.chatOfSession(turn.sessionId);
+      const thread = turn.threadContext();
       return (
-        !!turnId &&
-        turn?.turnId() === turnId &&
+        turn.turnId() === turnId &&
         turn.live?.() === true &&
         !turn.isSubagent &&
+        turn.source?.()?.kind === "user" &&
         this.deps.canControl(turn.actor()) &&
-        !!source &&
-        current?.kind === source.kind &&
-        (source.kind === "user" ||
-          (current.kind === "system" &&
-            !!source.routineId &&
-            current.routineId === source.routineId)) &&
-        this.deps.exclusiveDashboard()
+        this.exclusive(chat) &&
+        chat.id === chatId &&
+        thread?.channel === "webchat" &&
+        thread.threadId === chat.id
       );
     };
-    if (!turn || !live()) return;
-    const binding = this.deps.bindingOfSession(turn.sessionId);
-    const chat = binding?.chat ?? null;
-    for (const [id, held] of this.requests) {
-      if (
-        held.sessionId === turn.sessionId &&
-        !matchesBinding(binding, held.chat, held.scope.scopeId, held.bindingVersion)
-      )
-        this.forget(id, held);
-    }
-    const thread = turn.threadContext();
-    if (
-      !live() ||
-      !binding ||
-      !this.exclusive(chat) ||
-      thread?.channel !== "webchat" ||
-      thread.threadId !== chat.id
-    )
-      return;
-    return {
-      chat,
-      bindingVersion: binding.version,
-      sessionId: turn.sessionId,
-      scopeId: `chat:${chat.chatId}`,
-      live,
-      routine: source?.kind === "system" ? source.routineId : undefined,
-    };
+    if (!chatId || !live()) return;
+    return { chatId, turnId, live };
   }
 
   async execute(
     turn: Turn | undefined,
     deviceId: string,
     operation: Operation,
-    requestId?: string,
     args: Fields = {},
   ): Promise<Result> {
     const admitted = this.admit(turn);
-    if (!admitted)
-      return {
-        status: "forbidden",
-        reason: "Computer Use requires the guardian in a live, guardian-exclusive dashboard chat.",
-      };
-    const { chat, bindingVersion, sessionId, scopeId, live, routine } = admitted;
-    if (!isUuid(deviceId) || (requestId !== undefined && !isUuid(requestId)))
-      return { status: "invalid_request", reason: "The device and request IDs must be UUIDs." };
-    if (
-      ["connectionId", "scope", "requestId", "requestToken", "grantToken"].some((field) =>
-        Object.hasOwn(args, field),
-      )
-    ) {
-      return {
-        status: "invalid_request",
-        reason: "Use the requestId returned by this tool. Core supplies the scope and credentials.",
-      };
-    }
-    if (["request_access", "status", "cancel"].includes(operation) && Object.keys(args).length)
-      return { status: "invalid_request", reason: "This operation takes no window arguments." };
-    if (!requestId && operation === "request_access") {
-      if (routine)
-        return {
-          status: "forbidden",
-          reason: "A deferred turn can only continue its original request.",
-        };
-      const info = await this.deps.devices.runAction(deviceId, "system.info", {});
-      if (!info.ok) return publicResult(info, []);
-      const connectionId = scopedConnection(info);
-      if (!connectionId)
-        return {
-          status: "upgrade_required",
-          reason: "Update the Mac host to use chat-scoped Computer Use.",
-        };
-      const identity = await this.deps.identity();
-      if (!identity)
-        return {
-          status: "identity_unavailable",
-          reason: "Rome could not verify its instance ID. Try again when Rome Cloud is available.",
-        };
-      const scope: Scope = {
-        scopeId,
-        ...(chat.name && { chatName: label(chat.name) }),
-        instanceId: label(identity.instanceId),
-        ...(identity.hostedSlug && { instanceName: label(identity.hostedSlug) }),
-      };
-      const stillBound = () => {
-        const current = this.deps.bindingOfSession(sessionId);
-        return (
-          matchesBinding(current, chat.id, scopeId, bindingVersion) &&
-          this.exclusive(current.chat) &&
-          live()
-        );
-      };
-      if (!stillBound())
-        return { status: "forbidden", reason: "This turn can no longer request access." };
-      const response = await this.deps.devices.runAction(
-        deviceId,
-        "computer.scoped.request_access",
-        {
-          scope,
-          connectionId,
-        },
-      );
-      if (!stillBound())
-        return { status: "forbidden", reason: "This turn can no longer request access." };
-      const raw = response.ok ? (response.result as Fields) : undefined;
-      if (raw?.status === "busy")
-        return {
-          status: "busy",
-          reason: "This Mac already has an active request. Wait for it to end.",
-        };
-      const token = raw?.requestToken;
-      if (
-        isToken(token) &&
-        isUuid(raw?.requestId) &&
-        raw.grantToken === undefined &&
-        (raw.deviceId === undefined || raw.deviceId === deviceId) &&
-        (raw.scopeId === undefined || raw.scopeId === scopeId)
-      ) {
-        const ref = { deviceId, scopeId, requestId: raw.requestId };
-        const id = key(ref);
-        // Cover the pending, permission and authorized leases without retaining the tokens in the timer.
-        const expiry = setTimeout(() => {
-          if (this.requests.get(id)?.expiry === expiry) this.requests.delete(id);
-        }, 30 * 60_000).unref();
-        this.requests.set(id, {
-          connectionId,
-          scope,
-          chat: chat.id,
-          sessionId,
-          bindingVersion,
-          requestToken: token,
-          routines: new Set(),
-          expiry,
-        });
-        return { ...publicResult(response, [token]), ...ref };
-      }
-      return response.ok ? invalidResponse() : publicResult(response, []);
-    }
-    if (!requestId)
-      return {
-        status: "invalid_request",
-        reason: "Pass the requestId returned by request_access.",
-      };
-    const ref = { deviceId, scopeId, requestId };
-    const held = this.requests.get(key(ref));
-    if (
-      !held ||
-      held.chat !== chat.id ||
-      (routine && !held.routines.has(routine)) ||
-      !this.bound(ref, held)
-    )
-      return ended(requestId);
-    const reader = {
-      session: { id: sessionId, version: bindingVersion },
-      live: () => live() && (!routine || held.routines.has(routine)),
-    };
-    if (operation === "status") return this.read(ref, held, reader);
-    if (operation === "cancel" || operation === "request_access")
-      return this.call(ref, held, operation, {}, [reader]);
-    if (!held.grantToken) {
-      const status = await this.read(ref, held, reader);
-      if (!held.grantToken || status.status !== "authorized") return status;
-    }
-    return this.call(ref, held, operation, args, [reader]);
-  }
+    if (!admitted) return forbidden;
+    if (!isUuid(deviceId))
+      return { status: "invalid_request", reason: "The device ID must be a UUID." };
+    if (Object.hasOwn(args, "lease") || Object.hasOwn(args, "protocol"))
+      return { status: "invalid_request", reason: "Core supplies the lease and the protocol." };
+    if (operation === "release" && Object.keys(args).length)
+      return { status: "invalid_request", reason: "release takes no arguments." };
+    const message = turn?.newestInput?.();
+    if (!message) return forbidden;
 
-  private forget(id: string, held: Held): void {
-    clearTimeout(held.expiry);
-    this.requests.delete(id);
-  }
+    const { devices, marks } = this.deps;
+    const info = await devices.runAction(deviceId, "system.info", {});
+    if (!info.ok) return refusal(info);
+    const capability = computerUseCapabilityOf(info);
+    const refused = protocolRefusal(capability);
+    if (refused) return refused;
+    marks.hold(deviceId, (capability as ComputerUseCapability).stopMark);
+    if (!admitted.live()) return forbidden;
 
-  private async call(
-    ref: Ref,
-    held: Held,
-    operation: Operation,
-    args: Fields,
-    readers: Iterable<Reader>,
-  ): Promise<Result> {
-    const id = key(ref);
-    if (!this.eligible(ref, held, readers)) return ended(ref.requestId);
-    const redeeming = operation === "status" && !held.grantToken;
-    const request = {
-      ...args,
-      connectionId: held.connectionId,
-      scope: held.scope,
-      ...(operation === "status" || operation === "cancel" || operation === "request_access"
-        ? { requestId: ref.requestId, requestToken: held.requestToken }
-        : { grantToken: held.grantToken }),
+    const origin = this.deps.origin();
+    const lease: Lease = {
+      chat: admitted.chatId,
+      turn: admitted.turnId,
+      message,
+      mark: marks.stampOf(message, deviceId),
+      ...(origin?.startsWith("https://") && { origin }),
     };
+    const request = { ...args, protocol: COMPUTER_USE_PROTOCOL, lease };
     const response = await (operation === "observe" && args.screenshot === true
-      ? this.deps.devices.observeScreenshot(ref.deviceId, request)
-      : this.deps.devices.runAction(ref.deviceId, `computer.scoped.${operation}`, request)
+      ? devices.observeScreenshot(deviceId, request)
+      : devices.runAction(deviceId, `computer.${operation}`, request)
     ).catch(
       (): DeviceRunResult => ({
         ok: false,
@@ -465,177 +245,26 @@ export class ComputerUseBroker {
         message: "The Mac could not complete this operation.",
       }),
     );
-    const eligible = this.eligible(ref, held, readers);
-    if (this.requests.get(id) !== held) return ended(ref.requestId);
-    if (!eligible) {
-      if (redeeming) this.forget(id, held);
-      return ended(ref.requestId);
-    }
-    if (
-      !response.ok &&
-      ["connection_replaced", "unsupported_action", "target_unavailable"].includes(response.code)
-    ) {
-      this.forget(id, held);
-      return ended(ref.requestId);
-    }
-    const raw = response.ok ? (response.result as Fields) : undefined;
-    if (
-      operation === "status" &&
-      raw?.status !== "not_found" &&
-      response.ok &&
-      raw?.requestId !== ref.requestId
-    )
-      return invalidResponse();
-    if (operation === "status" && raw?.grantToken !== undefined) {
-      if (raw.status !== "authorized" || !isToken(raw.grantToken)) {
-        this.forget(id, held);
-        return invalidResponse();
-      }
-      held.grantToken = raw.grantToken;
-    }
-    const result = publicResult(
-      response,
-      [held.requestToken, held.grantToken].filter((s): s is string => !!s),
-    );
-    if (operation === "status" && result.status === "authorized" && !held.grantToken) {
-      return {
-        ...ended(ref.requestId),
-        reason:
-          "The Mac approval could not be recovered. Cancel this request, then request access again.",
-      };
-    }
-    if (result.status === "not_found") return ended(ref.requestId);
-    const attached =
-      response.ok && response.png?.length
-        ? await fitInlinePng(response.png, result.screenshot)
-        : undefined;
-    if (attached && !this.eligible(ref, held, readers)) return ended(ref.requestId);
+    marks.hold(deviceId, stopMarkOf(response.ok ? response.result : response.details));
+    if (!admitted.live()) return forbidden;
+    if (!response.ok) return refusal(response);
+    if (!isObject(response.result)) return invalidResponse();
+
+    const { stopMark: _mark, ...result } = response.result;
+    const attached = response.png?.length
+      ? await fitInlinePng(response.png, result.screenshot)
+      : undefined;
+    if (attached && !admitted.live()) return forbidden;
     const screenshot =
-      attached &&
-      "resized" in attached &&
-      attached.resized &&
-      result.screenshot &&
-      typeof result.screenshot === "object"
-        ? { ...(result.screenshot as Fields), ...attached.resized }
+      attached && "resized" in attached && attached.resized && isObject(result.screenshot)
+        ? { ...result.screenshot, ...attached.resized }
         : result.screenshot;
     return {
       ...result,
+      status: "active",
       ...(screenshot !== undefined ? { screenshot } : {}),
-      ...ref,
       ...(attached && "png" in attached ? this.deps.inlinePng(attached.png) : {}),
       ...(attached && "omitted" in attached ? { screenshotOmitted: attached.omitted } : {}),
     };
-  }
-
-  // A watch, card and tool may poll together. Only the first authorized reply carries the grant.
-  private async read(ref: Ref, held: Held, reader: Reader) {
-    if (held.reading) {
-      held.reading.readers.add(reader);
-    } else {
-      const readers = new Set([reader]);
-      const result = this.call(ref, held, "status", {}, readers).finally(() => {
-        held.reading = undefined;
-      });
-      held.reading = { result, readers };
-    }
-    const result = await held.reading.result;
-    return this.eligible(ref, held, [reader]) ? result : ended(ref.requestId);
-  }
-
-  async prepareWait(turn: Turn, ref: Ref) {
-    const admitted = this.admit(turn);
-    const held = this.requests.get(key(ref));
-    if (
-      !held ||
-      !admitted ||
-      held.chat !== admitted.chat.id ||
-      admitted.scopeId !== ref.scopeId ||
-      (admitted.routine && !held.routines.has(admitted.routine))
-    )
-      throw new Error("Only this chat's live Computer Use request can be deferred.");
-    return (routineId: string) => {
-      if (
-        admitted.live() &&
-        this.bound(ref, held) &&
-        (!admitted.routine || held.routines.has(admitted.routine))
-      )
-        held.routines.add(routineId);
-    };
-  }
-
-  revokeWait(routineId: string): void {
-    for (const held of this.requests.values()) held.routines.delete(routineId);
-  }
-
-  ownsWait(routineId: string, chatId: unknown, ref: Ref) {
-    return typeof chatId === "string" && this.cardEligible(chatId, ref, routineId);
-  }
-
-  cardEligible(chatId: string, ref: Ref, routineId?: string): boolean {
-    const held = this.requests.get(key(ref));
-    return (
-      !!held &&
-      held.chat === chatId &&
-      (routineId === undefined || held.routines.has(routineId)) &&
-      this.bound(ref, held)
-    );
-  }
-
-  private bound(ref: Ref, held: Held, sessionId = held.sessionId, version = held.bindingVersion) {
-    const id = key(ref);
-    if (this.requests.get(id) !== held) return false;
-    const binding = this.deps.bindingOfSession(sessionId);
-    if (!matchesBinding(binding, held.chat, held.scope.scopeId, version)) {
-      this.forget(id, held);
-      return false;
-    }
-    return this.exclusive(binding.chat);
-  }
-
-  private eligible(ref: Ref, held: Held, readers: Iterable<Reader>) {
-    const callers = [...readers];
-    return (
-      this.bound(ref, held) &&
-      callers.every(
-        ({ session }) =>
-          !session ||
-          session.id === held.sessionId ||
-          this.bound(ref, held, session.id, session.version),
-      ) &&
-      callers.some((reader) => reader.live())
-    );
-  }
-
-  async status(ref: Ref, isActive: () => boolean = () => true): Promise<DeviceRunResult> {
-    const held = this.requests.get(key(ref));
-    const reader = { live: isActive };
-    if (!held || !this.eligible(ref, held, [reader]))
-      return { ok: true, result: ended(ref.requestId) };
-    const result = await this.read(ref, held, reader);
-    if (
-      ![
-        "authorized",
-        "pending_consent",
-        "needs_system_permission",
-        "consent_denied",
-        "consent_expired",
-        "permissions_expired",
-        "cancelled",
-        "not_found",
-      ].includes(String(result.status))
-    )
-      return { ok: false, code: "unavailable", message: "Could not read this Mac's status." };
-    return { ok: true, result };
-  }
-
-  async cancel(chatId: string, ref: Ref): Promise<DeviceRunResult> {
-    const held = this.requests.get(key(ref));
-    const readers = [{ live: () => this.deps.exclusiveDashboard() }];
-    if (!held || held.chat !== chatId || !this.eligible(ref, held, readers))
-      return { ok: true, result: ended(ref.requestId) };
-    const result = await this.call(ref, held, "cancel", {}, readers);
-    return result.status && result.status !== "not_found"
-      ? { ok: false, code: "cancel_failed", message: "The Mac did not confirm cancellation." }
-      : { ok: true, result };
   }
 }
