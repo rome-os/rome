@@ -2,7 +2,7 @@ import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, Plus, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import {
   ComposioServicePane,
@@ -12,6 +12,7 @@ import {
   useComposioServices,
 } from "@/components/connections/composio-services";
 import { ConnectionDetailPane } from "@/components/ConnectionDetail";
+import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
@@ -35,6 +36,9 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** One card in either grid: Connected and Add read as the same anatomy. */
 const CARD = "h-auto w-full bg-surface py-2 text-left hover:bg-accent";
+/** A tile under Add: not itself a button, since it holds its Connect. */
+const ADD_TILE =
+  "flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface px-[var(--control-px-center-md)] py-2";
 /** How long the first load waits for the Composio services before showing
  *  the lists without them. */
 export const COMPOSIO_WAIT_MS = 3_000;
@@ -47,9 +51,9 @@ export const COMPOSIO_WAIT_MS = 3_000;
  * Needs attention and Connected list every service that gives Rome access,
  * Rome's own and Composio's, split by whether it needs the guardian; each card
  * shows its status and opens its
- * detail as a pane in place of the grids. Add lists the rest; each card opens
- * its connect ceremony, and a Composio service starts its authorization in a
- * new tab. Composio services need the Composio account first, so while it is
+ * detail as a pane in place of the grids. Add lists the rest; each card
+ * connects in place (`TileConnect`), and a Composio service starts its
+ * authorization in a new tab. Composio services need the Composio account first, so while it is
  * signed out the Add grid leads with its sign-in and those cards stay disabled.
  *
  * Search matches names in both lists, and also what an unconnected service
@@ -232,19 +236,12 @@ export function ConnectionsSection({
           />,
         );
 
+  // Each tile under Add connects in place. Shopify offers two ways in, its
+  // install page or the guardian's own app, so its Connect opens its detail.
   const renderTile = (card: ConnectionCard) =>
     cardSlot(
       card.route,
-      <Button
-        type="button"
-        variant="outline"
-        size="default"
-        align="between"
-        onClick={() => select(card.route)}
-        title={describe(card) || undefined}
-        className={CARD}
-        aria-label={`Open ${card.label}`}
-      >
+      <div className={ADD_TILE}>
         <span className="flex min-w-0 items-center gap-3">
           <ConnectionBrandBadge connection={card.service} />
           {tileName(card.label, cardAccountType(card))}
@@ -252,10 +249,20 @@ export function ConnectionsSection({
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
           <StatusIndicator card={card} />
+        ) : card.service === "shopify" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => select(card.route)}
+            aria-label={t("connections.connectService", { name: card.label })}
+          >
+            {t("common.connect")}
+          </Button>
         ) : (
-          <Plus className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <TileConnect card={card} onRefresh={() => void onRefresh(true)} onFlash={onFlash} />
         )}
-      </Button>,
+      </div>,
     );
 
   const renderServiceTile = (row: ComposioServiceRow) =>

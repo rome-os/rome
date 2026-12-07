@@ -381,6 +381,9 @@
         }
       }
     },
+    "connectService": "连接 {{name}}",
+    "connectedTo": "已连接 {{name}}。",
+    "openPlatform": "打开 {{name}}",
     "sections": {
       "attention": "需要处理",
       "connected": "已连接 · {{count}}",
