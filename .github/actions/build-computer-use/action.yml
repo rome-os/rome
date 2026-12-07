@@ -11,6 +11,9 @@ inputs:
     description: Base64 PKCS12 or runner-local certificate path.
   certificate-password:
     description: PKCS12 password.
+  require-profile:
+    description: Fail without the provisioning profile. Set it for any build that ships.
+    default: "false"
   provisioning-profile:
     description: >-
       Base64 macOS provisioning profile for 4YWXB26F39.com.rome.computer-use. It lets the helper
@@ -45,6 +48,7 @@ runs:
         APP_STORE_CONNECT_P8_CONTENT: ${{ inputs.api-key }}
         NOTARIZE: ${{ inputs.notarize }}
         PROVISIONING_PROFILE: ${{ inputs.provisioning-profile }}
+        REQUIRE_PROFILE: ${{ inputs.require-profile }}
       run: |
         set -euo pipefail
         test -n "$CSC_LINK" && test -n "$CSC_KEY_PASSWORD" || {
@@ -85,7 +89,7 @@ runs:
           profile_path="$RUNNER_TEMP/computer-use.provisionprofile"
           printf '%s' "$PROVISIONING_PROFILE" | base64 --decode > "$profile_path"
           profile_args=(--provisioning-profile "$profile_path")
-        elif [ "$NOTARIZE" = true ]; then
+        elif [ "$NOTARIZE" = true ] || [ "$REQUIRE_PROFILE" = true ]; then
           echo "::error::A published helper needs MAC_COMPUTER_USE_PROVISIONING_PROFILE. Without it the helper cannot store Allow any caller, so rome-node can never use Computer Use."
           exit 1
         else
