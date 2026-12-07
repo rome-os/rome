@@ -389,6 +389,9 @@
         }
       }
     },
+    "connectService": "Connect {{name}}",
+    "connectedTo": "Connected to {{name}}.",
+    "openPlatform": "Continue in {{name}}",
     "sections": {
       "attention": "Needs attention",
       "connected": "Connected · {{count}}",
