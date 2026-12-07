@@ -1332,7 +1332,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The request for the other agent, which does not see this conversation, written the way the guardian would ask it, in their voice and language, so it stands on its own: their numbers and must or never words as they said them, what they point to resolved, and only what this conversation settled added. The agent reads memory and the chat's instructions itself.",
+              "A faithful, self-contained handoff of the guardian's request, in their language, for the other agent, which does not see this conversation: the context it needs but does not already have, with the guardian's scope, constraints and decisions kept. The agent reads memory, the chat's instructions and the Charter itself.",
           },
           skill: {
             type: "string",
