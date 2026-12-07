@@ -174,6 +174,21 @@ describe("TileConnect", () => {
     expect(starts).toHaveLength(1);
   });
 
+  it("puts the tile back to Connect when the server loses its setup", async () => {
+    fakeSetups({
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AA" },
+    });
+    renderTile("whatsapp", "user");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    await screen.findByRole("dialog");
+
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), POLL);
+    expect(screen.getByRole("button", { name: "Connect WhatsApp" })).toBeTruthy();
+  });
+
   it("offers the sign-in page as a link when the browser blocks the new tab", async () => {
     fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     rs.spyOn(window, "open").mockReturnValue(null);

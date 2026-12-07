@@ -121,6 +121,11 @@ export function TileConnect({
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
+  // A setup the server lost (a restart, say) leaves the runner empty.
+  const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
+  useEffect(() => {
+    if (lost) close();
+  }, [lost, close]);
   // A start that failed says why. An error inside the dialog stays there,
   // next to the answer it refused.
   useEffect(() => {
@@ -133,6 +138,7 @@ export function TileConnect({
   const connect = () => {
     if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
+    setBlockedPage(null);
     setStarted(true);
     setup.start();
   };
