@@ -261,6 +261,8 @@ const helper = new FakeHelper({
   windows: [{ window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] }],
 });
 await helper.start();
+// The person already turned on Allow any caller: describing a device never asks.
+helper.settings.allowAnyCaller = true;
 // The fake helper is not signed, and the test may run on Linux.
 const open = HelperConnection.open.bind(HelperConnection);
 HelperConnection.open = (options) => open({ ...options, verifyPeer: async () => {} });

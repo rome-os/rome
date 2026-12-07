@@ -129,14 +129,11 @@ const forbidden = {
   reason: "Computer Use requires the guardian in a live, guardian-exclusive dashboard chat.",
 };
 
-// A message that reached Core before Core held this Mac's stop mark carries none, and the helper
-// would refuse it as restarted. Core answers it without the helper, in the same place of the
-// refusal order, and names what happened.
-const unstamped = {
-  status: "restarted",
-  reason:
-    "This message reached Rome before Rome heard from this Mac. Ask the guardian to send a new message.",
-};
+// A message that reached Core before Core held this Mac's stop mark carries none. Core still sends
+// the call, so the helper's earlier refusals come first, and names what happened when the helper
+// answers restarted.
+const unstampedReason =
+  "This message reached Rome before Rome heard from this Mac. Ask the guardian to send a new message.";
 
 function invalidResponse() {
   return { status: "invalid_response", reason: "The Mac returned an invalid response." };
@@ -247,11 +244,7 @@ export class ComputerUseBroker {
     marks.hold(deviceId, (capability as ComputerUseCapability).stopMark);
     if (!admitted.live()) return forbidden;
     const mark = marks.stampOf(message, deviceId);
-    // A release needs no mark: the helper ends the chat's own lease whatever its mark.
-    if (!mark && operation !== "release") {
-      this.deps.follow?.(deviceId);
-      return unstamped;
-    }
+    if (!mark) this.deps.follow?.(deviceId);
 
     const origin = this.deps.origin();
     const lease: Lease = {
@@ -274,7 +267,12 @@ export class ComputerUseBroker {
     );
     marks.hold(deviceId, stopMarkOf(response.ok ? response.result : response.details));
     if (!admitted.live()) return forbidden;
-    if (!response.ok) return refusal(response);
+    if (!response.ok) {
+      const refused = refusal(response);
+      return !mark && refused.status === "restarted"
+        ? { ...refused, reason: unstampedReason }
+        : refused;
+    }
     if (!isObject(response.result)) return invalidResponse();
 
     const { stopMark: _mark, ...result } = response.result;

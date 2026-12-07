@@ -259,33 +259,53 @@ describe("Computer Use through Core", () => {
     ]);
   });
 
-  it("answers a message that reached Core before the Mac's mark itself, and starts following the Mac", async () => {
+  it("names why a message that reached Core before the Mac's mark is refused, and starts following the Mac", async () => {
     const f = fixture();
     const follow = rs.fn();
     const marks = new StopMarks();
     const broker = new ComputerUseBroker({ ...f.deps, marks, follow });
     // The message arrived before Core heard from the Mac, so it carries no mark for it.
     marks.stamp("first-message");
+    f.runAction.mockImplementation(async (_device, action, args) => {
+      if (action === "system.info")
+        return { ok: true, result: { capabilities: [{ id: "shell" }, contract.capability] } };
+      return (args as { lease: { mark: string } }).lease.mark
+        ? { ok: true, result: { windows: [], stopMark: mark } }
+        : { ok: false, code: "restarted", message: "Computer Use restarted on this Mac." };
+    });
     const reply = await broker.execute(turn("chat-1", "first-message"), deviceId, "windows");
-    expect(reply).toEqual({
+    expect(reply).toMatchObject({
       status: "restarted",
       reason:
         "This message reached Rome before Rome heard from this Mac. Ask the guardian to send a new message.",
     });
-    expect(f.sent()).toEqual([]);
+    // The helper still sees the call, so its earlier refusals keep their place in the order.
+    expect(f.sent().map(({ args }) => (args.lease as { mark: string }).mark)).toEqual([""]);
     expect(follow).toHaveBeenCalledWith(deviceId);
-    // A release needs no mark, so it still reaches the helper.
-    await broker.execute(turn("chat-1", "first-message"), deviceId, "release");
-    expect(f.sent().map(({ action }) => action)).toEqual(["computer.release"]);
     f.runAction.mockClear();
     // The info call gave Core the Mac's mark, so the guardian's next message reaches the helper.
     marks.stamp("next-message");
     expect(await broker.execute(turn("chat-1", "next-message"), deviceId, "windows")).toMatchObject(
-      {
-        status: "active",
-      },
+      { status: "active" },
     );
     expect(f.sent().map(({ args }) => (args.lease as { mark: string }).mark)).toEqual([mark]);
+  });
+
+  it("reports the helper's earlier refusal for an unstamped message", async () => {
+    const f = fixture();
+    const marks = new StopMarks();
+    const broker = new ComputerUseBroker({ ...f.deps, marks });
+    marks.stamp("first-message");
+    f.runAction.mockImplementation(async (_device, action) =>
+      action === "system.info"
+        ? { ok: true, result: { capabilities: [{ id: "shell" }, contract.capability] } }
+        : { ok: false, code: "not_admitted", message: "This program may not use Computer Use." },
+    );
+    expect(
+      await broker.execute(turn("chat-1", "first-message"), deviceId, "windows"),
+    ).toMatchObject({
+      status: "not_admitted",
+    });
   });
 
   it("still reports a switched-off Mac before an unstamped message", async () => {
