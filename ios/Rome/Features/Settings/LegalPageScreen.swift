@@ -61,6 +61,7 @@ struct LegalWebView: UIViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
@@ -74,7 +75,7 @@ struct LegalWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var phase: Binding<Phase>
         private var loaded: (url: URL, attempt: Int)?
 
@@ -98,6 +99,19 @@ struct LegalWebView: UIViewRepresentable {
                 return
             }
             decisionHandler(.allow)
+        }
+
+        /// A link that asks for a new window: Rome Cloud's own page opens
+        /// here, another site in the browser.
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let target = action.request.url {
+                if target.host() == loaded?.url.host() {
+                    webView.load(action.request)
+                } else {
+                    UIApplication.shared.open(target)
+                }
+            }
+            return nil
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -46,11 +46,20 @@ final class ConversationVoiceModel {
         (Bundle.main.preferredLocalizations.first ?? "en").hasPrefix("zh") ? "zh" : "en"
     }
 
+    /// Counts each pick as it starts and as its save ends, so a read on its
+    /// way meanwhile, whose answer is older, is dropped. The Settings row and
+    /// the Voice page share this model, so a pick can come while one reads.
+    @ObservationIgnored private var changes = 0
+
     func load() async {
+        let before = changes
         do {
-            speaking = try await backend.voiceSpeaking()
+            let read = try await backend.voiceSpeaking()
+            guard changes == before else { return }
+            speaking = read
             failed = false
         } catch {
+            guard changes == before else { return }
             failed = true
         }
     }
@@ -64,6 +73,7 @@ final class ConversationVoiceModel {
         let before = speaking
         speaking = next
         saving = true
+        changes += 1
         play(next)
         do {
             speaking = try await backend.saveVoiceSpeaking(next)
@@ -73,15 +83,7 @@ final class ConversationVoiceModel {
             failed = true
         }
         saving = false
-    }
-
-    /// The sample button: plays the current pick, or stops the one playing.
-    func toggleSample() {
-        if samplePlaying || sampleLoading {
-            stopSample()
-        } else if let speaking {
-            play(speaking)
-        }
+        changes += 1
     }
 
     /// A voice's sample button: plays that voice at the picked speed, or
@@ -99,12 +101,15 @@ final class ConversationVoiceModel {
         speaking.map { "\($0.voice) · \(VoiceSpeaking.speedText($0.speed))" }
     }
 
+    /// Stops the sample. A failed sample's line goes too, so it does not
+    /// greet the next visit to the Voice page.
     func stopSample() {
         fetching?.cancel()
         fetching = nil
         player.stop()
         sampleLoading = false
         samplePlaying = false
+        sampleFailed = false
     }
 
     private func play(_ pick: VoiceSpeaking) {
