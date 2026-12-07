@@ -38,6 +38,7 @@
 @source "./list-row.tsx";
 @source "./markdown.tsx";
 @source "./mermaid-download-menu.tsx";
+@source "./overlay-scrollbar.tsx";
 @source "./page.tsx";
 @source "./popover.tsx";
 @source "./progressive-blur.tsx";

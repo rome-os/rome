@@ -43,6 +43,19 @@ import { ProgressiveBlur } from "@rome-os/ui/progressive-blur";
 </div>;
 ```
 
+## Overlay scrollbar
+
+`OverlayScrollbar` is Rome's scrollbar: a rounded thumb with no track that floats inside the right edge of a vertical scroller. It shows while the scroller scrolls or is hovered, widens under the pointer, and can be dragged. It takes no width, and it hides the scroller's own scrollbar while mounted. Mount it inside a positioned ancestor that also holds the scroller, usually as the scroller's next sibling, and pass the scroller or a ref to it.
+
+```tsx
+import { OverlayScrollbar } from "@rome-os/ui/overlay-scrollbar";
+
+<div className="relative flex min-h-0 flex-col">
+  <div ref={pane} className="min-h-0 flex-1 overflow-y-auto">…</div>
+  <OverlayScrollbar scroller={pane} />
+</div>;
+```
+
 ## A component's CSS is opt-in when the component is
 
 `src/styles.css` is the canon every host and every app bundle imports, so it may only carry what all of them need. A component shipping hundreds of kilobytes of third-party CSS gets its own stylesheet and its own `./<name>.css` export instead. `markdown.css` is the worked example, and the host imports it alongside the canon.

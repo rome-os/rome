@@ -119,6 +119,10 @@
       "types": "./dist/markdown.d.ts",
       "default": "./dist/markdown.js"
     },
+    "./overlay-scrollbar": {
+      "types": "./dist/overlay-scrollbar.d.ts",
+      "default": "./dist/overlay-scrollbar.js"
+    },
     "./page": {
       "types": "./dist/page.d.ts",
       "default": "./dist/page.js"
