@@ -43,6 +43,18 @@ import { ProgressiveBlur } from "@rome-os/ui/progressive-blur";
 </div>;
 ```
 
+## Scroll area
+
+`ScrollArea` is a pane with Rome's scrollbar: a rounded thumb with no track, inset from the edge, shown while the pointer is over the pane or it scrolls. It floats over the content and looks the same on every platform. It is built on Radix ScrollArea. Every other scroller gets the kit's thin default scrollbar from `styles.css`. Use `ScrollArea` for the app's main panes, where the scrollbar is part of the design. `viewportRef`, `viewportProps` and `viewportClassName` reach the element that scrolls.
+
+```tsx
+import { ScrollArea } from "@rome-os/ui/scroll-area";
+
+<ScrollArea className="min-h-0 flex-1" viewportRef={pane} viewportProps={{ tabIndex: -1 }}>
+  …
+</ScrollArea>;
+```
+
 ## A component's CSS is opt-in when the component is
 
 `src/styles.css` is the canon every host and every app bundle imports, so it may only carry what all of them need. A component shipping hundreds of kilobytes of third-party CSS gets its own stylesheet and its own `./<name>.css` export instead. `markdown.css` is the worked example, and the host imports it alongside the canon.

@@ -1,0 +1,26 @@
+import { cleanup, render } from "@testing-library/react";
+import { createRef } from "react";
+import { afterEach, describe, expect, it } from "@rstest/core";
+import { ScrollArea } from "./scroll-area.js";
+
+afterEach(cleanup);
+
+describe("ScrollArea", () => {
+  it("hands the caller the element that scrolls, with its props and classes", () => {
+    const viewport = createRef<HTMLDivElement>();
+    const { getByText } = render(
+      <ScrollArea
+        className="h-40"
+        viewportRef={viewport}
+        viewportProps={{ tabIndex: -1 }}
+        viewportClassName="px-2"
+      >
+        <p>Content</p>
+      </ScrollArea>,
+    );
+    expect(viewport.current?.dataset.slot).toBe("scroll-area-viewport");
+    expect(viewport.current?.getAttribute("tabindex")).toBe("-1");
+    expect(viewport.current?.className).toContain("px-2");
+    expect(viewport.current?.contains(getByText("Content"))).toBe(true);
+  });
+});
