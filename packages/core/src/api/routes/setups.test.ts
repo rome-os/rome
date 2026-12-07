@@ -706,6 +706,22 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     });
   });
 
+  it("follows the latest page to re-attach: a chat card's origin, then the Mac app's none", async () => {
+    const { app } = oauthHarness();
+    const start = (returnOrigin?: string) =>
+      app.request("/connections/github/grants/user/setup", {
+        method: "POST",
+        headers: { ...SAME_ORIGIN, origin: "http://127.0.0.1:4141" },
+        body: JSON.stringify(returnOrigin ? { returnOrigin } : {}),
+      });
+    await start("http://127.0.0.1:4141");
+    // The Mac app hands sign-in to the system browser, where the message is
+    // the ending, so its re-attach names none and drops the earlier one.
+    await start();
+    const ret = await deliverReturn(app, { state: "st-oauth-1", handoff: "h1" });
+    expect((await ret.json()) as Record<string, unknown>).not.toHaveProperty("returnOrigin");
+  });
+
   it("names no return origin for a start that sent a mismatched one", async () => {
     const { app } = oauthHarness();
     await app.request("/connections/github/grants/user/setup", {

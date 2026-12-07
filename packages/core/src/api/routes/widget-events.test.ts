@@ -561,6 +561,31 @@ describe("an event on the connect card core owns", () => {
     expect(forwarded).toEqual([]);
   });
 
+  it("carries the page's own origin into the setup, for the OAuth return", async () => {
+    const { fire, setups } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      github(null, link),
+    );
+    const body = { name: "connect", context: { kind: "github" } };
+    await fire(
+      "m",
+      { ...body, returnOrigin: "http://127.0.0.1:4141" },
+      { origin: "http://127.0.0.1:4141" },
+    );
+    // An origin other than the one the browser sent is not kept.
+    await fire(
+      "m",
+      { ...body, returnOrigin: "https://elsewhere.example" },
+      { origin: "http://127.0.0.1:4141" },
+    );
+    expect(setups).toEqual([
+      { idOrKind: "github", grant: "user", force: false, returnOrigin: "http://127.0.0.1:4141" },
+      { idOrKind: "github", grant: "user", force: false },
+    ]);
+  });
+
   it("starts no setup for a Connect from another site, as the setup route refuses one", async () => {
     const { fire, setups } = setup(
       { m: { chatId: "c1", content: [connectCard] } },

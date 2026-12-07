@@ -41,6 +41,7 @@ import type {
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import type { WidgetPlacement } from "@/pages/free/use-free-cells";
 import { randomUUID } from "./random-uuid";
+import { isElectronShell } from "@/lib/electron-shell";
 
 const JSON_HEADERS = { "Content-Type": "application/json" } as const;
 const SSE_HEADERS = { Accept: "text/event-stream" } as const;
@@ -660,7 +661,16 @@ export async function postWidgetEvent(
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...body, turn: { inputId: randomUUID(), ...body.turn } }),
+    body: JSON.stringify({
+      ...body,
+      turn: { inputId: randomUUID(), ...body.turn },
+      // A connect card's OAuth return lands on the public origin; this brings
+      // the guardian back to the page they pressed it on. The Mac app hands
+      // sign-in to the system browser, so it names none, as `startSetup` does.
+      ...(isElectronShell() || !globalThis.location
+        ? {}
+        : { returnOrigin: globalThis.location.origin }),
+    }),
   });
   const reply = (await res.json().catch(() => null)) as {
     answered?: unknown;

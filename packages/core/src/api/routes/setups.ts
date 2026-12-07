@@ -19,6 +19,7 @@
 import { Hono, type Context } from "hono";
 import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
+import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
 import type { ApiDeps } from "../deps.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
@@ -46,21 +47,6 @@ export async function requestRomeCloudAccount(): Promise<string | undefined> {
   return actor && "accountId" in actor ? actor.accountId : undefined;
 }
 
-/** The dashboard origin a setup start asks the OAuth callback to return to:
- *  kept only when it is the origin the browser itself sent, so a start can
- *  name no address but the page it was made on. */
-function requestReturnOrigin(c: Context, value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const sent = c.req.header("origin");
-  if (!sent) return undefined;
-  try {
-    const origin = new URL(sent).origin;
-    return origin !== "null" && origin === value ? origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -72,7 +58,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown }>()
       .catch(() => ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown });
     const startedBy = await requestRomeCloudAccount();
-    const returnOrigin = requestReturnOrigin(c, body.returnOrigin);
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
       { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
       {
