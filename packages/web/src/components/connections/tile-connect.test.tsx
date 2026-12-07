@@ -110,7 +110,7 @@ describe("TileConnect", () => {
 
     server.connect();
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
-    expect(toast.success).toHaveBeenCalledWith("Connected to Google.");
+    expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything());
   });
 
   it("still says it connected when a refresh moved the card before the setup answered", async () => {
@@ -122,7 +122,10 @@ describe("TileConnect", () => {
     unmount();
     server.connect();
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Connected to Google."), POLL);
+    await waitFor(
+      () => expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything()),
+      POLL,
+    );
   });
 
   it("cancels a sign-in from the tile and offers Connect again", async () => {
@@ -171,7 +174,7 @@ describe("TileConnect", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onRefresh).toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.");
+    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.", expect.anything());
   });
 
   it("shows the fields and links of a form, without its instructions", async () => {
@@ -297,6 +300,36 @@ describe("TileConnect", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("button", { name: "Connect Telegram" })).toBeTruthy();
+  });
+
+  it("drops an answer to a closed dialog, so it cannot end the next Connect", async () => {
+    const form: SetupState = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    };
+    let answerOld: (response: Response) => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) return json({ cid: "cid-1", state: form, reattached: false });
+      if (url.endsWith("/input")) return new Promise<Response>((resolve) => (answerOld = resolve));
+      return json({ state: { status: "cancelled" } });
+    });
+    renderTile("telegram", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    answerOld(new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } })));
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(screen.getByRole("dialog")).getByLabelText("Bot token")).toBeTruthy();
   });
 
   it("offers Cancel only once the setup has started, so no start lands after it", async () => {
