@@ -537,6 +537,25 @@ final class SelfTest {
         }
         try expect(blockedDispatches == 0, "a page blocked during the glide receives no AX action")
 
+        // A page that turns blocked while observe reads it returns neither the tree nor the screenshot.
+        let image = "screenshot"
+        for blockedAt in 1...2 {
+            var checks = 0, captures = 0
+            try rejects("blocked_app") {
+                _ = try Windows.guardedObservation(screenshot: true, walk: { "tree" }, capture: {
+                    captures += 1
+                    return image
+                }, recheck: {
+                    checks += 1
+                    if checks >= blockedAt { throw Failure("blocked_app") }
+                })
+            }
+            try expect(captures == blockedAt - 1, "observe takes no screenshot of a page already blocked")
+        }
+        var observed = 0
+        let allowed = try Windows.guardedObservation(screenshot: true, walk: { "tree" }, capture: { image }, recheck: { observed += 1 })
+        try expect(allowed.0 == "tree" && allowed.1 != nil && observed == 2, "observe checks the page before and after the screenshot")
+
         let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
         let movedPointer = PointerRecorder(arrival: 0)
         let movedResult = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
