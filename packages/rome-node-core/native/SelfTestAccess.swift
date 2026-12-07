@@ -79,6 +79,7 @@ final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
     private let lock = NSLock()
     private var failure: Failure?
     private var endCount = 0
+    private var dispatches = 0
 
     init(gate: LeaseGate, failure: Failure? = nil) {
         self.gate = gate
@@ -86,10 +87,13 @@ final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
     }
 
     var ended: Bool { lock.withLock { endCount > 0 } }
+    // How many operations passed the gate and would have sent input.
+    var dispatched: Int { lock.withLock { dispatches } }
 
     func perform(_ request: Request, body: Data) throws -> Data {
         try gate.check()
         if let failure = lock.withLock({ failure }) { throw failure }
+        lock.withLock { dispatches += 1 }
         return try Wire.reply(request.id, result: ["dispatched": true])
     }
 
@@ -171,9 +175,10 @@ final class AccessFixture: @unchecked Sendable {
         }
     }
 
-    func connect(romeApp: Bool, executable: String = "/opt/tools/bin/agent-script") -> UInt64 {
+    func connect(romeApp: Bool, executable: String = "/opt/tools/bin/agent-script",
+                 live: @escaping @Sendable () -> Bool = { true }) -> UInt64 {
         let box = OSAllocatedUnfairLock<UInt64>(initialState: 0)
-        let id = broker.connect(romeApp: romeApp, executable: executable) { [weak self] frame in
+        let id = broker.connect(romeApp: romeApp, executable: executable, live: live) { [weak self] frame in
             guard let self, let message = try? JSONSerialization.jsonObject(with: frame.dropFirst(8)) as? [String: Any] else { return }
             let connection = box.withLock { $0 }
             lock.withLock { self.received[connection, default: []].append(message) }
@@ -771,6 +776,23 @@ extension SelfTest {
         let dropped = try access.call(gone, chat: "e")
         access.broker.disconnect(gone)
         try expect(dropped.gate.endReason == "disconnected" && !access.broker.status.leaseActive, "a disconnect ends the lease")
+
+        // The connection closes while an act waits on the window worker, before the reader thread disconnects it.
+        let open = OSAllocatedUnfairLock(initialState: true)
+        let closing = access.connect(romeApp: true, live: { open.withLock { $0 } })
+        let queued = try access.call(closing, "act", chat: "f")
+        open.withLock { $0 = false }
+        let refused = access.run(queued, "act")
+        try expect(refused?.code == "lease_ended" && refused?.reason == "disconnected" &&
+                   access.executors.last?.dispatched == 0 && access.executors.last?.ended == true &&
+                   !access.broker.status.leaseActive, "a queued act after the connection closed sends no input")
+        try expect(access.events(closing).isEmpty, "a closed connection is not told its lease ended")
+        open.withLock { $0 = true }
+        let watched = try access.call(closing, chat: "g")
+        open.withLock { $0 = false }
+        access.broker.tick()
+        try expect(watched.gate.endReason == "disconnected" && !access.broker.status.leaseActive,
+                   "the watchdog ends the lease of a closed connection while no operation runs")
     }
 
     func permissionGate() throws {
@@ -866,7 +888,8 @@ extension SelfTest {
         // The test connects one peer at a time. Each connection takes the next plan.
         let plans = OSAllocatedUnfairLock<[(uidShift: uid_t, romeApp: Bool)]>(initialState: [])
         let current = OSAllocatedUnfairLock<Bool>(initialState: false)
-        let server = HelperServer(listener: listener, broker: access.broker, worker: DispatchQueue(label: "self-test.window"),
+        let worker = DispatchQueue(label: "self-test.window")
+        let server = HelperServer(listener: listener, broker: access.broker, worker: worker,
             credentials: { fd in
                 guard let credentials = Peer.credentials(fd) else { return nil }
                 let plan = plans.withLock { $0.isEmpty ? (uidShift: 0, romeApp: false) : $0.removeFirst() }
@@ -946,6 +969,22 @@ extension SelfTest {
         let first = try receive(rome), second = try receive(rome)
         let events = Set([first, second].compactMap { $0["event"] as? String })
         try expect(events == ["lease_ended", "stop_mark"], "events reach the connection without a request")
+
+        // An act waits on the busy window worker while its caller goes away.
+        let leaving = try connect(romeApp: true)
+        try send(leaving, hello)
+        _ = try receive(leaving)
+        let hold = DispatchSemaphore(value: 0)
+        worker.async { hold.wait() }
+        try send(leaving, ["v": 2, "id": "q", "method": "act", "params": ["lease": access.lease(chat: "queued")]])
+        let deadline = DispatchTime.now() + .seconds(3)
+        while !access.broker.status.leaseActive, DispatchTime.now() < deadline { usleep(5_000) }
+        let queued = try require(access.executors.last, "the queued act starts a lease")
+        close(leaving)
+        hold.signal()
+        worker.sync {}
+        try expect(queued.dispatched == 0 && queued.gate.endReason == "disconnected" && !access.broker.status.leaseActive,
+                   "a queued act after the caller disconnected sends no input")
 
         access.answer(.confirmed)
         try send(rome, ["v": 2, "id": "a", "method": "allow_any_caller", "params": ["on": true]])

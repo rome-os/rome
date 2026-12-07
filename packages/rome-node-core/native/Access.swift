@@ -45,16 +45,34 @@ protocol LeaseExecutor: AnyObject, Sendable {
     func end()
 }
 
-// Every window operation of a lease checks its gate, so no action runs once the lease has ended.
+// Every window operation of a lease checks its gate, so no action runs once the lease has ended or once the
+// holder's connection has closed.
 final class LeaseGate: @unchecked Sendable {
     private let lock = NSLock()
+    private let connected: @Sendable () -> Bool
     private var reason: String?
     private var handlers: [@Sendable () -> Void] = []
+    private var lost: (@Sendable () -> Void)?
+
+    init(connected: @escaping @Sendable () -> Bool = { true }) {
+        self.connected = connected
+    }
 
     var endReason: String? { lock.withLock { reason } }
 
+    // A closed connection ends the lease before the reader thread notices, so queued work sends no input.
     func check() throws {
         if let reason = endReason { throw Failure.leaseEnded(reason) }
+        guard connected() else {
+            lock.withLock { lost }?()
+            end("disconnected")
+            throw Failure.leaseEnded(endReason ?? "disconnected")
+        }
+    }
+
+    // Runs when a check finds the holder's connection closed, before the gate ends.
+    func whenDisconnected(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { lost = handler }
     }
 
     // Runs the handler once the lease ends, at once if it already has.
@@ -118,6 +136,7 @@ final class AccessBroker: @unchecked Sendable {
         let romeApp: Bool
         let executable: String
         let send: @Sendable (Data) -> Void
+        let live: @Sendable () -> Bool
         var locale: HelperLocale
         var asked = false
     }
@@ -179,11 +198,12 @@ final class AccessBroker: @unchecked Sendable {
 
     // MARK: Connections
 
-    func connect(romeApp: Bool, executable: String, send: @escaping @Sendable (Data) -> Void) -> UInt64 {
+    func connect(romeApp: Bool, executable: String, live: @escaping @Sendable () -> Bool = { true },
+                 send: @escaping @Sendable (Data) -> Void) -> UInt64 {
         locked {
             let id = nextConnection
             nextConnection += 1
-            callers[id] = Caller(romeApp: romeApp, executable: executable, send: send,
+            callers[id] = Caller(romeApp: romeApp, executable: executable, send: send, live: live,
                                  locale: resolveLocale(requested: nil, preferred: environment.preferredLanguages))
             return id
         }
@@ -416,7 +436,8 @@ final class AccessBroker: @unchecked Sendable {
                 if capped(claim, now: now) { throw Failure("capped") }
                 if lease != nil { throw Failure("busy") }
                 if caps[claim.chat]?.message != claim.message { caps[claim.chat] = (claim.message, now) }
-                let gate = LeaseGate()
+                let gate = LeaseGate(connected: caller.live)
+                gate.whenDisconnected { [weak self, unowned gate] in self?.lost(gate) }
                 lease = Lease(holder: holder, gate: gate, executor: environment.makeExecutor(gate),
                               capStart: caps[claim.chat]!.start, lastActivity: now)
                 guideAttempt = nil
@@ -496,7 +517,18 @@ final class AccessBroker: @unchecked Sendable {
 
     // MARK: Events from the Mac
 
-    func tick() { locked { expire() } }
+    func tick() {
+        // The child of an execution handoff runs a whole act on its own, so its holder is checked here too.
+        let gate = locked { () -> LeaseGate? in
+            expire()
+            return lease?.gate
+        }
+        try? gate?.check()
+    }
+
+    private func lost(_ gate: LeaseGate) {
+        locked { if lease?.gate === gate { endLease("disconnected") } }
+    }
 
     func checkPermissions() {
         guard let gate = locked({ lease?.gate }) else { return }

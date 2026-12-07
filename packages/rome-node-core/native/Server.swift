@@ -301,7 +301,9 @@ final class HelperServer: @unchecked Sendable {
             close(fd)
             return
         }
-        let id = broker.connect(romeApp: romeApp, executable: peer.identity.executable) { [weak connection] frame in
+        let id = broker.connect(romeApp: romeApp, executable: peer.identity.executable, live: { [weak connection] in
+            connection.map { (try? $0.checkLive()) != nil } ?? false
+        }) { [weak connection] frame in
             try? connection?.send(frame)
         }
         defer {
