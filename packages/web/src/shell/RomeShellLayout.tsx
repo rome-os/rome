@@ -19,6 +19,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { UpgradeCountdownBanner } from "../components/upgrade-countdown-banner";
 import { IconButton } from "../components/ui/icon-button";
 import { MobileBackdrop } from "../components/ui/mobile-backdrop";
+import { ScrollArea } from "../components/ui/scroll-area";
 import { Separator } from "../components/ui/separator";
 import { SlotContent, SlotOutlet, useSlotOutlet } from "../components/slot";
 import { cn } from "@/lib/utils";
@@ -438,11 +439,11 @@ export function RomeShellLayout() {
       {/* One instance in one place for both rail widths: the upgrade under
           way lives in it, and switching names must not drop it. */}
       <UpgradeIndicator suppressed={upgradeBannerUp} labelled={railNames} />
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-idle-hidden">
+      <ScrollArea className="min-h-0 flex-1">
         <RailLabelsContext.Provider value={railNames}>
           <AppGrid onSearch={openChatSearch} chatPeek={canPeek ? chatPeek.tile : undefined} />
         </RailLabelsContext.Provider>
-      </div>
+      </ScrollArea>
       <div className={`shrink-0 ${railNames ? "px-3" : "px-5"}`}>
         <Separator className="bg-border-strong" />
       </div>
