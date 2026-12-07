@@ -1,28 +1,4 @@
 {
-  "computerAccess": {
-    "title": "Rome needs to control this Mac",
-    "consent": "Allow this session in the prompt",
-    "prompt": "The prompt comes from Rome Computer Use and shows who is asking.",
-    "permissions": {
-      "both": "Turn on Accessibility and Screen Recording in System Settings",
-      "accessibility": "Turn on Accessibility in System Settings",
-      "screen_recording": "Turn on Screen Recording in System Settings"
-    },
-    "guide": "Follow the Rome Computer Use guide next to System Settings. You only need to do this once.",
-    "guideFallback": "The Rome Computer Use guide did not open. Run rome-node computer-use setup on that Mac.",
-    "continue": "Continue the task",
-    "cancel": "Cancel",
-    "cancelError": "Could not cancel the Computer Use request",
-    "outcomes": {
-      "authorized": "Rome can control this Mac for this session",
-      "consent_denied": "Permission to control this Mac was denied",
-      "consent_expired": "The prompt expired before anyone answered",
-      "permissions_expired": "System Settings permissions were not turned on in time",
-      "cancelled": "Request cancelled",
-      "not_found": "This request is no longer active",
-      "deadline_passed": "The request timed out"
-    }
-  },
   "senderOnBehalf": "Sent by {{name}}",
   "senderAutomated": "Automated",
   "senderAutomation": "Automation",

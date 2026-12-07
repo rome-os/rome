@@ -36,10 +36,15 @@
       "computerUse": {
         "title": "Let Rome control this Mac",
         "description": "Requires Accessibility and Screen Recording for Rome Computer Use."
+      },
+      "allowAnyCaller": {
+        "title": "Allow any caller",
+        "description": "Let programs other than the Rome app, such as rome-node, use Computer Use. Every program you run on this Mac could use it. Turning it on asks for Touch ID or your password."
       }
     },
     "on": "On",
     "turnOn": "Turn on",
+    "turnOff": "Turn off",
     "needsRegrant": "Needs re-grant",
     "regrant": "Re-grant",
     "waiting": "Waiting for System Settings",
@@ -48,7 +53,7 @@
     "deviceDisabled": "Turned off in Devices",
     "openDevices": "Open Devices",
     "loadFailed": "Could not read this Mac’s permissions.",
-    "actionFailed": "Could not open the permission request."
+    "actionFailed": "Could not change this setting."
   },
   "appearance": {
     "title": "Appearance",
