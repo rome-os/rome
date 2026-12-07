@@ -135,7 +135,7 @@ export function AppChatDock({ appId }: { appId: string }) {
                 size="sm"
                 data-app-chat-target
                 aria-label={t("appChat.chooseChat", { name: targetName })}
-                className="min-w-0 max-w-80 gap-1.5 text-ui text-muted-foreground"
+                className="min-w-0 max-w-80 gap-1 text-ui text-muted-foreground"
               >
                 {target === null ? <Plus aria-hidden /> : <MessageCircle aria-hidden />}
                 <span className="truncate">{targetName}</span>

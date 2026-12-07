@@ -345,7 +345,7 @@ function AppChatGroup({ appId, children }: { appId: string; children: ReactNode 
   const name = appDisplayName(appId, apps, appId);
   const newChat = t("recentChats.newAppChat", { name });
   return (
-    <section aria-label={name} data-app-chat-group={appId} className="mt-2.5">
+    <section aria-label={name} data-app-chat-group={appId} className="mt-3">
       <div className="group/app relative mb-[var(--row-gap)] flex items-center">
         <div className={`${LINK_CLASS} ${IDLE_CLASS} pointer-events-none`}>
           <span className="rome-sidebar-icon flex h-4 w-4 shrink-0 items-center justify-center">
