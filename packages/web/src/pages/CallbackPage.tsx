@@ -273,10 +273,12 @@ export default function CallbackPage() {
           return;
         }
         if ("delivered" in outcome) {
-          // Rome's Connect opened this tab, and the Rome tab it came from
-          // follows the setup and shows the connection once it settles. Close
-          // this one so the guardian lands back there. A browser that refuses
-          // (the Mac app's system-browser tab) keeps the message below.
+          // A connect card or tile opened this tab with `window.open`, and the
+          // Rome tab it came from follows the setup and shows the connection
+          // once it settles, so close this one to land the guardian back there.
+          // A tab the browser won't close keeps the message below: the Mac
+          // app's system-browser tab, or a connect that navigated this same tab
+          // (the connection page's own Connect/Reconnect).
           window.close();
           setDelivered(true);
           return;
