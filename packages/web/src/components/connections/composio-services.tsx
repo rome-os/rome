@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ComposioServiceBadge } from "@/components/brand-icons/composio-glyphs";
+import { TileName } from "@/components/connections/tile-name";
 import { Button } from "@/components/ui/button";
 import { DetailPane } from "@/components/connections/detail-pane";
 import {
@@ -212,7 +213,7 @@ export function ComposioServiceRowButton({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ComposioServiceBadge glyph={row.glyph} />
-          <ComposioServiceName name={row.name} />
+          <TileName label={row.name} type="personal" />
         </span>
         {busy ? (
           <Spinner size="sm" label={t("common.connecting")} />
@@ -235,7 +236,7 @@ export function ComposioServiceRowButton({
     >
       <span className="flex min-w-0 items-center gap-3">
         <ComposioServiceBadge glyph={row.glyph} />
-        <ComposioServiceName name={row.name} />
+        <TileName label={row.name} type="personal" />
       </span>
       {connected ? (
         <StatusIndicator status={rowStatus(row)} />
@@ -243,20 +244,6 @@ export function ComposioServiceRowButton({
         <Spinner size="sm" label={t("common.connecting")} />
       ) : null}
     </Button>
-  );
-}
-
-/** A Composio service's name, and under it the kind of account it is: each
- *  is a person's own account on that service. */
-function ComposioServiceName({ name }: { name: string }) {
-  const { t } = useTranslation("settings");
-  return (
-    <span className="flex min-w-0 flex-col">
-      <span className="truncate text-ui text-foreground">{name}</span>
-      <span className="truncate text-aux text-muted-foreground">
-        {t("connections.accountTypes.personal")}
-      </span>
-    </span>
   );
 }
 

@@ -12,6 +12,7 @@ import {
   useComposioServices,
 } from "@/components/connections/composio-services";
 import { ConnectionDetailPane } from "@/components/ConnectionDetail";
+import { TileName } from "@/components/connections/tile-name";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
@@ -23,7 +24,6 @@ import {
   buildConnectionCards,
   cardAccountType,
   isConnectedCard,
-  type ConnectionAccountType,
   type ConnectionCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
@@ -99,7 +99,12 @@ export function ConnectionsSection({
   const matches = (card: ConnectionCard, withDescription: boolean) =>
     !needle ||
     `${card.label} ${withDescription ? describe(card) : ""}`.toLocaleLowerCase().includes(needle);
-  const needsAttention = (card: ConnectionCard) => connectionStatus(card).tone === "attention";
+  // Amber means the guardian has something to do, except on a connection
+  // that still works and retries by itself.
+  const needsAttention = (card: ConnectionCard) => {
+    const status = connectionStatus(card);
+    return status.tone === "attention" && !(status.label === "Working" && card.degradation);
+  };
 
   // The services Rome reaches through Composio, from the Connector app.
   const composioInstalled = composio?.installed === true;
@@ -183,18 +188,6 @@ export function ConnectionsSection({
     card?.querySelector("button")?.focus({ preventScroll: true });
   }, [paneCard]);
 
-  // The service's name, and under it the kind of account it is.
-  const tileName = (label: string, type: ConnectionAccountType | undefined) => (
-    <span className="flex min-w-0 flex-col">
-      <span className="truncate text-ui text-foreground">{label}</span>
-      {type ? (
-        <span className="truncate text-aux text-muted-foreground">
-          {t(`connections.accountTypes.${type}`)}
-        </span>
-      ) : null}
-    </span>
-  );
-
   const cardSlot = (id: string, card: ReactNode) => (
     <div key={id} data-card={id} className="min-w-0">
       {card}
@@ -216,7 +209,7 @@ export function ConnectionsSection({
           >
             <span className="flex min-w-0 items-center gap-3">
               <ConnectionBrandBadge connection={row.service} />
-              {tileName(row.label, cardAccountType(row))}
+              <TileName label={row.label} type={cardAccountType(row)} />
             </span>
             <StatusIndicator card={row} />
           </Button>,
@@ -247,7 +240,7 @@ export function ConnectionsSection({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ConnectionBrandBadge connection={card.service} />
-          {tileName(card.label, cardAccountType(card))}
+          <TileName label={card.label} type={cardAccountType(card)} />
         </span>
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
