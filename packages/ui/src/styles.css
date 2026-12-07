@@ -947,3 +947,20 @@
     }
   }
 }
+
+/* Every scroll area's scrollbar: thin, in the border colour, and drawn only
+   while the pointer is over it. Standard properties only, so macOS keeps its
+   own auto-hiding overlay scrollbars; this makes Windows and Linux match
+   instead of drawing a wide grey bar down every pane. The track keeps its
+   width, so showing the thumb never moves content. `::-webkit-scrollbar`
+   rules are left out on purpose: in Chrome they turn macOS's overlay
+   scrollbars into a permanent gutter. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  *:hover {
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+}

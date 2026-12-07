@@ -438,7 +438,7 @@ export function RomeShellLayout() {
       {/* One instance in one place for both rail widths: the upgrade under
           way lives in it, and switching names must not drop it. */}
       <UpgradeIndicator suppressed={upgradeBannerUp} labelled={railNames} />
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-idle-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         <RailLabelsContext.Provider value={railNames}>
           <AppGrid onSearch={openChatSearch} chatPeek={canPeek ? chatPeek.tile : undefined} />
         </RailLabelsContext.Provider>
