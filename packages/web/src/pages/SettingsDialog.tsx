@@ -77,10 +77,13 @@ export default function SettingsDialog({
           </ul>
         </nav>
       </div>
+      {/* Beside the menu, the section scrolls below a strip that holds the close
+          button, so its scrollbar never runs under that button. The strip stands
+          in for the page's own top padding. */}
       <div
         ref={section}
         tabIndex={-1}
-        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none"
+        className="scrollbar-idle-hidden relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none sm:mt-12 sm:[&>[data-slot=page]]:pt-0"
       >
         <SettingsBackContext.Provider value={back}>{children}</SettingsBackContext.Provider>
       </div>
