@@ -33,15 +33,18 @@ import type { ApiConnection } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
-/** One card in either grid: Connected and Add read as the same anatomy. */
-const CARD = "h-auto w-full bg-surface p-3 text-left hover:bg-accent";
-/** A tile under Add: not itself a button, since it holds its Connect. It
- *  darkens on hover as a card does, and its name opens the detail from
- *  anywhere on it but its own actions (`TILE_ACTIONS`). */
+/** One card in either grid: Connected and Add read as the same anatomy. A
+ *  tile keeps the arrow cursor; its darkening is the sign it opens. */
+const CARD = "h-auto w-full cursor-default bg-surface p-3 text-left hover:bg-accent";
+/** A tile under Add: not itself a button, since it holds its Connect. Its
+ *  name opens the detail from anywhere on it but its own actions
+ *  (`TILE_ACTIONS`), and it darkens as a card does only while the pointer is
+ *  on the name, so an action never looks like it opens the detail. */
 const ADD_TILE =
-  "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors hover:bg-accent";
+  "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors has-[>button:hover]:bg-accent";
 /** Stretches a tile's name button over the whole tile. */
-const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
+const TILE_NAME =
+  "flex min-w-0 flex-1 cursor-default items-center gap-3 text-left after:absolute after:inset-0";
 /** Keeps a tile's own actions above its stretched name. */
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
 /** How long the first load waits for the Composio services before showing
