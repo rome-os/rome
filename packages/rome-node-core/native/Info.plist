@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>
-  <string>com.rome.computer-use</string>
+  <string>com.rome.computer-use.helper</string>
   <key>CFBundleName</key>
   <string>Rome Computer Use</string>
   <key>CFBundleDisplayName</key>
@@ -24,5 +24,7 @@
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>RomeHelperGeneration</key>
+  <string>1</string>
 </dict>
 </plist>

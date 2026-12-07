@@ -1,8 +1,10 @@
 # macOS Computer Use helper
 
 The standalone arm64 bundle is `Rome Computer Use.app` with bundle ID
-`com.rome.computer-use`. Its executable is `Contents/MacOS/RomeComputerUse`.
+`com.rome.computer-use.helper`. Its executable is `Contents/MacOS/RomeComputerUse`.
 It uses public Accessibility and ScreenCaptureKit APIs on macOS 14 or later.
+The design is in [Computer Use](../../../docs/design/computer-use.md) and
+[the ADR](../../../docs/adrs/the-mac-helper-decides-computer-use-access.md).
 
 ## Build and verify
 
@@ -18,30 +20,47 @@ swift "$script" verify --release
 ```
 
 The last command must fail for the compile-only bundle. That build accepts
-`--self-test` and runs test sockets with desktop access disabled, simulated
-consent, and an in-memory substitute for the Keychain calls.
+`--self-test`. Its tests run the server on real sockets with an in-memory
+substitute for the Keychain, a scripted answer for macOS authentication, and
+desktop access disabled. The build copies every `fixtures/*.json` file into
+the bundle. The self-test checks `fixtures/wire-protocol.json`, and the host
+tests check the same file, so a change to the wire format changes both.
 
 `verify` requires a valid Apple signature. `verify --self-test-build` checks
 the bundle structure without requiring a signature. `verify --release`
-requires a Developer ID Application signature and a stapled notarization ticket.
+requires a Developer ID Application signature, a stapled notarization ticket,
+and a designated requirement that names the bundle's generation.
 
 Build a production bundle with `build --identity 'Apple signing identity'`.
-For persistent controller grants, also pass `--provisioning-profile PATH` with a macOS
-provisioning profile for the explicit App ID of `com.rome.computer-use`.
-For local development, a macOS wildcard profile that covers the bundle ID
-also works. The script embeds the profile and signs the helper with a
-concrete application identifier. The macOS data protection Keychain uses it
-to restrict access to the key store. Sign with the same App ID across releases
-to retain the keys. A build without the profile supports `session_only` approval
-with or without a controller. Persistent consent modes and key management
-commands return `key_store_unavailable` when the Keychain cannot grant access.
+The script signs the helper with this designated requirement:
+
+```text
+identifier "com.rome.computer-use.helper" and anchor apple generic
+and certificate leaf[subject.OU] = "<team>" and info[RomeHelperGeneration] = "<generation>"
+```
+
+`RomeHelperGeneration` comes from `Info.plist`. macOS grants Accessibility and
+Screen Recording to the designated requirement. Raising the generation leaves
+every older helper without those grants, at the cost of one more grant by the
+person. Raise it to retire a helper build found unsafe.
+
+The team is `4YWXB26F39`, compiled into the helper from `HelperTeam.swift`.
+For a local signing team, pass `--team TEAMID`. The script then compiles a
+replacement for that file and names the team in the designated requirement.
+The helper never reads its team from the environment, its arguments, or files.
+
+The helper stores its settings in the data-protection Keychain, which needs a
+`com.apple.application-identifier` entitlement. Pass `--provisioning-profile PATH`
+with a macOS profile for `<team>.com.rome.computer-use.helper`, or a wildcard
+profile of that team. The script embeds the profile and signs with that
+application identifier. Without the entitlement, the Keychain refuses the
+item, so the switch and Allow any caller read as off and cannot turn on.
 
 The default output is under `.scratch/rome-node-native/`. Use `--app PATH` to
 select an output named `Rome Computer Use.app`. Use
 `install --source PATH --app PATH` to stage a signed bundle at another path.
 Build and install take the same lock in the output directory and publish the
-validated app in one rename. Use a stable signing identity and installation
-path so macOS can retain permissions across upgrades.
+validated app in one rename.
 
 For a local unsigned Desktop package, build with `--self-test-build` and
 `--app 'packages/rome-node-core-darwin-arm64/dist/native/Rome Computer Use.app'`.
@@ -57,422 +76,220 @@ To regenerate the shared icons for Desktop and the helper, run
 `swift packages/desktop/scripts/generate-macos-icons.swift` with full Xcode 26
 or later. Routine builds use the generated resources from the checkout.
 
-## Launch and authenticate
+## Launch agent
 
-1. Create a fresh mode `0700` directory owned by the graphical session user.
-   Pass its absolute, canonical path to the helper. The path including
-   `/helper.sock` is at most 103 UTF-8 bytes.
-2. Create `STATE_DIR/bootstrap.json` exclusively as a regular, single-link
-   file with mode `0600`. Close it before launch. The fields are `secret` (32
-   cryptographically random bytes encoded as 64 lowercase hex digits),
-   `hostPid` (the connecting process's numeric PID), and `hostExecutable` (the
-   canonical absolute path to that process's executable). Generate a fresh key
-   for every launch and retain it in the host through the handshake.
-3. Start the signed app through LaunchServices.
+Each Mac user runs one helper, as the launch agent `com.rome.computer-use.helper`.
+The Rome app and the `rome-node` command line both stage the helper at
+`~/.rome-computer-use/Rome Computer Use.app` and write the same agent plist.
+The agent runs the staged executable with `--agent`.
 
-   ```sh
-   open -n -a "/path/to/Rome Computer Use.app" --args --serve "$state_dir"
-   ```
+The helper serves `~/.rome-computer-use/run/helper.sock`. At start it does these checks:
 
-   LaunchServices starts the helper in the graphical session under
-   `launchd`. macOS attributes Accessibility and Screen Recording to
-   `com.rome.computer-use` as the responsible process. A native host can
-   use `NSWorkspace.openApplication` to launch the app and get its PID.
-   For unattended launches that already have a trusted key, add `-g` or
-   set the native launch configuration's `activates` property to false.
-   If macOS keeps another app active, click the consent window and wait for the
-   approval buttons to become enabled before selecting one.
-4. Connect to `STATE_DIR/helper.sock` from the declared host process. The
-   helper exposes the socket with mode `0600`. It checks the peer UID and PID
-   with `getpeereid` and `LOCAL_PEERPID`, then validates the code associated
-   with `LOCAL_PEERTOKEN`. It matches the audit token's PID version against
-   the kernel process record. A native host can apply the same kernel checks
-   to the helper.
-5. Send `hello` with a fresh 32-byte random `nonce` and the host `proof`.
-   Encode both as standard Base64.
-   Use the returned `helperPid` and `instance` to verify `helperProof` with a
-   constant-time MAC comparison before sending any further requests.
+1. It creates `~/.rome-computer-use` if it is missing, and refuses it unless the user owns it and nobody else can write to it.
+2. It creates `run` with mode 0700, and refuses a symlink, another owner, or another mode.
+3. It takes an exclusive lock on `run/helper.lock`, so a second helper of the same user exits with `helper_running`.
+4. It replaces a socket left by an earlier helper, and refuses any other file in its place.
+5. It binds the socket with mode 0600.
 
-The helper takes an exclusive `flock` on the pinned directory inode. It opens
-`bootstrap.json` without following symlinks and verifies its owner, type, mode,
-link count and inode. It unlinks the file before reading up to 16 KiB from the
-open descriptor. Invalid JSON, an unavailable host PID, or a mismatched UID
-or executable path fails launch. A valid file also disappears if handshake
-or socket setup fails.
+The helper exits when its socket is removed or replaced, and on `SIGTERM`.
+launchd then starts it again. Every start sets a new stop mark, which ends
+every lease that ran before.
 
-Compute proofs with HMAC-SHA256 keyed by the decoded 32 bootstrap bytes. Encode the
-following fields as UTF-8, joined by one LF byte with no final newline.
+Other entry points of the signed bundle:
 
-| Position | Host proof | Helper proof |
-| --- | --- | --- |
-| 1 | `rome-computer-use-v1` | `rome-computer-use-v1` |
-| 2 | `host` | `helper` |
-| 3 | Decimal host PID | Decimal host PID |
-| 4 | Standard Base64 nonce | Decimal helper PID |
-| 5 | | Standard Base64 nonce |
-| 6 | | Returned `instance` UUID |
+| Arguments | Effect |
+| --- | --- |
+| `--agent` | Serve callers as the launch agent |
+| `--setup-permissions [all\|accessibility\|screen-recording] [--locale TAG]`, or none | Open the permission guide |
+| `--check-permissions` | Print `{"accessibility":bool,"screenRecording":bool}` |
+| `--migrate-old-grants` | Reset the old identifier's grants and print the outcome |
+| `--execute-approved DIR PID` | Run window operations for the helper with that PID (see [Permissions](#permissions)) |
 
-The helper waits up to 10 seconds for the declared host and 5 seconds for
-`hello`. Each controller challenge expires after 60 seconds. The consent dialog
-counts down from 180 seconds by default. The host can shorten that deadline
-with `hello.params.consentTimeoutMs` (1 through 180000). Deny returns
-`consent_denied`, a dialog timeout returns `consent_expired`, and an
-interrupted consent returns `cancelled` while the socket can carry the reply.
+## Migrate old grants
 
-A socket or directory replacement, peer identity change or transport loss
-seals admission and ends the helper. The helper samples the kernel process
-unique ID and PID version every 100 ms and before window operations. A
-same-path exec can preserve the PID, start time and socket descriptor. A
-changed PID version still invalidates that connection. Start a fresh instance
-to reconnect. Remove the per-launch state directory after the helper exits.
+Helper builds before the generation used the bundle ID `com.rome.computer-use`.
+Those builds admit whichever program launches them, so the person's grants
+must not cover them. Setup runs `--migrate-old-grants`, which calls
+`tccutil reset Accessibility com.rome.computer-use` and
+`tccutil reset ScreenCapture com.rome.computer-use`. It prints
+`{"accessibility":bool,"screenRecording":bool}`, where `true` means `tccutil`
+succeeded. When a reset fails, setup asks the person to remove the old entry
+in System Settings.
 
-`scripts/computer-use.swift test` runs the native handshake tests against
-`--self-test-server STATE_DIR ALLOW_MODE`. A separate launcher starts the helper so
-the tests cover the same bootstrap and socket flow with a non-parent host.
-The test server checks kernel peer identity and HMAC with desktop access disabled
-and uses an injected consent decision. A Node 24 client verifies the wire
-contract using the helper PID from the response.
+## Admission
 
-### Authorization modes
+The helper admits each connection before it reads any request:
 
-`hello` accepts optional `locale`, `consentMode`, and `controller` fields.
-With no controller, the helper asks for permission to start a single
-session. Its successful reply includes `auth: "session"` and the resolved
-`locale` alongside the helper proof.
+1. A peer of another macOS user is closed without a reply.
+2. A peer that satisfies the Rome app requirement is admitted as `rome_app`.
+3. Otherwise, while Allow any caller is on, the peer is admitted as `any_caller`.
+4. Otherwise, the peer is not admitted.
 
-The helper ignores the legacy `hello.source` field. To supply a display
-label such as `Rome Node CLI` or `Rome App`, set `controller.label` and
-complete the controller's signed challenge. The label is a claim by the
-requester and carries no verified identity.
+The Rome app requirement is checked on the peer's audit token, with strict
+validation, and it also needs the hardened runtime:
 
-The helper accepts these fields on a controller.
+```text
+identifier "com.rome.desktop" and anchor apple generic
+and certificate leaf[subject.OU] = "<team>" and info[RomeCallerAdmission] = "1"
+```
+
+The audit token names one process generation, so a PID reused after `exec`
+cannot pass for the app. Every request checks the peer's identity again.
+
+A connection that is not admitted may call only `hello`, `allow_any_caller`
+and `set_switch` with `on: false`. Every other method gets `not_admitted`
+and nothing else. It learns nothing about the switch, the permissions or the
+lease, and it cannot open the permission guide.
+
+### Allow any caller
+
+Allow any caller admits every program that the person runs. macOS confirms
+it with Touch ID or the login password (`LAPolicy.deviceOwnerAuthentication`).
+The question names the executable of the program that asked, and says that
+every program the person runs will be able to use Computer Use.
+
+- On the first `hello` of a connection that is not admitted, the helper asks once. It does not ask after a decline, or while another question is open.
+- A confirmation turns Allow any caller on and clears the decline.
+- A cancel or a failed authentication records a decline. The caller gets `not_admitted`.
+- A question that nobody answers within two minutes is withdrawn. It is not a decline.
+- `allow_any_caller` with `on: true` asks even after a decline. From a caller that is not admitted, the helper asks at most once every 10 minutes. The limit counts for the whole helper, not per program, and covers the questions that `hello` raises. Otherwise the call fails with `rate_limited` and `retryAfterMs`.
+- The Rome app has no limit. Its questions wait for an open question to end.
+- `allow_any_caller` with `on: false` needs no authentication and works from any connection. It also records a decline, so the next connection does not ask again. Every lease of a caller admitted as `any_caller` ends with `not_admitted`.
+
+### Settings
+
+The Computer Use switch, Allow any caller and the decline live in one
+data-protection Keychain item:
+
+| Attribute | Value |
+| --- | --- |
+| Access group | `<team>.com.rome.computer-use.helper` |
+| Service | `com.rome.computer-use.helper.settings` |
+| Account | `settings` |
+| Value | `{"switch":bool,"allowAnyCaller":bool,"declined":bool}` |
+
+Every query names the access group and the data-protection Keychain. Another
+program of the same user cannot write an item that the helper reads, because
+it cannot use the helper's access group. A missing, unreadable or malformed
+item reads as everything off. Turning the switch or Allow any caller off takes
+effect even when the Keychain write fails. Turning either one on takes effect
+only once the write succeeds.
+
+`set_switch` with `on: true` needs an admitted connection. With `on: false`
+it works from any connection and ends the lease with `switch_off`.
+
+## Leases
+
+A lease is the time during which one chat may act through this helper. The
+holder is the pair of connection and chat. `windows`, `bind`, `observe` and
+`act` start a lease when none is held. `unbind` and `release` never start one.
+Every window call carries a `lease` object:
 
 | Field | Value |
 | --- | --- |
-| `publicKey` | Canonical standard Base64 of the raw 32-byte Ed25519 public key |
-| `label` | A display name for the source. The helper removes control and direction markers, collapses whitespace, and keeps up to 64 characters. |
-| `scope` | `remote` or `local`, according to where the caller keeps the private key |
-| `certificateChain` | Optional array of 1 to 4 X.509 certificates, leaf first, followed by its issuers in order. Use canonical standard Base64 of DER, up to 16 KiB per decoded certificate. |
-| `nodeId` | With a certificate chain, the host supplies its own device ID. |
-| `peerId` | With a certificate chain, the host supplies the requesting peer ID from the authenticated gateway session. |
+| `chat` | The chat ID, 0 to 128 printable ASCII characters |
+| `turn` | The guardian turn ID, 0 to 128 printable ASCII characters |
+| `message` | The newest guardian message the turn has taken in, 0 to 128 printable ASCII characters |
+| `mark` | That message's stop mark, 0 to 128 printable ASCII characters |
+| `origin` | Optional `https` origin of the calling Rome instance |
 
-A certified controller requires `remote` scope. Each ID must contain 1 to 128 printable ASCII bytes from `!` through `~`.
+A call is refused with the first reason that applies, in this order, for the holder too:
 
-The helper rejects an invalid controller, an empty sanitized label, an
-unknown mode, or a mode that requires a missing controller with
-`invalid_request`.
+1. `not_admitted`
+2. `switch_off`
+3. `stopped` when the call's mark is one this helper issued before its current mark, or `restarted` when this helper never issued it (an empty mark included)
+4. `needs_system_permission`, with `missing` and `guideOpened`
+5. `blocked_app`
+6. `capped`
+7. `busy`
 
-| `consentMode` | Controller required | Dialog choices |
-| --- | --- | --- |
-| `session_only` (default) | No | Deny, Allow This Session |
-| `persistent_only` | Yes | Deny, Always Allow This Source |
-| `session_or_persistent` | Yes | Deny, Allow This Session, Always Allow This Source |
+`busy` names nobody, even for a call from another connection that names the
+holder's chat. When a lease ended, the holder's next window call fails once
+with `lease_ended` and its `reason`. That answer comes after `not_admitted`
+and before the other refusals.
 
-AppKit lays out the native response buttons according to the localized labels.
+The setup guide opens at most once per lease attempt, and only for a call
+that would otherwise start a lease. An attempt is one connection, chat and
+guardian message. `guideOpened` reports whether the guide opened in this attempt.
 
-With a controller, the successful `hello` reply contains
-`status: "challenge_required"`, `instance`, `helperPid`, `helperProof`,
-`challenge`, `fingerprint`, and `locale`. The challenge is 32 random bytes in
-standard Base64. Send `authorize` with a `signature` field containing a
-64-byte Ed25519 signature in standard Base64. Without a certificate chain, sign these fields in UTF-8,
-joined by one LF byte with no final newline.
+### Stop marks
 
-```text
-rome-computer-use-auth-v1
-<instance>
-<decimal helperPid>
-<decimal hostPid>
-<challengeBase64>
-<publicKeyBase64>
-<scope>
-<consentMode>
-```
+A stop mark is 16 random bytes in base64url without padding, and is never
+reused. The helper sets a new mark when it starts and when the person presses
+**Stop** in the menu bar. Every `hello` result carries the current mark, and
+every admitted connection gets a `stop_mark` event when it changes. A
+connection that is not admitted gets neither.
 
-Use the literal `session_only` in the signature when the request omits the
-mode. The helper keeps the sanitized label and resolved locale with the
-challenge for the same connection. It consumes the challenge on the first
-`authorize` and closes the connection on an invalid or repeated signature.
-An unused challenge expires and closes the connection. Before
-authorization succeeds, the helper accepts only `authorize` and `stop`.
-All other methods return `auth_required`. Wait for each reply before
-sending the next request.
+### Limits and end reasons
 
-In `persistent_only` and `session_or_persistent` modes, a valid signature
-from a key already authorized for the same controller scope starts a persistent
-session without a dialog. In `session_only` mode the helper always asks for
-local approval and skips the Keychain grant lookup.
-For an uncertified controller, the grant reply uses the stored label unless it names Rome Cloud.
-A new key or a scope change requires a
-dialog with the choices for the requested mode. Session approval leaves
-the Keychain untouched. Persistent approval saves the key and scope before
-granting access. It stores the source name shown at consent. A Keychain
-write failure ends the session.
+The helper keeps `{message, capStart}` for each chat. When a lease starts for
+a call whose `message` differs from the recorded one, `capStart` is the start
+time and the message is recorded. A lease start with the same message 4 hours
+after `capStart` or later gets `capped`. Releasing the lease never resets it.
 
-The `authorize` reply includes `auth` (`session` or `persistent`),
-`fingerprint`, `enrolled`, `label`, `scope`, and `locale`. The
-`enrolled` field is true when the helper saves a new or changed grant.
+A lease ends with one of these reasons:
 
-### Chat-scoped consent
+| Reason | Cause |
+| --- | --- |
+| `session_expired` | 30 minutes without a successful observe or act, or 4 hours since `capStart`. Other calls are not activity. |
+| `released` | The holder called `release`. |
+| `stopped` | The person pressed **Stop**. |
+| `permission_lost` | A permission went missing during the lease. |
+| `switch_off` | The switch turned off. |
+| `sleep` | The Mac slept, the screens slept, the screen locked, or the session switched away. |
+| `disconnected` | The holder's connection closed, or the helper stopped. |
+| `not_admitted` | Allow any caller was revoked for a caller admitted through it. |
 
-Before sending a scoped `hello`, the host sends `scope_info` with the same
-nonce and host proof used for `hello`. The helper answers with its instance
-UUID, PID, helper proof and `scopedConsent: true` before displaying consent.
-The host verifies the proof and requires the same instance in the subsequent
-`hello` reply. A helper that lacks this capability produces
-`upgrade_required` on the host. Legacy hosts can still start with `hello`.
+The lease's bindings are released. Except for `released` and `disconnected`,
+the holder's connection gets `{"v":2,"event":"lease_ended","chat":"…","reason":"…"}`.
+After an end other than `stopped`, a restart or the cap, the same turn's next
+call can start a lease again.
 
-A scoped `hello` carries `params.scope` with a required `scopeId` and optional
-`chatName`, `instanceId` and `instanceName`. It requires `session_only`.
-The prompt and menu bar show the chat and instance, followed by a note that the
-requester supplied the names and the helper did not verify them.
-It sanitizes names, omits claims to the reserved Rome Cloud name, and adds a
-short ID to distinguish names. For each chat or instance ID, the helper displays
-the first eight hexadecimal digits of its SHA-256 digest over the full UTF-8 ID.
-The verified-source row still requires a valid
-controller certificate chain and proof of possession.
+While a lease is held, the menu bar shows that Rome is in control and offers
+**Stop**. While the switch or Allow any caller is on, the menu also turns the
+switch off and stops allowing any program.
 
-The Mac host advertises `computerUseScopeVersion: 1` in `system.info`.
-The host issues a `requestToken` for status and one-time grant redemption.
-Window operations require the `grantToken`. Either token can cancel the session
-or reopen its guide without starting a new request. Neither token crosses the helper
-socket. If the helper reports permission loss after authorization and before
-redemption, the host closes the helper. The caller can still poll for the
-`cancelled` outcome with the request token. After redemption, if permission
-returns before the original deadline, the caller can bind windows again with
-the same grant.
+## Blocked apps
 
-Repeated scoped requests and requests from a competing scope on the
-same peer return `busy`. Legacy clients still share one peer-level session until
-Core adopts scopes. See the [host protocol](../../../docs/rome-node.md#chat-scoped-computer-use)
-and the [host isolation issue](https://github.com/rome-os/rome/issues/2195).
+The helper never reads or sends input to a window of these apps:
 
-### Rome Cloud certificates
+- Rome: `com.rome.desktop` and any `com.rome.desktop.*`, this helper, and `com.rome.computer-use`
+- iPhone Mirroring: `com.apple.ScreenContinuity`
+- Keychain Access: `com.apple.keychainaccess`
+- password managers: `com.1password.1password`, `com.agilebits.onepassword7`, `com.bitwarden.desktop`, `com.dashlane.dashlanephonefinal`, `org.keepassxc.keepassxc`, `com.apple.Passwords`
+- macOS security prompts: `com.apple.SecurityAgent`, `com.apple.LocalAuthentication.UIAgent`, `com.apple.coreservices.uiagent`
+- terminals: `com.apple.Terminal`, `com.googlecode.iterm2`, `dev.warp.Warp-Stable`, `net.kovidgoyal.kitty`, `io.alacritty`, `org.alacritty`, `com.mitchellh.ghostty`, `co.zeit.hyper`, `org.tabby`, `com.github.wez.wezterm`
+- System Settings while its window shows Privacy & Security
+- browser windows whose page is on `romeos.cc` or a subdomain, or on an origin that a lease named in `origin` during this helper process
 
-The helper verifies `certificateChain` with Apple's basic X.509 policy against
-the dedicated public roots in [RomeCloudTrust.swift](RomeCloudTrust.swift).
-It checks the supplied path offline, including signatures and validity dates.
-The leaf must be an end-entity certificate with a lifetime of at most seven days.
-Its Subject Alternative Name must
-include a URI with this exact prefix followed by the raw 32-byte controller
-public key in unpadded Base64url.
+The helper reads the System Settings pane from the window title and the
+selected sidebar row. When it cannot read either, it treats the window as
+blocked. For a browser window, it reads `AXDocument`, the `AXURL` of each web
+area, and the value of the address field. A browser that exposes no address
+leaves its page open. Origins named by leases only add blocks.
 
-```text
-urn:rome:computer-use:origin:rome-cloud:ed25519:<controller public key>
-```
+The check runs before `bind`, before every observe and act, and for every
+window in `windows`, which leaves blocked windows out. A blocked target gets
+`blocked_app`. Screenshots capture only the bound window with a
+desktop-independent filter, so a blocked window never appears in another
+window's screenshot.
 
-The production `productionRoots` array is empty. A helper with no pins rejects
-every presented chain. To enable issuance, the maintainers of
-`amantru/rome-cloud` supply the public root certificate. Add its DER as one
-canonical Base64 string in that array. For a PEM certificate, use the Base64
-body with the line breaks removed. The signed helper carries the pins.
-Only the self-test build includes the fixture certificates. Its test server trusts the fixture roots only with `--trust-fixture-roots`.
+## Permissions
 
-Rome Cloud can renew leaves and intermediates under the same root. To rotate a
-root, first release helpers with both pins. Continue issuing chains under the old
-root until the targeted helpers have the new pin. Then switch issuers. Remove
-the retired pin in a later helper release after its chains have expired.
+The helper checks Accessibility and Screen Recording on every window call
+and once per second while a lease is held. A missing permission refuses a
+call with `needs_system_permission` and ends a held lease with `permission_lost`.
 
-For a valid chain, the challenge carries `authVersion: 2`, `verifiedOrigin: "rome_cloud"`, `certificateDigest`, `nodeId`, and `peerId`.
-The digest is the lowercase hex SHA-256 digest of the leaf DER.
-The helper echoes both IDs from `hello.controller`. Sign these UTF-8 fields with one LF between fields and no final newline.
+A fresh Screen Recording probe can see a grant before the helper's own
+preflight does. In that case the lease's window operations run in a fresh
+instance of the helper, started through LaunchServices with
+`--execute-approved DIR PID`. The two instances check each other's kernel
+socket peer, process generation, signing requirement, team and code hash.
+The fresh instance verifies its own grants before it accepts window operations.
+It exits when the helper closes the private socket at the lease's end, or exits.
 
-```text
-rome-computer-use-auth-v2
-<instance>
-<decimal helperPid>
-<decimal hostPid>
-<challenge>
-<publicKey>
-<scope>
-<consentMode>
-<verifiedOrigin>
-<certificateDigest>
-<nodeId>
-<peerId>
-```
-
-After the signature arrives, the helper checks the chain again before consent.
-The successful grant includes `verifiedOrigin: "rome_cloud"`.
-The helper rejects a bad chain with `invalid_certificate` and a bad signature
-with `auth_failed` before opening the dialog.
-
-### Remote controller handshake
-
-In `system.info`, the `computer_use` capability advertises `controllerAuthVersions: [1]` while `productionRoots` is empty.
-When the helper ships production roots, change the advertised versions to `[1, 2]`.
-On that host, call `computer.request_access` with
-`{controller: {publicKey, label?, certificateChain?}}`. The host sets
-`scope` to `remote` and `consentMode` to `session_only`. A
-`challenge_required` response contains `challengeId`, `instance`, `helperPid`,
-`hostPid`, `challenge` and `authVersion`. For v2 it also contains the
-verified origin, leaf digest, and both IDs.
-Before signing, Rome Cloud checks that `nodeId` matches the device it addressed and `peerId` matches its own gateway peer ID.
-Pass both expected IDs from the outgoing request context in the controller argument to `authorizationPayload` from `@rome-os/node-core`.
-The function rejects either mismatch before producing the bytes to sign.
-These checks prevent another node from relaying a challenge for a different device or requesting peer.
-From the same peer, send
-`{challengeId, signature}` to the same action within 60 seconds. A challenge
-accepts one signature attempt. A wrong peer, unknown challenge ID, or invalid
-signature returns `auth_failed`. Malformed action arguments return `invalid_request`. Poll `computer.status` with the returned
-`requestId` for the consent outcome. Calling `computer.request_access` with
-`{}` returns the current snapshot, including a pending challenge. For an
-authorized session, it rechecks the grants and returns the same `requestId`.
-After a `{controller}` request, `computer.request_access({})` returns `busy` until the helper issues its challenge.
-With no active request, it starts session consent. A second controller request
-returns `busy` while the peer has an active request.
-
-Each peer can launch the helper up to 64 times in ten minutes. A certificate
-rejection counts toward that limit and releases the active slot. Further
-launch requests return `busy` until a launch falls outside the window.
-
-### System permission after approval
-
-With `hello.params.includeAccess` set to true, the helper checks Accessibility
-and Screen Recording and returns the permission snapshot in `result.access`.
-A missing grant blocks window operations for up to five minutes. If a grant
-is missing when the user approves the connection in the local dialog, the helper opens
-`--setup-permissions all` and reports the result in `guideOpened`. A connection
-that reused a Keychain grant reports `guideOpened: false` and cannot open or
-refocus the guide. Clients that omit `includeAccess` receive permission errors
-from individual window operations.
-
-| Method | Parameters | Result |
-| --- | --- | --- |
-| `access_status` | Omit for a snapshot. Pass `{afterRevision}` to wait for a change, including after authorization. | `{status: "authorized", revision}` or `{status: "needs_system_permission", revision, missing, guideOpened}` |
-| `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing and local approval permits it. |
-
-`missing` contains `accessibility`, `screen_recording`, or both. Each helper
-connection accepts one outstanding watch. Revoking a grant releases all
-bindings and starts a new five-minute deadline on the same connection.
-After the grant returns, bind the window again. When the permission deadline
-expires, the helper sends a terminal `permissions_expired` error with a null
-ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
-the session locally seals input. An opted-in host immediately receives a
-`cancel_requested` error with a null ID. The helper sends
-`session_stopped` once cleanup is confirmed and closes the socket.
-
-A fresh Screen Recording probe can see a grant before the serving process.
-In that case the approved helper starts another instance through LaunchServices.
-The two instances check each other's kernel socket peer, process generation,
-signing requirement, team and code hash. The fresh instance verifies its own
-grants before it accepts window operations. It exits when the approved
-helper closes the private socket or exits.
-
-### Language and source identity
-
-The helper uses built-in text for the consent dialog and menu bar. It
-accepts English (`en`), Japanese (`ja`), simplified Chinese (`zh-Hans`),
-and traditional Chinese (`zh-Hant`). It matches language tags without
-regard to case. It maps `zh`, `zh-CN`, `zh-SG`, and `zh-Hans` tags to
-`zh-Hans`. It maps `zh-TW`, `zh-HK`, `zh-MO`, and `zh-Hant` tags to
-`zh-Hant`. It also accepts regional tags such as `en-US` and `ja-JP`.
-If the requested tag has no match, the helper tries system preferred
-languages in order, then uses `en`. The helper writes the warnings and
-computes the fingerprint.
-
-The alert shows the verified host process and PID, the full canonical
-executable path, and available code-signing information. If a controller
-proved possession of its key, the alert shows its fingerprint alongside
-those fields. A certified controller shows a seal and **Verified source: Rome Cloud**.
-An uncertified controller shows its display name under **Claimed by requester** unless the name matches Rome Cloud regardless of case.
-All fields appear directly in
-the alert without scrolling or expanding a section.
-
-The fingerprint is the first 16 bytes of SHA-256 of the raw public key.
-It uses eight groups of four uppercase hexadecimal digits, such as
-`21FE-31DF-A154-A261-626B-F854-046F-D227`. The alert shows four groups on
-each line. The menu, protocol, and commands use the full hyphenated form.
-The helper matches grants by the full public key.
-
-### Manage trusted keys
-
-The helper checks for a limit of 32 grants at enrollment. Each public key
-has its own item in the macOS data protection Keychain. The item uses
-service `com.rome.computer-use.authorized-keys` and the full Base64 public
-key as its account. The item stays on the device and becomes available
-after the first unlock. The controller keeps its private key.
-
-During a session, open the menu bar item to stop computer use, revoke the
-current persistent source and stop, or revoke all stored keys. Revoking all
-keys leaves a session-only grant active. A persistent session ends when its
-grant disappears or changes. The helper checks the grant once a second
-while idle and before window operations. If revocation fails, the menu
-action shows an error. Window controls for a persistent session stay stopped.
-
-Run these commands on the executable inside the signed app bundle.
-
-```sh
-helper="/path/to/Rome Computer Use.app/Contents/MacOS/RomeComputerUse"
-"$helper" --list-keys
-"$helper" --revoke-key 21FE-31DF-A154-A261-626B-F854-046F-D227
-"$helper" --revoke-keys
-```
-
-`--list-keys` prints JSON with `fingerprint`, `label`, `scope`, and
-`enrolledAt` in Unix seconds. `--revoke-key` takes the eight-group uppercase
-fingerprint and refuses an ambiguous match. `--revoke-keys` removes every
-grant in one Keychain operation. On failure, either revoke command writes
-an error code to standard error and exits with a nonzero status. New
-persistent grants require approval in the consent dialog.
-
-## Threat model
-
-macOS grants Accessibility and Screen Recording to the helper as a separate
-TCC responsible process. A generic `node` binary can run arbitrary JavaScript,
-including package install scripts. Rome's Electron app disables library
-validation to load native modules. A valid process signature does not
-identify the code making the request, and a process running as the same user
-can create bootstrap files of its own.
-
-The per-launch secret and HMAC bind the Unix socket handshake to its host.
-The Ed25519 signature proves possession of the controller key. The scope is
-the caller's claim about where it keeps that key. For `remote`, compare the
-fingerprint with the one on the remote host before approving. For `local`,
-any process running as the same user that can read the private key can
-control the Mac unattended until the grant is revoked.
-
-**Deny** is the default and shows the remaining seconds until the
-consent deadline. The approval buttons unlock when the dialog stays
-focused and clear for 0.5 seconds. Approval requires a fresh gesture. A
-left mouse press or key press during the wait restarts it. Overlapping
-windows and system overlays such as screenshot selection pause confirmation.
-System shields and unknown owners at shield level or higher block desktop
-access. The authenticated Window Server cursor is exempt.
-
-The remote-overlay allowlist currently contains UU Remote's server. The
-helper requires a verified Apple Developer ID signature with the exact
-Team ID and signing identifier, Hardened Runtime, a layer at or above the
-screen saver, and `kCGWindowSharingState == 0`. A matching overlay leaves
-the console available. Approval also requires AppKit to hit the alert at
-the dialog and button centers. For window input, AppKit must hit the bound
-window at the pointer location or at a point within the overlap for keyboard
-input. Untrusted intersecting overlays block these actions even if they
-accept no clicks. AppKit can route an alert hit to its verified backing
-window while rendering the alert in a child window.
-
-Window input can also exempt the system Dock at the `.dockWindow` level.
-The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
-path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
-At the pointer location or per-display keyboard probes, AppKit must hit
-the bound window, a normal window below the Dock, or—for keyboard input—an
-allowed window owned by the target app below the screen-saver level.
-After hit-testing, the helper refreshes the stack and rechecks the process
-identity if the Dock window remains present.
-
-Once clear, the dialog waits for a full 0.5 seconds of focus again. The
-helper checks focus, visibility, and eligibility again before approving.
-Periodic window visibility checks run in the background.
-
-An authorized host can list eligible open windows and their titles.
-The authenticated host can hold bindings to several distinct windows at once.
-Each binding limits observation and actions to its own window. The helper
-checks the Accessibility root and element membership before dispatch.
-The **Rome Computer Use** menu shows the number of bound windows.
-For a controller, the menu and its revoke action show the key fingerprint.
-Both identify Rome Cloud as verified only when this connection proves its
-origin. Otherwise, both mark the controller’s enrolled or claimed name as
-unverified.
-**Stop Computer Use** clears every binding and ends the session.
+The helper ignores a System Settings **Quit & Reopen** while a fresh probe
+confirms Screen Recording. Every other quit ends the helper.
 
 ## Frames
 
@@ -483,9 +300,9 @@ unverified.
 | Next JSON length bytes | UTF-8 JSON object |
 | Next binary length bytes | Raw PNG, present only on a successful screenshot response |
 
-Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
-nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
-The binary length is zero. Omit `params` for methods without parameters.
+Requests use `{"v":2,"id":"r1","method":"state"}`. The ID is a nonempty
+string of at most 64 UTF-8 bytes, unique among outstanding requests. The
+binary length is zero. Omit `params` for methods without parameters.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
@@ -494,9 +311,22 @@ Every reply uses one of these forms. Use `id` to associate replies with
 requests. A framing or request error without a usable ID uses JSON `null`.
 
 ```json
-{"v":1,"id":"r1","ok":true,"result":{"stop":"running"}}
-{"v":1,"id":"r1","ok":false,"error":{"code":"window_unavailable"}}
+{"v":2,"id":"r1","ok":true,"result":{"released":true}}
+{"v":2,"id":"r1","ok":false,"error":{"code":"needs_system_permission","missing":["screen_recording"],"guideOpened":true}}
 ```
+
+The helper also sends events without a request:
+
+```json
+{"v":2,"event":"stop_mark","mark":"…"}
+{"v":2,"event":"lease_ended","chat":"…","reason":"…"}
+```
+
+A request whose `v` is not 2 gets `upgrade_required` with `helperProtocol: 2`
+and `update`. `update` is `caller` when the request's version is lower and
+`helper` when it is higher. The helper then closes the connection. A `hello`
+whose `protocol` is not 2 gets the same answer. An invalid frame or a frame
+over the limits also closes the connection.
 
 An `act` reply with `error.code` set to `window_occluded` can include
 `error.occluder` when `includeOccluder` is `true` and the helper can identify
@@ -507,17 +337,21 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `scope_info` | `nonce`, `proof`; optional, at most once, before `hello` | `instance`, `helperPid`, `helperProof`, `scopedConsent:true` |
-| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller`, `scope` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
-| `authorize` | `signature` | Session or persistent grant |
-| `status` | | `instance`, `stop` and optional `reason` |
-| `windows` | Optional `application` | `windows` array of eligible windows |
-| `bind` | Numeric `window` | `binding` UUID and `window` record |
-| `unbind` | `binding` UUID | `binding`, `released:true` |
-| `observe` | `binding`, optional element ref `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, `refTTLms`, optional `screenshot` |
-| `act` (Accessibility) | `binding`, `element` ref, `action`, optional `value` | `binding`, `dispatched:true` |
-| `act` (input) | `binding`, `action`, and the fields in the input table | `binding`, `dispatched:true` |
-| `stop`, `cancel` | | `stop` and `reason` |
+| `hello` | `protocol: 2`, `caller: {kind: "rome_app"\|"cli"\|"other", version}`, optional `locale` | `protocol`, `helperVersion`, `helperBuild`, `admitted: true`, `via: "rome_app"\|"any_caller"`, `stopMark` |
+| `state` | | `switch`, `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
+| `set_switch` | `on` | The `state` result, or `{switch: false}` for a caller that is not admitted |
+| `allow_any_caller` | `on` | The `state` result, or `{allowAnyCaller: false}` for a caller that is not admitted |
+| `open_permission_guide` | | `opened`, `missing` |
+| `windows` | `lease`, optional `application` | `windows` array of eligible windows |
+| `bind` | `lease`, numeric `window` | `binding` UUID and `window` record |
+| `unbind` | `lease`, `binding` UUID | `binding`, `released: true` |
+| `observe` | `lease`, `binding`, optional element ref `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, `refTTLms`, optional `screenshot` |
+| `act` (Accessibility) | `lease`, `binding`, `element` ref, `action`, optional `value` | `binding`, `dispatched: true` |
+| `act` (input) | `lease`, `binding`, `action`, and the fields in the input table | `binding`, `dispatched: true` |
+| `release` | `lease` | `released` |
+
+`locale` selects the language of the authentication question. Without it,
+the helper uses the Mac's preferred languages.
 
 Window records have a numeric `window` ID, `appName`, `bundleName`,
 `bundleId`, `title` and `bounds` as `[x,y,width,height]` in desktop points.
@@ -528,9 +362,7 @@ Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. A window ID has at most
 one active binding in the helper. Trying to bind it again returns
 `window_already_bound` and leaves its binding and refs intact. Bindings for
-different windows keep separate refs and capture streams. The host can pass
-distinct binding UUIDs to its callers over the same authenticated connection.
-`unbind` releases the named binding and stops its stream. It returns
+different windows keep separate refs and capture streams. `unbind` releases the named binding and stops its stream. It returns
 `binding_not_found` for an unknown, revoked, or released binding.
 A later bind of that window returns a fresh UUID.
 
@@ -539,7 +371,7 @@ Tree nodes have `ref`, `role`, `actions`, `children` and optional `title`,
 across successive observations within the 15-second TTL. If the tree is
 truncated, pass a current ref from that binding as `element` to observe
 its subtree. A shortened string value includes `valueTruncated: true`.
-A scoped observation expands its root's string value up to 16384 UTF-8 bytes
+An observation of an `element` expands its root's string value up to 16384 UTF-8 bytes
 when the response fits the frame limit. The screenshot still covers the whole window. Read `actions` to
 choose between `press`, `set_value`, `increment` and `decrement`.
 `set_value` takes a string of up to 16384 UTF-8 bytes for text input, a Boolean
@@ -559,7 +391,7 @@ Send these actions through `act` with the binding UUID and action name.
 For example, click 40 points from the left and 20 points from the top.
 
 ```json
-{"v":1,"id":"r2","method":"act","params":{"binding":"<uuid>","action":"click","x":40,"y":20}}
+{"v":2,"id":"r2","method":"act","params":{"lease":{"chat":"c1","turn":"t1","message":"m1","mark":"<mark>"},"binding":"<uuid>","action":"click","x":40,"y":20}}
 ```
 
 | Action | Required fields | Optional fields |
@@ -588,7 +420,7 @@ Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
 
-Before dispatch, the helper checks the host, console, capture, and target
+Before dispatch, the helper checks the lease, console, capture, and target
 process identity. Pointer events name the bound window. Keyboard events
 require the bound window to be the target app's focused Accessibility
 window. Before the first key batch, the helper can set the main window
@@ -654,46 +486,37 @@ Each dimension is at most 2048 pixels, with at most 3145728 pixels in total.
 the wire size limit. Its desktop-independent filter covers the requested
 binding's window.
 
-## Stop and failures
+## Failures
 
-One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
-`act`. An overlapping request for that slot gets `busy` even when the
-requests target different windows. `status`, `stop` and `cancel` use the
-socket reader and can reply out of order while a window operation is busy.
-`kill -USR1 HELPER_PID` provides a local stop, and `SIGTERM` seals admission
-and exits. **Stop Computer Use** also seals admission and exits. Locking the
-screen, session switching, sleep and the console guard seal admission. The
-console guard checks public session fields, display state, and the executable
-owners of high-layer system windows. For overlapping high-layer third-party
-windows, the helper uses the platform's mouse-down hit test to verify the
-bound window at the pointer location or, for keyboard input, in the overlap.
-Keyboard dispatch still verifies the focused Accessibility root. The guard
-runs during window operations and once per second while a slot or binding
-is active.
+One serial window worker serves window operations, so the holder's calls run
+in order. `hello`, `state`, `release` and the settings methods use the
+connection's reader and can reply while a window operation runs.
 
-`stop` and `cancel` permanently seal admission and stop every binding's
-stream. `cancel_requested` means an admitted operation or binding cleanup
-is still pending. `stop_confirmed` means the slot has drained, the bindings
-have cleared, and the helper has requested all stream stops. A call or event
-batch that crossed the final check can still reach its destination.
+The console guard checks public session fields, display state, and the
+executable owners of high-layer system windows. For overlapping high-layer
+third-party windows, the helper uses the platform's mouse-down hit test to
+verify the bound window at the pointer location or, for keyboard input, in
+the overlap. Keyboard dispatch still verifies the focused Accessibility root.
+A call or event batch that crossed the final check can still reach its destination.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_frame`, `frame_limit` | The transport cannot use the frame. The helper closes the connection. |
-| `invalid_request`, `unsupported_version`, `method_unavailable` | Invalid request shape, version or method |
-| `authentication_failed`, `connection_closed` | Failed handshake or a connection that lost its authority |
-| `invalid_certificate` | The helper could not verify the controller certificate chain or its key binding. |
-| `auth_required`, `auth_failed` | Controller authorization is pending, or proof failed and the connection closes |
-| `consent_denied`, `consent_expired`, `cancelled` | Local rejection, consent timeout, or interruption, respectively |
-| `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
-| `key_store_unavailable`, `trusted_key_limit` | Keychain access failed or the grant list is full |
+| `invalid_request`, `method_unavailable` | Invalid request shape or unknown method |
+| `upgrade_required` | The caller and the helper speak different protocol versions. `update` names which one to update. |
+| `not_admitted` | The caller is not admitted, or a demoted caller called again |
+| `rate_limited` | An Allow any caller question was asked less than 10 minutes ago. `retryAfterMs` says when to ask again. |
+| `switch_off`, `stopped`, `restarted`, `capped`, `busy` | Lease refusals, in the order above |
+| `needs_system_permission` | A permission is missing. `missing` lists it and `guideOpened` reports the guide. |
+| `blocked_app` | The target window belongs to a blocked app |
+| `lease_ended` | The lease ended. `reason` gives the end reason. |
+| `key_store_unavailable` | The Keychain refused the settings write |
 | `desktop_disabled` | Compile-only helper |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
-| `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
-| `session_stopped`, `busy` | Admission is closed or the window slot is occupied |
-| `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
+| `screen_recording_permission_required` | Missing grant for binding or capture |
+| `window_unavailable`, `process_identity_changed` | The helper cannot verify the window or its process |
 | `window_already_bound` | An active binding owns the requested window |
-| `binding_not_found` | `unbind` did not find an active binding with that UUID |
+| `binding_not_found` | `unbind` did not find an active binding with that UUID in the caller's lease |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |
 | `window_focus_unavailable`, `window_occluded` | Keyboard focus does not match the binding, or an overlapping higher-layer window blocks input |
@@ -702,6 +525,41 @@ batch that crossed the final check can still reach its destination.
 | `action_outcome_unknown` | An AX timeout after dispatch. Observe the window before deciding what to do next. |
 | `capture_failed`, `capture_limit` | Capture failed or exceeded a limit |
 | `internal_error` | Unclassified internal failure |
+
+## Threat model
+
+macOS grants Accessibility and Screen Recording to the helper, so the helper
+decides who may use them. It recognizes the Rome app by its code signature and
+admission marker, never by the team alone. Any other program needs Allow any
+caller, which only the person can confirm through macOS. Once it is on, every
+program of the same user can use Computer Use, including a script the agent
+runs through the device's command channel. Stop and the 4-hour cap bind only
+calls that come through Core.
+
+The remote-overlay allowlist currently contains UU Remote's server. The
+helper requires a verified Apple Developer ID signature with the exact
+Team ID and signing identifier, Hardened Runtime, a layer at or above the
+screen saver, and `kCGWindowSharingState == 0`. A matching overlay leaves
+the console available. For window input, AppKit must hit the bound
+window at the pointer location or at a point within the overlap for keyboard
+input. Untrusted intersecting overlays block these actions even if they
+accept no clicks.
+
+Window input can also exempt the system Dock at the `.dockWindow` level.
+The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
+path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
+At the pointer location or per-display keyboard probes, AppKit must hit
+the bound window, a normal window below the Dock, or—for keyboard input—an
+allowed window owned by the target app below the screen-saver level.
+After hit-testing, the helper refreshes the stack and rechecks the process
+identity if the Dock window remains present.
+
+An admitted caller can list eligible open windows and their titles, except
+those of blocked apps. A lease can hold bindings to several distinct windows
+at once. Each binding limits observation and actions to its own window. The
+helper checks the Accessibility root and element membership before dispatch.
+
+## Permission guide
 
 Launch the signed app through LaunchServices to guide the user through
 Accessibility and Screen Recording permissions in System Settings.
@@ -733,26 +591,9 @@ directory is unsafe, the guide skips these requests. Entering the Screen
 Recording step requests that permission if it is missing. If the app is
 missing from a pane, the user can drag it into the list.
 
-Once both permissions are on, the session can start. The guide asks the
+Once both permissions are on, the next call can start a lease. The guide asks the
 user to close any Accessibility alerts still on screen. If an alert names
 Rome Computer Use, clicking Deny closes it and keeps both permissions on.
 The user can close the guide with Done or Escape while alerts are visible.
 If the user leaves the guide open, it shows the completion message once the
 alerts are gone.
-
-For device status, the host skips helper staging and permission probing until
-this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a
-migrated window-control audit record), reporting `not_set_up` without launching
-the helper. Once opted in, the host verifies the release signature (cached per
-bundle fingerprint for background probes) and uses LaunchServices to run
-`--check-permissions` in a hidden, short-lived instance. The command reports
-the helper's Accessibility and Screen Recording grants. The host caches the
-result per helper path for 30 seconds, refreshes stale results in the
-background, retains the last definite grant across probe timeouts, and keeps
-the cache across host disconnects. Session starts, stops, and permission errors
-invalidate the result. The host reports `on` when both are granted and
-`needs_permission` when either grant is missing. If the probe is unavailable,
-the host can report `on` from a live, authorized legacy session. An explicit
-cancel or confirmed local menu stop in the legacy session keeps the peer `off`
-until that session ends. Scoped sessions do not change the public capability or
-advertised actions.
