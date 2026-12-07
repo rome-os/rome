@@ -282,6 +282,61 @@ describe("TileConnect", () => {
     expect(answers).toHaveLength(1);
   });
 
+  it("keeps the dialog when the old QR setup reads cancelled before the restart answers", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+          { name: "domain", label: "Domain", secret: false, options: ["feishu", "lark"] },
+        ],
+      },
+    };
+    const qr: SetupState = {
+      status: "presenting",
+      view: {
+        id: "feishu.qr",
+        title: "Scan",
+        links: [{ id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" }],
+      },
+    };
+    let starts = 0;
+    let restarted = false;
+    let answerRestart: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) {
+        starts += 1;
+        if (starts === 1) return json({ cid: "cid-1", state: modeForm });
+        restarted = true;
+        await new Promise<void>((resolve) => (answerRestart = resolve));
+        return json({ cid: "cid-2", state: modeForm });
+      }
+      if (url.endsWith("/input")) return json({ accepted: true, state: qr });
+      // The server cancelled the QR setup when the restart began.
+      return json({ state: restarted ? { status: "cancelled" } : qr });
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    await within(dialog).findByRole("img");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use an existing app" }));
+
+    // Past one poll of the old setup, which now reads cancelled.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(screen.getByRole("dialog", { name: "Connect Feishu" })).toBeTruthy();
+    answerRestart();
+    await within(screen.getByRole("dialog")).findByText("Domain");
+  }, 10000);
+
   it("shows Feishu's mode form with the error when its own answer is refused", async () => {
     const modeForm: SetupState = {
       status: "awaiting-input",

@@ -97,6 +97,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // Bumped by reset() and start(), so an answer to a request sent before
   // either is dropped instead of landing on the next attempt.
   const generationRef = useRef(0);
+  // The generation the current cid belongs to.
+  const cidGenerationRef = useRef(0);
 
   const settle = useCallback(
     (next: SetupState) => {
@@ -133,6 +135,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // card explicitly reset() is not re-adopted.
   useEffect(() => {
     if (activeCid && activeCid !== cid && activeCid !== dismissedCidRef.current) {
+      cidGenerationRef.current = generationRef.current;
       setCid(activeCid);
       setState(null);
       doneFiredRef.current = false;
@@ -161,6 +164,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         }
         doneFiredRef.current = false;
         dismissedCidRef.current = null;
+        cidGenerationRef.current = generation;
         setCid(result.start.cid);
         settle(result.start.state);
       })();
@@ -211,7 +215,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     let cancelled = false;
     const tick = async (): Promise<void> => {
       const next = await getSetupState(cid);
-      if (cancelled) return;
+      // A restart or reset since this cid was adopted makes its answer stale.
+      if (cancelled || cidGenerationRef.current !== generationRef.current) return;
       if (!next) {
         // The setup is gone (e.g. a server restart lost the in-memory session):
         // drop the stale state so the card can offer a fresh start.
