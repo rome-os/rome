@@ -219,9 +219,12 @@ export function TileConnect({
 }
 
 /** The platform page a setup sends the guardian to: a sign-in page, or the
- *  one link of a page that waits on the platform (Slack's approve screen). */
+ *  one link of a page that waits on the platform (Slack's approve screen).
+ *  Never true together with `asksHere`. */
 function pageOf(state: SetupState): string | null {
   if (state.status === "awaiting-redirect") return state.url;
+  // A view that asks here (a QR code beside a link) opens only the dialog.
+  if (asksHere(state)) return null;
   if (state.status !== "presenting" || !state.view.progress || state.view.qr) return null;
   const link = state.view.links?.find((each) => /^https?:\/\//.test(each.url));
   return link?.url ?? null;
