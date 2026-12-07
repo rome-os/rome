@@ -469,9 +469,13 @@ function ConnectionsSkeleton({ label }: { label: string }) {
 /** Whether a tile's Connect opens the detail, which asks something first.
  *  Shopify offers two ways in, its install page or the guardian's own app. A
  *  card of several accounts (Telegram's bot and personal account) asks which
- *  one. In the desktop app, Rome's GitHub App goes on to its install page
- *  once connected, which only its detail does. */
+ *  one. A Discord bot of the guardian's own needs Discord's setup steps. In
+ *  the desktop app, Rome's GitHub App goes on to its install page once
+ *  connected, which only its detail does. */
 function opensDetailToConnect(card: ConnectionCard): boolean {
   if (card.service === "shopify" || card.slots.length > 1) return true;
+  // A Discord bot of the guardian's own works only after steps in Discord's
+  // portal (Message Content Intent, the invite), which the dialog leaves out.
+  if (card.service === "discord") return true;
   return card.service === "github_app" && isElectronShell();
 }
