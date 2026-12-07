@@ -8,7 +8,7 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ConnectionCard } from "@/lib/connection-cards";
+import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
 import { isElectronShell } from "@/lib/electron-shell";
 import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
 
@@ -25,15 +25,21 @@ import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/
  */
 export function TileConnect({
   card,
+  slot = card.slots[0],
+  again = false,
   onRefresh,
   onFlash,
 }: {
   card: ConnectionCard;
+  /** The account to connect: the card's first unless named. */
+  slot?: ConnectionSlot;
+  /** Gives a connected account's access again: Reconnect, in place of
+   *  Connect. */
+  again?: boolean;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const slot = card.slots[0];
   const config = CHANNEL_CONFIGS[card.service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
@@ -153,12 +159,14 @@ export function TileConnect({
   }, [setup.error, started, dialog, onFlash, close]);
 
   const connect = () => {
-    if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
+    // The page after connecting is for a first connect only (Discord's add to
+    // a server); Reconnect skips it, as the detail page does.
+    if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
     setOther(false);
     setBlockedPage(null);
     setStarted(true);
-    setup.start();
+    setup.start(again);
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
   // goes around the runner, so its late answer cannot land on a next Connect.
@@ -202,16 +210,24 @@ export function TileConnect({
           className="shrink-0"
           onClick={connect}
           disabled={cancelling}
-          aria-label={t("connections.connectService", { name: card.label })}
+          aria-label={
+            again
+              ? t("connections.reconnectService", { name: card.label })
+              : t("connections.connectService", { name: card.label })
+          }
         >
-          {t("common.connect")}
+          {again ? t("channels.reconnect") : t("common.connect")}
         </Button>
       )}
       <Dialog open={dialog} onClose={cancel} size="sm">
         <DialogHeader onClose={cancel} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
             <ConnectionBrandBadge connection={card.service} />
-            <DialogTitle>{t("connections.connectService", { name: card.label })}</DialogTitle>
+            <DialogTitle>
+              {again
+                ? t("connections.reconnectService", { name: card.label })
+                : t("connections.connectService", { name: card.label })}
+            </DialogTitle>
           </div>
         </DialogHeader>
         <DialogBody>

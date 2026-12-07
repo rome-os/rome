@@ -69,13 +69,13 @@ function connection(kind: string, grant: string): ApiConnection {
   } as ApiConnection;
 }
 
-function renderTile(kind: string, grant: string) {
+function renderTile(kind: string, grant: string, again = false) {
   const onRefresh = rs.fn();
   const onFlash = rs.fn();
   const card = buildConnectionCards([connection(kind, grant)])[0]!;
   const { unmount } = render(
     <MemoryRouter>
-      <TileConnect card={card} onRefresh={onRefresh} onFlash={onFlash} />
+      <TileConnect card={card} again={again} onRefresh={onRefresh} onFlash={onFlash} />
     </MemoryRouter>,
   );
   return { onRefresh, onFlash, unmount };
@@ -126,6 +126,20 @@ describe("TileConnect", () => {
       () => expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything()),
       POLL,
     );
+  });
+
+  it("reconnects Discord's app without opening its add-to-server page again", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: { title: "Connecting", progress: true },
+    });
+    const { onRefresh } = renderTile("discord_app", "bot", true);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    server.connect();
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+    expect(opened).toEqual([]);
   });
 
   it("cancels a sign-in from the tile and offers Connect again", async () => {

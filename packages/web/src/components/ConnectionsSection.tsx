@@ -233,6 +233,50 @@ export function ConnectionsSection({
           />,
         );
 
+  // A connection whose access the platform stopped accepting gives it again
+  // from its tile. The rest of Needs attention opens its detail, as Connected
+  // does: Shopify's Reconnect is its install page, and a Composio service
+  // reconnects from its pane.
+  const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
+    const broken =
+      // A service the host cannot offer opens its detail, which says why.
+      "route" in row && row.service !== "shopify" && row.connect?.available !== false
+        ? (row.slots.find((slot) => slot.state === "broken") ??
+          // The card does not say which account is unknown, so only a card of
+          // one account reconnects it from the tile.
+          (row.accountUnknown && row.slots.length === 1 && row.slots[0]!.state === "working"
+            ? row.slots[0]
+            : undefined))
+        : undefined;
+    if (!broken || !("route" in row)) return renderRow(row);
+    return cardSlot(
+      row.route,
+      <div className={ADD_TILE}>
+        <button
+          type="button"
+          onClick={() => select(row.route)}
+          className={TILE_NAME}
+          aria-label={`Open ${row.label}`}
+        >
+          <ConnectionBrandBadge connection={row.service} />
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-ui text-foreground">{row.label}</span>
+            <StatusIndicator card={row} className="text-aux" />
+          </span>
+        </button>
+        <span className={TILE_ACTIONS}>
+          <TileConnect
+            card={row}
+            slot={broken}
+            again
+            onRefresh={() => void onRefresh(true)}
+            onFlash={onFlash}
+          />
+        </span>
+      </div>,
+    );
+  };
+
   // Each tile under Add connects in place, except those `opensDetailToConnect`
   // names.
   const renderTile = (card: ConnectionCard) =>
@@ -380,7 +424,7 @@ export function ConnectionsSection({
                   {t("connections.sections.attention")}
                 </h3>
                 <ListCollection className={TILE_GRID}>
-                  {shownAttention.map(renderRow)}
+                  {shownAttention.map(renderAttention)}
                 </ListCollection>
               </section>
             ) : null}

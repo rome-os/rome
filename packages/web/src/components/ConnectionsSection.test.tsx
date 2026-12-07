@@ -326,6 +326,55 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(order).toEqual(["attention-heading", "connected-heading", "add-heading"]);
   });
 
+  it("gives a broken connection's access again from its tile", async () => {
+    const setup = { cid: "cid-1", state: { status: "awaiting-redirect", url: "https://broker" } };
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify(setup), { status: 200 }));
+    rs.spyOn(window, "open").mockReturnValue({} as Window);
+    renderSection(mixed());
+
+    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Slack" }));
+
+    await within(attentionList()).findByRole("button", { name: "Cancel" });
+    const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
+    expect(String(start?.[0])).toBe("/api/connections/conn-slack/grants/workspace/setup");
+    expect(JSON.parse(String(start?.[1]?.body))).toEqual({ force: true });
+  });
+
+  it("offers no Reconnect for a service the host cannot offer", () => {
+    renderSection([
+      {
+        ...oauth("slack", "degraded"),
+        connect: { url: null, available: false, unavailableReason: "Not configured." },
+      } as ApiConnection,
+    ]);
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+  });
+
+  it("leaves an unknown account on a card of two accounts to its detail", () => {
+    renderSection([
+      telegramBot("authorized", "rome_bot"),
+      { ...telegramUser("authorized"), accountUnknown: true } as ApiConnection,
+    ]);
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+    expect(within(attentionList()).getByRole("button", { name: "Open Telegram" })).toBeTruthy();
+  });
+
+  it("offers no Reconnect where the connection still works", () => {
+    // Rome's GitHub App on no repository: the guardian installs it on GitHub.
+    renderSection([
+      connection({
+        connectionKind: "github_app",
+        grants: { user: "authorized" },
+        install: { url: "https://github.com/apps/rome/installations/new", installations: 0 },
+      }),
+    ]);
+    const tile = within(attentionList()).getByRole("button", { name: /^Open GitHub/ });
+    expect(within(tile).getByText("Working")).toBeTruthy();
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+  });
+
   it("leaves Needs attention out while everything works", () => {
     renderSection([telegramBot("authorized", "rome_bot")]);
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
