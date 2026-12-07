@@ -950,12 +950,11 @@
 }
 
 /* A scroller with an `OverlayScrollbar` beside it draws no scrollbar of its
-   own. Both rules, since Safari before 18.2 reads only the WebKit one. */
-@layer base {
-  [data-overlay-scrollbar-host] {
-    scrollbar-width: none;
-  }
-  [data-overlay-scrollbar-host]::-webkit-scrollbar {
-    display: none;
-  }
+   own. Both rules, since Safari before 18.2 reads only the WebKit one. They
+   stay unlayered so no scrollbar utility on the same scroller can win. */
+[data-overlay-scrollbar-host] {
+  scrollbar-width: none;
+}
+[data-overlay-scrollbar-host]::-webkit-scrollbar {
+  display: none;
 }
