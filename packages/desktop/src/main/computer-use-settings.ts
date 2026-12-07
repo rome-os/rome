@@ -103,6 +103,8 @@ export function createComputerUseSettings(
       caller: options.caller,
       locale: options.getLocale?.(),
       allowUnadmitted: true,
+      // Reading state never asks; turning Allow any caller on asks through allow_any_caller.
+      ask: false,
     })
       .then((opened) => {
         connection = opened;
