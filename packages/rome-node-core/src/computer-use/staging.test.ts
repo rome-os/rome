@@ -145,3 +145,46 @@ it("bundles a helper whose build is above every helper that spoke protocol 1", a
   const build = /<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/.exec(source)?.[1];
   expect(Number(build)).toBeGreaterThan(1);
 });
+
+// The Rome app and the command line stage into the same folder, each from its own template.
+it("ends with the higher build when two installers of different builds run at once", async () => {
+  const older = join(home, "older", APP_NAME);
+  const newer = join(home, "newer", APP_NAME);
+  await bundle(older, "6");
+  await bundle(newer, "7");
+  await bundle(stagedPath, "5");
+  // Without the lock both compare against build 5, build 7 publishes first and build 6 then
+  // overwrites it, because copying build 6 takes longer.
+  const slowOlder = options();
+  const copy = slowOlder.execFile.getMockImplementation()!;
+  slowOlder.execFile.mockImplementation(async (tool, args, opts) => {
+    if (tool === "/usr/bin/ditto") await new Promise((resolve) => setTimeout(resolve, 150));
+    return copy(tool, args, opts);
+  });
+  const results = await Promise.all([
+    stageHelper({ ...slowOlder, templatePath: older }),
+    stageHelper({ ...options(), templatePath: newer }),
+  ]);
+  expect(await build(stagedPath)).toBe("7");
+  expect(results.filter((result) => result.replaced).length).toBeGreaterThanOrEqual(1);
+  await expect(fs.readdir(dirname(stagedPath))).resolves.not.toContain(".staging.lock");
+});
+
+it("takes over a staging lock its owner left behind", async () => {
+  const lock = join(dirname(stagedPath), ".staging.lock");
+  await fs.mkdir(lock, { recursive: true, mode: 0o700 });
+  // A process ID above the macOS maximum never runs.
+  await fs.writeFile(join(lock, "owner"), "99999999:0:gone");
+  await expect(stageHelper(options())).resolves.toMatchObject({ replaced: true });
+  expect(await build(stagedPath)).toBe("5");
+
+  await fs.mkdir(lock, { mode: 0o700 });
+  const old = new Date(Date.now() - 60_000);
+  await fs.utimes(lock, old, old);
+  await bundle(templatePath, "6");
+  await expect(stageHelper({ ...options(), staleLockMs: 30_000 })).resolves.toMatchObject({
+    replaced: true,
+  });
+  expect(await build(stagedPath)).toBe("6");
+  await expect(fs.readdir(dirname(stagedPath))).resolves.not.toContain(".staging.lock");
+});

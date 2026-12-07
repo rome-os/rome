@@ -535,7 +535,20 @@ final class Windows: @unchecked Sendable {
     }
 
     private func requireAllowed(_ match: Match) throws {
-        if blocked(match.app.bundleIdentifier, match.root) { throw Failure("blocked_app") }
+        try Self.requireAllowed(match.app.bundleIdentifier, root: match.root, blocked: blocked)
+    }
+
+    static func requireAllowed(_ bundleID: String?, root: AXUIElement, blocked: BlockCheck) throws {
+        if blocked(bundleID, root) { throw Failure("blocked_app") }
+    }
+
+    // The window can show another page between batches, so each batch checks the blocked target
+    // after the slower stack and focus checks and just before it posts.
+    static func sendBatch(_ point: CGPoint?, _ events: [CGEvent], verify: (CGPoint?) throws -> Void,
+                          allowed: () throws -> Void, post: ([CGEvent]) throws -> Void) throws {
+        try verify(point)
+        try allowed()
+        try post(events)
     }
 
     private func captureEnded(_ id: String) {
@@ -966,7 +979,7 @@ final class Windows: @unchecked Sendable {
         try action.execute(window: row, locate: { try WindowInput.global($0, in: row.bounds) },
                            lookupKey: { name, flags in
             DispatchQueue.main.sync { WindowInput.physicalKey(name, flags: flags) }
-        }, send: { point, events in
+        }, send: { point, events in try Self.sendBatch(point, events, verify: { point in
             try match.identity.verify()
             try requireRecording()
             try checkLive(value)
@@ -1005,13 +1018,14 @@ final class Windows: @unchecked Sendable {
                 }
                 firstKeyboardBatch = false
             }
+        }, allowed: { try requireAllowed(match) }, post: { events in
             try match.identity.verify()
             try requireRecording()
             try value.capture.whileActive {
                 try live()
                 try post(events, to: row.pid)
             }
-        }, release: { event in
+        }) }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
             try releaseDrag(event, identity: match.identity)
         }, approach: { point in

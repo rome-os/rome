@@ -62,6 +62,9 @@ function fixture(capability: unknown = contract.capability) {
     }),
   );
   const marks = new StopMarks();
+  // The default message reached Core after Core heard from the Mac.
+  marks.hold(deviceId, mark);
+  marks.stamp("message-1");
   const deps = {
     inlinePng: (bytes: Uint8Array) => ({ [frame]: bytes }),
     devices: { runAction, observeScreenshot },
@@ -250,12 +253,47 @@ describe("Computer Use through Core", () => {
     f.marks.stamp("after-stop");
     await f.tool(turn("chat-1", "before-stop"), "windows");
     await f.tool(turn("chat-1", "after-stop"), "windows");
-    await f.tool(turn("chat-1", "unknown"), "windows");
     expect(f.sent().map(({ args }) => (args.lease as { mark: string }).mark)).toEqual([
       mark,
       laterMark,
-      "",
     ]);
+  });
+
+  it("answers a message that reached Core before the Mac's mark itself, and starts following the Mac", async () => {
+    const f = fixture();
+    const follow = rs.fn();
+    const marks = new StopMarks();
+    const broker = new ComputerUseBroker({ ...f.deps, marks, follow });
+    // The message arrived before Core heard from the Mac, so it carries no mark for it.
+    marks.stamp("first-message");
+    const reply = await broker.execute(turn("chat-1", "first-message"), deviceId, "windows");
+    expect(reply).toEqual({
+      status: "restarted",
+      reason:
+        "This message reached Rome before Rome heard from this Mac. Ask the guardian to send a new message.",
+    });
+    expect(f.sent()).toEqual([]);
+    expect(follow).toHaveBeenCalledWith(deviceId);
+    // A release needs no mark, so it still reaches the helper.
+    await broker.execute(turn("chat-1", "first-message"), deviceId, "release");
+    expect(f.sent().map(({ action }) => action)).toEqual(["computer.release"]);
+    f.runAction.mockClear();
+    // The info call gave Core the Mac's mark, so the guardian's next message reaches the helper.
+    marks.stamp("next-message");
+    expect(await broker.execute(turn("chat-1", "next-message"), deviceId, "windows")).toMatchObject(
+      {
+        status: "active",
+      },
+    );
+    expect(f.sent().map(({ args }) => (args.lease as { mark: string }).mark)).toEqual([mark]);
+  });
+
+  it("still reports a switched-off Mac before an unstamped message", async () => {
+    const f = fixture();
+    f.runAction.mockResolvedValue({ ok: true, result: { computerUse: false, capabilities: [] } });
+    expect(await f.broker.execute(turn("chat-1", "unknown"), deviceId, "windows")).toMatchObject({
+      status: "switch_off",
+    });
   });
 
   it("delivers a screenshot inline and fits an oversized one to the model's limits", async () => {

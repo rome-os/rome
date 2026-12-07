@@ -17,6 +17,11 @@ const lsregister =
 const stagingPrefix = ".Rome Computer Use.staging-";
 const backupPrefix = ".Rome Computer Use.old-";
 const defaultStaleCleanupMs = 5 * 60_000;
+const lockName = ".staging.lock";
+const lockOwnerName = "owner";
+// Staging is bounded by its command timeouts, so a lock older than this belongs to a hung run.
+const defaultStaleLockMs = 5 * 60_000;
+const lockPollMs = 50;
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -40,12 +45,23 @@ export interface StagingOptions {
   platform?: NodeJS.Platform;
   fs?: Pick<
     typeof files,
-    "access" | "chmod" | "lstat" | "mkdir" | "mkdtemp" | "readdir" | "rename" | "rm"
+    | "access"
+    | "chmod"
+    | "lstat"
+    | "mkdir"
+    | "mkdtemp"
+    | "readdir"
+    | "readFile"
+    | "rename"
+    | "rm"
+    | "writeFile"
   >;
   execFile?: RunTool;
   publish?: PublishBundle;
   commandTimeoutMs?: number;
   staleCleanupMs?: number;
+  /** How old another process's staging lock must be before this one takes it over. */
+  staleLockMs?: number;
   log: { warn(message: string): void; error(message: string): void };
 }
 
@@ -69,7 +85,8 @@ export function packagedHelperPath(): string | undefined {
   }
 }
 
-// Concurrent calls in the same process share one staging run.
+// Concurrent calls in the same process with the same template share one staging run. Runs in other
+// processes, or with another template, wait on the lock file in the helper's folder.
 const staging = new Map<string, Promise<StagedHelper>>();
 
 /**
@@ -81,10 +98,11 @@ export function stageHelper(options: StagingOptions): Promise<StagedHelper> {
   if ((options.platform ?? process.platform) !== "darwin")
     return Promise.reject(new Error("The Computer Use helper runs on macOS"));
   const path = stagedHelperPath(options.homeDir);
-  const active = staging.get(path);
+  const key = `${path}\0${options.templatePath ?? ""}`;
+  const active = staging.get(key);
   if (active) return active;
-  const result = syncHelper(options, path).finally(() => staging.delete(path));
-  staging.set(path, result);
+  const result = syncHelper(options, path).finally(() => staging.delete(key));
+  staging.set(key, result);
   return result;
 }
 
@@ -106,6 +124,72 @@ async function renamePublish(
   } catch (error) {
     await fs.rename(previous, destination);
     throw error;
+  }
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Only "no such process" says the owner is gone. A worker thread or a sandbox can refuse the probe.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/**
+ * Takes the staging lock that the Rome app and the command line share, so one compares builds and
+ * publishes while the other waits and then compares against the result. `mkdir` is atomic, and a
+ * lock whose owner has exited or that outlived `staleMs` is moved aside and taken over.
+ */
+async function acquireLock(
+  fs: NonNullable<StagingOptions["fs"]>,
+  parent: string,
+  staleMs: number,
+): Promise<() => Promise<void>> {
+  const lock = join(parent, lockName);
+  const token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  const deadline = Date.now() + staleMs + 30_000;
+  for (;;) {
+    try {
+      await fs.mkdir(lock, { mode: 0o700 });
+      await fs.writeFile(join(lock, lockOwnerName), token, { mode: 0o600 });
+      return async () => {
+        // Release only a lock this run still holds, in case another process took it over as stale.
+        const owner = await fs.readFile(join(lock, lockOwnerName), "utf8").catch(() => undefined);
+        if (owner === token) await fs.rm(lock, { recursive: true, force: true });
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for the staging lock at ${lock}`);
+    const info = await fs.lstat(lock).catch(() => undefined);
+    if (info && (!info.isDirectory() || info.uid !== process.getuid!())) {
+      throw new Error(`Unsafe staging lock: ${lock}`);
+    }
+    const owner = await fs.readFile(join(lock, lockOwnerName), "utf8").catch(() => undefined);
+    const ownerPid = Number(owner?.split(":")[0]);
+    // A lock without an owner file is either being taken right now or left by a crash, so only its age counts.
+    const stale =
+      info !== undefined &&
+      ((Number.isInteger(ownerPid) && ownerPid > 0 && !processAlive(ownerPid)) ||
+        Date.now() - info.mtimeMs >= staleMs);
+    if (stale) {
+      const aside = `${lock}.stale-${token.replaceAll(":", "-")}`;
+      // Re-read the owner right before the move so a lock another process just took over is left alone.
+      const current = await fs.readFile(join(lock, lockOwnerName), "utf8").catch(() => undefined);
+      if (
+        current === owner &&
+        (await fs.rename(lock, aside).then(
+          () => true,
+          () => false,
+        ))
+      ) {
+        await fs.rm(aside, { recursive: true, force: true }).catch(() => {});
+      }
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, lockPollMs));
   }
 }
 
@@ -246,15 +330,31 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
   }
 
   let replaced = false;
+  let hasStaged = Boolean(existing);
   try {
     if (!templatePath) throw new Error("This program ships no Computer Use helper");
     const template = await identity(templatePath);
-    if (!existing || !(await keepStaged(template.build))) {
-      await copyTemplate(templatePath, template, Boolean(existing));
-      replaced = true;
+    const release = await acquireLock(fs, parent, options.staleLockMs ?? defaultStaleLockMs);
+    try {
+      // Another process may have published while this one waited, so look at the staged path again.
+      const current = await fs.lstat(stagedPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (current && (!current.isDirectory() || current.uid !== uid)) {
+        throw new Error(`Unsafe helper directory: ${stagedPath}`);
+      }
+      hasStaged = Boolean(current);
+      if (!current || !(await keepStaged(template.build))) {
+        await copyTemplate(templatePath, template, Boolean(current));
+        replaced = true;
+        hasStaged = true;
+      }
+    } finally {
+      await release().catch((error) => log.warn(`Could not release the staging lock: ${error}`));
     }
   } catch (error) {
-    if (!existing) throw error;
+    if (!hasStaged) throw error;
     try {
       await verify(stagedPath);
       await makeReadable(stagedPath);

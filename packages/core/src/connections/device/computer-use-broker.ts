@@ -119,12 +119,23 @@ interface BrokerDeps {
   /** This instance's public https origin, which the helper blocks in browsers. */
   origin(): string | undefined;
   marks: StopMarks;
+  /** Starts following a Mac's stop mark at once, for a Mac Core reached before its watcher did. */
+  follow?(deviceId: string): void;
   devices: Pick<ReturnType<typeof createNodeDevicesService>, "runAction" | "observeScreenshot">;
 }
 
 const forbidden = {
   status: "forbidden",
   reason: "Computer Use requires the guardian in a live, guardian-exclusive dashboard chat.",
+};
+
+// A message that reached Core before Core held this Mac's stop mark carries none, and the helper
+// would refuse it as restarted. Core answers it without the helper, in the same place of the
+// refusal order, and names what happened.
+const unstamped = {
+  status: "restarted",
+  reason:
+    "This message reached Rome before Rome heard from this Mac. Ask the guardian to send a new message.",
 };
 
 function invalidResponse() {
@@ -235,13 +246,19 @@ export class ComputerUseBroker {
     if (refused) return refused;
     marks.hold(deviceId, (capability as ComputerUseCapability).stopMark);
     if (!admitted.live()) return forbidden;
+    const mark = marks.stampOf(message, deviceId);
+    // A release needs no mark: the helper ends the chat's own lease whatever its mark.
+    if (!mark && operation !== "release") {
+      this.deps.follow?.(deviceId);
+      return unstamped;
+    }
 
     const origin = this.deps.origin();
     const lease: Lease = {
       chat: admitted.chatId,
       turn: admitted.turnId,
       message,
-      mark: marks.stampOf(message, deviceId),
+      mark,
       ...(origin?.startsWith("https://") && { origin }),
     };
     const request = { ...args, protocol: COMPUTER_USE_PROTOCOL, lease };
