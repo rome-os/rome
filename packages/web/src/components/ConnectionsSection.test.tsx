@@ -389,6 +389,13 @@ describe("ConnectionsSection — Connected and Add", () => {
     ).toBeTruthy();
   });
 
+  it("opens Telegram's detail from Connect, so its personal account stays reachable", () => {
+    renderSection([telegramBot("unauthorized"), telegramUser("unauthorized")]);
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    const detail = screen.getByRole("dialog");
+    expect(within(detail).getByText("Your account")).toBeTruthy();
+  });
+
   it("leaves Connected out while nothing is connected", () => {
     renderSection(minimalConnections());
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
