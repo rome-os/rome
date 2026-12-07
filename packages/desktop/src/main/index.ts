@@ -75,7 +75,7 @@ import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
 import { type QuickStart, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
-import { refusesRemoteDebugging } from "./remote-debugging";
+import { refusedLaunchSwitches } from "./launch-switches";
 
 const log = createLogger("main");
 
@@ -555,10 +555,14 @@ async function bootstrap() {
   }
 }
 
-// Chromium opens the debugging endpoint after this script runs, so exiting
-// here keeps a packaged build from serving one.
-if (refusesRemoteDebugging(app.isPackaged, (name) => app.commandLine.hasSwitch(name))) {
-  log.error("Remote debugging is not available in this build");
+// Chromium opens the debugging endpoint and launches child processes after
+// this script runs, so exiting here keeps a packaged build from doing either
+// under a launcher's switches.
+const refusedSwitches = refusedLaunchSwitches(app.isPackaged, (name) =>
+  app.commandLine.hasSwitch(name),
+);
+if (refusedSwitches.length > 0) {
+  log.error(`This build does not start with --${refusedSwitches.join(", --")}`);
   process.exit(1);
 }
 
