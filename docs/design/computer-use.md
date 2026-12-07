@@ -103,6 +103,7 @@ The helper sets a new **stop mark** when the person presses Stop and every time 
 ### Accepted limits
 
 - **Once Allow any caller is on, any program the same macOS user runs can use Computer Use.** macOS does not separate programs of one user, and turning it on is the person's choice to accept that. It includes a script the agent itself runs through the device's command channel. Such a script is admitted and gets the current stop mark, so Stop and the 4-hour cap bind only calls that come through Core.
+- **A caller trusts the socket's folder, not the program behind the socket.** The `rome-node` command line runs on Node, which cannot read a Unix socket peer's process. It checks the signature of the helper that launchd runs and that the socket's folder belongs to the person with mode 0700. A program of the same user that replaces the socket can then answer that caller with made-up results. It gains no access to the Mac, because only the helper holds the macOS permissions.
 - **With command execution on, Stop and the 4-hour cap hold only as far as the command channel is limited.** Both assume the agent cannot write the person's messages. Through the device's `exec` command channel, the agent can use the person's browser session, such as its cookies or a signed-in browser profile, to post guardian messages without touching a blocked window.
 - **The agent may act while nobody is at the Mac.** The person sees afterwards what happened, in the menu bar and the log.
 - **Apps outside the blocked list are open to the agent.** Rome does not ask about each app.
