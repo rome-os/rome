@@ -171,6 +171,35 @@ describe("webchat task actor admission without a database or provider", () => {
     expect(stamp).not.toHaveBeenCalled();
   });
 
+  it("stamps no stop mark on a loopback guardian send, such as the agent's own shell", async () => {
+    const stamp = rs.fn((_inputId: string) => {});
+    const s = harness("guardian", stamp);
+    const loopback: SessionActor = { kind: "guardian", userId: "synthetic-seat", via: "loopback" };
+    const sent = await runWithSessionActor(loopback, () =>
+      s.routes.request("/chat/sessions/target/turns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(sent.status).toBeLessThan(300);
+    expect(stamp).not.toHaveBeenCalled();
+  });
+
+  it("stamps the guardian's own signed-in send", async () => {
+    const stamp = rs.fn((_inputId: string) => {});
+    const s = harness("guardian", stamp);
+    const sent = await runWithSessionActor(guardian, () =>
+      s.routes.request("/chat/sessions/target/turns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(sent.status).toBeLessThan(300);
+    expect(stamp).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the verified guardian through the actual post route to submit", async () => {
     const s = harness();
     expect(await s.send()).toMatchObject({ ok: true });
