@@ -94,6 +94,9 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   // from a stale `activeCid` discovery (the refresh that clears the discovery
   // races the reset). A fresh start() supersedes the dismissal.
   const dismissedCidRef = useRef<string | null>(null);
+  // Bumped by reset() and start(), so an answer to a request sent before
+  // either is dropped instead of landing on the next attempt.
+  const generationRef = useRef(0);
 
   const settle = useCallback(
     (next: SetupState) => {
@@ -113,6 +116,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   );
 
   const reset = useCallback(() => {
+    generationRef.current += 1;
     setCid((current) => {
       dismissedCidRef.current = current;
       return null;
@@ -139,6 +143,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
     (force = false) => {
       setBusy(true);
       setError(null);
+      generationRef.current += 1;
+      const generation = generationRef.current;
       void (async () => {
         const result = await startSetup(idOrKind, grant, { force, another });
         if (unmountedRef.current) {
@@ -147,6 +153,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
           if (cancelOnLeave && result.ok) void cancelSetup(result.start.cid);
           return;
         }
+        if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
           setError(result.error);
@@ -166,8 +173,10 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       if (!cid) return;
       setBusy(true);
       setError(null);
+      const generation = generationRef.current;
       void (async () => {
         const result = await submitSetupInput(cid, answers);
+        if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
           setError(result.error);
@@ -182,8 +191,10 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
   const cancel = useCallback(() => {
     if (!cid) return;
     setBusy(true);
+    const generation = generationRef.current;
     void (async () => {
       const next = await cancelSetup(cid);
+      if (generation !== generationRef.current) return;
       setBusy(false);
       if (next) settle(next);
     })();

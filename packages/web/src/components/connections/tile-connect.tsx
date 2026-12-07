@@ -130,8 +130,6 @@ export function TileConnect({
   }, [setup.error, started, dialog, onFlash, close]);
 
   const connect = () => {
-    // Drops what an answer that landed after the last close left behind.
-    reset();
     if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
     setStarted(true);
