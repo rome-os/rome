@@ -411,7 +411,7 @@ a file. The folder has mode 0700 and the file 0600. The log is written with
 `node:sqlite`, never uploaded, and never sent to Rome Cloud.
 
 The host records each request before it runs, with exceptions for `system.info`
-and the stop itself in `computer.cancel`. The `start` record
+and the `computer.watch` long-poll. The `start` record
 is committed with WAL and `synchronous=FULL`, and on macOS also `fullfsync`,
 before the program starts, the folder is read, or a push creates its part file.
 If that commit fails, the host replies `audit_unavailable` for regular actions. The
@@ -421,8 +421,7 @@ usual, with `audit: { state: "ok" | "unavailable", code?, message? }`, so Settin
 Devices can show why a device refuses requests. The `end` record is written after
 the action and before the reply. A failed `end` stays in memory and is written
 first by the next request's transaction. If that fails too, the request is refused.
-`computer.cancel` closes input admission before the audit write and can stop input
-if the log is unavailable. For `computer.*` actions the host records the action
+For `computer.*` actions the host records the action
 name, action ID when present, outcome, and duration. It omits arguments, input
 bytes, window and AX content, and screenshot bytes. The caller activity log also
 omits those arguments and payloads.
@@ -1089,194 +1088,125 @@ replacement connection.
 ## Screen control on macOS
 
 Full Rome Node hosts register the `computer.*` actions for window control.
-A limited host refuses remote actions with `computer_use_off`.
+A limited host refuses remote actions with `computer_use_off`. How access works,
+and why, is in [Computer Use](design/computer-use.md).
 
-Window Control uses the Mac's local permission and consent flow. The browser
-extension's `computer_use` connection serves browser profiles. A `connect_service`
-card cannot set up Window Control on a Mac connected through Rome Node.
+Window Control runs through **Rome Computer Use**, the signed helper that holds
+the macOS permissions. One copy runs for each Mac user, shared by the Rome app
+and `rome-node`. The browser extension's `computer_use` connection serves
+browser profiles. A `connect_service` card cannot set up Window Control on a
+Mac connected through Rome Node.
 
-1. Run `rome-node device` to find the Mac, then `rome-node device describe <id>`
-   to check that it answers and read the advertised `computer.*` actions and usage.
-2. Run `rome-node device run <id> computer.request_access`. On `pending_consent`,
-   tell the guardian to respond to the approval prompt on the Mac.
-   On `needs_system_permission`, name the permissions in `missing`.
-   If `guideOpened` is true, the Mac opened the permission guide.
-   Otherwise, run `rome-node computer-use setup` on that Mac.
-3. Once the request returns `authorized`, run `computer.windows` to find the
-   target and `computer.bind` with its window ID. Both reuse the same grant.
-4. Run `computer.observe` with the binding to read its Accessibility tree. For a
-   screenshot, pass `screenshot: true` in the arguments and add `--output <path>`
-   to `rome-node device run`.
-5. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
-   `increment` or `decrement` when the element offers that action. Use keyboard
-   or pointer input when the tree has no suitable action.
-6. Run `computer.unbind` when finished. On current hosts, `computer.cancel`
-   stops input for your session in an emergency.
+### The helper
 
-While approval or system permissions are pending, the agent calls `defer` on
-`computer.consent.changed` from `rome-node`. The filter matches `deviceId` and
-`requestId`. The watch needs a deadline within ten minutes. The agent passes
-the revision it saw as `event.afterRevision`.
-Rome checks the request immediately and wakes the chat on a higher revision,
-an unknown request (`not_found`), or the wait's deadline.
-The agent reports `consent_denied`, `consent_expired`, `permissions_expired`,
-`cancelled`, or `not_found` and stops.
+The Rome app and the command line each bundle the helper and copy it to
+`~/.rome-computer-use/Rome Computer Use.app`. A copy is replaced only by a higher
+build, so neither downgrades the other's. On macOS arm64, npm installs the
+helper through `@rome-os/node-core-darwin-arm64`, an optional dependency of
+`@rome-os/node-core`. The host never downloads the helper at runtime.
 
-Rome Desktop bundles `Rome Computer Use.app` in its macOS arm64 build. On
-macOS arm64, npm installs the helper through `@rome-os/node-core-darwin-arm64`,
-an optional dependency of `@rome-os/node-core`. The host never downloads the
-helper at runtime.
+The helper runs as the launch agent `com.rome.computer-use.helper`, from the
+staged copy, and listens on `~/.rome-computer-use/run/helper.sock`. The Rome app
+and the command line install the same plist in `~/Library/LaunchAgents` and load
+it with `launchctl`. They do not use `SMAppService`, which launches only programs
+inside the calling app's bundle.
 
-Packaged Rome Desktop uses only `~/.rome-computer-use/Rome Computer Use.app`.
-If the copy is missing, Desktop stages it again from its signed template.
-
-On macOS, the CLI and unpackaged Desktop check `ROME_NODE_COMPUTER_USE_HELPER`
-first when set. A missing override returns `computer_use_helper_missing`.
-Otherwise, they check the Desktop resource (if supplied), then the optional
-platform package, `~/.rome-computer-use/Rome Computer Use.app`, `/Applications`,
-and `~/Applications`. A host running under Rosetta can use a helper installed in
-either Applications directory.
-
-The host verifies the signature at launch before asking for local session
-approval. Set up Accessibility and Screen Recording on the Mac that runs the
-helper.
+The helper admits a connection from the same macOS user. The Rome app is
+admitted by its signature. Any other program, including `rome-node`, is admitted
+only while **Allow any caller** is on. The Computer Use switch and Allow any
+caller are kept in the data-protection keychain under Rome's access group.
 
 ```sh
-rome-node computer-use setup
+rome-node computer-use setup [--locale <tag>]
+rome-node computer-use on
+rome-node computer-use off
+rome-node computer-use allow-any-caller on|off
 ```
 
-In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
-tray menu to open the same guide. Use **Accessibility Settings…** or **Screen
-Recording Settings…** to start at a specific pane. For the CLI, pass
-`--pane accessibility` or `--pane screen-recording`. The guide uses the system
-language by default. The CLI accepts `--locale <tag>` to select a language.
+`setup` installs or updates the helper, turns Computer Use on, and opens the
+macOS permission guide when Accessibility or Screen Recording is missing.
+`--locale` sets the guide's language. Turning Computer Use off, or Allow any
+caller off, needs nothing. Turning Allow any caller on asks for Touch ID or the
+login password on the Mac. After a cancel, a program that is not admitted can
+ask again at most once every 10 minutes, counted for the whole helper.
 
-Turn on **Rome Computer Use** in each pane. If the app is missing from the list,
+In the Rome app, **Settings › This Mac** turns Computer Use on and off and
+changes Allow any caller. Turn on **Rome Computer Use** in the Accessibility and
+Screen Recording panes of System Settings. If the app is missing from the list,
 drag it from the guide into System Settings.
 
-`system.info.capabilities` reports Window Control with `id: "computer_use"`,
-`prefix: "computer"`, and `personal: true`.
-With a helper installed, the capability reports `not_set_up` until the Mac
-opts in through local setup or approval of a `computer.request_access` prompt.
-When the Mac has no saved choice, a successful window-control action in the
-audit log can restore opt-in.
-The host skips background permission checks before opt-in and still advertises
-`computer.request_access`. After an explicit opt-out, remote access requests
-return `consent_denied` until the Mac opts in locally. The `optedIn` field reports
-the Mac's choice. After opt-in, the host reports `on` when the latest definite
-check shows both grants. It also reports `on` when an approved legacy session is live
-and the grants are unknown. It reports
-`needs_permission` when grants are missing, or when grants are unknown and the peer has no live legacy session.
-It reports `off` on other platforms, when the helper is unavailable, or after
-the peer stops its legacy session. Request errors such
-as `computer_use_unsupported_platform`, `computer_use_helper_missing`,
-`invalid_helper_bundle`, and `session_stopped` give the reason.
+### Capability and actions
 
-The flat `actions` list advertises the operations a peer can request.
-`system.info.usage` maps each advertised `computer.*` action to its argument
-summary. A peer can still check `computer.cancel` after it stops its legacy
-session. The table gives the legacy arguments.
+`system.info.capabilities` reports Window Control as:
+
+```json
+{"id": "computer_use", "prefix": "computer", "title": "Window Control",
+ "personal": true, "protocol": 2, "state": "on", "stopMark": "…", "actions": ["computer.windows", "…"]}
+```
+
+`state` is `off` when the helper is unavailable or does not admit the host,
+`not_set_up` while the switch is off, `needs_permission` while a macOS permission
+is missing, and `on` otherwise. `stopMark` is the helper's current stop mark
+when the host knows it. Reading the capability never installs or starts the helper.
+
+Every action's arguments carry `protocol: 2`. Window actions also carry a
+`lease`: `{chat, turn, message, mark, origin?}`. `chat`, `turn` and `message`
+name the chat, its guardian turn and the newest guardian message the turn has
+taken in. `mark` is the stop mark Core stamped on that message. `origin` is the
+calling instance's https origin, which the helper blocks in browsers.
 
 | Action | Arguments and result |
 | --- | --- |
-| `computer.request_access` | `{}` starts or reuses this peer's request, rechecks system permissions for a live session, and returns the request's current status. |
-| `computer.status` | `{requestId?}` reads a request without opening a prompt. An unknown ID returns `not_found`. Omit the ID to read the active request, or `idle` if none exists. |
-| `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
-| `computer.bind` | `{window}` returns a binding ID and `bindingTTLms`. |
-| `computer.observe` | `{binding, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive raw PNG bytes, up to 8 MiB. |
-| `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId` and the same ID when checking a timed-out action. |
+| `computer.windows` | `{application?}` lists windows, optionally filtered by application. Blocked apps are left out. |
+| `computer.bind` | `{window}` returns a binding and the window. |
+| `computer.observe` | `{binding, element?}` returns the Accessibility tree. Set `screenshot: true` on a binary request to receive raw PNG bytes, up to 8 MiB. |
+| `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId`. A repeated ID returns the first outcome without sending input again. |
 | `computer.unbind` | `{binding}` releases the window. |
-| `computer.cancel` | Stops input and pending waits for this peer. The request records `cancelled`. |
+| `computer.release` | `{}` ends the chat's lease and releases its windows. |
+| `computer.watch` | `{after?}` answers the helper's stop mark once it differs from `after`, or after 25 seconds with the same mark. Without `after` it answers at once. |
 
-Each peer needs its own helper approval. The five-minute session starts when
-the request reaches `authorized`. Bindings expire with the session or on host
-disconnect. The host remembers each action
-ID for its binding's lifetime. A duplicate returns the recorded dispatch outcome
-without sending input again. After an uncertain outcome, use a fresh observation
-before deciding whether to send a different action.
+Every success carries `stopMark` when the host knows it, and so does a failure's
+`details`. A `computer.*` action not in this list, or without `protocol: 2`,
+answers `upgrade_required` and names what to update. So does a host whose
+helper speaks another protocol.
 
-`computer.cancel` returns `stop_confirmed` immediately if a helper has never
-been ready to accept input for the session. With a live helper, `cancel_requested`
-means input admission is closed and the helper has yet to confirm stopping. When
-the helper reports `cancel_requested`, the host checks for confirmation for up to
-one more second and then closes the bridge. If the helper cannot confirm,
-`cancel_requested` remains the final
-result for that session. After stop, `computer.windows` and `computer.bind`
-return `consent_required`. The peer must call `computer.request_access`
-and get fresh local approval. While the host retains the stop, `computer.observe`,
-`computer.act`, and `computer.unbind` return `session_stopped`. A new access
-request also returns `session_stopped` if the stop is still unconfirmed.
+### Leases and refusals
 
-### Chat-scoped Computer Use
+A chat holds the Mac user's **lease** from its first call that touches a window.
+A call from another connection or chat while the lease is held gets `busy`,
+with nothing about the holder. Each Rome instance's calls arrive over their own
+helper connection. A lease ends after 30 minutes without a successful observe
+or action, after 4 hours since the first lease after the turn's newest guardian
+message, on release, Stop, a lost permission, the switch turning off, sleep, a
+disconnect, or a helper restart. Its bindings go with it, and the next call
+fails once with `lease_ended` and a `reason`.
 
-A Mac host that offers Computer Use includes `computerUseScopeVersion: 1` in
-the top level of `system.info`. Reading the version needs no macOS permission
-probe. The host checks the helper's `scopedConsent` capability before starting
-scoped consent. The host returns `upgrade_required` if the helper lacks it.
-After a confirmed legacy stop, the public capability stays `off` and its action list stays
-limited until the stop expires or the peer restarts legacy access. Scoped requests
-leave that stop in place. During a scoped session, public permission checks keep
-the last definite result while a new check runs or if it times out.
-Use `computer.status` with the request's credentials to read the scoped session's status.
+A call that cannot run is refused with the first reason that applies:
+`not_admitted`, `switch_off`, `stopped` or `restarted`, `needs_system_permission`
+(with `missing` and `guideOpened`), `blocked_app`, `capped`, then `busy`. The
+helper opens the permission guide once per lease attempt.
 
-Send `computer.request_access` with a `scope` object. It requires a nonblank
-`scopeId` and accepts `chatName`, `instanceId` and `instanceName`. Each field is
-a string of up to 256 UTF-8 bytes. Unknown scope fields or malformed values return
-`invalid_request`. The guardian sees the instance and chat as requester claims
-in both the local prompt and the menu bar. A verified origin applies only to
-the source. Each session requires local approval, including for enrolled keys.
+The helper sets a new random **stop mark** at every menu-bar Stop and every
+start. A lease starts only for a call whose `mark` is the current one: an older
+mark of this helper gets `stopped`, and a mark it never issued gets `restarted`.
+Core watches each connected Mac's mark with `computer.watch` and stamps each
+guardian message with the mark it holds when the message arrives. A mark equal
+to the one Core holds changes nothing, so a reconnect does not refuse turns in
+progress.
 
-| Call | Scoped arguments and result |
-| --- | --- |
-| `computer.request_access` | Send `{scope}` to start a request and receive its status, `requestId` and `requestToken`. A signed controller can accompany the scope. Answer its challenge with `{scope, requestId, requestToken, challengeId, signature}`. |
-| `computer.status` | Send `{scope, requestId, requestToken}`. The first poll after authorization returns a `grantToken` and `expiresAt` in Unix milliseconds. Later polls return the status. A grant token also permits polling with the same scope and request ID. Missing or mismatched credentials return `{status: "not_found"}`. |
-| `computer.windows`, `bind`, `observe`, `act`, `unbind` | Add `scope` and `grantToken` to the action arguments. For screenshots these fields go in the binary request's `meta.args`. The request token cannot operate windows. Invalid credentials return a `not_found` error. |
-| `computer.cancel` | Send `{scope, requestId, requestToken}` at any phase, even if the caller never receives the grant. After redemption, `{scope, grantToken}` also works. Invalid credentials return a `not_found` error. |
+### Through Core
 
-Only `scopeId` is needed inside `scope` after creation. To reopen the approved
-permission guide and recheck permissions, send `computer.request_access` with
-`{scope, requestId, requestToken}` or `{scope, grantToken}`. The host returns
-the request ID and status without issuing either token. A guide request returns
-a matching retained outcome or `busy` if its credentials match neither an
-active request nor a retained outcome.
-
-One peer can have one active request across all scopes. While a request is
-active, a new request or a guide request with mismatched credentials returns
-`{status: "busy"}` with no request ID or tokens. The peer shares one budget of
-64 launches per ten minutes. A grant expires five minutes after authorization,
-including time spent operating windows or recovering a system permission.
-
-If the Mac loses a system permission after authorization but before grant
-redemption, the host closes the helper and frees the peer's slot. Polling with
-the request token returns `cancelled` for ten minutes. Start a new request for
-a grant. After redemption, permission loss clears the bindings and changes the
-status to `needs_system_permission`. If permission returns before expiry, use
-the same grant token to bind a window again.
-
-The host seals the request as soon as it accepts a cancel. A late approval
-cannot revive the request. A confirmed stop can be retried only in its own
-namespace.
-
-Agents call `system:use_computer` through `execute_action`. Core derives
-`chat:<chats.id>` from the live guardian turn's stored dashboard chat. If a
-dashboard member can open the chat by ID, Core refuses the call. A promoted
-fork, topic or task has its own chat ID and needs its own Mac approval.
-
-Core keeps both tokens in memory. Tools, chat cards and consent waits use
-the device ID, scope ID and request ID. A deferred turn can continue only
-the request its routine registered. After a Core restart, request access again.
-Editing the routine revokes its binding. Screenshots return to the model inline.
-Core reads the `computer_use` capability's `connectionId` when requesting access.
-A version 1 host without this ID needs an update.
-Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses
-an operation already in transit. A reconnect ends the request.
+Agents call `system:use_computer` through `execute_action`, with `windows`,
+`bind`, `unbind`, `observe`, `act` or `release`. Core acts only for a live
+guardian turn in a guardian-exclusive dashboard chat, and refuses any other
+call before it contacts the Mac. It supplies the lease and the protocol, and
+returns the host's answer: the result with `status: "active"`, or
+`{status: <code>, reason}` with the refusal's details. Screenshots return to the
+model inline.
 
 Core treats loopback and trusted container callers as the guardian.
 [Phase 4 host isolation](https://github.com/rome-os/rome/issues/2195) covers these
 callers and the agent's Bash shell, which can invoke `rome-node` under Core's OS user.
-
-The native helper's `access_status` can report `authorized` after macOS revokes
-permission, until its watchdog observes the change.
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a
@@ -1290,7 +1220,7 @@ The CLI daemon waits up to 60 seconds for an action response. Timeout and connec
 return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
 an unknown outcome. The protocol has no offline queue or automatic replay.
-`computer.cancel` provides an emergency stop for Computer Use sessions.
+On the Mac, **Stop** in the menu bar ends a Computer Use lease at once.
 
 The executor attempts to terminate its direct child processes on connection loss,
 revocation, supersession, or shutdown. It escalates to forced termination after
