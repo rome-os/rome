@@ -54,6 +54,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     fire: (payload: Record<string, unknown>) => Promise<void>,
   ): Promise<void> {
     this.ensureSubscribed();
+    this.deactivate(routine.id);
     const trigger = routine.trigger as EventBusTrigger;
     const registration: Registration = { routine, fire };
     this.registrations.set(routine.id, registration);

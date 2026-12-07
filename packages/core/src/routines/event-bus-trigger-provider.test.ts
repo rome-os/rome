@@ -92,6 +92,18 @@ describe("EventBusTriggerProvider", () => {
     expect(fired).toHaveLength(1);
   });
 
+  it("stops the earlier deadline when a routine activates again", async () => {
+    const routine = buildRoutine({
+      trigger: { type: "event-bus", eventName: "ci.done", once: true },
+      args: { deadline: new Date(Date.now() + 60 * 60_000).toISOString() },
+    });
+    await provider.activate(routine, async () => {});
+    const first = deadlineTimerFor(provider, routine.id);
+    await provider.activate(routine, async () => {});
+    expect(first.isStopped()).toBe(true);
+    expect(deadlineTimerFor(provider, routine.id)).not.toBe(first);
+  });
+
   it("ends a once wait whose deadline passed while Rome was down when it activates", async () => {
     const fired: Record<string, unknown>[] = [];
     const routine = buildRoutine({
