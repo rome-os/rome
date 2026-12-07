@@ -238,7 +238,11 @@ export function ConnectionsSection({
     const broken =
       "route" in row && row.service !== "shopify"
         ? (row.slots.find((slot) => slot.state === "broken") ??
-          (row.accountUnknown ? row.slots.find((slot) => slot.state === "working") : undefined))
+          // The card does not say which account is unknown, so only a card of
+          // one account reconnects it from the tile.
+          (row.accountUnknown && row.slots.length === 1 && row.slots[0]!.state === "working"
+            ? row.slots[0]
+            : undefined))
         : undefined;
     if (!broken || !("route" in row)) return renderRow(row);
     return cardSlot(

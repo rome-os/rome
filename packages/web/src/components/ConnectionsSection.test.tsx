@@ -346,6 +346,15 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(JSON.parse(String(start?.[1]?.body))).toEqual({ force: true });
   });
 
+  it("leaves an unknown account on a card of two accounts to its detail", () => {
+    renderSection([
+      telegramBot("authorized", "rome_bot"),
+      { ...telegramUser("authorized"), accountUnknown: true } as ApiConnection,
+    ]);
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+    expect(within(attentionList()).getByRole("button", { name: "Open Telegram" })).toBeTruthy();
+  });
+
   it("offers no Reconnect where the connection still works", () => {
     // Rome's GitHub App on no repository: the guardian installs it on GitHub.
     renderSection([
