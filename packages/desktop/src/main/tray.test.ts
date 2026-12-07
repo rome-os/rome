@@ -28,15 +28,6 @@ rs.mock("electron", () => ({
 }));
 rs.mock("./lifecycle", () => ({ isQuitting: () => false, requestStopAndQuit: rs.fn() }));
 rs.mock("node:fs", () => ({ existsSync: () => true }));
-import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual" };
-
-rs.mock("@rome-os/node-core/host", () => ({
-  ...hostApi,
-  isComputerUseOptedIn: () => true,
-  setComputerUseOptIn: rs.fn(),
-  launchPermissionSetup: rs.fn(),
-  probeHelperPermissions: rs.fn(),
-}));
 rs.mock("./logger", () => ({
   createLogger: () => ({ error: rs.fn(), info: rs.fn(), warn: rs.fn() }),
 }));
@@ -45,27 +36,46 @@ import type { RuntimeStatus } from "./runtime/provider";
 import type { Runtime } from "./runtime/runtime";
 import type { DeviceStatus } from "./cloud/device-host";
 import type { DesktopLocale } from "./locale";
+import type { HelperConnection } from "@rome-os/node-core/host";
 import { createComputerUseSettings } from "./computer-use-settings";
 import { deviceLabel, quickStartItems, setupTray, shareShortcutItems, statusLabel } from "./tray";
 
-it("refreshes an expired grant on a runtime status rebuild", async () => {
+/** Settings backed by a helper whose Screen Recording permission the test sets. */
+function helperSettings() {
+  const helper = { screenRecording: true, reads: 0 };
+  let answer!: () => void;
+  // Every read after the first waits for the test to answer it.
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
+    caller: { kind: "rome_app", version: "1.0.0" },
+    connect: async () =>
+      ({
+        admittedVia: "rome_app",
+        closed: false,
+        onClose: () => () => {},
+        close: () => {},
+        call: async () => {
+          if (++helper.reads > 1) await answered;
+          return {
+            switch: true,
+            allowAnyCaller: false,
+            permissions: { accessibility: true, screenRecording: helper.screenRecording },
+            lease: "idle",
+            stopMark: "c3RvcC1tYXJrLTAwMDAwMQ",
+          };
+        },
+      }) as unknown as HelperConnection,
+  });
+  return { helper, computerUseSettings, answer };
+}
+
+it("reads the helper again on a runtime status rebuild", async () => {
   const runtime = Object.assign(new EventEmitter(), {
     getStatus: () => status({ phase: "ready" }),
   });
-  let now = 0;
-  let resolveProbe!: (granted: boolean) => void;
-  const pendingProbe = new Promise<boolean>((resolve) => {
-    resolveProbe = resolve;
-  });
-  const probePermissions = rs
-    .fn(async () => true)
-    .mockResolvedValueOnce(true)
-    .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const { helper, computerUseSettings, answer } = helperSettings();
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -78,41 +88,20 @@ it("refreshes an expired grant on a runtime status rebuild", async () => {
   const labels = () => menus.at(-1)?.map(({ label }) => label);
   expect(labels()).toContain("Computer Use (On)");
 
-  now = 60_001;
+  helper.screenRecording = false;
   runtime.emit("status", runtime.getStatus());
   await Promise.resolve();
-  expect(probePermissions).toHaveBeenCalledTimes(2);
+  expect(helper.reads).toBe(2);
   expect(labels()).toContain("Computer Use (On)");
-  expect(labels()).not.toContain("Computer Use (Needs Permission)");
-
-  const refresh = computerUseSettings.refreshPermissions();
-  resolveProbe(true);
-  await refresh;
-  expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(labels()).toContain("Computer Use (On)");
-
-  computerUseSettings.invalidatePermissions();
+  answer();
+  await computerUseSettings.refreshPermissions();
   expect(labels()).toContain("Computer Use (Needs Permission)");
-  expect(labels()).not.toContain("Computer Use (On)");
 });
 
-it("applies expired permission updates only after the open menu closes", async () => {
+it("applies permission updates only after the open menu closes", async () => {
   let runtimeStatus = status({ phase: "ready" });
   const runtime = Object.assign(new EventEmitter(), { getStatus: () => runtimeStatus });
-  let now = 0;
-  let resolveProbe!: (granted: boolean) => void;
-  const pendingProbe = new Promise<boolean>((resolve) => {
-    resolveProbe = resolve;
-  });
-  const probePermissions = rs
-    .fn(async () => true)
-    .mockResolvedValueOnce(true)
-    .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const { helper, computerUseSettings, answer } = helperSettings();
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -126,15 +115,11 @@ it("applies expired permission updates only after the open menu closes", async (
   expect(menus.at(-1)?.map(({ label }) => label)).toContain("Computer Use (On)");
   setContextMenu.mockClear();
 
-  now = 60_001;
+  helper.screenRecording = false;
   openMenu.emit("menu-will-show");
-  expect(computerUseSettings.status().state).toBe("on");
-  expect(setContextMenu).not.toHaveBeenCalled();
-
   const refresh = computerUseSettings.refreshPermissions();
-  resolveProbe(false);
+  answer();
   await refresh;
-  expect(probePermissions).toHaveBeenCalledTimes(2);
   expect(computerUseSettings.status().state).toBe("needs_permission");
   runtimeStatus = status({ phase: "failed" });
   runtime.emit("status", runtimeStatus);
@@ -234,13 +219,14 @@ describe("setupTray", () => {
       },
       openAuditLog,
       computerUseSettings: {
-        optedIn: true,
-        setOptedIn: rs.fn(),
+        setSwitch: rs.fn(),
+        setAllowAnyCaller: rs.fn(),
         refreshForLifecycle: rs.fn(),
         status: () => ({
           enabled,
           helperPresent,
-          optedIn: true,
+          switchOn: true,
+          allowAnyCaller: false,
           permissionResult: permissionsGranted,
           permissionsGranted,
           state: !enabled
@@ -446,15 +432,14 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       },
     },
     computerUseSettings: {
-      get optedIn() {
-        return optedIn;
-      },
-      setOptedIn: rs.fn(),
+      setSwitch: rs.fn(),
+      setAllowAnyCaller: rs.fn(),
       refreshForLifecycle: rs.fn(),
       status: () => ({
         enabled: true,
         helperPresent: true,
-        optedIn,
+        switchOn: optedIn,
+        allowAnyCaller: false,
         permissionResult: undefined,
         permissionsGranted: false,
         state: optedIn ? "needs_permission" : "not_set_up",

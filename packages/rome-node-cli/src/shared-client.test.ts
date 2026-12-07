@@ -185,38 +185,37 @@ async function until(predicate: () => boolean) {
 }
 
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
-  it("runs access and status through the CLI and preserves structured window errors", async () => {
-    const requestId = "92b47a6e-0980-4363-8cd9-268bc45a7799";
-    const details = { requestId, revision: 1, expiresInMs: 180000 };
-    const pending = {
-      type: "response",
-      ok: true,
-      result: { status: "pending_consent", ...details },
-    };
+  it("runs Computer Use calls through the CLI and preserves structured refusals", async () => {
+    const stopMark = "c3RvcC1tYXJrLTAwMDAwMQ";
+    const lease = { chat: "chat-1", turn: "turn-1", message: "message-1", mark: stopMark };
+    const watched = { type: "response", ok: true, result: { stopMark } };
     const refusal = {
       type: "response",
       ok: false,
-      error: { code: "pending_consent", message: "pending_consent", details },
+      error: { code: "busy", message: "Another chat is using this Mac.", details: { stopMark } },
     };
     const f = await fixture(false, (action, args) => {
-      if (action === "computer.request_access" && Object.keys(args).length === 0) return pending;
-      if (action === "computer.status" && args.requestId === requestId) return pending;
+      if (action === "computer.watch" && args.protocol === 2) return watched;
       if (action === "computer.windows") return refusal;
     });
-    const request = await f.cli("device", "run", "target", "computer.request_access");
-    expect(request.code).toBe(0);
-    expect(JSON.parse(request.stdout)).toEqual(pending);
-    const status = await f.cli(
+    const watch = await f.cli(
       "device",
       "run",
       "target",
-      "computer.status",
+      "computer.watch",
       "--args",
-      JSON.stringify({ requestId }),
+      JSON.stringify({ protocol: 2 }),
     );
-    expect(status.code).toBe(0);
-    expect(JSON.parse(status.stdout)).toEqual(pending);
-    const windows = await f.cli("device", "run", "target", "computer.windows");
+    expect(watch.code).toBe(0);
+    expect(JSON.parse(watch.stdout)).toEqual(watched);
+    const windows = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.windows",
+      "--args",
+      JSON.stringify({ protocol: 2, lease }),
+    );
     expect(windows.code).toBe(1);
     expect(JSON.parse(windows.stdout)).toEqual(refusal);
   }, 30000);

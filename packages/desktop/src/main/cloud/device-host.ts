@@ -54,12 +54,7 @@ export interface DeviceHostOptions {
   onNotification?: HostOptions["onNotification"];
   /** Every remote request is recorded here before it runs. */
   audit: HostOptions["audit"];
-  computerUseHelperPath?: HostOptions["computerUseHelperPath"];
-  computerUseLocale?: HostOptions["computerUseLocale"];
-  ensureComputerUseHelper?: HostOptions["ensureComputerUseHelper"];
-  computerUseHelperAvailable?: HostOptions["computerUseHelperAvailable"];
-  strictBundledAppPath?: boolean;
-  permissionCache?: HostOptions["permissionCache"];
+  computerUse?: HostOptions["computerUse"];
   connect?: (options: HostOptions) => Promise<void>;
   /** The connection used while Computer use is off. It answers and runs nothing. */
   connectLimited?: (options: LimitedHostOptions) => Promise<void>;
@@ -220,12 +215,7 @@ export class DeviceHost {
       if (computerUse)
         await (this.options.connect ?? connectHost)({
           ...shared,
-          computerUseHelperPath: this.options.computerUseHelperPath,
-          computerUseLocale: this.options.computerUseLocale,
-          ensureComputerUseHelper: this.options.ensureComputerUseHelper,
-          computerUseHelperAvailable: this.options.computerUseHelperAvailable,
-          strictBundledAppPath: this.options.strictBundledAppPath,
-          permissionCache: this.options.permissionCache,
+          computerUse: this.options.computerUse,
         });
       else await (this.options.connectLimited ?? connectLimitedHost)(shared);
     } catch (err) {

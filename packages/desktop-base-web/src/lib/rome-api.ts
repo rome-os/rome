@@ -97,6 +97,8 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  computerUseSwitch: boolean | null;
+  computerUseAllowAnyCaller: boolean | null;
 };
 
 export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
@@ -228,6 +230,8 @@ function createMockRomeApi(): RomeApi {
     shareSelection: "off",
     computerUse: setup === "waiting" ? "waiting" : "off",
     computerUseDeviceEnabled: true,
+    computerUseSwitch: false,
+    computerUseAllowAnyCaller: false,
   };
   const permissionListeners = new Set<(permissions: MacPermissions) => void>();
   const publishPermissions = () => {

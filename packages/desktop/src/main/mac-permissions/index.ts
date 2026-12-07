@@ -25,6 +25,10 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  /** The helper's Computer Use switch, or null while the helper does not answer. */
+  computerUseSwitch: boolean | null;
+  /** Whether the helper admits programs other than the Rome app, or null while it does not answer. */
+  computerUseAllowAnyCaller: boolean | null;
 };
 
 const systemSettings = {
@@ -38,7 +42,13 @@ const pollDurationMs = { shareSelection: 180_000, computerUse: 300_000 };
 type PolledPermission = keyof typeof pollDurationMs;
 type ComputerUseSettings = Pick<
   ReturnType<typeof createComputerUseSettings>,
-  "status" | "grantConfirmed" | "setup" | "refreshPermissions" | "onChange"
+  | "status"
+  | "grantConfirmed"
+  | "setup"
+  | "setSwitch"
+  | "setAllowAnyCaller"
+  | "refreshPermissions"
+  | "onChange"
 >;
 
 export function watchMacPermissions(
@@ -51,8 +61,8 @@ export function watchMacPermissions(
   let active = true;
 
   function computerUseState(): MacPermissionState {
-    const { enabled, optedIn, permissionResult } = computerUse.status();
-    if (!enabled || (!optedIn && !requests.has("computerUse"))) return "off";
+    const { enabled, switchOn, permissionResult } = computerUse.status();
+    if (!enabled || (!switchOn && !requests.has("computerUse"))) return "off";
     if (permissionResult === true) return "on";
     if (waiting.has("computerUse")) return "waiting";
     if (permissionResult === undefined) return "unknown";
@@ -88,6 +98,8 @@ export function watchMacPermissions(
             : "off",
       computerUse: computerUseState(),
       computerUseDeviceEnabled: computerUse.status().enabled,
+      computerUseSwitch: computerUse.status().switchOn ?? null,
+      computerUseAllowAnyCaller: computerUse.status().allowAnyCaller ?? null,
     };
   }
 
@@ -114,7 +126,7 @@ export function watchMacPermissions(
     let delay = FIRST_POLL_DELAY_MS;
     const tick = async () => {
       if (id === "computerUse") {
-        await computerUse.refreshPermissions({ force: true }).catch((error) => {
+        await computerUse.refreshPermissions().catch((error) => {
           log.warn(`Could not check Computer Use permissions (${String(error)})`);
         });
       }
@@ -179,8 +191,20 @@ export function watchMacPermissions(
     }
   }
 
+  /** Changes one of the helper's Computer Use settings, then publishes what the helper says. */
+  async function setComputerUse(setting: "switch" | "allowAnyCaller", on: boolean) {
+    if (!active || !computerUse.status().enabled) return;
+    try {
+      if (setting === "switch") await computerUse.setSwitch(on);
+      else await computerUse.setAllowAnyCaller(on);
+    } finally {
+      publish();
+    }
+  }
+
   return {
     getAll,
+    setComputerUse,
     request: (id: MacPermissionId, dashboard?: boolean) => act(id, false, dashboard),
     openSystemSettings: (id: MacPermissionId) => act(id, true),
     onFocus: publish,
@@ -265,6 +289,26 @@ export function registerMacPermissionHandlers(
       const [id] = idArgs.parse(args);
       subscribe(event);
       return watch.openSystemSettings(id);
+    },
+    instanceOrigin,
+  );
+
+  const onArgs = z.tuple([z.boolean()]);
+  handleFromMacPermissionPage(
+    "macPermissions:setComputerUse",
+    (event, ...args) => {
+      const [on] = onArgs.parse(args);
+      subscribe(event);
+      return watch.setComputerUse("switch", on);
+    },
+    instanceOrigin,
+  );
+  handleFromMacPermissionPage(
+    "macPermissions:setAllowAnyCaller",
+    (event, ...args) => {
+      const [on] = onArgs.parse(args);
+      subscribe(event);
+      return watch.setComputerUse("allowAnyCaller", on);
     },
     instanceOrigin,
   );
