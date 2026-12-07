@@ -273,6 +273,11 @@ export default function CallbackPage() {
           return;
         }
         if ("delivered" in outcome) {
+          // Rome's Connect opened this tab, and the Rome tab it came from
+          // follows the setup and shows the connection once it settles. Close
+          // this one so the guardian lands back there. A browser that refuses
+          // (the Mac app's system-browser tab) keeps the message below.
+          window.close();
           setDelivered(true);
           return;
         }

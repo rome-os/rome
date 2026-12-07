@@ -395,6 +395,9 @@ describe("CallbackPage identity routing", () => {
 
   it("ends on the page when the browser has no session, claiming only delivery", async () => {
     stubFetch({ setupReturn: matchedGithubSetup, identity: identity("anonymous") });
+    // Rome's Connect tab closes itself so the guardian lands back on the Rome
+    // tab that follows the setup; a browser that refuses keeps the page.
+    const close = rs.spyOn(window, "close").mockImplementation(() => {});
     renderCallbackAndTrackLanding("?handoff=h-ext&state=s-ext");
 
     // A matched setup is typically still `presenting` while it redeems, and the
@@ -405,14 +408,19 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByText(/Connected/)).toBeNull();
     // Nowhere to send it — the page has to be the ending.
     expect(screen.queryByTestId("landed-on")).toBeNull();
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockRestore();
   });
 
   it("still returns a guardian to the connection's own page", async () => {
     stubFetch({ setupReturn: matchedGithubSetup, identity: identity("guardian") });
+    const close = rs.spyOn(window, "close").mockImplementation(() => {});
     renderCallbackAndTrackLanding("?handoff=h-guard&state=s-guard");
 
     const landed = await screen.findByTestId("landed-on");
     expect(landed.textContent).toBe("/settings/connections/github");
+    expect(close).not.toHaveBeenCalled();
+    close.mockRestore();
   });
 
   it("treats a visitor as a dashboard session too", async () => {
