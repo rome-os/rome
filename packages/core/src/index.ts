@@ -1309,6 +1309,7 @@ async function main() {
     canControl: canControlComputer,
     origin: () => getConfiguredInstanceOrigin() ?? undefined,
     marks: stopMarks,
+    follow: (deviceId) => stopMarkWatcher.follow(deviceId),
     devices: nodeDevices,
   });
 

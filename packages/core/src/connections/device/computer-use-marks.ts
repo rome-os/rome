@@ -20,6 +20,11 @@ const log = createLogger("computer-use-marks");
 const MAX_STAMPS = 4096;
 /** How often Core looks for connected Macs whose stop mark it does not watch yet. */
 const SCAN_MS = 30_000;
+/**
+ * How soon Core asks a connected protocol-2 Mac again after its watch ended,
+ * such as while its helper is still starting. The wait doubles up to SCAN_MS.
+ */
+const RETRY_MS = 2_000;
 
 function deviceKey(deviceId: string): string {
   return isUuid(deviceId) ? deviceId.toLowerCase() : deviceId;
@@ -73,15 +78,19 @@ interface WatcherDeps {
   devices: Pick<ReturnType<typeof createNodeDevicesService>, "getStatus" | "runAction">;
   marks: StopMarks;
   scanMs?: number;
+  retryMs?: number;
 }
 
 /**
  * Long-polls `computer.watch` on every connected Mac whose host speaks
  * Computer Use protocol 2, and keeps each mark it answers. A watch that fails
- * ends, and the next scan starts it again.
+ * starts again after a short wait while the Mac still speaks protocol 2, so a
+ * Mac whose helper is still starting has a mark within seconds. A Mac that
+ * stops speaking it waits for the next scan.
  */
 export class StopMarkWatcher {
   private readonly watching = new Set<string>();
+  private readonly waits = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
 
@@ -96,6 +105,15 @@ export class StopMarkWatcher {
   stop(): void {
     this.running = false;
     clearTimeout(this.timer);
+    for (const wake of this.waits) wake();
+  }
+
+  /** Starts watching a Mac at once, unless a watch for it runs. For a Mac Core just heard from. */
+  follow(deviceId: string): void {
+    const key = deviceKey(deviceId);
+    if (!this.running || this.watching.has(key)) return;
+    this.watching.add(key);
+    void this.watch(deviceId).finally(() => this.watching.delete(key));
   }
 
   /** Starts a watch for each connected Mac that has none. Resolves once every new watch began. */
@@ -103,10 +121,7 @@ export class StopMarkWatcher {
     try {
       const status = await this.deps.devices.getStatus();
       for (const device of status.devices) {
-        const key = deviceKey(device.id);
-        if (device.status !== "connected" || this.watching.has(key)) continue;
-        this.watching.add(key);
-        void this.watch(device.id).finally(() => this.watching.delete(key));
+        if (device.status === "connected") this.follow(device.id);
       }
     } catch (error) {
       log.warn("could not list devices to watch their stop marks", {
@@ -121,12 +136,30 @@ export class StopMarkWatcher {
   }
 
   private async watch(deviceId: string): Promise<void> {
+    const retryMs = this.deps.retryMs ?? RETRY_MS;
+    let delay = retryMs;
+    while (this.running) {
+      const outcome = await this.watchOnce(deviceId).catch(() => "ended" as const);
+      if (outcome === "unsupported") return;
+      if (outcome === "followed") delay = retryMs;
+      await this.wait(delay);
+      delay = Math.min(delay * 2, this.deps.scanMs ?? SCAN_MS);
+    }
+  }
+
+  /** Follows the Mac's mark until a watch fails. Says whether any watch answered a mark. */
+  private async watchOnce(deviceId: string): Promise<"unsupported" | "followed" | "ended"> {
     const { devices, marks } = this.deps;
-    const capability = computerUseCapabilityOf(
-      await devices.runAction(deviceId, "system.info", {}),
-    );
-    if (!isCapability(capability) || capability.protocol !== COMPUTER_USE_PROTOCOL) return;
+    const info = await devices.runAction(deviceId, "system.info", {});
+    const capability = computerUseCapabilityOf(info);
+    if (
+      !isCapability(capability) ||
+      capability.protocol !== COMPUTER_USE_PROTOCOL ||
+      (info.ok && (info.result as { computerUse?: unknown }).computerUse === false)
+    )
+      return "unsupported";
     marks.hold(deviceId, capability.stopMark);
+    let followed = false;
     while (this.running) {
       const after = marks.of(deviceId);
       const response = await devices.runAction(deviceId, "computer.watch", {
@@ -135,7 +168,22 @@ export class StopMarkWatcher {
       });
       const mark = stopMarkOf(response.ok ? response.result : response.details);
       marks.hold(deviceId, mark);
-      if (!response.ok || !mark) return;
+      if (!response.ok || !mark) break;
+      followed = true;
     }
+    return followed ? "followed" : "ended";
+  }
+
+  private wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.waits.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, ms);
+      timer.unref?.();
+      this.waits.add(wake);
+    });
   }
 }

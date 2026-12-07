@@ -84,7 +84,7 @@ describe("Computer Use stop marks", () => {
   it("keeps a turn able to lease when a reconnect sends the same mark", async () => {
     const marks = new StopMarks();
     const devices = mac();
-    const watcher = new StopMarkWatcher({ devices, marks, scanMs: 60_000 });
+    const watcher = new StopMarkWatcher({ devices, marks, scanMs: 60_000, retryMs: 5 });
     watcher.start();
     await rs.waitFor(() => expect(marks.of(deviceId)).toBe(first));
     marks.stamp("message-1");
@@ -98,12 +98,72 @@ describe("Computer Use stop marks", () => {
     // The helper's connection drops and comes back with the mark it had.
     devices.answerWatch({ ok: false, code: "helper_unavailable", message: "gone" });
     await tick();
-    await watcher.scan();
     await rs.waitFor(() =>
       expect(devices.runAction.mock.calls.filter(([, a]) => a === "computer.watch").length).toBe(2),
     );
     expect(marks.of(deviceId)).toBe(first);
     expect(await computer.execute(turn, deviceId, "windows")).toMatchObject({ status: "active" });
+    watcher.stop();
+  });
+
+  it("learns the mark of a Mac whose helper was still starting within seconds, not at the next scan", async () => {
+    const marks = new StopMarks();
+    const devices = mac();
+    // Onboarding: the Mac is connected, but its host has not reached the helper yet.
+    let helperUp = false;
+    const answer = devices.runAction.getMockImplementation()!;
+    devices.runAction.mockImplementation(async (device, action, args) => {
+      if (helperUp) return answer(device, action, args);
+      if (action === "system.info")
+        return { ok: true, result: { capabilities: [capability] } } as DeviceRunResult;
+      return { ok: false, code: "helper_unavailable", message: "not running", details: {} };
+    });
+    const watcher = new StopMarkWatcher({ devices, marks, scanMs: 60_000, retryMs: 5 });
+    watcher.start();
+    await rs.waitFor(() =>
+      expect(devices.runAction.mock.calls.some(([, a]) => a === "computer.watch")).toBe(true),
+    );
+    expect(marks.of(deviceId)).toBeUndefined();
+    helperUp = true;
+    await rs.waitFor(() => expect(marks.of(deviceId)).toBe(first));
+    expect(devices.getStatus).toHaveBeenCalledTimes(1);
+    watcher.stop();
+  });
+
+  it("stops asking a Mac that does not speak protocol 2 until the next scan", async () => {
+    const marks = new StopMarks();
+    const devices = mac();
+    devices.runAction.mockImplementation(
+      async () =>
+        ({
+          ok: true,
+          result: { capabilities: [{ ...capability, protocol: 1 }] },
+        }) as DeviceRunResult,
+    );
+    const watcher = new StopMarkWatcher({ devices, marks, scanMs: 60_000, retryMs: 5 });
+    watcher.start();
+    await rs.waitFor(() => expect(devices.runAction).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(devices.runAction).toHaveBeenCalledTimes(1);
+    watcher.stop();
+  });
+
+  it("starts following a Mac the broker reached before the scan found it", async () => {
+    const marks = new StopMarks();
+    const devices = mac();
+    devices.getStatus.mockResolvedValue({
+      connection: "online",
+      checkedAt: new Date().toISOString(),
+      devices: [],
+    });
+    const watcher = new StopMarkWatcher({ devices, marks, scanMs: 60_000 });
+    watcher.start();
+    await tick();
+    expect(marks.of(deviceId)).toBeUndefined();
+    watcher.follow(deviceId);
+    watcher.follow(deviceId);
+    await rs.waitFor(() => expect(marks.of(deviceId)).toBe(first));
+    expect(devices.runAction.mock.calls.filter(([, a]) => a === "system.info")).toHaveLength(1);
     watcher.stop();
   });
 
