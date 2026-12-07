@@ -14,7 +14,6 @@ import {
   TelegramIcon,
   WhatsAppIcon,
 } from "@/components/brand-icons/connection-badges";
-import { SlackIcon } from "@/components/brand-icons/slack-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { fetchJson } from "@/lib/fetch-json";
 import { cn } from "@/lib/utils";
@@ -74,6 +73,7 @@ export function DiscordPanel({
   mine,
   account,
   alone = false,
+  beside,
 }: {
   discord: TeamDiscord | undefined;
   /** Whether the panel is the signed-in person's own. */
@@ -83,11 +83,13 @@ export function DiscordPanel({
   /** Shows the panel by itself, as wide as its column, with no "Connect more
    *  platforms" card beside it. */
   alone?: boolean;
+  /** The person's panels on other platforms, shown beside this one. They
+   *  show also while Rome's Discord bot is off. */
+  beside?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
-  if (!discord?.on) return null;
 
   async function connect() {
     const tab = reserveDiscordTab();
@@ -116,8 +118,8 @@ export function DiscordPanel({
     }
   }
 
-  const shown = mine ? (discord.you ?? undefined) : account;
-  const away = mine && shown !== undefined && discord.directHere === false;
+  const shown = mine ? (discord?.you ?? undefined) : account;
+  const away = mine && shown !== undefined && discord?.directHere === false;
   let actions: ReactNode = null;
   if (mine && !shown) {
     actions = (
@@ -153,20 +155,71 @@ export function DiscordPanel({
     );
   }
 
-  const panel = (
+  const panel = discord?.on ? (
+    <AccountPanel
+      icon={<DiscordIcon className="size-4 shrink-0 text-muted-foreground" />}
+      platform="Discord"
+      shown={shown ? { name: shown.name ?? shown.userId, avatarUrl: shown.avatarUrl } : null}
+      empty={t("team.discord.notConnected")}
+      tone={away ? "warning" : mine && !shown ? "open" : "filled"}
+      actions={actions}
+      note={away ? t("team.discord.directElsewhere") : undefined}
+    />
+  ) : null;
+  if (alone) return panel;
+  if (!panel && !beside) return null;
+
+  return (
+    // Side by side, each a column of a grid that holds two on a dialog-wide
+    // row and three on a wider one, and one under the other on a phone.
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
+        {panel}
+        {beside}
+        {mine && <MorePlatforms />}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One person's account on one platform, as a panel under their line: the
+ * platform's mark, then the account's avatar and name, or `empty` when they
+ * connected none. `open` is the dashed panel that invites the person to
+ * connect, and `warning` carries a `note` under the name.
+ */
+export function AccountPanel({
+  icon,
+  platform,
+  shown,
+  empty,
+  tone,
+  actions,
+  note,
+}: {
+  icon: ReactNode;
+  /** The platform's name, for a screen reader. */
+  platform: string;
+  shown: { name: string; avatarUrl: string | null } | null;
+  empty: string;
+  tone: "filled" | "open" | "warning";
+  actions?: ReactNode;
+  note?: string | undefined;
+}) {
+  return (
     <div
       className={cn(
         "flex min-h-11 w-full flex-col justify-center gap-1 rounded-8 px-3 py-2",
-        away
+        tone === "warning"
           ? "bg-warning-bg"
-          : mine && !shown
+          : tone === "open"
             ? "border border-dashed border-border-strong"
             : "bg-surface-muted",
       )}
     >
       <div className="flex items-center gap-3">
-        <DiscordIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="sr-only">Discord</span>
+        {icon}
+        <span className="sr-only">{platform}</span>
         {shown?.avatarUrl && (
           <img src={shown.avatarUrl} alt="" className="size-6 shrink-0 rounded-full" />
         )}
@@ -176,32 +229,17 @@ export function DiscordPanel({
             shown ? "text-foreground" : "text-muted-foreground",
           )}
         >
-          {shown ? (shown.name ?? shown.userId) : t("team.discord.notConnected")}
+          {shown ? shown.name : empty}
         </span>
         {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
       </div>
-      {away && (
-        <span className="text-aux text-warning-fg">{t("team.discord.directElsewhere")}</span>
-      )}
-    </div>
-  );
-  if (alone) return panel;
-
-  return (
-    // Side by side, each a column of a grid that holds two on a dialog-wide
-    // row and three on a wider one, and one under the other on a phone.
-    <div className="@container">
-      <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
-        {panel}
-        {mine && <MorePlatforms />}
-      </div>
+      {note && <span className="text-aux text-warning-fg">{note}</span>}
     </div>
   );
 }
 
 /** The platforms a person will connect here next. */
 const MORE_PLATFORMS = [
-  { name: "Slack", Icon: SlackIcon },
   { name: "Feishu", Icon: FeishuIcon },
   { name: "Telegram", Icon: TelegramIcon },
   { name: "WhatsApp", Icon: WhatsAppIcon },
