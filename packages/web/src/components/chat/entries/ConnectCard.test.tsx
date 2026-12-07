@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
+import { conciergeConnectorsQuery } from "@/hooks/use-concierge-connectors";
 import i18n from "@/i18n";
 
 import * as connectLib from "@/lib/connect-card" with { rstest: "importActual" };
@@ -88,8 +89,8 @@ function renderCard(
   connect: ConciergeConnectEntry = OAUTH,
   icon: string | null = "glyph:gmail",
   count = 1,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -119,6 +120,45 @@ describe("ConnectCard", () => {
     expect(calls.filter((call) => call.key === "GET /api/concierge/connectors")).toHaveLength(1);
   });
 
+  it("goes by its own read, not a list cached from before a disconnect", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(conciergeConnectorsQuery.queryKey, {
+      connectors: [{ service: "mail", state: "working", connect: null }],
+    } as never);
+    renderCard(OAUTH, "glyph:gmail", 1, client);
+
+    expect(screen.queryByText("Connected")).toBeNull();
+    await waitFor(() =>
+      expect(client.getQueryState(conciergeConnectorsQuery.queryKey)?.dataUpdateCount).toBe(2),
+    );
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("does not trust the cached list when its own read fails", async () => {
+    listReadable = false;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(conciergeConnectorsQuery.queryKey, {
+      connectors: [{ service: "mail", state: "working", connect: null }],
+    } as never);
+    renderCard(OAUTH, "glyph:gmail", 1, client);
+
+    await waitFor(() =>
+      expect(client.getQueryState(conciergeConnectorsQuery.queryKey)?.status).toBe("error"),
+    );
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("offers no button while its own read is under way", async () => {
+    working = true;
+    renderCard();
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("puts the service's mark before its name", () => {
     const { container } = renderCard();
 
@@ -139,14 +179,14 @@ describe("ConnectCard", () => {
     renderCard();
 
     expect(screen.getByText("Mail")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("opens the entry's link in a tab, shows Connected, and tells the Concierge once", async () => {
     renderCard();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(window.open).toHaveBeenCalledWith("", "_blank");
@@ -175,7 +215,7 @@ describe("ConnectCard", () => {
     poll.result = false;
     renderCard();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Not connected yet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -186,7 +226,7 @@ describe("ConnectCard", () => {
     fresh = { ...(COMPOSIO(false) as object), path: "/elsewhere" } as ConciergeConnectEntry;
     renderCard();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("This connection cannot start here")).toBeTruthy();
     expect(tab.close).toHaveBeenCalled();
@@ -215,7 +255,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     fresh = COMPOSIO(false);
     renderCard(COMPOSIO(true));
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     const keys = calls.map((call) => call.key);
@@ -228,7 +268,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     fresh = COMPOSIO(true);
     renderCard(COMPOSIO(false));
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
     await waitFor(() =>
       expect(calls.some((call) => call.key === "POST /api/apps/connector/login/start")).toBe(true),
     );
@@ -240,7 +280,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     working = true;
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(tab.close).toHaveBeenCalled();
@@ -254,7 +294,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     listReadable = false;
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Could not check the connection")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
@@ -266,7 +306,7 @@ describe("ConnectCard acts on the connector list as it is at the click", () => {
     fresh = { kind: "rome_oauth", url: null, available: false, unavailableReason: "Not set up" };
     renderCard(OAUTH);
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Not set up")).toBeTruthy();
     expect(tab.location.href).toBe("");
@@ -280,7 +320,7 @@ describe("ConnectCard when the browser blocks the tab", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     const before = calls.length;
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Pop-up blocked")).toBeTruthy();
     expect(calls).toHaveLength(before);
@@ -297,7 +337,7 @@ describe("ConnectCard for a service only Settings connects", () => {
     fresh = { kind: "dashboard" };
     renderCard({ kind: "dashboard" });
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(tab.location.href).toBe("/settings/connections");
