@@ -6,7 +6,6 @@ import type { ComposioAccount, ComposioCatalogEntry } from "@/lib/composio-servi
 // the services Rome connects itself.
 const catalog: ComposioCatalogEntry[] = [
   { slug: "gmail", name: "Gmail", scope: "Reads and sends your email.", glyph: "gmail" },
-  { slug: "outlook", name: "Outlook", scope: "Reads and sends your email.", glyph: "outlook" },
   {
     slug: "googlecalendar",
     name: "Calendar",

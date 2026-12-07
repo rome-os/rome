@@ -17,14 +17,14 @@ const deps = {
 
 describe("connector_watch_normalize action", () => {
   it("throws when a read the event needs fails, so the routine retries it", async () => {
-    // No Composio sign-in in tests: reading the Outlook message fails.
+    // No Composio sign-in in tests: reading who the Notion user is fails.
     await expect(
       createAction(config, deps).execute({
-        source: "outlook",
-        eventName: "provider:event:outlook.outlook_message_trigger",
-        payload: { id: "AAMk1" },
-        account: "me@contoso.com",
-        kinds: ["new_mail"],
+        source: "notion",
+        eventName: "provider:event:notion.notion_comment_created",
+        payload: { event_id: "ev-1", page_id: "page-1" },
+        account: "me@example.com",
+        kinds: ["comment_or_mention"],
       }),
     ).rejects.toThrow("Rome is not signed in to Composio.");
   });

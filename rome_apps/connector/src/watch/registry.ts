@@ -8,7 +8,6 @@ import { gmailAdapter } from "./adapters/gmail/index.js";
 import { calendarAdapter } from "./adapters/googlecalendar/index.js";
 import { linearAdapter } from "./adapters/linear/index.js";
 import { notionAdapter } from "./adapters/notion/index.js";
-import { outlookAdapter } from "./adapters/outlook/index.js";
 import { stripeAdapter } from "./adapters/stripe/index.js";
 import type { WatchAdapter } from "./types.js";
 
@@ -17,7 +16,6 @@ export const ADAPTERS: readonly WatchAdapter[] = [
   gmailAdapter,
   calendarAdapter,
   linearAdapter,
-  outlookAdapter,
   notionAdapter,
   stripeAdapter,
 ];

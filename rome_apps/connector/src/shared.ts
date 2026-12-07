@@ -29,7 +29,11 @@ export const ROME_USER_ID = "rome-guardian";
  * `gh`/`git` in the shell, and its events arrive via Rome's own GitHub webhook,
  * never a Composio trigger.
  */
-export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify"]);
+export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify", "outlook"]);
+
+/** The Rome connection kind a Rome-managed toolkit is connected as, where the
+ *  two names differ: Outlook mail runs on Rome's Microsoft connection. */
+const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = { outlook: "microsoft" };
 
 export function isRomeManagedToolkit(toolkit: string): boolean {
   return ROME_MANAGED_TOOLKITS.has(toolkit.toLowerCase());
@@ -228,8 +232,9 @@ export function unsupportedToolkitHint(toolkit: string): string {
  *  acts on one that isn't connected yet. Rome connects these itself: Slack
  *  through Rome's Slack app, the rest through its own `connect_service` tool. */
 export function romeManagedConnectHint(toolkit: string): string {
-  const kind = toolkit.toLowerCase();
-  if (kind === "slack") return SLACK_APP_CONNECT_HINT;
+  const slug = toolkit.toLowerCase();
+  if (slug === "slack") return SLACK_APP_CONNECT_HINT;
+  const kind = ROME_CONNECTION_KIND[slug] ?? slug;
   return `${toolkit} is connected by Rome itself, not by this app. Call the connect_service tool with ${JSON.stringify({ kind })} to show the connect card, then retry once it is connected. Where no card shows, ask the guardian to connect ${toolkit} in Settings → Connections.`;
 }
 
