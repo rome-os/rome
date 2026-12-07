@@ -21,6 +21,18 @@ describe("Avatar", () => {
     expect([...avatar.classList]).toContain(sizeClass);
   });
 
+  it("keeps the ring's blend inside the avatar", () => {
+    // A blend that reaches the list behind it makes Chromium give each avatar
+    // its own layers, and a long list then draws blank.
+    render(
+      <Avatar data-testid="avatar">
+        <AvatarFallback>ZF</AvatarFallback>
+      </Avatar>,
+    );
+
+    expect([...screen.getByTestId("avatar").classList]).toContain("isolate");
+  });
+
   it("lets dashboard consumers override its size and shape", () => {
     render(
       <Avatar className="size-9 rounded-8 after:rounded-8" data-testid="avatar">
