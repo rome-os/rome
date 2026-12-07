@@ -25,7 +25,7 @@ import {
   showCardDescription,
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
-import { githubConnectKind } from "../connections/oauth/oauth-providers.js";
+import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import type { SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
@@ -2246,23 +2246,29 @@ export async function buildConciergeTools(
           if (connector.state === "working") {
             return { connected: true, note: "Already connected; no card shown." };
           }
+          // GitHub's GitHub App is named as Settings shows it, "GitHub", on the
+          // card and where no card shows. Only the shown name changes: the
+          // service, and the list's names that a later call looks services up
+          // by, stay as they are.
+          const label =
+            connector.service === "github_app" ? connectCardLabel("github_app") : connector.label;
           if (context.widgets !== "card") {
             const settings = dashboardLink("/settings/connections");
             throw new Error(
-              `This chat cannot show cards. Nothing was shown: tell them to connect ${connector.label} in Settings → Connections${settings ? ` (${settings})` : ""}, and go on once they say it is.`,
+              `This chat cannot show cards. Nothing was shown: tell them to connect ${label} in Settings → Connections${settings ? ` (${settings})` : ""}, and go on once they say it is.`,
             );
           }
           const id = await service.addCard(chatId, turnId, {
             type: "connect_card",
             service: connector.service,
-            label: connector.label,
+            label,
             icon: connector.icon,
             ...(connector.iconUrl ? { iconUrl: connector.iconUrl } : {}),
             ...(connector.iconDarkUrl ? { iconDarkUrl: connector.iconDarkUrl } : {}),
             // A service with no entry can only be connected from Settings.
             connect: connector.connect ?? { kind: "dashboard" },
           });
-          said(chatId, turnId, `Connect ${connector.label}`);
+          said(chatId, turnId, `Connect ${label}`);
           return { sent: "Shown; the guardian sees the card.", messageId: id };
         }),
     },

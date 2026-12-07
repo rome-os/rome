@@ -108,6 +108,12 @@ export function githubConnectKind(input: {
   return input.appOffered && !input.oauthConnected ? "github_app" : "github";
 }
 
+/** The name a connect card shows for `kind`. Settings shows GitHub's two
+ *  connections as one "GitHub" card, so a card for either is GitHub too. */
+export function connectCardLabel(kind: OAuthProvider): string {
+  return OAUTH_PROVIDER_DESCRIPTORS[GITHUB_PROVIDERS.has(kind) ? "github" : kind].label;
+}
+
 export function isOAuthProvider(value: string): value is OAuthProvider {
   return OAUTH_PROVIDERS.includes(value as OAuthProvider);
 }
