@@ -58,7 +58,7 @@ describe("limited responder", () => {
     "exec",
     "fs.list",
     "computer.windows",
-    "computer.cancel",
+    "computer.release",
     "transfer.open",
     "anything.else",
   ])("refuses %s with computer_use_off as a normal reply", (action) => {

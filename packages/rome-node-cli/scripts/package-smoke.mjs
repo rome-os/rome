@@ -51,13 +51,8 @@ async function checkInstalled(manager, name, archive, overrides) {
   if (darwinArm64) {
     const helper = dirname(resolveHelper());
     await access(join(helper, binary), constants.X_OK);
-    const { discoverHelper } = await import(
-      pathToFileURL(join(dirname(hostEntry), "computer-use/discovery.js"))
-    );
-    assert.equal(
-      await discoverHelper({ envPath: undefined, stagedAppPath: null, applications: [] }),
-      join(helper, app),
-    );
+    const { packagedHelperPath } = await import(pathToFileURL(hostEntry).href);
+    assert.equal(packagedHelperPath(), join(helper, app));
   } else {
     assert.throws(resolveHelper, { code: "MODULE_NOT_FOUND" });
   }
