@@ -368,10 +368,19 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           if (uploadInFlightRef.current || (!trimmed && pendingUploads.length === 0 && !skillName))
             return;
           const uploads = pendingUploads;
-          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, skillName))
+          void invokeOnSend({
+            ...snapshotOf(trimmed, uploads, undefined, undefined, skillName),
+            ...(options?.appPage ? { appPage: options.appPage } : {}),
+          })
             .then(() => removeSentUploads(uploads))
             .catch(() => {
-              // The chat shows the error; the inputs stay for a retry.
+              // The chat shows the error; the inputs stay for a retry. Text
+              // that was never in the field goes there, so it is not lost.
+              if (options?.keepOnFailure) {
+                setInputText((current) =>
+                  current === "" && !voiceActiveRef.current ? trimmed : current,
+                );
+              }
             });
         },
         getMetadataSnapshot: () => ({ reasoningEffort }),

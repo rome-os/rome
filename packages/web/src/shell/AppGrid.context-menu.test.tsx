@@ -19,8 +19,16 @@ const apps = [
   },
 ];
 
+let conciergeChats: Array<Record<string, unknown>> = [];
+
 const fetchMock = rs.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input);
+  if (url === "/api/concierge/chats") {
+    return new Response(JSON.stringify({ chats: conciergeChats }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (url === "/api/apps") {
     return new Response(JSON.stringify({ apps }), {
       status: 200,
@@ -87,6 +95,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  conciergeChats = [];
   fetchMock.mockClear();
   rs.stubGlobal("fetch", fetchMock);
   localStorage.setItem("rome-sidebar-apps", JSON.stringify(apps));
@@ -187,7 +196,7 @@ describe("Add to Desktop", () => {
   });
 });
 
-it("opens a pinned app beside a new chat in its source folder from another page", async () => {
+it("starts an app chat with a pinned app that has none, beside the app", async () => {
   const user = userEvent.setup();
   renderSidebar("/projects");
 
@@ -198,58 +207,49 @@ it("opens a pinned app beside a new chat in its source folder from another page"
     JSON.stringify({
       pathname: "/chat",
       search: "",
-      state: { widgets: [{ type: "app", appId: "recipe-box" }], projectPath: "recipe-box" },
+      state: {
+        conciergeTopic: true,
+        appChat: "recipe-box",
+        widgets: [{ type: "app", appId: "recipe-box" }],
+      },
     }),
   );
 });
 
-it("starts an unsent new chat in the app's source folder", async () => {
-  const user = userEvent.setup();
-  renderSidebar("/chat");
-
-  fireEvent.contextMenu(await findPinnedAppLink());
-  await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
-
-  expect(screen.getByTestId("location").textContent).toBe(
-    JSON.stringify({
-      pathname: "/chat",
-      search: "",
-      state: { widgets: [{ type: "app", appId: "recipe-box" }], projectPath: "recipe-box" },
-    }),
-  );
-});
-
-it("leaves the folder to the chat for an app without a source folder", async () => {
-  apps[0].projectPath = null;
-  localStorage.setItem("rome-sidebar-apps", JSON.stringify(apps));
-  const user = userEvent.setup();
-  renderSidebar("/projects");
-
-  fireEvent.contextMenu(await findPinnedAppLink());
-  await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
-
-  expect(screen.getByTestId("location").textContent).toBe(
-    JSON.stringify({
-      pathname: "/chat",
-      search: "",
-      state: { widgets: [{ type: "app", appId: "recipe-box" }] },
-    }),
-  );
-});
-
-it("keeps the active chat and its folder when chatting with a pinned app", async () => {
+it("opens a pinned app's latest app chat, wherever it is used from", async () => {
+  conciergeChats = [
+    { id: "main", name: "Main chat", main: true, unread: 0 },
+    {
+      id: "old",
+      name: "Old",
+      main: false,
+      unread: 0,
+      appId: "recipe-box",
+      activityAt: "2029-01-01T00:00:00Z",
+    },
+    {
+      id: "new",
+      name: "New",
+      main: false,
+      unread: 0,
+      appId: "recipe-box",
+      activityAt: "2029-01-02T00:00:00Z",
+    },
+    { id: "plain", name: "Plain", main: false, unread: 0, activityAt: "2029-01-03T00:00:00Z" },
+  ];
   const user = userEvent.setup();
   renderSidebar("/chat/session-1?hideSidebar=1");
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/concierge/chats")).toBe(true),
+  );
 
   fireEvent.contextMenu(await findPinnedAppLink());
   await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
 
-  expect(screen.getByTestId("location").textContent).toBe(
-    JSON.stringify({
-      pathname: "/chat/session-1",
-      search: "?hideSidebar=1",
-      state: { widgets: [{ type: "app", appId: "recipe-box" }] },
-    }),
+  await waitFor(() =>
+    expect(screen.getByTestId("location").textContent).toBe(
+      JSON.stringify({ pathname: "/chat/new", search: "", state: {} }),
+    ),
   );
 });
 

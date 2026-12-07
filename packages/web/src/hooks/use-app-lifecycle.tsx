@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useMutation } from "@tanstack/react-query";
 import { Globe, Link2, Lock, Mail, X } from "lucide-react";
@@ -27,6 +26,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
+import { useOpenAppChat } from "@/lib/app-chat";
 import { parseEmailTextarea } from "@/lib/email-list";
 import { shareableOrigin } from "@/lib/shareable-origin";
 import { fetchJson } from "@/lib/fetch-json";
@@ -85,10 +85,10 @@ function hasAppPage(app: InstalledAppCard): boolean {
   return app.hasFrontend && app.href !== null;
 }
 
-// Chat with app opens a new chat in the app's source folder, beside the app's
-// own page. An app with neither would get only a blank chat, so it offers none.
+// Chat with app opens the app's app chat, with the app's page beside it
+// (docs/domains/chats.md#app-chat), so only an app with a page offers it.
 export function canChatWithApp(app: InstalledAppCard): boolean {
-  return hasAppPage(app) || app.projectPath !== null;
+  return hasAppPage(app);
 }
 
 export function useAppLifecycle(
@@ -104,7 +104,6 @@ export function useAppLifecycle(
   },
 ): AppLifecycle {
   const { t } = useTranslation("apps");
-  const navigate = useNavigate();
   const invalidateApps = useInvalidateApps();
   const upgradable = useUpgradeCandidates({ probe: options?.probeUpdates !== false });
   const onUninstalled = options?.onUninstalled;
@@ -526,14 +525,8 @@ export function useAppLifecycle(
     );
   };
 
-  const chatWithApp = (app: InstalledAppCard) => {
-    navigate("/chat", {
-      state: {
-        ...(hasAppPage(app) ? { widgets: [{ type: "app", appId: app.id }] } : {}),
-        ...(app.projectPath ? { projectPath: app.projectPath } : {}),
-      },
-    });
-  };
+  const openAppChat = useOpenAppChat();
+  const chatWithApp = (app: InstalledAppCard) => openAppChat(app.id);
 
   const uninstallDialogOpen = uninstallTarget !== null;
   const uninstallDialogTitle = uninstallTarget

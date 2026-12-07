@@ -84,6 +84,12 @@ export interface ConciergeChatRef {
   id: string;
   name: string;
   main: boolean;
+  /**
+   * The app a topic chat is with (docs/domains/chats.md#app-chat), set when
+   * the chat is started and never changed. Absent for every other chat, and
+   * from servers before app chats.
+   */
+  appId?: string;
 }
 
 /** A Concierge chat: the main chat, or a topic chat its owner started. */
@@ -228,6 +234,8 @@ export interface ConciergeChatStartRequest {
    * fails starts no chat, and the server answers 400 with the reason.
    */
   workingFolders?: WorkingFolderInput[];
+  /** Starts an app chat with this installed app, which must have a page. */
+  appId?: string;
 }
 
 /**
