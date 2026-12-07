@@ -670,7 +670,7 @@ describe("ConnectionDetailBody — accounts", () => {
       {
         url: "/api/connections/feishu/grants/app/setup",
         method: "POST",
-        body: { force: false, another: true },
+        body: { force: false, another: true, returnOrigin: window.location.origin },
       },
     ]);
   });

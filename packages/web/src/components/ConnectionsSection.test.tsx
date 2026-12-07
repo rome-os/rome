@@ -339,7 +339,10 @@ describe("ConnectionsSection — Connected and Add", () => {
     await within(attentionList()).findByRole("button", { name: "Cancel" });
     const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
     expect(String(start?.[0])).toBe("/api/connections/conn-slack/grants/workspace/setup");
-    expect(JSON.parse(String(start?.[1]?.body))).toEqual({ force: true });
+    expect(JSON.parse(String(start?.[1]?.body))).toEqual({
+      force: true,
+      returnOrigin: window.location.origin,
+    });
   });
 
   it("offers no Reconnect for a service the host cannot offer", () => {

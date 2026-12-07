@@ -113,7 +113,9 @@ export async function startSetup(
         // Where an OAuth return that lands on another origin (the instance's
         // public one) brings the guardian back. The Mac app hands sign-in to
         // the system browser, which has no session here, so it names none.
-        ...(isElectronShell() ? {} : { returnOrigin: window.location.origin }),
+        ...(isElectronShell() || !globalThis.location
+          ? {}
+          : { returnOrigin: globalThis.location.origin }),
       }),
     },
   );
