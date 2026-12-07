@@ -24,7 +24,7 @@ function fakeHost({ ready = true, failOpen }: { ready?: boolean; failOpen?: obje
     }),
     close: rs.fn(),
   };
-  const open = rs.fn(async (options: unknown) => {
+  const open = rs.fn(async (_options: unknown) => {
     if (failOpen) throw Object.assign(new Error("failed"), failOpen);
     return connection;
   });
