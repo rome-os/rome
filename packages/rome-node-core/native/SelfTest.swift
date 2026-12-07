@@ -1777,6 +1777,50 @@ final class SelfTest {
         }
         try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1,
                    "lost Screen Recording stops drag batches and still releases the mouse")
+        // The page a window shows can turn blocked between batches. Each batch rechecks it before posting.
+        var bundleID = "com.google.Chrome"
+        var address = "example.com"
+        var pane = BlockedApps.SettingsPane.other
+        func runPaged(_ action: WindowInput, changeAfter batches: Int, to change: () -> Void) throws {
+            events.removeAll()
+            releases = 0
+            var posted = 0
+            try action.execute(window: target, locate: { try WindowInput.global($0, in: bounds) },
+                               lookupKey: lookup, send: { point, batch in
+                try Windows.sendBatch(point, batch, verify: { _ in }, allowed: {
+                    let blocked = BlockedApps.blocked(bundleID: bundleID, settingsPane: { pane },
+                                                      addresses: { [address] }, origins: [])
+                    try Windows.requireAllowed(bundleID, root: AXUIElementCreateApplication(target.pid),
+                                               blocked: { _, _ in blocked })
+                }, post: { batch in
+                    try windows.post(batch, to: target.pid) { event, _ in events.append(event) }
+                })
+                if !batch.isEmpty { posted += 1 }
+                if posted == batches { change() }
+            }, release: { event in
+                releases += 1
+                try windows.releaseDrag(event, identity: identity) { event, _ in events.append(event) }
+            })
+        }
+        try rejects("blocked_app") {
+            try runPaged(action("type_text", ["text": String(repeating: "a", count: 40)]), changeAfter: 1) {
+                address = "https://app.romeos.cc/chat"
+            }
+        }
+        try expect(events.count == 32, "a browser that opens a blocked page stops typing before the next batch")
+        address = "example.com"
+        try rejects("blocked_app") {
+            try runPaged(drag, changeAfter: 1) { address = "app.romeos.cc" }
+        }
+        try expect(events.map(\.type) == [.rightMouseDown, .rightMouseUp] && releases == 1,
+                   "a page that turns blocked mid-drag stops the drag steps and still releases the mouse")
+        bundleID = BlockedApps.systemSettings
+        try rejects("blocked_app") {
+            try runPaged(action("type_text", ["text": String(repeating: "b", count: 40)]), changeAfter: 1) {
+                pane = .privacy
+            }
+        }
+        try expect(events.count == 32, "System Settings that switches to Privacy & Security stops typing before the next batch")
         try rejects("window_coordinate_out_of_bounds") {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
         }
