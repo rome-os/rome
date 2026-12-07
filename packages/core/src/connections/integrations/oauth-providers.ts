@@ -214,7 +214,7 @@ const OAUTH_PROVIDER_REVIVERS: Record<OAuthProvider, (record: ProfileRecord) => 
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
     async sync(material, profile) {
-      await syncGithubShellIntegrationForProvider(provider, material);
+      await syncGithubShellIntegrationForProvider(provider, material, profile);
       await syncProviderTokenFile(provider, material, parseOAuthProviderProfile(provider, profile));
     },
     async clear() {
