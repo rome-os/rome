@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ConciergeConnectEntry } from "@rome/api-types/concierge";
+import { conciergeConnectorsQuery } from "@/hooks/use-concierge-connectors";
 import i18n from "@/i18n";
 
 import * as connectLib from "@/lib/connect-card" with { rstest: "importActual" };
@@ -88,8 +89,8 @@ function renderCard(
   connect: ConciergeConnectEntry = OAUTH,
   icon: string | null = "glyph:gmail",
   count = 1,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -117,6 +118,21 @@ describe("ConnectCard", () => {
 
     await waitFor(() => expect(screen.getAllByText("Connected")).toHaveLength(3));
     expect(calls.filter((call) => call.key === "GET /api/concierge/connectors")).toHaveLength(1);
+  });
+
+  it("goes by its own read, not a list cached from before a disconnect", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(conciergeConnectorsQuery.queryKey, {
+      connectors: [{ service: "mail", state: "working", connect: null }],
+    } as never);
+    renderCard(OAUTH, "glyph:gmail", 1, client);
+
+    expect(screen.queryByText("Connected")).toBeNull();
+    await waitFor(() =>
+      expect(client.getQueryState(conciergeConnectorsQuery.queryKey)?.dataUpdateCount).toBe(2),
+    );
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByText("Connected")).toBeNull();
   });
 
   it("puts the service's mark before its name", () => {

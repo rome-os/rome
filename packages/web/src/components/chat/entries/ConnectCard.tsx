@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,9 +8,9 @@ import { Spinner } from "@rome-os/ui/spinner";
 import { ConnectorIcon } from "@/components/brand-icons/connector-icon";
 import { Button } from "@/components/ui/button";
 import {
+  conciergeConnectorsQuery,
   connectorOf,
   refreshConciergeConnectors,
-  useConciergeConnectors,
 } from "@/hooks/use-concierge-connectors";
 import {
   notifyServiceConnected,
@@ -65,12 +65,14 @@ export function ConnectCard({
   const told = useRef(false);
 
   const queryClient = useQueryClient();
-  // Every card reads the one cached connector list; the click below reads it fresh.
-  const { data: connectors } = useConciergeConnectors();
-  const workingNow = connectorOf(connectors, service)?.state === "working";
-  useEffect(() => {
-    if (workingNow) setPhase((p) => (p.kind === "idle" ? { kind: "connected" } : p));
-  }, [workingNow]);
+  // The cached list may be from before a disconnect, so a card reads it again as
+  // it opens (cards opening together share the read) and goes by that read only.
+  const { data: connectors, isFetchedAfterMount } = useQuery({
+    ...conciergeConnectorsQuery,
+    refetchOnMount: "always",
+  });
+  const workingNow = isFetchedAfterMount && connectorOf(connectors, service)?.state === "working";
+  const connected = phase.kind === "connected" || (phase.kind === "idle" && workingNow);
   useEffect(() => () => run.current?.abort(), []);
 
   const start = useCallback(async () => {
@@ -145,7 +147,7 @@ export function ConnectCard({
           </span>
         ) : null}
       </div>
-      {phase.kind === "connected" ? (
+      {connected ? (
         <span className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-1 text-ui text-muted-foreground">
           <Check className="size-4" aria-hidden />
           {t("concierge.connect.connected")}
