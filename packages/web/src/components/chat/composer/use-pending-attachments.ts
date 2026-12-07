@@ -1,9 +1,15 @@
 import { useCallback, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { randomUUID } from "@/lib/random-uuid";
 import type { PendingUpload } from "@/lib/chat-types";
 
 const NO_UPLOADS: PendingUpload[] = [];
+
+/** Whether `uploads` add up to more than one message carries; such a tray does not send. */
+export function uploadsTooLarge(uploads: PendingUpload[]): boolean {
+  return uploads.reduce((sum, upload) => sum + upload.file.size, 0) > MAX_MESSAGE_UPLOAD_BYTES;
+}
 
 /** What a send that carries attachments reports back while it uploads. */
 export interface AttachmentUploadControls {

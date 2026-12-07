@@ -55,6 +55,7 @@ const wireErrorCodes = [
 
 type WireErrorCode = (typeof wireErrorCodes)[number];
 type ErrorCode =
+  | "upgrade_required"
   | "consent_required"
   | "pending_consent"
   | WireErrorCode
@@ -70,13 +71,25 @@ type ErrorCode =
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 
+export interface WindowOccluder {
+  pid: number;
+  bundleId?: string;
+  app: string;
+  layer: number;
+  window: number;
+  bounds: [number, number, number, number];
+}
+
 export class ComputerUseError extends Error {
+  readonly occluder?: WindowOccluder;
+
   constructor(
     readonly code: ErrorCode,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { occluder?: WindowOccluder },
   ) {
     super(code, options);
     this.name = "ComputerUseError";
+    this.occluder = options?.occluder;
   }
 
   get retryable(): boolean {
@@ -123,6 +136,23 @@ export interface ControllerClaim {
   certificateChain?: string[];
   nodeId?: string;
   peerId?: string;
+}
+
+export interface ConsentScope {
+  scopeId: string;
+  chatName?: string;
+  instanceId?: string;
+  instanceName?: string;
+}
+
+export function isConsentScope(value: unknown): value is ConsentScope {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "scopeId", "chatName", "instanceId", "instanceName") &&
+    typeof value.scopeId === "string" &&
+    value.scopeId.trim().length > 0 &&
+    Object.values(value).every((field) => isString(field) && Buffer.byteLength(field) <= 256)
+  );
 }
 
 interface HelperIdentity {
@@ -214,11 +244,13 @@ export type HelperAccess = { revision: number } & (
 );
 
 export interface RequestParams {
+  scope_info: { nonce: string; proof: string };
   hello: {
     nonce: string;
     proof: string;
     locale?: string;
     consentMode?: ConsentMode;
+    scope?: ConsentScope;
     consentTimeoutMs?: number;
     includeAccess?: boolean;
     controller?: ControllerClaim;
@@ -237,6 +269,7 @@ export interface RequestParams {
 }
 
 export interface Results {
+  scope_info: HelperIdentity & { scopedConsent?: boolean };
   hello: HelperIdentity & (SessionGrant | ConsentChallenge);
   authorize: ControllerGrant;
   access_status: HelperAccess;
@@ -261,7 +294,12 @@ export type Method = keyof RequestParams;
 type Request<M extends Method> = { v: 1; id: string; method: M; params?: RequestParams[M] };
 type Response<M extends Method> =
   | { v: 1; id: string; ok: true; result: Results[M] }
-  | { v: 1; id: string | null; ok: false; error: { code: WireErrorCode } };
+  | {
+      v: 1;
+      id: string | null;
+      ok: false;
+      error: { code: WireErrorCode; occluder?: WindowOccluder };
+    };
 
 export type JsonObject = Record<string, unknown>;
 
@@ -465,13 +503,34 @@ function isWindow(value: unknown): boolean {
   if (!isObject(value)) return false;
   const { window, appName, bundleName, bundleId, title, bounds } = value;
   return (
+    isWindowId(window) && [appName, bundleName, bundleId, title].every(isString) && isBounds(bounds)
+  );
+}
+
+function isBounds(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 4 &&
+    value.every(isNumber) &&
+    value[2] > 0 &&
+    value[3] > 0
+  );
+}
+
+function isWindowOccluder(value: unknown): value is WindowOccluder {
+  if (!isObject(value)) return false;
+  const { pid, bundleId, app, layer, window, bounds } = value;
+  return (
+    hasOnlyKeys(value, "pid", "bundleId", "app", "layer", "window", "bounds") &&
+    isPid(pid) &&
+    (bundleId === undefined || isNonemptyString(bundleId)) &&
+    isNonemptyString(app) &&
+    isNumber(layer) &&
+    Number.isInteger(layer) &&
+    layer >= -0x80000000 &&
+    layer <= 0x7fffffff &&
     isWindowId(window) &&
-    [appName, bundleName, bundleId, title].every(isString) &&
-    Array.isArray(bounds) &&
-    bounds.length === 4 &&
-    bounds.every(isNumber) &&
-    bounds[2] > 0 &&
-    bounds[3] > 0
+    isBounds(bounds)
   );
 }
 
@@ -535,6 +594,12 @@ function isHelperAccess(result: unknown): result is HelperAccess {
 }
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
+  scope_info: (result) =>
+    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "scopedConsent") &&
+    isUuid(result.instance) &&
+    isPid(result.helperPid) &&
+    !!decodeBase64(result.helperProof) &&
+    (result.scopedConsent === undefined || typeof result.scopedConsent === "boolean"),
   hello: (result) => {
     const { instance, helperPid, helperProof, locale, auth, status, challenge, fingerprint } =
       result;
@@ -621,6 +686,11 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
 };
 
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
+  scope_info: (params) =>
+    isObject(params) &&
+    hasOnlyKeys(params, "nonce", "proof") &&
+    !!decodeBase64(params.nonce) &&
+    !!decodeBase64(params.proof),
   hello: (params) =>
     isObject(params) &&
     hasOnlyKeys(
@@ -629,6 +699,7 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
       "proof",
       "locale",
       "consentMode",
+      "scope",
       "controller",
       "consentTimeoutMs",
       "includeAccess",
@@ -639,6 +710,9 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
     (params.consentTimeoutMs === undefined ||
       isPositiveInteger(params.consentTimeoutMs, 180_000)) &&
+    (params.scope === undefined ||
+      (isConsentScope(params.scope) &&
+        (params.consentMode ?? "session_only") === "session_only")) &&
     (params.consentMode === undefined || consentModes.has(params.consentMode)) &&
     (params.controller === undefined
       ? params.consentMode === undefined || params.consentMode === "session_only"
@@ -697,8 +771,10 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     (isId(id) || id === null) &&
     hasOnlyKeys(message, "v", "id", "ok", "error") &&
     isObject(error) &&
-    hasOnlyKeys(error, "code") &&
-    wireErrors.has(error.code)
+    hasOnlyKeys(error, "code", "occluder") &&
+    wireErrors.has(error.code) &&
+    (error.occluder === undefined ||
+      (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
   ) {
     return message as Response<M>;
   }

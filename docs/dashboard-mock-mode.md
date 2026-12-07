@@ -1,6 +1,6 @@
 # Dashboard Mock Mode
 
-`pnpm --filter rome-web dev:mock` (from the root, `pnpm start:web:mock`) serves the full dashboard SPA with no backend at http://localhost:3200. An MSW service worker answers `/api` calls from fixtures in `packages/web/mock/handlers/`, and accepts the `/ws/events` live-events socket (`live-events.ts`), acknowledging each subscription without sending events. The `/ws/node` rome-node console socket (`node-console.ts`) answers status and history queries from fixtures and sends only the subscription snapshot.
+`pnpm --filter rome-web dev:mock` (from the root, `pnpm start:web:mock`) serves the full dashboard SPA with no backend at http://localhost:3200. An MSW service worker answers `/api` calls from fixtures in `packages/web/mock/handlers/`. The `/ws/events` mock (`live-events.ts`) acknowledges subscriptions and delivers chat message updates. The `/ws/node` rome-node console socket (`node-console.ts`) answers status and history queries from fixtures and sends only the subscription snapshot.
 
 `index.ts` holds the shell probes (`/api/health`, `/api/bootstrap`), chat, and the connection routes. It composes the per-surface modules beside it: `apps.ts`, `activity.ts`, `routines.ts`, `sessions.ts`, `settings.ts`. The two file browsers go through `file-browser.ts`, an in-memory filesystem the projects tree and the memory dir (`memory-files.ts`) are each served from — `/api/projects` and `/api/memory` are the same routes over a different root, so one factory answers both. The connection ledger itself lives in `connections-store.ts`. Unhandled requests pass through the normal dev proxy. With a real backend running on `INTERNAL_API_PORT`, mock mode therefore doubles as an "override one endpoint" tool.
 
@@ -93,7 +93,7 @@ Do not copy a complete instance export into the fixture directory.
 
 ## A turn is three rows
 
-Getting the split right is what keeps mock mode honest about what the conversation shows. The assistant row carries only what the API persists as `MessagePart[]`: text, `turn_recap`, `approval_card`, `routine_draft_card`, and the interaction and handoff parts.
+Getting the split right is what keeps mock mode honest about what the conversation shows. The assistant row carries only what the API persists as transcript parts: text, `turn_recap`, `approval_card`, `computer_access`, `routine_draft_card`, and the interaction and handoff parts. Cancelling a Computer Use request rewrites its card and delivers the updated message over the live-events socket.
 
 Everything a run produced belongs to the trace: `session_init`, `thinking`, tool steps, subagent steps, the `result` accounting footer, and a terminal `error`. The trace lives on a separate `trace` row whose content the messages endpoint blanks to `[]`.
 

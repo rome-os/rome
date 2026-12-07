@@ -13,14 +13,6 @@ struct TeamTests {
         #expect(team.members == [TeamMember(email: "a@x.com", signedIn: true), TeamMember(email: "b@x.com", signedIn: false)])
     }
 
-    /// An instance before invite links sends no `joined`: the page then says
-    /// nothing about signing in.
-    @Test func anOlderInstanceSaysNothingAboutSigningIn() throws {
-        let json = Data(#"{"cloudEmailAccess":["a@x.com"]}"#.utf8)
-        let team = try JSONDecoder().decode(TeamMembers.self, from: json)
-        #expect(TeamMember.list(team) == [TeamMember(email: "a@x.com", signedIn: nil)])
-    }
-
     @Test func aFailedLoadSaysSoUntilALoadWorks() async {
         let backend = FakeBackend()
         backend.teamError = .network

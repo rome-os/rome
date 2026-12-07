@@ -233,7 +233,7 @@ export {
   type Subagent,
   type Subagents,
 } from "./domain/subagent.js";
-export { NO_ROME_TOOLS, ROME_TOOL_GROUPS } from "./domain/rome-tools.js";
+export { inlinePng, NO_ROME_TOOLS, ROME_TOOL_GROUPS } from "./domain/rome-tools.js";
 export {
   forkSessionTools,
   ROUTINE_PROPOSAL_TOOL,

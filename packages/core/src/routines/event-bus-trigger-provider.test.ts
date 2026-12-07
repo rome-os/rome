@@ -8,6 +8,7 @@ import {
 import { EventBus, type BusEvent } from "../events/event-bus.js";
 import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
 import { ComputerConsentWatcher } from "../events/computer-consent.js";
+import { deferred } from "../test/kit/im/peer.js";
 import type { Routine, Trigger } from "./types.js";
 
 function buildRoutine(overrides: Partial<Routine> & { trigger: Trigger }): Routine {
@@ -71,17 +72,51 @@ describe("EventBusTriggerProvider", () => {
     provider = new EventBusTriggerProvider(bus, repo);
   });
 
+  it.each([
+    true,
+    false,
+  ])("ends an unbound wait without notifying the request card (scoped: %s)", async (scoped) => {
+    const observe = rs.fn(async () => {});
+    const read = rs.fn();
+    const fire = rs.fn(async () => {});
+    provider = new EventBusTriggerProvider(
+      bus,
+      repo,
+      new ComputerConsentWatcher({ status: read }),
+      observe,
+      () => false,
+    );
+    await provider.activate(
+      buildRoutine({
+        trigger: {
+          type: "event-bus",
+          once: true,
+          sourcePattern: "rome-node",
+          eventName: COMPUTER_CONSENT_EVENT,
+          filter: [
+            { field: "deviceId", equals: "mac" },
+            { field: "requestId", equals: "a" },
+            ...(scoped ? [{ field: "scopeId", equals: "chat:1" }] : []),
+          ],
+        },
+        args: { deadline: new Date(Date.now() + 60000).toISOString() },
+      }),
+      fire,
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(repo.updates).toEqual([{ id: "r-1", data: { enabled: false } }]);
+    expect(fire).toHaveBeenCalledWith(expect.objectContaining({ status: "not_found" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
+  });
+
   it("refuses invalid recovered consent watches before polling or delivering events", async () => {
     const read = rs.fn(async () => ({
       ok: true as const,
       result: { status: "not_found", requestId: "a" },
     }));
     const fire = rs.fn(async () => {});
-    provider = new EventBusTriggerProvider(
-      bus,
-      repo,
-      new ComputerConsentWatcher({ runAction: read }),
-    );
+    provider = new EventBusTriggerProvider(bus, repo, new ComputerConsentWatcher({ status: read }));
     const trigger = {
       type: "event-bus" as const,
       eventName: COMPUTER_CONSENT_EVENT,
@@ -89,6 +124,7 @@ describe("EventBusTriggerProvider", () => {
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: "mac" },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: "a" },
       ],
     };
@@ -123,7 +159,7 @@ describe("EventBusTriggerProvider", () => {
         bus,
         repo,
         new ComputerConsentWatcher({
-          runAction: async () => ({
+          status: async () => ({
             ok: true,
             result: {
               status: "pending_consent",
@@ -142,6 +178,7 @@ describe("EventBusTriggerProvider", () => {
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: "mac" },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: "a" },
       ],
     };
@@ -159,6 +196,66 @@ describe("EventBusTriggerProvider", () => {
     expect(fire).not.toHaveBeenCalled();
     expect(provider.isActive("r-1")).toBe(true);
     provider.stop();
+  });
+
+  it.each([
+    "throw",
+    "reject",
+  ])("activates and fires before a consent observer can %s", async (failure) => {
+    const deadline = new Date(Date.now() + 60_000).toISOString();
+    const routine = buildRoutine({
+      trigger: {
+        type: "event-bus",
+        eventName: COMPUTER_CONSENT_EVENT,
+        sourcePattern: "rome-node",
+        once: true,
+        filter: [
+          { field: "deviceId", equals: "mac" },
+          { field: "scopeId", equals: "chat:1" },
+          { field: "requestId", equals: "a" },
+        ],
+      },
+      args: { deadline, afterRevision: 1 },
+    });
+    const order: string[] = [];
+    const persist = deferred();
+    const dispatch = deferred();
+    const observe = rs.fn((_routine: Routine, _watch: unknown, payload: unknown) => {
+      order.push(payload ? "settlement observer" : "activation observer");
+      const error = new Error("observer failed");
+      if (failure === "throw") throw error;
+      return Promise.reject(error);
+    });
+    provider = new EventBusTriggerProvider(
+      bus,
+      { update: () => persist.promise },
+      undefined,
+      observe,
+    );
+    const fire = rs.fn(() => {
+      order.push("fire");
+      return dispatch.promise;
+    });
+    try {
+      await provider.activate(routine, fire);
+      expect(observe).not.toHaveBeenCalled();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(order).toEqual(["activation observer"]);
+
+      await deadlineTimerFor(provider, routine.id).trigger();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(provider.isActive(routine.id)).toBe(false);
+      expect(order).toEqual(["activation observer"]);
+
+      persist.resolve();
+      await flush();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(order).toEqual(["activation observer", "fire", "settlement observer"]);
+    } finally {
+      persist.resolve();
+      dispatch.resolve();
+      provider.stop();
+    }
   });
 
   it("ends a once wait at its deadline when no event came, and never fires it twice", async () => {

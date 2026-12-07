@@ -19,6 +19,12 @@ function isWssDrainUrl(value: string): boolean {
 }
 
 const configSchema = z.object({
+  // Signs guardian and visitor sessions. Provisioning sets it before Rome
+  // starts (docs/architecture/process.md), so Rome holds no default.
+  jwtSecret: z
+    .string({ error: "ROME_JWT_SECRET is required" })
+    .min(1, "ROME_JWT_SECRET is required"),
+
   // Statsig server secret key. When present, the cloud-auth rollout gate
   // (`rome_cloud_auth`) is evaluated against Statsig live on each /login, keyed
   // on the instance slug. Absent leaves the gate to the all-off default (fail
@@ -133,6 +139,15 @@ const configSchema = z.object({
     .default("https://slack.romeos.io")
     .transform((value) => new URL(value).origin),
 
+  // The GitHub gateway Worker for Rome's GitHub App (`github_app`): it receives
+  // the app's webhook and forwards the events of the repositories this instance
+  // follows. A test environment points it at its own Worker.
+  githubGatewayUrl: z
+    .string()
+    .url()
+    .default("https://github.romeos.io")
+    .transform((value) => new URL(value).origin),
+
   // Webhook relay drainer. Absent unless explicitly configured. When present, a
   // persistent WS client drains buffered webhooks from the Cloudflare relay and
   // replays them into the target app handler. Core stays app-neutral: this holds
@@ -158,6 +173,8 @@ export type Config = z.infer<typeof configSchema>;
 
 function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   const raw: Record<string, unknown> = {};
+
+  raw.jwtSecret = env.ROME_JWT_SECRET;
 
   // Statsig server secret key (gates the cloud-auth rollout). Absent disables
   // the gate entirely.
@@ -250,6 +267,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   raw.localTelemetry = localTelemetryRawConfig(env);
 
   if (env.SLACK_GATEWAY_URL) raw.slackGatewayUrl = env.SLACK_GATEWAY_URL;
+  if (env.GITHUB_GATEWAY_URL) raw.githubGatewayUrl = env.GITHUB_GATEWAY_URL;
 
   // Webhook relay drainer. Build the object only when a RELAY_DRAIN_* var is
   // set, then let the schema enforce that BOTH fields are present — a partial

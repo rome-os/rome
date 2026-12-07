@@ -194,18 +194,6 @@ import Testing
         #expect(!VoiceInputService(backend: StubBackend(), instance: "b", defaults: defaults).conversationAvailable)
     }
 
-    @Test func anInstanceOlderThanVoiceConversationsOffersNone() async {
-        let defaults = UserDefaults(suiteName: "voice-conversation-\(UUID())")!
-        defaults.set(true, forKey: VoiceInputMarks.conversationAvailablePrefix + "a")
-        let backend = StubBackend()
-        backend.conversationError = .notFound
-        let service = VoiceInputService(backend: backend, instance: "a", defaults: defaults)
-        #expect(service.conversationAvailable)
-        await service.refresh(now: true)
-        #expect(!service.conversationAvailable)
-        #expect(!VoiceInputService(backend: StubBackend(), instance: "a", defaults: defaults).conversationAvailable)
-    }
-
     @Test func anInstanceThatCannotSayNowKeepsItsLastAnswer() async {
         let defaults = UserDefaults(suiteName: "voice-conversation-\(UUID())")!
         defaults.set(true, forKey: VoiceInputMarks.conversationAvailablePrefix + "a")

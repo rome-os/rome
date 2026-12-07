@@ -1,3 +1,4 @@
+import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
@@ -9142,6 +9143,42 @@ describe("Webchat API", () => {
       stop();
     });
 
+    it("tells an open chat its outputs changed once a turn records one", async () => {
+      const sessionId = "sess-outputs-changed";
+      await deps.webchatRepo.createSession(sessionId, "Outputs");
+      const { runtime } = createWebchatRuntime(deps);
+      const told: unknown[] = [];
+      const stop = runtime.subscribeSessionEvents(sessionId, (event, data) => {
+        if (event === "outputs_changed") told.push(data);
+      });
+      const file = join(getProjectsRoot(), "outputs-changed", "notes.md");
+      await deps.webchatRepo.appendTraceBlocks({
+        messageId: "outputs-trace",
+        sessionId,
+        turnId: "t1",
+        startSeq: 0,
+        blocks: [
+          { type: "turn_start", turnId: "t1" },
+          { type: "tool_use", id: "w1", tool: "Write", input: { file_path: file } },
+          { type: "tool_result", toolUseId: "w1", tool: "Write", output: "ok" },
+        ],
+      });
+      expect(told).toEqual([{ chatId: sessionId }]);
+      stop();
+      await deps.webchatRepo.appendTraceBlocks({
+        messageId: "outputs-trace-2",
+        sessionId,
+        turnId: "t2",
+        startSeq: 0,
+        blocks: [
+          { type: "turn_start", turnId: "t2" },
+          { type: "tool_use", id: "w2", tool: "Write", input: { file_path: `${file}.bak` } },
+          { type: "tool_result", toolUseId: "w2", tool: "Write", output: "ok" },
+        ],
+      });
+      expect(told).toHaveLength(1);
+    });
+
     it("counts a quiet backend turn as busy only once it says something", async () => {
       const sessionId = "sess-quiet-busy";
       await deps.webchatRepo.createSession(sessionId, "Quiet busy");
@@ -9304,8 +9341,21 @@ describe("Webchat API", () => {
           id: string;
           running: boolean;
           lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
         }>;
-        return rows.find((row) => row.id === sessionId);
+        const row = rows.find((each) => each.id === sessionId);
+        // One chat's own read says the same as its row in the list.
+        const own = (await (await app.request(`/chat/sessions/${sessionId}`)).json()) as {
+          running: boolean;
+          lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
+        };
+        expect(row).toMatchObject({
+          running: own.running,
+          lastTurnFailed: own.lastTurnFailed,
+          awaitingGuardian: own.awaitingGuardian,
+        });
+        return row;
       };
 
       let release!: () => void;

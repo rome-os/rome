@@ -37,6 +37,7 @@ export const sessions = sqliteTable(
      *  no chat. No foreign key: channel, action and subagent chats are
      *  recorded after their first session is created. */
     chatId: text("chat_id"),
+    chatBindingVersion: integer("chat_binding_version").notNull().default(0),
     /** Which provider produced this conversation's thread, so a resumed session
      *  routes back to the SAME model (e.g. a Codex→Claude fallback continues on
      *  Claude instead of reverting to Codex). Null for legacy/undecided rows. */

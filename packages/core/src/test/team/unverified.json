@@ -45,6 +45,8 @@
     "GET /api/chat/sessions/:id/messages/:messageId/thread in the caller's own Concierge chat",
     "GET /api/chat/sessions/:id/outputs/:outputId/content",
     "GET /api/chat/sessions/:id/outputs/:outputId/content in the caller's own Concierge chat",
+    "GET /api/chat/sessions/:id/outputs/:outputId/thumbnail",
+    "GET /api/chat/sessions/:id/outputs/:outputId/thumbnail in the caller's own Concierge chat",
     "GET /api/chat/sessions/:sessionId/turns/:turnId/feedback",
     "GET /api/chat/sessions/:sessionId/turns/:turnId/feedback in the caller's own Concierge chat",
     "GET /api/chat/sessions/:sessionId/turns/:turnId/trace.json",

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
@@ -73,7 +73,9 @@ function mockHelper(
     handshake?: HandshakeMode;
     socketMode?: number;
     autoStatus?: boolean;
+    scopeSupport?: "legacy" | "missing" | "supported";
     recipient?: { nodeId: string; peerId: string };
+    helloGrant?: { auth?: "session" | "persistent" };
   } = {},
 ) {
   const events = new EventEmitter();
@@ -101,7 +103,19 @@ function mockHelper(
     const decoder = new FrameDecoder((request) => () => {
       received.push(request);
       switch (request.method) {
+        case "scope_info":
         case "hello": {
+          if (request.method === "scope_info" && options.scopeSupport === "legacy") {
+            socket.write(
+              encodeFrame({
+                v: 1,
+                id: request.id,
+                ok: false,
+                error: { code: "authentication_failed" },
+              }),
+            );
+            break;
+          }
           if (options.handshake === "stall") break;
           const params = request.params as RequestParams["hello"];
           const context = {
@@ -133,6 +147,15 @@ function mockHelper(
             options.handshake === "wrong_proof"
               ? Buffer.alloc(32).toString("base64")
               : createProof(context, "helper", process.pid, instance);
+          if (request.method === "scope_info") {
+            reply(request, {
+              instance,
+              helperProof,
+              helperPid: process.pid,
+              ...(options.scopeSupport === "supported" && { scopedConsent: true }),
+            });
+            break;
+          }
           reply(request, {
             helperProof,
             instance: options.handshake === "wrong_instance" ? binding : instance,
@@ -156,7 +179,7 @@ function mockHelper(
                       ? "0000-0000-0000-0000-0000-0000-0000-0000"
                       : controllerFingerprint(params.controller.publicKey),
                 }
-              : { auth: "session" }),
+              : (options.helloGrant ?? { auth: "session" })),
           });
           break;
         }
@@ -222,6 +245,28 @@ function mockHelper(
 }
 
 describe("Computer Use Unix socket bridge", () => {
+  it.each([
+    "legacy",
+    "missing",
+  ] as const)("refuses a %s scope capability before sending hello", async (scopeSupport) => {
+    const helper = mockHelper({ scopeSupport });
+    await expect(helper.start({ scope: { scopeId: "chat-a" } })).rejects.toMatchObject({
+      code: "upgrade_required",
+    });
+    expect(helper.received.map(({ method }) => method)).toEqual(["scope_info"]);
+  });
+
+  it("negotiates scoped consent on the same socket before sending the requester claims", async () => {
+    const helper = mockHelper({ scopeSupport: "supported" });
+    const scope = { scopeId: "chat-a", chatName: "Private" };
+    const bridge = await helper.start({ scope });
+    expect(bridge.scopedConsent).toBe(true);
+    expect(helper.received).toMatchObject([
+      { method: "scope_info" },
+      { method: "hello", params: { scope } },
+    ]);
+  });
+
   it("creates a private one-use bootstrap and closes idempotently", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
@@ -329,6 +374,35 @@ describe("Computer Use Unix socket bridge", () => {
     await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
     expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
     expect(signed).toBe(false);
+  });
+
+  it("exposes session authorization from hello", async () => {
+    const bridge = await mockHelper().start();
+    expect(bridge.authorization).toBe("session");
+  });
+
+  it.each([
+    "persistent",
+    undefined,
+  ] as const)("rejects %s authorization from hello", async (auth) => {
+    const helper = mockHelper({ helloGrant: auth === undefined ? {} : { auth } });
+    await expect(helper.start()).rejects.toMatchObject({ code: "invalid_frame" });
+  });
+
+  it("exposes a persistent authorization from the controller grant", async () => {
+    const helper = mockHelper();
+    const controller = testController();
+    const next = helper.next("authorize");
+    const started = helper.start({ controller });
+    helper.reply(await next, {
+      auth: "persistent",
+      fingerprint: controllerFingerprint(controller.publicKey),
+      enrolled: false,
+      label: controller.label,
+      scope: controller.scope,
+      locale: "en",
+    });
+    expect((await started).authorization).toBe("persistent");
   });
 
   it("rejects a controller grant whose scope differs from the signed challenge", async () => {
@@ -476,6 +550,26 @@ describe("Computer Use Unix socket bridge", () => {
     notice("session_stopped");
     expect(await stopped).toMatchObject({ code: "session_stopped" });
     await input;
+  });
+
+  it("requests occluder metadata and retains it on an action failure", async () => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("act");
+    const code = "window_occluded";
+    const occluder = {
+      pid: 123,
+      app: "universalAccessAuthWarn",
+      layer: 3,
+      window: 18,
+      bounds: [0, 0, 1, 1],
+    };
+    const failure = expect(bridge.act(action)).rejects.toMatchObject({ code, occluder });
+    const request = await next;
+    expect(request.includeOccluder).toBe(true);
+    helper.write(encodeFrame({ v: 1, id: request.id, ok: false, error: { code, occluder } }));
+    await failure;
+    expect(bridge.closed).toBe(false);
   });
 
   it("correlates reverse-order replies for different methods and returns a raw screenshot", async () => {
@@ -812,8 +906,12 @@ it.skipIf(!canBuildNative)(
     ).rejects.toMatchObject({ code: "auth_failed" });
     await helperExit;
 
+    rs.stubEnv("HOME", root);
+    cleanups.push(() => rs.unstubAllEnvs());
     const host = new ComputerUseHost({
       deviceId: () => cloud.nodeId,
+      isOptedIn: () => true,
+      setOptedIn: () => {},
       discover: async () => appPath,
       launch: (options) => launch(options.controller, options),
     });
@@ -826,13 +924,20 @@ it.skipIf(!canBuildNative)(
         operation.release();
       }
     }
-    for (const certificateChain of [undefined, cloud.certificateChain]) {
+    const chat = { scope: { scopeId: "chat:design", chatName: "Design" } };
+    for (const [certificateChain, context] of [
+      [undefined, {}],
+      [cloud.certificateChain, {}],
+      [cloud.certificateChain, chat],
+    ] as const) {
       const controller = { publicKey: cloud.publicKey, certificateChain };
-      const first = await call("computer.request_access", { controller });
+      const first = await call("computer.request_access", { controller, ...context });
       if (!first.ok) throw new Error(first.error.code);
       const challenge = first.result as AuthorizationChallenge & {
         challengeId: string;
         hostPid: number;
+        requestId: string;
+        requestToken?: string;
       };
       expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
       if (certificateChain)
@@ -842,22 +947,57 @@ it.skipIf(!canBuildNative)(
         scope: "remote",
         ...(certificateChain && { nodeId: cloud.nodeId, peerId: cloud.peerId }),
       });
+      const credentials =
+        "scope" in context
+          ? { ...context, requestId: challenge.requestId, requestToken: challenge.requestToken }
+          : {};
+      if ("scope" in context) {
+        expect(challenge.requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(
+          await call("computer.request_access", {
+            ...context,
+            challengeId: challenge.challengeId,
+            signature: "wrong",
+          }),
+        ).toMatchObject({ error: { code: "not_found" } });
+      }
       const second = await call("computer.request_access", {
+        ...credentials,
         challengeId: challenge.challengeId,
         signature: cloud.sign(payload).toString("base64"),
       });
       expect(second).toMatchObject({ result: { status: "pending_consent" } });
+      if (second.ok) expect(second.result).not.toHaveProperty("requestToken");
       await expect
-        .poll(() => call("computer.status", {}))
+        .poll(() => call("computer.status", credentials))
         .toMatchObject({
           result: {
             status: "authorized",
             ...(certificateChain && { verifiedOrigin: "rome_cloud" }),
+            ...("scope" in context && { grantToken: expect.any(String) }),
           },
         });
       host.disconnect();
       await helperExit;
     }
+    const unsigned = await call("computer.request_access", chat);
+    if (!unsigned.ok) throw new Error(unsigned.error.code);
+    const { requestId, requestToken } = unsigned.result as {
+      requestId: string;
+      requestToken: string;
+    };
+    expect(requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    await expect
+      .poll(() => call("computer.status", { ...chat, requestId, requestToken }))
+      .toMatchObject({
+        result: {
+          status: "authorized",
+          grantToken: expect.any(String),
+          expiresAt: expect.any(Number),
+        },
+      });
+    host.disconnect();
+    await helperExit;
   },
   270_000,
 );

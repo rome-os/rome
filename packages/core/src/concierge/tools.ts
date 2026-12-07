@@ -50,7 +50,6 @@ import {
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
 import { answerBody } from "./conclusion.js";
-import { checkCopy } from "./copy-drift.js";
 import {
   ANSWER_MAX_CHARS,
   answerPart,
@@ -1016,32 +1015,7 @@ export async function buildConciergeTools(
     }
     said(chatId, turnId, text, isPrivate);
     await settleAnswered(target?.id, taskId);
-    // Observation only: the message has gone, so the check never holds up the turn.
-    void logCopy(chatId, text, taskId ?? context.getTurnReportedTask());
     return { id };
-  };
-
-  // A message that tells a task's result is checked against the task's
-  // answer: a block it copied should arrive exact. Observation only: the
-  // message is said already, and a failed check costs nothing.
-  const logCopy = async (chatId: string, text: string, taskId: string | undefined) => {
-    if (!taskId) return;
-    try {
-      const task = await tasks.repo.get(taskId);
-      if (!task?.sessionId) return;
-      const final = await finalAnswer(messages, taskChatPlace(task.sessionId));
-      const source = await finalAnswerText(webchatRepo, task.sessionId, final);
-      if (!source) return;
-      const check = checkCopy(text, source);
-      if (check.blocks === 0) return;
-      log.info(check.drifted.length > 0 ? "concierge.copy_drift" : "concierge.copy_checked", {
-        chatId,
-        taskChatId: task.sessionId,
-        ...check,
-      });
-    } catch (error) {
-      log.warn("concierge.copy_check_failed", { chatId, error: String(error) });
-    }
   };
 
   // A message answers the guardian message of this turn that it replies to,
@@ -2033,15 +2007,17 @@ export async function buildConciergeTools(
     {
       name: "topic_update",
       description:
-        "Change a Concierge chat's settings. In the main chat or a topic chat: its instructions, the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
-        "In a topic chat only, the same settings its Settings dialog shows: name renames it; addWorkingFolders and removeWorkingFolders change its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices, only when the guardian asks, such as 'add ~/code/rome on my Mac to this topic'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the topic's <working_folders> header lists it. " +
+        "Change a Concierge chat's settings, the same ones its Settings dialog shows, in the main chat or a topic chat. Its instructions: the rules, decisions and authorizations for the work started in that chat, which its <chat_instructions> header shows and its tasks follow. notes replaces the guardian's notes, in their own words (empty clears them); addDecisions records an authorization or a lasting correction; removeDecisions takes one out by its id. " +
+        "Its working folders, the places its tasks can work in, each a Rome project or a folder on one of the guardian's devices: addWorkingFolders and removeWorkingFolders change them, only when the guardian asks, such as 'add ~/code/rome on my Mac to this chat'. Name only the folders to add or remove: the rest of the list stays as it is, whatever this chat's header shows, so a folder someone added meanwhile is kept. To remove one, name it as the chat's <working_folders> header lists it. " +
+        "In a topic chat only: name renames it. The main chat keeps its name. " +
         "A device folder must be on a device that is online and allows remote execution when you add it. Fields you leave out stay. Answers the settings as they now are.",
       inputSchema: {
         type: "object",
         properties: {
           chatId: {
             type: "string",
-            description: "The topic chat. Defaults to the chat you are in.",
+            description:
+              "The Concierge chat, the main chat or a topic chat. Defaults to the chat you are in.",
           },
           name: { type: "string", description: "A short name for the chat, shown in the sidebar." },
           addWorkingFolders: {
@@ -2111,35 +2087,24 @@ export async function buildConciergeTools(
               "Not recorded: only this chat's own person, in their own message, can change its notes or decisions. Nothing was changed.",
             );
           }
-          const instructions =
-            args.notes !== undefined ||
-            args.addDecisions !== undefined ||
-            args.removeDecisions !== undefined;
-          const settings =
-            args.name !== undefined ||
-            args.addWorkingFolders !== undefined ||
-            args.removeWorkingFolders !== undefined;
-          if (!instructions && !settings) {
+          if (
+            args.notes === undefined &&
+            args.addDecisions === undefined &&
+            args.removeDecisions === undefined &&
+            args.name === undefined &&
+            args.addWorkingFolders === undefined &&
+            args.removeWorkingFolders === undefined
+          ) {
             throw new Error(
-              "Pass notes, addDecisions or removeDecisions, or for a topic chat name, addWorkingFolders or removeWorkingFolders.",
+              "Pass notes, addDecisions, removeDecisions, addWorkingFolders or removeWorkingFolders, or for a topic chat name.",
             );
           }
-          const topic = await service.topicChatSettings(chatId, owner);
-          if (!topic) {
-            // The main chat keeps instructions, and no other settings.
-            if (settings || !(await service.chatInstructionsOf(chatId, owner))) {
-              throw new Error(
-                `No topic chat ${chatId} of yours. The main chat keeps only instructions here; chat_list lists your topic chats.`,
-              );
-            }
-            const updated = await service.updateChatInstructions(chatId, owner, {
-              notes: args.notes,
-              addDecisions: args.addDecisions,
-              removeDecisions: args.removeDecisions,
-            });
-            return { chatId, ...updated };
+          if (!(await service.chatSettings(chatId, owner))) {
+            throw new Error(
+              `No Concierge chat ${chatId} of yours. chat_list lists your main chat and topic chats.`,
+            );
           }
-          const updated = await service.updateTopicChatSettings(chatId, owner, {
+          const updated = await service.updateChatSettings(chatId, owner, {
             name: args.name,
             addWorkingFolders: args.addWorkingFolders,
             removeWorkingFolders: args.removeWorkingFolders,

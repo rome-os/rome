@@ -131,3 +131,71 @@ export function desktopFolderPicker():
     ? (pick as (defaultPath?: string) => Promise<DesktopPickedFolder | null>)
     : null;
 }
+
+/** Why the Mac app refused a key pressed while recording, or why the saved key does not work. */
+export type DesktopQuickStartProblem =
+  | null
+  | { reason: "invalid" }
+  | { reason: "reserved"; label: string }
+  | { reason: "taken"; label: string };
+
+/** The quick start key as the Mac app holds it. */
+export interface DesktopQuickStartShortcut {
+  /** Null when the key is off. */
+  accelerator: string | null;
+  /** The key as macOS prints it, such as ⌥Space; null when off. */
+  label: string | null;
+  /** False when another app holds the key, so pressing it does nothing. */
+  registered: boolean;
+  /** True while the Mac app waits for a new key. */
+  recording: boolean;
+  problem: DesktopQuickStartProblem;
+}
+
+/**
+ * The Mac app's quick start key, which Settings shows and changes. The app
+ * records a new key itself from the keys this page gets, so the page sees
+ * none of them while it records, and tells the page what came of it.
+ */
+export interface DesktopQuickStartShortcutBridge {
+  /** Null where the app has no quick start. */
+  get(): Promise<DesktopQuickStartShortcut | null>;
+  /** Starts or ends recording. */
+  record(recording: boolean): Promise<DesktopQuickStartShortcut>;
+  turnOff(): Promise<DesktopQuickStartShortcut>;
+  onChange(callback: (shortcut: DesktopQuickStartShortcut) => void): () => void;
+}
+
+/** The quick start key's bridge, or null in a browser or an app without it. */
+export function desktopQuickStartShortcut(): DesktopQuickStartShortcutBridge | null {
+  if (!isElectronShell()) return null;
+  const bridge = (window.rome as { quickStartShortcut?: Partial<DesktopQuickStartShortcutBridge> })
+    .quickStartShortcut;
+  return typeof bridge?.get === "function" &&
+    typeof bridge.record === "function" &&
+    typeof bridge.turnOff === "function" &&
+    typeof bridge.onChange === "function"
+    ? (bridge as DesktopQuickStartShortcutBridge)
+    : null;
+}
+
+export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
+export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
+export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
+  notificationsPreference: boolean;
+  notificationsRequested: boolean;
+  computerUseDeviceEnabled: boolean;
+};
+
+export interface DesktopMacPermissionsBridge {
+  getAll(): Promise<MacPermissions>;
+  request(id: MacPermissionId): Promise<void>;
+  openSystemSettings(id: MacPermissionId): Promise<void>;
+  onChange(callback: (status: MacPermissions) => void): () => void;
+}
+
+export function desktopMacPermissions(): DesktopMacPermissionsBridge | undefined {
+  if (typeof window === "undefined") return;
+  return (window.rome as { macPermissions?: DesktopMacPermissionsBridge } | undefined)
+    ?.macPermissions;
+}

@@ -47,6 +47,7 @@ const tree = {
 };
 
 const params: RequestParams = {
+  scope_info: { nonce: mac, proof: mac },
   hello: {
     nonce: mac,
     proof: mac,
@@ -68,6 +69,7 @@ const params: RequestParams = {
 };
 
 const results = {
+  scope_info: { instance, helperPid: 123, helperProof: mac, scopedConsent: true },
   hello: { instance, helperPid: 123, helperProof: mac, auth: "session", locale: "ja" },
   authorize: {
     auth: "persistent",
@@ -100,6 +102,7 @@ const results = {
 };
 
 const invalidParams = {
+  scope_info: [undefined, { nonce: mac }, { proof: mac }],
   hello: [
     { nonce: mac.replace("/", "_"), proof: mac },
     { nonce: mac.slice(0, -1), proof: mac },
@@ -138,12 +141,18 @@ const invalidParams = {
 } satisfies Record<Method, unknown[]>;
 
 const invalidResults = {
+  scope_info: [
+    { ...results.scope_info, helperProof: "invalid" },
+    { ...results.scope_info, scopedConsent: "yes" },
+  ],
   hello: [
     { ...results.hello, helperPid: -1 },
     { ...results.hello, access: { status: "authorized" } },
     { ...results.hello, instance: 123 },
     { ...results.hello, helperProof: "short" },
+    { ...results.hello, auth: "always" },
     { ...results.hello, auth: "persistent" },
+    { instance, helperPid: 123, helperProof: mac, locale: "ja" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
     { ...results.hello, status: "challenge_required", challenge: mac, fingerprint },
@@ -210,6 +219,45 @@ describe("Computer Use v1 protocol", () => {
     for (const result of invalidResults[method]) {
       expect(() => parseResponse({ ...message, result }, method)).toThrow("invalid_frame");
     }
+  });
+
+  it("validates optional occluder metadata on window_occluded", () => {
+    const legacy = { v: 1, id: "1", ok: false, error: { code: "window_occluded" } };
+    const occluder = {
+      pid: 123,
+      app: "universalAccessAuthWarn",
+      layer: 0,
+      window: 18,
+      bounds: [-200, 50, 120, 100],
+    };
+    expect(parseResponse(legacy, "act")).toEqual(legacy);
+    for (const value of [
+      occluder,
+      { ...occluder, bundleId: "com.apple.universalAccessAuthWarn" },
+    ]) {
+      const reply = { ...legacy, error: { ...legacy.error, occluder: value } };
+      expect(parseResponse(reply, "act")).toEqual(reply);
+      expect(() => parseResponse(reply, "status")).toThrow("invalid_frame");
+      expect(() => parseResponse(reply)).toThrow("invalid_frame");
+    }
+    for (const value of [
+      null,
+      { ...occluder, pid: 0 },
+      { ...occluder, app: "" },
+      { ...occluder, bundleId: 123 },
+      { ...occluder, layer: 0.5 },
+      { ...occluder, window: 0x100000000 },
+      { ...occluder, bounds: [0, 0, 100] },
+      { ...occluder, bounds: [0, 0, 0, 100] },
+      { ...occluder, title: "Private alert title" },
+    ]) {
+      expect(() =>
+        parseResponse({ ...legacy, error: { ...legacy.error, occluder: value } }, "act"),
+      ).toThrow("invalid_frame");
+    }
+    expect(() => parseResponse({ ...legacy, error: { code: "busy", occluder } }, "act")).toThrow(
+      "invalid_frame",
+    );
   });
 
   it("bounds IDs and action values by UTF-8 byte length", () => {

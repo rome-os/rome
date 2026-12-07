@@ -1,10 +1,12 @@
 import { clearChatDraft } from "./chat-draft-storage";
+import { clearPinnedMessages } from "./pinned-message-storage";
+import { fetchJson } from "./fetch-json";
 import type {
   DeviceFilesResponse,
   DeviceFolderCreate,
   DeviceFolderCreated,
 } from "@rome/api-types/devices";
-import type { TopicChatSettings, TopicChatSettingsUpdate } from "@rome/api-types/concierge";
+import type { ConciergeChatSettings, ConciergeChatSettingsUpdate } from "@rome/api-types/concierge";
 import type {
   AgentCatalogGroup,
   ApprovalRecord,
@@ -179,30 +181,30 @@ export async function renameSession(sessionId: string, name: string): Promise<Ch
   return jsonOrThrow<ChatSession>(res);
 }
 
-/** A topic chat's settings: its name and working folders. */
-export async function getTopicChatSettings(chatId: string): Promise<TopicChatSettings> {
+/** A Concierge chat's settings, the main chat's or a topic chat's: its name, working folders and instructions. */
+export async function getChatSettings(chatId: string): Promise<ConciergeChatSettings> {
   const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
     credentials: "include",
   });
-  return jsonOrThrow<TopicChatSettings>(res);
+  return jsonOrThrow<ConciergeChatSettings>(res);
 }
 
 /**
- * Changes a topic chat's settings. Fields left out stay; `workingFolders`
+ * Changes a Concierge chat's settings. Fields left out stay; `workingFolders`
  * replaces the whole list. Rejects with the server's reason for a value that
  * fails its check, such as a device that is offline.
  */
-export async function updateTopicChatSettings(
+export async function updateChatSettings(
   chatId: string,
-  update: TopicChatSettingsUpdate,
-): Promise<TopicChatSettings> {
+  update: ConciergeChatSettingsUpdate,
+): Promise<ConciergeChatSettings> {
   const res = await fetch(`/api/concierge/chats/${encodeURIComponent(chatId)}/settings`, {
     method: "PATCH",
     credentials: "include",
     headers: JSON_HEADERS,
     body: JSON.stringify(update),
   });
-  return jsonOrThrow<TopicChatSettings>(res);
+  return jsonOrThrow<ConciergeChatSettings>(res);
 }
 
 /** Store the model an open chat runs on from its next turn. "auto" clears it. */
@@ -249,11 +251,19 @@ function shareInFlight<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 
 export function getSession(sessionId: string): Promise<ChatSession | null> {
-  return shareInFlight(`session:${sessionId}`, async () => {
-    const res = await fetch(`/api/chat/sessions/${sessionId}`, { credentials: "include" });
-    if (res.status === 404) return null;
-    return jsonOrThrow<ChatSession>(res);
+  return shareInFlight(`session:${sessionId}`, () => readSession(sessionId));
+}
+
+/**
+ * Chat `sessionId` read now, never from a read already in flight, which may
+ * have been asked before what the caller waits for; null when it is gone.
+ */
+export async function readSession(sessionId: string): Promise<ChatSession | null> {
+  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+    credentials: "include",
   });
+  if (res.status === 404) return null;
+  return jsonOrThrow<ChatSession>(res);
 }
 
 /**
@@ -565,6 +575,7 @@ export async function deleteSession(
   // A chat that was already gone is gone too, for every list that still shows it.
   if (res.ok || res.status === 404) {
     clearChatDraft(sessionId);
+    clearPinnedMessages(sessionId);
     window.dispatchEvent(new CustomEvent(CHAT_SESSION_DELETED_EVENT, { detail: sessionId }));
   }
 }
@@ -831,6 +842,13 @@ export async function interruptTurn(turnId: string): Promise<Response> {
     method: "POST",
     credentials: "include",
   });
+}
+
+export function cancelComputerAccess(sessionId: string, messageId: string, fallback: string) {
+  return fetchJson<void>(
+    `/api/chat/sessions/${encodeURIComponent(sessionId)}/computer-access/${encodeURIComponent(messageId)}/cancel`,
+    { method: "POST", fallback },
+  );
 }
 
 export async function fetchApproval(approvalId: string): Promise<ApprovalRecord | null> {

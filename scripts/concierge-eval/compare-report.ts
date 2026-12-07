@@ -50,7 +50,7 @@ export interface FollowUpResult {
   chatReads?: number;
 }
 
-/** What the Concierge's messages after a task's answer copied from it (concierge/copy-drift.ts). */
+/** What the Concierge's messages after a task's answer copied from it (copy-drift.ts). */
 export interface CopyResult {
   /** Fenced, quoted and table blocks in those messages. */
   blocks: number;
@@ -58,8 +58,6 @@ export interface CopyResult {
   exact: number;
   /** Blocks that nearly match one of a task's answer but differ, with how alike they are. */
   drifted: number[];
-  /** `concierge.copy_drift` lines the stack logged for the chat. */
-  logged: number;
 }
 
 /** One Concierge turn's context, from its timed log line. */
@@ -482,7 +480,7 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
     "",
     "Accuracy: what the owner saw over the whole chat, checked against every task's answers and linked documents. Missed: must-know points they never saw. Wrong: statements the output contradicts. Absolutes: hedges stated as settled.",
     "",
-    "| Config | Runs judged | Missed | Wrong | Absolutes | Task answers | Answer chars p50 / max | Answers linking a document | Follow-ups as wanted | Result → message p50 / p95 s | Copied blocks exact / drifted / logged | Context max | Rise per result p50 | Compactions |",
+    "| Config | Runs judged | Missed | Wrong | Absolutes | Task answers | Answer chars p50 / max | Answers linking a document | Follow-ups as wanted | Result → message p50 / p95 s | Copied blocks exact / drifted | Context max | Rise per result p50 | Compactions |",
     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const config of configs) {
@@ -498,7 +496,7 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
     const all = concierge.filter((r) => r.config === config);
     const waits = all.flatMap((r) => r.resultLatencyMs ?? []);
     const copied = all.flatMap((r) => (r.copy ? [r.copy] : []));
-    const copySum = (key: "blocks" | "exact" | "logged") => copied.reduce((n, c) => n + c[key], 0);
+    const copySum = (key: "blocks" | "exact") => copied.reduce((n, c) => n + c[key], 0);
     const drifted = copied.reduce((n, c) => n + c.drifted.length, 0);
     const tokens = all.flatMap((r) =>
       (r.context ?? []).flatMap((p) => (p.tokens === null ? [] : [p.tokens])),
@@ -510,7 +508,7 @@ export function accuracyMarkdown(runs: CompareRun[]): string {
     const wait = median(waits);
     const p95 = quantile95(waits);
     lines.push(
-      `| ${config} | ${judged.length}/${mine.length} | ${sum("missed")} | ${sum("wrong")} | ${sum("absolutes")} | ${answers.length} | ${fmt(median(lengths), 0)} / ${lengths.length ? Math.max(...lengths) : "–"} | ${linking} task(s) | ${follow.length ? `${asWanted}/${follow.length}` : "–"} | ${fmt(wait === null ? null : wait / 1000)} / ${fmt(p95 === null ? null : p95 / 1000)} | ${copied.length ? `${copySum("exact")}/${copySum("blocks")} / ${drifted} / ${copySum("logged")}` : "–"} | ${tokens.length ? Math.max(...tokens) : "–"} | ${fmt(median(rises), 0)} | ${all.reduce((n, r) => n + compactions(r.context ?? []), 0)} |`,
+      `| ${config} | ${judged.length}/${mine.length} | ${sum("missed")} | ${sum("wrong")} | ${sum("absolutes")} | ${answers.length} | ${fmt(median(lengths), 0)} / ${lengths.length ? Math.max(...lengths) : "–"} | ${linking} task(s) | ${follow.length ? `${asWanted}/${follow.length}` : "–"} | ${fmt(wait === null ? null : wait / 1000)} / ${fmt(p95 === null ? null : p95 / 1000)} | ${copied.length ? `${copySum("exact")}/${copySum("blocks")} / ${drifted}` : "–"} | ${tokens.length ? Math.max(...tokens) : "–"} | ${fmt(median(rises), 0)} | ${all.reduce((n, r) => n + compactions(r.context ?? []), 0)} |`,
     );
   }
   lines.push(

@@ -83,13 +83,32 @@ describe("github shell integration", () => {
     );
   });
 
-  it("logs gh out on disconnect", async () => {
-    await clearGithubShellIntegrationForProvider("github");
+  it("configures gh with a GitHub App user access token the same way", async () => {
+    await syncGithubShellIntegrationForProvider("github_app", { accessToken: "ghu_test_token" });
+
+    expect(childProcess.spawn).toHaveBeenNthCalledWith(
+      1,
+      "gh",
+      ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
+      expect.any(Object),
+    );
+  });
+
+  it("leaves gh alone for a provider that isn't GitHub", async () => {
+    await syncGithubShellIntegrationForProvider("google", { accessToken: "ya29" });
+
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
+    await clearGithubShellIntegrationForProvider(provider);
 
     expect(childProcess.spawn).toHaveBeenCalledWith(
       "gh",
-      ["auth", "logout", "--hostname", "github.com", "--yes"],
-      expect.any(Object),
+      ["auth", "logout", "--hostname", "github.com"],
+      expect.objectContaining({
+        env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
+      }),
     );
   });
 });

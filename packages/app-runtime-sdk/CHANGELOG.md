@@ -1,5 +1,12 @@
 # @rome-os/app-runtime
 
+## [0.11.10](https://github.com/rome-os/rome/compare/app-runtime-v0.11.9...app-runtime-v0.11.10) (2026-12-05)
+
+
+### Features
+
+* **chat:** update approval cards live instead of polling them ([#3069](https://github.com/rome-os/rome/issues/3069)) ([0e46fd0](https://github.com/rome-os/rome/commit/0e46fd0068bfde1db2807262a23fcd19d14263e6))
+
 ## [0.11.9](https://github.com/rome-os/rome/compare/app-runtime-v0.11.8...app-runtime-v0.11.9) (2026-11-30)
 
 

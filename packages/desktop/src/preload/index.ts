@@ -1,5 +1,42 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopLocale } from "../main/locale";
+import type { MacSetupAction } from "../main/mac-onboarding";
+import type { MacPermissionId, MacPermissions } from "../main/mac-permissions";
+import { MAC_PERMISSION_PAGE_ARGUMENT } from "../mac-permissions-bridge";
+
+const onboardingPage =
+  process.platform === "darwin" &&
+  process.isMainFrame &&
+  location.protocol === "file:" &&
+  process.argv.includes(MAC_PERMISSION_PAGE_ARGUMENT + location.href);
+
+// Keep `window.rome.macPermissions` absent on non-instance pages so only the active Rome shows This Mac.
+// The window can choose a Rome after launch, so main supplies the current origin check.
+const permissionDashboard =
+  process.platform === "darwin" &&
+  process.isMainFrame &&
+  (location.protocol === "https:" || location.protocol === "http:") &&
+  ipcRenderer.sendSync("macPermissions:isDashboard") === true;
+
+function requireDashboardUserClick(): Promise<never> | undefined {
+  if (!onboardingPage && !globalThis.navigator?.userActivation?.isActive) {
+    return Promise.reject(new Error("A user click is required to change Mac permissions"));
+  }
+}
+
+const macPermissions = {
+  getAll: (): Promise<MacPermissions> => ipcRenderer.invoke("macPermissions:getAll"),
+  request: (id: MacPermissionId): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:request", id),
+  openSystemSettings: (id: MacPermissionId): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:openSystemSettings", id),
+  onChange: (callback: (status: MacPermissions) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: MacPermissions) =>
+      callback(status);
+    ipcRenderer.on("macPermissions:changed", listener);
+    return () => ipcRenderer.removeListener("macPermissions:changed", listener);
+  },
+};
 
 /**
  * This computer as a device of the signed-in account. The open Rome's
@@ -34,6 +71,27 @@ const apps = {
 };
 
 /**
+ * The quick start key, for the open Rome's Settings. Main answers only that
+ * Rome's top frame. `get` is null where the app has no quick start.
+ */
+const quickStartShortcut = {
+  get: (): Promise<QuickStartShortcut | null> => ipcRenderer.invoke("quickStart:get"),
+  /**
+   * Starts or ends recording. While it records, main takes the keys pressed in
+   * this page as the new key, and the page gets none of them.
+   */
+  record: (recording: boolean): Promise<QuickStartShortcut> =>
+    ipcRenderer.invoke("quickStart:record", recording),
+  turnOff: (): Promise<QuickStartShortcut> => ipcRenderer.invoke("quickStart:turnOff"),
+  onChange: (callback: (shortcut: QuickStartShortcut) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, shortcut: QuickStartShortcut) =>
+      callback(shortcut);
+    ipcRenderer.on("quickStart:changed", listener);
+    return () => ipcRenderer.removeListener("quickStart:changed", listener);
+  },
+};
+
+/**
  * This computer's local audit log, for the app's own audit window. Never part of what
  * other pages get below: main also refuses these channels to any page that is not `file:`.
  */
@@ -62,6 +120,19 @@ const audit = {
 const api = {
   device,
   audit,
+
+  locale: {
+    get: (): Promise<DesktopLocale> => ipcRenderer.invoke("locale:get"),
+  },
+  ...(onboardingPage
+    ? {
+        onboarding: {
+          completeMacSetup: (action: MacSetupAction): Promise<void> =>
+            ipcRenderer.invoke("onboarding:completeMacSetup", action),
+        },
+        macPermissions,
+      }
+    : {}),
 
   settings: {
     get: (key: string): Promise<string | null> => ipcRenderer.invoke("settings:get", key),
@@ -112,7 +183,13 @@ const api = {
   },
 
   on: (channel: string, callback: (...args: unknown[]) => void) => {
-    const validChannels = ["updater:status", "runtime:status", "device:status"];
+    const validChannels = [
+      "updater:status",
+      "runtime:status",
+      "device:status",
+      "locale:changed",
+      ...(onboardingPage ? ["macPermissions:changed"] : []),
+    ];
     if (validChannels.includes(channel)) {
       const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args);
       ipcRenderer.on(channel, listener);
@@ -129,7 +206,8 @@ const api = {
 // only for the Rome this launch opened. Main refuses everything else.
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
-// `apps` is macOS only, where an app can sit on the Desktop as its own app.
+// `apps` is macOS only, where an app can sit on the Desktop as its own app,
+// and so is `quickStartShortcut`, which Settings uses to change the quick start key.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -139,7 +217,8 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut } : {}),
+        ...(permissionDashboard ? { macPermissions } : {}),
       },
 );
 
@@ -159,6 +238,18 @@ if (document.readyState === "loading") {
   applyShellHints();
 }
 
+interface QuickStartShortcut {
+  accelerator: string | null;
+  label: string | null;
+  registered: boolean;
+  recording: boolean;
+  problem:
+    | null
+    | { reason: "invalid" }
+    | { reason: "reserved"; label: string }
+    | { reason: "taken"; label: string };
+}
+
 interface RuntimeStatus {
   phase: string;
   title: string;
@@ -166,6 +257,7 @@ interface RuntimeStatus {
   primaryAction: string;
   dashboardUrl: string;
   lastError: string | null;
+  macSetup?: true;
 }
 
 interface UpdateStatus {

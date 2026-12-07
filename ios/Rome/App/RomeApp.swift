@@ -142,6 +142,7 @@ struct RootView: View {
                 MainShell(workspace: workspace)
                     .environment(\.assetLoader) { [backend = workspace.backend] path, width in try await backend.asset(path: path, width: width) }
                     .environment(\.apiFileLoader) { [backend = workspace.backend] path, query in try await backend.apiFile(path: path, query: query) }
+                    .environment(\.instancePictures, InstancePictures(backend: workspace.backend))
                     .environment(\.instanceOrigin, workspace.backend.origin)
                     .id(ObjectIdentifier(workspace))
                     .transition(.opacity)

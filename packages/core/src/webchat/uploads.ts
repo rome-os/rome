@@ -1,5 +1,7 @@
 import { basename } from "node:path";
-import { storeAssetBytes } from "../assets/store.js";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
+import { withoutLocation } from "../assets/image-location.js";
+import { AssetTooLargeError, storeAssetBytes } from "../assets/store.js";
 
 export interface WebchatIncomingUpload {
   name: string;
@@ -48,19 +50,32 @@ function encodeMarkdownDestination(path: string): string {
     .join("/");
 }
 
+/** The files of one message add up to more than `MAX_MESSAGE_UPLOAD_BYTES`. */
+export class UploadsTooLargeError extends AssetTooLargeError {
+  constructor(maxBytes: number) {
+    super("", maxBytes);
+    this.message = `The files of one message add up to more than ${Math.round(maxBytes / (1024 * 1024))} MB`;
+  }
+}
+
 /**
  * Copy each upload into the asset store: a new random name every time, so two
- * pastes of `image.png` never meet. `maxBytes` caps one file (default
- * `MAX_ASSET_BYTES`); a larger one rejects with `AssetTooLargeError`.
+ * pastes of `image.png` never meet. A picture is stored without its GPS
+ * position (`withoutLocation`). `maxBytes` caps one file (default
+ * `MAX_ASSET_BYTES`); a larger one rejects with `AssetTooLargeError`, and
+ * files adding up to more than `MAX_MESSAGE_UPLOAD_BYTES` reject with
+ * `UploadsTooLargeError` before any is stored.
  */
 export async function saveWebchatUploads(
   uploads: WebchatIncomingUpload[],
   options: { maxBytes?: number } = {},
 ): Promise<SavedWebchatUpload[]> {
+  const total = uploads.reduce((sum, upload) => sum + upload.data.length, 0);
+  if (total > MAX_MESSAGE_UPLOAD_BYTES) throw new UploadsTooLargeError(MAX_MESSAGE_UPLOAD_BYTES);
   const savedUploads: SavedWebchatUpload[] = [];
   for (const upload of uploads) {
     const name = sanitizeUploadFileName(upload.name);
-    const stored = await storeAssetBytes(upload.data, name, options);
+    const stored = await storeAssetBytes(withoutLocation(upload.data), name, options);
     savedUploads.push({
       name,
       mimeType: upload.mimeType,

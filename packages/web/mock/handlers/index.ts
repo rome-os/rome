@@ -22,12 +22,18 @@ import type {
 } from "@rome/api-types/trace-segments";
 import { http, HttpResponse } from "msw";
 import {
+  type ComputerAccessPart,
+  computerAccessPartSchema,
+  isComputerAccessPending,
+} from "@rome/api-types/chat";
+import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
   type ConciergeChatStartRequest,
   type ConciergeChatWorkResponse,
-  type TopicChatSettings,
-  type TopicChatSettingsUpdate,
+  type ChatInstructions,
+  type ConciergeChatSettings,
+  type ConciergeChatSettingsUpdate,
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
@@ -107,6 +113,7 @@ import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
 import { chatOutputHandlers, outputProjectFolder } from "./chat-outputs";
 import { routineHandlers } from "./routines";
+import { publishMockChatMessage } from "./live-events";
 import { sessionQueryHandlers } from "./sessions";
 import { MOCK_OUTAGE_ID, pickerDevices, settingsHandlers } from "./settings";
 import { recordedAppHandlers } from "./recorded-apps";
@@ -450,7 +457,42 @@ const afternoon = (
 // unreachable in mock mode. Worked queries: "roadmap" is content-only for both
 // chats that mention it, and "brief" matches one title *and* its transcript,
 // which is the session that keeps its title rank and gains a snippet.
+const computerAccessExamples = {
+  pending: { status: "pending_consent", revision: 1 },
+  permissions: {
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility", "screen_recording"],
+    guideOpened: true,
+  },
+  "guide-unavailable": {
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["screen_recording"],
+    guideOpened: false,
+  },
+  authorized: { status: "authorized", revision: 3 },
+  denied: { status: "consent_denied", revision: 2 },
+  "prompt-expired": { status: "consent_expired", revision: 2 },
+  "permissions-expired": { status: "permissions_expired", revision: 3, missing: ["accessibility"] },
+  cancelled: { status: "cancelled", revision: 2 },
+  inactive: { status: "not_found" },
+  timeout: { status: "deadline_passed", revision: 1 },
+} satisfies Record<string, Omit<ComputerAccessPart, "type" | "deviceId" | "requestId">>;
+
+const computerAccessChats = Object.entries(computerAccessExamples).map(([name, state]) => {
+  const id = `mock-computer-access-${name}`;
+  return {
+    id,
+    name: `Computer Use · ${name.replaceAll("-", " ")}`,
+    messages: turn(id, 1, "2026-08-01T10:00:00Z", "Type today’s date in TextEdit.", [
+      { type: "computer_access", deviceId: "mock-mac", requestId: id, ...state },
+    ]),
+  };
+});
+
 const transcripts: Record<string, ChatMessage[]> = {
+  ...Object.fromEntries(computerAccessChats.map(({ id, messages }) => [id, messages])),
   // The later turns cover the message shapes the Concierge sends: a short
   // answer, and long ones with a table, many links, a digest and a forward.
   [CONCIERGE_CHAT_ID]: [
@@ -1296,6 +1338,7 @@ const chatSessions: ChatSession[] = [
     pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
+  ...computerAccessChats.map((chat) => session(chat.id, chat.name)),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {
@@ -1348,6 +1391,40 @@ const topicChatUnread: Record<string, number> = { "mock-topic-travel": 2 };
 const topicWorkingFolders: Record<string, WorkingFolder[]> = {
   "mock-topic-travel": [{ kind: "project", path: "garden-plans" }],
 };
+
+/** Each Concierge chat's instructions, kept in memory: the travel topic has two decisions. */
+const chatInstructions: Record<string, ChatInstructions> = {
+  "mock-topic-travel": {
+    notes: "Check with me before booking anything.",
+    decisions: [
+      {
+        id: "d-metric",
+        text: "Use metric units",
+        source: "以后都用公制",
+        at: "2025-11-28T09:00:00.000Z",
+      },
+      {
+        id: "d-hotels",
+        text: "May book hotels under $200 a night",
+        source: "200 以下的酒店直接订",
+        scope: "authorization",
+        at: "2026-12-03T09:00:00.000Z",
+      },
+    ],
+  },
+};
+
+/** A Concierge chat's settings as the server answers them; the main chat is always "Main chat". */
+function mockChatSettings(chat: { id: string; name: string }): ConciergeChatSettings {
+  const instructions = chatInstructions[chat.id] ?? { notes: "", decisions: [] };
+  return {
+    name: chat.id === CONCIERGE_CHAT_ID ? "Main chat" : chat.name,
+    workingFolders: topicWorkingFolders[chat.id] ?? [],
+    notes: instructions.notes,
+    decisions: instructions.decisions,
+    canChangeInstructions: true,
+  };
+}
 
 /** Working folders as a client sends them, stored with their device's name. */
 function storedFolders(folders: WorkingFolderInput[]): WorkingFolder[] {
@@ -1802,27 +1879,41 @@ export const handlers = [
   http.get("/api/concierge/chats/:chatId/follows-and-tasks", () =>
     HttpResponse.json({ follows: [], openTasks: [] } satisfies ConciergeChatWorkResponse),
   ),
-  // A topic chat's Settings: its name and working folders, kept in memory.
+  // A Concierge chat's Settings, the main chat's or a topic chat's: its name,
+  // working folders and instructions, kept in memory.
   http.get("/api/concierge/chats/:chatId/settings", ({ params }) => {
     const chat = chatSessions.find((s) => s.id === params.chatId);
-    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
-    return HttpResponse.json({
-      name: chat.name,
-      workingFolders: topicWorkingFolders[chat.id] ?? [],
-    } satisfies TopicChatSettings);
+    if (!chat) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.json(mockChatSettings(chat));
   }),
   http.patch("/api/concierge/chats/:chatId/settings", async ({ params, request }) => {
     const chat = chatSessions.find((s) => s.id === params.chatId);
-    if (!chat || chat.id === CONCIERGE_CHAT_ID) return new HttpResponse(null, { status: 404 });
-    const body = (await request.json()) as TopicChatSettingsUpdate;
+    if (!chat) return new HttpResponse(null, { status: 404 });
+    const body = (await request.json()) as ConciergeChatSettingsUpdate;
+    if (body.name !== undefined && chat.id === CONCIERGE_CHAT_ID) {
+      return HttpResponse.json(
+        { error: "The main chat keeps its name", code: "invalid" },
+        { status: 400 },
+      );
+    }
+    const instructions = (chatInstructions[chat.id] ??= { notes: "", decisions: [] });
+    if (body.expectedNotes !== undefined && body.expectedNotes !== instructions.notes) {
+      return HttpResponse.json(
+        { error: "The instructions changed since they were read.", code: "conflict" },
+        { status: 409 },
+      );
+    }
     if (body.name) chat.name = body.name;
     if (body.workingFolders) {
       topicWorkingFolders[chat.id] = storedFolders(body.workingFolders);
     }
-    return HttpResponse.json({
-      name: chat.name,
-      workingFolders: topicWorkingFolders[chat.id] ?? [],
-    } satisfies TopicChatSettings);
+    if (body.notes !== undefined) instructions.notes = body.notes.trim();
+    if (body.removeDecisions) {
+      instructions.decisions = instructions.decisions.filter(
+        (decision) => !body.removeDecisions?.includes(decision.id),
+      );
+    }
+    return HttpResponse.json(mockChatSettings(chat));
   }),
   // Held open without events: mock mode runs no turns, so no chat's activity changes.
   http.get("/api/concierge/activity/events", () => {
@@ -1871,6 +1962,28 @@ export const handlers = [
       ? HttpResponse.json({ ok: true })
       : HttpResponse.json({ error: "No open card in that message" }, { status: 409 }),
   ),
+  http.post("/api/chat/sessions/:sessionId/computer-access/:messageId/cancel", ({ params }) => {
+    const message = transcripts[String(params.sessionId)]?.find(
+      (row) => row.id === params.messageId,
+    );
+    const part = message && computerAccessPartSchema.safeParse(JSON.parse(message.content)[0]).data;
+    if (!message || !part)
+      return HttpResponse.json({ error: "Computer Use request not found" }, { status: 404 });
+    if (!isComputerAccessPending(part.status)) {
+      return HttpResponse.json({ error: "This request is no longer pending" }, { status: 409 });
+    }
+    message.content = JSON.stringify([
+      {
+        type: part.type,
+        deviceId: part.deviceId,
+        requestId: part.requestId,
+        status: "cancelled",
+        revision: (part.revision ?? 0) + 1,
+      } satisfies ComputerAccessPart,
+    ]);
+    publishMockChatMessage(message);
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.get("/api/chat/sessions/:sessionId/messages", ({ params, request }) => {
     const messages = transcripts[String(params.sessionId)];
     if (!messages) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });

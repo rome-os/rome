@@ -2,8 +2,18 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { BrowserWindow } from "electron";
 
+const navigation = rs.hoisted(() => ({
+  loadFile: rs.fn(async () => {}),
+  loadURL: rs.fn(async () => {}),
+}));
+
 rs.mock("electron", () => ({
-  BrowserWindow: class {},
+  BrowserWindow: class {
+    webContents = { setWindowOpenHandler: rs.fn(), on: rs.fn() };
+    on = rs.fn();
+    loadFile = navigation.loadFile;
+    loadURL = navigation.loadURL;
+  },
   session: { defaultSession: { webRequest: { onHeadersReceived: rs.fn() } } },
   shell: { openExternal: rs.fn() },
 }));
@@ -12,9 +22,40 @@ rs.mock("./lifecycle", () => ({ isQuitting: () => false }));
 import {
   clearDashboardLanguagePreference,
   contentSecurityPolicy,
+  createMainWindow,
   loadFailureAction,
   policyAppliesTo,
 } from "./window";
+import { ONBOARDING_HTML } from "./ipc-trust";
+import { createMacOnboarding } from "./mac-onboarding";
+import type { Runtime } from "./runtime/runtime";
+
+it("opens setup when a relaunched window already has a ready Rome and pending setup", async () => {
+  const data = new Map<string, string>();
+  const settings = {
+    read: (key: string) => data.get(key) ?? null,
+    write: (key: string, value: string) => {
+      data.set(key, value);
+    },
+    remove: (key: string) => {
+      data.delete(key);
+    },
+  };
+  const dashboardUrl = "https://work.romeos.cc";
+  const runtime = { getDashboardUrl: () => dashboardUrl, isReady: () => true } as Runtime;
+  const open = () =>
+    createMainWindow(runtime, { macSetupDue: createMacOnboarding("darwin", settings).isDue });
+
+  // A signed-in upgrade already has a ready runtime and no setup intent.
+  await open();
+  expect(navigation.loadURL).toHaveBeenCalledExactlyOnceWith(dashboardUrl);
+  expect(navigation.loadFile).not.toHaveBeenCalled();
+
+  createMacOnboarding("darwin", settings).signedInFromWelcome();
+  await open();
+  expect(navigation.loadFile).toHaveBeenCalledExactlyOnceWith(ONBOARDING_HTML);
+  expect(navigation.loadURL).toHaveBeenCalledTimes(1);
+});
 
 it("clears a pending language choice from the dashboard before sign-out", async () => {
   const origin = "https://ray.romeos.cc";

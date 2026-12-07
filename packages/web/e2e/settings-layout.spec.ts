@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const tabs = ["appearance", "connections", "ai-tools", "advanced"];
+const tabs = ["general", "connections", "ai-tools", "advanced"];
 
 for (const width of [390, 1440]) {
   test(`Settings keeps its header and controls inside the viewport at ${width}px`, async ({
@@ -15,6 +15,10 @@ for (const width of [390, 1440]) {
     // renders the main chat behind the dialog, and five of them exceed the
     // test timeout on a shared runner.
     await page.goto(`/settings/${tabs[0]}`);
+    // The first wait covers the cold load: the app boots and the main chat
+    // renders behind the dialog. On a shared runner that passes the 5 s
+    // default, so it gets the cold-load budget the other specs use.
+    await expect(heading).toBeVisible({ timeout: 30_000 });
     for (const tab of tabs) {
       if (tab !== tabs[0]) await dialog.locator(`nav a[href="/settings/${tab}"]`).click();
       await expect(heading).toBeVisible();
@@ -61,7 +65,11 @@ for (const width of [390, 1440]) {
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
     await page.goto("/settings/connections/github");
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByRole("heading", { name: "GitHub", exact: true })).toBeVisible();
+    // The cold load, as above; the detail also waits for the connections,
+    // which took 7 s in all on a shared runner.
+    await expect(dialog.getByRole("heading", { name: "GitHub", exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
     await dialog.getByRole("button", { name: "Connections", exact: true }).click();
     await expect(page).toHaveURL(/\/settings\/connections$/);
     await page.goBack();

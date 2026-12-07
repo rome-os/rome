@@ -1,7 +1,9 @@
 // Bringing GitHub's events to Rome: one webhook per repository or
 // organization, merged with the events it already sends, under a lock so two
 // follows never race on one hook. A follow watches a repository; a `defer`
-// may wait on a repository or an organization.
+// may wait on a repository or an organization. When GitHub is connected by
+// repository, a repository's events come through Rome's GitHub App instead
+// (app-watch.ts), and no webhook is touched.
 
 import type { Octokit } from "@octokit/rest";
 import { type AppActionRuntimeDeps, createAppLogger } from "@rome-os/app-runtime";
@@ -19,6 +21,7 @@ import {
 } from "../../../actions/github-hook-client.js";
 import { withGithubHookLock } from "../../../actions/github-hook-lock.js";
 import type { EnsureOutcome, Watchable } from "../../types.js";
+import { ensureGithubAppWatch } from "./app-watch.js";
 
 const watchLog = createAppLogger("connector_watch_ensure");
 const eventLog = createAppLogger("connector_event_ensure");
@@ -137,6 +140,13 @@ export async function ensureGithubFollow(
       error: `A GitHub follow needs a repository as owner/name, not "${repo}".`,
     };
   }
+  // Connected by repository: Rome's GitHub App brings every event of the
+  // repository, with no webhook to manage.
+  const viaApp = await ensureGithubAppWatch(app, repo, dryRun);
+  if (viaApp) {
+    if (!viaApp.ok) watchLog.warn("watch ensure refused", { repo, error: viaApp.error });
+    return viaApp;
+  }
   const events = [
     ...new Set(
       watchable.kinds
@@ -206,6 +216,13 @@ export async function ensureGithubWait(
   }
   const targetName = "repo" in target ? target.repo : target.org;
   const targetField = "repo" in target ? REPO_FIELD : ORG_FIELD;
+  if ("repo" in target) {
+    const viaApp = await ensureGithubAppWatch(app, target.repo, dryRun);
+    if (viaApp) {
+      if (!viaApp.ok) eventLog.error("github event ensure failed", { target: targetName, event });
+      return viaApp;
+    }
+  }
 
   const resolved = await resolveGithubHookSetup(app);
   if (!resolved.ok) return { ok: false, error: resolved.error };

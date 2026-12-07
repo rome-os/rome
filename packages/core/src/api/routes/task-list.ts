@@ -1,4 +1,5 @@
 import {
+  TASK_LINKS_MAX_IDS,
   TASK_LIST_CHANGED_EVENT,
   TASK_LIST_PANEL_GROUPING,
   type TaskListChangedEvent,
@@ -67,10 +68,12 @@ function subscribeChatTasks(
 ): () => void {
   const list = chatTaskListOf(deps);
   if (!list) return () => {};
-  return list.watch(chatId, owner, ({ follows }) =>
+  return list.watch(chatId, owner, ({ follows, taskIds, list: listChanged }) =>
     emit(TASK_LIST_CHANGED_EVENT, {
       chatId,
       ...(follows ? { follows: true } : {}),
+      taskIds,
+      ...(listChanged ? {} : { list: false }),
     } satisfies TaskListChangedEvent),
   );
 }
@@ -136,11 +139,9 @@ export function chatTaskListRoutes(deps: TaskListApiDeps): Hono {
           .map((id) => id.trim())
           .filter(Boolean),
       ),
-    ].slice(0, 100);
+    ].slice(0, TASK_LINKS_MAX_IDS);
     const { tasks } = at.concierge.deps;
-    const found = (await Promise.all(ids.map((id) => tasks.repo.getWithChat(id)))).flatMap(
-      (task) => (task && task.owner === at.owner ? [task] : []),
-    );
+    const found = (await tasks.repo.getManyWithChat(ids)).filter((task) => task.owner === at.owner);
     const status = await tasks.statusOf(found.map((task) => task.row));
     return c.json({
       tasks: found.flatMap((task) => {

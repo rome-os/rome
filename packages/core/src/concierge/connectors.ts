@@ -91,6 +91,17 @@ function connectOfView(view: ConnectionView): ConciergeConnectEntry | null {
   return view.connect ? { kind: "rome_oauth", ...view.connect } : { kind: "dashboard" };
 }
 
+/**
+ * Connection kinds a provider watches under another service's name. Both
+ * GitHub connections give the connector the same token, so Rome's GitHub App
+ * (`github_app`) is watched through the connector's `github` source, and its
+ * follows stay under `github` when the guardian switches connections.
+ */
+const WATCHED_AS: Record<string, string> = { github_app: "github" };
+
+/** The provider source a service listed by the Concierge is followed through. */
+export const watchSourceOf = (service: string): string => WATCHED_AS[service] ?? service;
+
 const isWatchable = (entry: ConciergeConnectorDto) =>
   entry.capabilities.watch.state !== "unsupported";
 
@@ -106,26 +117,39 @@ export function mergeConnectors(input: {
   followsOf(service: string): ConciergeFollowDto[];
 }): ConciergeConnectorDto[] {
   const sectionOf = (service: string) => input.watch.find((s) => s.service === service);
-  const fromConnections: ConciergeConnectorDto[] = input.connections.map((view) => ({
-    service: view.connectionKind,
-    label: view.kindLabel,
-    icon: `brand:${view.connectionKind}`,
-    ...serviceIconUrls(`brand:${view.connectionKind}`),
-    origin: "connection",
-    connectionId: view.id,
-    state: view.state,
-    account: accountOf(view),
-    connect: connectOfView(view),
-    capabilities: {
-      chat: view.capabilities.chat,
-      act: view.capabilities.act,
-      watch: watchCapability(
-        view.capabilities.watch,
-        sectionOf(view.connectionKind),
-        input.followsOf(view.connectionKind),
-      ),
-    },
-  }));
+  // A kind watched under another name takes that service's watch only while
+  // connected; until then the watch belongs to the other connection.
+  const watchOf = (view: ConnectionView) => {
+    const source = watchSourceOf(view.connectionKind);
+    if (source === view.connectionKind) {
+      return {
+        section: sectionOf(view.connectionKind),
+        follows: input.followsOf(view.connectionKind),
+      };
+    }
+    const section = sectionOf(source);
+    if (!section || view.state !== null) return { section, follows: input.followsOf(source) };
+    return { section: { ...section, status: "not_connected" as const }, follows: [] };
+  };
+  const fromConnections: ConciergeConnectorDto[] = input.connections.map((view) => {
+    const { section, follows } = watchOf(view);
+    return {
+      service: view.connectionKind,
+      label: view.kindLabel,
+      icon: `brand:${view.connectionKind}`,
+      ...serviceIconUrls(`brand:${view.connectionKind}`),
+      origin: "connection",
+      connectionId: view.id,
+      state: view.state,
+      account: accountOf(view),
+      connect: connectOfView(view),
+      capabilities: {
+        chat: view.capabilities.chat,
+        act: view.capabilities.act,
+        watch: watchCapability(view.capabilities.watch, section, follows),
+      },
+    };
+  });
   // A Composio toolkit may share a name with a different Rome connection
   // (Discord the toolkit, Discord the chat channel): both are listed, told
   // apart by `origin`.

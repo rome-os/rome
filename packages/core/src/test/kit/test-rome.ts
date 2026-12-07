@@ -1,4 +1,4 @@
-import { romeToolPorts } from "../../core/rome-tool-ports.js";
+import { romeToolPorts, type RomeToolPortsDeps } from "../../core/rome-tool-ports.js";
 import { createLogger } from "../../logger.js";
 import { sessionOpeningFor } from "../../core/session-opening.js";
 import { ROME_AGENT_TRAITS } from "../../concierge/agent-traits.js";
@@ -67,6 +67,7 @@ import { testChannelSurface } from "../channel-surface.js";
 // (DB rows, outbound messages, prompts the model saw) instead of stub calls.
 
 export interface TestRomeOptions {
+  prepareConsentWait?: RomeToolPortsDeps["prepareConsentWait"];
   /** Agent configs to load (written as YAML and loaded by the real AgentLoader).
    *  Defaults to a single agent named "main". */
   agents?: TestAgentFile[];
@@ -290,6 +291,7 @@ async function buildHarness(
       folders: agentFolders(),
       log: createLogger("agent-session"),
       ...romeToolPorts({
+        prepareConsentWait: options.prepareConsentWait,
         actionRegistry,
         actionEngine,
       }),

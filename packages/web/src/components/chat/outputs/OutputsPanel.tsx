@@ -25,6 +25,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { describeFile, type FileKind, fileKindOfMimeType } from "@rome/api-types/file-kinds";
+import type { ImageThumbnailWidth } from "@rome/api-types/image-thumbnails";
 import { FilePreview } from "@/components/file-preview";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +39,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isPlainClick } from "@/lib/plain-click";
 import { cn } from "@/lib/utils";
-import { type ChatOutput, useChatOutputs, useTaskChatOutputs } from "./chat-outputs";
+import { type ChatOutput, thumbnailAt, useChatOutputs, useTaskChatOutputs } from "./chat-outputs";
 import {
   type LeaveGuard,
   OutputEditor,
@@ -169,6 +170,40 @@ function TypeIcon({ type }: { type: OutputType }) {
   );
 }
 
+/** The width a row's thumbnail is asked for: its 36 px tile on a screen of up to 4x. */
+const ROW_THUMBNAIL_WIDTH: ImageThumbnailWidth = 160;
+
+/**
+ * A picture's own thumbnail in its row, loaded only as the row comes near the
+ * view; its kind's icon while it loads, when it fails, and for any other file.
+ */
+function OutputIcon({ output, type }: { output: ChatOutput; type: OutputType }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const src = output.thumbnailUrl ? thumbnailAt(output.thumbnailUrl, ROW_THUMBNAIL_WIDTH) : null;
+  if (!src || failed) return <TypeIcon type={type} />;
+  return (
+    <span aria-hidden className="relative size-9 shrink-0 overflow-hidden rounded-8">
+      {!loaded && (
+        <span className="absolute inset-0">
+          <TypeIcon type={type} />
+        </span>
+      )}
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={cn("size-full object-cover", !loaded && "opacity-0")}
+        data-testid="output-thumbnail"
+      />
+    </span>
+  );
+}
+
 function sameDay(a: Date, b: Date) {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -234,6 +269,7 @@ export function OutputsPanel({
     }
     onNavigate?.();
   };
+  // Also when a task chat is renamed or goes, which no outputs event says.
   useTaskChatOutputs(chatId, taskChats);
   const [chosen, setChosen] = useState<string | null>(selectedId);
   const [filter, setFilter] = useState<Filter>("all");
@@ -489,7 +525,7 @@ function OutputRow({
         viewed && "bg-surface-muted",
       )}
     >
-      <TypeIcon type={type} />
+      <OutputIcon key={output.thumbnailUrl ?? output.id} output={output} type={type} />
       <div className="min-w-0 flex-1">
         {/* The whole row opens the output; the task chat's link sits above it. */}
         <button

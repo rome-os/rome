@@ -4,7 +4,7 @@ import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "./actions.js";
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
-import { computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { computerUseAction, computerUseAuditFields } from "./computer-use/audit-fields.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
 import {
   decodeMeta,
@@ -171,7 +171,8 @@ function childEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** The part of the audit log the executor writes to. */
-export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint">;
+export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint"> &
+  Partial<Pick<AuditStore, "hasComputerUseGrant">>;
 
 /** What a handler learned while it ran, for the request's end record. */
 interface Notes {
@@ -199,12 +200,16 @@ export function createExecutor(
   computerUseHelperPath?: string,
   helperOptions?: HelperOptions,
 ) {
-  const computer = new ComputerUseHost({ bundledAppPath: computerUseHelperPath, ...helperOptions });
+  const computer = new ComputerUseHost({
+    bundledAppPath: computerUseHelperPath,
+    hasExistingGrant: () => audit.hasComputerUseGrant?.() ?? false,
+    ...helperOptions,
+  });
   const children = new Set<ChildProcess>();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (peer: string): Promise<ActionResponse> => {
-    const { capability, actions, usage } = await computer.info(peer);
+    const { capability, actions, usage, computerUseScopeVersion } = await computer.info(peer);
     return {
       type: "response",
       ok: true,
@@ -215,6 +220,7 @@ export function createExecutor(
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
         actions: [...Object.keys(handlers), ...actions],
         ...(actions.length ? { usage } : {}),
+        ...(computerUseScopeVersion && { computerUseScopeVersion }),
         frameVersion: 1,
         transferVersion: TRANSFER_VERSION,
         capabilities: [capability],
@@ -408,7 +414,8 @@ export function createExecutor(
     const started = Date.now();
     const input = computer.prepare(action, peer, args, body);
     const privateAction = action.startsWith("computer.");
-    const recordAction = privateAction && !input ? "computer.unsupported" : action;
+    const recordAction =
+      privateAction && !input ? "computer.unsupported" : computerUseAction(action);
     const transport = body === undefined ? "json" : "binary";
     const notes: Notes = { fields: {}, content: {} };
     if (privateAction) Object.assign(notes.fields, computerUseAuditFields(action, args));
@@ -432,7 +439,7 @@ export function createExecutor(
     };
     try {
       const seq =
-        action === "system.info" || action === "computer.status"
+        action === "system.info" || computerUseAction(action) === "computer.status"
           ? 0
           : await audit
               .start(
@@ -513,7 +520,11 @@ export function createExecutor(
         meta = encodeMeta(response);
         output = empty;
       }
-      if (action === "computer.cancel" && response.ok && isRecord(response.result)) {
+      if (
+        computerUseAction(action) === "computer.cancel" &&
+        response.ok &&
+        isRecord(response.result)
+      ) {
         notes.fields.stop = response.result.stop;
         notes.fields.reason = response.result.reason;
       }

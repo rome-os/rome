@@ -101,6 +101,8 @@ x-rome-env: &rome-env
   # a mirror like https://registry.npmmirror.com to override.
   npm_config_registry: ${ROME_NPM_REGISTRY:-https://registry.npmjs.org/}
   ROME_PROFILE: ${ROME_PROFILE:-default}
+  # Provisioned by dev-up.sh. Empty only on teardown, which starts nothing.
+  ROME_JWT_SECRET: ${ROME_JWT_SECRET:-}
   # In-container profile name only — per-worktree isolation is at the
   # bind-mount source (see x-rome-volumes), not here.
 

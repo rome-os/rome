@@ -33,11 +33,11 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Starts a topic chat with the working folders its blank page picked.
     /// A folder that fails its check starts no chat (400, with the reason).
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
-    /// A topic chat's name and working folders.
-    func topicSettings(chatId: String) async throws -> TopicChatSettings
-    /// Changes a topic chat's settings: a nil field stays. `expected` is the
-    /// list as last read; when the stored one differs the server answers 409.
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings
+    /// A Concierge chat's settings: its name, working folders and instructions.
+    func chatSettings(chatId: String) async throws -> ChatSettings
+    /// Changes a Concierge chat's settings: a nil field stays. When what was
+    /// read changed meanwhile the server answers 409.
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings
     /// The projects and computers a working folder can be picked from.
     func chatLocations() async throws -> ChatLocations
     /// One folder on a computer; nil `path` is the device's own start.
@@ -47,7 +47,6 @@ protocol RomeBackend: AnyObject, Sendable {
     func createProject(name: String) async throws -> ChatLocations.Project
     /// Creates one folder, `name` inside `parent`, on a computer. Returns its real path.
     func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
-    func renameChat(_ id: String, to name: String) async throws
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
     /// Archives a chat; a Concierge topic chat retires with it.
@@ -80,12 +79,20 @@ protocol RomeBackend: AnyObject, Sendable {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority, reply: ReplyTarget?, comments: [CommentDraft]) async throws -> CreatedTurn
     /// A file in the chats' project folder, by its `/projects/…` path without the slash.
     func asset(path: String) async throws -> Data
-    /// The same file shrunk to `width` (600 or 900) by an instance that can, and
-    /// as it is by one that cannot. nil is the original.
+    /// The same file shrunk to `width` (one of `ImageThumbnailWidths.all`).
+    /// nil is the original.
     func asset(path: String, width: Int?) async throws -> Data
     /// An instance URL a reply points at: the path after `/api`, and its query
     /// still percent-encoded, sent as written.
     func apiFile(path: String, query: String?) async throws -> Data
+    /// A picture behind an instance URL, as `apiFile` asks for it, with its
+    /// ETag. With `etag`, an unchanged picture comes back with no bytes.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse
+    /// What the instance says of a file behind one of its URLs, from a HEAD request.
+    func fileHead(path: String, query: String?) async throws -> FileHead
+    /// The file behind an instance URL, in a temporary file the caller
+    /// owns. Throws `APIError.tooLarge` past `limit` bytes.
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL
     /// A public file of the instance, such as a service's mark, by its path
     /// (`/service-icons/…`).
     func publicFile(path: String) async throws -> Data
@@ -127,8 +134,10 @@ protocol RomeBackend: AnyObject, Sendable {
     /// wrote or showed, a Concierge chat's task chats' included, newest first.
     func chatOutputs(chatId: String) async throws -> ChatOutputsResponse
     /// A file a chat links to (`/projects/download`, `/memory/download` or an
-    /// asset) or an output's `contentUrl`, as large as an output may be.
-    func linkedFile(_ file: LinkedFile) async throws -> Data
+    /// asset) or an output's `contentUrl`, as large as an output may be, in a
+    /// file on this phone under its own name. Kept for the next time it opens
+    /// (`OpenedFiles`), which then asks only whether it changed.
+    func linkedFile(_ file: LinkedFile) async throws -> URL
     /// What a linked project or memory path names, from `/<folder>/resolve`;
     /// `.file` for any other link.
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind
@@ -251,12 +260,15 @@ final class LiveBackend: RomeBackend {
     let client: APIClient
     let events: LiveEventSource
     let account: AccountStamp
+    /// Where opened files are kept; a test passes its own folder.
+    let openedFiles: OpenedFiles
 
     var displayOrigin: String { client.origin.host() ?? client.origin.absoluteString }
 
-    init(client: APIClient, account: AccountStamp = .unchecked) {
+    init(client: APIClient, account: AccountStamp = .unchecked, openedFiles: OpenedFiles = .shared) {
         self.client = client
         self.account = account
+        self.openedFiles = openedFiles
         events = LiveEventsSocket(client: client)
     }
 
@@ -278,17 +290,13 @@ final class LiveBackend: RomeBackend {
         return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
     }
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+    func chatSettings(chatId: String) async throws -> ChatSettings {
         try await client.get("/concierge/chats/\(escape(chatId))/settings")
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        var body: [String: JSONValue] = [:]
-        if let name { body["name"] = .string(name) }
-        if let workingFolders { body["workingFolders"] = .array(workingFolders.map(\.input)) }
-        if let expected { body["expectedWorkingFolders"] = .array(expected.map(\.input)) }
-        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: .object(body))
-        do { return try JSONDecoder().decode(TopicChatSettings.self, from: data) } catch { throw APIError.decoding }
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        let data = try await client.patch("/concierge/chats/\(escape(chatId))/settings", json: update.body)
+        do { return try JSONDecoder().decode(ChatSettings.self, from: data) } catch { throw APIError.decoding }
     }
 
     func chatLocations() async throws -> ChatLocations {
@@ -311,10 +319,6 @@ final class LiveBackend: RomeBackend {
         struct Created: Decodable { var path: String }
         let data = try await client.post("/devices/\(escape(deviceId))/folders", json: .object(["parent": .string(parent), "name": .string(name)]))
         do { return try JSONDecoder().decode(Created.self, from: data).path } catch { throw APIError.decoding }
-    }
-
-    func renameChat(_ id: String, to name: String) async throws {
-        try await client.patch("/chat/sessions/\(escape(id))/name", json: .object(["name": .string(name)]))
     }
 
     func pinChat(_ id: String, pinned: Bool) async throws {
@@ -391,16 +395,32 @@ final class LiveBackend: RomeBackend {
         var body: [String: JSONValue] = ["text": .string(text), "inputId": .string(inputId), "priority": .string(priority.rawValue)]
         if let reply { body.merge(reply.body) { _, new in new } }
         if !comments.isEmpty { body["comments"] = .array(comments.map(\.request)) }
-        if !files.isEmpty {
-            body["files"] = .array(files.map { .object(["name": .string($0.name), "mimeType": .string($0.mimeType), "dataBase64": .string($0.dataBase64)]) })
+        let path = "/chat/sessions/\(escape(sessionId))/turns"
+        guard !files.isEmpty else { return try await client.post(path, json: .object(body), as: CreatedTurn.self) }
+        // Files go as a form, as the dashboard sends them; a field that is
+        // not text goes as its JSON, which the form's reader parses.
+        let fields = body.sorted { $0.key < $1.key }.map { key, value in
+            (key, value.string ?? (try? String(data: JSONEncoder().encode(value), encoding: .utf8)) ?? "")
         }
-        return try await client.post("/chat/sessions/\(escape(sessionId))/turns", json: .object(body), as: CreatedTurn.self)
+        return try await client.post(path, fields: fields, files: files, as: CreatedTurn.self)
     }
 
     var origin: URL? { client.origin }
 
     func apiFile(path: String, query: String?) async throws -> Data {
         try await client.getFile(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        try await client.getPicture(apiPath: path, percentEncodedQuery: query, etag: etag)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead {
+        try await client.fileHead(apiPath: path, percentEncodedQuery: query)
+    }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        try await client.downloadFile(apiPath: path, percentEncodedQuery: query, limit: limit)
     }
 
     func publicFile(path: String) async throws -> Data {
@@ -492,8 +512,19 @@ final class LiveBackend: RomeBackend {
         try await client.get("/chat/sessions/\(escape(chatId))/outputs")
     }
 
-    func linkedFile(_ file: LinkedFile) async throws -> Data {
-        try await client.getFile(apiPath: file.apiPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, accept: "*/*")
+    func linkedFile(_ file: LinkedFile) async throws -> URL {
+        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id, account = account
+        let kept = await Task.detached(priority: .userInitiated) { files.entry(instance: instance, key: key) }.value
+        switch try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag) {
+        case .unchanged:
+            // Only asked with a kept copy's ETag.
+            guard let kept else { throw APIError.network }
+            return kept.url
+        case .file(let downloaded, let etag):
+            return try await Task.detached(priority: .userInitiated) {
+                try files.store(downloaded, etag: etag, name: file.name, instance: instance, key: key, account: account)
+            }.value
+        }
     }
 
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
@@ -802,6 +833,21 @@ enum ToolCallExtractor {
 }
 
 extension RomeBackend {
+    /// Demo data and test doubles serve a picture as `apiFile` does, with no ETag.
+    func picture(path: String, query: String?, etag: String?) async throws -> PictureResponse {
+        PictureResponse(data: try await apiFile(path: path, query: query), etag: nil)
+    }
+
+    func fileHead(path: String, query: String?) async throws -> FileHead { FileHead() }
+
+    func downloadFile(path: String, query: String?, limit: Int) async throws -> URL {
+        let data = try await apiFile(path: path, query: query)
+        if data.count > limit { throw APIError.tooLarge }
+        let file = FileManager.default.temporaryDirectory.appending(path: "download-\(UUID().uuidString)")
+        try data.write(to: file)
+        return file
+    }
+
     /// Demo data and test doubles send the text alone.
     func sendFeedback(_ text: String, context: [String: JSONValue]) async throws { try await sendFeedback(text) }
 
@@ -809,14 +855,14 @@ extension RomeBackend {
         throw APIError.notFound
     }
 
-    /// Demo data and test doubles move a chat's work, as an older instance does.
+    /// Demo data and test doubles move a chat's work along with it.
     func archiveChat(_ id: String, stoppingWork: Bool) async throws { try await archiveChat(id) }
     func deleteChat(_ id: String, stoppingWork: Bool) async throws { try await deleteChat(id) }
     func chatWork(chatId: String) async throws -> ConciergeChatWork { throw APIError.notFound }
     /// Test doubles start no OAuth.
     func startOAuth(provider: String, reconnect: Bool) async throws -> String { throw APIError.notFound }
     /// Test doubles hold no linked files.
-    func linkedFile(_ file: LinkedFile) async throws -> Data { throw APIError.notFound }
+    func linkedFile(_ file: LinkedFile) async throws -> URL { throw APIError.notFound }
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind { .file }
     /// Test doubles archive nothing for good.
     func archivedTopicChats() async throws -> [ChatSession] { [] }
@@ -850,8 +896,8 @@ extension RomeBackend {
     func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
-    func topicSettings(chatId: String) async throws -> TopicChatSettings { throw APIError.notFound }
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings { throw APIError.notFound }
+    func chatSettings(chatId: String) async throws -> ChatSettings { throw APIError.notFound }
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
     func deviceFolder(deviceId: String, path: String?) async throws -> DeviceFolderListing { throw APIError.notFound }
     func createProject(name: String) async throws -> ChatLocations.Project { throw APIError.notFound }

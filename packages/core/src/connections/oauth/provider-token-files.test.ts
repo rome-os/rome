@@ -33,6 +33,16 @@ describe("provider token files", () => {
     }
   });
 
+  it("writes both GitHub connections to GitHub's one file", async () => {
+    expect(getProviderTokenFilePath("github_app")).toBe(join(tempDir, "github-oauth-token"));
+    await syncProviderTokenFile("github_app", { accessToken: "ghu_one" }, { login: "octocat" });
+    expect(readFileSync(join(tempDir, "github-oauth-token"), "utf8")).toBe("ghu_one\n");
+    await syncProviderTokenFile("github_app", { accessToken: "ghu_two" }, { login: "octocat" });
+    expect(readFileSync(join(tempDir, "github-oauth-token"), "utf8")).toBe("ghu_two\n");
+    await clearProviderTokenFile("github_app");
+    expect(existsSync(join(tempDir, "github-oauth-token"))).toBe(false);
+  });
+
   it("resolves the path from the per-provider env override", () => {
     expect(getProviderTokenFilePath("github")).toBe(join(tempDir, "github-oauth-token"));
     expect(getProviderTokenFilePath("shopify")).toBe(join(tempDir, "shopify-oauth-token"));

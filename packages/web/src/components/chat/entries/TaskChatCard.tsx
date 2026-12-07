@@ -98,8 +98,23 @@ function titleOf(card: AskedCard): string | null {
 }
 
 /** An approval's outcome as the status and resolver its folded copy reads. */
-function decided(outcome: TaskApprovalOutcome): { status: string; resolvedBy: string | null } {
-  if (outcome.kind === "approved") return { status: "approved", resolvedBy: null };
+function decided(outcome: TaskApprovalOutcome): {
+  status: ApprovalCardStatus;
+  resolvedBy: string | null;
+} {
+  if (outcome.kind === "approved") {
+    // An older Rome says only that it was approved, not how its run went.
+    const state = outcome.execution?.state;
+    const status =
+      state === "succeeded"
+        ? "executed"
+        : state === "failed"
+          ? "failed"
+          : state === "running"
+            ? "executing"
+            : "approved";
+    return { status, resolvedBy: null };
+  }
   if (outcome.kind === "rejected") return { status: "rejected", resolvedBy: null };
   return {
     status: "rejected",
@@ -207,7 +222,8 @@ function FoldedAskCard({ card }: { card: AskedCard }) {
             approvalId={card.id}
             actionName={card.actionName}
             preview={previewOf(card)}
-            status={(card.outcome ? decided(card.outcome).status : "pending") as ApprovalCardStatus}
+            status={card.outcome ? decided(card.outcome).status : "pending"}
+            resolvedBy={(card.outcome && decided(card.outcome).resolvedBy) || undefined}
             onResolved={() => {}}
             settled="full"
           />
@@ -260,7 +276,7 @@ function LiveTaskChatCard({
 }) {
   const { t } = useTranslation("chat");
   // The row from the lists already loaded, such as the sidebar's: no list of its own.
-  const { session, invalidate } = useChatSession(chatId);
+  const { session, invalidate, refreshRow } = useChatSession(chatId);
   const [liveRunning, setLiveRunning] = useState<boolean | null>(null);
   useLiveEvents(
     chatStatusTopic,
@@ -270,8 +286,10 @@ function LiveTaskChatCard({
         fn: ({ sessionId, running }) => {
           if (sessionId !== chatId) return;
           setLiveRunning(running);
-          // A stop changes awaitingGuardian and lastTurnFailed, which the list carries.
-          if (!running) void invalidate();
+          // A stop changes awaitingGuardian and lastTurnFailed, which the
+          // chat's row carries. The sidebar reads the same row on the same
+          // event, and the two share one read.
+          if (!running) void refreshRow();
         },
       },
     },

@@ -26,6 +26,7 @@ import { backfillMembers } from "../../access/application/backfill-members.js";
 import { CLOUD_GUARDIAN_PASSWORD_SENTINEL } from "../../access/guardian-auth-state.js";
 import { feishu } from "../../connections/kinds/feishu/index.js";
 import { discordApp, romeCloudDiscordApp } from "../../connections/kinds/discord-app/index.js";
+import { slackAppTeam } from "../../connections/kinds/slack-app/index.js";
 import { linkedin } from "../../connections/kinds/linkedin/index.js";
 import type { KindMount } from "../../connections/kind-mount.js";
 import { ConnectionRegistry, DrizzleConnectionsRepository } from "../../connections/index.js";
@@ -46,7 +47,7 @@ export const OUTSIDER = { accountId: "acct-outsider", email: "outsider@team-veri
 /** The daemon's mount lists in `src/index.ts`, by factory name. `mountDrift`
  *  compares them with what this file mounts. */
 export const MOUNTED_FEATURES = [] as const;
-export const MOUNTED_KINDS = ["feishu", "discordApp", "linkedin"] as const;
+export const MOUNTED_KINDS = ["feishu", "discordApp", "slackAppTeam", "linkedin"] as const;
 
 export interface InstanceOptions {
   /** Emails on the dashboard list at boot. */
@@ -122,6 +123,23 @@ function connectionKinds(deps: TestDeps): KindMount[] {
         teamNames: async () => ({}),
         guardian: async () => null,
         unlinked: async () => {},
+      },
+    }),
+    slackAppTeam({
+      cloud: {
+        workspaces: async () => [],
+        accountLinkUrl: async () => {
+          throw new Error("Rome Cloud is not reachable from the team verifier");
+        },
+      },
+      isOn: () => false,
+      requester: async () => undefined,
+      person: async () => null,
+      accounts: {
+        of: async () => null,
+        teamNames: async () => ({}),
+        guardian: async () => null,
+        unlinked: async () => false,
       },
     }),
     linkedin({

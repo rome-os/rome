@@ -1,4 +1,28 @@
 {
+  "computerAccess": {
+    "title": "Rome needs to control this Mac",
+    "consent": "Allow this session in the prompt",
+    "prompt": "The prompt comes from Rome Computer Use and shows who is asking.",
+    "permissions": {
+      "both": "Turn on Accessibility and Screen Recording in System Settings",
+      "accessibility": "Turn on Accessibility in System Settings",
+      "screen_recording": "Turn on Screen Recording in System Settings"
+    },
+    "guide": "Follow the Rome Computer Use guide next to System Settings. You only need to do this once.",
+    "guideFallback": "The Rome Computer Use guide did not open. Run rome-node computer-use setup on that Mac.",
+    "continue": "Continue the task",
+    "cancel": "Cancel",
+    "cancelError": "Could not cancel the Computer Use request",
+    "outcomes": {
+      "authorized": "Rome can control this Mac for this session",
+      "consent_denied": "Permission to control this Mac was denied",
+      "consent_expired": "The prompt expired before anyone answered",
+      "permissions_expired": "System Settings permissions were not turned on in time",
+      "cancelled": "Request cancelled",
+      "not_found": "This request is no longer active",
+      "deadline_passed": "The request timed out"
+    }
+  },
   "senderOnBehalf": "Sent by {{name}}",
   "senderAutomated": "Automated",
   "senderAutomation": "Automation",
@@ -197,6 +221,15 @@
     "loadFailed": "Could not load the reply chain",
     "retry": "Retry",
     "chipPrefix": "Reply:"
+  },
+  "pin": {
+    "action": "Pin to top",
+    "remove": "Unpin",
+    "label": "Pinned messages",
+    "position": "{{index}}/{{count}}",
+    "next": "Next pinned message",
+    "collapse": "Collapse",
+    "jump": "Go to message"
   },
   "comment": {
     "askRome": "Ask Rome",
@@ -484,6 +517,8 @@
     "imageCounter": "{{current}} / {{total}}",
     "filePill": "#File {{index}}",
     "uploadProgressFor": "Upload progress for {{name}}",
+    "viewOriginal": "View original ({{size}} MB)",
+    "uploadsTooLarge": "These files add up to more than {{limit}} MB, the most one message carries. Remove some to send.",
     "cancelUpload": "Cancel",
     "send": "Send",
     "sendTitle": "Send",
@@ -945,7 +980,7 @@
       "cancel": "Cancel"
     }
   },
-  "topicSettings": {
+  "chatSettings": {
     "title": "Topic settings",
     "name": "Name",
     "folders": "Working folders",
@@ -956,8 +991,19 @@
     "pathOnDevice": "{{path}} on {{device}}",
     "save": "Save",
     "cancel": "Cancel",
-    "changedMeanwhile": "The working folders changed while this was open. Check them and save again.",
+    "changedMeanwhile": "These settings changed while this was open. Check them and save again.",
     "loadFailed": "Couldn't load the settings.",
-    "nameRequired": "Enter a name."
+    "nameRequired": "Enter a name.",
+    "mainTitle": "Settings",
+    "instructions": "Instructions",
+    "ownerOnly": "Only the chat's owner changes these.",
+    "notes": "Your instructions",
+    "notesPlaceholder": "Check with me before changing code.",
+    "notesTooLong": "Keep it under {{max}} characters.",
+    "decisions": "Saved from this chat",
+    "noDecisions": "Decisions you hand over in this chat show up here.",
+    "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
+    "decisionSource": "“{{source}}” · {{date}}",
+    "removeDecision": "Remove “{{decision}}”"
   }
 }

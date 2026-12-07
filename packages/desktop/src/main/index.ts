@@ -5,11 +5,13 @@ import {
   createHelperPermissionCache,
   type EnsureComputerUseHelper,
   findInstalledHelper,
+  migrateComputerUseOptIn,
   stagedHelperPath,
 } from "@rome-os/node-core/host";
 import {
   app,
   BrowserWindow,
+  type IpcMainInvokeEvent,
   dialog,
   net,
   Notification,
@@ -23,6 +25,7 @@ import {
   clearDashboardLanguagePreference,
   createMainWindow,
   createSettingsWindow,
+  isOnboardingPage,
   loadDashboard,
   shouldNavigateToDashboard,
 } from "./window";
@@ -39,7 +42,7 @@ import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
 import { setupUpdater, updateManager } from "./updater";
 import { RESTART_BUTTON, updateDialogFor } from "./update-dialog";
 import { setupTray } from "./tray";
-import { showDesktopNotification } from "./notifications";
+import { openPath, showDesktopNotification } from "./notifications";
 import { setupFloatingPill } from "./floating-pill";
 import { supportsFloatingPill } from "./floating-pill-state";
 import { setupApplicationMenu } from "./menu";
@@ -58,11 +61,20 @@ import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
 import { openAudit, registerAuditHandlers } from "./audit";
 import { createAuditWindow } from "./window";
-import { createDesktopLocale, registerLocaleHandler } from "./locale";
+import {
+  createDesktopLocale,
+  registerDesktopLocaleHandlers,
+  registerLocaleHandler,
+} from "./locale";
 import { dashboardOrigin, installMicrophonePermission } from "./microphone-permission";
+import { createMacOnboarding, registerMacSetupCompletion } from "./mac-onboarding";
+import { registerMacPermissionHandlers } from "./mac-permissions";
+import { isOnboardingSender } from "./ipc-trust";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
+import { type QuickStart, setupQuickStart } from "./quick-start";
+import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 
 const log = createLogger("main");
 
@@ -70,6 +82,10 @@ let mainWindow: BrowserWindow | null = null;
 // Chosen in bootstrap, once the settings database says which Rome this launch
 // opens.
 let runtime: Runtime;
+const macOnboarding = createMacOnboarding(process.platform, desktopSettings);
+
+const openMainWindow = (show = true) =>
+  createMainWindow(runtime, { show, macSetupDue: macOnboarding.isDue });
 
 const netFetch: typeof fetch = (input, init) =>
   net.fetch(input instanceof URL ? input.toString() : input, init);
@@ -135,12 +151,14 @@ async function bootstrap() {
     registerAuditHandlers(audit, locale.resolve);
     const instanceOrigin = () =>
       dashboardOrigin(devDashboardUrl, controller.activeTarget().instance?.origin);
+    registerDesktopLocaleHandlers(locale);
     registerLocaleHandler(() => (isQuitting() ? null : instanceOrigin()), locale.setAppPreference);
     const signOut = async () => {
       // Sign-out can relaunch the app, so clear the renderer's choice first.
       await clearDashboardLanguagePreference(mainWindow, instanceOrigin()).catch((error) => {
         log.warn(`Could not clear the dashboard language preference (${String(error)})`);
       });
+      macOnboarding.signedOut();
       await controller.signOut();
       locale.setAppPreference(null);
     };
@@ -150,9 +168,15 @@ async function bootstrap() {
     };
     const permissionCache = createHelperPermissionCache();
     let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
+    let computerUseHelperAvailable: (() => boolean) | undefined;
     let computerUseHelperPath: string | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
     if (process.platform === "darwin") {
+      try {
+        migrateComputerUseOptIn(() => audit.hasComputerUseGrant());
+      } catch (error) {
+        log.warn(`Could not record Computer Use opt-in: ${error}`);
+      }
       if (app.isPackaged) {
         const stagedPath = stagedHelperPath();
         const templatePath = join(process.resourcesPath, "native", APP_NAME);
@@ -163,9 +187,11 @@ async function bootstrap() {
           onReadyChange: notifyDeviceListeners,
         });
         ensureComputerUseHelper = helper.ensureHelper;
+        computerUseHelperAvailable = helper.helperAvailable;
         computerUseHelperPath = stagedPath;
         computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
           ...helper,
+          settings: desktopSettings,
           permissionCache,
           getLocale: locale.resolve,
         });
@@ -178,16 +204,15 @@ async function bootstrap() {
         computerUseSettings = createComputerUseSettings(
           () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
           readDeviceEnabled,
-          { getLocale: locale.resolve, permissionCache },
+          { getLocale: locale.resolve, permissionCache, settings: desktopSettings },
         );
       }
     }
     const refreshPermissions = () => {
-      if (!isQuitting()) void computerUseSettings?.refreshPermissions();
+      if (!isQuitting()) computerUseSettings?.refreshForLifecycle();
     };
     app.on("activate", () => {
-      // The user may have just changed a grant while the cached probe is still fresh.
-      if (!isQuitting()) void computerUseSettings?.refreshPermissions({ force: true });
+      if (!isQuitting()) computerUseSettings?.refreshForLifecycle({ activate: true });
     });
     app.on("browser-window-focus", refreshPermissions);
 
@@ -205,6 +230,7 @@ async function bootstrap() {
           permissionCache,
           computerUseLocale: locale.resolve,
           ensureComputerUseHelper,
+          computerUseHelperAvailable,
           strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
           audit,
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
@@ -217,6 +243,7 @@ async function bootstrap() {
                 await showMainWindow();
                 return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
               },
+              deferNavigation: macOnboarding.deferNavigation,
               createNotification: (options) => new Notification(options),
             }),
           onStatus: (status) => {
@@ -245,8 +272,7 @@ async function bootstrap() {
         writeDeviceEnabled(enabled);
         if (!enabled) computerUseSettings?.invalidatePermissions();
         notifyDeviceListeners();
-        if (enabled && ensureComputerUseHelper)
-          void ensureComputerUseHelper().then(refreshPermissions);
+        if (enabled) refreshPermissions();
         await deviceHost?.stop();
         await device.start();
       },
@@ -270,10 +296,35 @@ async function bootstrap() {
       process.platform === "darwin"
         ? setupShareShortcut(desktopSettings, () => runtimeReady)
         : null;
+    // Declared before the main window functions it opens, which come later.
+    let quickStart: QuickStart | null = null;
+    const getOnboardingWindow = (event: IpcMainInvokeEvent) => {
+      const win = mainWindow;
+      return win &&
+        !win.isDestroyed() &&
+        win.webContents === event.sender &&
+        isOnboardingSender(event)
+        ? win
+        : null;
+    };
+    const stopMacPermissions =
+      computerUseSettings &&
+      registerMacPermissionHandlers(desktopSettings, computerUseSettings, () =>
+        isQuitting() ? null : instanceOrigin(),
+      );
+    registerMacSetupCompletion({
+      getOnboardingWindow,
+      ready: () => runtime.isReady(),
+      complete: (action) => macOnboarding.complete(runtime.getDashboardUrl(), action),
+      stopPermissions: (win) => stopMacPermissions?.(win.webContents),
+      navigate: loadDashboard,
+    });
     registerIpcHandlers(controller, {
       openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,
       cloudAccount,
+      welcomeSignedIn: macOnboarding.signedInFromWelcome,
+      onboardingStatus: macOnboarding.status,
       signOut: async () => {
         cloudAccount.cancelSignIn();
         if (deviceHost) await deviceHost.signOut();
@@ -282,22 +333,24 @@ async function bootstrap() {
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
+      quickStart: () => quickStart,
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);
     // An app on the Desktop that finds Rome closed launches it with this
     // argument, and only wants its own window.
     const launchedByAppShim = process.argv.includes(APP_SHIM_LAUNCH_ARG);
-    mainWindow = await createMainWindow(runtime, { show: !launchedByAppShim });
+    mainWindow = await openMainWindow(!launchedByAppShim);
     log.info("Main window created");
 
     setupProtocolHandler({
       ensureMainWindow: async () => {
         if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-        mainWindow = await createMainWindow(runtime);
+        mainWindow = await openMainWindow();
         return mainWindow;
       },
       getDashboardUrl: () => runtime.getDashboardUrl(),
+      deferNavigation: macOnboarding.deferNavigation,
       // A deep link only needs the Rome reachable right now. isReady() would
       // trust a cached phase and navigate into an error page if the instance
       // went down since; isServing() checks for real. On a miss, recover — then check
@@ -322,7 +375,12 @@ async function bootstrap() {
     runtime.on("status", (status: RuntimeStatus) => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) {
-          window.webContents.send("runtime:status", status);
+          window.webContents.send(
+            "runtime:status",
+            window === mainWindow && isOnboardingPage(window.webContents.getURL())
+              ? macOnboarding.status(status)
+              : status,
+          );
         }
       }
 
@@ -331,7 +389,9 @@ async function bootstrap() {
       // when it needs the user (sign-in, choosing a Rome) or can't connect.
       if (
         launchedByAppShim &&
-        (status.phase === "waiting_for_user" || status.phase === "failed") &&
+        (status.phase === "waiting_for_user" ||
+          status.phase === "failed" ||
+          (status.phase === "ready" && macOnboarding.isDue())) &&
         mainWindow &&
         !mainWindow.isDestroyed() &&
         !mainWindow.isVisible()
@@ -342,7 +402,10 @@ async function bootstrap() {
 
       if (status.phase === "ready" && mainWindow && !mainWindow.isDestroyed()) {
         const currentUrl = mainWindow.webContents.getURL();
-        if (shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())) {
+        if (
+          !macOnboarding.isDue() &&
+          shouldNavigateToDashboard(currentUrl, runtime.getDashboardUrl())
+        ) {
           void loadDashboard(mainWindow, runtime.getDashboardUrl());
         }
       }
@@ -358,7 +421,7 @@ async function bootstrap() {
         mainWindow.focus();
         // Before ready the dashboard URL is a placeholder and the window is on
         // onboarding, so raising it is the whole job.
-        if (!runtime.isReady()) return;
+        if (!runtime.isReady() || macOnboarding.isDue()) return;
         const dashboardUrl = runtime.getDashboardUrl();
         if (shouldReturnToDashboard(mainWindow.webContents.getURL(), dashboardUrl)) {
           void loadDashboard(mainWindow, dashboardUrl);
@@ -388,8 +451,42 @@ async function bootstrap() {
         mainWindow.focus();
         return;
       }
-      mainWindow = await createMainWindow(runtime);
+      mainWindow = await openMainWindow();
     };
+
+    // The panel window type is AppKit's, as for the share shortcut.
+    quickStart =
+      process.platform === "darwin"
+        ? setupQuickStart(desktopSettings, {
+            origin: instanceOrigin,
+            isReady: () => runtime.isReady(),
+            showMainWindow,
+            openChat: async (path) => {
+              await showMainWindow();
+              const origin = instanceOrigin();
+              if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
+              if (macOnboarding.deferNavigation(`${origin}${path}`)) return;
+              await openPath(mainWindow, origin, path);
+            },
+            // The main window's session, so the box speaks to the Rome as the
+            // signed-in person.
+            fetch: (url, init) => session.defaultSession.fetch(url, init),
+            locale: locale.resolve,
+            helperPath: quickStartHelperPath(app.isPackaged),
+            logoPath: quickStartLogoPath(app.isPackaged),
+            pauseOtherKeys: (paused) => shareShortcut?.setPaused(paused),
+          })
+        : null;
+    // The open Rome's Settings shows the key as it changes, there or from the tray.
+    quickStart?.onChange(() => {
+      const origin = instanceOrigin();
+      const shortcut = quickStart?.shortcut();
+      if (!origin || !shortcut) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
+        window.webContents.send("quickStart:changed", shortcut);
+      }
+    });
 
     // macOS only, and not yet macOS 27: the panel window type is what makes the
     // pill unobtrusive, and it is AppKit's.
@@ -410,7 +507,7 @@ async function bootstrap() {
       getMainWindow: () => mainWindow,
       ensureMainWindow: async () => {
         if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-        mainWindow = await createMainWindow(runtime);
+        mainWindow = await openMainWindow();
         return mainWindow;
       },
       openSettings: () => {
@@ -420,6 +517,7 @@ async function bootstrap() {
       runtime,
       floatingPill,
       shareShortcut,
+      quickStart,
       computerUseSettings,
       locale,
       device: {
@@ -447,9 +545,6 @@ async function bootstrap() {
     void runtime.ensureReady();
     void device.start();
     refreshPermissions();
-    if (ensureComputerUseHelper && readDeviceEnabled()) {
-      void ensureComputerUseHelper().then(refreshPermissions);
-    }
 
     log.info("Bootstrap complete");
   } catch (err) {
@@ -501,7 +596,7 @@ if (!gotTheLock) {
       mainWindow.focus();
       return;
     }
-    void createMainWindow(runtime).then((win) => {
+    void openMainWindow().then((win) => {
       mainWindow = win;
     });
   });

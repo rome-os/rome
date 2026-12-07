@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
-import type { OAuthProvider } from "../oauth/oauth-providers.js";
+import { GITHUB_PROVIDERS, type OAuthProvider } from "../oauth/oauth-providers.js";
 
 const log = createLogger("github-shell-integration");
 
@@ -69,7 +69,9 @@ async function configurePersistentGithubCliAuth(accessToken: string): Promise<vo
 }
 
 async function clearPersistentGithubCliAuth(): Promise<void> {
-  await runGh(["auth", "logout", "--hostname", "github.com", "--yes"]);
+  // `gh auth logout` has no `--yes` flag; with prompts disabled it logs out
+  // without asking.
+  await runGh(["auth", "logout", "--hostname", "github.com"]);
 }
 
 async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise<void> {
@@ -94,7 +96,9 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
 
 /**
  * Configure the in-container `gh`/`git` CLI for the guardian's GitHub OAuth
- * token, read from the grant's secret `material`. This is GitHub's
+ * token, read from the grant's secret `material`. Both GitHub connections do
+ * this: a GitHub App user access token works with `gh` and `git` like an OAuth
+ * app token, and each renewal configures the new one. This is GitHub's
  * provider-specific shell concern only; the on-disk token file the shell wrappers
  * and the connector read is owned separately by `provider-token-files.ts`
  * (`syncProviderTokenFile`), so the custody hook runs both.
@@ -103,7 +107,7 @@ export async function syncGithubShellIntegrationForProvider(
   provider: OAuthProvider,
   material: SecretRecord,
 ): Promise<void> {
-  if (provider !== "github") {
+  if (!GITHUB_PROVIDERS.has(provider)) {
     return;
   }
 
@@ -119,7 +123,7 @@ export async function syncGithubShellIntegrationForProvider(
 export async function clearGithubShellIntegrationForProvider(
   provider: OAuthProvider,
 ): Promise<void> {
-  if (provider !== "github") {
+  if (!GITHUB_PROVIDERS.has(provider)) {
     return;
   }
 

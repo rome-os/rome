@@ -599,6 +599,14 @@ It derives `from` from the authenticated connection. Requests carry
 `{ type: "response", ok: false, error: { code, message } }`.
 The CLI daemon accepts a response only from the selected target with the matching request ID.
 
+A socket can stay open, and answer WebSocket pings, after the Gateway has stopped
+relaying for it, for example when a newer connection of the same device took its place.
+Every message to such a device gets `target_unavailable`. So a connection that has
+received nothing from the Gateway for 60 seconds sends it a probe, `{ id, to:
+"gateway-probe", payload: null }`. No device has that id, so the Gateway answers
+`target_unavailable` on a socket it relays for and closes any other. Any message counts
+as the answer. Without one within 15 seconds the client drops the socket and reconnects.
+
 ## Rome desktop
 
 The macOS app opens a Rome from Rome Cloud and connects its computer as a device.
@@ -608,6 +616,21 @@ Cloud keeps that sign-in and the device as one record. Revoking the device signs
 the app out, and signing out of the app disconnects the device. The app never
 starts a second authorization: a rejected credential signs it out instead.
 
+After the first successful sign-in from the welcome window, **Set up this Mac**
+offers notifications, the microphone, and Accessibility for sending selected text
+to Rome. **Enable now** for Computer Use opens the helper's own permission guide.
+It asks for Accessibility and Screen Recording, and each session still asks for
+approval. **Skip** and **Open Rome** both continue to Rome.
+
+In the Mac app, **Settings → This Mac** shows these four permissions. The page
+reads Computer Use from the device's permission cache. If a device check finds
+that a confirmed grant is missing, the page shows **Needs re-grant** and opens
+the guide on request. While the grant is in progress, the page shows
+**Waiting for System Settings**. The notifications row offers **Turn on** if
+Rome has yet to ask macOS for permission. After the request, **On** shows that
+Rome's notification preference is enabled. Open System Settings from the row to
+check the macOS notification permission.
+
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
 the app adopts the PATH of the user's login shell, because an app opened from
@@ -615,8 +638,13 @@ Finder or the Dock gets only the system directories.
 
 While the app runs signed in it is always connected to the Gateway. It disconnects
 only when the user signs out, the app quits, the network is lost, or the device is
-removed from the account, so the device's connected or offline state is real. Two
-independent choices apply on top of the connection, and both persist across restarts.
+removed from the account, so the device's connected or offline state is real. When
+another connection of the same device replaces it (close code 4002), the app shows
+offline and connects again after a minute. The wait doubles each time that repeats, up
+to 30 minutes, and starts over once a connection has held for 10 minutes. The app is
+the only holder of its sign-in, so what replaced it is most likely its own earlier
+handshake that the Gateway finished late. Two independent choices apply on top of the
+connection, and both persist across restarts.
 
 - **Computer use** (on by default) decides whether Rome may
   run programs and read files on this computer. Turning it off keeps the connection but
@@ -1128,21 +1156,30 @@ drag it from the guide into System Settings.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
 `prefix: "computer"`, and `personal: true`.
-The capability reports `needs_permission` when a helper bundle is present and
-the peer has yet to establish an approved session. It reports `on` while that
-peer has a live approved helper bridge. It reports `off` on other platforms,
-when discovery fails, or after the peer stops its session. Request errors such
+With a helper installed, the capability reports `not_set_up` until the Mac
+opts in through local setup or approval of a `computer.request_access` prompt.
+When the Mac has no saved choice, a successful window-control action in the
+audit log can restore opt-in.
+The host skips background permission checks before opt-in and still advertises
+`computer.request_access`. After an explicit opt-out, remote access requests
+return `consent_denied` until the Mac opts in locally. The `optedIn` field reports
+the Mac's choice. After opt-in, the host reports `on` when the latest definite
+check shows both grants. It also reports `on` when an approved legacy session is live
+and the grants are unknown. It reports
+`needs_permission` when grants are missing, or when grants are unknown and the peer has no live legacy session.
+It reports `off` on other platforms, when the helper is unavailable, or after
+the peer stops its legacy session. Request errors such
 as `computer_use_unsupported_platform`, `computer_use_helper_missing`,
 `invalid_helper_bundle`, and `session_stopped` give the reason.
 
 The flat `actions` list advertises the operations a peer can request.
 `system.info.usage` maps each advertised `computer.*` action to its argument
-summary. A stopped peer can still check `computer.cancel` until its session
-ends.
+summary. A peer can still check `computer.cancel` after it stops its legacy
+session. The table gives the legacy arguments.
 
 | Action | Arguments and result |
 | --- | --- |
-| `computer.request_access` | `{}` starts or reuses this peer's request and returns its current status immediately. |
+| `computer.request_access` | `{}` starts or reuses this peer's request, rechecks system permissions for a live session, and returns the request's current status. |
 | `computer.status` | `{requestId?}` reads a request without opening a prompt. An unknown ID returns `not_found`. Omit the ID to read the active request, or `idle` if none exists. |
 | `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
 | `computer.bind` | `{window}` returns a binding ID and `bindingTTLms`. |
@@ -1169,6 +1206,77 @@ return `consent_required`. The peer must call `computer.request_access`
 and get fresh local approval. While the host retains the stop, `computer.observe`,
 `computer.act`, and `computer.unbind` return `session_stopped`. A new access
 request also returns `session_stopped` if the stop is still unconfirmed.
+
+### Chat-scoped Computer Use
+
+A Mac host that offers Computer Use includes `computerUseScopeVersion: 1` in
+the top level of `system.info`. Reading the version needs no macOS permission
+probe. The host checks the helper's `scopedConsent` capability before starting
+scoped consent. The host returns `upgrade_required` if the helper lacks it.
+After a confirmed legacy stop, the public capability stays `off` and its action list stays
+limited until the stop expires or the peer restarts legacy access. Scoped requests
+leave that stop in place. During a scoped session, public permission checks keep
+the last definite result while a new check runs or if it times out.
+Use `computer.status` with the request's credentials to read the scoped session's status.
+
+Send `computer.request_access` with a `scope` object. It requires a nonblank
+`scopeId` and accepts `chatName`, `instanceId` and `instanceName`. Each field is
+a string of up to 256 UTF-8 bytes. Unknown scope fields or malformed values return
+`invalid_request`. The guardian sees the instance and chat as requester claims
+in both the local prompt and the menu bar. A verified origin applies only to
+the source. Each session requires local approval, including for enrolled keys.
+
+| Call | Scoped arguments and result |
+| --- | --- |
+| `computer.request_access` | Send `{scope}` to start a request and receive its status, `requestId` and `requestToken`. A signed controller can accompany the scope. Answer its challenge with `{scope, requestId, requestToken, challengeId, signature}`. |
+| `computer.status` | Send `{scope, requestId, requestToken}`. The first poll after authorization returns a `grantToken` and `expiresAt` in Unix milliseconds. Later polls return the status. A grant token also permits polling with the same scope and request ID. Missing or mismatched credentials return `{status: "not_found"}`. |
+| `computer.windows`, `bind`, `observe`, `act`, `unbind` | Add `scope` and `grantToken` to the action arguments. For screenshots these fields go in the binary request's `meta.args`. The request token cannot operate windows. Invalid credentials return a `not_found` error. |
+| `computer.cancel` | Send `{scope, requestId, requestToken}` at any phase, even if the caller never receives the grant. After redemption, `{scope, grantToken}` also works. Invalid credentials return a `not_found` error. |
+
+Only `scopeId` is needed inside `scope` after creation. To reopen the approved
+permission guide and recheck permissions, send `computer.request_access` with
+`{scope, requestId, requestToken}` or `{scope, grantToken}`. The host returns
+the request ID and status without issuing either token. A guide request returns
+a matching retained outcome or `busy` if its credentials match neither an
+active request nor a retained outcome.
+
+One peer can have one active request across all scopes. While a request is
+active, a new request or a guide request with mismatched credentials returns
+`{status: "busy"}` with no request ID or tokens. The peer shares one budget of
+64 launches per ten minutes. A grant expires five minutes after authorization,
+including time spent operating windows or recovering a system permission.
+
+If the Mac loses a system permission after authorization but before grant
+redemption, the host closes the helper and frees the peer's slot. Polling with
+the request token returns `cancelled` for ten minutes. Start a new request for
+a grant. After redemption, permission loss clears the bindings and changes the
+status to `needs_system_permission`. If permission returns before expiry, use
+the same grant token to bind a window again.
+
+The host seals the request as soon as it accepts a cancel. A late approval
+cannot revive the request. A confirmed stop can be retried only in its own
+namespace.
+
+Agents call `system:use_computer` through `execute_action`. Core derives
+`chat:<chats.id>` from the live guardian turn's stored dashboard chat. If a
+dashboard member can open the chat by ID, Core refuses the call. A promoted
+fork, topic or task has its own chat ID and needs its own Mac approval.
+
+Core keeps both tokens in memory. Tools, chat cards and consent waits use
+the device ID, scope ID and request ID. A deferred turn can continue only
+the request its routine registered. After a Core restart, request access again.
+Editing the routine revokes its binding. Screenshots return to the model inline.
+Core reads the `computer_use` capability's `connectionId` when requesting access.
+A version 1 host without this ID needs an update.
+Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses
+an operation already in transit. A reconnect ends the request.
+
+Core treats loopback and trusted container callers as the guardian.
+[Phase 4 host isolation](https://github.com/rome-os/rome/issues/2195) covers these
+callers and the agent's Bash shell, which can invoke `rome-node` under Core's OS user.
+
+The native helper's `access_status` can report `authorized` after macOS revokes
+permission, until its watchdog observes the change.
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a

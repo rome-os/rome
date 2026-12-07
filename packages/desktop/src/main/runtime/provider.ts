@@ -22,4 +22,5 @@ export interface RuntimeStatus {
   primaryAction: RuntimeAction;
   dashboardUrl: string;
   lastError: string | null;
+  macSetup?: true;
 }

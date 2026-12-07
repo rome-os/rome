@@ -255,6 +255,12 @@ describe("TaskList", () => {
     expect(connectorReads()).toBe(1);
     changed({ follows: true });
     await waitFor(() => expect(connectorReads()).toBe(2));
+    await waitFor(() => expect(listReads()).toBe(3));
+    // Only another chat's task changed: the list is not read again.
+    changed({ taskIds: ["elsewhere"], list: false });
+    changed({ taskIds: [] });
+    await waitFor(() => expect(listReads()).toBe(4));
+    expect(connectorReads()).toBe(2);
   });
 
   it("shows placeholder rows while the first read is on its way", async () => {

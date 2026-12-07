@@ -16,6 +16,14 @@ import { fetchJson } from "@/lib/fetch-json";
  * refresh this feed periodically. */
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 
+/** How soon the feed is read again while a working GitHub App connection's
+ *  installations are unknown, as right after connecting: soon enough that the
+ *  card goes on to GitHub's install page about as soon as the count arrives. */
+export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 500;
+/** How long the sooner reads last. A count still unknown by then, as while
+ *  GitHub is down, goes back to the usual 30 seconds. */
+export const INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS = 30_000;
+
 export type GrantState = "unauthorized" | "authorized" | "degraded";
 
 /** Whether the platform accepts the connection's grant
@@ -53,6 +61,31 @@ export interface ConnectHint {
   unavailableReason: string | null;
 }
 
+/** Rome's GitHub App (`github_app`): where to install it and pick repositories. */
+export interface GithubAppInstall {
+  /** GitHub's install page, or null while Rome Cloud does not name it. */
+  url: string | null;
+  /** How many installations the connected account reaches, or null when
+   *  unknown: not connected, or GitHub did not answer. */
+  installations: number | null;
+  /** Each installation's account and the repositories it reaches; null when
+   *  unknown. Absent from a core that predates it. */
+  accounts?: GithubAppInstallAccount[] | null;
+}
+
+/** One installation of Rome's GitHub App: on which account, and which of its
+ *  repositories the guardian picked. */
+export interface GithubAppInstallAccount {
+  login: string;
+  /** Every repository of the account. */
+  allRepositories: boolean;
+  /** The first picked repositories' names, or null for all repositories or
+   *  when GitHub did not list them. */
+  repositories: string[] | null;
+  /** How many repositories are picked, or null when `repositories` is. */
+  repositoryCount: number | null;
+}
+
 export interface ApiConnection extends ConnectionAccountFields {
   /** Ledger connection id, or null for an offerable placeholder — a registered
    *  service the guardian has never connected. */
@@ -79,6 +112,37 @@ export interface ApiConnection extends ConnectionAccountFields {
   /** The values the kind's group chats run on where nobody set one. Null
    *  for a kind with no chats, and absent from a core that predates it. */
   chatRuleDefaults?: ChatSettings | null;
+  /** Rome's GitHub App only. Absent for every other kind. */
+  install?: GithubAppInstall;
+}
+
+/**
+ * Returns how long until the connections are read again: sooner while a
+ * working GitHub App connection's installations are unknown, so its card does
+ * not stay green for half a minute before it learns the app reaches no
+ * repository. The sooner reads stop 30 seconds into an unknown count, and
+ * start again only after GitHub has answered.
+ */
+export function connectionsRefreshInterval(
+  now: () => number = Date.now,
+): (connections: readonly ApiConnection[] | undefined) => number {
+  let unknownSince: number | null = null;
+  return (connections) => {
+    const installationsUnknown = connections?.some(
+      (connection) =>
+        connection.connectionKind === "github_app" &&
+        connection.state === "working" &&
+        connection.install?.installations === null,
+    );
+    if (!installationsUnknown) {
+      if (connections) unknownSince = null;
+      return CONNECTIONS_REFRESH_INTERVAL_MS;
+    }
+    unknownSince ??= now();
+    return now() - unknownSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
+      ? INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS
+      : CONNECTIONS_REFRESH_INTERVAL_MS;
+  };
 }
 
 export async function fetchConnections(): Promise<ApiConnection[]> {

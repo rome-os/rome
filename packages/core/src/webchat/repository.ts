@@ -926,6 +926,19 @@ export class WebChatRepository {
     };
   }
 
+  private outputsRecordedListeners = new Set<(sessionId: string) => void>();
+
+  /**
+   * Told with a session's id once a trace stretch it stored recorded outputs,
+   * after the stretch commits (docs/domains/chats.md#outputs).
+   */
+  onOutputsRecorded(listener: (sessionId: string) => void): () => void {
+    this.outputsRecordedListeners.add(listener);
+    return () => {
+      this.outputsRecordedListeners.delete(listener);
+    };
+  }
+
   protected emitMessageUpdated(message: StoredWebchatMessage): void {
     for (const listener of this.messageUpdatedListeners) listener(message);
   }
@@ -1386,6 +1399,25 @@ export class WebChatRepository {
   }
 
   /**
+   * The state a listed chat carries beside its stored row, for chat `id`
+   * alone: whether its latest turn failed and whether it waits on the
+   * guardian, read as {@link listSessions} reads them. Null when no chat has
+   * that id.
+   */
+  async listedStateOf(
+    id: string,
+  ): Promise<{ lastTurnFailed: boolean; awaitingGuardian: boolean } | null> {
+    const [row] = await this.db
+      .select({
+        lastTurnFailed: sessionLastTurnFailed,
+        awaitingGuardian: this.awaitingGuardianColumn,
+      })
+      .from(romeSessions)
+      .where(eq(romeSessions.id, id));
+    return row ?? null;
+  }
+
+  /**
    * Which of `sessionIds` wait on the guardian, by the same rule as the
    * `awaitingGuardian` of a listed chat: a card after the last prompt, or a
    * pending approval in the chat, unless its task ended. Ids that name no
@@ -1486,6 +1518,7 @@ export class WebChatRepository {
         chatId: threadId,
         id: approvals.id,
         status: approvals.status,
+        executionState: approvals.executionState,
         resolvedBy: approvals.resolvedBy,
         description: approvals.description,
         payload: approvals.payload,
@@ -1498,6 +1531,7 @@ export class WebChatRepository {
       out.get(row.chatId)?.approvals.push({
         id: row.id,
         status: row.status,
+        executionState: row.executionState,
         resolvedBy: row.resolvedBy,
         description: row.description,
         payload: row.payload,
@@ -1785,12 +1819,17 @@ export class WebChatRepository {
    * the row, and recording under that id would recreate it.
    */
   async chatOfSession(sessionId: string) {
-    const rows = await this.db
-      .select({ chat: romeSessions })
+    return this.sessionChatBinding(sessionId)?.chat ?? null;
+  }
+
+  sessionChatBinding(sessionId: string) {
+    const row = this.db
+      .select({ chat: romeSessions, version: sessions.chatBindingVersion })
       .from(sessions)
       .innerJoin(romeSessions, eq(romeSessions.id, sessions.chatId))
-      .where(eq(sessions.id, sessionId));
-    return rows[0] ? withSessionKind(rows[0].chat) : null;
+      .where(eq(sessions.id, sessionId))
+      .get();
+    return row ? { chat: withSessionKind(row.chat), version: row.version } : null;
   }
 
   /** The channel that opened chat `chatId`, or null for a chat no channel opened. */
@@ -1918,39 +1957,60 @@ export class WebChatRepository {
     return rows.length > 0;
   }
 
-  /**
-   * Replaces a Concierge chat's instructions; null, or none with no notes and
-   * no decisions, stores none. With `ifCurrent`, only while the stored value
-   * is still that one, as it was read, so a change made in between is never
-   * overwritten. Answers whether it wrote.
-   */
-  async setChatInstructions(
-    id: string,
-    instructions: ChatInstructions | null,
-    ifCurrent?: ChatInstructions | null,
-  ): Promise<boolean> {
-    const empty = (value: ChatInstructions | null | undefined) =>
-      !value || (!value.notes && value.decisions.length === 0);
-    const current =
-      ifCurrent === undefined
-        ? undefined
-        : empty(ifCurrent)
-          ? isNull(romeSessions.chatInstructions)
-          : sql`${romeSessions.chatInstructions} = ${JSON.stringify(ifCurrent)}`;
-    const rows = await this.db
-      .update(romeSessions)
-      .set({ chatInstructions: empty(instructions) ? null : instructions })
-      .where(and(eq(romeSessions.id, id), current))
-      .returning({ id: romeSessions.id });
-    return rows.length > 0;
-  }
-
   /** Keeps the device a task chat's live reads ask; null asks none in particular. */
   async setAskingDevice(id: string, deviceId: string | null): Promise<void> {
     await this.db
       .update(romeSessions)
       .set({ askingDeviceId: deviceId })
       .where(eq(romeSessions.id, id));
+  }
+
+  /**
+   * Writes a chat's working folders and instructions together, in one
+   * conditional update: only while each field given in `ifCurrent` is still
+   * stored as it says, so a save that would overwrite a change made meanwhile
+   * writes neither. Answers whether it wrote.
+   */
+  async setChatSettings(
+    id: string,
+    next: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+    ifCurrent: { workingFolders?: readonly WorkingFolder[]; instructions?: ChatInstructions },
+  ): Promise<boolean> {
+    const emptyInstructions = (value: ChatInstructions) =>
+      !value.notes && value.decisions.length === 0;
+    const set: {
+      workingFolders?: WorkingFolder[] | null;
+      chatInstructions?: ChatInstructions | null;
+    } = {};
+    if (next.workingFolders !== undefined) {
+      set.workingFolders = next.workingFolders.length > 0 ? [...next.workingFolders] : null;
+    }
+    if (next.instructions !== undefined) {
+      set.chatInstructions = emptyInstructions(next.instructions) ? null : next.instructions;
+    }
+    if (Object.keys(set).length === 0) return true;
+    const folders = ifCurrent.workingFolders;
+    const instructions = ifCurrent.instructions;
+    const rows = await this.db
+      .update(romeSessions)
+      .set(set)
+      .where(
+        and(
+          eq(romeSessions.id, id),
+          folders === undefined
+            ? undefined
+            : folders.length === 0
+              ? isNull(romeSessions.workingFolders)
+              : sql`${romeSessions.workingFolders} = ${JSON.stringify(folders)}`,
+          instructions === undefined
+            ? undefined
+            : emptyInstructions(instructions)
+              ? isNull(romeSessions.chatInstructions)
+              : sql`${romeSessions.chatInstructions} = ${JSON.stringify(instructions)}`,
+        ),
+      )
+      .returning({ id: romeSessions.id });
+    return rows.length > 0;
   }
 
   async updateSessionName(id: string, name: string) {
@@ -2540,7 +2600,11 @@ export class WebChatRepository {
     // `await` matters: better-sqlite3 transactions are synchronous, but the
     // call must stay awaited so a future async driver can't turn this into a
     // fire-and-forget write (same contract as deleteSession).
-    await this.writeTraceBatch(input);
+    const recorded = await this.writeTraceBatch(input);
+    // Told once the stretch has committed, so a list read on it holds them.
+    if (recorded > 0) {
+      for (const listener of this.outputsRecordedListeners) listener(input.sessionId);
+    }
   }
 
   /** The output calls of the turns being written, until each ends. */
@@ -2550,8 +2614,9 @@ export class WebChatRepository {
    * Write a trace batch in one transaction, its transcript lines stamped
    * against `now`. A subclass that writes more with the batch calls this
    * inside its own transaction, so the batch commits with it or not at all.
+   * Answers how many outputs the batch recorded.
    */
-  protected writeTraceBatch(input: TraceBatch, now = new Date()): void {
+  protected writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const totals = emptyTraceAccountingTotals();
     const blockRows = input.blocks.map((block, i) => {
       accumulateBlockAccounting(totals, block);
@@ -2564,7 +2629,7 @@ export class WebChatRepository {
     });
     const hasProjectionDelta = totals.hasAccounting;
 
-    this.db.transaction((tx) => {
+    return this.db.transaction((tx) => {
       const insertTranscriptMessages = (messages: RomeAgentTranscriptMessageInput[]) => {
         for (const message of messages) {
           const accounting = traceAccountingColumns(message.role, message.content);
@@ -2653,7 +2718,7 @@ export class WebChatRepository {
       insertTranscriptMessages(
         transcriptMessages.filter((message) => message.role === "assistant"),
       );
-      recordTraceOutputs(
+      return recordTraceOutputs(
         tx,
         this.outputCalls,
         { sessionId: input.sessionId, turnId: input.turnId ?? null, messageId: input.messageId },
@@ -2661,6 +2726,28 @@ export class WebChatRepository {
         now,
       );
     });
+  }
+
+  /**
+   * The newest message of session `sessionId` that holds approval
+   * `approvalId`'s card, with its content, or null.
+   */
+  async findApprovalCard(
+    sessionId: string,
+    approvalId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    const [row] = await this.db
+      .select({ id: romeAgentMessages.id, content: romeAgentMessages.content })
+      .from(romeAgentMessages)
+      .where(
+        and(
+          eq(romeAgentMessages.sessionId, sessionId),
+          sql`instr(${romeAgentMessages.content}, ${approvalCardNeedle(approvalId)}) > 0`,
+        ),
+      )
+      .orderBy(desc(romeAgentMessages.createdAt))
+      .limit(1);
+    return row ?? null;
   }
 
   /** Rewrites a message's content. False when no message has the id: nothing was written. */
@@ -3670,6 +3757,7 @@ export interface AskedQuestion {
 export interface AskedApproval {
   id: string;
   status: string;
+  executionState?: string | null;
   resolvedBy: string | null;
   description: string;
   payload: unknown;
@@ -3734,4 +3822,9 @@ export function cardRender(
     typeof (render as { componentId?: unknown }).componentId === "string"
     ? (render as { builtin?: boolean; componentId: string; props?: Record<string, unknown> })
     : null;
+}
+
+/** The text a message's stored parts hold when one is approval `approvalId`'s card. */
+export function approvalCardNeedle(approvalId: string): string {
+  return JSON.stringify({ approvalId }).slice(1, -1);
 }

@@ -135,6 +135,7 @@ async function sweepIntoNotes(
       vetoed: report.vetoed,
       reviewFailed: report.reviewFailed,
       cachesPruned: report.cachesPruned,
+      missingWorktrees: report.missingWorktrees,
       freeBytes: report.disk?.freeBytes,
     });
     const sentence = describeSweep(report);

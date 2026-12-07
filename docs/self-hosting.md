@@ -42,11 +42,11 @@ The script starts two containers, `rome` and `rome-signer`, and these named volu
 
 | Volume | Holds |
 |---|---|
-| `rome-app`, `rome-user-home`, `rome-rome-home`, `rome-ssh-host-keys` | Rome's code, data, and SSH host keys |
+| `rome-app`, `rome-user-home`, `rome-rome-home`, `rome-ssh-host-keys` | Rome's code, data, web-login secret, and SSH host keys |
 | `rome-signer-key` | The signer's private key |
 | `rome-signer-sock` | The socket Rome uses to reach the signer |
 
-It also saves a web-login secret in `~/.rome/quickstart/jwt-secret`, so logins survive a container replacement. When Rome has started, the script prints the dashboard URL, which is `http://localhost:7663`. The port is bound to loopback only.
+When Rome has started, the script prints the dashboard URL, which is `http://localhost:7663`. The port is bound to loopback only.
 
 Pass options to the script after `--`:
 
@@ -78,14 +78,13 @@ Use the repository's `docker-compose.yml` to keep the configuration in files. It
    cd rome
    ```
 
-2. Create `.env`. Compose requires the file, and without `ROME_JWT_SECRET` Rome signs web logins with a built-in default secret.
+2. Create `.env`. Compose requires the file.
 
    ```bash
-   echo "ROME_JWT_SECRET=$(openssl rand -hex 32)" > .env
-   echo "ROME_LOOPBACK_CALLBACK_ORIGIN=http://localhost:7663" >> .env
+   echo "ROME_LOOPBACK_CALLBACK_ORIGIN=http://localhost:7663" > .env
    ```
 
-   The second line is the address the browser returns to after you connect to Rome Cloud. It must match the host port in step 4.
+   This is the address the browser returns to after you connect to Rome Cloud. It must match the host port in step 4.
 
 3. Create an empty `.env.collector`. Compose requires this file too, even when you do not run the collector.
 

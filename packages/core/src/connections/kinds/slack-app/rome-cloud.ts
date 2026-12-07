@@ -55,6 +55,15 @@ export interface SlackAppCloud {
    *  person may finish, and Rome Cloud asks anyone but this Rome's owner to
    *  confirm the Rome first. Without it, only the owner may finish. */
   installUrl(signal?: AbortSignal, byAccountId?: string): Promise<string>;
+  /** Slack's page where one person approves Rome reading which account of
+   *  workspace `teamId` is theirs. `personId` is this Rome's id for them,
+   *  which comes back with the account; `byAccountId` names their Rome Cloud
+   *  account, which alone may finish. */
+  accountLinkUrl(input: {
+    personId: string;
+    teamId: string;
+    byAccountId?: string;
+  }): Promise<string>;
 }
 
 /** What each refusal means for the guardian. */
@@ -119,6 +128,26 @@ export function romeCloudSlackApp(
       refuse,
     );
 
+  // A Slack page Rome Cloud signs a link to for this instance.
+  const slackLink = async (path: string, body?: Record<string, string>, signal?: AbortSignal) => {
+    const origin = getRomeCloudOrigin();
+    if (!origin) throw refuse("not_enrolled", undefined, 0);
+    const data = (await romeCloudRequest(
+      {
+        url: new URL(path, origin),
+        method: "POST",
+        fetchImpl,
+        ...(body ? { body } : {}),
+        ...(signal ? { signal } : {}),
+      },
+      refuse,
+    )) as { url?: unknown } | null;
+    if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
+      throw refuse("invalid_response", undefined, 200);
+    }
+    return data.url;
+  };
+
   return {
     async connect(depositUrl, signal) {
       const data = (await worker("/v1/connect", "POST", { depositUrl }, signal)) as Record<
@@ -138,22 +167,18 @@ export function romeCloudSlackApp(
       return workspacesOf(data?.workspaces);
     },
     async installUrl(signal, byAccountId) {
-      const origin = getRomeCloudOrigin();
-      if (!origin) throw refuse("not_enrolled", undefined, 0);
-      const data = (await romeCloudRequest(
-        {
-          url: new URL("/api/instance/slack/install-url", origin),
-          method: "POST",
-          fetchImpl,
-          ...(byAccountId ? { body: { byAccountId } } : {}),
-          ...(signal ? { signal } : {}),
-        },
-        refuse,
-      )) as { url?: unknown } | null;
-      if (!isString(data?.url) || !data.url.startsWith("https://slack.com/")) {
-        throw refuse("invalid_response", undefined, 200);
-      }
-      return data.url;
+      return slackLink(
+        "/api/instance/slack/install-url",
+        byAccountId ? { byAccountId } : undefined,
+        signal,
+      );
+    },
+    async accountLinkUrl({ personId, teamId, byAccountId }) {
+      return slackLink("/api/instance/slack/link-url", {
+        personId,
+        teamId,
+        ...(byAccountId ? { byAccountId } : {}),
+      });
     },
   };
 }

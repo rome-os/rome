@@ -6,12 +6,21 @@ import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
-import { handleFromAppOrInstance, handleTrusted, isInstanceSender } from "./ipc-trust";
+import {
+  handleFromAppOrInstance,
+  handleFromInstance,
+  handleTrusted,
+  isInstanceSender,
+  isOnboardingSender,
+} from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
+import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
+import { notificationsEnabled } from "./notifications";
+import type { RuntimeStatus } from "./runtime/provider";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -26,6 +35,8 @@ interface IpcHandlerOptions {
   openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
+  welcomeSignedIn?(): void;
+  onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
   /** This computer as a device of the signed-in account. */
   device: {
@@ -37,6 +48,8 @@ interface IpcHandlerOptions {
   apps?: AppShims;
   /** The key that sends the selection to an app; absent off macOS. */
   shareShortcut?: ShareShortcut;
+  /** The quick start box, once it is set up; null off macOS. */
+  quickStart?: () => QuickStart | null;
 }
 
 interface CloudState {
@@ -73,7 +86,13 @@ function writeSetting(key: string, value: string): void {
 }
 
 /** The settings table, for modules that keep their own keys in it. */
-export const desktopSettings: SettingsAccess = { read: readSetting, write: writeSetting };
+export const desktopSettings = {
+  read: readSetting,
+  write: writeSetting,
+  remove(key: string): void {
+    getDb().delete(settings).where(eq(settings.key, key)).run();
+  },
+} satisfies SettingsAccess & { remove(key: string): void };
 
 export function readRuntimeTarget(): RuntimeTarget {
   return parseRuntimeTarget(readSetting(RUNTIME_TARGET_KEY));
@@ -91,16 +110,9 @@ export function writeDeviceEnabled(enabled: boolean): void {
   writeSetting(DEVICE_ENABLED_KEY, enabled ? "true" : "false");
 }
 
-/**
- * The settings key for the user's choice to show Rome Cloud's notifications. The app's own
- * Settings page changes it through `settings:set`, which only `file:` pages may call. The
- * Rome's dashboard has no way to read or change it.
- */
-const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
-
 /** On unless the user turned it off. */
 export function readNotificationsEnabled(): boolean {
-  return readSetting(NOTIFICATIONS_ENABLED_KEY) !== "false";
+  return notificationsEnabled(desktopSettings);
 }
 
 export function writeRuntimeTarget(target: RuntimeTarget): void {
@@ -113,6 +125,10 @@ export function registerIpcHandlers(
 ): void {
   const { cloudAccount } = options;
   const runtime = controller.runtime;
+  const runtimeStatus = () => {
+    const status = runtime.getStatus();
+    return options.onboardingStatus?.(status) ?? status;
+  };
 
   // ── Settings ──
 
@@ -185,6 +201,33 @@ export function registerIpcHandlers(
       return null;
     }
   };
+
+  // ── Quick start ──
+  // The open Rome's Settings shows and changes the key, under General. Main
+  // records the new key itself, from the keys Settings' page gets, and tells
+  // the page what came of it on quickStart:changed.
+
+  const quickStart = (): QuickStart => {
+    const box = options.quickStart?.();
+    if (!box) throw new Error("Quick start is not available on this computer.");
+    return box;
+  };
+
+  handleFromInstance(
+    "quickStart:get",
+    dashboardOrigin,
+    () => options.quickStart?.()?.shortcut() ?? null,
+  );
+
+  handleFromInstance("quickStart:record", dashboardOrigin, (event, value) => {
+    const box = quickStart();
+    if (z.boolean().parse(value)) box.record(event.sender);
+    else box.stopRecording();
+    return box.shortcut();
+  });
+
+  handleFromInstance("quickStart:turnOff", dashboardOrigin, () => quickStart().setShortcut(null));
+
   const { apps } = options;
   if (apps) {
     ipcMain.handle("apps:addToDesktop", (event, appId) => {
@@ -209,17 +252,26 @@ export function registerIpcHandlers(
     });
   }
 
-  handleTrusted("cloud:signIn", async () => {
+  let signInAttempt = 0;
+  handleTrusted("cloud:signIn", async (event) => {
+    // Browser approval can outlive the welcome frame and be superseded before it returns.
+    const fromWelcome = isOnboardingSender(event);
+    const attempt = ++signInAttempt;
     await cloudAccount.signIn();
+    if (attempt !== signInAttempt) return cloudState();
+    if (fromWelcome) options.welcomeSignedIn?.();
     void options.device.start();
+    if (fromWelcome) void runtime.ensureReady();
     return cloudState();
   });
 
   handleTrusted("cloud:cancelSignIn", () => {
+    signInAttempt++;
     cloudAccount.cancelSignIn();
   });
 
   handleTrusted("cloud:signOut", async () => {
+    signInAttempt++;
     await options.signOut();
     return cloudState();
   });
@@ -236,18 +288,18 @@ export function registerIpcHandlers(
   handleTrusted("runtime:chooseInstance", async (_event, value) => {
     const instanceId = z.string().min(1).parse(value);
     await controller.chooseInstance(instanceId);
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   // ── Runtime ──
 
   handleTrusted("runtime:getStatus", () => {
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   handleTrusted("runtime:ensureReady", async () => {
     await runtime.ensureReady();
-    return runtime.getStatus();
+    return runtimeStatus();
   });
 
   handleTrusted("runtime:openCloud", async () => {

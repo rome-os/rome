@@ -3,13 +3,14 @@ import {
   type ConciergeChatWorkResponse,
   type ConciergeChatStartRequest,
   type ConciergeConnectorsResponse,
-  type TopicChatSettings,
+  type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { TopicChatSettingsError } from "../../concierge/service.js";
+import { ChatSettingsError } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
+import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 
 /** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
@@ -70,12 +71,16 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
       return c.json({ error: "Concierge is not available" }, 404);
     }
     const chats = await Promise.all(
-      (await concierge.listChats(owner)).map(async (chat) => {
+      (await concierge.listChatRows(owner)).map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
-          ...chat,
+          id: chat.id,
+          name: chat.name,
+          main: chat.main,
           unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
           ...(activity ? { activity } : {}),
+          activityAt: timestampToIso(chat.activityAt),
+          pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
         };
       }),
     );
@@ -123,37 +128,41 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
       const chat = await concierge.startTopicChat(owner, body.name, body.workingFolders);
       return c.json({ ...chat, unread: 0 }, 201);
     } catch (error) {
-      if (!(error instanceof TopicChatSettingsError)) throw error;
+      if (!(error instanceof ChatSettingsError)) throw error;
       return c.json({ error: error.message, code: error.code }, 400);
     }
   });
 
-  // A topic chat's settings: its name, working folders and instructions
-  // (notes and decisions; docs/domains/chats.md#chat-instructions). Every member
-  // reads and changes them, as for the chat's follows and tasks. 404 for the
-  // main chat and without the Concierge service.
+  // A Concierge chat's settings, the main chat's or a topic chat's: its name,
+  // working folders and instructions (notes and decisions;
+  // docs/domains/chats.md#chat-instructions). Every member reads and changes
+  // them, as for the chat's follows and tasks, and `canChangeInstructions`
+  // says whether the caller is the chat's own person, the only one who
+  // changes its instructions. 404 without the Concierge service.
   app.get("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
     const chatId = c.req.param("chatId");
-    const owner = await concierge.ownerOfTopicChat(chatId);
-    const settings = owner === null ? null : await concierge.topicChatSettings(chatId, owner);
-    if (!settings) return c.json({ error: "No such topic chat" }, 404);
+    const owner = await concierge.ownerOfConciergeChat(chatId);
+    const settings = owner === null ? null : await concierge.chatSettings(chatId, owner);
+    if (!settings) return c.json({ error: "No such Concierge chat" }, 404);
     return c.json({
       name: settings.name,
       workingFolders: settings.workingFolders,
       notes: settings.notes ?? "",
       decisions: settings.decisions ?? [],
-    } satisfies TopicChatSettings);
+      canChangeInstructions: enteredOwnerKey(c) === owner,
+    } satisfies ConciergeChatSettings);
   });
 
-  // Changes a topic chat's settings, as the Concierge's topic_update does:
+  // Changes a Concierge chat's settings, as the Concierge's topic_update does:
   // fields left out stay, workingFolders replaces the whole list, notes
-  // replaces the notes and removeDecisions takes decisions out by id. 409 while
-  // it is archived, or when expectedWorkingFolders is no longer the stored
-  // list (code "conflict"); 400 with the reason for a value that fails its
-  // check; 403 when someone other than the chat's own person changes its
-  // notes or decisions.
+  // replaces the notes and removeDecisions takes decisions out by id. 409
+  // while it is archived, or when expectedWorkingFolders or expectedNotes is
+  // no longer what is stored (code "conflict"); 400 with the reason for a
+  // value that fails its check, a new name for the main chat included; 403
+  // when someone other than the chat's own person changes its notes or
+  // decisions.
   app.patch("/concierge/chats/:chatId/settings", async (c) => {
     const concierge = deps.concierge;
     if (!concierge) return c.json({ error: "Concierge is not available" }, 404);
@@ -163,30 +172,29 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     }
     const update = body as Record<string, unknown>;
     const chatId = c.req.param("chatId");
-    const owner = await concierge.ownerOfTopicChat(chatId);
-    if (owner === null) return c.json({ error: "No such topic chat" }, 404);
+    const owner = await concierge.ownerOfConciergeChat(chatId);
+    if (owner === null) return c.json({ error: "No such Concierge chat" }, 404);
     // A chat's instructions are its own person's words, as topic_update has
     // it: another member never changes its notes or takes out a decision.
-    if (
-      (update.notes !== undefined || update.removeDecisions !== undefined) &&
-      enteredOwnerKey(c) !== owner
-    ) {
+    const own = enteredOwnerKey(c) === owner;
+    if ((update.notes !== undefined || update.removeDecisions !== undefined) && !own) {
       return c.json(
         { error: "Only the chat's own person changes its notes or decisions", code: "forbidden" },
         403,
       );
     }
     try {
-      const settings = await concierge.updateTopicChatSettings(chatId, owner, {
+      const settings = await concierge.updateChatSettings(chatId, owner, {
         name: update.name,
         workingFolders: update.workingFolders,
         expectedWorkingFolders: update.expectedWorkingFolders,
         notes: update.notes,
+        expectedNotes: update.expectedNotes,
         removeDecisions: update.removeDecisions,
       });
-      return c.json(settings satisfies TopicChatSettings);
+      return c.json({ ...settings, canChangeInstructions: own } satisfies ConciergeChatSettings);
     } catch (error) {
-      if (!(error instanceof TopicChatSettingsError)) throw error;
+      if (!(error instanceof ChatSettingsError)) throw error;
       const status = error.code === "not_found" ? 404 : error.code === "invalid" ? 400 : 409;
       return c.json({ error: error.message, code: error.code }, status);
     }

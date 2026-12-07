@@ -3,6 +3,7 @@ import { spawn } from "child_process";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
+import { buildQuickStart } from "./build-quick-start.mjs";
 import { ensureBetterSqlite3Binding } from "./rebuild-native.mjs";
 import { loadWorkspaceEnv } from "./shared-env.mjs";
 
@@ -23,6 +24,7 @@ const sharedConfig = {
 };
 
 ensureBetterSqlite3Binding();
+buildQuickStart();
 
 // Watch main process
 const mainCtx = await context({

@@ -106,6 +106,16 @@ export function useLiveEvents<const Schemas extends Record<string, z.ZodType>>(
           { topic: name },
         );
       },
+      onSubscribed() {
+        invokeObservedCallback(
+          () => optionsRef.current?.onSubscribed?.(),
+          {
+            rejected: "Live subscribed handler rejected",
+            failed: "Live subscribed handler failed",
+          },
+          { topic: name },
+        );
+      },
       onDrop: () => reportError(CONNECTING),
       onRejected: () => reportError(CLOSED),
     });

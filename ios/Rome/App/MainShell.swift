@@ -116,6 +116,10 @@ struct MainShell: View {
     /// pass, keeps the phone's layout.
     private var usesSidebar: Bool { Self.usesSidebar(sizeClass) && !ProcessInfo.processInfo.isMacCatalystApp }
 
+    /// Whether the topic list is on screen: the pinned sidebar while it
+    /// shows, else the drawer while it is open.
+    private var topicListShown: Bool { usesSidebar ? sidebarShown : drawerOpen }
+
     var body: some View {
         // Split in two: as one chain, the type checker gives up on CI.
         presented
@@ -392,9 +396,12 @@ struct MainShell: View {
         .onChange(of: drawerOpen) { _, open in
             if open {
                 Keyboard.dismiss()
-                workspace.topics.refresh()
                 workspace.archivedTopics.refresh()
             }
+        }
+        // Only a topic list on screen follows turns; showing reads it again.
+        .onChange(of: topicListShown, initial: true) { _, shown in
+            workspace.topics.setShown(shown)
         }
         // Whatever covers or replaces the chat takes the keyboard with it;
         // the composer keeps its text.
@@ -791,10 +798,7 @@ struct MainShell: View {
         guard usesSidebar else { return openDrawer() }
         Keyboard.dismiss()
         withAnimation(Self.drawerSpring) { sidebarShown.toggle() }
-        if sidebarShown {
-            workspace.topics.refresh()
-            workspace.archivedTopics.refresh()
-        }
+        if sidebarShown { workspace.archivedTopics.refresh() }
     }
 
     private func closeDrawer() {

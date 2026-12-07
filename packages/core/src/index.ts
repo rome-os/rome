@@ -76,6 +76,7 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import {
+  canControlComputer,
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
@@ -189,6 +190,9 @@ import {
 } from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
+import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
+import { ComputerUseBroker } from "./connections/device/computer-use-broker.js";
+import { createComputerAccessCards } from "./webchat/computer-access-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -208,6 +212,7 @@ import {
   createSubagentCalls,
   requireAgent,
   rootSession,
+  inlinePng,
   TurnListeners,
 } from "./agent/index.js";
 import { AgentLoader } from "./app-host/agent-loader.js";
@@ -276,6 +281,13 @@ import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
+import {
+  GITHUB_APP_WATCHES_KEY,
+  type GithubAppWatch,
+  registerGithubAppActions,
+  startGithubAppWatchRenewal,
+} from "./connections/github-app/actions.js";
+import { githubAppInstall } from "./connections/github-app/install.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -287,7 +299,7 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -306,6 +318,7 @@ import { listConnectionViews } from "./api/routes/connections.js";
 import { requestRomeCloudAccount } from "./api/routes/setups.js";
 import { guardianPerson, ownBrowserPerson } from "./access/session-person.js";
 import { discordAccounts } from "./chats/connected-accounts/discord-accounts.js";
+import { slackAccounts } from "./chats/connected-accounts/slack-accounts.js";
 import { ConciergeFollowItemsRepository } from "./db/repositories/concierge-follow-items.js";
 import { createAppStartedDispatcher } from "./apps/app-started.js";
 import { AgentSessionBridge } from "./core/agent-session-bridge.js";
@@ -325,6 +338,7 @@ import { agentWorkerCalls } from "./app-host/agent-calls.js";
 import { sessionWorkerCalls } from "./app-host/session-calls.js";
 import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { mailWorkerCalls } from "./app-host/mail-calls.js";
+import { githubAppWorkerCalls } from "./app-host/github-app-calls.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
 import { EventCatalog } from "./event-catalog.js";
 import {
@@ -334,6 +348,7 @@ import {
 import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { RESUME_SESSION_ACTION } from "./routines/defer.js";
 import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
@@ -475,6 +490,8 @@ import {
 } from "./relay/drainer.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
+import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
+import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
 import { deliverSlackFrame, SlackSetupHolds } from "./connections/kinds/slack-app/drain.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
@@ -840,6 +857,7 @@ async function main() {
     accounts,
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
+  keepApprovalCardsCurrent({ approvals: approvalsRepo, messages: webchatRepo });
   // The agents this Rome can message, one read for their accounts and for
   // sending by name.
   const listedAgents = externalAgents({
@@ -1264,6 +1282,7 @@ async function main() {
         db,
         ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
       }),
+    (id) => computerUseBroker.revokeWait(id),
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -1278,9 +1297,52 @@ async function main() {
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
+  let computerUseIdentity:
+    | { instanceId: string; hostedSlug?: string; credential: string | null }
+    | undefined;
+  const computerUseBroker = new ComputerUseBroker({
+    inlinePng,
+    bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
+    exclusiveDashboard: () => dashboardAccessState.exclusiveToGuardian(),
+    ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
+    canControl: canControlComputer,
+    identity: async () => {
+      const credential = instanceCredentialId();
+      if (computerUseIdentity && computerUseIdentity.credential === credential)
+        return computerUseIdentity;
+      const who = await proveIdentity();
+      if (who.status !== "ok") return undefined;
+      computerUseIdentity = {
+        instanceId: who.identity.instanceId,
+        hostedSlug: who.identity.hostedSlug,
+        credential,
+      };
+      return computerUseIdentity;
+    },
+    devices: nodeDevices,
+  });
+  const computerAccessCards = createComputerAccessCards(webchatRepo, computerUseBroker);
   routineEngine.registerProvider(
     "event-bus",
-    new EventBusTriggerProvider(eventBus, routinesRepo, new ComputerConsentWatcher(nodeDevices)),
+    new EventBusTriggerProvider(
+      eventBus,
+      routinesRepo,
+      new ComputerConsentWatcher(computerUseBroker),
+      async (routine, watch, payload, isActive) => {
+        const { channel, threadId } = routine.args;
+        if (
+          routine.actionName === RESUME_SESSION_ACTION &&
+          channel === "webchat" &&
+          typeof threadId === "string"
+        ) {
+          await computerAccessCards.observe(threadId, routine.id, watch, payload, isActive);
+        }
+      },
+      (routine, watch) =>
+        routine.actionName === RESUME_SESSION_ACTION &&
+        routine.args.channel === "webchat" &&
+        computerUseBroker.ownsWait(routine.id, routine.args.threadId, watch),
+    ),
   );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
@@ -1611,6 +1673,7 @@ async function main() {
       folders: agentFolders(),
       log: createLogger("agent-session"),
       ...romeToolPorts({
+        prepareConsentWait: (turn, watch) => computerUseBroker.prepareWait(turn, watch),
         actionRegistry,
         actionEngine,
         webchatRepo,
@@ -1779,6 +1842,8 @@ async function main() {
     resolveWebchatContinuationWorkingDir(channel, threadId, webchatRepo);
 
   const backendTurnRunner = createBackendTurnRunner({
+    eventRoutineFor: (id) =>
+      routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
     resolveTurn: (params) => concierge.resolveTurn(params),
     beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
@@ -1932,6 +1997,13 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
   });
+  const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.githubGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<GithubAppWatch[]>(GITHUB_APP_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
+    },
+  });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -1958,6 +2030,7 @@ async function main() {
     },
     // The service the Devices page calls, and what each device reported.
     devices: {
+      computerUse: computerUseBroker,
       devices: nodeDevices,
       connections: deviceConnectionsRepo,
       run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
@@ -2381,13 +2454,17 @@ async function main() {
   const hookAgentOf = byAccount(accounts, accountAgentOf, channelAgentOf);
   const { RomeCloudMailProvider } = await import("./connections/kinds/email/rome-cloud-mail.js");
   const mailProvider = new RomeCloudMailProvider();
+  // The Slack accounts people connect in Settings → Team.
+  const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
+  const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
     // in this instance's own relay mailbox (drained below).
     slackApp: {
       api: createSlackAppWebApi(config.slackGatewayUrl),
-      cloud: romeCloudSlackApp(config.slackGatewayUrl),
+      cloud: slackAppCloud,
+      accountLinked: (link) => teamSlackAccounts.linked(link),
       depositUrl: async () => {
         const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
         return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
@@ -2465,6 +2542,23 @@ async function main() {
           return personId ? teamDiscordAccounts.of(personId) : null;
         },
         unlinked: (personId, userId) => teamDiscordAccounts.unlinked(personId, userId),
+      },
+    }),
+    slackAppTeam({
+      cloud: slackAppCloud,
+      requester: requestRomeCloudAccount,
+      isOn: () =>
+        connectionRegistry.all().some((connection) => connection.connectionKind === SLACK_APP_KIND),
+      person: async () => ownBrowserPerson(db, await currentSessionActor()),
+      accounts: {
+        of: (personId, teamId) => teamSlackAccounts.of(personId, teamId),
+        teamNames: (teamId) =>
+          teamSlackAccounts.byEmail([...dashboardAccessState.cloudEmails()], teamId),
+        guardian: async (teamId) => {
+          const personId = await guardianPerson(db);
+          return personId ? teamSlackAccounts.of(personId, teamId) : null;
+        },
+        unlinked: (personId, teamId) => teamSlackAccounts.unlinked(personId, teamId),
       },
     }),
     linkedin({
@@ -2563,7 +2657,12 @@ async function main() {
         tell: answerUnknownSenders({
           registry: connectionRegistry,
           publicOrigin: () => getConfiguredInstanceOrigin(),
-          connectsOnTeam: (connectionKind) => connectionKind === DISCORD_APP_KIND,
+          connectsOnTeam: (connectionKind) =>
+            connectionKind === DISCORD_APP_KIND
+              ? "Discord"
+              : connectionKind === SLACK_APP_KIND
+                ? "Slack"
+                : null,
         }),
         isRomes: (account) =>
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,
@@ -2744,6 +2843,7 @@ async function main() {
   // Renew hourly OAuth tokens (Shopify) before they lapse: nothing reports a
   // token the connector reads from its custody file as rejected.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
+  const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -2812,6 +2912,7 @@ async function main() {
         routineCreation,
       }),
       ...mailWorkerCalls(actionRegistry),
+      ...githubAppWorkerCalls(actionRegistry),
       ...connectionWorkerCalls({
         appConnections,
         appIdForAction: (actionName) => {
@@ -2828,6 +2929,8 @@ async function main() {
         intoConciergeChat,
       }),
       ...sessionWorkerCalls({
+        eventRoutineFor: (id) =>
+          routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
         backendTurnRunner,
         notify: notifyClient,
         privateOwnerOf: privateOwnerOfChat,
@@ -2957,6 +3060,7 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
+      computerAccessCards,
       channelsService,
       chatSettings,
       actionEngine,
@@ -3053,6 +3157,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
+      githubAppInstall: githubAppInstall({ gatewayUrl: config.githubGatewayUrl }),
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.
@@ -3379,6 +3484,7 @@ async function main() {
     }
 
     stopExpiringCredentialRenewal();
+    stopGithubAppWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

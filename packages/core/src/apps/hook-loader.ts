@@ -44,7 +44,21 @@ export async function loadAppHook(
     ? (appRuntimeServices.forApp?.(artifact.ownerId) ?? appRuntimeServices).agentRunner
     : undefined;
   if (agentRunner) {
-    deps.agentRunner = agentRunner;
+    const catalogRunner: AgentRunnerInterface = agentRunner;
+    deps.agentRunner = {
+      run: (params) =>
+        agentRunner.run({
+          ...params,
+          initiatedBy: "system",
+          actor: undefined,
+          resumeRoutineId: undefined,
+        }),
+      ...(agentRunner.runForked && {
+        runForked: (params) => agentRunner.runForked!({ ...params, actor: undefined }),
+      }),
+      ...(catalogRunner.hasAgent && { hasAgent: catalogRunner.hasAgent.bind(catalogRunner) }),
+      ...(catalogRunner.hasAction && { hasAction: catalogRunner.hasAction.bind(catalogRunner) }),
+    };
   }
   const app = appRuntimeServices ? catalog.get(artifact.ownerId) : null;
   if (appRuntimeServices && isResolvedApp(app)) {

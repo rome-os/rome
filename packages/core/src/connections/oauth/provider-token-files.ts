@@ -40,8 +40,11 @@ let tempCounter = 0;
  * same `ROME_GITHUB_TOKEN_FILE` override).
  */
 export function getProviderTokenFilePath(provider: OAuthProvider): string {
-  const override = process.env[`ROME_${provider.toUpperCase()}_TOKEN_FILE`]?.trim();
-  return override || `${DEFAULT_TOKEN_DIR}/${provider}-oauth-token`;
+  // Both GitHub connections write GitHub's one file, the one `gh`, `git` and
+  // the connector read. Only one of them is connected at a time.
+  const file = provider === "github_app" ? "github" : provider;
+  const override = process.env[`ROME_${file.toUpperCase()}_TOKEN_FILE`]?.trim();
+  return override || `${DEFAULT_TOKEN_DIR}/${file}-oauth-token`;
 }
 
 /**
@@ -51,7 +54,8 @@ export function getProviderTokenFilePath(provider: OAuthProvider): string {
  * with what the shell wrapper and connector already strip on read.
  *
  * On-disk shape per provider:
- * - `github`: a single bare access-token line (`material.accessToken`).
+ * - `github` and `github_app`: a single bare access-token line
+ *   (`material.accessToken`), in GitHub's one file.
  * - `shopify`: a JSON object `{ accessToken, shop }` — the hourly access token
  *   (`material.accessToken`, rewritten on each refresh) and the store's
  *   `.myshopify.com` domain, the Admin API host (`profile.login`). No file
@@ -64,7 +68,8 @@ function serializeProviderTokenFile(
   profile: OAuthProviderGrantProfile,
 ): string | null {
   switch (provider) {
-    case "github": {
+    case "github":
+    case "github_app": {
       const accessToken = material.accessToken?.trim();
       return accessToken ? `${accessToken}\n` : null;
     }

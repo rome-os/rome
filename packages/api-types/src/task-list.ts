@@ -163,13 +163,26 @@ export interface TaskListResponse {
 
 /**
  * Event on the `chat.tasks:<chatId>` live topic: something its task list holds
- * changed (a task's status, a check, a routine, a follow). Read the list again.
+ * changed (a task's status, a check, a routine, a follow), or a task of the
+ * owner's other Concierge chats, which the chat's task links may name.
  */
 export const TASK_LIST_CHANGED_EVENT = "tasks_changed";
 export interface TaskListChangedEvent {
   chatId: string;
   /** Present when a follow was among what changed, so a client reads the follows' sources again. */
   follows?: true;
+  /**
+   * The task chats whose status may have changed, so a task link reads only
+   * these again. Empty when only a check, a routine or a follow changed.
+   * Absent from an older server: then any task may have changed.
+   */
+  taskIds?: string[];
+  /**
+   * Present when nothing this chat's list shows changed, only tasks of the
+   * owner's other Concierge chats that its task links may name. Absent: read
+   * the list again.
+   */
+  list?: false;
 }
 
 /**
@@ -189,6 +202,10 @@ export interface TaskLinkDto {
 export interface TaskLinksResponse {
   tasks: TaskLinkDto[];
 }
+/** The most ids a client puts in one task links read, so its address stays short. */
+export const TASK_LINKS_PAGE = 100;
+/** The most ids the server reads from one request; the rest are left out. */
+export const TASK_LINKS_MAX_IDS = 500;
 
 /** What the server gathers for one chat, before grouping. */
 export interface TaskListParts {

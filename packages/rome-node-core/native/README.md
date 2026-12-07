@@ -197,8 +197,10 @@ authorization succeeds, the helper accepts only `authorize` and `stop`.
 All other methods return `auth_required`. Wait for each reply before
 sending the next request.
 
-After a valid signature, a key already authorized for the same scope starts
-a persistent session without a dialog. This applies to all three modes.
+In `persistent_only` and `session_or_persistent` modes, a valid signature
+from a key already authorized for the same controller scope starts a persistent
+session without a dialog. In `session_only` mode the helper always asks for
+local approval and skips the Keychain grant lookup.
 For an uncertified controller, the grant reply uses the stored label unless it names Rome Cloud.
 A new key or a scope change requires a
 dialog with the choices for the requested mode. Session approval leaves
@@ -209,6 +211,40 @@ write failure ends the session.
 The `authorize` reply includes `auth` (`session` or `persistent`),
 `fingerprint`, `enrolled`, `label`, `scope`, and `locale`. The
 `enrolled` field is true when the helper saves a new or changed grant.
+
+### Chat-scoped consent
+
+Before sending a scoped `hello`, the host sends `scope_info` with the same
+nonce and host proof used for `hello`. The helper answers with its instance
+UUID, PID, helper proof and `scopedConsent: true` before displaying consent.
+The host verifies the proof and requires the same instance in the subsequent
+`hello` reply. A helper that lacks this capability produces
+`upgrade_required` on the host. Legacy hosts can still start with `hello`.
+
+A scoped `hello` carries `params.scope` with a required `scopeId` and optional
+`chatName`, `instanceId` and `instanceName`. It requires `session_only`.
+The prompt and menu bar show the chat and instance, followed by a note that the
+requester supplied the names and the helper did not verify them.
+It sanitizes names, omits claims to the reserved Rome Cloud name, and adds a
+short ID to distinguish names. For each chat or instance ID, the helper displays
+the first eight hexadecimal digits of its SHA-256 digest over the full UTF-8 ID.
+The verified-source row still requires a valid
+controller certificate chain and proof of possession.
+
+The Mac host advertises `computerUseScopeVersion: 1` in `system.info`.
+The host issues a `requestToken` for status and one-time grant redemption.
+Window operations require the `grantToken`. Either token can cancel the session
+or reopen its guide without starting a new request. Neither token crosses the helper
+socket. If the helper reports permission loss after authorization and before
+redemption, the host closes the helper. The caller can still poll for the
+`cancelled` outcome with the request token. After redemption, if permission
+returns before the original deadline, the caller can bind windows again with
+the same grant.
+
+Repeated scoped requests and requests from a competing scope on the
+same peer return `busy`. Legacy clients still share one peer-level session until
+Core adopts scopes. See the [host protocol](../../../docs/rome-node.md#chat-scoped-computer-use)
+and the [host isolation issue](https://github.com/rome-os/rome/issues/2195).
 
 ### Rome Cloud certificates
 
@@ -279,7 +315,8 @@ From the same peer, send
 accepts one signature attempt. A wrong peer, unknown challenge ID, or invalid
 signature returns `auth_failed`. Malformed action arguments return `invalid_request`. Poll `computer.status` with the returned
 `requestId` for the consent outcome. Calling `computer.request_access` with
-`{}` returns the current snapshot, including a pending challenge.
+`{}` returns the current snapshot, including a pending challenge. For an
+authorized session, it rechecks the grants and returns the same `requestId`.
 After a `{controller}` request, `computer.request_access({})` returns `busy` until the helper issues its challenge.
 With no active request, it starts session consent. A second controller request
 returns `busy` while the peer has an active request.
@@ -292,8 +329,8 @@ launch requests return `busy` until a launch falls outside the window.
 
 With `hello.params.includeAccess` set to true, the helper checks Accessibility
 and Screen Recording and returns the permission snapshot in `result.access`.
-A missing grant blocks window operations for up to five minutes. If the user
-approved this connection in the local dialog, the helper opens
+A missing grant blocks window operations for up to five minutes. If a grant
+is missing when the user approves the connection in the local dialog, the helper opens
 `--setup-permissions all` and reports the result in `guideOpened`. A connection
 that reused a Keychain grant reports `guideOpened: false` and cannot open or
 refocus the guide. Clients that omit `includeAccess` receive permission errors
@@ -302,10 +339,12 @@ from individual window operations.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `access_status` | Omit for a snapshot. Pass `{afterRevision}` to wait for a change, including after authorization. | `{status: "authorized", revision}` or `{status: "needs_system_permission", revision, missing, guideOpened}` |
-| `open_permission_guide` | Omit | The same snapshot after an attempt to open or focus the guide if a grant is missing. |
+| `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing and local approval permits it. |
 
 `missing` contains `accessibility`, `screen_recording`, or both. Each helper
-connection accepts one outstanding watch. When the permission deadline
+connection accepts one outstanding watch. Revoking a grant releases all
+bindings and starts a new five-minute deadline on the same connection.
+After the grant returns, bind the window again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
 ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
 the session locally seals input. An opted-in host immediately receives a
@@ -448,6 +487,9 @@ Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
 
+An `act` request can set the optional Boolean `includeOccluder` to `true`
+at the top level, alongside `method` and `params`.
+
 Every reply uses one of these forms. Use `id` to associate replies with
 requests. A framing or request error without a usable ID uses JSON `null`.
 
@@ -456,9 +498,17 @@ requests. A framing or request error without a usable ID uses JSON `null`.
 {"v":1,"id":"r1","ok":false,"error":{"code":"window_unavailable"}}
 ```
 
+An `act` reply with `error.code` set to `window_occluded` can include
+`error.occluder` when `includeOccluder` is `true` and the helper can identify
+the blocking window. The object contains `pid` (process ID), `app` (owner
+name), `layer` (window layer), `window` (window ID), and `bounds` in global
+screen points as `[x, y, width, height]`. It also includes `bundleId` when
+known. Window titles stay private.
+
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
+| `scope_info` | `nonce`, `proof`; optional, at most once, before `hello` | `instance`, `helperPid`, `helperProof`, `scopedConsent:true` |
+| `hello` | `nonce`, `proof`, optional `locale`, `consentMode`, `controller`, `scope` | `instance`, `helperPid`, `helperProof`, and a session grant or controller challenge |
 | `authorize` | `signature` | Session or persistent grant |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows |
@@ -670,12 +720,39 @@ the guide is open (with a slower Screen Recording check while System Settings
 is visible so revocations still update live without background launches once
 Settings is closed).
 
-For device status, the host verifies the release signature and uses
-LaunchServices to run `--check-permissions` in a hidden, short-lived instance.
-The command reports the helper's Accessibility and Screen Recording grants.
-The host caches the result per helper path for 30 seconds. Session starts,
-stops, disconnects, and permission errors invalidate the result.
-The host reports `on` when both are granted and `needs_permission` when either
-grant is missing. If the probe is unavailable, the host uses session-based
-status for compatibility with older helpers. An explicit cancel or confirmed
-local menu stop keeps the peer `off` until its session ends.
+The guide opens the Accessibility pane so the user can turn on Rome Computer
+Use. Before macOS 26, the guide requests Accessibility once per install when
+the app lacks trust. On macOS 26 and later, the guide checks trust and opens
+the pane without requesting the alert. If the app is trusted and macOS still
+denies event posting, the guide requests event posting once per install.
+
+The guide records each request in `~/.rome-computer-use/` with an empty
+`requested-accessibility-<device>-<inode>` or `requested-post-event-<device>-<inode>`
+file. Both names identify the bundle that the guide found at startup. If the
+directory is unsafe, the guide skips these requests. Entering the Screen
+Recording step requests that permission if it is missing. If the app is
+missing from a pane, the user can drag it into the list.
+
+Once both permissions are on, the session can start. The guide asks the
+user to close any Accessibility alerts still on screen. If an alert names
+Rome Computer Use, clicking Deny closes it and keeps both permissions on.
+The user can close the guide with Done or Escape while alerts are visible.
+If the user leaves the guide open, it shows the completion message once the
+alerts are gone.
+
+For device status, the host skips helper staging and permission probing until
+this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a
+migrated window-control audit record), reporting `not_set_up` without launching
+the helper. Once opted in, the host verifies the release signature (cached per
+bundle fingerprint for background probes) and uses LaunchServices to run
+`--check-permissions` in a hidden, short-lived instance. The command reports
+the helper's Accessibility and Screen Recording grants. The host caches the
+result per helper path for 30 seconds, refreshes stale results in the
+background, retains the last definite grant across probe timeouts, and keeps
+the cache across host disconnects. Session starts, stops, and permission errors
+invalidate the result. The host reports `on` when both are granted and
+`needs_permission` when either grant is missing. If the probe is unavailable,
+the host can report `on` from a live, authorized legacy session. An explicit
+cancel or confirmed local menu stop in the legacy session keeps the peer `off`
+until that session ends. Scoped sessions do not change the public capability or
+advertised actions.

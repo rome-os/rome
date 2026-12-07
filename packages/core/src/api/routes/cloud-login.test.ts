@@ -59,7 +59,7 @@ import { visitorAuthRoutes } from "./visitor-auth.js";
 import {
   COOKIE_NAME,
   createGuardianSession,
-  JWT_SECRET,
+  loginSecret,
   VISITOR_COOKIE_NAME,
   verifySession,
 } from "../../access/auth.js";
@@ -285,7 +285,7 @@ function sessionUserId(res: Response): string | null {
   if (!setCookie) return null;
   const match = setCookie.match(new RegExp(`${COOKIE_NAME}=([^;]+)`));
   if (!match) return null;
-  const decoded = jwt.verify(decodeURIComponent(match[1]), JWT_SECRET) as { userId?: string };
+  const decoded = jwt.verify(decodeURIComponent(match[1]), loginSecret()) as { userId?: string };
   return decoded.userId ?? null;
 }
 
@@ -359,7 +359,7 @@ describe("/api/auth/cloud/native", () => {
     };
     expect(body.cookie_name).toBe(COOKIE_NAME);
     expect(body).toMatchObject({ role: "owner" });
-    expect(jwt.verify(body.session_token, JWT_SECRET)).toMatchObject({ userId: "A" });
+    expect(jwt.verify(body.session_token, loginSecret())).toMatchObject({ userId: "A" });
     expect(new Date(body.expires_at).getTime()).toBeGreaterThan(Date.now());
     expect(body.origin).toBeTruthy();
 

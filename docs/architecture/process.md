@@ -20,4 +20,6 @@ The shape is deliberately spare — there is no clustering, no leader election, 
 - **The daemon's exit is the container's exit.** In the production image, when the health-check daemon exits on its own, the container stops with the daemon's exit code, so a restart policy reads a crash as a failure. Nothing inside the container restarts the daemon.
 - **A crashed supporting service leaves the daemon running.** The desktop, the browser, sshd, and Caddy each restart on their own when they exit.
 - **One-time setup finishes before anything reads its output.** A service that reads the synced app code or the generated proxy config starts only after setup succeeds, and a failed setup stops the container with a non-zero exit code.
+- **Every setting Rome needs has a value before Rome starts.** Provisioning supplies it, and Rome never makes one up. In the image, the setup step provides the web-login secret when the deployment gives none.
+- **Rome's code holds no default for a required setting, and a missing one stops boot with an error.** A default in the code is public, and a value anyone can find must never serve as a credential, such as the secret that signs logins.
 - **Boot runs only root-owned code as root.** Every script the container starts as root at boot lives in a path the rome user cannot write.

@@ -49,7 +49,7 @@ import { ErrorEventView } from "../entries/ErrorEventView";
 import { ReplyBar } from "../reply/ReplyBar";
 import { commentFormField, useReplyDraft } from "../reply/reply-draft";
 import { PendingUploadsList } from "./PendingUploadsList";
-import { usePendingAttachments } from "./use-pending-attachments";
+import { uploadsTooLarge, usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
@@ -270,6 +270,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       const skill = draftSkill;
       const comments = replyDraft?.comments ?? [];
       if (!text && uploads.length === 0 && !skill && comments.length === 0) return;
+      if (uploadsTooLarge(uploads)) return;
       const failed = failedSendRef.current;
       // An edited comment is a new message, so it takes a new input id.
       const sentComments = commentFormField(comments);
@@ -723,7 +724,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   textareaFocusedAtPressRef.current = false;
                   tapSlot("send", () => void runSend());
                 }}
-                disabled={voice.active}
+                disabled={voice.active || uploadsTooLarge(pendingUploads)}
                 title={sendLabel}
                 aria-label={sendLabel}
                 className="touch-target"

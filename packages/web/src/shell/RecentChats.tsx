@@ -63,7 +63,12 @@ import {
   useLastOrdinaryChatId,
   useStoredChatListMode,
 } from "@/hooks/use-chat-list-mode";
-import { useChatSessionMayExist, useChatSessions } from "@/hooks/use-chat-sessions";
+import {
+  findCachedChatSession,
+  refreshChatSessionRow,
+  useChatSessionMayExist,
+  useChatSessions,
+} from "@/hooks/use-chat-sessions";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
   CONCIERGE_CHATS_QUERY_KEY,
@@ -563,8 +568,27 @@ export function RecentChats({
       .finally(() => refetchedFor.current.delete(sessionId));
   };
 
-  // Live running state. A stop refetches the list for unread and
-  // lastTurnFailed, and a reconnect refetches whatever changed meanwhile.
+  // A turn's end changes its chat's row only: unread, lastTurnFailed and the
+  // rest are read for that chat alone. A topic chat's end also recounts the
+  // Concierge's list, which holds its unread count and name. So does the main
+  // chat's in Concierge mode, where a topic chat it started or renamed shows
+  // only from that list; Chat mode recounts on its messages. No other chat is
+  // in that list. A chat no list holds yet may be a topic chat, so it reads
+  // both lists, unless a refetch already showed this tab's lists do not hold it.
+  const settleChat = (sessionId: string) => {
+    const held = findCachedChatSession(queryClient, sessionId);
+    if (!held && absentAfterRefetch.current.has(sessionId)) return;
+    const kind = held
+      ? chatKind(held, conciergeChatId)
+      : conciergeChats.some((chat) => chat.id === sessionId && chat.main)
+        ? "main"
+        : "topic";
+    if (kind === "topic" || (kind === "main" && mode === "concierge")) recountConciergeChats();
+    void refreshChatSessionRow(queryClient, sessionId);
+  };
+
+  // Live running state. A stop reads its chat's row again, and a reconnect
+  // refetches whatever changed meanwhile.
   useLiveEvents(
     chatStatusTopic,
     {
@@ -575,9 +599,7 @@ export function RecentChats({
           updateSessions((prev) =>
             prev.map((s) => (s.id === sessionId ? withLiveRunning(s, liveRunning.current) : s)),
           );
-          // A turn's end can change any chat's unread state, a topic chat's
-          // included, whether or not its row is shown.
-          if (!running) refreshTopicChats();
+          if (!running) settleChat(sessionId);
           else refetchForUnknown(sessionId);
         },
       },

@@ -1,5 +1,9 @@
 import type { AgentLog } from "../domain/agent-log.js";
-import type { RomeToolResult } from "../domain/rome-tools.js";
+import {
+  toolResultImage,
+  type ToolResultImage,
+  type RomeToolResult,
+} from "../domain/rome-tools.js";
 
 export type RomeToolRunner = (
   name: string,
@@ -15,7 +19,8 @@ export function romeToolRunner(log: AgentLog): RomeToolRunner {
       log.info("executing Rome tool", { tool: name });
       const output = await handler(args);
       const text = typeof output === "string" ? output : JSON.stringify(output);
-      return { content: [{ type: "text", text }] };
+      const image = (output as { [toolResultImage]?: ToolResultImage } | null)?.[toolResultImage];
+      return { content: [{ type: "text", text }], ...(image && { [toolResultImage]: image }) };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log.error("Rome tool execution failed", { tool: name, error: message });

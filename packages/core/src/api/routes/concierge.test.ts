@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { type ConciergeService, TopicChatSettingsError } from "../../concierge/service.js";
+import { type ConciergeService, ChatSettingsError } from "../../concierge/service.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { WebChatRepository } from "../../webchat/repository.js";
@@ -182,13 +182,26 @@ describe("/concierge/chats", () => {
 
   const app = () => {
     const concierge = {
-      listChats: async () => [
-        { id: "concierge", name: "Concierge", main: true },
-        { id: "topic-1", name: "Calendar", main: false },
+      listChatRows: async () => [
+        {
+          id: "concierge",
+          name: "Concierge",
+          main: true,
+          activityAt: new Date("2029-01-01T00:00:00.000Z"),
+          pinnedAt: null,
+        },
+        // A listed row's activity time is unix seconds.
+        {
+          id: "topic-1",
+          name: "Calendar",
+          main: false,
+          activityAt: 1861920001,
+          pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
+        },
       ],
       startTopicChat: async (_owner: string, name?: string, workingFolders?: unknown) => {
         if (Array.isArray(workingFolders) && workingFolders.length > 1) {
-          throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+          throw new ChatSettingsError("workingFolders[1]: the device is offline", "invalid");
         }
         started.push(name);
         if (workingFolders !== undefined) folders.push(workingFolders);
@@ -206,7 +219,7 @@ describe("/concierge/chats", () => {
   });
   afterEach(() => testDb.close());
 
-  it("lists the Concierge chats, each with its unread count", async () => {
+  it("lists the Concierge chats, each with its unread count, last activity and pin", async () => {
     await webchatRepo.createSession("concierge", "Concierge");
     rs.useFakeTimers();
     rs.setSystemTime(new Date("2029-01-01T00:00:00.000Z"));
@@ -216,8 +229,22 @@ describe("/concierge/chats", () => {
     rs.useRealTimers();
     await expect((await app().request("/concierge/chats", guardian)).json()).resolves.toEqual({
       chats: [
-        { id: "concierge", name: "Concierge", main: true, unread: 0 },
-        { id: "topic-1", name: "Calendar", main: false, unread: 1 },
+        {
+          id: "concierge",
+          name: "Concierge",
+          main: true,
+          unread: 0,
+          activityAt: "2029-01-01T00:00:00.000Z",
+          pinnedAt: null,
+        },
+        {
+          id: "topic-1",
+          name: "Calendar",
+          main: false,
+          unread: 1,
+          activityAt: "2029-01-01T00:00:01.000Z",
+          pinnedAt: "2029-01-02T00:00:00.000Z",
+        },
       ],
     });
   });
@@ -337,30 +364,45 @@ describe("GET /concierge/chats/:chatId/follows-and-tasks", () => {
 describe("/concierge/chats/:chatId/settings", () => {
   let testDb: TestDb;
   const updates: [string, string, unknown][] = [];
+  const chats: Record<string, { name: string; archived: boolean; main: boolean }> = {
+    concierge: { name: "Main chat", archived: false, main: true },
+    "topic-1": { name: "Rome", archived: false, main: false },
+    archived: { name: "Rome", archived: true, main: false },
+  };
   const app = () =>
     mount(
       testDb,
       {
-        ownerOfTopicChat: async (id: string) =>
-          id === "topic-1" || id === "archived" ? "guardian" : null,
-        topicChatSettings: async (id: string) =>
-          id === "topic-1" || id === "archived"
+        ownerOfConciergeChat: async (id: string) => (chats[id] ? "guardian" : null),
+        chatSettings: async (id: string) =>
+          chats[id]
             ? {
-                name: "Rome",
+                name: chats[id].name,
                 workingFolders: [{ kind: "project", path: "rome" }],
                 notes: "Discuss first.",
                 decisions: [],
-                archived: id === "archived",
+                main: chats[id].main,
+                archived: chats[id].archived,
               }
             : null,
-        updateTopicChatSettings: async (id: string, owner: string, update: unknown) => {
+        updateChatSettings: async (id: string, owner: string, update: unknown) => {
           updates.push([id, owner, update]);
-          if (id === "archived") throw new TopicChatSettingsError("archived", "archived");
-          const { workingFolders } = update as { workingFolders?: unknown };
-          if (Array.isArray(workingFolders) && workingFolders.length > 1) {
-            throw new TopicChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+          if (id === "archived") throw new ChatSettingsError("archived", "archived");
+          const { workingFolders, name, expectedNotes } = update as {
+            workingFolders?: unknown;
+            name?: unknown;
+            expectedNotes?: unknown;
+          };
+          if (chats[id]?.main && name !== undefined) {
+            throw new ChatSettingsError("The main chat keeps its name", "invalid");
           }
-          return { name: "Rome", workingFolders: workingFolders ?? [] };
+          if (expectedNotes !== undefined && expectedNotes !== "Discuss first.") {
+            throw new ChatSettingsError("The instructions changed", "conflict");
+          }
+          if (Array.isArray(workingFolders) && workingFolders.length > 1) {
+            throw new ChatSettingsError("workingFolders[1]: the device is offline", "invalid");
+          }
+          return { name: chats[id]?.name ?? "", workingFolders: workingFolders ?? [] };
         },
       } as unknown as ConciergeService,
       new ChatsWebChatRepository(testDb.db),
@@ -377,15 +419,30 @@ describe("/concierge/chats/:chatId/settings", () => {
   });
   afterEach(() => testDb.close());
 
-  it("answers a topic chat's name, working folders and instructions, and 404 for any other chat", async () => {
-    const res = await app().request("/concierge/chats/topic-1/settings", guardian);
-    await expect(res.json()).resolves.toEqual({
-      name: "Rome",
-      workingFolders: [{ kind: "project", path: "rome" }],
-      notes: "Discuss first.",
-      decisions: [],
-    });
-    expect((await app().request("/concierge/chats/concierge/settings", guardian)).status).toBe(404);
+  it("answers a Concierge chat's name, working folders and instructions, the main chat's included, and 404 for any other chat", async () => {
+    for (const [id, name] of [
+      ["topic-1", "Rome"],
+      ["concierge", "Main chat"],
+    ]) {
+      const res = await app().request(`/concierge/chats/${id}/settings`, guardian);
+      await expect(res.json()).resolves.toEqual({
+        name,
+        workingFolders: [{ kind: "project", path: "rome" }],
+        notes: "Discuss first.",
+        decisions: [],
+        canChangeInstructions: true,
+      });
+    }
+    expect((await app().request("/concierge/chats/gone/settings", guardian)).status).toBe(404);
+  });
+
+  it("tells another member they cannot change the instructions", async () => {
+    const res = await app().request("/concierge/chats/concierge/settings", ann);
+    await expect(res.json()).resolves.toMatchObject({ canChangeInstructions: false });
+    const ok = await patch("topic-1", { workingFolders: [] }, ann);
+    await expect(ok.json()).resolves.toMatchObject({ canChangeInstructions: false });
+    const own = await patch("topic-1", { notes: "Tell me less." });
+    await expect(own.json()).resolves.toMatchObject({ canChangeInstructions: true });
   });
 
   it("changes them as the chat's owner, whoever asks, and says why a change is refused", async () => {
@@ -399,6 +456,7 @@ describe("/concierge/chats/:chatId/settings", () => {
         workingFolders: [{ kind: "project", path: "rome" }],
         expectedWorkingFolders: undefined,
         notes: undefined,
+        expectedNotes: undefined,
         removeDecisions: undefined,
       },
     ]);
@@ -411,15 +469,38 @@ describe("/concierge/chats/:chatId/settings", () => {
       code: "invalid",
     });
     expect((await patch("archived", { name: "x" })).status).toBe(409);
-    expect((await patch("concierge", { name: "x" })).status).toBe(404);
+    expect((await patch("gone", { name: "x" })).status).toBe(404);
     expect((await patch("topic-1", [1])).status).toBe(400);
   });
 
-  it("refuses another person's change to a topic chat's notes or decisions, and changes nothing", async () => {
-    for (const body of [{ notes: "Just do it." }, { removeDecisions: ["d1"] }]) {
-      const refused = await patch("topic-1", body, ann);
-      expect(refused.status).toBe(403);
-      await expect(refused.json()).resolves.toMatchObject({ code: "forbidden" });
+  it("changes the main chat's folders and instructions, and refuses a new name", async () => {
+    const ok = await patch("concierge", { workingFolders: [], notes: "Tell me less." });
+    expect(ok.status).toBe(200);
+    await expect(ok.json()).resolves.toMatchObject({ name: "Main chat", workingFolders: [] });
+    const renamed = await patch("concierge", { name: "Home" });
+    expect(renamed.status).toBe(400);
+    await expect(renamed.json()).resolves.toEqual({
+      error: "The main chat keeps its name",
+      code: "invalid",
+    });
+  });
+
+  it("answers 409 for notes that changed since they were read", async () => {
+    const stale = await patch("topic-1", { notes: "Tell me less.", expectedNotes: "" });
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({ code: "conflict" });
+    expect(
+      (await patch("topic-1", { notes: "Tell me less.", expectedNotes: "Discuss first." })).status,
+    ).toBe(200);
+  });
+
+  it("refuses another person's change to a chat's notes or decisions, and changes nothing", async () => {
+    for (const id of ["topic-1", "concierge"]) {
+      for (const body of [{ notes: "Just do it." }, { removeDecisions: ["d1"] }]) {
+        const refused = await patch(id, body, ann);
+        expect(refused.status).toBe(403);
+        await expect(refused.json()).resolves.toMatchObject({ code: "forbidden" });
+      }
     }
     expect(updates).toEqual([]);
   });

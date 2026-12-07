@@ -55,6 +55,7 @@ describe("the Concierge agent", () => {
       expect.arrayContaining([
         "system:read_devices",
         "system:run_on_device",
+        "system:use_computer",
         "core:device_describe",
         "core:device_run",
       ]),
@@ -501,6 +502,17 @@ describe("the Concierge agent", () => {
       "Never save a follow before their answer",
       "Ask for the target first when it names something the guardian has not, such as which repositories",
       "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
+    ])
+      expect(following).toContain(text);
+  });
+
+  it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
+    const following = section("# Connectors and following");
+    for (const text of [
+      "When GitHub answers a repository as not found",
+      "the list shows `github_app` (GitHub (by repository)) `working`",
+      "Rome's GitHub App is most likely not installed on that repository: don't retry",
+      '[Settings → Connections → GitHub (by repository)](/settings/connections/github_app) → "Pick repositories on GitHub"',
     ])
       expect(following).toContain(text);
   });

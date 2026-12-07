@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `chat_binding_version` integer DEFAULT 0 NOT NULL;

@@ -493,6 +493,35 @@ export async function diskOf(
 }
 
 /**
+ * Drops the records a clone keeps of worktrees whose folder is gone, as
+ * `git worktree prune` does, so `git worktree list` stops showing them and
+ * their branches can be checked out again. A record's HEAD can be the last
+ * thing holding a detached commit, so a record stays when no branch, remote
+ * branch or tag contains its HEAD. Locked records stay too. Returns the paths
+ * of the dropped records.
+ */
+export async function clearMissingWorktrees(clone: string): Promise<string[]> {
+  const list = (await gitOrNull(clone, ["worktree", "list", "--porcelain"])) ?? "";
+  const cleared: string[] = [];
+  for (const block of list.split("\n\n")) {
+    const lines = block.split("\n");
+    const path = lines[0]?.startsWith("worktree ") ? lines[0].slice("worktree ".length) : null;
+    if (!path || !lines.some((line) => line.startsWith("prunable"))) continue;
+    if (lines.some((line) => line.startsWith("locked"))) continue;
+    if (!lines.some((line) => line.startsWith("branch "))) {
+      const head = lines.find((line) => line.startsWith("HEAD "))?.slice("HEAD ".length);
+      if (!head || !(await refContains(clone, head, ["refs/heads", "refs/remotes", "refs/tags"])))
+        continue;
+    }
+    // `remove` drops one record whose folder is missing, where `prune` would
+    // drop all. On a folder that came back it would remove a real worktree.
+    if (await lstat(path).catch(() => null)) continue;
+    if ((await gitOrNull(clone, ["worktree", "remove", path])) !== null) cleared.push(path);
+  }
+  return cleared;
+}
+
+/**
  * Removes the checkout at `path` after assessing it against the other
  * checkouts of its repository in `repos`, or in a fresh scan when omitted. A
  * worktree goes through `git worktree remove`, which keeps its branch in the
@@ -581,6 +610,8 @@ export interface SweepReport {
   reviewFailed: boolean;
   /** Caches pruned because the disk stayed low after the removals. */
   cachesPruned: string[];
+  /** Records of worktrees whose folder was gone, dropped by `clearMissingWorktrees`. */
+  missingWorktrees: string[];
   disk: { totalBytes: number; freeBytes: number } | null;
 }
 
@@ -606,8 +637,9 @@ function removalOrder(a: Candidate, b: Candidate): number {
 }
 
 /**
- * Removes every checkout under `options.root` that `assessCheckout` clears and
- * the review, when given, does not keep. Then prunes the package caches when
+ * Drops each clone's records of worktrees whose folder is gone, then removes
+ * every checkout under `options.root` that `assessCheckout` clears and the
+ * review, when given, does not keep. Then prunes the package caches when
  * less than `LOW_DISK_FRACTION` of the disk is free. A removal can make a
  * checkout's siblings keepers, so each one is assessed again just before it
  * goes. One that a removal would make removable, such as a clone whose last
@@ -619,6 +651,11 @@ export async function sweepCheckouts(
 ): Promise<SweepReport> {
   const checkouts = await readCheckouts(options.root);
   const repos = repoMapOf(checkouts);
+  const missingWorktrees: string[] = [];
+  for (const checkout of checkouts) {
+    if (checkout.kind === "clone")
+      missingWorktrees.push(...(await clearMissingWorktrees(checkout.path)));
+  }
   // One walk for the first pass instead of one per checkout. Removals walk
   // again after the review, which can take minutes.
   const walk = async () =>
@@ -674,6 +711,7 @@ export async function sweepCheckouts(
     vetoed,
     reviewFailed,
     cachesPruned,
+    missingWorktrees,
     disk,
   };
 }
@@ -690,6 +728,7 @@ export function describeSweep(report: SweepReport): string | null {
     report.vetoed.length === 0 &&
     !report.reviewFailed &&
     report.cachesPruned.length === 0 &&
+    report.missingWorktrees.length === 0 &&
     !low
   )
     return null;
@@ -701,8 +740,14 @@ export function describeSweep(report: SweepReport): string | null {
     parts.push(
       `Removed ${n} spare git checkout${n === 1 ? "" : "s"}${report.freedBytes === null ? "" : `, freeing ${gb(report.freedBytes)}`}.`,
     );
-  } else if (report.vetoed.length === 0) {
+  } else if (report.vetoed.length === 0 && report.missingWorktrees.length === 0) {
     parts.push("No git checkout could be removed without losing work.");
+  }
+  if (report.missingWorktrees.length > 0) {
+    const n = report.missingWorktrees.length;
+    parts.push(
+      `Cleared the git records of ${n} worktree${n === 1 ? "" : "s"} whose folder was gone.`,
+    );
   }
   if (report.vetoed.length > 0) {
     // Paths only: this line reaches the practice agent's later prompts, and

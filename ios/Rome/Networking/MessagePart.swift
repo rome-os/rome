@@ -171,7 +171,15 @@ enum MessagePart: Hashable, Sendable {
         let title: String?
         let summary: String?
         let fields: [Field]
+        /// The status the card's message says: the instance rewrites the
+        /// message as the approval changes.
         let storedStatus: String?
+        /// Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`),
+        /// once the message says it was decided so. Why a run failed, and who
+        /// else decided, stay on the approval: a visitor reads the message.
+        var resolvedBy: String? = nil
+        /// When it was decided, once the message says it was.
+        var resolvedAt: String? = nil
 
         /// A request for vault secrets: it is approved with the guardian's
         /// PIN, which only the dashboard takes, so the app cannot approve it.
@@ -202,8 +210,6 @@ enum MessagePart: Hashable, Sendable {
     struct ConnectCardPart: Hashable, Sendable {
         let service: String
         let label: String
-        /// `brand:<kind>` or `glyph:<id>`; nil on a card written before it existed.
-        let icon: String?
         /// The mark's files; nil on a card written before they existed.
         var iconURLs: ConnectorIconURLs? = nil
         let connect: ConnectEntry
@@ -288,7 +294,6 @@ enum MessagePart: Hashable, Sendable {
             return .connectCard(ConnectCardPart(
                 service: service,
                 label: value["label"]?.string ?? service,
-                icon: value["icon"]?.string,
                 iconURLs: ConnectorIconURLs(json: value),
                 connect: ConnectEntry(json: value["connect"])
             ))
@@ -457,7 +462,9 @@ enum MessagePart: Hashable, Sendable {
             title: title,
             summary: summary,
             fields: fields,
-            storedStatus: value["status"]?.string
+            storedStatus: value["status"]?.string,
+            resolvedBy: value["resolvedBy"]?.string,
+            resolvedAt: value["resolvedAt"]?.string
         )
     }
 

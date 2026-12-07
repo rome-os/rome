@@ -525,4 +525,135 @@ describe("ChatOutputs", () => {
     await chats.deleteSession("chat-1");
     expect(await repo.listFor(["chat-1"])).toEqual([]);
   });
+
+  it("tells who listens once a stretch that recorded outputs commits, and only then", async () => {
+    const told: string[] = [];
+    chats.onOutputsRecorded((sessionId) => told.push(sessionId));
+    await turn(
+      "chat-1",
+      "t0",
+      { type: "tool_use", id: "r", tool: "Read", input: { file_path: "/tmp/x" } },
+      { type: "tool_result", toolUseId: "r", tool: "Read", output: "x" },
+    );
+    expect(told).toEqual([]);
+    await write("chat-1", "t1", join(projects, "demo", "a.md"));
+    expect(told).toEqual(["chat-1"]);
+  });
+
+  it("names every chat that lists a session's outputs", async () => {
+    await chats.createSession(
+      CONCIERGE_CHAT_ID,
+      "Main chat",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    await chats.createSession("task-1", "Draft the report");
+    await new ConciergeTasksRepository(testDb.db).create("task-1", {});
+    for (const [id, parentSessionId] of [
+      ["helper", "task-1"],
+      ["helper-of-helper", "helper"],
+    ]) {
+      await chats.ensureRomeSession({
+        id,
+        parentSessionId,
+        type: "subagent",
+        name: id,
+        agentName: "main",
+      });
+    }
+    // The guardian's task chat names no Concierge chat: it reports to the main chat.
+    const mainChatOf = (ownerKey: string | null) => (ownerKey ? "elsewhere" : CONCIERGE_CHAT_ID);
+    expect(repo.listingChatsOf("helper-of-helper", mainChatOf)).toEqual([
+      "helper-of-helper",
+      "helper",
+      "task-1",
+      CONCIERGE_CHAT_ID,
+    ]);
+    expect(repo.listingChatsOf("chat-1", mainChatOf)).toEqual(["chat-1"]);
+  });
+
+  it("gives up reading back a chat that keeps failing, and says so", async () => {
+    await testDb.db
+      .update(romeSessions)
+      .set({ createdAt: new Date("2026-01-01T00:00:00Z") })
+      .where(eq(romeSessions.id, "chat-1"));
+    repo.recordingSince(new Date("2026-06-01T00:00:00Z"));
+    const notify = rs.fn();
+    const messages = rs.fn(async () => {
+      throw new Error("disk gone");
+    });
+    const failing = new ChatOutputs({
+      repo,
+      chat: async (id) => ({ id }),
+      messages,
+      roots: { projects, assets, memory, showable: [projects, assets, memory] },
+      changes: { notify },
+      backfillRetryMs: [0, 0],
+    });
+    expect((await failing.list("chat-1")).indexing).toBe(true);
+    await failing.backfillsSettled();
+    // Two more tries after the first, then no more.
+    expect(messages).toHaveBeenCalledTimes(3);
+    expect(notify).toHaveBeenCalledWith("chat-1");
+    expect((await failing.list("chat-1")).indexing).toBe(false);
+    await failing.backfillsSettled();
+    expect(messages).toHaveBeenCalledTimes(3);
+  });
+
+  it("tries a chat again after a failure, and tells who listens once it is read back", async () => {
+    await testDb.db
+      .update(romeSessions)
+      .set({ createdAt: new Date("2026-01-01T00:00:00Z") })
+      .where(eq(romeSessions.id, "chat-1"));
+    repo.recordingSince(new Date("2026-06-01T00:00:00Z"));
+    const notify = rs.fn();
+    let calls = 0;
+    const flaky = new ChatOutputs({
+      repo,
+      chat: async (id) => ({ id }),
+      messages: async (id) => {
+        calls += 1;
+        if (calls === 1) throw new Error("busy");
+        return chats.getMessages(id);
+      },
+      roots: { projects, assets, memory, showable: [projects, assets, memory] },
+      changes: { notify },
+      backfillRetryMs: [0, 0],
+    });
+    await flaky.list("chat-1");
+    // Listed again while it waits to try again: not read twice.
+    await flaky.list("chat-1");
+    await flaky.backfillsSettled();
+    expect(calls).toBe(2);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect((await flaky.list("chat-1")).indexing).toBe(false);
+  });
+
+  it("offers a thumbnail only for a picture the instance can shrink", async () => {
+    const shot = join(projects, "demo", "shot.png");
+    const anim = join(projects, "demo", "anim.gif");
+    const icon = join(projects, "demo", "icon.svg");
+    const notes = join(projects, "demo", "notes.md");
+    for (const file of [shot, anim, icon, notes]) writeFileSync(file, "x");
+    await write("chat-1", "t1", shot);
+    await write("chat-1", "t2", anim);
+    await write("chat-1", "t3", icon);
+    await write("chat-1", "t4", notes);
+    const gone = join(projects, "demo", "gone.png");
+    writeFileSync(gone, "x");
+    await write("chat-1", "t5", gone);
+    rmSync(gone);
+    const list = await listed("chat-1");
+    const thumbnailOf = (name: string) => list.find((output) => output.name === name)?.thumbnailUrl;
+    expect(thumbnailOf("shot.png")).toMatch(
+      /^\/api\/chat\/sessions\/chat-1\/outputs\/[^/]+\/thumbnail$/,
+    );
+    expect(thumbnailOf("anim.gif")).toMatch(/\/thumbnail$/);
+    expect(thumbnailOf("icon.svg")).toBeNull();
+    expect(thumbnailOf("notes.md")).toBeNull();
+    expect(thumbnailOf("gone.png")).toBeNull();
+  });
 });

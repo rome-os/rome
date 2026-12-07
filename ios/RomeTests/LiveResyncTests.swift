@@ -68,6 +68,23 @@ import Testing
         LiveEventsSocket(client: APIClient(origin: URL(string: "http://127.0.0.1:9")!, token: { nil }))
     }
 
+    /// Only a listener that asked for a topic no one held hears it is held:
+    /// it may have read before the server would send it anything.
+    @Test func aTopicsFirstListenersHearTheServerHoldsIt() {
+        let events = socket()
+        var heard: [String] = []
+        _ = events.subscribe(LiveTopic.chat("c")) { event in
+            if case .subscribed = event { heard.append("first") }
+        }
+        events.handle(.subscribed(topic: LiveTopic.chat("c")))
+        _ = events.subscribe(LiveTopic.chat("c")) { event in
+            if case .subscribed = event { heard.append("late") }
+        }
+        events.handle(.subscribed(topic: LiveTopic.chat("c")))
+        #expect(heard == ["first"])
+        events.pause()
+    }
+
     @Test func resumeAsksTheChatOnScreenToRefetchWithoutAnyFrame() {
         let events = socket()
         var refetches = 0
@@ -291,6 +308,61 @@ final class DeadThenAliveProtocol: URLProtocol, @unchecked Sendable {
         backend.bus.emit(LiveTopic.chatStatus, .reconnected)
         await settle()
         #expect(backend.newestFetches == before)
+    }
+
+    /// A turn's end reads the page again, but not the running turn: the
+    /// event already said it ended.
+    @Test func aTurnsEndReadsThePageButNotTheTurns() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        let turnReads = backend.turnReads
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "concierge", running: false))
+        await settle()
+        #expect(backend.newestFetches - fetches == 1)
+        #expect(backend.turnReads == turnReads)
+    }
+
+    /// A turn that ends while a reload is on its way reads once more after
+    /// it, never alongside it.
+    @Test func aTurnsEndDuringAReloadReadsAfterIt() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        let turnReads = backend.turnReads
+        backend.duringNewestFetch = {
+            backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "concierge", running: false))
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        store.resync()
+        await settle()
+        #expect(backend.newestFetches - fetches == 2)
+        #expect(backend.newestMostInFlight == 1)
+        // Only the resync asks for the running turn.
+        #expect(backend.turnReads - turnReads == 1)
+    }
+
+    /// The read after a send joins the one on its way, plus one more.
+    @Test func aSendsReadJoinsTheOneOnItsWay() async {
+        let backend = FakeBackend()
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.start()
+        await settle()
+        let fetches = backend.newestFetches
+        var sendRead: Task<Bool, Never>?
+        backend.duringNewestFetch = {
+            sendRead = Task { await store.refreshLatest() }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        store.resync()
+        for _ in 0..<100 where sendRead == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await sendRead?.value == true)
+        #expect(backend.newestFetches - fetches == 2)
+        #expect(backend.newestMostInFlight == 1)
     }
 
     @Test func theFirstLoadIsNotAnArrival() async {

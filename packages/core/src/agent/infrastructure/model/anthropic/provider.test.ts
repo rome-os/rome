@@ -2582,6 +2582,122 @@ describe("AnthropicProvider", () => {
       ]);
     });
 
+    it("preserves send_message image attachments and external MCP image previews but omits an uncorrelated MCP preview on replay", async () => {
+      const input = {
+        action_name: "system:send_message",
+        json_args: {
+          attachments: [{ type: "image", source: "/workspace/plot.png", caption: "Plot" }],
+        },
+      };
+      const preview = [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ];
+      mockQuery([
+        {
+          type: "assistant",
+          message: {
+            content: [
+              { type: "tool_use", id: "send", name: "mcp__actions__execute_action", input },
+              { type: "tool_use", id: "preview", name: "mcp__gallery__preview", input: {} },
+            ],
+          },
+        },
+        {
+          type: "user",
+          isReplay: true,
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "preview", content: preview },
+              { type: "tool_result", tool_use_id: "earlier-preview", content: preview },
+            ],
+          },
+          session_id: "sess",
+        },
+        {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          num_turns: 1,
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          duration_ms: 1,
+        },
+      ]);
+      const session = await new AnthropicProvider().openSession(buildParams());
+      const messages = await collectEvents(session);
+      await session.close();
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_use", id: "send", input }),
+      );
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_result", toolUseId: "preview", output: preview }),
+      );
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          type: "tool_result",
+          toolUseId: "earlier-preview",
+          output: [{ type: "text", text: "[image omitted]" }],
+        }),
+      );
+    });
+
+    it.each([
+      [true, true],
+      [false, true],
+      [true, false],
+      [false, false],
+    ])("omits images from the trace (content block: %s, tool known: %s)", async (block, known) => {
+      const content = [
+        { type: "text", text: "bound" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ];
+      mockQuery([
+        {
+          type: "assistant",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: known ? "call" : "other",
+                name: "mcp__actions__execute_action",
+                input: { action_name: "system:use_computer", json_args: { operation: "observe" } },
+              },
+            ],
+          },
+        },
+        {
+          type: "user",
+          parent_tool_use_id: "call",
+          tool_use_result: { content },
+          message: {
+            role: "user",
+            content: block ? [{ type: "tool_result", tool_use_id: "call", content }] : [],
+          },
+          session_id: "sess",
+        },
+        {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          num_turns: 1,
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          duration_ms: 1,
+        },
+      ]);
+      const session = await new AnthropicProvider().openSession(buildParams());
+      const messages = await collectEvents(session);
+      await session.close();
+      const text = [
+        { type: "text", text: "bound" },
+        { type: "text", text: "[image omitted]" },
+      ];
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_result", output: block ? text : { content: text } }),
+      );
+    });
+
     it("falls back to top-level tool_use_result when content blocks are absent", async () => {
       mockQuery([
         {

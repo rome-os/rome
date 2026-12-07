@@ -22,6 +22,11 @@ final class FakeBackend: RomeBackend {
     var sessionFetches = 0
     /// Runs while the newest page is in flight.
     var duringNewestFetch: (() async -> Void)?
+    /// Reads of the newest page on their way now, and the most at once.
+    var newestInFlight = 0
+    var newestMostInFlight = 0
+    /// How many times the active turns were read.
+    var turnReads = 0
 
     /// Set, every message read fails with it.
     var messagesError: APIError?
@@ -85,6 +90,11 @@ final class FakeBackend: RomeBackend {
 
     func messages(sessionId: String, before: String?, limit: Int) async throws -> MessagePage {
         pageLimits.append(limit)
+        if before == nil {
+            newestInFlight += 1
+            newestMostInFlight = max(newestMostInFlight, newestInFlight)
+        }
+        defer { if before == nil { newestInFlight -= 1 } }
         if let messagesError { throw messagesError }
         if !servedPages.isEmpty {
             guard let page = servedPages[before] else { throw APIError.notFound }
@@ -111,6 +121,7 @@ final class FakeBackend: RomeBackend {
     var activeTurnsError: APIError?
 
     func activeTurns(sessionId: String) async throws -> [ActiveTurn] {
+        turnReads += 1
         if let activeTurnsError { throw activeTurnsError }
         return turns
     }
@@ -135,8 +146,18 @@ final class FakeBackend: RomeBackend {
     /// Runs inside the chat-list fetch, before it answers.
     var duringChatsFetch: (() async -> Void)?
 
+    /// How many times the Concierge's list was fetched.
+    var conciergeChatsFetches = 0
+
     func conciergeChats() async throws -> [ConciergeChat] {
-        let answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        conciergeChatsFetches += 1
+        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        // Each chat's times, from its row of the chat list.
+        for index in answer.indices {
+            let row = sessionRows.first { $0.id == answer[index].id }
+            answer[index].activityAt = row?.activityAt
+            answer[index].pinnedAt = row?.pinnedAt
+        }
         await duringChatsFetch?()
         return answer
     }
@@ -159,29 +180,26 @@ final class FakeBackend: RomeBackend {
     }
 
     /// Each topic chat's settings, as the server has them.
-    var topicSettingsById: [String: TopicChatSettings] = [:]
+    var chatSettingsById: [String: ChatSettings] = [:]
     /// The next settings save answers this, as a refusal.
     var settingsError: APIError?
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
+    func chatSettings(chatId: String) async throws -> ChatSettings {
         calls.append("settings \(chatId)")
-        guard let settings = topicSettingsById[chatId] else { throw APIError.notFound }
+        guard let settings = chatSettingsById[chatId] else { throw APIError.notFound }
         return settings
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        calls.append("save \(chatId) name=\(name ?? "-") folders=\(workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(expected.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        calls.append("save \(chatId) name=\(update.name ?? "-") folders=\(update.workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(update.expectedWorkingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") notes=\(update.notes ?? "-") expectedNotes=\(update.expectedNotes ?? "-") remove=\(update.removeDecisions?.joined(separator: ",") ?? "-")")
         if let settingsError { self.settingsError = nil; throw settingsError }
-        var settings = topicSettingsById[chatId] ?? TopicChatSettings(name: "", workingFolders: [])
-        if let name { settings.name = name }
-        if let workingFolders { settings.workingFolders = workingFolders }
-        topicSettingsById[chatId] = settings
+        var settings = chatSettingsById[chatId] ?? ChatSettings(name: "", workingFolders: [])
+        if let name = update.name { settings.name = name }
+        if let folders = update.workingFolders { settings.workingFolders = folders }
+        if let notes = update.notes { settings.notes = notes }
+        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
+        chatSettingsById[chatId] = settings
         return settings
-    }
-
-    func renameChat(_ id: String, to name: String) async throws {
-        calls.append("rename \(id) \(name)")
-        if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }
     }
 
     func archiveChat(_ id: String) async throws {
@@ -331,6 +349,16 @@ final class FakeBackend: RomeBackend {
     }
     var origin: URL? = nil
 
+    /// What `GET /chat/sessions/:id/outputs` answers, in turn; the last stays.
+    var outputReplies: [ChatOutputsResponse] = []
+    /// How many times a chat's outputs were read.
+    var outputReads = 0
+    func chatOutputs(chatId: String) async throws -> ChatOutputsResponse {
+        outputReads += 1
+        if outputReplies.count > 1 { return outputReplies.removeFirst() }
+        return outputReplies.first ?? ChatOutputsResponse(outputs: [])
+    }
+
     /// The task list each read answers, by chat; a missing one fails.
     var taskLists: [String: TaskListResponse] = [:]
     var taskListReads = 0
@@ -339,11 +367,21 @@ final class FakeBackend: RomeBackend {
     var stoppedFromList: [String] = []
     /// Set, every task list read throws it (a cancellation, say).
     var taskListError: Error?
+    /// Runs inside each task list read, before it answers.
+    var duringTaskListRead: (() async -> Void)?
     func taskList(chatId: String) async throws -> TaskListResponse {
         taskListReads += 1
+        await duringTaskListRead?()
         if let taskListError { throw taskListError }
         guard let list = taskLists[chatId] else { throw APIError.notFound }
         return list
+    }
+    /// The task chats task link reads find, and the ids each read asked for.
+    var linkedTasks: [TaskLinkInfo] = []
+    var taskLinkReads: [[String]] = []
+    func taskLinks(chatId: String, ids: [String]) async throws -> TaskLinksResponse {
+        taskLinkReads.append(ids)
+        return TaskLinksResponse(tasks: linkedTasks.filter { ids.contains($0.id) })
     }
     /// The Ended pages after the first, by cursor; a missing one fails.
     var endedPages: [String: TaskListResponse] = [:]
@@ -430,11 +468,27 @@ final class FakeBackend: RomeBackend {
     }
     /// The chats the list holds.
     var sessionRows: [ChatSession] = []
+    /// Runs inside the chat list's fetch, after the rows it answers were read.
+    var duringSessionsFetch: (() async -> Void)?
     func sessions() async throws -> [ChatSession] {
         sessionFetches += 1
-        return sessionRows
+        let rows = sessionRows
+        await duringSessionsFetch?()
+        return rows
     }
-    func approval(id: String) async throws -> ApprovalRecord { throw APIError.network }
+    /// What `GET /approvals/:id` answers, by id; an approval not here fails the read.
+    var approvalAnswers: [String: ApprovalRecord] = [:]
+    /// How long that read takes to answer.
+    var approvalDelay: Duration?
+    /// Every approval read, by id, in order.
+    var approvalReads: [String] = []
+    func approval(id: String) async throws -> ApprovalRecord {
+        approvalReads.append(id)
+        let answer = approvalAnswers[id]
+        if let approvalDelay { try? await Task.sleep(for: approvalDelay) }
+        guard let answer else { throw APIError.network }
+        return answer
+    }
     /// What a decision on an approval fails with; nil lets it through.
     var resolveError: APIError? = .network
     var resolved: [String] = []
@@ -480,7 +534,23 @@ final class FakeBackend: RomeBackend {
     var followDefaultCalls: [String] = []
     /// Set, the chat read waits here until the test lets it go.
     var sessionReadGate: (() async -> Void)?
+    /// Set, a chat's own read answers its row in `sessionRows` with the
+    /// list's state, as a newer instance does.
+    var answersRows = false
+    /// How many times a chat's own row was read so.
+    var rowReads = 0
+    /// Runs inside a chat's own row read, after the row it answers was read.
+    var duringRowRead: (() async -> Void)?
     func chatSession(_ id: String) async throws -> ChatSession {
+        if answersRows {
+            rowReads += 1
+            guard var row = sessionRows.first(where: { $0.id == id }) else { throw APIError.notFound }
+            row.running = row.running ?? false
+            row.lastTurnFailed = row.lastTurnFailed ?? false
+            row.awaitingGuardian = row.awaitingGuardian ?? false
+            await duringRowRead?()
+            return row
+        }
         sessionReads += 1
         await sessionReadGate?()
         guard let chatSessionRead else { throw APIError.notFound }

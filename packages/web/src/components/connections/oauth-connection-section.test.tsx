@@ -1,12 +1,18 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { SoleSlotScope } from "@/components/connection-slot-card";
 import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
-import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
+import {
+  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
+  type ApiConnection,
+  type ConnectHint,
+  type GrantDisplay,
+  type GrantState,
+} from "@/lib/connections-api";
 import { stateOfGrants } from "@/test/connection-state";
 
 beforeAll(async () => {
@@ -80,6 +86,35 @@ function githubCard(
   return card;
 }
 
+const GITHUB_APP_INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
+
+/** A card for Rome's GitHub App, with the install page core sends on it. */
+function githubAppCard(state: GrantState, installations: number | null): ConnectionCard {
+  const connection: ApiConnection = {
+    id: state === "unauthorized" ? null : "conn-github-app",
+    connectionKind: "github_app",
+    label: "GitHub",
+    state: stateOfGrants({ user: state }),
+    grants: { user: state },
+    display: { user: null },
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: {
+      url: "https://example.com/oauth/github_app",
+      available: true,
+      unavailableReason: null,
+    },
+    setups: {},
+    install: { url: GITHUB_APP_INSTALL_URL, installations },
+  };
+  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
+  if (!card) throw new Error("no github_app card");
+  return card;
+}
+
 const SHOPIFY_INSTALL_URL =
   "https://admin.shopify.com/oauth/install?client_id=c7248430857716e104a01db512ed40ed";
 
@@ -108,15 +143,14 @@ function shopifyCard(
   return card;
 }
 
-function renderSection(
+function sectionFor(
   card: ConnectionCard,
   {
     onRefresh = () => {},
     onFlash = () => {},
-    compact = false,
-  }: Partial<Record<"onRefresh" | "onFlash", () => void>> & { compact?: boolean } = {},
+  }: Partial<Record<"onRefresh" | "onFlash", () => void>> = {},
 ) {
-  const section = (
+  return (
     <OAuthConnectionSection
       card={card}
       slot={card.slots[0]}
@@ -125,6 +159,17 @@ function renderSection(
       onFlash={onFlash}
     />
   );
+}
+
+function renderSection(
+  card: ConnectionCard,
+  {
+    onRefresh = () => {},
+    onFlash = () => {},
+    compact = false,
+  }: Partial<Record<"onRefresh" | "onFlash", () => void>> & { compact?: boolean } = {},
+) {
+  const section = sectionFor(card, { onRefresh, onFlash });
   return render(compact ? <SoleSlotScope>{section}</SoleSlotScope> : section);
 }
 
@@ -409,6 +454,149 @@ describe("OAuthConnectionSection", () => {
     );
     expect(call).toBeTruthy();
     expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({ force: true });
+  });
+
+  it("offers only Connect before connecting Rome's GitHub App", () => {
+    renderSection(githubAppCard("unauthorized", null));
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pick repositories on GitHub" })).toBeNull();
+  });
+
+  it("says no repository is picked yet and opens the install page in this window", () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    renderSection(githubAppCard("authorized", 0));
+    expect(screen.getByText(/isn't on any repository yet/)).toBeTruthy();
+    const install = screen.getByRole("button", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("data-variant")).toBe("default");
+    expect(assign).not.toHaveBeenCalled();
+    fireEvent.click(install);
+    expect(assign).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL);
+  });
+
+  it("opens the install page in the system browser from the desktop shell", () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    renderSection(githubAppCard("authorized", 0));
+    fireEvent.click(screen.getByRole("button", { name: "Pick repositories on GitHub" }));
+    expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL);
+  });
+
+  it("keeps the install page as a quiet button once the app is installed", () => {
+    renderSection(githubAppCard("authorized", 1));
+    expect(screen.queryByText(/isn't on any repository yet/)).toBeNull();
+    const install = screen.getByRole("button", { name: "Pick repositories on GitHub" });
+    expect(install.getAttribute("data-variant")).toBe("outline");
+  });
+
+  /** The desktop shell's card watching its setup finish: the callback ran in
+   *  the system browser, so this card is the one that goes on. */
+  function watchedSetupFinishes() {
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            state: { status: "done", grant: { connectionId: "conn-github-app" } },
+          }),
+          { status: 200 },
+        ),
+    );
+  }
+
+  function watchingCard(installations: number | null): ConnectionCard {
+    const card = githubAppCard("authorized", installations);
+    card.slots[0].activeSetupCid = "setup-github-app";
+    return card;
+  }
+
+  it("goes on to the install page when a setup it watched finishes, as in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    renderSection(watchingCard(0));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on once a count unknown at the finish arrives, in the desktop shell", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    const view = renderSection(watchingCard(null));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    expect(open).not.toHaveBeenCalled();
+    view.rerender(sectionFor(watchingCard(0)));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL));
+  });
+
+  it("stays when GitHub answers only after the quick reads of an unknown count", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    rs.useFakeTimers();
+    try {
+      const view = renderSection(watchingCard(null));
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(0);
+      });
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0);
+      await act(async () => {
+        await rs.advanceTimersByTimeAsync(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+      });
+      view.rerender(sectionFor(watchingCard(0)));
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("stays after a connect whose account already has the app installed", async () => {
+    inDesktopShell();
+    const open = rs.fn();
+    rs.stubGlobal("open", open);
+    watchedSetupFinishes();
+    const view = renderSection(watchingCard(1));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    // Installations known once means the step is settled: a later count of 0
+    // (an uninstall on GitHub) never sends the guardian away.
+    view.rerender(sectionFor(watchingCard(0)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("leaves the install step to the callback in a browser, even for a setup it watched finish", async () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    watchedSetupFinishes();
+    renderSection(watchingCard(0));
+    await waitFor(() =>
+      expect(
+        (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length,
+      ).toBeGreaterThan(0),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("stays when the page is opened without a connect, as after GitHub sends the browser back", () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    renderSection(githubAppCard("authorized", 0));
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("connects Shopify through Shopify's install link in a new tab, never asking for the store", () => {

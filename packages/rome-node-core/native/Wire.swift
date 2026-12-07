@@ -1,15 +1,39 @@
+import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
+
+struct WindowOccluder {
+    let pid: pid_t
+    let bundleId: String?
+    let app: String
+    let layer: Int32
+    let window: CGWindowID
+    let bounds: CGRect
+
+    var metadata: [String: Any] {
+        var fields: [String: Any] = [
+            "pid": pid, "app": app, "layer": layer, "window": window,
+            "bounds": [bounds.origin.x, bounds.origin.y, bounds.width, bounds.height],
+        ]
+        fields["bundleId"] = Self.normalizedBundleId(bundleId)
+        return fields
+    }
+
+    private static func normalizedBundleId(_ bundleId: String?) -> String? {
+        bundleId.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
 
 struct Request: Decodable {
     let v: Int
     let id: String
     let method: String
     let params: Parameters?
+    let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params
+        case v, id, method, params, includeOccluder
     }
 
     init(from decoder: Decoder) throws {
@@ -17,6 +41,7 @@ struct Request: Decodable {
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
+        includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
         if method == "authorize" {
             // Preserve the request ID so an invalid proof consumes the challenge and receives auth_failed.
             params = try? fields.decode(Parameters.self, forKey: .params)
@@ -100,8 +125,43 @@ struct ControllerClaim: Sendable {
     var certified: CertifiedController? = nil
 }
 
+struct ConsentScope: Decodable, Sendable {
+    let scopeId: String
+    let chatName: String?
+    let instanceId: String?
+    let instanceName: String?
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.singleValueContainer().decode([String: String].self)
+        guard fields.keys.allSatisfy({ ["scopeId", "chatName", "instanceId", "instanceName"].contains($0) }),
+              fields.values.allSatisfy({ $0.utf8.count <= 256 }),
+              let id = fields["scopeId"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Failure("invalid_request")
+        }
+        scopeId = id
+        chatName = fields["chatName"]
+        instanceId = fields["instanceId"]
+        instanceName = fields["instanceName"]
+    }
+
+    private func shortID(_ id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func claimedRows(_ locale: HelperLocale) -> [String] {
+        func row(_ title: HelperLocale.Text, _ name: String?, _ id: String?) -> String? {
+            var parts: [String] = []
+            if let name = name.flatMap(sanitizeClaim) { parts.append(locale.sourceLabel(name)) }
+            if let id, !id.isEmpty { parts.append("#" + shortID(id)) }
+            return parts.isEmpty ? nil : String(format: locale[title], parts.joined(separator: " · "))
+        }
+        return [row(.claimedChat, chatName, scopeId), row(.claimedInstance, instanceName, instanceId)].compactMap { $0 }
+    }
+}
+
 struct Hello {
     let locale: HelperLocale
+    let scope: ConsentScope?
     let mode: ConsentMode
     let consentTimeoutMs: Int
     let includeAccess: Bool
@@ -144,19 +204,22 @@ struct Hello {
         }
 
         let locale: String?
+        let scope: ConsentScope?
         let mode: ConsentMode
         let consentTimeoutMs: Int
         let includeAccess: Bool
         let controller: Controller?
 
         private enum CodingKeys: String, CodingKey {
-            case locale, consentMode, controller, consentTimeoutMs, includeAccess
+            case locale, consentMode, controller, consentTimeoutMs, includeAccess, scope
         }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             locale = try fields.decodeIfPresent(String.self, forKey: .locale)
             mode = try fields.contains(.consentMode) ? fields.decode(ConsentMode.self, forKey: .consentMode) : .sessionOnly
+            scope = try fields.contains(.scope) ? fields.decode(ConsentScope.self, forKey: .scope) : nil
+            guard scope == nil || mode == .sessionOnly else { throw Failure("invalid_request") }
             includeAccess = try fields.decodeIfPresent(Bool.self, forKey: .includeAccess) ?? false
             consentTimeoutMs = try fields.decodeIfPresent(Int.self, forKey: .consentTimeoutMs) ?? 180_000
             guard (1...180_000).contains(consentTimeoutMs) else { throw Failure("invalid_request") }
@@ -170,6 +233,7 @@ struct Hello {
         catch let failure as Failure { throw failure }
         catch { throw Failure("invalid_request") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
+        scope = options.scope
         includeAccess = options.includeAccess
         consentTimeoutMs = options.consentTimeoutMs
         mode = options.mode
@@ -273,8 +337,15 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String) throws -> Data {
-        try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": ["code": code]])
+    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil) throws -> Data {
+        var error: [String: Any] = ["code": code]
+        error["occluder"] = occluder?.metadata
+        return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
+    }
+
+    static func failure(_ request: Request, _ failure: Failure) throws -> Data {
+        // Legacy hosts reject error fields they did not request.
+        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil)
     }
 
     struct Image {

@@ -76,7 +76,7 @@ Used for changing settings and seeing the change took: one column at the reading
 | Header | `PageHeader` | Title and description | the skeleton |
 | Rows | `FormRows` | `FormRow` blocks, one setting each | Form |
 
-Form contributes one region. A page that already owns a header stacks `FormRows` under what it has, because there is no Form frame to get in the way. [`/settings/appearance`](../../packages/web/src/pages/SettingsTabPage.tsx) is that page: one `Page`, one `PageHeader`, a `PageNav` its six tabs share, and then the body of whichever tab is showing.
+Form contributes one region. A page that already owns a header stacks `FormRows` under it. The [Settings dialog](../../packages/web/src/pages/SettingsDialog.tsx) keeps section links beside the active section. [This Mac](../../packages/web/src/components/this-mac-settings.tsx) puts its permission rows under a `SettingsGroup` heading.
 
 Settings the reader returns to and changes one at a time take rows. A form filled top to bottom and submitted reads as stacked fields instead, and that body is not in the kit yet: it enters with the first data-entry page that needs it.
 

@@ -62,10 +62,11 @@ private struct ScrollState: CustomStringConvertible {
         TranscriptCache.settle()
         earlier.stop()
 
-        // The cold launch: the kept rows show at once.
+        // The cold launch: the chat shows at once, and the kept rows land
+        // in it as they are read, off the main actor.
         let workspace = Workspace(backend: DemoBackend(variant: .longChat), instanceName: "T", host: "t", accountLabel: "t", drafts: drafts())
         defer { workspace.stop() }
-        #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
+        #expect(workspace.conciergeState == .ready)
         let model = AppModel()
         let host = UIHostingController(rootView: MainShell(workspace: workspace).environment(model))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -78,8 +79,28 @@ private struct ScrollState: CustomStringConvertible {
             window.rootViewController = nil
             window.windowScene = nil
         }
-        try await Task.sleep(for: .milliseconds(900))
-        let scroll = try #require(Self.transcript(in: host.view))
+        // The kept rows land once their read comes back to the main actor. In
+        // a parallel run every other main-actor test queues there too, and the
+        // read's two hops onto it can take over a second: wait for the read.
+        await workspace.concierge.cachedShown()
+        #expect(workspace.concierge.loaded && !workspace.concierge.messages.isEmpty)
+        // Then for the list to lay the rows out and rest wherever it rests:
+        // the same size and offset three polls running, or give up.
+        var found: UIScrollView?
+        var last: ScrollState?
+        var still = 0
+        for _ in 0..<500 {
+            window.layoutIfNeeded()
+            found = Self.transcript(in: host.view)
+            if let found, found.contentSize.height > found.bounds.height {
+                let now = Self.state(found)
+                still = now.contentHeight == last?.contentHeight && now.offset == last?.offset ? still + 1 : 0
+                last = now
+                if still == 2 { break }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let scroll = try #require(found)
         let cached = Self.state(scroll)
         #expect(abs(cached.toEnd) < 1, "kept rows: \(cached)")
         // The composer is under the transcript.
@@ -246,6 +267,7 @@ private struct AppearHost: View {
         let store = TranscriptStore(sessionId: "chat-1", kind: .concierge, backend: backend)
         store.cache = cache
         store.showCached()
+        await store.cachedShown()
         let seen = Appearances()
         let host = UIHostingController(rootView: AppearHost(store: store, seen: seen))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

@@ -13,7 +13,8 @@ import { automatedSource, speaksForGuardian } from "./automated-source.js";
 // WebChatRepository at startup. The contract step folds it into that class.
 
 import { randomUUID } from "node:crypto";
-import type { TranscriptPart } from "@rome/api-types/chat";
+import { v7 as uuidv7 } from "uuid";
+import type { ComputerAccessPart, TranscriptPart } from "@rome/api-types/chat";
 import type {
   Account,
   AgentInputState,
@@ -31,6 +32,7 @@ import { type ChatRef, chatKey, type Place, placeIn } from "../chats/storage/pla
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
 import type { SessionRecords } from "../sessions/session-records.js";
 import {
+  approvalCardNeedle,
   type EnsureRomeSessionInput,
   type InterruptedTurn,
   type MessagePageCursor,
@@ -271,7 +273,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
    * session's own: a batch whose answer could not be said leaves nothing
    * behind, so the recorder's place in the trace stays true.
    */
-  protected override writeTraceBatch(input: TraceBatch, now = new Date()): void {
+  protected override writeTraceBatch(input: TraceBatch, now = new Date()): number {
     const said = input.transcriptMessages ?? [];
     const inChat = said.flatMap((message) => {
       const standing = this.standingOf(message.sessionId);
@@ -294,10 +296,11 @@ export class ChatsWebChatRepository extends WebChatRepository {
         );
       }
     };
-    this.db.transaction(() => {
+    return this.db.transaction(() => {
       sayAll("user", now);
-      super.writeTraceBatch({ ...input, transcriptMessages: own }, now);
+      const recorded = super.writeTraceBatch({ ...input, transcriptMessages: own }, now);
       sayAll("assistant", new Date(now.getTime() + 2));
+      return recorded;
     });
   }
 
@@ -681,26 +684,35 @@ export class ChatsWebChatRepository extends WebChatRepository {
     assertWidgetAlone(parts);
     const standing = role === "assistant" ? this.standingOf(sessionId) : null;
     if (!standing) return super.insertBackendMessage(sessionId, turnId, role, parts, id);
-    const key = id ?? randomUUID();
+    const message = this.recordAssistantLine(standing, turnId, parts, id, replyTo);
+    this.emitMessageInserted(message);
+    return message;
+  }
+
+  private recordAssistantLine(
+    standing: Standing,
+    turnId: string | null,
+    parts: TranscriptPart[],
+    id: string = randomUUID(),
+    replyTo?: string,
+  ): StoredWebchatMessage {
     const { at, thread } = this.say(
       standing,
-      key,
+      id,
       "assistant",
       parts as MessagePart[],
       turnId,
       replyTo,
     );
-    const message: StoredWebchatMessage = {
-      id: key,
-      sessionId,
+    return {
+      id,
+      sessionId: standing.sessionId,
       turnId,
-      role,
+      role: "assistant",
       content: JSON.stringify(parts),
       ...(thread ? { chatThreadId: thread } : {}),
       createdAt: new Date(Math.floor(at.getTime() / 1000) * 1000),
     };
-    this.emitMessageInserted(message);
-    return message;
   }
 
   /** As the base, with a chat's messages read from Chats, where its lines are said. */
@@ -751,8 +763,69 @@ export class ChatsWebChatRepository extends WebChatRepository {
     return true;
   }
 
+  /** The newest line of session `sessionId`'s chat that holds approval
+   *  `approvalId`'s card, whichever session of the chat said it. */
+  override async findApprovalCard(
+    sessionId: string,
+    approvalId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    const row = this.db.get<{ id: string; content: string }>(sql`
+      SELECT m.key AS id, m.parts AS content
+      FROM ${CHAT_MESSAGES} m
+      JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = ${WEBCHAT_PLATFORM}
+      WHERE m.chat_id = (SELECT chat_id FROM ${romeSessions} WHERE id = ${sessionId})
+        AND instr(m.parts, ${approvalCardNeedle(approvalId)}) > 0
+      ORDER BY m.said_at DESC, m.seq DESC
+      LIMIT 1
+    `);
+    return row ?? super.findApprovalCard(sessionId, approvalId);
+  }
+
   override async getMessages(sessionId: string) {
     return this.selectLines([sessionId]);
+  }
+
+  /** Check the broker's persisted session binding under the same write lock as the card. */
+  writeComputerAccessCard(
+    sessionId: string,
+    part: ComputerAccessPart,
+    messageId: string | undefined,
+    eligible: () => boolean,
+  ): boolean {
+    const message = this.db.transaction(() => {
+      if (!eligible()) return;
+      const standing = this.standingOf(sessionId);
+      if (!standing) return;
+      if (!messageId) return this.recordAssistantLine(standing, uuidv7(), [part]);
+      if (!this.lines.setParts(standing.place.chat, messageId, JSON.stringify([part]))) return;
+      return this.selectLines([sessionId], sql`WHERE id = ${messageId}`)[0];
+    });
+    if (!message) return false;
+    if (messageId) this.emitMessageUpdated(message);
+    else this.emitMessageInserted(message);
+    return true;
+  }
+
+  async findComputerAccessCard(
+    chatId: string,
+    deviceId: string,
+    requestId: string,
+  ): Promise<{ id: string; content: string } | null> {
+    return (
+      this.db.get<{ id: string; content: string }>(sql`
+        SELECT m.key AS id, m.parts AS content
+        FROM ${CHAT_MESSAGES} m
+        JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = ${WEBCHAT_PLATFORM}
+        WHERE m.chat_id = (SELECT chat_id FROM ${romeSessions} WHERE id = ${chatId})
+          AND m.sender_agent IS NOT NULL
+          AND json_array_length(m.parts) = 1
+          AND json_extract(m.parts, '$[0].type') = 'computer_access'
+          AND json_extract(m.parts, '$[0].deviceId') = ${deviceId}
+          AND json_extract(m.parts, '$[0].requestId') = ${requestId}
+        ORDER BY m.said_at DESC, m.seq DESC
+        LIMIT 1
+      `) ?? null
+    );
   }
 
   /** A dashboard line that holds a widget, by its key, read from one row:

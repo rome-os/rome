@@ -28,6 +28,7 @@ extraResources:
     to: native/
     filter:
       - "*.node"
+      - rome-quick-start
   - from: build/tray/
     to: tray/
     filter:

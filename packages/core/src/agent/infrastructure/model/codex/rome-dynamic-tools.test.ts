@@ -1,3 +1,4 @@
+import { toolResultImage } from "../../../domain/rome-tools.js";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { RomeToolGroup, RomeTools } from "../../../domain/rome-tools.js";
 import {
@@ -22,6 +23,22 @@ function fakeTools(definitions: Partial<Record<RomeToolGroup, readonly string[]>
 }
 
 describe("Rome dynamic tools", () => {
+  it("sends the inline image to the model and keeps its bytes out of the serialized trace", async () => {
+    const tools = fakeTools({ actions: ["execute_action"] });
+    tools.callTool = async () => ({
+      content: [{ type: "text", text: "window" }],
+      [toolResultImage]: { type: "image", mimeType: "image/png", data: "AA==" },
+    });
+    const result = await createRomeDynamicTools(tools).callTool("execute_action", {});
+    expect(result.response.contentItems).toEqual([
+      { type: "inputText", text: "window" },
+      { type: "inputImage", imageUrl: "data:image/png;base64,AA==" },
+    ]);
+    expect(result.traceOutput[toolResultImage]).toBeUndefined();
+    expect(result.traceOutput.content).toContainEqual({ type: "text", text: "[image omitted]" });
+    expect(JSON.stringify(result.traceOutput)).not.toContain("AA==");
+  });
+
   it("flattens every tool group and preserves schemas, errors, trace output, and call ids", async () => {
     const romeTools = fakeTools({
       actions: ["execute_action"],

@@ -102,8 +102,8 @@ private let outputsJSON = #"""
         #expect(LinkedFile(apiPath: "/assets/a.png", query: nil, name: "a.png").opening == .picture)
         #expect(LinkedFile(apiPath: "/assets/a.docx", query: nil, name: "a.docx").opening == .preview)
         #expect(LinkedFile(apiPath: "/assets/a.html", query: nil, name: "a.html").opening == .share)
-        #expect(LinkedFile(apiPath: "/projects/download", query: "path=projects/a.mp4", name: "a.mp4").streamPath == "/projects/asset")
-        #expect(LinkedFile(apiPath: "/assets/a.mp4", query: nil, name: "a.mp4").streamPath == "/assets/a.mp4")
+        #expect(LinkedFile(apiPath: "/projects/download", query: "path=projects/a.mp4", name: "a.mp4").readPath == "/projects/asset")
+        #expect(LinkedFile(apiPath: "/assets/a.mp4", query: nil, name: "a.mp4").readPath == "/assets/a.mp4")
         #expect(FileKind(name: "a.docx") == .docx)
         #expect(FileKind(name: "Makefile") == .text)
     }
@@ -123,6 +123,113 @@ private let outputsJSON = #"""
         #expect(store.loaded)
         #expect(!store.outputs.isEmpty)
         #expect(store.outputs.contains { $0.from != nil })
+    }
+
+    @Test func theThumbnailURLDecodes() throws {
+        let json = #"{"outputs":[{"id":"o1","kind":"shown","name":"a.png","link":"/api/assets/a.png","mimeType":"image/png","at":"2026-12-05T09:00:00.000Z","missing":false,"from":null,"contentUrl":"/api/chat/sessions/c1/outputs/o1/content","thumbnailUrl":"/api/chat/sessions/c1/outputs/o1/thumbnail"}],"pushesChanges":true}"#
+        let response = try JSONDecoder().decode(ChatOutputsResponse.self, from: Data(json.utf8))
+        #expect(response.outputs[0].thumbnailUrl == "/api/chat/sessions/c1/outputs/o1/thumbnail")
+    }
+
+    @Test func outputsChangedIsALiveEvent() {
+        guard case .outputsChanged(let chat) = LiveEventsSocket.decode(name: "outputs_changed", data: .object(["chatId": .string("c1")])) else {
+            Issue.record("not decoded")
+            return
+        }
+        #expect(chat == "c1")
+    }
+
+    /// The thumbnail widths are the instance's, as the server lists them.
+    @Test func theThumbnailWidthsMatchTheServers() throws {
+        let source = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "packages/api-types/src/image-thumbnails.ts")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let match = try #require(text.firstMatch(of: /IMAGE_THUMBNAIL_WIDTHS = \[([0-9, ]+)\]/))
+        let theirs = match.1.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        #expect(ImageThumbnailWidths.all == theirs)
+        #expect(theirs.contains(ImageThumbnailWidths.row))
+    }
+
+    /// A picture loads the instance's small thumbnail; only a shown copy,
+    /// which never changes at its link, is kept on disk. Anything else loads
+    /// nothing.
+    @Test func aRowAsksForTheSmallThumbnail() throws {
+        var output = try decoded().outputs[1]
+        output.thumbnailUrl = "/api/chat/sessions/c1/outputs/o2/thumbnail"
+        let request = try #require(output.thumbnailRequest(origin: nil))
+        #expect(request.source == .instance(path: "/chat/sessions/c1/outputs/o2/thumbnail", query: "w=160"))
+        #expect(request.onDisk)
+        #expect(request.key.contains(output.id) && request.key.contains(output.at))
+        // A written file can be rewritten in place: memory only.
+        var written = output
+        written.link = "/projects/demo/hotel.jpg"
+        let first = try #require(written.thumbnailRequest(origin: nil))
+        #expect(!first.onDisk)
+        // Written again at the same link: a new record, a new key.
+        var again = written
+        again.at = "2026-11-18T09:00:00.000Z"
+        #expect(again.thumbnailRequest(origin: nil)?.key != first.key)
+        // The instance gave no thumbnail: it cannot shrink the picture, so the
+        // row shows the icon, never the whole file.
+        written.thumbnailUrl = nil
+        #expect(written.thumbnailRequest(origin: nil) == nil)
+        var gone = output
+        gone.missing = true
+        #expect(gone.thumbnailRequest(origin: nil) == nil)
+        #expect(try decoded().outputs[0].thumbnailRequest(origin: nil) == nil)
+    }
+
+    /// Rows come one per line, so a lazy list makes only those on screen;
+    /// each knows its place in its group's card.
+    @Test func theListIsOneLinePerRow() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let outputs = try decoded().outputs
+        let now = try #require(outputs[0].date)
+        let lines = AgentOutputsView.lines(outputs, filtered: false, indexing: true, now: now)
+        let ids = lines.map(\.id)
+        #expect(ids == ["indexing", "heading-today", "o1", "heading-earlier", "o2", "o3"])
+        let places = lines.compactMap { line -> GroupPlace? in
+            if case .row(_, let place) = line { return place }
+            return nil
+        }
+        #expect(places == [GroupPlace(index: 0, count: 1), GroupPlace(index: 0, count: 2), GroupPlace(index: 1, count: 2)])
+        #expect(places[0].first && places[0].last)
+        #expect(AgentOutputsView.lines([], filtered: true, indexing: false, now: now).map(\.id) == ["filters", "filter-empty"])
+    }
+
+    /// The list is never read on a timer, even while earlier files are still
+    /// being found: only on the instance's word, and for this chat only.
+    @Test func theStoreReadsAgainWhenTheInstanceSaysSo() async throws {
+        let backend = FakeBackend()
+        backend.outputReplies = [ChatOutputsResponse(outputs: [], indexing: true)]
+        let store = ChatOutputsStore(chatId: "c1", backend: backend)
+        let open = Task { await store.open() }
+        try await waitFor { backend.outputReads == 1 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(backend.outputReads == 1)
+        backend.bus.emit(LiveTopic.chat("c1"), .outputsChanged(chatId: "c1"))
+        try await waitFor { backend.outputReads == 2 }
+        backend.bus.emit(LiveTopic.chat("c2"), .outputsChanged(chatId: "c2"))
+        backend.bus.emit(LiveTopic.chat("c1"), .reconnected)
+        try await waitFor { backend.outputReads == 3 }
+        // The server first holding the topic: a change before it never came.
+        backend.bus.emit(LiveTopic.chat("c1"), .subscribed)
+        try await waitFor { backend.outputReads == 4 }
+        open.cancel()
+        await open.value
+        backend.bus.emit(LiveTopic.chat("c1"), .outputsChanged(chatId: "c1"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(backend.outputReads == 4)
+    }
+
+    private func waitFor(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("timed out")
     }
 
     @Test func aBlankTopicChatHasNoOutputsList() {

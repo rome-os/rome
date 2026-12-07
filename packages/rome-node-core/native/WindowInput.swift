@@ -222,6 +222,16 @@ struct WindowInput {
         func windowLayer(_ row: [String: Any]) -> Int32? {
             (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
         }
+        func occluded(by row: [String: Any], bounds: CGRect) -> Failure {
+            guard let pid = ownerPID(row), pid > 0, let layer = windowLayer(row),
+                  let window = windowID(row), window != 0,
+                  let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else {
+                return Failure("window_occluded")
+            }
+            let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            return Failure("window_occluded", occluder: WindowOccluder(
+                pid: pid, bundleId: bundleId, app: app, layer: layer, window: window, bounds: bounds))
+        }
         func hasPositiveAlpha(_ row: [String: Any]) -> Bool {
             ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0
         }
@@ -287,13 +297,13 @@ struct WindowInput {
             }
             guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
                   let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
-            else { throw Failure("window_occluded") }
+            else { throw occluded(by: row, bounds: bounds) }
             let recheck: () -> Bool
             if let existing = verifiedDockPIDs[pid] {
                 guard existing() else { throw Failure("window_occluded") }
                 recheck = existing
             } else {
-                guard let verified = trustedDock(row) else { throw Failure("window_occluded") }
+                guard let verified = trustedDock(row) else { throw occluded(by: row, bounds: bounds) }
                 verifiedDockPIDs[pid] = verified
                 recheck = verified
             }
@@ -308,9 +318,14 @@ struct WindowInput {
             }
             var hits: [DockHit] = []
             for probe in probes {
-                guard let hitID = windowHit(probe), hitID != 0,
-                      passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index)
-                else { throw Failure("window_occluded") }
+                guard let hitID = windowHit(probe), hitID != 0 else { throw Failure("window_occluded") }
+                guard passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index) else {
+                    let matches = matchingIndices(hitID, in: rows)
+                    guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
+                          let hitBounds = ConsentOcclusion.bounds(rows[hitIndex]), !hitBounds.isEmpty
+                    else { throw Failure("window_occluded") }
+                    throw occluded(by: rows[hitIndex], bounds: hitBounds)
+                }
                 hits.append((probe, hitID))
             }
             exemptedDocks[dockID] = (pid, bounds, hits, recheck)
@@ -344,13 +359,13 @@ struct WindowInput {
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
             }
-            throw Failure("window_occluded")
+            throw occluded(by: row, bounds: bounds)
         }
     }
 
-    static func releaseDrag(_ event: CGEvent, identity: ProcessIdentity, post: (CGEvent) -> Void) throws {
+    static func releaseDrag(_ event: CGEvent, identity: ProcessIdentity, post: (CGEvent) throws -> Void) throws {
         try identity.verify()
-        post(event)
+        try post(event)
     }
 
     static func unicodePayloads(_ character: Character) -> [[UniChar]] {

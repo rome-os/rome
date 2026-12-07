@@ -7,6 +7,7 @@ import { openRegularFile, resolveShowablePath } from "../../assets/store.js";
 import { createLogger } from "../../logger.js";
 import { getAssetsDir, getProfileMemoryDir, getProjectsRoot } from "../../paths.js";
 import type { BackfillMessage, ChatOutputRow, ChatOutputsRepository } from "./repository.js";
+import { THUMBNAIL_IMAGE_TYPES } from "../../assets/thumbnails.js";
 
 const log = createLogger("chat-outputs");
 
@@ -20,7 +21,13 @@ export interface OutputChat {
 export interface ChatOutputsDeps {
   repo: Pick<
     ChatOutputsRepository,
-    "listFor" | "get" | "backfill" | "needingBackfill" | "recordingSince" | "subagentRoots"
+    | "listFor"
+    | "get"
+    | "backfill"
+    | "markBackfilled"
+    | "needingBackfill"
+    | "recordingSince"
+    | "subagentRoots"
   >;
   /** A chat's stored messages, its traces included, read once to back fill its outputs. */
   messages: (id: string) => Promise<readonly BackfillMessage[]>;
@@ -28,12 +35,24 @@ export interface ChatOutputsDeps {
   chat: (id: string) => Promise<OutputChat | null>;
   /** Folders a written file is read in: test seam. */
   roots?: { projects: string; assets: string; memory?: string; showable?: string[] };
+  /** Told when a chat's earlier outputs are read back (`ChatOutputChanges`). */
+  changes?: { notify: (sessionId: string) => void };
+  /**
+   * How long reading a chat back waits after each failure before it tries
+   * again. Once every wait is spent, the next failure gives up on the chat.
+   */
+  backfillRetryMs?: readonly number[];
 }
+
+/** Waits after a chat could not be read back: two more tries, then it is given up. */
+const BACKFILL_RETRY_MS = [5_000, 30_000];
 
 /** An output's file, open: read it from `handle`, which the caller closes. */
 export interface OpenOutputFile {
   handle: FileHandle;
   size: number;
+  /** When it was last written, from the same stat as `size`. */
+  mtimeMs: number;
   /** The path that was opened, for its type. */
   path: string;
   name: string;
@@ -93,6 +112,11 @@ export class ChatOutputs {
   /** Chats waiting to be read back, in order; the first is being read. */
   private backfillQueue = new Set<string>();
   private backfilling: Promise<void> | null = null;
+  /** How often each chat failed to be read back. */
+  private backfillFailures = new Map<string, number>();
+  /** Chats waiting to try again after a failure, and the waits themselves. */
+  private retrying = new Set<string>();
+  private retryWaits = new Set<Promise<void>>();
 
   /**
    * Chat `chatId`'s outputs, its subagents' included. `taskChats` are the
@@ -178,32 +202,82 @@ export class ChatOutputs {
 
   /** Queues chats `ids` to be read back, and starts the reader when it is idle. */
   private scheduleBackfill(ids: readonly string[]): void {
-    for (const id of ids) this.backfillQueue.add(id);
+    for (const id of ids) if (!this.retrying.has(id)) this.backfillQueue.add(id);
     if (this.backfilling || this.backfillQueue.size === 0) return;
     this.backfilling = this.runBackfill().finally(() => {
       this.backfilling = null;
     });
   }
 
-  /** Reads the queued chats back one at a time, yielding to requests between them. */
+  /**
+   * Reads the queued chats back one at a time, yielding to requests between
+   * them. A chat that fails is tried again after a wait, and given up on
+   * after its last one, so its list never says it is still finding earlier
+   * files for good.
+   */
   private async runBackfill(): Promise<void> {
     for (const id of this.backfillQueue) {
       await nextTick();
       try {
         this.deps.repo.backfill(id, await this.deps.messages(id), this.since);
+        this.backfillFailures.delete(id);
+        this.deps.changes?.notify(id);
       } catch (error) {
-        log.warn("could not read back a chat's earlier outputs", {
-          sessionId: id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        this.backfillFailed(id, error);
       }
       this.backfillQueue.delete(id);
     }
   }
 
-  /** Settles once every queued read back has run: test seam. */
+  private backfillFailed(id: string, error: unknown): void {
+    const failures = (this.backfillFailures.get(id) ?? 0) + 1;
+    const waits = this.deps.backfillRetryMs ?? BACKFILL_RETRY_MS;
+    const message = error instanceof Error ? error.message : String(error);
+    if (failures <= waits.length) {
+      log.warn("could not read back a chat's earlier outputs; trying again", {
+        sessionId: id,
+        failures,
+        error: message,
+      });
+      this.backfillFailures.set(id, failures);
+      this.retryLater(id, waits[failures - 1] ?? 0);
+      return;
+    }
+    log.warn("gave up reading back a chat's earlier outputs", {
+      sessionId: id,
+      failures,
+      error: message,
+    });
+    this.backfillFailures.delete(id);
+    try {
+      this.deps.repo.markBackfilled(id);
+    } catch (markError) {
+      log.warn("could not mark a chat as read back", {
+        sessionId: id,
+        error: markError instanceof Error ? markError.message : String(markError),
+      });
+    }
+    this.deps.changes?.notify(id);
+  }
+
+  private retryLater(id: string, ms: number): void {
+    this.retrying.add(id);
+    const wait: Promise<void> = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      timer.unref?.();
+    }).then(() => {
+      this.retryWaits.delete(wait);
+      this.retrying.delete(id);
+      this.scheduleBackfill([id]);
+    });
+    this.retryWaits.add(wait);
+  }
+
+  /** Settles once every queued read back has run, tries again included: test seam. */
   async backfillsSettled(): Promise<void> {
-    while (this.backfilling) await this.backfilling;
+    while (this.backfilling || this.retryWaits.size > 0) {
+      await (this.backfilling ?? Promise.race(this.retryWaits));
+    }
   }
 
   /**
@@ -225,8 +299,8 @@ export class ChatOutputs {
     const path = await this.servable(entry);
     if (!path) return null;
     try {
-      const { handle, size } = await openRegularFile(path);
-      return { handle, size, path, name: row.name };
+      const { handle, size, mtimeMs } = await openRegularFile(path);
+      return { handle, size, mtimeMs, path, name: row.name };
     } catch {
       return null;
     }
@@ -316,6 +390,10 @@ export class ChatOutputs {
     const { row } = entry;
     const missing = !(await this.exists(entry));
     const served = missing ? null : await this.servable(entry);
+    const outputUrl = served
+      ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}`
+      : null;
+    const described = describeFile(row.path);
     return {
       id: row.id,
       kind: row.kind,
@@ -324,15 +402,17 @@ export class ChatOutputs {
       link: this.link(entry),
       links,
       mimeType: row.mimeType,
-      fileKind: describeFile(row.path).kind,
+      fileKind: described.kind,
       at: row.createdAt.toISOString(),
       turnId: row.turnId,
       messageId: row.messageId,
       missing,
       from: fromTask.get(row.sessionId) ?? null,
-      contentUrl: served
-        ? `/api/chat/sessions/${encodeURIComponent(chatId)}/outputs/${encodeURIComponent(row.id)}/content`
-        : null,
+      contentUrl: outputUrl ? `${outputUrl}/content` : null,
+      thumbnailUrl:
+        outputUrl && THUMBNAIL_IMAGE_TYPES.has(described.mimeType)
+          ? `${outputUrl}/thumbnail`
+          : null,
     };
   }
 }

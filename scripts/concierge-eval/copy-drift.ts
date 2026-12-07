@@ -1,8 +1,8 @@
 // What the Concierge copies out of a task's answer for the guardian to use
 // as it is, such as a draft, a command or a table, should arrive exact. This
 // compares the blocks of a message with the blocks of the answer it tells and
-// says which nearly match one but differ. It only observes: the message has
-// gone by then, and the eval counts the drift (docs/concierge-eval.md).
+// says which nearly match one but differ. The eval runs it on the answers and
+// messages a run saved (docs/concierge-eval.md); Rome itself never checks.
 
 /** How alike two blocks are, from 0 to 1, for a block to count as a copy that drifted. */
 export const DRIFT_SIMILARITY = 0.8;

@@ -1,4 +1,28 @@
 {
+  "computerAccess": {
+    "title": "Rome 需要操作这台 Mac",
+    "consent": "在弹窗里允许本次会话",
+    "prompt": "弹窗来自 Rome Computer Use，会显示请求来源。",
+    "permissions": {
+      "both": "在系统设置里打开「辅助功能」和「录屏」",
+      "accessibility": "在系统设置里打开「辅助功能」",
+      "screen_recording": "在系统设置里打开「录屏」"
+    },
+    "guide": "引导会跟着系统设置窗口，只有第一次需要。",
+    "guideFallback": "Rome Computer Use 引导未打开。请在那台 Mac 上运行 rome-node computer-use setup。",
+    "continue": "继续任务",
+    "cancel": "取消",
+    "cancelError": "无法取消 Computer Use 请求",
+    "outcomes": {
+      "authorized": "已可以操作这台 Mac，本次会话有效",
+      "consent_denied": "操作这台 Mac 的请求已被拒绝",
+      "consent_expired": "弹窗已超时，未收到回应",
+      "permissions_expired": "系统设置权限未在时限内打开",
+      "cancelled": "请求已取消",
+      "not_found": "此请求已失效",
+      "deadline_passed": "请求已超时"
+    }
+  },
   "senderOnBehalf": "由{{name}}代发",
   "senderAutomated": "自动发送",
   "senderAutomation": "自动化",
@@ -197,6 +221,15 @@
     "loadFailed": "无法加载回复串",
     "retry": "重试",
     "chipPrefix": "回复："
+  },
+  "pin": {
+    "action": "置顶",
+    "remove": "取消置顶",
+    "label": "置顶消息",
+    "position": "{{index}}/{{count}}",
+    "next": "下一条置顶",
+    "collapse": "收起",
+    "jump": "回到原消息"
   },
   "comment": {
     "askRome": "Ask Rome",
@@ -484,6 +517,8 @@
     "imageCounter": "{{current}} / {{total}}",
     "filePill": "#文件 {{index}}",
     "uploadProgressFor": "{{name}} 的上传进度",
+    "viewOriginal": "查看原图（{{size}} MB）",
+    "uploadsTooLarge": "这些文件加起来超过 {{limit}} MB，一条消息最多只能带这么多。去掉一些再发送。",
     "cancelUpload": "取消",
     "send": "发送",
     "sendTitle": "发送",
@@ -945,7 +980,7 @@
       "cancel": "取消"
     }
   },
-  "topicSettings": {
+  "chatSettings": {
     "title": "话题设置",
     "name": "名称",
     "folders": "工作目录",
@@ -956,8 +991,19 @@
     "pathOnDevice": "{{device}} 上的 {{path}}",
     "save": "保存",
     "cancel": "取消",
-    "changedMeanwhile": "工作目录在你编辑时被改过了。请检查后再保存。",
+    "changedMeanwhile": "设置在你编辑时被改过了。请检查后再保存。",
     "loadFailed": "无法加载设置。",
-    "nameRequired": "请输入名称。"
+    "nameRequired": "请输入名称。",
+    "mainTitle": "设置",
+    "instructions": "指令",
+    "ownerOnly": "只有这个对话的主人能改这些。",
+    "notes": "你的指令",
+    "notesPlaceholder": "改代码前先和我确认。",
+    "notesTooLong": "请控制在 {{max}} 字以内。",
+    "decisions": "记下的决定",
+    "noDecisions": "你在这个对话里交给 Rome 决定的事会显示在这里。",
+    "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
+    "decisionSource": "“{{source}}” · {{date}}",
+    "removeDecision": "删除“{{decision}}”"
   }
 }

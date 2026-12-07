@@ -1,9 +1,18 @@
 import { ws } from "msw";
+import type { ChatMessage } from "@/lib/chat-types";
 
-// Acknowledges every live-events subscription and then stays silent, like the
-// held-open SSE mocks: the fixtures change only through this mock's own
-// mutations, which invalidate their queries directly.
 const liveEvents = ws.link(/\/ws\/events$/);
+
+export function publishMockChatMessage(message: ChatMessage) {
+  liveEvents.broadcast(
+    JSON.stringify({
+      type: "event",
+      topic: `chat.session:${message.sessionId}`,
+      event: "message_insert",
+      data: message,
+    }),
+  );
+}
 
 export const liveEventsHandlers = [
   liveEvents.addEventListener("connection", ({ client }) => {

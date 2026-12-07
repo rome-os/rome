@@ -6,6 +6,7 @@ import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
+import { ShortcutsGroup } from "@/components/shortcuts-group";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
@@ -104,6 +105,9 @@ import { Page } from "@rome-os/ui/page";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useSettingsConnections } from "@/hooks/use-settings-connections";
 
+import { ThisMacSettings } from "@/components/this-mac-settings";
+import { desktopMacPermissions } from "@/lib/electron-shell";
+
 // ── Types ──────────────────────────────────────────────
 
 interface SettingsData {
@@ -122,10 +126,11 @@ type TierModelMappings = Partial<
 // ── Tabs ───────────────────────────────────────────────
 
 export const TABS = [
-  "Appearance",
+  "General",
   "Team",
   "Connections",
   "Devices",
+  "This Mac",
   "AI Tools",
   "Favors",
   "Advanced",
@@ -138,10 +143,16 @@ type Tab = (typeof TABS)[number];
 const HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(["Favors"]);
 
 /** The tabs the Settings menu lists, in order. */
-export const MENU_TABS: readonly Tab[] = TABS.filter((tab) => !HIDDEN_TABS.has(tab));
+export function settingsMenuTabs(): readonly Tab[] {
+  return TABS.filter((tab) => !HIDDEN_TABS.has(tab) && tabIsAvailable(tab));
+}
+
+function tabIsAvailable(tab: Tab) {
+  return tab !== "This Mac" || !!desktopMacPermissions();
+}
 
 // Only these tabs read the settings (/api/settings). Team, Connections,
-// Devices and Favors own their requests, and Appearance reads the theme/i18n context, so neither the initial settings load
+// Devices and Favors own their requests, and General reads the theme/i18n context and the Mac app, so neither the initial settings load
 // nor a settings failure has anything to say about them — gating every tab on one
 // request would strand a guardian on a healthy tab.
 const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["AI Tools", "Advanced"]);
@@ -152,7 +163,7 @@ export function tabToSlug(tab: Tab): string {
 
 export function normalizeTab(value: string | null): Tab | null {
   if (!value) return null;
-  return TABS.find((tab) => tabToSlug(tab) === value) ?? null;
+  return TABS.find((tab) => tabToSlug(tab) === value && tabIsAvailable(tab)) ?? null;
 }
 
 // ── Component ──────────────────────────────────────────
@@ -160,6 +171,7 @@ export function normalizeTab(value: string | null): Tab | null {
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const params = useParams<{ tab?: string }>();
+  const macPermissions = desktopMacPermissions();
   const normalizedTab = normalizeTab(params.tab ?? null);
   const activeTab = normalizedTab ?? TABS[0];
 
@@ -213,13 +225,13 @@ export default function SettingsPage() {
   // ── Render ──
 
   // Unknown settings slugs are not pages. Redirect them to the canonical
-  // default instead of rendering Appearance under a stale URL.
+  // default instead of rendering General under a stale URL.
   // Chat rules moved from their own tab onto each connection's page.
   if (params.tab === "channels") {
     return <Navigate to="/settings/connections" replace />;
   }
   if (params.tab && !normalizedTab) {
-    return <Navigate to="/settings/appearance" replace />;
+    return <Navigate to="/settings/general" replace />;
   }
 
   // The frame, heading and nav render unconditionally: gating them on `loading`
@@ -245,7 +257,7 @@ export default function SettingsPage() {
         </Measure>
       ) : (
         <>
-          {activeTab === "Appearance" && <AppearanceSection />}
+          {activeTab === "General" && <GeneralSection />}
           {activeTab === "Team" && (
             <Measure>
               <TeamSection />
@@ -266,6 +278,11 @@ export default function SettingsPage() {
               <DevicesSection />
             </Measure>
           )}
+          {activeTab === "This Mac" && macPermissions && (
+            <Measure>
+              <ThisMacSettings bridge={macPermissions} />
+            </Measure>
+          )}
           {activeTab === "Favors" && (
             <Measure>
               <FavorsSection />
@@ -284,15 +301,32 @@ export default function SettingsPage() {
 }
 
 /**
- * The Appearance tab, on the kit's Form layout. The tab's body fills Form's
- * rows slot — `FormRows` caps the reading measure and each `FormRow` carries
- * one setting, label left and control right — while the Settings title and tab
- * strip above stay the shared frame all tabs render into.
+ * The General tab: how the dashboard looks, and, in the Mac app, its
+ * shortcuts. Both are this device's own preferences, so they sit together
+ * rather than among the Rome's settings.
+ */
+function GeneralSection() {
+  const { t } = useTranslation("settings");
+  return (
+    <Measure>
+      <Section className="gap-8">
+        <SettingsGroup title={t("appearance.title")}>
+          <AppearanceRows />
+        </SettingsGroup>
+        <ShortcutsGroup />
+      </Section>
+    </Measure>
+  );
+}
+
+/**
+ * The appearance rows, on the kit's Form layout: `FormRows` caps the reading
+ * measure and each `FormRow` carries one setting, label left and control right.
  *
  * Rows rather than stacked fields, because a guardian returns here to change
  * one setting at a time, and every row saves itself the moment it changes.
  */
-function AppearanceSection() {
+function AppearanceRows() {
   const { t, i18n } = useTranslation("settings");
   const { theme, setTheme, themes, preference, setPreference } = useTheme();
   const uid = useId();

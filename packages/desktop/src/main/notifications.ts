@@ -1,7 +1,37 @@
+import { Notification } from "electron";
 import type { GatewayNotification } from "@rome-os/node-core/host";
+import type { SettingsAccess } from "./app-shims/store";
 import { createLogger } from "./logger";
 
 const log = createLogger("notifications");
+
+export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
+const NOTIFICATIONS_REQUESTED_KEY = "notifications.requested";
+const MAC_SETUP_KEY = "onboarding.macSetup";
+
+export function notificationsEnabled(settings: Pick<SettingsAccess, "read">): boolean {
+  return settings.read(NOTIFICATIONS_ENABLED_KEY) !== "false";
+}
+
+export function notificationsRequested(settings: Pick<SettingsAccess, "read">): boolean {
+  const recorded = settings.read(NOTIFICATIONS_REQUESTED_KEY);
+  if (recorded !== null) return recorded === "true";
+  // Older builds prompted on Mac setup completion without recording the flag.
+  return settings.read(MAC_SETUP_KEY) === "done";
+}
+
+export function markNotificationsNotRequested(settings: SettingsAccess): void {
+  if (settings.read(NOTIFICATIONS_REQUESTED_KEY) === null) {
+    settings.write(NOTIFICATIONS_REQUESTED_KEY, "false");
+  }
+}
+
+export function requestNotificationAuthorization(settings: SettingsAccess): void {
+  if (settings.read(NOTIFICATIONS_REQUESTED_KEY) === "true") return;
+  // Creating Electron's presenter requests authorization without showing a notification.
+  Notification.isSupported();
+  settings.write(NOTIFICATIONS_REQUESTED_KEY, "true");
+}
 
 /** The part of a BrowserWindow this module uses. */
 export interface NotifiableWindow {
@@ -31,6 +61,7 @@ export interface NotificationDeps {
   openInstance(): { id: string; origin: string } | null;
   /** Shows and focuses the main window, restoring or creating it as needed. */
   showMainWindow(): Promise<NotifiableWindow | null>;
+  deferNavigation?(url: string): boolean;
   createNotification(options: { title: string; body: string; silent: boolean }): NativeNotification;
 }
 
@@ -56,7 +87,12 @@ export function chatPathFor(chatId: string | undefined): string | null {
   return CHAT_ID.test(chatId) ? `/chat/${chatId}` : null;
 }
 
-async function openPath(window: NotifiableWindow, origin: string, path: string): Promise<void> {
+/** Opens `path` of `origin` in `window`: in place when it already shows that Rome, else by loading it. */
+export async function openPath(
+  window: NotifiableWindow,
+  origin: string,
+  path: string,
+): Promise<void> {
   const url = `${origin}${path}`;
   if (window.webContents.getURL().startsWith(`${origin}/`)) {
     try {
@@ -77,7 +113,7 @@ async function onClick(n: GatewayNotification, deps: NotificationDeps): Promise<
   const instance = deps.openInstance();
   if (!window || window.isDestroyed() || !instance || instance.id !== n.instanceId) return;
   const path = chatPathFor(n.chatId);
-  if (!path) return;
+  if (!path || deps.deferNavigation?.(`${instance.origin}${path}`)) return;
   try {
     await openPath(window, instance.origin, path);
   } catch (err) {

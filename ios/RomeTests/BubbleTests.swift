@@ -126,3 +126,49 @@ import UIKit
         #expect(width("Yes\nNo") < 100)
     }
 }
+
+@Suite struct SentPhotoShapeTests {
+    @Test func onePhotoKeepsItsShapeInsideTheBox() {
+        let box = CGSize(width: 320, height: 240)
+        #expect(UserImageShape.fitted(CGSize(width: 1600, height: 1200), in: box) == CGSize(width: 320, height: 240))
+        #expect(UserImageShape.fitted(CGSize(width: 1920, height: 1080), in: box) == CGSize(width: 320, height: 180), "a wide one is held by the width")
+        #expect(UserImageShape.fitted(CGSize(width: 1200, height: 1600), in: box) == CGSize(width: 180, height: 240), "a tall one is held by the height")
+        #expect(UserImageShape.fitted(CGSize(width: 100, height: 80), in: box) == CGSize(width: 100, height: 80), "a small one is not blown up")
+    }
+}
+
+@MainActor
+@Suite struct TrailingFlowTests {
+    /// The size of three 132 pt squares laid out in `width`.
+    private func size(in width: CGFloat) -> CGSize {
+        let host = UIHostingController(rootView: TrailingFlow(spacing: 6) {
+            ForEach(0..<3, id: \.self) { _ in Color.red.frame(width: 132, height: 132) }
+        })
+        return host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+    }
+
+    @Test func squaresShareALineWhileTheyFit() {
+        #expect(size(in: 500) == CGSize(width: 408, height: 132))
+    }
+
+    @Test func squaresWrapWhereTheWidthRunsOut() {
+        #expect(size(in: 300) == CGSize(width: 270, height: 270), "two on the first line, one under them")
+        #expect(size(in: 140) == CGSize(width: 132, height: 408), "one to a line when only one fits")
+    }
+}
+
+@MainActor
+@Suite struct AspectWidthTests {
+    private func size(width: CGFloat, height: CGFloat) -> CGSize {
+        let host = UIHostingController(rootView: AspectWidth(aspect: 4.0 / 3.0, maxWidth: 320) { Color.red })
+        return host.sizeThatFits(in: CGSize(width: width, height: height))
+    }
+
+    @Test func keepsItsShapeWhateverHeightItIsOffered() {
+        #expect(size(width: 500, height: .greatestFiniteMagnitude) == CGSize(width: 320, height: 240))
+        // A row measured with the placeholder offers 180; the photo still takes its own height.
+        let squeezed = size(width: 314, height: 180)
+        #expect(squeezed.width == 314)
+        #expect(abs(squeezed.height - 235.5) < 0.5, "it rounds to the screen's pixels")
+    }
+}

@@ -1,4 +1,5 @@
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
+import { computerAccessPartSchema } from "@rome/api-types/chat";
 
 // Parse a message's `content` JSON string into its part array. A non-array /
 // non-JSON payload degrades to a single text block so callers never throw.
@@ -26,6 +27,7 @@ const REQUIRED_FIELDS = {
     preview: "object",
     status: "string",
   },
+  computer_access: {},
   routine_draft_card: { toolUseId: "string", draft: "object" },
   pending_interaction: { toolUseId: "string", appId: "string", render: "object" },
   widget: { toolUseId: "string", appId: "string", text: "string" },
@@ -57,6 +59,10 @@ const REQUIRED_FIELDS = {
 function wellFormed(part: unknown): TranscriptPart[] {
   if (!part || typeof part !== "object") return [];
   const p = part as Record<string, unknown>;
+  if (p.type === "computer_access") {
+    const card = computerAccessPartSchema.safeParse(p);
+    return card.success ? [card.data] : [];
+  }
   if (typeof p.type !== "string" || !Object.hasOwn(REQUIRED_FIELDS, p.type)) return [];
   const required: Record<string, string> = REQUIRED_FIELDS[p.type as TranscriptPart["type"]];
   for (const [field, kind] of Object.entries(required)) {

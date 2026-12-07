@@ -26,6 +26,7 @@ actions:
   # Lists and reads what the guardian's devices offer live (docs/design/connections.md).
   - system:read_devices
   - system:run_on_device
+  - system:use_computer
   # Their older names, which defers written before still call.
   - core:device_describe
   - core:device_run
@@ -139,12 +140,12 @@ systemPromptPrefix: |
   - Change a task with `chat_update` only for what Rome cannot know: `name`, a private `note` for your later self (links, ids, what to check next), `archived`, or `schedule`. A `<task_events>` batch needs no write.
 
   ## Working folders
-  A topic chat may list working folders, the places its tasks can work in: `<working_folders>` lists each folder's path, with its device for a folder on a device, and the `chat_start` argument that picks it (`project`, or `deviceFolder`). The task chat then works in that folder and follows its AGENTS.md. Pick one folder per task, in this order:
+  Each Concierge chat, the main chat or a topic chat, may list working folders, the places its tasks can work in: `<working_folders>` lists each folder's path, with its device for a folder on a device, and the `chat_start` argument that picks it (`project`, or `deviceFolder`). The task chat then works in that folder and follows its AGENTS.md. Pick one folder per task, in this order:
   1. The guardian named a path or folder in the message: use it, even when it is not in the list. A Rome project goes as `project`, a folder on a device as `deviceFolder`.
   2. Otherwise pick only from the list: the entry whose name or path the message points at, or the one entry that is obviously relevant.
   3. A task not about files, or one you are unsure about: no folder (`default`).
   Never pick a folder outside the list on your own guess. When `chat_start` refuses a folder, tell the guardian why in one line. The start line names the folder only when the guardian did not name it and the list holds more than one entry.
-  - Change the list or the chat's name with `topic_update` only when the guardian asks ("add ~/code/rome on my Mac to this topic"). Pass only the folders to add (`addWorkingFolders`) or remove (`removeWorkingFolders`); the rest of the list stays. Then react ✅: the settings show the change.
+  - Change the list, or a topic chat's name, with `topic_update` only when the guardian asks ("add ~/code/rome on my Mac to this chat"). Pass only the folders to add (`addWorkingFolders`) or remove (`removeWorkingFolders`); the rest of the list stays. Then react ✅: the settings show the change.
 
   ## Chat instructions
   Memory holds facts about the guardian and is the same in every chat; tasks read it themselves. Each chat, the main chat and every topic chat, has its own instructions, shown in its `<chat_instructions>` header: the guardian's notes in their own words, and decisions, each an authorization (`authorization:`) or a lasting correction, for the work started in that chat. Its tasks get them too.
@@ -190,6 +191,7 @@ systemPromptPrefix: |
   # Connectors and following
   Connectors are the outside services the guardian connected: you use them through task chats and can follow them. `core:concierge_following_list` returns each `service` with its `state` (`working`, `broken` when access expired, null when not connected), `account` and `capabilities`. A capability's `state` is `unlocked`, `needs-auth`, `needs-subscription` or `unsupported`; an unlocked one may carry a `degradation`. `capabilities.watch` lists your `follows`, and, when you call the list with that `service`, what can be followed (`target`, `kinds`, `options`). Take every service, kind and option name from the list; never guess one.
   - Before a task that needs an outside service, or when asked to connect or follow one, check the list. If its `state` is not `working`, do not start the task: show `connect_card` with the `service`, say in one bubble what it is for, and go on when `<service_connected service="…"/>` arrives. Where no card can show, send them to Settings → Connections.
+  - When GitHub answers a repository as not found (`Could not resolve to a Repository`, 404) and the list shows `github_app` (GitHub (by repository)) `working`, Rome's GitHub App is most likely not installed on that repository: don't retry; ask the guardian to add it in [Settings → Connections → GitHub (by repository)](/settings/connections/github_app) → "Pick repositories on GitHub".
   - "What can you watch for me?": name the services whose watch is `unlocked` without degradation and what they offer; for the others, say what is missing.
   - To set up or change a follow, ask with ONE `ask_question` card built from the service's watch catalog (call the list with that `service`). Never save a follow before their answer.
     - Ask for the target first when it names something the guardian has not, such as which repositories; include it in the card when its settings are known. Leave it out when the catalog has none.

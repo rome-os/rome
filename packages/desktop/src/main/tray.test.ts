@@ -32,6 +32,8 @@ import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual"
 
 rs.mock("@rome-os/node-core/host", () => ({
   ...hostApi,
+  isComputerUseOptedIn: () => true,
+  setComputerUseOptIn: rs.fn(),
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -44,7 +46,7 @@ import type { Runtime } from "./runtime/runtime";
 import type { DeviceStatus } from "./cloud/device-host";
 import type { DesktopLocale } from "./locale";
 import { createComputerUseSettings } from "./computer-use-settings";
-import { deviceLabel, setupTray, shareShortcutItems, statusLabel } from "./tray";
+import { deviceLabel, quickStartItems, setupTray, shareShortcutItems, statusLabel } from "./tray";
 
 it("refreshes an expired grant on a runtime status rebuild", async () => {
   const runtime = Object.assign(new EventEmitter(), {
@@ -232,9 +234,14 @@ describe("setupTray", () => {
       },
       openAuditLog,
       computerUseSettings: {
+        optedIn: true,
+        setOptedIn: rs.fn(),
+        refreshForLifecycle: rs.fn(),
         status: () => ({
           enabled,
           helperPresent,
+          optedIn: true,
+          permissionResult: permissionsGranted,
           permissionsGranted,
           state: !enabled
             ? "off"
@@ -372,11 +379,57 @@ describe("shareShortcutItems", () => {
   });
 });
 
+describe("quickStartItems", () => {
+  const box = (shortcut: {
+    accelerator: string | null;
+    label: string | null;
+    registered: boolean;
+  }) => ({
+    shortcut: () => ({ recording: false, problem: null, ...shortcut }),
+    setShortcut: rs.fn(),
+    toggle: rs.fn(),
+  });
+
+  it("lists nothing without a quick start", () => {
+    expect(quickStartItems(null)).toEqual([]);
+  });
+
+  it("opens the box, showing the key it holds without registering it again", () => {
+    const quickStart = box({ accelerator: "Alt+Space", label: "⌥Space", registered: true });
+    const [item] = quickStartItems(quickStart, "zh-Hans");
+    expect(item.label).toBe("快速开始");
+    const [open, off] = item.submenu as Electron.MenuItemConstructorOptions[];
+    expect(open).toMatchObject({
+      label: "打开快速开始",
+      accelerator: "Alt+Space",
+      registerAccelerator: false,
+    });
+    open.click?.({} as never, undefined, {} as never);
+    expect(quickStart.toggle).toHaveBeenCalledOnce();
+    expect(off.label).toBe("关闭 ⌥Space");
+    off.click?.({} as never, undefined, {} as never);
+    expect(quickStart.setShortcut).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("turns the default key back on once it is off, and shows no key another app holds", () => {
+    const off = box({ accelerator: null, label: null, registered: false });
+    const [, on] = quickStartItems(off)[0].submenu as Electron.MenuItemConstructorOptions[];
+    expect(on.label).toBe("Turn On ⌥Space");
+    on.click?.({} as never, undefined, {} as never);
+    expect(off.setShortcut).toHaveBeenCalledExactlyOnceWith("Alt+Space");
+
+    const taken = box({ accelerator: "Alt+Space", label: "⌥Space", registered: false });
+    const [open] = quickStartItems(taken)[0].submenu as Electron.MenuItemConstructorOptions[];
+    expect(open).not.toHaveProperty("accelerator");
+  });
+});
+
 it("rebuilds the menu in each resolved locale as the locale changes", () => {
   const runtime = Object.assign(new EventEmitter(), {
     getStatus: () => status({ phase: "ready" }),
   }) as unknown as Runtime;
   let locale: DesktopLocale = "en";
+  let optedIn = true;
   let notify = () => {};
   setupTray({
     getMainWindow: () => null,
@@ -393,11 +446,18 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       },
     },
     computerUseSettings: {
+      get optedIn() {
+        return optedIn;
+      },
+      setOptedIn: rs.fn(),
+      refreshForLifecycle: rs.fn(),
       status: () => ({
         enabled: true,
         helperPresent: true,
+        optedIn,
+        permissionResult: undefined,
         permissionsGranted: false,
-        state: "needs_permission",
+        state: optedIn ? "needs_permission" : "not_set_up",
       }),
       setup: rs.fn(),
       open: rs.fn(),
@@ -409,19 +469,54 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
   });
 
   const labels = [
-    ["en", "Show Rome", "Status: Ready", "Computer Use (Needs Permission)", "Computer Use Log…"],
-    ["zh-Hans", "显示 Rome", "状态：就绪", "Computer Use（未授权）", "Computer Use 日志…"],
-    ["zh-Hant", "顯示 Rome", "狀態：就緒", "Computer Use（未授權）", "Computer Use 記錄…"],
-    ["ja", "Rome を表示", "状態：準備完了", "Computer Use（権限が必要）", "Computer Use ログ…"],
+    [
+      "en",
+      "Show Rome",
+      "Status: Ready",
+      "Computer Use (Needs Permission)",
+      "Computer Use (Not Set Up)",
+      "Computer Use Log…",
+    ],
+    [
+      "zh-Hans",
+      "显示 Rome",
+      "状态：就绪",
+      "Computer Use（未授权）",
+      "Computer Use（未设置）",
+      "Computer Use 日志…",
+    ],
+    [
+      "zh-Hant",
+      "顯示 Rome",
+      "狀態：就緒",
+      "Computer Use（未授權）",
+      "Computer Use（未設定）",
+      "Computer Use 記錄…",
+    ],
+    [
+      "ja",
+      "Rome を表示",
+      "状態：準備完了",
+      "Computer Use（権限が必要）",
+      "Computer Use（未設定）",
+      "Computer Use ログ…",
+    ],
   ] as const;
-  for (const [tag, show, ready, permission, audit] of labels) {
+  for (const [tag, show, ready, permission, notSetUp, audit] of labels) {
     locale = tag;
-    if (tag !== "en") notify();
+    optedIn = true;
+    notify();
     const template = menus.at(-1)!;
     expect(template.map(({ label }) => label)).toEqual(
       expect.arrayContaining([show, ready, permission]),
     );
     expect(template.find(({ label }) => label === permission)?.submenu).toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: audit })]),
+    );
+    optedIn = false;
+    notify();
+    const initial = menus.at(-1)!.find(({ label }) => label === notSetUp);
+    expect(initial?.submenu).toEqual(
       expect.arrayContaining([expect.objectContaining({ label: audit })]),
     );
   }

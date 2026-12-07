@@ -3,9 +3,6 @@
 
 import { createHmac, randomUUID } from "node:crypto";
 
-/** The dev stack's default JWT secret (packages/core/src/access/auth.ts). */
-export const DEV_JWT_SECRET = "rome-dev-secret-change-me";
-
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
 /** A `rome_session` cookie for `userId`, signed as the backend signs one. */

@@ -106,6 +106,45 @@ final class SelfTest {
         let record = try JSONSerialization.jsonObject(with: frame.dropFirst(8)) as? [String: Any]
         try expect(record?["bounds"] as? [Double] == [120.0, 80.0, 400.0, 300.0], "wire bounds use the origin and size")
 
+        let badgeBounds = CGRect(x: 126, y: 86, width: 66, height: 20)
+        let badge = WindowRow(id: 6, pid: first.pid, bounds: badgeBounds)
+        let uncaptured = WindowRow(id: 10, pid: first.pid, bounds: first.bounds.offsetBy(dx: 500, dy: 0))
+        let dialogBounds = CGRect(x: uncaptured.bounds.minX + 6, y: uncaptured.bounds.minY + 6, width: 80, height: 24)
+        let dialog = WindowRow(id: 7, pid: uncaptured.pid, bounds: dialogBounds)
+        let belowStrip = WindowRow(id: 8, pid: first.pid, bounds: badgeBounds.offsetBy(dx: 0, dy: 20))
+        let otherApp = WindowRow(id: 9, pid: first.pid + 1, bounds: badgeBounds)
+        let capturedWindows: Set<CGWindowID> = [first.id]
+        try expect(isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "the badge in front of a captured window is omitted from the window list")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: [], subrole: kAXDialogSubrole),
+                   "badge geometry alone does not hide a window without an active capture")
+        try expect(!isCaptureBadge(dialog, among: [dialog, first, uncaptured], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog inside the title bar of an uncaptured window stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: nil),
+                   "a small window with an unknown AX subrole stays eligible")
+        try expect(!isCaptureBadge(otherApp, among: [otherApp, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "an overlapping window from another app stays eligible")
+        try expect(!isCaptureBadge(badge, among: [first, badge], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog behind the captured window stays eligible")
+        try expect(!isCaptureBadge(belowStrip, among: [belowStrip, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a small dialog extending into the document stays eligible")
+        try expect(!isCaptureBadge(badge, among: [badge, first], capturedWindows: capturedWindows, subrole: kAXStandardWindowSubrole),
+                   "a small standard window stays eligible even on the title bar")
+        let wide = WindowRow(id: 11, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 101, height: 20))
+        try expect(!isCaptureBadge(wide, among: [wide, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog wider than the badge limit stays eligible")
+        let tall = WindowRow(id: 12, pid: first.pid, bounds: CGRect(x: 126, y: 86, width: 66, height: 33))
+        try expect(!isCaptureBadge(tall, among: [tall, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog taller than the badge limit stays eligible")
+        let smallCaptured = WindowRow(id: 13, pid: first.pid, bounds: CGRect(x: 0, y: 0, width: 90, height: 30))
+        let sameSize = WindowRow(id: 14, pid: first.pid, bounds: smallCaptured.bounds)
+        try expect(!isCaptureBadge(sameSize, among: [sameSize, smallCaptured], capturedWindows: [smallCaptured.id],
+                                   subrole: kAXDialogSubrole),
+                   "a dialog as large as the captured window stays eligible")
+        let overhang = WindowRow(id: 15, pid: first.pid, bounds: CGRect(x: first.bounds.maxX - 30, y: 86, width: 66, height: 20))
+        try expect(!isCaptureBadge(overhang, among: [overhang, first], capturedWindows: capturedWindows, subrole: kAXDialogSubrole),
+                   "a dialog sticking out of the captured window's side stays eligible")
+
         let second = WindowRow(id: 2, pid: 42, bounds: first.bounds.offsetBy(dx: 300, dy: 0))
         let ghost = WindowRow(id: 3, pid: 42, bounds: first.bounds.offsetBy(dx: 700, dy: 0))
         let differentPID = WindowRow(id: 4, pid: 43, bounds: first.bounds)
@@ -671,7 +710,7 @@ final class SelfTest {
         let normal = stackRow(normalID, 101, bounds)
         let popupID: CGWindowID = 9, blockerID: CGWindowID = 10, shieldID: CGWindowID = 11
         let popup = stackRow(popupID, target.pid, bounds, layer: 3)
-        let blocker = stackRow(blockerID, 101, bounds, layer: 3)
+        let blocker = stackRow(blockerID, 101, bounds, layer: 3, owner: "universalAccessAuthWarn")
         let shield = stackRow(shieldID, target.pid, bounds, layer: CGWindowLevelForKey(.screenSaverWindow))
         let spoof = stackRow(21, 101, display, layer: dockLevel, owner: "Dock")
         let path = TrustedDockOverlay.executablePath
@@ -707,7 +746,12 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([spoof], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
             try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
-            try rejects("window_occluded") { try verify([dock], at: location, below: [normal]) { _ in normalID } }
+            do {
+                try verify([dock], at: location, below: [normal]) { _ in normalID }
+                throw Failure("self-test: expected the Dock hit test to block input")
+            } catch let failure as Failure where failure.code == "window_occluded" {
+                try expect(failure.occluder == nil, "a Dock hit behind the target has no occluder")
+            }
             try rejects("window_occluded") { try verify([blocker, dock], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, blocker], at: location) { _ in target.id } }
             for invalidHit in [stackRow(normalID, dockPID, bounds), stackRow(normalID, 0, bounds),
@@ -718,7 +762,14 @@ final class SelfTest {
         }
         try verify([dock, popup]) { _ in popupID }
         try rejects("window_occluded") { try verify([dock, popup], at: point) { _ in popupID } }
-        try rejects("window_occluded") { try verify([dock, blocker]) { _ in blockerID } }
+        do {
+            try verify([dock, blocker]) { _ in blockerID }
+            throw Failure("self-test: expected the alert below the Dock to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let occluder = failure.occluder
+            try expect(occluder?.pid == 101 && occluder?.layer == 3 && occluder?.window == blockerID &&
+                       occluder?.bounds == bounds, "reports the hit-tested alert below the Dock")
+        }
         try rejects("window_occluded") { try verify([dock, shield]) { _ in shieldID } }
         let menu101ID: CGWindowID = 12
         let menu101 = stackRow(menu101ID, target.pid, bounds, layer: CGWindowLevelForKey(.popUpMenuWindow))
@@ -1529,10 +1580,41 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([blocker, expected], at: point) }
             try rejects("window_occluded") { try verify([blocker, expected]) }
         }
+        var alert = stackRow(18, 123, bounds, layer: 3, owner: "universalAccessAuthWarn")
+        alert[kCGWindowName as String] = "Private alert title"
+        let request = try Wire.request(Data(#"{"v":1,"id":"1","method":"act","includeOccluder":true}"#.utf8))
+        let legacy = try Wire.request(Data(#"{"v":1,"id":"1","method":"act"}"#.utf8))
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected alert to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            let occluder = (reply["error"] as? [String: Any])?["occluder"] as? [String: Any]
+            try expect(occluder?["pid"] as? Int == 123 && occluder?["layer"] as? Int == 3 &&
+                       occluder?["window"] as? Int == 18 && occluder?["app"] as? String == "universalAccessAuthWarn" &&
+                       occluder?["bounds"] as? [Double] == [-200, 50, 120, 100] &&
+                       occluder?["title"] == nil, "reports the alert owner and geometry without the title")
+            let (legacyReply, _) = try decode(Wire.failure(legacy, failure))
+            try expect(legacyReply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "a legacy request receives only the error code")
+        }
+        alert[kCGWindowBounds as String] = nil
+        do {
+            try verify([alert, expected])
+            throw Failure("self-test: expected invalid bounds to block input")
+        } catch let failure as Failure where failure.code == "window_occluded" {
+            let (reply, _) = try decode(Wire.failure(request, failure))
+            try expect(reply["error"] as? [String: String] == ["code": "window_occluded"],
+                       "an unverifiable stack has no occluder")
+        }
         try expect((try? verify([highOverlayAway, expected], at: point)) != nil,
                    "a high overlay outside the target does not block input")
         try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point ? target.id : nil })) != nil,
                    "a private full-screen remote overlay allows a pointer hit on the bound window")
+        let badgeID: CGWindowID = 18
+        let badgeBounds = CGRect(x: bounds.minX + 6, y: bounds.minY + 6, width: 66, height: 20)
+        let badge = stackRow(badgeID, pid, badgeBounds)
+        try verify([badge, expected], at: point)
         try expect((try? verify([remoteOverlay, expected], hit: {
             $0 == CGPoint(x: bounds.midX, y: bounds.midY) ? target.id : nil
         })) != nil,
@@ -1578,7 +1660,13 @@ final class SelfTest {
         let staleIdentity = ProcessIdentity(pid: identity.pid, uid: identity.uid, seconds: identity.seconds + 1,
                                             microseconds: identity.microseconds, executable: identity.executable,
                                             generation: identity.generation)
+        var canPost = { true }
+        let worker = DispatchQueue(label: "self-test.post")
+        let windows = Windows(worker: worker, access: DesktopAccess(), live: {},
+                              accessibilityGranted: { PermissionChecks.accessibilityGranted(trusted: true, canPost: canPost()) },
+                              onRevocation: { _ in })
         func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity,
+                 afterBatch: () throws -> Void = {},
                  wait: () throws -> Void = {}) throws {
             events.removeAll()
             checks.removeAll()
@@ -1591,10 +1679,11 @@ final class SelfTest {
                 guard checks.count < limit else { throw Failure("session_stopped") }
                 order.append(batch.isEmpty ? "check" : "post")
                 checks.append(point)
-                events += batch
+                try windows.post(batch, to: target.pid) { event, _ in events.append(event) }
+                try afterBatch()
             }, release: { event in
                 releases += 1
-                try WindowInput.releaseDrag(event, identity: releaseIdentity) { events.append($0) }
+                try windows.releaseDrag(event, identity: releaseIdentity) { event, _ in events.append(event) }
             }, approach: { point in
                 order.append("approach \(point)")
                 try wait()
@@ -1634,11 +1723,11 @@ final class SelfTest {
         try rejects("session_stopped") { try run(action("move", ["x": 10, "y": 20]), limit: 0) }
         try expect(order == [approach] && feedback.isEmpty, "rejected move gives no feedback after approaching")
         try rejects("binding_unavailable") {
-            try run(action("move", ["x": 10, "y": 20])) {
+            try run(action("move", ["x": 10, "y": 20]), wait: {
                 var now: TimeInterval = 1
                 try waitForPointerArrival(1.2, live: { throw Failure("binding_unavailable") },
                                           now: { now }, sleep: { now += $0 })
-            }
+            })
         }
         try expect(order == [approach] && checks.isEmpty && feedback.isEmpty,
                    "liveness failure during the approach stops input before dispatch")
@@ -1669,6 +1758,68 @@ final class SelfTest {
         try rejects("session_stopped") { try run(drag, limit: 1) }
         try expect(events.isEmpty && releases == 0, "a rejected mouse-down needs no cleanup")
         try expect(feedback.isEmpty, "drag precheck alone gives no feedback")
+        canPost = { events.isEmpty }
+        try rejects("accessibility_permission_required") { try run(drag) }
+        try expect(events.map(\.type) == [.rightMouseDown] && releases == 1,
+                   "revocation after mouse-down blocks both the next drag step and its cleanup mouse-up")
+        try rejects("accessibility_permission_required") {
+            try run(action("click", ["x": 10, "y": 20, "clickCount": 2]))
+        }
+        try expect(events.map(\.type) == [.leftMouseDown, .leftMouseUp], "revocation blocks the second click")
+        try rejects("accessibility_permission_required") {
+            try run(action("type_text", ["text": String(repeating: "a", count: 17)]))
+        }
+        try expect(events.count == 32, "revocation blocks the next keyboard batch")
+        canPost = { false }
+        try rejects("accessibility_permission_required") { _ = try windows.list(application: nil) }
+        try expect(!PermissionChecks.accessibilityGranted(trusted: false, canPost: true), "PostEvent alone cannot grant access")
+        canPost = { true }
+        let missing = OSAllocatedUnfairLock(initialState: [String]())
+        let cleanup = EndedBindings()
+        let session = SessionPermissions(checks: PermissionChecks(missing: { missing.withLock { $0 } },
+            freshGrants: { nil }, openGuide: { _ in false }), locale: .en, mayOpenGuide: false, live: {},
+            handoff: { throw Failure("unexpected_handoff") }, clearBindings: { worker.async { cleanup.record("cleared") } },
+            end: { cleanup.record($0) })
+        defer { session.close() }
+        _ = try session.start()
+        let admitted = try session.execution(for: "act")
+        let typing = try action("type_text", ["text": String(repeating: "a", count: 17)])
+        try worker.sync {
+            try rejects("binding_unavailable") {
+                try windows.withExecution(admitted) {
+                    try run(typing, afterBatch: {
+                        guard events.count == 32 else { return }
+                        missing.withLock { $0 = ["accessibility"] }
+                        try expect(try !session.checkLocalAccess(), "the watchdog detects revoked input")
+                        try rejects("accessibility_permission_required") { try windows.post([], to: target.pid) }
+                        missing.withLock { $0 = [] }
+                        let deadline = DispatchTime.now() + .seconds(4)
+                        while (try? session.execution()) == nil, DispatchTime.now() < deadline { usleep(10_000) }
+                        _ = try session.execution()
+                    })
+                }
+            }
+            try expect(events.count == 32 && cleanup.drain().isEmpty,
+                       "the old input cannot post its second batch after recovery while cleanup waits for the worker")
+        }
+        try worker.sync {
+            try expect(cleanup.drain() == ["cleared"], "queued binding cleanup ran after input stopped")
+            try windows.withExecution(session.execution(for: "act")) { try run(typing) }
+            try expect(events.count == 34, "newly admitted input can post both batches")
+        }
+        try worker.sync {
+            try rejects("screen_recording_permission_required") {
+                try windows.withExecution(session.execution(for: "act")) {
+                    try run(drag, afterBatch: {
+                        guard events.count == 2 else { return }
+                        missing.withLock { $0 = ["screen_recording"] }
+                        try expect(try !session.checkLocalAccess(), "the watchdog detects lost Screen Recording")
+                    })
+                }
+            }
+            try expect(events.map(\.type) == [.rightMouseDown, .rightMouseDragged, .rightMouseUp] && releases == 1 &&
+                       events.last?.location == midpoint, "lost Screen Recording stops drag batches and still releases the mouse")
+        }
         try rejects("window_coordinate_out_of_bounds") {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
         }
@@ -2015,6 +2166,45 @@ final class SelfTest {
         }
     }
 
+    @MainActor
+    private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
+        let copy: [(HelperLocale, String, String)] = [
+            (.en, "Close the macOS Accessibility alerts",
+             "Close any Accessibility alert still on screen. If an alert names Rome Computer Use, click Deny to close it and keep both permissions on."),
+            (.zhHans, "关闭 macOS 辅助功能提示",
+             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome Computer Use，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+            (.zhHant, "關閉 macOS 輔助使用提示",
+             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome Computer Use，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+            (.ja, "macOS のアクセシビリティの警告を閉じてください",
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome Computer Use の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+        ]
+        for (locale, title, detail) in copy {
+            let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
+            var terminated = false
+            let guide = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: true) { terminated = true }
+            let view = guide.renderForSelfTest()
+            try expect(view.title == title && view.detail == detail,
+                       "the guide explains how to close any Accessibility alert in \(locale.rawValue)")
+            let done = view.done
+            try expect(done.isEnabled && done.title == locale[.setupDone] &&
+                       done.keyEquivalent == "\u{1b}" && done.keyEquivalentModifierMask.isEmpty,
+                       "Done and Escape remain available while the alert hint is visible")
+            let panel = try require(done.window, "the guide's panel")
+            panel.orderBack(nil)
+            try expect(panel.isVisible, "the guide is open with a permission alert")
+            done.performClick(nil)
+            try expect(!panel.isVisible && terminated, "Done closes the guide and requests termination with an alert present")
+        }
+
+        let request = try PermissionSetupRequest([], preferred: ["en"])
+        let noAlerts = PermissionFlow(request, app: .shared, initialGrants: grants, alertsVisible: false)
+        try expect(noAlerts.renderForSelfTest().title == request.locale[.setupComplete],
+                   "the guide uses the supplied clear alert state")
+        let noGrants = PermissionFlow(request, app: .shared, initialGrants: [], alertsVisible: true)
+        try expect(noGrants.renderForSelfTest().title == request.locale[.setupTitle],
+                   "the guide uses the supplied missing grants")
+    }
+
     private func permissionSetup() throws {
         let mode = "--setup-permissions"
         let requests: [([String], PermissionStep?, HelperLocale)] = [
@@ -2064,6 +2254,99 @@ final class SelfTest {
                    "starts at the first missing permission")
         try expect(PermissionSetupState(step: nil, granted: [.accessibility, .screenRecording]).step == nil,
                    "shows completion when setup starts with both grants")
+
+        do {
+            for (major, expected) in [(14, true), (15, true), (26, false), (27, false)] {
+                let version = OperatingSystemVersion(majorVersion: major, minorVersion: 0, patchVersion: 0)
+                var guide = PermissionSetupState(step: .accessibility, granted: [])
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: true, macOS: version),
+                           "an already trusted app skips the trust prompt on macOS \(major)")
+                try expect(guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version) == expected,
+                           "the missing trust prompt follows the macOS \(major) version gate")
+                try expect(!guide.takeAccessibilityTrustPrompt(trusted: false, macOS: version),
+                           "polling does not repeat the trust prompt on macOS \(major)")
+                try expect(guide.takePrompt() == .accessibility,
+                           "the trust prompt leaves the event posting request pending")
+            }
+            var pending = PermissionSetupState(step: nil, granted: [])
+            try expect(pending.takePrompt { _ in false } == nil, "waiting for AX trust leaves the request pending")
+            try expect(pending.takePrompt { _ in true } == .accessibility && pending.takePrompt() == nil,
+                       "PostEvent can be requested when AX trust arrives without a pane change")
+            let all = Set(PermissionStep.allCases)
+            pending.update([.accessibility], alertsVisible: true)
+            try expect(!pending.showsAlertHint, "an alert does not interrupt the remaining grant")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.step == nil && pending.granted == all && pending.showsAlertHint,
+                       "both grants remain complete while alerts are visible")
+            pending.update(all, alertsVisible: nil)
+            try expect(pending.showsAlertHint, "a failed window read preserves the hint for known alerts")
+            try MainActor.assumeIsolated { try permissionAlertGuide(grants: all) }
+            pending.update(all, alertsVisible: false)
+            try expect(!pending.showsAlertHint, "closing the last alert restores the completion message")
+            pending.update(all, alertsVisible: true)
+            try expect(pending.showsAlertHint, "a late alert updates an already completed guide")
+            pending.update([.screenRecording], alertsVisible: true)
+            try expect(pending.step == .accessibility && !pending.showsAlertHint,
+                       "a revoked grant takes priority over leftover alerts")
+            try expect(PermissionSetupState(step: nil, granted: all, alertsVisible: true).showsAlertHint,
+                       "a relaunched guide shows alerts left over after the grants")
+
+            let name = "universalAccessAuthWarn", id = "com.apple.accessibility.universalAccessAuthWarn"
+            var row: [String: Any] = [kCGWindowIsOnscreen as String: true, kCGWindowOwnerPID as String: 42]
+            try expect(hasMacOSPermissionAlerts(in: [row]) { $0 == 42 ? id : nil },
+                       "the owner's bundle identifies an untitled permission alert")
+            row[kCGWindowOwnerName as String] = name
+            try expect(hasMacOSPermissionAlerts(in: [row]) { _ in nil }, "the owner name covers an unavailable bundle ID")
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in "other.app" }, "a different bundle wins over a matching name")
+            row[kCGWindowAlpha as String] = 0.0
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "a transparent window does not keep the guide waiting")
+            row[kCGWindowAlpha as String] = 1.0
+            row[kCGWindowIsOnscreen as String] = false
+            try expect(!hasMacOSPermissionAlerts(in: [row]) { _ in id }, "an offscreen window does not keep the guide waiting")
+
+            let files = FileManager.default
+            let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try files.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: root) }
+            let markers = root.appendingPathComponent("markers")
+            let bundle = root.appendingPathComponent("Rome Computer Use.app")
+            let replacement = root.appendingPathComponent("replacement")
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.createDirectory(at: replacement, withIntermediateDirectories: false)
+            let oldGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            try expect(renamex_np(bundle.path, replacement.path, UInt32(RENAME_SWAP)) == 0,
+                       "swap the helper bundle at the running guide's path")
+            var original = stat()
+            try expect(stat(replacement.path, &original) == 0 && oldGuide.installation == FileIdentity(original),
+                       "the old guide keeps the swapped-out bundle's identity")
+            let newGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let relaunched = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
+            let unsafe = root.appendingPathComponent("unsafe")
+            try files.createDirectory(at: unsafe, withIntermediateDirectories: false)
+            try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: unsafe.path)
+            for prompt in AccessibilityPrompt.allCases {
+                let won = OSAllocatedUnfairLock(initialState: 0)
+                DispatchQueue.concurrentPerform(iterations: 8) { _ in
+                    if prompt.claim(for: oldGuide.installation, in: markers) {
+                        won.withLock { $0 += 1 }
+                    }
+                }
+                try expect(won.withLock { $0 } == 1, "competing guides claim one \(prompt) request per install")
+                try expect(!prompt.claim(for: oldGuide.installation, in: unsafe),
+                           "a writable shared directory cannot claim a \(prompt) request")
+            }
+            let suffix = "\(original.st_dev)-\(original.st_ino)"
+            try expect(try Set(files.contentsOfDirectory(atPath: markers.path)) == [
+                "requested-accessibility-\(suffix)", "requested-post-event-\(suffix)",
+            ], "the two markers identify the swapped-out bundle")
+            try expect(try files.contentsOfDirectory(atPath: unsafe.path).isEmpty, "the unsafe directory stays empty")
+            for prompt in AccessibilityPrompt.allCases {
+                try expect(prompt.claim(for: newGuide.installation, in: markers),
+                           "the replacement at the same path retains its own \(prompt) request")
+                try expect(!prompt.claim(for: relaunched.installation, in: markers),
+                           "a later guide sees the persisted \(prompt) claim")
+            }
+        }
 
         let visible = CGRect(x: 100, y: 100, width: 1000, height: 800)
         let panel = CGSize(width: 220, height: 150)
@@ -2379,7 +2662,38 @@ final class SelfTest {
                     let controller = ControllerClaim(key: key, label: "Untrusted label", scope: .remote, certified: certificate)
                     let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
                                                host: host, signingSummary: nil, deadline: .now())
-                    let views = descendants(ConsentAccessory(prompt: prompt).view)
+                    func chatScope(_ id: String) throws -> ConsentScope {
+                        let data = try JSONSerialization.data(withJSONObject: [
+                            "scopeId": id, "instanceId": "instance-a",
+                            "chatName": "Design\n\u{202E}\u{01} " + String(repeating: "x", count: 75),
+                            "instanceName": "  Rome\u{202E}  CLOUD ",
+                        ])
+                        return try JSONDecoder().decode(ConsentScope.self, from: data)
+                    }
+                    var scoped = prompt
+                    scoped.scope = try chatScope("first-sharedid")
+                    let rows = scoped.scope!.claimedRows(locale)
+                    try expect(rows != chatScope("other-sharedid").claimedRows(locale),
+                               "same-name chats with the same ID suffix have distinct claimed rows")
+                    for instance in [["instanceName": " rome cloud "], ["instanceName": "\u{202E}"], ["instanceId": ""]] {
+                        let data = try JSONSerialization.data(withJSONObject: ["scopeId": "chat-a"].merging(instance) { $1 })
+                        try expect(JSONDecoder().decode(ConsentScope.self, from: data).claimedRows(locale).count == 1,
+                                   "an instance claim with nothing left to show omits its row")
+                    }
+                    let chat = locale.sourceLabel("Design " + String(repeating: "x", count: 57))
+                    try expect(rows.count == 2 && rows[0] == String(format: locale[.claimedChat], chat + " · #19e1c3d8") &&
+                               rows[1] == String(format: locale[.claimedInstance], "#69856ec0"),
+                               "claimed names are localized, bounded and stripped of controls, direction overrides and the reserved source")
+                    let menu = DesktopSession(admission: Admission(), store: MemoryKeychainItems().store)
+                        .makeStatusMenu(SessionAuthorization(prompt: scoped))
+                    let views = descendants(ConsentAccessory(prompt: scoped).view)
+                    for row in rows + [locale[.claimedNote]] {
+                        try expect(views.contains { ($0 as? NSTextField)?.stringValue == row } &&
+                                   menu.items.contains { $0.title == row }, "consent and the menu show the same claimed identity and note")
+                    }
+                    try expect(!descendants(ConsentAccessory(prompt: prompt).view).contains {
+                        ($0 as? NSTextField)?.stringValue == locale[.claimedNote]
+                    }, "legacy consent omits the requester note")
                     let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
                     let icons = views.compactMap { ($0 as? NSImageView)?.image }
                     try expect(text.contains(prompt.fingerprintLines!), "both dialogs render the key fingerprint")
@@ -2553,6 +2867,20 @@ final class SelfTest {
         try expect(failed["ok"] as? Bool == false &&
                    (failed["error"] as? [String: String])?["code"] == "window_unavailable" &&
                    failed["result"] == nil && none.isEmpty, "failure envelope")
+        let occluderRequest = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","includeOccluder":true}"#.utf8))
+        for bundleId in [nil, "", "com.example.app"] as [String?] {
+            let occluder = WindowOccluder(pid: 42, bundleId: bundleId, app: "App", layer: 3, window: 7,
+                                          bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
+            let (reply, _) = try decode(Wire.failure(occluderRequest, Failure("window_occluded", occluder: occluder)))
+            let error = reply["error"] as? [String: Any]
+            let metadata = error?["occluder"] as? [String: Any]
+            try expect(metadata?["app"] as? String == "App", "the reply names an occluder with or without a bundle ID")
+            if let bundleId, !bundleId.isEmpty {
+                try expect(metadata?["bundleId"] as? String == bundleId, "the reply preserves a nonempty bundle ID")
+            } else {
+                try expect(metadata?["bundleId"] == nil, "the reply omits a missing or empty bundle ID")
+            }
+        }
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")!
         let image = try Wire.Image(png: png, width: 1, height: 1)
         let screenshot = try Wire.reply("capture", result: ["binding": "a"], image: image)
@@ -2702,11 +3030,11 @@ final class SelfTest {
             handoff: { starts.record("handoff"); return execution }, end: { admission.terminate($0) })
         defer { permissions.close() }
         try expect(try permissions.start()["status"] as? String == "needs_system_permission", "cached false blocks execution")
-        try rejects("needs_system_permission") { _ = try permissions.executor() }
+        try rejects("needs_system_permission") { _ = try permissions.execution().child }
         permissions.monitor()
         let deadline = DispatchTime.now() + .seconds(3)
-        while (try? permissions.executor()) == nil, DispatchTime.now() < deadline { usleep(10_000) }
-        try expect(try permissions.executor() === execution && starts.drain() == ["handoff"],
+        while (try? permissions.execution().child) == nil, DispatchTime.now() < deadline { usleep(10_000) }
+        try expect(try permissions.execution().child === execution && starts.drain() == ["handoff"],
                    "a fresh grant with cached false selects the new executor once")
 
         let request = try Wire.frame(["v": 1, "id": "test", "method": "windows"])
@@ -2715,6 +3043,10 @@ final class SelfTest {
         let (forwarded, count) = try execution.execute(Data(request.dropFirst(8)))
         try expect(try readBytes(client, count: request.count) == request && forwarded == response && count == 0,
                    "the private socket forwards the approved request and its framed response")
+        let denied = try Wire.failure("test", "accessibility_permission_required")
+        try sendBytes(client, Data(repeating: 0xff, count: 4) + denied)
+        try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8))) }
+        _ = try readBytes(client, count: request.count)
         admission.whenStopped { [weak permissions] in permissions?.stopExecution() }
         do {
             let child = Admission()
@@ -2745,7 +3077,7 @@ final class SelfTest {
             var byte: UInt8 = 0
             try expect(poll(&event, 1, 250) > 0 && recv(client, &byte, 1, MSG_DONTWAIT) == 0,
                        "stopping the original admission immediately closes the execution channel")
-            try rejects("cancelled") { _ = try permissions.executor() }
+            try rejects("cancelled") { _ = try permissions.execution().child }
         }
 
         let loginWindow = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
@@ -2841,6 +3173,13 @@ final class SelfTest {
                        "modal error state allows immediate exit on loginwindow shutdown")
         }
 
+        for (index, lostGrant) in ["accessibility", "screen_recording", ""].enumerated() {
+            try revokedHandoff(path + "-revoked-\(index)", lostGrant: lostGrant)
+        }
+
+        try revokedHandoff(path + "-probe-timeout", lostGrant: "", probeTimesOut: true)
+        try revokedHandoff(path + "-child-revoked", lostGrant: "accessibility", childDetectsRevocation: true)
+
         let cleanupPath = path + "-close-cleanup"
         defer { try? FileManager.default.removeItem(atPath: cleanupPath) }
         try expect(mkdir(cleanupPath, 0o700) == 0, "create execution cleanup directory")
@@ -2863,7 +3202,7 @@ final class SelfTest {
         _ = try cleanupPermissions.start()
         cleanupPermissions.monitor()
         let cleanupDeadline = DispatchTime.now() + .seconds(3)
-        while (try? cleanupPermissions.executor()) == nil, DispatchTime.now() < cleanupDeadline { usleep(10_000) }
+        while (try? cleanupPermissions.execution().child) == nil, DispatchTime.now() < cleanupDeadline { usleep(10_000) }
         try expect(FileManager.default.fileExists(atPath: cleanupPath + "/helper.sock"),
                    "handoff socket exists before close")
         cleanupPermissions.close()
@@ -2953,8 +3292,116 @@ final class SelfTest {
         }
     }
 
+    private func revokedHandoff(_ path: String, lostGrant: String, probeTimesOut: Bool = false,
+                                childDetectsRevocation: Bool = false) throws {
+        try expect(mkdir(path, 0o700) == 0, "create the handoff revocation fixture")
+        let listener = try Listener(state: StateDirectory(path))
+        var pair: [Int32] = [-1, -1]
+        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "connect the handoff revocation fixture")
+        let peer = try Peer.authenticate(pair[0], expecting: ProcessIdentity.read(getpid()), signed: false)
+        let admission = Admission()
+        let channel = try Connection(fd: pair[0], listener: listener, peer: peer, admission: admission)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/cat")
+        process.standardInput = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
+        let identity = try ProcessIdentity.read(process.processIdentifier)
+        let logs = EndedBindings()
+        enum GrantState { case initial, revoked, restored }
+        let grants = OSAllocatedUnfairLock(initialState: GrantState.initial)
+        let checks = PermissionChecks(missing: {
+            grants.withLock { state in
+                if state == .restored { return [] }
+                if state == .revoked && lostGrant == "accessibility" && !childDetectsRevocation {
+                    return ["accessibility", "screen_recording"]
+                }
+                return ["screen_recording"]
+            }
+        }, freshGrants: {
+            logs.record("probe")
+            let changed = grants.withLock { $0 == .revoked }
+            if changed && probeTimesOut { return nil }
+            return PermissionGrants(accessibility: !(changed && childDetectsRevocation),
+                                    screenRecording: !changed || lostGrant != "screen_recording")
+        }, openGuide: { _ in false })
+        let permissions = SessionPermissions(checks: checks, locale: .en, mayOpenGuide: false, live: { try admission.check() },
+            handoff: {
+                ExecutionHandoff(channel: channel, listener: listener, childIdentity: identity) { logs.record("exit") }
+            }, clearBindings: { logs.record("clear") }, end: { admission.terminate($0) })
+        defer { permissions.close() }
+        _ = try permissions.start()
+        permissions.monitor()
+        let deadline = DispatchTime.now() + .seconds(3)
+        while (try? permissions.execution().child) == nil, DispatchTime.now() < deadline { usleep(10_000) }
+        let execution = try require(try permissions.execution().child, "the child owns the fresh screen grant")
+        try expect(try !permissions.checkLocalAccess() && logs.drain() == ["probe"],
+                   "the healthy child needs no new probe despite the parent's cached denial")
+        if childDetectsRevocation {
+            var host: [Int32] = [-1, -1]
+            try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &host) == 0, "connect the access status fixture")
+            defer { close(host[1]) }
+            let connection = try Connection(fd: host[0], listener: listener, peer: peer, admission: admission)
+
+            func watch(after revision: Int) throws {
+                let frame = try Wire.frame(["v": 1, "id": "watch", "method": "access_status", "params": ["afterRevision": revision]])
+                try permissions.respond(Wire.request(Data(frame.dropFirst(8))), on: connection)
+            }
+
+            func nextStatus() throws -> [String: Any] {
+                var event = pollfd(fd: host[1], events: Int16(POLLIN), revents: 0)
+                try expect(poll(&event, 1, 3_000) > 0, "access status waiter receives an update")
+                let header = try readBytes(host[1], count: 8)
+                let (length, _) = try Wire.lengths(header, request: false)
+                let (reply, _) = try decode(header + readBytes(host[1], count: length))
+                try expect(reply["id"] as? String == "watch" && reply["ok"] as? Bool == true, "access status reply matches the waiter")
+                return try require(reply["result"] as? [String: Any], "access status result")
+            }
+
+            try watch(after: 2)
+            grants.withLock { $0 = .revoked }
+            execution.stop()
+            execution.waitForExit()
+            try expect(execution.hasExited && checks.missing() == ["screen_recording"],
+                       "the child exits before the parent sees the Accessibility revocation")
+            try expect(try !permissions.checkLocalAccess(), "a fresh Accessibility denial downgrades the live session")
+            let revoked = try nextStatus()
+            try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 3 &&
+                       revoked["missing"] as? [String] == ["accessibility"], "the waiter sees only the freshly denied grant")
+            try rejects("accessibility_permission_required") { _ = try permissions.execution(for: "act") }
+            try admission.check()
+            try expect(logs.drain().starts(with: ["exit", "probe", "clear"]), "the downgrade probes the grants and clears bindings")
+
+            try watch(after: 3)
+            grants.withLock { $0 = .restored }
+            let recovered = try nextStatus()
+            try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 4 &&
+                       (try permissions.checkLocalAccess()), "restoring permissions authorizes the same session")
+            return
+        }
+        grants.withLock { $0 = .revoked }
+        if lostGrant != "accessibility" {
+            process.terminate()
+            execution.waitForExit()
+        }
+        if lostGrant.isEmpty {
+            try rejects("connection_closed") { _ = try permissions.checkLocalAccess() }
+            try rejects("connection_closed") { try admission.check() }
+            let events = logs.drain()
+            try expect(events.contains("probe") && !events.contains("clear"), "a crash without an explicit denial closes the connection")
+        } else {
+            try expect(try !permissions.checkLocalAccess() && execution.hasExited, "revocation tears down the child")
+            try rejects(lostGrant + "_permission_required") { _ = try permissions.execution(for: "act") }
+            try admission.check()
+            let events = logs.drain()
+            try expect(events.contains("clear") && (lostGrant != "accessibility" || !events.contains("probe")),
+                       "the parent clears bindings and checks Accessibility without a screen probe")
+        }
+    }
+
     private func withControllerSocket(_ path: String, store: KeychainTrustedKeyStore, consent: @escaping ConsentProvider,
-                                      permissions: PermissionChecks? = nil,
+                                      permissions: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
                                       worker: DispatchQueue = DispatchQueue(label: "self-test.window"),
                                       _ test: (Int32, Admission, SymmetricKey) throws -> Void) throws {
         let listener = try Listener(state: StateDirectory(path))
@@ -2984,7 +3431,7 @@ final class SelfTest {
             do {
                 try serve(listener: listener, host: host, handshake: Handshake(key: key, host: host.pid),
                           admission: admission, desktop: nil, store: store, consent: consent, cloudTrust: trust, permissionChecks: permissions,
-                          worker: worker)
+                          accessWatchdogInterval: accessWatchdogInterval, worker: worker)
             } catch {
                 _ = admission.stop((error as? Failure)?.code ?? "internal_error")
             }
@@ -2995,7 +3442,8 @@ final class SelfTest {
     }
 
     private func controllerTransport(_ path: String) throws {
-        let store = MemoryKeychainItems().store
+        let keychain = MemoryKeychainItems()
+        let store = keychain.store
         let privateKey = Curve25519.Signing.PrivateKey()
         let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
         let fingerprint = try ControllerKey(publicKey).fingerprint
@@ -3004,13 +3452,17 @@ final class SelfTest {
         var replay: String?
         var priorChallenge: String?
 
-        func rpc(_ fd: Int32, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
-            try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params]))
+        func reply(_ fd: Int32, _ method: String) throws -> [String: Any] {
             let header = try readBytes(fd, count: 8)
             let (length, binary) = try Wire.lengths(header, request: false)
             let (reply, _) = try decode(header + readBytes(fd, count: length))
             try expect(binary == 0 && reply["id"] as? String == method, "\(method) reply matches its request")
             return reply
+        }
+
+        func rpc(_ fd: Int32, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
+            try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params]))
+            return try reply(fd, method)
         }
 
         func result(_ reply: [String: Any]) throws -> [String: Any] {
@@ -3098,6 +3550,18 @@ final class SelfTest {
             var checks = 0
         }
         let grants = Grants()
+        for grant in ["accessibility", "screen_recording"] {
+            let cleanup = EndedBindings()
+            let session = SessionPermissions(checks: .headless, locale: .en, mayOpenGuide: false, live: {},
+                handoff: { throw Failure("unexpected_handoff") }, clearBindings: { cleanup.record("cleared") },
+                end: { cleanup.record($0) })
+            _ = try session.start()
+            let code = grant + "_permission_required"
+            try expect(session.windowFailure(Failure(code), from: nil).code == code, "the operation keeps its permission error")
+            try rejects(code) { _ = try session.execution(for: "act") }
+            try expect(cleanup.drain() == ["cleared"], "an operation can downgrade before the next watchdog check")
+            session.close()
+        }
         let permissions = PermissionChecks(missing: {
             grants.lock.withLock { grants.checks += 1; return grants.missing }
         }, freshGrants: { nil }, openGuide: { _ in
@@ -3126,6 +3590,71 @@ final class SelfTest {
             _ = try result(rpc(fd, "open_permission_guide"))
             try expect(grants.lock.withLock { grants.opens == 2 }, "ready sessions never reopen the guide")
             try failed(rpc(fd, "windows"), "desktop_disabled")
+        }
+        for viaGuide in [true, false] {
+            let worker = DispatchQueue(label: "self-test.revoked.window")
+            try withControllerSocket(path, store: store, consent: { _, _ in .allowSession },
+                                     permissions: permissions, accessWatchdogInterval: viaGuide ? .never : .seconds(1),
+                                     worker: worker) { fd, admission, key in
+                let grant = try result(hello(fd, key, ["includeAccess": true]))
+                try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized", "start with both grants")
+                let opens = grants.lock.withLock { grants.opens }
+                let healthy = try result(rpc(fd, "open_permission_guide"))
+                try expect(healthy["revision"] as? Int == 1 && grants.lock.withLock { grants.opens } == opens,
+                           "rechecking a healthy session preserves its revision")
+                admission.updateBindings(true)
+                try sendBytes(fd, Wire.frame(["v": 1, "id": "watch", "method": "access_status",
+                                              "params": ["afterRevision": 1]]))
+                _ = try result(rpc(fd, "status"))
+                grants.lock.withLock { grants.missing = ["accessibility"] }
+                if viaGuide {
+                    try sendBytes(fd, Wire.frame(["v": 1, "id": "guide", "method": "open_permission_guide"]))
+                }
+                let revoked = try result(reply(fd, "watch"))
+                try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 2 &&
+                           revoked["missing"] as? [String] == ["accessibility"] && revoked["guideOpened"] as? Bool == viaGuide,
+                           "the guide and the watchdog can each wake a watch on revocation")
+                if viaGuide {
+                    let guide = try result(reply(fd, "guide"))
+                    try expect(guide as NSDictionary == revoked as NSDictionary, "the caller and watcher see the same downgrade")
+                }
+                worker.sync {}
+                try expect(!admission.needsAccessCheck && grants.lock.withLock { grants.opens } == opens + (viaGuide ? 1 : 0),
+                           "revocation clears bindings and opens the guide only on request")
+                try failed(rpc(fd, "act", ["action": "key_press", "key": "Enter", "binding": "revoked"]),
+                           "accessibility_permission_required")
+                grants.lock.withLock { grants.missing = [] }
+                let recovered = try result(rpc(fd, "access_status", ["afterRevision": 2]))
+                try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 3,
+                           "restoring the grant authorizes the same connection")
+            }
+        }
+        let allGranted = PermissionGrants(accessibility: true, screenRecording: true)
+        let fresh = OSAllocatedUnfairLock<PermissionGrants?>(initialState: allGranted)
+        let laggingChecks = PermissionChecks(missing: { [] }, freshGrants: { fresh.withLock { $0 } }, openGuide: { _ in true })
+        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: laggingChecks) { fd, _, key in
+            let grant = try result(hello(fd, key, ["includeAccess": true]))
+            try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized",
+                       "the direct session starts authorized")
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "watch", "method": "access_status",
+                                          "params": ["afterRevision": 1]]))
+            _ = try result(rpc(fd, "status"))
+            fresh.withLock { $0 = PermissionGrants(accessibility: false, screenRecording: true) }
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "guide", "method": "open_permission_guide"]))
+            let revoked = try result(reply(fd, "watch"))
+            let guide = try result(reply(fd, "guide"))
+            try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 2 &&
+                       revoked["missing"] as? [String] == ["accessibility"] && revoked["guideOpened"] as? Bool == true &&
+                       guide as NSDictionary == revoked as NSDictionary, "the guide and watcher see the fresh denial")
+            let stillRevoked = try result(rpc(fd, "open_permission_guide"))
+            try expect(stillRevoked as NSDictionary == revoked as NSDictionary, "the fresh denial survives a recovery check")
+            fresh.withLock { $0 = nil }
+            let timedOut = try result(rpc(fd, "open_permission_guide"))
+            try expect(timedOut as NSDictionary == revoked as NSDictionary, "a probe timeout keeps the last missing grants")
+            fresh.withLock { $0 = allGranted }
+            let recovered = try result(rpc(fd, "access_status", ["afterRevision": 2]))
+            try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 3,
+                       "fresh grants authorize the same connection")
         }
         grants.lock.withLock { grants.missing = ["accessibility"] }
         let opensBeforeLegacy = grants.lock.withLock { grants.opens }
@@ -3358,12 +3887,54 @@ final class SelfTest {
         try rejects("invalid_request") { _ = try manageKeys(["--revoke-key", "invalid"], store: store) }
         try rejects("invalid_request") { _ = try manageKeys(["--enroll-key", publicKey], store: store) }
 
+        for scoped in [false, true] {
+            let probe = ConsentProbe()
+            let before = keychain.calls
+            try withControllerSocket(path, store: store, consent: probe.provider(.deny)) { fd, _, key in
+                var options: [String: Any] = ["controller": controller, "consentMode": "session_only"]
+                if scoped {
+                    let info = try result(hello(fd, key, [:], method: "scope_info"))
+                    try expect(info["scopedConsent"] as? Bool == true && probe.prompts.isEmpty,
+                               "the helper negotiates scope before asking for consent")
+                    options["scope"] = ["scopeId": "chat-a", "chatName": "Planning"]
+                }
+                let pending = try result(hello(fd, key, options))
+                try failed(answer(fd, sign(pending, mode: .sessionOnly)), "consent_denied")
+            }
+            try expect(probe.prompts.count == 1 && keychain.calls == before,
+                       "session-only consent asks again without looking up an enrolled key")
+            try expect(probe.prompts.first?.scope?.scopeId == (scoped ? "chat-a" : nil),
+                       "the consent provider receives the original chat scope")
+        }
+
+        try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+            _ = try result(hello(fd, key, [:], method: "scope_info"))
+            try failed(hello(fd, key, [:], method: "scope_info"), "authentication_failed")
+        }
+        let scope = ["scopeId": "chat-a"]
+        for options: [String: Any] in [
+            [:],
+            ["scope": scope, "consentMode": "persistent_only"],
+            ["scope": scope, "consentMode": "session_or_persistent"],
+            ["scope": ["scopeId": 1]],
+            ["scope": ["scopeId": "chat-a", "chatName": true] as [String: Any]],
+            ["scope": ["scopeId": "chat-a", "unknown": "value"]],
+            ["scope": ["scopeId": ""]],
+            ["scope": ["scopeId": " \t\n"]],
+        ] {
+            try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
+                _ = try result(hello(fd, key, [:], method: "scope_info"))
+                let params: [String: Any] = ["controller": controller, "consentMode": "session_only"]
+                try failed(hello(fd, key, params.merging(options) { _, supplied in supplied }), "invalid_request")
+            }
+        }
+
         let silent = ConsentProbe()
         let opensBeforeReuse = grants.lock.withLock { grants.opens }
         try withControllerSocket(path, store: store, consent: silent.provider(.deny), permissions: permissions) { fd, admission, key in
             let renamed = controller.merging(["label": "Supplied display name"]) { _, new in new }
-            let pending = try challenge(fd, key, .sessionOnly, claim: renamed, includeAccess: true)
-            let reply = try answer(fd, sign(pending, mode: .sessionOnly))
+            let pending = try challenge(fd, key, .sessionOrPersistent, claim: renamed, includeAccess: true)
+            let reply = try answer(fd, sign(pending, mode: .sessionOrPersistent))
             try granted(reply, auth: "persistent", enrolled: false)
             let access = try require(result(reply)["access"] as? [String: Any], "silent grant access")
             try expect(access["status"] as? String == "needs_system_permission" && access["missing"] as? [String] == ["accessibility"]

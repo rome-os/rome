@@ -3,6 +3,7 @@ import { Badge } from "@rome-os/ui/badge";
 import { Card } from "@rome-os/ui/card";
 import { cn } from "@rome-os/ui/cn";
 import { Section, SectionHeader, SectionHeading, SectionTitle } from "@rome-os/ui/page";
+import { Skeleton } from "@rome-os/ui/skeleton";
 import { DeviceMenu } from "./device-manage.js";
 import { platformOf } from "./format.js";
 import { format, messagesFor, plural, type NodeUiMessages } from "./messages.js";
@@ -211,6 +212,35 @@ function DeviceCard({
   );
 }
 
+/**
+ * Stands in for the cards and the link action while the host reads the devices, in the same grid
+ * and at the same heights, so the page draws once without jumping.
+ */
+function DevicesSkeleton({ label, action }: { label: string; action: boolean }) {
+  return (
+    <div role="status" aria-label={label} className="flex flex-col gap-6">
+      <div className="grid gap-2 @xl:grid-cols-2 @6xl:grid-cols-3">
+        {[0, 1].map((index) => (
+          <Card key={index} className="gap-0 py-0">
+            <span className="flex items-center gap-3 p-3">
+              <Skeleton className="size-9 shrink-0" />
+              <span className="flex min-w-0 flex-1 flex-col gap-2">
+                <Skeleton className="h-3.5 w-28" />
+                <Skeleton className="h-3 w-16" />
+              </span>
+            </span>
+          </Card>
+        ))}
+      </div>
+      {action && (
+        <div className="flex justify-end">
+          <Skeleton className="h-[var(--control-h-sm)] w-28" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Holds the curve's place while the counts load, so the card does not shift when it arrives. */
 const CHART_SLOT = <span aria-hidden className="h-8 w-24 shrink-0" />;
 
@@ -322,6 +352,8 @@ export function NodeDevices({
       {ready && !supported && (
         <p className="text-aux text-muted-foreground">{m.statsUnavailable}</p>
       )}
+
+      {!ready && <DevicesSkeleton label={m.loading} action={Boolean(setup)} />}
 
       {ready && listed.length === 0 && setup?.empty}
 

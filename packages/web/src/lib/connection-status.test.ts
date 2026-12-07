@@ -66,6 +66,22 @@ describe("connectionStatus — status vocabulary", () => {
     });
   });
 
+  it("Rome's GitHub App installed on no repository ⇒ amber Working, saying to install it", () => {
+    const status = (installations: number | null) =>
+      connectionStatus(
+        card({
+          service: "github_app",
+          slots: [slot("working")],
+          install: { url: "https://github.com/apps/rome-os/installations/new", installations },
+        }),
+      );
+    expect(status(0)).toMatchObject({ label: "Working", tone: "attention" });
+    expect(status(0).title).toContain("Install it on GitHub");
+    expect(status(1)).toEqual({ label: "Working", tone: "success" });
+    // Unknown (GitHub did not answer) is not a reason to warn.
+    expect(status(null)).toEqual({ label: "Working", tone: "success" });
+  });
+
   it("a broken slot beats a working sibling ⇒ attention-toned Broken", () => {
     expect(
       connectionStatus(card({ slots: [slot("working"), slot("broken", { key: "session" })] })),

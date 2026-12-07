@@ -11,11 +11,25 @@ struct WindowRow {
     let bounds: CGRect
     var visible = true
     var title: String?
+
+    var fitsCaptureBadge: Bool { bounds.width <= 100 && bounds.height <= 32 }
 }
 
 struct WindowRoot {
     let bounds: CGRect
     var title: String?
+}
+
+// Pass visible layer-0 rows in Core Graphics front-to-back order, including the candidate.
+func isCaptureBadge(_ candidate: WindowRow, among windows: [WindowRow], capturedWindows: Set<CGWindowID>,
+                    subrole: String?) -> Bool {
+    guard subrole == kAXDialogSubrole, candidate.fitsCaptureBadge,
+          let index = windows.firstIndex(where: { $0.id == candidate.id }) else { return false }
+    return windows.dropFirst(index + 1).contains { window in
+        capturedWindows.contains(window.id) && window.pid == candidate.pid &&
+            window.bounds.width > candidate.bounds.width && window.bounds.height > candidate.bounds.height &&
+            window.bounds.contains(candidate.bounds) && candidate.bounds.maxY <= window.bounds.minY + 40
+    }
 }
 
 private func chromeTitleMatches(_ cgTitle: String, _ axTitle: String) -> Bool {
@@ -200,7 +214,7 @@ final class DesktopAccess: @unchecked Sendable {
     private var screenGranted = false
 
     func check(rows: [[String: Any]]? = nil) throws {
-        try Self.require(trusted: AXIsProcessTrusted(), console: Self.consoleAvailable(rows ?? Windows.onScreen()))
+        try Self.require(trusted: PermissionChecks.accessibilityGranted(), console: Self.consoleAvailable(rows ?? Windows.onScreen()))
         try recording(granted: CGPreflightScreenCaptureAccess(), required: false)
     }
 
@@ -408,21 +422,43 @@ final class Windows: @unchecked Sendable {
     private var bindings: WindowBindings<Context>
     var bindingCount: Int { bindings.count }
     let access: DesktopAccess
-    let live: () throws -> Void
+    private let verifySession: () throws -> Void
+    private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let onRevocation: @Sendable (Int) -> Void
+    private let accessibilityGranted: () -> Bool
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
+         accessibilityGranted: @escaping () -> Bool = { PermissionChecks.accessibilityGranted() },
          pointer: any PointerOverlayControlling = VirtualPointer(),
          onRevocation: @escaping @Sendable (Int) -> Void) {
         self.worker = worker
         self.access = access
-        self.live = live
+        self.verifySession = live
+        self.accessibilityGranted = accessibilityGranted
         bindings = WindowBindings(pointer: pointer)
         self.onRevocation = onRevocation
     }
 
     func stopAll() { bindings.stopAll() }
+
+    // Only the serial window worker installs an execution, for the duration of one request.
+    func withExecution<T>(_ execution: SessionPermissions.Execution?, _ operation: () throws -> T) throws -> T {
+        self.execution = execution
+        defer { self.execution = nil }
+        try execution?.whileCurrent {}
+        return try operation()
+    }
+
+    private func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
+        if let execution { return try execution.whileCurrent(dispatch) }
+        return try dispatch()
+    }
+
+    private func live() throws {
+        try verifySession()
+        try execution?.whileCurrent {}
+    }
 
     private func captureEnded(_ id: String) {
         bindings.remove(id)
@@ -441,7 +477,7 @@ final class Windows: @unchecked Sendable {
 
     private func rows() throws -> [WindowRow] {
         try live()
-        guard AXIsProcessTrusted() else { throw Failure("accessibility_permission_required") }
+        try requireAccessibility()
         guard let raw = Self.onScreen() else { throw Failure("console_unavailable") }
         try access.check(rows: raw)
         return raw.compactMap {
@@ -527,7 +563,13 @@ final class Windows: @unchecked Sendable {
                         .compactMap({ $0 }).contains(where: { $0.caseInsensitiveCompare(application) == .orderedSame })
                 else { continue }
             }
-            for match in matches(rows, pid: row.pid, deadline: deadline).prefix(64 - windows.count) {
+            for match in matches(rows, pid: row.pid, deadline: deadline) {
+                if windows.count == 64 { break }
+                if bindings.count != 0, match.row.fitsCaptureBadge,
+                   let subrole = attribute(match.root, kAXSubroleAttribute) as? String {
+                    let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
+                    if isCaptureBadge(match.row, among: rows, capturedWindows: capturedWindows, subrole: subrole) { continue }
+                }
                 windows.append(metadata(match))
             }
         }
@@ -755,11 +797,13 @@ final class Windows: @unchecked Sendable {
             try access.check()
             return latest.row
         }) {
-            if let property {
-                return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
+            try whileCurrent {
+                if let property {
+                    return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
+                }
+                let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
+                return AXUIElementPerformAction(node, name as CFString)
             }
-            let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
-            return AXUIElementPerformAction(node, name as CFString)
         }
     }
 
@@ -811,6 +855,24 @@ final class Windows: @unchecked Sendable {
         }
     }
 
+    private func requireAccessibility() throws {
+        guard accessibilityGranted() else { throw Failure("accessibility_permission_required") }
+    }
+
+    func post(_ events: [CGEvent], to pid: pid_t, dispatch: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) throws {
+        try requireAccessibility()
+        try whileCurrent { for event in events { dispatch(event, pid) } }
+    }
+
+    func releaseDrag(_ event: CGEvent, identity: ProcessIdentity,
+                     dispatch: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }) throws {
+        try WindowInput.releaseDrag(event, identity: identity) { event in
+            // Losing Screen Recording can stop the drag while PostEvent can still release the button.
+            try requireAccessibility()
+            dispatch(event, identity.pid)
+        }
+    }
+
     func input(_ id: String, _ action: WindowInput) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
@@ -851,7 +913,7 @@ final class Windows: @unchecked Sendable {
                         // Switching a foreground sibling would move the user's keyboard focus.
                         guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != row.pid,
                               !match.app.isActive,
-                              AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue)
+                              try whileCurrent({ AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue) })
                                 == .success else { return nil }
                         let recovered = focusedRoot(app)
                         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier
@@ -865,11 +927,11 @@ final class Windows: @unchecked Sendable {
             try requireRecording()
             try value.capture.whileActive {
                 try live()
-                for event in events { event.postToPid(row.pid) }
+                try post(events, to: row.pid)
             }
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
-            try WindowInput.releaseDrag(event, identity: match.identity) { $0.postToPid(row.pid) }
+            try releaseDrag(event, identity: match.identity)
         }, approach: { point in
             try bindings.pointer.approachAndWait(point, binding: id, window: row) { try checkLive(value) }
         }, onPointer: { feedback in

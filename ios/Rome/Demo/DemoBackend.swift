@@ -233,7 +233,14 @@ final class DemoBackend: RomeBackend {
         try await pause(0.2)
         if variant == .conciergeOff { throw APIError.conciergeOff }
         startActivityCycle()
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topicChats
+        // Each topic chat's times, as the instance's list carries them.
+        let topics = topicChats.map { chat in
+            var chat = chat
+            chat.activityAt = topicActivity[chat.id].map(RomeDate.string)
+            chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
+            return chat
+        }
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: .working)] + topics
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,
@@ -292,27 +299,48 @@ final class DemoBackend: RomeBackend {
         return parent.hasSuffix("/") ? parent + name : parent + "/" + name
     }
 
-    /// Each topic chat's settings, as Settings changed them.
-    private var demoTopicSettings: [String: TopicChatSettings] = [:]
+    /// Each Concierge chat's settings, as Settings changed them.
+    private var demoChatSettings: [String: ChatSettings] = [:]
 
-    func topicSettings(chatId: String) async throws -> TopicChatSettings {
-        if let settings = demoTopicSettings[chatId] { return settings }
+    func chatSettings(chatId: String) async throws -> ChatSettings {
+        if let settings = demoChatSettings[chatId] { return settings }
+        if chatId == conciergeChatID {
+            return ChatSettings(name: "Main chat", workingFolders: [], notes: "", decisions: [], canChangeInstructions: true)
+        }
         let name = topicChats.first { $0.id == chatId }?.name ?? ""
-        return TopicChatSettings(name: name, workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")])
+        return ChatSettings(
+            name: name,
+            workingFolders: [.project("trip-notes"), .device("demo-mac", name: "MacBook Pro", path: "/Users/demo/code/rome")],
+            notes: "Check with me before booking anything.",
+            decisions: [
+                ChatDecision(id: "d-metric", text: "Use metric units", source: "以后都用公制", at: "2025-11-28T09:00:00.000Z"),
+                ChatDecision(id: "d-hotels", text: "May book hotels under $200 a night", source: "200 以下的酒店直接订", scope: "authorization", at: "2026-12-03T09:00:00.000Z"),
+            ],
+            canChangeInstructions: true
+        )
     }
 
-    func updateTopicSettings(chatId: String, name: String?, workingFolders: [WorkingFolder]?, expected: [WorkingFolder]?) async throws -> TopicChatSettings {
-        var settings = try await topicSettings(chatId: chatId)
-        if let name {
+    func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
+        var settings = try await chatSettings(chatId: chatId)
+        if let name = update.name {
             settings.name = name
             if let index = topicChats.firstIndex(where: { $0.id == chatId }) { topicChats[index].name = name }
         }
-        if let workingFolders { settings.workingFolders = workingFolders }
-        demoTopicSettings[chatId] = settings
+        if let folders = update.workingFolders { settings.workingFolders = folders }
+        if let notes = update.notes { settings.notes = notes }
+        if let removed = update.removeDecisions { settings.decisions = settings.decisions?.filter { !removed.contains($0.id) } }
+        demoChatSettings[chatId] = settings
         return settings
     }
 
     var origin: URL? { nil }
+
+    /// The hotel photo says it is a large original, so the viewer shows its
+    /// copy and the View original button.
+    func fileHead(path: String, query: String?) async throws -> FileHead {
+        guard query?.contains("hotel.jpg") == true else { return FileHead() }
+        return FileHead(size: 12 * 1024 * 1024, type: "image/jpeg", etag: "\"demo-hotel\"")
+    }
 
     /// Asset URLs only, as the instance writes them: `/projects/asset/<name>?path=…`.
     func apiFile(path: String, query: String?) async throws -> Data {
@@ -333,20 +361,20 @@ final class DemoBackend: RomeBackend {
         return data
     }
 
-    /// A stored picture by its logical path, else a short trip plan as text.
-    func linkedFile(_ file: LinkedFile) async throws -> Data {
+    /// A stored picture by its logical path, else a short trip plan as text,
+    /// written to a temporary file each time.
+    func linkedFile(_ file: LinkedFile) async throws -> URL {
+        guard let url = AgentOutputsView.write(try await linkedFileData(file), name: file.name) else { throw APIError.network }
+        return url
+    }
+
+    private func linkedFileData(_ file: LinkedFile) async throws -> Data {
         if file.apiPath.hasPrefix("/chat/sessions/") { return try await chatOutputFile(path: file.apiPath) }
         try await pause(0.2)
         var components = URLComponents()
         components.percentEncodedQuery = file.query
         if let logical = components.queryItems?.first(where: { $0.name == "path" })?.value, let data = assets[logical] { return data }
         return Data("# 京都行程\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
-    }
-
-    func renameChat(_ id: String, to name: String) async throws {
-        try await pause(0.2)
-        if let index = topicChats.firstIndex(where: { $0.id == id }) { topicChats[index].name = name }
-        bus.emit(LiveTopic.chat(id), .sessionName(sessionId: id, name: name))
     }
 
     func pinChat(_ id: String, pinned: Bool) async throws {
@@ -377,7 +405,7 @@ final class DemoBackend: RomeBackend {
     }
 
     /// An archived chat's follows its archive moved. Any other chat answers
-    /// as an older instance does, so its archive and delete ask as before.
+    /// nothing, as a slow network does, so its archive and delete ask as before.
     func chatWork(chatId: String) async throws -> ConciergeChatWork {
         try await pause(0.2)
         guard archivedTopics.contains(where: { $0.id == chatId }) else { throw APIError.notFound }
@@ -477,7 +505,7 @@ final class DemoBackend: RomeBackend {
         // Stored the way the server stores it: a line per file after the text.
         let lines = files.enumerated().map { index, file in
             let path = "projects/demo/\(inputId)/\(file.name)"
-            assets[path] = Data(base64Encoded: file.dataBase64)
+            assets[path] = file.data
             return "- File \(index + 1): [\(file.name)](</\(path)>)"
         }
         let stored = ([text] + (lines.isEmpty ? [] : [lines.joined(separator: "\n")])).filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -711,7 +739,7 @@ final class DemoBackend: RomeBackend {
     /// An output's bytes, by its `contentUrl` after `/api`.
     private func chatOutputFile(path: String) async throws -> Data {
         try await pause(0.2)
-        guard let output = Self.outputs(chatId: conciergeChatID).first(where: { $0.contentUrl == "/api" + path }) else { throw APIError.notFound }
+        guard let output = Self.outputs(chatId: conciergeChatID).first(where: { $0.contentUrl == "/api" + path || $0.thumbnailUrl == "/api" + path }) else { throw APIError.notFound }
         if let link = output.link, let data = assets[String(link.dropFirst())] { return data }
         return Data("# \((output.name as NSString).deletingPathExtension)\n\n周六：伏见稻荷、清水寺；周日：岚山、金阁寺。\n".utf8)
     }
@@ -720,11 +748,13 @@ final class DemoBackend: RomeBackend {
     private static func outputs(chatId: String) -> [ChatOutput] {
         if chatId.hasPrefix("topic-") { return [] }
         func output(_ id: String, _ kind: String, _ name: String, link: String? = nil, mime: String?, minutesAgo: Double, missing: Bool = false, from: ChatOutput.Source? = nil) -> ChatOutput {
-            ChatOutput(
+            let base = "/api/chat/sessions/\(conciergeChatID)/outputs/\(id)"
+            return ChatOutput(
                 id: id, kind: kind, name: name, link: link, mimeType: mime,
                 at: RomeDate.string(.now.addingTimeInterval(-minutesAgo * 60)),
                 missing: missing, from: from,
-                contentUrl: missing ? nil : "/api/chat/sessions/\(conciergeChatID)/outputs/\(id)/content"
+                contentUrl: missing ? nil : "\(base)/content",
+                thumbnailUrl: missing || mime?.hasPrefix("image/") != true ? nil : "\(base)/thumbnail"
             )
         }
         let price = ChatOutput.Source(chatId: "chat-price", name: "价格追踪：发提醒邮件")
@@ -1085,10 +1115,16 @@ final class DemoBackend: RomeBackend {
             }
             return ConnectorState(
                 service: entry.service, state: state, account: connected[entry.service], connect: connect,
-                label: entry.label, icon: entry.icon, origin: entry.origin,
+                label: entry.label, iconURLs: DemoServiceMarks.urls(entry.icon), origin: entry.origin,
                 connectionId: entry.origin == "connection" && state != nil ? "c-\(entry.service)" : nil
             )
         }
+    }
+
+    /// The service marks the demo's connectors and connect cards name.
+    func publicFile(path: String) async throws -> Data {
+        guard let png = await DemoServiceMarks.png(path: path) else { throw APIError.notFound }
+        return png
     }
 
     func startOAuth(provider: String, reconnect: Bool) async throws -> String {
@@ -1760,7 +1796,8 @@ final class DemoBackend: RomeBackend {
         // A topic chat that needs services connected, and a question with defaults.
         let mail = "topic-mail"
         func card(_ service: String, _ label: String, _ icon: String, _ connect: JSONValue) -> JSONValue {
-            .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "connect": connect])
+            let urls = DemoServiceMarks.urls(icon)
+            return .object(["type": .string("connect_card"), "service": .string(service), "label": .string(label), "icon": .string(icon), "iconUrl": urls.light.map(JSONValue.string) ?? .null, "iconDarkUrl": urls.dark.map(JSONValue.string) ?? .null, "connect": connect])
         }
         let composio: (String) -> JSONValue = { provider in
             .object(["kind": .string("composio"), "method": .string("POST"), "path": .string("/api/apps/connector/connect"), "body": .object(["provider": .string(provider)]), "needsLogin": .bool(false), "login": .object(["method": .string("POST"), "path": .string("/api/apps/connector/login/start")])])
