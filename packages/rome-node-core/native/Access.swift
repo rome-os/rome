@@ -166,6 +166,8 @@ final class AccessBroker: @unchecked Sendable {
     private var currentMark: String
     private var origins: Set<BlockedOrigin> = []
     private var asking = false
+    // A revoke bumps it, so an answer to a question asked before the revoke changes nothing.
+    private var askGeneration: UInt64 = 0
     private var lastAsk: TimeInterval?
     private var guideAttempt: (attempt: Attempt, opened: Bool)?
     var onStatus: (@Sendable (BrokerStatus) -> Void)?
@@ -270,12 +272,13 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     private func ask(_ caller: Caller) -> OwnerAnswer {
+        let generation = askGeneration
         condition.unlock()
         let answer = environment.authenticate(reason(for: caller))
         condition.lock()
         asking = false
         condition.broadcast()
-        return answer
+        return generation == askGeneration ? answer : .unanswered
     }
 
     private func demote() {
@@ -330,6 +333,7 @@ final class AccessBroker: @unchecked Sendable {
                 next.allowAnyCaller = false
                 // Revoking also stops the helper from asking again on the next connection.
                 next.declined = true
+                askGeneration += 1
                 defer { demote(); statusChanged() }
                 try store(next)
                 return callers[id].map(admitted) ?? false
@@ -555,6 +559,7 @@ final class AccessBroker: @unchecked Sendable {
             var next = settings
             next.allowAnyCaller = false
             next.declined = true
+            askGeneration += 1
             try? store(next)
             demote()
             statusChanged()

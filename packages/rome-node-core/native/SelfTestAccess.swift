@@ -106,6 +106,7 @@ final class AccessFixture: @unchecked Sendable {
     private var time: TimeInterval = 10_000
     private var queuedAnswers: [OwnerAnswer] = []
     private var askedReasons: [String] = []
+    private var whileAsking: (@Sendable () -> Void)?
     private var missingGrants: [String] = []
     private var openedGuides = 0
     private var bundles: [UInt32: String] = [:]
@@ -132,10 +133,13 @@ final class AccessFixture: @unchecked Sendable {
         broker = AccessBroker(AccessBroker.Environment(
             store: store,
             authenticate: { [unowned self] reason in
-                lock.withLock {
+                let during = lock.withLock { () -> (@Sendable () -> Void)? in
                     askedReasons.append(reason)
-                    return queuedAnswers.isEmpty ? .declined : queuedAnswers.removeFirst()
+                    defer { whileAsking = nil }
+                    return whileAsking
                 }
+                during?()
+                return lock.withLock { queuedAnswers.isEmpty ? .declined : queuedAnswers.removeFirst() }
             },
             permissions: permissions,
             makeExecutor: { [unowned self] gate in
@@ -158,6 +162,8 @@ final class AccessFixture: @unchecked Sendable {
     var now: TimeInterval { lock.withLock { time } }
     func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
     func answer(_ answers: OwnerAnswer...) { lock.withLock { queuedAnswers += answers } }
+    // Runs once while the next question is open, before it is answered.
+    func duringNextQuestion(_ body: @escaping @Sendable () -> Void) { lock.withLock { whileAsking = body } }
     var reasons: [String] { lock.withLock { askedReasons } }
     var missing: [String] {
         get { lock.withLock { missingGrants } }
@@ -542,6 +548,25 @@ extension SelfTest {
                    "a hello that confirms Allow any caller updates the menu bar")
         try expect(try passive.hello(passive.connect(romeApp: true), ask: false)["via"] as? String == "rome_app",
                    "a hello that must not ask still admits an admitted caller")
+
+        // A revoke while a question is open wins over a confirmation that arrives after it.
+        for revokeFromApp in [false, true] {
+            let racing = AccessFixture()
+            let rome = racing.connect(romeApp: true)
+            let asker = racing.connect(romeApp: false)
+            racing.answer(.confirmed)
+            racing.duringNextQuestion { [unowned racing] in
+                if revokeFromApp { _ = try? racing.broker.allowAnyCaller(rome, on: false) }
+                else { racing.broker.revokeAnyCaller() }
+            }
+            try refuses("not_admitted", "a confirmation that arrives after a revoke") { _ = try racing.hello(asker) }
+            try expect(racing.settings.allowAnyCaller == false && racing.settings.declined &&
+                       !racing.broker.status.allowAnyCaller, "Allow any caller stays off after a revoke during the question")
+            racing.answer(.confirmed)
+            racing.duringNextQuestion { [unowned racing] in racing.broker.revokeAnyCaller() }
+            try expect(try racing.broker.allowAnyCaller(rome, on: true)["allowAnyCaller"] as? Bool == false &&
+                       racing.settings.allowAnyCaller == false, "an explicit request answered after a revoke stays off")
+        }
 
         let access = AccessFixture()
         let script = access.connect(romeApp: false, executable: "/opt/tools/bin/agent-script")
