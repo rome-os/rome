@@ -313,8 +313,7 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, t
             var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity,
                            "--requirements", "=designated => " + designatedRequirement(team: team ?? releaseTeam, generation: generation)]
             if let profile {
-                let embedded = app.appendingPathComponent("Contents/embedded.provisionprofile")
-                try files.copyItem(at: URL(fileURLWithPath: profile), to: embedded)
+                let embedded = try embedProfile(URL(fileURLWithPath: profile), in: app)
                 let stage = app.deletingLastPathComponent()
                 let decoded = stage.appendingPathComponent("profile.plist")
                 try run("/usr/bin/security", ["cms", "-D", "-i", embedded.path, "-o", decoded.path])
@@ -329,6 +328,15 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, t
         }
         try validate(app, signed: !selfTest)
     }
+}
+
+/// Copies the provisioning profile into the bundle, readable by everyone. Xcode stores profiles
+/// with mode 0600, and the Rome app ships the helper as a template that other users must read.
+func embedProfile(_ profile: URL, in app: URL) throws -> URL {
+    let embedded = app.appendingPathComponent("Contents/embedded.provisionprofile")
+    try files.copyItem(at: profile, to: embedded)
+    try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: embedded.path)
+    return embedded
 }
 
 func require<T>(_ value: T?, _ message: String) throws -> T {
@@ -365,6 +373,15 @@ func test(_ app: URL) throws {
     }
     let root = try temporaryDirectory("/private/tmp/rome-native-build.XXXXXX", failure: "Cannot make test directory.")
     defer { try? files.removeItem(at: root) }
+    let privateProfile = root.appendingPathComponent("private.provisionprofile")
+    try Data("profile".utf8).write(to: privateProfile)
+    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: privateProfile.path)
+    let profileBundle = root.appendingPathComponent("profile-test.app/Contents", isDirectory: true)
+    try files.createDirectory(at: profileBundle, withIntermediateDirectories: true)
+    let embeddedProfile = try embedProfile(privateProfile, in: profileBundle.deletingLastPathComponent())
+    guard (try files.attributesOfItem(atPath: embeddedProfile.path)[.posixPermissions] as? NSNumber)?.intValue == 0o644 else {
+        throw BuildError("Expected the embedded provisioning profile to be readable by everyone.")
+    }
     try testNodeClient(app, state: root)
     let installed = root.appendingPathComponent(appName, isDirectory: true)
     try rejects("The arm64 helper app or its executable is missing.") { try validate(installed, release: true) }
