@@ -165,6 +165,8 @@ export function TileConnect({
               onCancel={cancel}
               onRetry={() => setup.start(true)}
               renderPresenting={config?.renderPresenting}
+              labels={{ submit: t("common.connect") }}
+              plain
             />
           ) : null}
         </DialogBody>

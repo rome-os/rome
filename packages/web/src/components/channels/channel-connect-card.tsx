@@ -39,7 +39,8 @@ import { DiscordAppView } from "@/components/connections/discord-app-view";
 function FeishuPresenting(props: SetupRenderProps) {
   const { t } = useTranslation("settings");
   const { state } = props;
-  if (state.status !== "presenting") return <StandardSetupRenderer {...props} />;
+  // Plain, the standard renderer shows the QR code on its own.
+  if (state.status !== "presenting" || props.plain) return <StandardSetupRenderer {...props} />;
   const qr = state.view.links?.find((link) => link.url.startsWith("data:image/"));
   if (!qr) return <StandardSetupRenderer {...props} />;
   const view = { ...state.view, links: state.view.links?.filter((link) => link !== qr) };
