@@ -214,11 +214,64 @@ describe("TileConnect", () => {
     fireEvent.change(within(dialog).getByLabelText("Bot token"), {
       target: { value: "123:abc" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onRefresh).toHaveBeenCalled();
     expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.", expect.anything());
+  });
+
+  it("shows the fields and links of a form, without its instructions", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: {
+        instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
+        steps: [{ text: "Open Telegram and start a chat with @BotFather." }],
+        links: [{ label: "Open @BotFather", url: "https://t.me/BotFather" }],
+        fields: [
+          { name: "token", label: "Bot token", description: "Looks like 123:abc", secret: true },
+        ],
+        note: "Keep the token secret.",
+      },
+    });
+    renderTile("telegram", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    expect(within(dialog).getByLabelText("Bot token")).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "Open @BotFather" })).toBeTruthy();
+    for (const prose of [
+      "Create a Telegram bot with @BotFather, then paste its token below.",
+      "Open Telegram and start a chat with @BotFather.",
+      "Looks like 123:abc",
+      "Keep the token secret.",
+    ]) {
+      expect(within(dialog).queryByText(prose)).toBeNull();
+    }
+  });
+
+  it("shows a QR code with its one line, and cancels from the dialog", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Scan with WhatsApp",
+        body: ["Open WhatsApp on your phone, then Linked devices."],
+        qr: "data:image/png;base64,AAAA",
+      },
+    });
+    renderTile("whatsapp", "session");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect WhatsApp" });
+    expect(within(dialog).getByRole("img", { name: "Scan with WhatsApp" })).toBeTruthy();
+    expect(
+      within(dialog).queryByText("Open WhatsApp on your phone, then Linked devices."),
+    ).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
   });
 
   it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
@@ -232,7 +285,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
 
     fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
 
     await within(dialog).findByText("This setup is no longer active.");
     expect(onFlash).not.toHaveBeenCalled();
@@ -259,7 +312,7 @@ describe("TileConnect", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
     let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
     fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

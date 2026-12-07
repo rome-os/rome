@@ -362,6 +362,12 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(within(detail).getByText("Your account")).toBeTruthy();
   });
 
+  it("opens a Discord bot's detail from Connect, which keeps Discord's setup steps", () => {
+    renderSection([connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })]);
+    fireEvent.click(screen.getByRole("button", { name: /^Connect Discord/ }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
   it("leaves Connected out while nothing is connected", () => {
     renderSection(minimalConnections());
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
