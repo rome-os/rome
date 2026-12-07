@@ -24,8 +24,14 @@ const state = rs.hoisted(() => ({
 rs.mock("@/hooks/use-apps", () => ({
   useAppsList: () => ({
     apps: [
-      { id: "weather", displayName: "Weather", iconUrl: null },
-      { id: "notes", displayName: "Notes", iconUrl: null },
+      {
+        id: "weather",
+        displayName: "Weather",
+        iconUrl: null,
+        hasFrontend: true,
+        href: "/apps/weather",
+      },
+      { id: "notes", displayName: "Notes", iconUrl: null, hasFrontend: true, href: "/apps/notes" },
     ],
   }),
 }));
@@ -336,5 +342,11 @@ describe("App chats", () => {
   it("start another chat with the app from the group's plus", () => {
     mount([topic("rain", 2, { appId: "weather" })]);
     expect(screen.getByRole("button", { name: "New chat with Weather" })).toBeTruthy();
+  });
+
+  it("keep their group once the app is uninstalled, with no plus to start another", () => {
+    mount([topic("forecast", 2, { appId: "gone" })]);
+    expect(groups()).toEqual([["gone", ["forecast"]]]);
+    expect(screen.queryByRole("button", { name: "New chat with gone" })).toBeNull();
   });
 });

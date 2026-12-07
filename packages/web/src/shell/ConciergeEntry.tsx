@@ -51,6 +51,7 @@ import { useListEnd } from "@/hooks/use-list-end";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
 import { newAppChatTarget } from "@/lib/app-chat";
+import { canChatWithApp } from "@/hooks/use-app-lifecycle";
 
 const anyEvent = z.unknown();
 
@@ -357,17 +358,20 @@ function AppChatGroup({ appId, children }: { appId: string; children: ReactNode 
           </span>
           <span className="flex-1 truncate pr-[var(--control-h-sm)]">{name}</span>
         </div>
-        <IconButton
-          size="sm"
-          label={newChat}
-          icon={<Plus aria-hidden />}
-          className="absolute right-1 text-subtle-foreground hover:text-foreground"
-          data-new-app-chat={appId}
-          onClick={() => {
-            const target = newAppChatTarget(appId);
-            navigate(target.to, { state: target.state });
-          }}
-        />
+        {/* Only an installed app with a page starts another chat. */}
+        {app && canChatWithApp(app) ? (
+          <IconButton
+            size="sm"
+            label={newChat}
+            icon={<Plus aria-hidden />}
+            className="absolute right-1 text-subtle-foreground hover:text-foreground"
+            data-new-app-chat={appId}
+            onClick={() => {
+              const target = newAppChatTarget(appId);
+              navigate(target.to, { state: target.state });
+            }}
+          />
+        ) : null}
       </div>
       {children}
     </section>

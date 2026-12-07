@@ -1,7 +1,7 @@
 import { ArrowUp, Check, ChevronDown, Minimize2, MessageCircle, Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { isImeCompositionEvent, shouldSubmitOnEnter } from "@rome-os/ui/keyboard-submit";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,6 +46,7 @@ function useActivityLabel(): (iso: string | undefined) => string {
 export function AppChatDock({ appId }: { appId: string }) {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
+  const location = useLocation();
   const coarsePointer = useCoarsePointer();
   const conciergeName = useConciergeName();
   const chats = appChatsOf(useConciergeChats(), appId);
@@ -72,7 +73,8 @@ export function AppChatDock({ appId }: { appId: string }) {
   const send = () => {
     const message = text.trim();
     if (!message) return;
-    const where = appChatTarget(appId, target, message);
+    // The page it was typed on goes with it, as its chat opens the app there.
+    const where = appChatTarget(appId, target, message, location.pathname + location.search);
     navigate(where.to, { state: where.state });
   };
 

@@ -125,6 +125,8 @@ export function ChatComponent({
   // and a phone keeps its soft keyboard open. Any other session gets its own
   // instance, and so does every return to the draft.
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
+  // The app of the app chat this surface's draft created, until the chat list has it.
+  const [createdAppId, setCreatedAppId] = useState<string | undefined>(undefined);
   const [draftKey, setDraftKey] = useState(0);
   const [previousSessionId, setPreviousSessionId] = useState(sessionId);
   if (sessionId !== previousSessionId) {
@@ -132,6 +134,8 @@ export function ChatComponent({
     if (!sessionId && previousSessionId) {
       setDraftKey((key) => key + 1);
       setCreatedSessionId(null);
+      // A new draft is with no app until its own history state names one.
+      setCreatedAppId(undefined);
     }
   }
   // A draft opened from the Concierge entry's plus is a topic chat until its
@@ -172,7 +176,6 @@ export function ChatComponent({
   const draftAppId = wantsTopicDraft
     ? (location.state as AppChatState | null)?.appChat || undefined
     : undefined;
-  const [createdAppId, setCreatedAppId] = useState<string | undefined>(undefined);
   const appId =
     conciergeChats.find((chat) => chat.id === sessionId)?.appId ??
     (topicDraft ? (draftAppId ?? createdAppId) : undefined);
@@ -214,6 +217,7 @@ export function ChatComponent({
       "widgets",
       // Sent by the effect below; never carried on, so it is sent once.
       "appChatSend",
+      "appChatPage",
     ];
     if (!prefillKeys.some((key) => key in state)) return;
     for (const key of prefillKeys) delete state[key];
@@ -366,19 +370,38 @@ export function ChatComponent({
   // chat opens, then dropped from history, so a reload or Back does not send
   // it again.
   const appChatSend = (location.state as AppChatState | null)?.appChatSend;
+  // The page of the app it was written on, which it is sent with.
+  const appChatPage = (location.state as AppChatState | null)?.appChatPage;
   // The history entry it came with, so an effect run twice before the entry
   // is replaced (React's development double run) sends it once.
   const appChatSentFor = useRef<string | null>(null);
   useEffect(() => {
     if (!appChatSend || appChatSentFor.current === location.key) return;
     appChatSentFor.current = location.key;
-    const { appChatSend: _sent, ...rest } = (location.state ?? {}) as AppChatState;
+    const {
+      appChatSend: _sent,
+      appChatPage: _page,
+      ...rest
+    } = (location.state ?? {}) as AppChatState;
     navigate(location.pathname + location.search, {
       replace: true,
       state: Object.keys(rest).length ? rest : null,
     });
-    composerRef.current?.submit(appChatSend);
-  }, [appChatSend, location.key, location.pathname, location.search, location.state, navigate]);
+    // The box it was typed in is gone, so a failed send leaves it in this
+    // chat's field to send again.
+    composerRef.current?.submit(appChatSend, {
+      keepOnFailure: true,
+      ...(appChatPage ? { appPage: appChatPage } : {}),
+    });
+  }, [
+    appChatSend,
+    appChatPage,
+    location.key,
+    location.pathname,
+    location.search,
+    location.state,
+    navigate,
+  ]);
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {
       try {

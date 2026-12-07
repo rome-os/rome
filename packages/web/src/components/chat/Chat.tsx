@@ -2356,10 +2356,13 @@ export function Chat({
             formData.append("files", upload.file);
           }
           // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links.
+          // An app chat sends only its app's tab, whose page its header links,
+          // or the page a message handed over from the app's page names.
           const ws = concierge
             ? appChatId
-              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+              ? snapshot.appPage
+                ? { builtins: [], apps: [{ appId: appChatId, url: snapshot.appPage }] }
+                : appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
               : null
             : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
