@@ -525,6 +525,18 @@ final class SelfTest {
                                                     elementBounds: frame, live: {}, revalidate: { window }) { .success }
         try expect(!checked.reentered, "AX dispatch never reads capture state inside its capture lock")
 
+        // A page that turns blocked during the glide is refused by the final check, before the action runs.
+        var blockedDispatches = 0
+        try rejects("blocked_app") {
+            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+                                                         pointer: PointerRecorder(arrival: 0), elementBounds: frame, live: {},
+                                                         revalidate: { throw Failure("blocked_app") }) {
+                blockedDispatches += 1
+                return .success
+            }
+        }
+        try expect(blockedDispatches == 0, "a page blocked during the glide receives no AX action")
+
         let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
         let movedPointer = PointerRecorder(arrival: 0)
         let movedResult = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,

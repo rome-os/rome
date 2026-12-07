@@ -890,6 +890,8 @@ final class Windows: @unchecked Sendable {
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
                   belongs(node, to: latest), actions(node, role: role).contains(action),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
+            // The pointer glide can take 500 ms, long enough for a browser to open a blocked page.
+            try requireAllowed(latest)
             try access.check()
             return latest.row
         }) {
