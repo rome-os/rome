@@ -181,7 +181,7 @@ describe("TileConnect", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
 
-    const link = await screen.findByRole("link", { name: "Open Google" });
+    const link = await screen.findByRole("link", { name: "Continue in Google" });
     expect(link.getAttribute("href")).toBe("https://broker/google");
   });
 
