@@ -6940,6 +6940,14 @@ describe("Concierge connect_card", () => {
     await asApp.tool("connect_card", { service: "github_app" });
     expect(cards(asApp)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
 
+    const noCard = setup();
+    noCard.drawWidgets("plain_text");
+    withServices(noCard, [github(null), app]);
+    const answer = await noCard.tool("connect_card", { service: "github" });
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0].text).toContain("connect GitHub in Settings → Connections");
+    expect(answer.content[0].text).not.toContain("by repository");
+
     const broken = setup();
     withServices(broken, [github("broken"), app]);
     await broken.tool("connect_card", { service: "github" });
