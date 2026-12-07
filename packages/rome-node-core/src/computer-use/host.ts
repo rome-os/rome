@@ -24,6 +24,18 @@ const INFO_WAIT_MS = 1500;
 const WATCH_MS = 25_000;
 const RETRY_MS = 5_000;
 const MAX_ACTION_IDS = 1024;
+/** The helper's refusals that come before it sends any input. */
+const REFUSED_BEFORE_INPUT = new Set<string>([
+  "not_admitted",
+  "stopped",
+  "restarted",
+  "needs_system_permission",
+  "blocked_app",
+  "capped",
+  "busy",
+  "lease_ended",
+  "upgrade_required",
+]);
 const empty = new Uint8Array();
 const permissionAlertBundleId = "com.apple.accessibility.universalAccessAuthWarn";
 
@@ -389,6 +401,16 @@ export class ComputerUseHost {
             peer.actions.delete(peer.actions.keys().next().value!);
           pending = connection.call("act", params as never) as Promise<JsonObject>;
           peer.actions.set(key, pending);
+          // A refusal before any input was sent leaves nothing to repeat, so a retry with this ID asks the helper again.
+          const sent = pending;
+          sent.catch((error) => {
+            if (
+              error instanceof ComputerUseError &&
+              REFUSED_BEFORE_INPUT.has(error.code) &&
+              peer.actions.get(key) === sent
+            )
+              peer.actions.delete(key);
+          });
         }
         const result = await pending;
         return success(withMark({ binding: result.binding, actionId: key, dispatched: true }));

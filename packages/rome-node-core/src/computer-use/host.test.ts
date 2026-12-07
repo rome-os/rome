@@ -127,6 +127,26 @@ describe("the host against the Core and host fixture", () => {
     computer.disconnect();
   });
 
+  it("asks the helper again for an action ID it refused before sending input", async () => {
+    const computer = host();
+    const act = fixture.calls.find((call) => call.action === "computer.act")!;
+    const holder = host();
+    await run(holder, "computer.windows", { protocol: 2, lease: { ...lease, chat: "chat-2" } });
+    expect((await run(computer, act.action, act.args)).response).toMatchObject({
+      ok: false,
+      error: { code: "busy" },
+    });
+    holder.disconnect();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await run(computer, "computer.bind", bindCall.args);
+    expect((await run(computer, act.action, act.args)).response).toMatchObject({
+      ok: true,
+      result: { dispatched: true },
+    });
+    expect(helper.dispatches).toHaveLength(1);
+    computer.disconnect();
+  });
+
   it("answers the fixture's refusals", async () => {
     const [busy, permission, ended] = fixture.refusals;
     const computer = host();
