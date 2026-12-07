@@ -168,16 +168,14 @@ it("points Computer Use to Devices when this Mac is disabled as a device", async
   expect(await screen.findByText("Devices page")).toBeTruthy();
 });
 
-it("turns Computer Use off and changes Allow any caller through the helper", async () => {
+it("changes Allow any caller through the helper and leaves Computer Use without a switch", async () => {
   const { bridge, publish } = installBridge({
     ...snapshot,
     computerUse: "on",
-    computerUseSwitch: true,
     computerUseAllowAnyCaller: false,
   });
-  const setComputerUse = rs.fn(async (_on: boolean) => {});
   const setAllowAnyCaller = rs.fn(async (_on: boolean) => {});
-  Object.assign(bridge, { setComputerUse, setAllowAnyCaller });
+  Object.assign(bridge, { setAllowAnyCaller });
   render(
     <MemoryRouter initialEntries={["/settings/this-mac"]}>
       <ThisMacSettings bridge={desktopMacPermissions()!} />
@@ -186,15 +184,13 @@ it("turns Computer Use off and changes Allow any caller through the helper", asy
   await screen.findByText("Allow any caller");
   const computerUse = row("Let Rome control this Mac");
   const anyCaller = row("Allow any caller");
-  await userEvent.click(computerUse.getByRole("button", { name: "Turn off" }));
-  expect(setComputerUse).toHaveBeenCalledExactlyOnceWith(false);
+  expect(computerUse.queryByRole("button")).toBeNull();
   await userEvent.click(anyCaller.getByRole("button", { name: "Turn on" }));
   expect(setAllowAnyCaller).toHaveBeenLastCalledWith(true);
 
   publish({
     ...snapshot,
     computerUse: "on",
-    computerUseSwitch: true,
     computerUseAllowAnyCaller: true,
   });
   expect(anyCaller.getByText("On")).toBeTruthy();

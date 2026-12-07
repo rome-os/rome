@@ -23,11 +23,6 @@
       "message": { "v": 2, "id": "r2", "method": "state" }
     },
     {
-      "method": "set_switch",
-      "params": { "on": true },
-      "message": { "v": 2, "id": "r3", "method": "set_switch", "params": { "on": true } }
-    },
-    {
       "method": "allow_any_caller",
       "params": { "on": false },
       "message": { "v": 2, "id": "r4", "method": "allow_any_caller", "params": { "on": false } }
@@ -145,7 +140,6 @@
       "method": "state",
       "id": "r2",
       "result": {
-        "switch": true,
         "allowAnyCaller": true,
         "permissions": { "accessibility": true, "screenRecording": false },
         "lease": "idle",
@@ -156,7 +150,6 @@
         "id": "r2",
         "ok": true,
         "result": {
-          "switch": true,
           "allowAnyCaller": true,
           "permissions": { "accessibility": true, "screenRecording": false },
           "lease": "idle",
@@ -226,7 +219,6 @@
   ],
   "refusalOrder": [
     "not_admitted",
-    "switch_off",
     "stopped",
     "restarted",
     "needs_system_permission",
@@ -239,7 +231,6 @@
     "released",
     "stopped",
     "permission_lost",
-    "switch_off",
     "sleep",
     "disconnected",
     "not_admitted"

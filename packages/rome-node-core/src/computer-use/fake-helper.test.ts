@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { leaseEndReasons, refusalOrder } from "./contract.js";
+import { helperRefusalOrder, leaseEndReasons } from "./contract.js";
 import { FAKE_HELPER_LIMITS, FakeHelper } from "./test-support/fake-helper.js";
 import {
   fakeHelperMismatches,
@@ -34,7 +34,7 @@ const wire = JSON.parse(
 describe("the host's codec against the helper wire fixture", () => {
   it("speaks the fixture's protocol, limits and orders", () => {
     expect(wire.protocol).toBe(2);
-    expect(wire.refusalOrder).toEqual([...refusalOrder]);
+    expect(wire.refusalOrder).toEqual([...helperRefusalOrder]);
     expect(wire.leaseEndReasons).toEqual([...leaseEndReasons]);
     expect(wire.limits).toEqual(FAKE_HELPER_LIMITS);
   });
@@ -145,7 +145,6 @@ describe("the fake helper against the helper wire fixture", () => {
     expect(outcomes).toEqual([
       ["r1", "reply"],
       ["r2", "reply"],
-      ["r3", "reply"],
       ["r4", "reply"],
       ["r5", "not_admitted"],
       ["r6", "not_admitted"],
@@ -160,7 +159,6 @@ describe("the fake helper against the helper wire fixture", () => {
   it("refuses an unadmitted caller everything but asking, and asks once per decline", async () => {
     const fake = await start();
     const socketPath = join(dir, "run", "helper.sock");
-    fake.settings.switch = false;
     fake.setPermission("screenRecording", false);
     const caller = { kind: "cli" as const, version: "1.0.0" };
     const verifyPeer = async () => {};
@@ -214,7 +212,7 @@ describe("the fake helper's conformance check", () => {
       "an event",
       (fixture: Fixture) => {
         fixture.events.find(({ message }) => message.event === "lease_ended")!.message.reason =
-          "switch_off";
+          "sleep";
       },
       "events[1]",
     ],

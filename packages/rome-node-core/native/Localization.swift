@@ -4,7 +4,7 @@ enum HelperLocale: String, CaseIterable, Sendable {
     case en, zhHans = "zh-Hans", zhHant = "zh-Hant", ja
 
     enum Text: Int, CaseIterable {
-        case menuTitle, inControl, stop, turnOff, revokeAnyCaller, allowAnyCallerReason
+        case menuTitle, inControl, stop, revokeAnyCaller, allowAnyCallerReason
         case setupTitle, setupAccessibility, setupDeviceControl, setupSystemProtectionOverride
         case setupScreenRecording, setupScreenAndAudioRecording
         case setupGranted, setupPending
@@ -21,7 +21,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Rome Computer Use",
             "Rome is in control",
             "Stop Computer Use",
-            "Turn Off Computer Use",
             "Stop Allowing Any Program",
             "let every program you run use Computer Use. %@ is asking first",
             "Set Up Computer Use",
@@ -50,7 +49,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Rome 电脑控制",
             "Rome 正在控制",
             "停止电脑控制",
-            "关闭电脑控制",
             "停止允许任意程序",
             "允许你运行的所有程序使用电脑控制。最先请求的是 %@",
             "设置电脑控制权限",
@@ -79,7 +77,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Rome 電腦控制",
             "Rome 正在控制",
             "停止電腦控制",
-            "關閉電腦控制",
             "停止允許任意程式",
             "允許你執行的所有程式使用電腦控制。最先請求的是 %@",
             "設定電腦控制權限",
@@ -108,7 +105,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Rome コンピュータ操作",
             "Rome が操作中",
             "コンピュータの操作を停止",
-            "コンピュータ操作をオフにする",
             "すべてのプログラムへの許可を取り消す",
             "実行するすべてのプログラムにコンピュータ操作を許可します。最初に要求したのは %@ です",
             "コンピュータ操作の権限設定",

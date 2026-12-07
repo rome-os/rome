@@ -136,7 +136,7 @@ final class DesktopSession: NSObject, NSApplicationDelegate {
     }
 
     func update(_ status: BrokerStatus) {
-        guard status.leaseActive || status.switchOn || status.allowAnyCaller else {
+        guard status.leaseActive || status.allowAnyCaller else {
             if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
             statusItem = nil
             return
@@ -160,14 +160,11 @@ final class DesktopSession: NSObject, NSApplicationDelegate {
             add(.stop, #selector(stop))
             menu.addItem(.separator())
         }
-        add(.turnOff, #selector(turnOff), enabled: status.switchOn)
         add(.revokeAnyCaller, #selector(revokeAnyCaller), enabled: status.allowAnyCaller)
         return menu
     }
 
     @objc private func stop() { broker.stop() }
-
-    @objc private func turnOff() { broker.turnSwitchOff() }
 
     @objc private func revokeAnyCaller() { broker.revokeAnyCaller() }
 }

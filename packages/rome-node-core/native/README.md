@@ -47,7 +47,7 @@ The helper stores its settings in the data-protection Keychain, which needs a
 with a macOS profile for `<team>.com.rome.computer-use`, or a wildcard
 profile of that team. The script embeds the profile and signs with that
 application identifier. Without the entitlement, the Keychain refuses the
-item, so the switch and Allow any caller read as off and cannot turn on.
+item, so Allow any caller reads as off and cannot turn on.
 
 The default output is under `.scratch/rome-node-native/`. Use `--app PATH` to
 select an output named `Rome Computer Use.app`. Use
@@ -117,10 +117,10 @@ and certificate leaf[subject.OU] = "<team>" and info[RomeCallerAdmission] = "1"
 The audit token names one process generation, so a PID reused after `exec`
 cannot pass for the app. Every request checks the peer's identity again.
 
-A connection that is not admitted may call only `hello`, `allow_any_caller`
-and `set_switch` with `on: false`. Every other method gets `not_admitted`
-and nothing else. It learns nothing about the switch, the permissions or the
-lease, and it cannot open the permission guide.
+A connection that is not admitted may call only `hello` and
+`allow_any_caller`. Every other method gets `not_admitted` and nothing else.
+It learns nothing about the permissions or the lease, and it cannot open the
+permission guide.
 
 ### Allow any caller
 
@@ -139,25 +139,23 @@ every program the person runs will be able to use Computer Use.
 
 ### Settings
 
-The Computer Use switch, Allow any caller and the decline live in one
-data-protection Keychain item:
+Allow any caller and its decline live in one data-protection Keychain item.
+The helper has no other setting: once it has Accessibility and Screen
+Recording, Computer Use is on.
 
 | Attribute | Value |
 | --- | --- |
 | Access group | `<team>.com.rome.computer-use` |
 | Service | `com.rome.computer-use.settings` |
 | Account | `settings` |
-| Value | `{"switch":bool,"allowAnyCaller":bool,"declined":bool}` |
+| Value | `{"allowAnyCaller":bool,"declined":bool}` |
 
 Every query names the access group and the data-protection Keychain. Another
 program of the same user cannot write an item that the helper reads, because
 it cannot use the helper's access group. A missing, unreadable or malformed
-item reads as everything off. Turning the switch or Allow any caller off takes
-effect even when the Keychain write fails. Turning either one on takes effect
-only once the write succeeds.
-
-`set_switch` with `on: true` needs an admitted connection. With `on: false`
-it works from any connection and ends the lease with `switch_off`.
+item reads as Allow any caller off. Turning Allow any caller off takes effect
+even when the Keychain write fails. Turning it on takes effect only once the
+write succeeds.
 
 ## Leases
 
@@ -177,12 +175,11 @@ Every window call carries a `lease` object:
 A call is refused with the first reason that applies, in this order, for the holder too:
 
 1. `not_admitted`
-2. `switch_off`
-3. `stopped` when the call's mark is one this helper issued before its current mark, or `restarted` when this helper never issued it (an empty mark included)
-4. `needs_system_permission`, with `missing` and `guideOpened`
-5. `blocked_app`
-6. `capped`
-7. `busy`
+2. `stopped` when the call's mark is one this helper issued before its current mark, or `restarted` when this helper never issued it (an empty mark included)
+3. `needs_system_permission`, with `missing` and `guideOpened`
+4. `blocked_app`
+5. `capped`
+6. `busy`
 
 `busy` names nobody, even for a call from another connection that names the
 holder's chat. When a lease ended, the holder's next window call fails once
@@ -216,7 +213,6 @@ A lease ends with one of these reasons:
 | `released` | The holder called `release`. |
 | `stopped` | The person pressed **Stop**. |
 | `permission_lost` | A permission went missing during the lease. |
-| `switch_off` | The switch turned off. |
 | `sleep` | The Mac slept, the screens slept, the screen locked, or the session switched away. |
 | `disconnected` | The holder's connection closed, or the helper stopped. |
 | `not_admitted` | Allow any caller was revoked for a caller admitted through it. |
@@ -227,8 +223,8 @@ After an end other than `stopped`, a restart or the cap, the same turn's next
 call can start a lease again.
 
 While a lease is held, the menu bar shows that Rome is in control and offers
-**Stop**. While the switch or Allow any caller is on, the menu also turns the
-switch off and stops allowing any program.
+**Stop**. While Allow any caller is on, the menu also stops allowing any
+program.
 
 ## Blocked apps
 
@@ -319,8 +315,7 @@ known. Window titles stay private.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `hello` | `protocol: 2`, `caller: {kind: "rome_app"\|"cli"\|"other", version}`, optional `locale` | `protocol`, `helperVersion`, `helperBuild`, `admitted: true`, `via: "rome_app"\|"any_caller"`, `stopMark` |
-| `state` | | `switch`, `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
-| `set_switch` | `on` | The `state` result, or `{switch: false}` for a caller that is not admitted |
+| `state` | | `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
 | `allow_any_caller` | `on` | The `state` result, or `{allowAnyCaller: false}` for a caller that is not admitted |
 | `open_permission_guide` | | `opened`, `missing` |
 | `windows` | `lease`, optional `application` | `windows` array of eligible windows |
@@ -487,7 +482,7 @@ A call or event batch that crossed the final check can still reach its destinati
 | `upgrade_required` | The caller and the helper speak different protocol versions. `update` names which one to update. |
 | `not_admitted` | The caller is not admitted, or a demoted caller called again |
 | `rate_limited` | An Allow any caller question was asked less than 10 minutes ago. `retryAfterMs` says when to ask again. |
-| `switch_off`, `stopped`, `restarted`, `capped`, `busy` | Lease refusals, in the order above |
+| `stopped`, `restarted`, `capped`, `busy` | Lease refusals, in the order above |
 | `needs_system_permission` | A permission is missing. `missing` lists it and `guideOpened` reports the guide. |
 | `blocked_app` | The target window belongs to a blocked app |
 | `lease_ended` | The lease ended. `reason` gives the end reason. |

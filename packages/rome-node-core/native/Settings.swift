@@ -3,29 +3,10 @@ import LocalAuthentication
 import Security
 import os
 
-// The switch and Allow any caller open access, so only the helper's signature can store them.
+// Allow any caller opens access, so only the helper's signature can store it.
 struct HelperSettings: Codable, Equatable, Sendable {
-    var switchOn = false
     var allowAnyCaller = false
     var declined = false
-
-    private enum CodingKeys: String, CodingKey {
-        case switchOn = "switch"
-        case allowAnyCaller, declined
-    }
-
-    init(switchOn: Bool = false, allowAnyCaller: Bool = false, declined: Bool = false) {
-        self.switchOn = switchOn
-        self.allowAnyCaller = allowAnyCaller
-        self.declined = declined
-    }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        switchOn = try fields.decode(Bool.self, forKey: .switchOn)
-        allowAnyCaller = try fields.decode(Bool.self, forKey: .allowAnyCaller)
-        declined = try fields.decode(Bool.self, forKey: .declined)
-    }
 }
 
 protocol KeychainItems: Sendable {
@@ -61,7 +42,7 @@ struct SettingsStore: Sendable {
         return query
     }
 
-    // A missing or unreadable item reads as everything off.
+    // A missing or unreadable item reads as Allow any caller off.
     func read() -> HelperSettings {
         var query = query
         query[kSecReturnData as String] = true

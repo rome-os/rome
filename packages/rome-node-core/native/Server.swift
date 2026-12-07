@@ -346,9 +346,6 @@ final class HelperServer: @unchecked Sendable {
             return try broker.hello(id, params)
         case "state":
             return try broker.state(id)
-        case "set_switch":
-            guard let on = params?.on else { throw broker.isAdmitted(id) ? Failure("invalid_request") : Failure("not_admitted") }
-            return try broker.setSwitch(id, on: on)
         case "allow_any_caller":
             guard let on = params?.on else { throw Failure("invalid_request") }
             return try broker.allowAnyCaller(id, on: on)

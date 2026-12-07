@@ -44,7 +44,6 @@ const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
   computer_use_helper_missing: "The Computer Use helper is missing from this Mac.",
   not_admitted:
     "This Mac does not let this program use Computer Use. The person can turn on Allow any caller in the Rome app's settings or with rome-node computer-use allow-any-caller on.",
-  switch_off: "Computer Use is off on this Mac.",
   stopped: "The person stopped Computer Use. Ask them to send a new message before trying again.",
   restarted:
     "Computer Use restarted on this Mac. Ask the person to send a new message before trying again.",
@@ -193,9 +192,8 @@ export class ComputerUseHost {
     try {
       const state = await connection.call("state", undefined, { timeoutMs: this.deps.infoWaitMs });
       return {
-        state: !state.switch
-          ? "not_set_up"
-          : state.permissions.accessibility && state.permissions.screenRecording
+        state:
+          state.permissions.accessibility && state.permissions.screenRecording
             ? "on"
             : "needs_permission",
         stopMark: state.stopMark,

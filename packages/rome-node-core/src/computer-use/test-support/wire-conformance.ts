@@ -8,7 +8,7 @@ import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { leaseEndReasons, refusalOrder } from "../contract.js";
+import { helperRefusalOrder, leaseEndReasons } from "../contract.js";
 import { encodeFrame, FrameDecoder } from "../frames.js";
 import { FAKE_HELPER_LIMITS, FakeHelper, type FakeHelperOptions } from "./fake-helper.js";
 
@@ -108,7 +108,7 @@ export async function fakeHelperMismatches(wire: WireFixture): Promise<string[]>
       );
   };
   compare("protocol", 2, wire.protocol);
-  compare("refusalOrder", [...refusalOrder], wire.refusalOrder);
+  compare("refusalOrder", [...helperRefusalOrder], wire.refusalOrder);
   compare("leaseEndReasons", [...leaseEndReasons], wire.leaseEndReasons);
   compare("limits", { ...FAKE_HELPER_LIMITS }, wire.limits);
 

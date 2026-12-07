@@ -19,11 +19,11 @@ const panes = {
 } as const;
 export type ComputerUsePane = keyof typeof panes;
 
-export type ComputerUseState = "off" | "helper_missing" | "not_set_up" | "needs_permission" | "on";
+export type ComputerUseState = "off" | "helper_missing" | "needs_permission" | "on";
 
 /**
- * Computer Use as the Mac app shows it. The switch, Allow any caller and the macOS permissions
- * are the helper's: this reads them from the helper and asks the helper to change them, and
+ * Computer Use as the Mac app shows it. Allow any caller and the macOS permissions are the
+ * helper's: this reads them from the helper and asks the helper to change Allow any caller, and
  * keeps no copy beyond the last answer it showed.
  */
 export function createComputerUseSettings(
@@ -56,15 +56,12 @@ export function createComputerUseSettings(
       ? "off"
       : !helperPresent
         ? "helper_missing"
-        : known && !known.switch
-          ? "not_set_up"
-          : permissionResult
-            ? "on"
-            : "needs_permission";
+        : permissionResult
+          ? "on"
+          : "needs_permission";
     return {
       enabled: active,
       helperPresent,
-      switchOn: known?.switch,
       allowAnyCaller: known?.allowAnyCaller,
       permissionResult,
       permissionsGranted: permissionResult === true,
@@ -143,22 +140,16 @@ export function createComputerUseSettings(
     return reading;
   }
 
-  async function setSwitch(on: boolean): Promise<void> {
-    const open = await helper(on);
-    remember(await open.call("set_switch", { on }));
-  }
-
   /** Turning it on asks the person for Touch ID or their password, in the helper. */
   async function setAllowAnyCaller(on: boolean): Promise<void> {
     const open = await helper(on);
     remember(await open.call("allow_any_caller", { on }));
   }
 
-  /** Turns Computer Use on and opens the helper's guide to the missing permissions. */
+  /** Installs and starts the helper and opens its guide to the missing permissions. */
   async function setup(): Promise<void> {
     try {
-      await setSwitch(true);
-      await (await helper(false)).call("open_permission_guide", undefined);
+      await (await helper(true)).call("open_permission_guide", undefined);
     } catch (error) {
       log.warn(`Could not open the Computer Use permission guide (${String(error)})`);
       await shell.openExternal(panes.accessibility);
@@ -169,7 +160,6 @@ export function createComputerUseSettings(
     status,
     grantConfirmed: () => grantConfirmed,
     setup,
-    setSwitch,
     setAllowAnyCaller,
     /** Opens a privacy pane of System Settings. */
     open: (pane: ComputerUsePane) => shell.openExternal(panes[pane]),

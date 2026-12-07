@@ -219,13 +219,11 @@ describe("setupTray", () => {
       },
       openAuditLog,
       computerUseSettings: {
-        setSwitch: rs.fn(),
         setAllowAnyCaller: rs.fn(),
         refreshForLifecycle: rs.fn(),
         status: () => ({
           enabled,
           helperPresent,
-          switchOn: true,
           allowAnyCaller: false,
           permissionResult: permissionsGranted,
           permissionsGranted,
@@ -415,7 +413,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
     getStatus: () => status({ phase: "ready" }),
   }) as unknown as Runtime;
   let locale: DesktopLocale = "en";
-  let optedIn = true;
+  let granted = false;
   let notify = () => {};
   setupTray({
     getMainWindow: () => null,
@@ -432,17 +430,15 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       },
     },
     computerUseSettings: {
-      setSwitch: rs.fn(),
       setAllowAnyCaller: rs.fn(),
       refreshForLifecycle: rs.fn(),
       status: () => ({
         enabled: true,
         helperPresent: true,
-        switchOn: optedIn,
         allowAnyCaller: false,
-        permissionResult: undefined,
-        permissionsGranted: false,
-        state: optedIn ? "needs_permission" : "not_set_up",
+        permissionResult: granted,
+        permissionsGranted: granted,
+        state: granted ? "on" : "needs_permission",
       }),
       setup: rs.fn(),
       open: rs.fn(),
@@ -459,7 +455,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       "Show Rome",
       "Status: Ready",
       "Computer Use (Needs Permission)",
-      "Computer Use (Not Set Up)",
+      "Computer Use (On)",
       "Computer Use Log…",
     ],
     [
@@ -467,7 +463,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       "显示 Rome",
       "状态：就绪",
       "Computer Use（未授权）",
-      "Computer Use（未设置）",
+      "Computer Use（已开启）",
       "Computer Use 日志…",
     ],
     [
@@ -475,7 +471,7 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       "顯示 Rome",
       "狀態：就緒",
       "Computer Use（未授權）",
-      "Computer Use（未設定）",
+      "Computer Use（已開啟）",
       "Computer Use 記錄…",
     ],
     [
@@ -483,13 +479,13 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       "Rome を表示",
       "状態：準備完了",
       "Computer Use（権限が必要）",
-      "Computer Use（未設定）",
+      "Computer Use（オン）",
       "Computer Use ログ…",
     ],
   ] as const;
-  for (const [tag, show, ready, permission, notSetUp, audit] of labels) {
+  for (const [tag, show, ready, permission, on, audit] of labels) {
     locale = tag;
-    optedIn = true;
+    granted = false;
     notify();
     const template = menus.at(-1)!;
     expect(template.map(({ label }) => label)).toEqual(
@@ -498,10 +494,10 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
     expect(template.find(({ label }) => label === permission)?.submenu).toEqual(
       expect.arrayContaining([expect.objectContaining({ label: audit })]),
     );
-    optedIn = false;
+    granted = true;
     notify();
-    const initial = menus.at(-1)!.find(({ label }) => label === notSetUp);
-    expect(initial?.submenu).toEqual(
+    const onItem = menus.at(-1)!.find(({ label }) => label === on);
+    expect(onItem?.submenu).toEqual(
       expect.arrayContaining([expect.objectContaining({ label: audit })]),
     );
   }

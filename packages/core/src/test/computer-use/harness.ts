@@ -11,6 +11,8 @@ import { isRefusal } from "@rome-os/node-core";
 import { HelperConnection } from "../../../../rome-node-core/src/computer-use/helper-client.js";
 import { ComputerUseHost } from "../../../../rome-node-core/src/computer-use/host.js";
 import { ComputerUseError } from "../../../../rome-node-core/src/computer-use/protocol.js";
+import { COMPUTER_USE_OFF } from "../../../../rome-node-core/src/limited.js";
+import type { ActionResponse } from "../../../../rome-node-core/src/actions.js";
 import {
   FAKE_HELPER_LIMITS,
   FakeHelper,
@@ -50,6 +52,7 @@ export type Step =
   | { type: "call"; chat: ChatName; op: Operation }
   /** The guardian sends a message, and Core's mark watcher may have caught up first. */
   | { type: "message"; chat: ChatName; watched: boolean }
+  /** The person turns the device switch ("Computer use" in the Mac app) on or off. */
   | { type: "switch"; on: boolean }
   | { type: "permission"; name: Permission; granted: boolean }
   | { type: "allowAnyCaller"; on: boolean }
@@ -106,7 +109,9 @@ interface Expected {
 
 /** The rules as docs/design/computer-use.md states them, without sockets or processes. */
 class Model {
-  settings = { switch: true, allowAnyCaller: false, declined: false };
+  settings = { allowAnyCaller: false, declined: false };
+  /** The device switch. While it is off the Mac runs the limited host, which has no helper connection. */
+  deviceSwitch = true;
   permissions = { accessibility: true, screenRecording: true };
   confirms = false;
   /** Every stop mark the helper issued, the current one last. */
@@ -203,7 +208,6 @@ class Model {
     }
     const notice = `${connection.key}#${connection.gen}:${call.chat}`;
     if (this.notices.delete(notice)) return { status: "lease_ended" };
-    if (!this.settings.switch) return { status: "switch_off" };
     const current = this.issued.at(-1);
     if (call.mark !== current)
       return { status: this.issued.includes(call.mark) ? "stopped" : "restarted" };
@@ -226,6 +230,18 @@ class Model {
   }
 }
 
+/** A host's response as Core's node devices service returns it. */
+function runResult(response: ActionResponse): DeviceRunResult {
+  return response.ok
+    ? { ok: true, result: response.result }
+    : {
+        ok: false,
+        code: response.error.code,
+        message: response.error.message,
+        ...(response.error.details && { details: response.error.details }),
+      };
+}
+
 function delay(ms = 0): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -240,6 +256,8 @@ export class World {
   private step = 0;
   readonly helper: FakeHelper;
   private host: ComputerUseHost;
+  /** Whether the Mac runs the limited host, as it does while the device switch is off. */
+  private limited = false;
   private marks = new StopMarks();
   private broker: ComputerUseBroker;
   private script?: HelperConnection;
@@ -331,6 +349,11 @@ export class World {
     args: unknown,
   ): Promise<DeviceRunResult> {
     if (deviceId !== DEVICE) return { ok: false, code: "not_found", message: "No such device." };
+    // What the limited host in rome-node-core/src/limited.ts answers.
+    if (this.limited)
+      return action === "system.info"
+        ? { ok: true, result: { actions: [], computerUse: false } }
+        : runResult(COMPUTER_USE_OFF);
     if (action === "system.info") {
       const { capability } = await this.host.info(PEER);
       return { ok: true, result: { capabilities: [capability] } };
@@ -338,15 +361,7 @@ export class World {
     const prepared = this.host.prepare(action, PEER, args);
     if (!prepared) return { ok: false, code: "unsupported_action", message: "Unsupported." };
     try {
-      const { response } = await prepared.run();
-      return response.ok
-        ? { ok: true, result: response.result }
-        : {
-            ok: false,
-            code: response.error.code,
-            message: response.error.message,
-            ...(response.error.details && { details: response.error.details }),
-          };
+      return runResult((await prepared.run()).response);
     } finally {
       prepared.release();
     }
@@ -369,7 +384,7 @@ export class World {
       }
       case "message": {
         const chat = this.chat(step.chat);
-        if (step.watched) {
+        if (step.watched && model.deviceSwitch) {
           // What StopMarkWatcher does on each connected Mac: read the helper's current mark.
           model.hostConnection();
           const watched = await this.runAction(DEVICE, "computer.watch", { protocol: 2 });
@@ -386,9 +401,13 @@ export class World {
         break;
       }
       case "switch":
-        helper.setSwitch(step.on);
-        model.settings.switch = step.on;
-        if (!step.on) model.end("switch_off");
+        if (step.on === model.deviceSwitch) break;
+        // Turning it off swaps the host for the limited one, which drops the helper connection.
+        this.host.disconnect();
+        this.host = this.newHost(model.hostKind);
+        this.limited = !step.on;
+        model.closeHost();
+        model.deviceSwitch = step.on;
         break;
       case "permission":
         helper.setPermission(step.name, step.granted);
@@ -488,6 +507,7 @@ export class World {
     };
     let expected: Expected;
     if (!chat.message) expected = { status: "forbidden" };
+    else if (!model.deviceSwitch) expected = { status: "switch_off" };
     else
       expected = model.call(
         model.hostConnection(),
@@ -586,8 +606,8 @@ export class World {
 
     // The rules a dispatched action needs, read from the person's settings, not from the model.
     if (dispatches > 0) {
-      if (!helper.settings.switch)
-        this.violate("action", `${at}: an action ran with the switch off`);
+      if (step.type !== "script" && !model.deviceSwitch)
+        this.violate("action", `${at}: an action ran through the host with the device switch off`);
       if (!helper.permissions.accessibility || !helper.permissions.screenRecording)
         this.violate("action", `${at}: an action ran without a macOS permission`);
       const viaScript = step.type === "script";

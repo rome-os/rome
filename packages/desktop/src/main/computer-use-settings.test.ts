@@ -14,7 +14,6 @@ const stagedPath = "/Users/fern/.rome-computer-use/Rome Computer Use.app";
 /** The helper's side of the app's connection: it admits the signed app and answers from `state`. */
 function fakeHelper({ admits = true, running = true } = {}) {
   const state: HelperState = {
-    switch: true,
     allowAnyCaller: false,
     permissions: { accessibility: true, screenRecording: true },
     lease: "idle",
@@ -33,10 +32,8 @@ function fakeHelper({ admits = true, running = true } = {}) {
       call: async (method: string, params?: { on: boolean }) => {
         calls.push([method, params]);
         if (method === "open_permission_guide") return { opened: true, missing: [] };
-        if (method === "set_switch") state.switch = params!.on;
         if (method === "allow_any_caller") state.allowAnyCaller = params!.on;
-        if (!admitted)
-          return method === "set_switch" ? { switch: false } : { allowAnyCaller: false };
+        if (!admitted) return { allowAnyCaller: false };
         return { ...state, permissions: { ...state.permissions } };
       },
     } as unknown as HelperConnection;
@@ -69,17 +66,19 @@ beforeEach(() => {
   rs.mocked(existsSync).mockReturnValue(true);
 });
 
-it("reads the switch, Allow any caller and permissions from the helper without starting it", async () => {
+it("reads Allow any caller and the permissions from the helper without starting it", async () => {
   const helper = fakeHelper();
   const computerUse = settings(helper);
-  expect(computerUse.status()).toMatchObject({ state: "needs_permission", switchOn: undefined });
+  expect(computerUse.status()).toMatchObject({
+    state: "needs_permission",
+    permissionResult: undefined,
+  });
   const changed = rs.fn();
   computerUse.onChange(changed);
   await computerUse.refreshPermissions();
   expect(computerUse.status()).toEqual({
     enabled: true,
     helperPresent: true,
-    switchOn: true,
     allowAnyCaller: false,
     permissionResult: true,
     permissionsGranted: true,
@@ -98,25 +97,19 @@ it("reads the switch, Allow any caller and permissions from the helper without s
   expect(helper.connect.mock.calls[0][0]).toMatchObject({ allowUnadmitted: true });
 });
 
-it("turns the switch and Allow any caller on and off through the helper", async () => {
+it("turns Allow any caller on and off through the helper", async () => {
   const helper = fakeHelper();
-  helper.state.switch = false;
   const computerUse = settings(helper);
   await computerUse.refreshPermissions();
-  expect(computerUse.status().state).toBe("not_set_up");
-  await computerUse.setSwitch(true);
   expect(computerUse.status().state).toBe("on");
   await computerUse.setAllowAnyCaller(true);
   expect(computerUse.status().allowAnyCaller).toBe(true);
   await computerUse.setAllowAnyCaller(false);
-  await computerUse.setSwitch(false);
-  expect(computerUse.status()).toMatchObject({ switchOn: false, allowAnyCaller: false });
+  expect(computerUse.status()).toMatchObject({ allowAnyCaller: false });
   expect(helper.calls).toEqual([
     ["state", undefined],
-    ["set_switch", { on: true }],
     ["allow_any_caller", { on: true }],
     ["allow_any_caller", { on: false }],
-    ["set_switch", { on: false }],
   ]);
 });
 
@@ -124,21 +117,21 @@ it("shows nothing it cannot read from a helper that does not admit the app", asy
   const helper = fakeHelper({ admits: false });
   const computerUse = settings(helper, { kind: "other" });
   await computerUse.refreshPermissions();
-  expect(computerUse.status()).toMatchObject({ switchOn: undefined, permissionResult: undefined });
+  expect(computerUse.status()).toMatchObject({
+    allowAnyCaller: undefined,
+    permissionResult: undefined,
+  });
   expect(helper.calls).toEqual([]);
-  await computerUse.setSwitch(false);
-  expect(helper.calls).toEqual([["set_switch", { on: false }]]);
+  await computerUse.setAllowAnyCaller(false);
+  expect(helper.calls).toEqual([["allow_any_caller", { on: false }]]);
 });
 
-it("sets up by installing the helper, turning the switch on and opening its guide", async () => {
+it("sets up by installing the helper and opening its guide", async () => {
   const helper = fakeHelper();
   const computerUse = settings(helper);
   await computerUse.setup();
   expect(computerUse.ensure).toHaveBeenCalledTimes(1);
-  expect(helper.calls).toEqual([
-    ["set_switch", { on: true }],
-    ["open_permission_guide", undefined],
-  ]);
+  expect(helper.calls).toEqual([["open_permission_guide", undefined]]);
   expect(shell.openExternal).not.toHaveBeenCalled();
 });
 

@@ -144,6 +144,31 @@ describe("Computer Use through Core", () => {
     expect(f.marks.of(deviceId)).toBe(mark);
   });
 
+  it("answers switch_off for a Mac whose device switch is off, from its info or its refusal", async () => {
+    const f = fixture();
+    const limited: DeviceRunResult = {
+      ok: false,
+      code: "computer_use_off",
+      message: "Computer use is turned off.",
+    };
+    f.runAction.mockImplementation(async (_device, name) =>
+      name === "system.info" ? { ok: true, result: { actions: [], computerUse: false } } : limited,
+    );
+    const off = {
+      status: "switch_off",
+      reason: expect.stringContaining('turn on "Computer use" for this Mac'),
+    };
+    expect(await f.tool(turn("chat-1"), "windows")).toEqual({ status: "ok", data: off });
+    expect(f.sent()).toEqual([]);
+    // The switch turned off between system.info and the call.
+    f.runAction.mockImplementation(async (_device, name) =>
+      name === "system.info"
+        ? { ok: true, result: { capabilities: [contract.capability] } }
+        : limited,
+    );
+    expect(await f.tool(turn("chat-1"), "windows")).toEqual({ status: "ok", data: off });
+  });
+
   it.each([
     [
       "a host on the old protocol",

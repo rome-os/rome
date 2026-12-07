@@ -463,7 +463,7 @@ func testNodeClient(_ app: URL, state: URL) throws {
           peer.send({ v: 2, id: 's', method: 'state' });
           const state = await peer.next();
           assert.deepEqual(state.result, {
-            switch: true, allowAnyCaller: true, permissions: { accessibility: true, screenRecording: true },
+            allowAnyCaller: true, permissions: { accessibility: true, screenRecording: true },
             lease: 'idle', stopMark: hello.result.stopMark,
           });
           const lease = { chat: 'chat-1', turn: 'turn-1', message: 'message-1', mark: hello.result.stopMark };

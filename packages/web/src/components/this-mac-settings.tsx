@@ -75,7 +75,6 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
     typeof permissions.computerUseAllowAnyCaller === "boolean"
       ? permissions.computerUseAllowAnyCaller
       : undefined;
-  const setComputerUse = bridge.setComputerUse?.bind(bridge);
 
   return (
     <SettingsGroup title={t("tabs.This Mac")}>
@@ -95,14 +94,6 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
           const openSettings =
             !deviceDisabled &&
             ((state === "denied" && !regrant) || (id === "notifications" && state === "on"));
-          // A switch that is on with a permission missing still turns off here.
-          const turnOff =
-            id === "computerUse" &&
-            !deviceDisabled &&
-            !!setComputerUse &&
-            permissions?.computerUseSwitch === true &&
-            !regrant &&
-            !openSettings;
           const action = deviceDisabled
             ? "openDevices"
             : state === "off"
@@ -111,9 +102,7 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
                 ? "regrant"
                 : openSettings
                   ? "openSettings"
-                  : turnOff
-                    ? "turnOff"
-                    : null;
+                  : null;
           return (
             <FormRow key={id}>
               <FormRowIcon>
@@ -150,8 +139,6 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
                       disabled={!!busy}
                       onClick={() => {
                         if (deviceDisabled) navigate("/settings/devices");
-                        else if (action === "turnOff" && setComputerUse)
-                          void run(id, () => setComputerUse(false));
                         else
                           void run(id, () =>
                             openSettings ? bridge.openSystemSettings(id) : bridge.request(id),

@@ -6,7 +6,7 @@ Usage:
 
 Commands:
   connect          Keep this computer online as a remote executor.
-  computer-use     Set up Rome Computer Use on this Mac and turn it on or off.
+  computer-use     Set up Rome Computer Use on this Mac.
   web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
   auth status      Report local caller configuration without revealing the token.
@@ -34,17 +34,15 @@ Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 const commands: Record<string, string> = {
   "computer-use": `Usage:
   rome-node computer-use setup [--locale <tag>]
-  rome-node computer-use on
-  rome-node computer-use off
   rome-node computer-use allow-any-caller on|off
 
 Rome Computer Use is the signed helper that sees and operates windows on this
-Mac. One copy runs for each Mac user, shared with the Rome app.
+Mac. One copy runs for each Mac user, shared with the Rome app. Computer Use is
+on once the helper has Accessibility and Screen Recording.
 
-setup             Install or update the helper, turn Computer Use on, and open the
-                  macOS permission guide if Accessibility or Screen Recording is
+setup             Install or update and start the helper, and open the macOS
+                  permission guide if Accessibility or Screen Recording is
                   missing. --locale sets the guide's language.
-on, off           Turn Computer Use on or off on this Mac. Off needs nothing.
 allow-any-caller  The helper admits the Rome app by its signature, and any other
                   program, including rome-node, only while Allow any caller is on.
                   Turning it on asks for Touch ID or your login password. After a
