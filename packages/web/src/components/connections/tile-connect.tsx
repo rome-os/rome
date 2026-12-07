@@ -50,6 +50,7 @@ export function TileConnect({
   // or the dialog.
   const [started, setStarted] = useState(false);
   const [dialog, setDialog] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // Whether the guardian took the other way through the setup's first form.
   const [other, setOther] = useState(false);
   const presets = config?.presets;
@@ -163,8 +164,15 @@ export function TileConnect({
   };
   // Closes the tile at once, even when the setup is already gone. The cancel
   // goes around the runner, so its late answer cannot land on a next Connect.
+  // Connect waits for it: a start that reached the server first would rejoin
+  // the setup being cancelled, and the cancel would then end it.
   const cancel = () => {
-    if (setup.cid) void cancelSetup(setup.cid);
+    if (setup.cid) {
+      setCancelling(true);
+      void cancelSetup(setup.cid)
+        .catch(() => null)
+        .finally(() => setCancelling(false));
+    }
     close();
   };
 
@@ -195,6 +203,7 @@ export function TileConnect({
           variant="outline"
           className="shrink-0"
           onClick={connect}
+          disabled={cancelling}
           aria-label={
             again
               ? t("connections.reconnectService", { name: card.label })
