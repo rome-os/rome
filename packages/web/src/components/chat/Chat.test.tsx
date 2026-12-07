@@ -3158,7 +3158,7 @@ describe("Chat Concierge empty state", () => {
     // No bar: it sits over the messages, which start below it.
     expect(header.className).toContain("absolute");
     expect(header.className).not.toMatch(/\bbg-|\bborder-b\b/);
-    const scroller = header.parentElement!.querySelector<HTMLElement>(".overflow-y-auto")!;
+    const scroller = header.parentElement!.querySelector<HTMLElement>("[data-chat-scroller]")!;
     expect(scroller.className).toContain("concierge-header-clear");
     const badge = header.querySelector<HTMLElement>("[data-concierge-header-badge]")!;
     expect(badge.querySelector(".rome-mascot")).not.toBeNull();
@@ -3263,9 +3263,9 @@ describe("Chat Concierge empty state", () => {
     const more = within(bar).getByRole("button", { name: "navbar.more" });
     expect(more.className).not.toContain("rounded-full");
     expect(within(bar).getByRole("button", { name: "chat.expandTools" })).toBeTruthy();
-    expect(document.querySelector<HTMLElement>(".concierge-header-clear")!.className).toContain(
-      "overflow-y-auto",
-    );
+    expect(
+      document.querySelector(".concierge-header-clear")!.hasAttribute("data-chat-scroller"),
+    ).toBe(true);
 
     // The pane fills a narrow window in place of the chat: no mascot over it.
     view.rerender(at(true, true));
@@ -3981,7 +3981,7 @@ describe("Chat Concierge jump to a message", () => {
       await waitFor(() => expect(document.querySelector("[data-chain-layer]")).not.toBeNull());
       expect(getThreadPage).toHaveBeenCalledWith("concierge", "m-2", { limit: 10 });
       expect(scrollTo).not.toHaveBeenCalled();
-      fireEvent.click(document.querySelector("[data-chain-layer] > div")!);
+      fireEvent.click(document.querySelector("[data-chain-scroller]")!);
       await waitFor(() => expect(document.querySelector("[data-chain-layer]")).toBeNull());
     });
 
@@ -4177,7 +4177,7 @@ describe("Chat Concierge jump to a message", () => {
       fireEvent.click(await screen.findByTestId("quote-jump"));
       await waitFor(() => expect(document.querySelector("[data-chain-layer]")).not.toBeNull());
       const main = document.querySelector<HTMLElement>("[data-chat-scroller]")!;
-      const layer = document.querySelector<HTMLElement>("[data-chain-layer] > div")!;
+      const layer = document.querySelector<HTMLElement>("[data-chain-scroller]")!;
       const mainScroll = rs.fn(),
         layerScroll = rs.fn();
       main.scrollBy = mainScroll;

@@ -10,8 +10,10 @@ export interface ScrollAreaProps extends ComponentProps<typeof ScrollAreaPrimiti
   viewportRef?: Ref<HTMLDivElement>;
   /** Classes for the element that scrolls, such as padding or `overscroll-contain`. */
   viewportClassName?: string;
-  /** Props for the element that scrolls, such as `tabIndex` or `onScroll`. */
-  viewportProps?: Omit<ComponentProps<typeof ScrollAreaPrimitive.Viewport>, "ref" | "className">;
+  /** Props for the element that scrolls, such as `tabIndex`, `onScroll` or a `data-` attribute. */
+  viewportProps?: Omit<ComponentProps<typeof ScrollAreaPrimitive.Viewport>, "ref" | "className"> & {
+    [attribute: `data-${string}`]: string | undefined;
+  };
 }
 
 /**
