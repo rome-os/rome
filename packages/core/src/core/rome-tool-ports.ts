@@ -34,13 +34,8 @@ import { withTaskInputActor } from "../webchat/task-input-actor.js";
 import { sameActor } from "../agent/index.js";
 
 import { computerUseTurn } from "../connections/device/computer-use-broker.js";
-import type { ConsentWatchParams } from "../agent/index.js";
 
 export interface RomeToolPortsDeps {
-  prepareConsentWait?: (
-    turn: TurnFacts,
-    watch: ConsentWatchParams,
-  ) => Promise<(routineId: string) => void>;
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
   /** App-declared event sources: an event `defer` subscribes through them.
@@ -171,8 +166,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               turnId: turn.turnId(),
               scheduledAt: new Date(),
             },
-            prepareConsentWait:
-              deps.prepareConsentWait && ((watch) => deps.prepareConsentWait!(turn, watch)),
             createRoutine: async (createArgs) => {
               const result = await actionEngine.run(
                 "system:create_routine",

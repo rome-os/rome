@@ -40,7 +40,7 @@ A core agent tool is an action core declares so an agent can do what a dashboard
 - Test the operation through `callTool`.
 - Never rename a tool. Agents, agent prompts and saved routines call it by its name.
 
-For Mac window control, call `system:use_computer`. Core checks the live guardian turn and keeps the Mac credentials for its [chat-scoped request](../rome-node.md#chat-scoped-computer-use).
+For Mac window control, call `system:use_computer`. Core checks the live guardian turn in a guardian-exclusive dashboard chat, then forwards the call with its [lease](../rome-node.md#through-core) and returns the Mac's answer.
 
 **Names:**
 

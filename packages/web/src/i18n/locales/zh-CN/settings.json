@@ -36,10 +36,15 @@
       "computerUse": {
         "title": "让 Rome 操作这台 Mac",
         "description": "需要 Rome Computer Use 的「辅助功能」和「录屏」权限。"
+      },
+      "allowAnyCaller": {
+        "title": "允许任何调用方",
+        "description": "让 Rome 应用以外的程序（如 rome-node）使用 Computer Use。你在这台 Mac 上运行的每个程序都能使用它。开启时需要触控 ID 或密码。"
       }
     },
     "on": "已开启",
     "turnOn": "开启",
+    "turnOff": "关闭",
     "needsRegrant": "需要重新授权",
     "regrant": "重新授权",
     "waiting": "等待在系统设置中授权",
@@ -48,7 +53,7 @@
     "deviceDisabled": "已在「设备」中关闭",
     "openDevices": "打开「设备」",
     "loadFailed": "无法读取这台 Mac 的权限。",
-    "actionFailed": "无法打开授权流程。"
+    "actionFailed": "无法更改这项设置。"
   },
   "appearance": {
     "title": "外观",

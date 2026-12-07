@@ -1,6 +1,5 @@
 import { clearChatDraft } from "./chat-draft-storage";
 import { clearPinnedMessages } from "./pinned-message-storage";
-import { fetchJson } from "./fetch-json";
 import type {
   DeviceFilesResponse,
   DeviceFolderCreate,
@@ -842,13 +841,6 @@ export async function interruptTurn(turnId: string): Promise<Response> {
     method: "POST",
     credentials: "include",
   });
-}
-
-export function cancelComputerAccess(sessionId: string, messageId: string, fallback: string) {
-  return fetchJson<void>(
-    `/api/chat/sessions/${encodeURIComponent(sessionId)}/computer-access/${encodeURIComponent(messageId)}/cancel`,
-    { method: "POST", fallback },
-  );
 }
 
 export async function fetchApproval(approvalId: string): Promise<ApprovalRecord | null> {

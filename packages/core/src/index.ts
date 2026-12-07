@@ -192,7 +192,7 @@ import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/acco
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
 import { ComputerUseBroker } from "./connections/device/computer-use-broker.js";
-import { createComputerAccessCards } from "./webchat/computer-access-cards.js";
+import { StopMarks, StopMarkWatcher } from "./connections/device/computer-use-marks.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -349,7 +349,6 @@ import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
-import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
 import { startApi, type ApiHandle, type ApiDeps } from "./api/index.js";
@@ -1282,7 +1281,6 @@ async function main() {
         db,
         ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
       }),
-    (id) => computerUseBroker.revokeWait(id),
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -1290,60 +1288,29 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Core can watch a consent request before any Mac has emitted its first change.
+  // Registry of event types producer apps can emit; empty until a producer
+  // registers, read by routine creation.
   const eventCatalog = new EventCatalog();
-  eventCatalog.register(computerConsentCatalogEntry);
 
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
-  let computerUseIdentity:
-    | { instanceId: string; hostedSlug?: string; credential: string | null }
-    | undefined;
+  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
+
+  // Computer Use: the stop mark each Mac last reported, stamped on each
+  // guardian message as it arrives (docs/design/computer-use.md).
+  const stopMarks = new StopMarks();
+  const stopMarkWatcher = new StopMarkWatcher({ devices: nodeDevices, marks: stopMarks });
   const computerUseBroker = new ComputerUseBroker({
     inlinePng,
-    bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
+    chatOfSession: (id) => webchatRepo.boundChat(id),
     exclusiveDashboard: () => dashboardAccessState.exclusiveToGuardian(),
     ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
     canControl: canControlComputer,
-    identity: async () => {
-      const credential = instanceCredentialId();
-      if (computerUseIdentity && computerUseIdentity.credential === credential)
-        return computerUseIdentity;
-      const who = await proveIdentity();
-      if (who.status !== "ok") return undefined;
-      computerUseIdentity = {
-        instanceId: who.identity.instanceId,
-        hostedSlug: who.identity.hostedSlug,
-        credential,
-      };
-      return computerUseIdentity;
-    },
+    origin: () => getConfiguredInstanceOrigin() ?? undefined,
+    marks: stopMarks,
     devices: nodeDevices,
   });
-  const computerAccessCards = createComputerAccessCards(webchatRepo, computerUseBroker);
-  routineEngine.registerProvider(
-    "event-bus",
-    new EventBusTriggerProvider(
-      eventBus,
-      routinesRepo,
-      new ComputerConsentWatcher(computerUseBroker),
-      async (routine, watch, payload, isActive) => {
-        const { channel, threadId } = routine.args;
-        if (
-          routine.actionName === RESUME_SESSION_ACTION &&
-          channel === "webchat" &&
-          typeof threadId === "string"
-        ) {
-          await computerAccessCards.observe(threadId, routine.id, watch, payload, isActive);
-        }
-      },
-      (routine, watch) =>
-        routine.actionName === RESUME_SESSION_ACTION &&
-        routine.args.channel === "webchat" &&
-        computerUseBroker.ownsWait(routine.id, routine.args.threadId, watch),
-    ),
-  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1673,7 +1640,6 @@ async function main() {
       folders: agentFolders(),
       log: createLogger("agent-session"),
       ...romeToolPorts({
-        prepareConsentWait: (turn, watch) => computerUseBroker.prepareWait(turn, watch),
         actionRegistry,
         actionEngine,
         webchatRepo,
@@ -1842,8 +1808,6 @@ async function main() {
     resolveWebchatContinuationWorkingDir(channel, threadId, webchatRepo);
 
   const backendTurnRunner = createBackendTurnRunner({
-    eventRoutineFor: (id) =>
-      routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
     resolveTurn: (params) => concierge.resolveTurn(params),
     beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
@@ -2929,8 +2893,6 @@ async function main() {
         intoConciergeChat,
       }),
       ...sessionWorkerCalls({
-        eventRoutineFor: (id) =>
-          routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
         backendTurnRunner,
         notify: notifyClient,
         privateOwnerOf: privateOwnerOfChat,
@@ -2994,6 +2956,7 @@ async function main() {
     });
   }
   computerUse.start();
+  stopMarkWatcher.start();
 
   // Wire the process-global feature-flag backend (Statsig) when a server secret
   // is configured, then apply any FEATURE_GATE_* env overrides on top, then
@@ -3060,7 +3023,6 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
-      computerAccessCards,
       channelsService,
       chatSettings,
       actionEngine,
@@ -3074,6 +3036,7 @@ async function main() {
       accountNames,
       assistants: listedAgents,
       webchatRepo,
+      stopMarks,
       voidAccountCodesIn: accountCodesVoidedIn({ codes: accountCodes }),
       recording: {
         adapters: chatsWired.adapters,
@@ -3501,6 +3464,7 @@ async function main() {
 
     stopInstanceHeartbeat();
     await computerUse.stop();
+    stopMarkWatcher.stop();
     shutdownLog.info("instance identity heartbeat stopped");
 
     speechCredentials.stop();

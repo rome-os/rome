@@ -92,6 +92,7 @@ import type { SetupManager } from "../connections/setup/manager.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
+import type { StopMarks } from "../connections/device/computer-use-marks.js";
 import type { KindMount } from "../connections/kind-mount.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
 
@@ -150,10 +151,8 @@ export interface ApiDeps {
    *  other Romes. */
   assistants: ExternalAgents;
   webchatRepo: WebChatRepository;
-  computerAccessCards?: Pick<
-    ReturnType<typeof import("../webchat/computer-access-cards.js").createComputerAccessCards>,
-    "cancel"
-  >;
+  /** Stamps a guardian message with the Macs' stop marks as it arrives (docs/design/computer-use.md). */
+  stopMarks?: Pick<StopMarks, "stamp">;
   /** Voids every account code in a person's text before a dashboard chat
    *  records it or hands it to an agent. No database read for a text with
    *  none. */

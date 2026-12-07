@@ -133,17 +133,16 @@ export const runOnDeviceTool = agentTool({
 export const useComputer = agentTool({
   name: "system:use_computer",
   description:
-    "Use a Mac window from the guardian's exclusive dashboard chat. Start with request_access. Pass its requestId on every following call, including request_access to reopen the permission guide. Observe with screenshot:true to see the PNG inline.",
+    "Use a window on the guardian's Mac from the guardian's exclusive dashboard chat. List windows, bind one, observe it and act on it. Every call answers at once with status active, or a refusal and its reason. Observe with screenshot:true to see the PNG inline. Call release when finished.",
   sideEffects: "write",
   input: z.strictObject({
     deviceId,
     operation: z.enum(computerOperations),
-    requestId: z.string().min(1).optional(),
     arguments: z
       .record(z.string(), z.unknown())
       .optional()
       .describe(
-        "Window operation arguments: windows {application?}, bind {window}, observe {binding,element?,screenshot?}, act {binding,actionId,action,...}, unbind {binding}. Other operations take none.",
+        "Window operation arguments: windows {application?}, bind {window}, observe {binding,element?,screenshot?}, act {binding,actionId,action,...}, unbind {binding}. release takes none.",
       ),
   }),
   run: async (input, { deps }) =>
@@ -152,7 +151,6 @@ export const useComputer = agentTool({
           computerUseTurn.getStore(),
           input.deviceId,
           input.operation,
-          input.requestId,
           input.arguments,
         )
       : toolError("Computer Use is unavailable."),

@@ -11,8 +11,7 @@
 // calling create_routine through the action engine) are injected by the
 // caller (`agent-session.ts`) so this stays testable without a running engine.
 
-import { AsyncLocalStorage } from "node:async_hooks";
-import { validateConsentWatch, type ConsentWatchParams, type WakeUp } from "../agent/index.js";
+import type { WakeUp } from "../agent/index.js";
 import type { ThreadContext } from "../core/types.js";
 
 /** The action the one-off routine fires: `system:resume_session` continues this
@@ -20,10 +19,6 @@ import type { ThreadContext } from "../core/types.js";
  * main-process backend-turn orchestrator — defer needs only name the session to
  * resume; the orchestrator owns running the turn and delivering the reply. */
 export const RESUME_SESSION_ACTION = "system:resume_session";
-
-// Routine activation can poll and fire before create_routine returns its id.
-// The creating turn binds that id after insertion and before the first poll.
-export const registeringConsentWait = new AsyncLocalStorage<(routineId: string) => void>();
 
 /** The thread the `defer` call is running in, captured from the live session. */
 export interface DeferContext {
@@ -42,7 +37,6 @@ export interface DeferContext {
 
 export interface DeferDeps {
   context: DeferContext;
-  prepareConsentWait?: (watch: ConsentWatchParams) => Promise<(routineId: string) => void>;
   /** Persist + activate the one-off routine; returns create_routine's `data`
    * (or throws on a domain error). Injected so this module never touches the
    * action engine directly. */
@@ -143,20 +137,20 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "event") {
-    const { eventName, sourcePattern, filter, afterRevision } = parsed.event;
+    const { eventName, sourcePattern, filter } = parsed.event;
     // Subscribe first: a routine on an event nothing delivers would wait forever.
     const prepared = deps.prepareEventWait
       ? await deps.prepareEventWait(eventName, filter ?? [])
       : { ok: true as const };
     if (!prepared.ok) throw new Error(prepared.error);
-    const createArgs = {
+    const data = await deps.createRoutine({
       name: parsed.name,
       trigger: {
         type: "event-bus" as const,
         eventName,
         ...(sourcePattern ? { sourcePattern } : {}),
         ...(filter?.length ? { filter } : {}),
-        once: true as const,
+        once: true,
       },
       actionName: RESUME_SESSION_ACTION,
       // `system:resume_session` appends a summary of the event payload to `text`.
@@ -165,10 +159,10 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
         {
           text: wakePrompt(`📨 Event arrived: ${headlineName(parsed.name)}`, parsed, deps.context),
           attachEvent: true,
-          ...(afterRevision !== undefined ? { afterRevision } : {}),
           // What the chat shows while it waits, and when the wait ends without
           // the event: the trigger wakes the session then with a payload that
-          // says so (event-bus-trigger-provider.ts).
+          // says so (event-bus-trigger-provider.ts). Only an agent whose
+          // policy asks for them gives them.
           ...(parsed.waitingFor ? { waitingFor: parsed.waitingFor } : {}),
           ...(parsed.deadlineMs !== undefined
             ? { deadline: new Date(parsed.deadlineMs).toISOString() }
@@ -176,15 +170,7 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
         },
         parsed,
       ),
-    };
-    const consent = validateConsentWatch(createArgs.trigger, createArgs.args);
-    if ("error" in consent) throw new Error(consent.error);
-    if (consent.watch && !deps.prepareConsentWait)
-      throw new Error("This turn cannot defer Computer Use.");
-    const bind = consent.watch && (await deps.prepareConsentWait?.(consent.watch));
-    const data = bind
-      ? await registeringConsentWait.run(bind, () => deps.createRoutine(createArgs))
-      : await deps.createRoutine(createArgs);
+    });
     const routineId = (data as { routineId?: string } | null | undefined)?.routineId;
     return {
       ok: true,

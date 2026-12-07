@@ -358,15 +358,12 @@ describe("who an input turn acts for", () => {
     expect(s.mixed).toEqual([a.turnId]);
   });
 
-  it("withdraws Computer Use authority when a routine steers a guardian's turn", async () => {
+  it("marks a guardian's turn of mixed origin when a routine steers it", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);
     await s.queue.beforeSend(a.turnId);
     s.queue.ready(a.turnId);
-    s.queue.submit(
-      { inputId: "b", prompt: "resume" },
-      { actor: guardian, initiatedBy: "system", resumeRoutineId: "routine" },
-    );
+    s.queue.submit({ inputId: "b", prompt: "resume" }, { actor: guardian, initiatedBy: "system" });
     await tick();
     expect(s.mixedSources).toEqual([a.turnId]);
     expect(s.mixed).toEqual([]);

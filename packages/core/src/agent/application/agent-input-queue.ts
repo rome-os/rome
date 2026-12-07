@@ -66,11 +66,13 @@ function turnOrigin(options: QueueOptions): "user" | "system" | undefined {
 }
 
 function sameSource(a: QueueOptions, b: QueueOptions): boolean {
-  return turnOrigin(a) === turnOrigin(b) && a.resumeRoutineId === b.resumeRoutineId;
+  return turnOrigin(a) === turnOrigin(b);
 }
 
 interface Entry {
   input: AgentTurnInput & { inputId: string };
+  /** Arrival order: a later input has a higher number. */
+  arrival: number;
   options: QueueOptions;
   priority: InputPriority;
   state: AgentInputState;
@@ -90,6 +92,8 @@ interface ActiveInputTurn {
   mixed: boolean;
   /** Who the turn acts for while it is not mixed. */
   actor: SendTurnOptions["actor"];
+  /** The latest-arrived input the turn has taken in. */
+  newest: Entry;
 }
 
 /**
@@ -104,6 +108,7 @@ export class AgentInputQueue {
   /** What a superseded turn hands the next turn. */
   private carried: Carried<Entry> = NOTHING_CARRIED;
   private entries = new Map<string, Entry>();
+  private arrivals = 0;
   private closed = false;
 
   constructor(
@@ -139,6 +144,7 @@ export class AgentInputQueue {
     });
     const entry: Entry = {
       input,
+      arrival: ++this.arrivals,
       options,
       priority: options.priority ?? "next",
       state: "queued",
@@ -173,6 +179,20 @@ export class AgentInputQueue {
     return this.active?.handle.id === turnId;
   }
 
+  /**
+   * The id of the latest-arrived input running turn `turnId` has taken in:
+   * one it started from or was prompted with, or a steer the model accepted.
+   * Undefined for a turn this queue is not running.
+   */
+  newestInput(turnId: string): string | undefined {
+    const active = this.active;
+    return active?.handle.id === turnId ? active.newest.input.inputId : undefined;
+  }
+
+  private takeIn(active: ActiveInputTurn, entry: Entry): void {
+    if (entry.arrival > active.newest.arrival) active.newest = entry;
+  }
+
   private start(first: Entry): void {
     const { turn, queued } = startInputTurn(first, this.queued, this.carried);
     this.queued = queued;
@@ -191,7 +211,14 @@ export class AgentInputQueue {
       ),
       { ...(mixed ? rest : first.options), ...(mixedSource && { mixedInputSource: true }) },
     );
-    this.active = { handle, turn, mixed, actor: mixed ? undefined : first.options.actor };
+    const newest = joined.reduce((a, b) => (b.arrival > a.arrival ? b : a), first);
+    this.active = {
+      handle,
+      turn,
+      mixed,
+      actor: mixed ? undefined : first.options.actor,
+      newest,
+    };
     // The first input lands before the rest, so its reader sees the turn first.
     for (const part of [first, ...turn.prompted.filter((part) => part !== first)]) {
       part.turnId = handle.id;
@@ -222,7 +249,10 @@ export class AgentInputQueue {
     await this.update(entry, event.state);
     const active = this.active;
     if (active?.handle.id !== turnId) return;
-    if (event.state === "consumed") entry.land(active.handle);
+    if (event.state === "consumed") {
+      entry.land(active.handle);
+      if (active.turn.steered.includes(entry)) this.takeIn(active, entry);
+    }
     if (event.state === "queued") {
       // sendUserInput(inputId) will adopt the retained input, never enqueue a second copy.
       const retained = retain(active.turn, entry, this.queued);
@@ -276,6 +306,7 @@ export class AgentInputQueue {
           await this.update(entry, "queued");
           if (this.active !== active && !this.active && !this.closed) this.startNext();
         } else {
+          if (this.active === active) this.takeIn(active, entry);
           await this.update(entry, "accepted");
         }
       } catch (error) {

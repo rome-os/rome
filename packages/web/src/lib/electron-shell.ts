@@ -185,12 +185,20 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  /** The helper's Computer Use switch, or null while the helper does not answer. Older apps omit it. */
+  computerUseSwitch?: boolean | null;
+  /** Whether the helper admits programs other than the Rome app, or null while it does not answer. Older apps omit it. */
+  computerUseAllowAnyCaller?: boolean | null;
 };
 
 export interface DesktopMacPermissionsBridge {
   getAll(): Promise<MacPermissions>;
   request(id: MacPermissionId): Promise<void>;
   openSystemSettings(id: MacPermissionId): Promise<void>;
+  /** Turns the helper's Computer Use switch on or off. Needs a click. Older apps lack it. */
+  setComputerUse?(on: boolean): Promise<void>;
+  /** Turning it on asks for Touch ID or the login password on the Mac. Needs a click. Older apps lack it. */
+  setAllowAnyCaller?(on: boolean): Promise<void>;
   onChange(callback: (status: MacPermissions) => void): () => void;
 }
 

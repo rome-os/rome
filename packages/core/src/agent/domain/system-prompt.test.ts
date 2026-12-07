@@ -256,32 +256,29 @@ describe("the prompts and device connections", () => {
       { ...material, charter: "", identity: "" },
     );
     expect(prompt).toContain("call system:use_computer through execute_action");
-    expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`/);
+    expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`.*`release`/);
     expect(prompt).toContain("`screenshot: true` to see the PNG inline");
     expect(prompt).toContain(
-      "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
+      "On `window_occluded`, follow `reason`. When present, `occluder` identifies the window in the way.",
     );
     for (const term of [
-      "operation request_access",
-      "scopeId",
-      "consent_required",
-      "pending_consent",
-      "needs_system_permission",
-      "guideOpened",
-      "rome-node computer-use setup",
-      "computer.consent.changed",
-      "deviceId",
-      "requestId",
-      "event.afterRevision",
-      "event.expiresInMs",
-      "authorized",
-      "consent_denied",
-      "consent_expired",
-      "permissions_expired",
-      "cancelled",
-      "not_found",
+      "`active`",
+      "`not_admitted`",
+      "`switch_off`",
+      "`needs_system_permission`",
+      "`guideOpened`",
+      "`blocked_app`",
+      "`busy`",
+      "`lease_ended`",
+      "`upgrade_required`",
+      "`stopped`",
+      "`restarted`",
+      "`capped`",
+      "ask the guardian to send a new message",
     ])
       expect(prompt).toContain(term);
+    for (const gone of ["request_access", "requestId", "pending_consent", "computer.consent"])
+      expect(prompt).not.toContain(gone);
     expect(prompt).toContain(
       "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
     );
