@@ -3,8 +3,12 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { leaseEndReasons, refusalOrder } from "./contract.js";
+import { helperRefusalOrder, leaseEndReasons } from "./contract.js";
 import { FAKE_HELPER_LIMITS, FakeHelper } from "./test-support/fake-helper.js";
+import {
+  fakeHelperMismatches,
+  type WireFixture as Fixture,
+} from "./test-support/wire-conformance.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import { HelperConnection } from "./helper-client.js";
 import { type JsonObject, makeRequest, type Method, parseMessage } from "./protocol.js";
@@ -30,7 +34,7 @@ const wire = JSON.parse(
 describe("the host's codec against the helper wire fixture", () => {
   it("speaks the fixture's protocol, limits and orders", () => {
     expect(wire.protocol).toBe(2);
-    expect(wire.refusalOrder).toEqual([...refusalOrder]);
+    expect(wire.refusalOrder).toEqual([...helperRefusalOrder]);
     expect(wire.leaseEndReasons).toEqual([...leaseEndReasons]);
     expect(wire.limits).toEqual(FAKE_HELPER_LIMITS);
   });
@@ -141,7 +145,6 @@ describe("the fake helper against the helper wire fixture", () => {
     expect(outcomes).toEqual([
       ["r1", "reply"],
       ["r2", "reply"],
-      ["r3", "reply"],
       ["r4", "reply"],
       ["r5", "not_admitted"],
       ["r6", "not_admitted"],
@@ -156,7 +159,6 @@ describe("the fake helper against the helper wire fixture", () => {
   it("refuses an unadmitted caller everything but asking, and asks once per decline", async () => {
     const fake = await start();
     const socketPath = join(dir, "run", "helper.sock");
-    fake.settings.switch = false;
     fake.setPermission("screenRecording", false);
     const caller = { kind: "cli" as const, version: "1.0.0" };
     const verifyPeer = async () => {};
@@ -179,5 +181,74 @@ describe("the fake helper against the helper wire fixture", () => {
       "not_admitted",
       "not_admitted",
     ]);
+  });
+});
+
+describe("the fake helper's conformance check", () => {
+  const copy = () => structuredClone(wire) as unknown as Fixture;
+
+  it("finds no difference between the fake and the fixture", async () => {
+    expect(await fakeHelperMismatches(copy())).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a reply field",
+      (fixture: Fixture) => {
+        const state = fixture.replies.find((reply) => reply.method === "state")!;
+        (state.message.result as Record<string, unknown>).lease = "active";
+      },
+      "replies[1]",
+    ],
+    [
+      "a failure's extra",
+      (fixture: Fixture) => {
+        const limited = fixture.failures.find((failure) => failure.code === "rate_limited")!;
+        (limited.message.error as Record<string, unknown>).retryAfterMs = 300_000;
+      },
+      "failures[3]",
+    ],
+    [
+      "an event",
+      (fixture: Fixture) => {
+        fixture.events.find(({ message }) => message.event === "lease_ended")!.message.reason =
+          "sleep";
+      },
+      "events[1]",
+    ],
+    [
+      "the side a version mismatch names",
+      (fixture: Fixture) => {
+        (fixture.versionMismatch[0].reply.error as Record<string, unknown>).update = "helper";
+      },
+      "versionMismatch[0]",
+    ],
+    [
+      "a limit",
+      (fixture: Fixture) => {
+        fixture.limits.idleMs = 600_000;
+      },
+      "limits",
+    ],
+    [
+      "the refusal order",
+      (fixture: Fixture) => {
+        fixture.refusalOrder.reverse();
+      },
+      "refusalOrder",
+    ],
+    [
+      "by adding a failure",
+      (fixture: Fixture) => {
+        const message = { v: 2, id: "r9", ok: false, error: { code: "busy" } };
+        fixture.failures.push({ id: "r9", code: "busy", message });
+      },
+      "failures[5]: no scenario produces it",
+    ],
+  ])("fails when the fixture changes %s without the fake", async (_name, mutate, where) => {
+    const fixture = copy();
+    mutate(fixture);
+    const mismatches = await fakeHelperMismatches(fixture);
+    expect(mismatches.some((mismatch) => mismatch.startsWith(where))).toBe(true);
   });
 });

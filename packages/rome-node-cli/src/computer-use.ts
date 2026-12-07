@@ -3,7 +3,7 @@ import type { ComputerUseHostOptions, HelperState } from "@rome-os/node-core/hos
 type Host = typeof import("@rome-os/node-core/host");
 
 export interface ComputerUseCommand {
-  command: "setup" | "on" | "off" | "allow-any-caller";
+  command: "setup" | "allow-any-caller";
   on?: boolean;
   locale?: string;
 }
@@ -33,7 +33,6 @@ export function parseComputerUse(positionals: string[], locale?: string): Comput
   if (command === "setup" && positionals.length === 2) return { command, locale };
   if (locale !== undefined)
     throw new Error("--locale is only supported by rome-node computer-use setup.");
-  if ((command === "on" || command === "off") && positionals.length === 2) return { command };
   if (
     command === "allow-any-caller" &&
     positionals.length === 3 &&
@@ -45,7 +44,6 @@ export function parseComputerUse(positionals: string[], locale?: string): Comput
 
 function describe(state: Partial<HelperState>) {
   const lines: string[] = [];
-  if (state.switch !== undefined) lines.push(`Computer Use: ${state.switch ? "on" : "off"}`);
   if (state.allowAnyCaller !== undefined)
     lines.push(`Allow any caller: ${state.allowAnyCaller ? "on" : "off"}`);
   if (state.permissions)
@@ -100,7 +98,7 @@ function explain(error: unknown): Error {
 
 /**
  * Runs a `rome-node computer-use` command against the helper of this Mac user. Setup stages the
- * helper and its launch agent first. The other commands talk to a helper already running.
+ * helper and its launch agent first. allow-any-caller talks to a helper already running.
  */
 export async function runComputerUse(
   { command, on, locale }: ComputerUseCommand,
@@ -126,25 +124,19 @@ export async function runComputerUse(
       caller: { kind: "cli", version },
       locale,
       signal,
-      allowUnadmitted: command !== "setup" && command !== "on",
+      allowUnadmitted: command !== "setup",
     });
     try {
       if (command === "allow-any-caller") {
         out(describe(await connection.call("allow_any_caller", { on: on! }, { signal })));
         return;
       }
-      if (command === "off") {
-        out(describe(await connection.call("set_switch", { on: false }, { signal })));
-        return;
-      }
-      const state = await connection.call("set_switch", { on: true }, { signal });
-      if (command === "setup") {
-        const guide = await connection.call("open_permission_guide", undefined, { signal });
-        if (guide.opened)
-          out(
-            "Follow the Rome Computer Use guide in System Settings to grant the missing permissions.\n",
-          );
-      }
+      const state = await connection.call("state", undefined, { signal });
+      const guide = await connection.call("open_permission_guide", undefined, { signal });
+      if (guide.opened)
+        out(
+          "Follow the Rome Computer Use guide in System Settings to grant the missing permissions.\n",
+        );
       out(describe(state));
     } finally {
       connection.close();

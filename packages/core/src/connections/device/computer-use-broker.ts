@@ -135,8 +135,17 @@ function isObject(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+// A Mac whose device switch is off runs the limited host, which says so in `system.info` and
+// answers every other action with `computer_use_off`.
+const switchOff = {
+  status: "switch_off",
+  reason:
+    'Computer use is off for this Mac. Ask the guardian to turn on "Computer use" for this Mac in the Rome Mac app\'s settings, or "Allow remote execution" in the rome-node Web UI when rome-node connects it.',
+};
+
 /** The refusal or failure as the agent reads it: the host's code, its message and details. */
 function refusal(response: Extract<DeviceRunResult, { ok: false }>): Result {
+  if (response.code === "computer_use_off") return switchOff;
   const status = /^[a-z_]+$/.test(response.code) ? response.code : "device_error";
   const reason = response.message || "The Mac could not complete this operation.";
   const { stopMark: _mark, ...details } = isObject(response.details) ? response.details : {};
@@ -220,6 +229,7 @@ export class ComputerUseBroker {
     const { devices, marks } = this.deps;
     const info = await devices.runAction(deviceId, "system.info", {});
     if (!info.ok) return refusal(info);
+    if (isObject(info.result) && info.result.computerUse === false) return switchOff;
     const capability = computerUseCapabilityOf(info);
     const refused = protocolRefusal(capability);
     if (refused) return refused;

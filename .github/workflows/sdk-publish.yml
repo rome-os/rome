@@ -99,6 +99,7 @@ jobs:
           notarize: "true"
           certificate: ${{ secrets.CSC_LINK }}
           certificate-password: ${{ secrets.CSC_KEY_PASSWORD }}
+          provisioning-profile: ${{ secrets.MAC_COMPUTER_USE_PROVISIONING_PROFILE }}
           api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           api-issuer: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           api-key: ${{ secrets.APP_STORE_CONNECT_P8_CONTENT }}

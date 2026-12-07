@@ -28,31 +28,16 @@ export function createHelperSetup(options: HelperSetupOptions): HelperSetup {
   async function setUp(): Promise<boolean> {
     try {
       const staged = await stageHelper(options);
-      const installed = await (options.installAgent ?? installLaunchAgent)({
+      await (options.installAgent ?? installLaunchAgent)({
         homeDir: options.homeDir,
         restart: staged.replaced,
         execFile,
       });
-      if (staged.replaced || installed) await migrateOldGrants(staged.path);
       return true;
     } catch (error) {
       options.log.error(`Computer Use helper unavailable: ${error}`);
       return false;
     }
-  }
-
-  /**
-   * Removes the macOS permissions of the helper's old bundle identifier, which helper builds
-   * that admit any program still carry. The new helper does it, since it knows that identifier.
-   */
-  async function migrateOldGrants(app: string) {
-    await execFile(join(app, HELPER_EXECUTABLE), ["--migrate-old-grants"], {
-      timeout: 15_000,
-      killSignal: "SIGKILL",
-      encoding: "utf8",
-    }).catch((error) => {
-      options.log.warn(`Could not remove the old Computer Use helper's permissions: ${error}`);
-    });
   }
 
   return {

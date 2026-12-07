@@ -1113,27 +1113,29 @@ inside the calling app's bundle.
 
 The helper admits a connection from the same macOS user. The Rome app is
 admitted by its signature. Any other program, including `rome-node`, is admitted
-only while **Allow any caller** is on. The Computer Use switch and Allow any
-caller are kept in the data-protection keychain under Rome's access group.
+only while **Allow any caller** is on. Allow any caller is kept in the
+data-protection keychain under Rome's access group. The helper has no switch of
+its own: granting it Accessibility and Screen Recording turns Computer Use on.
 
 ```sh
 rome-node computer-use setup [--locale <tag>]
-rome-node computer-use on
-rome-node computer-use off
 rome-node computer-use allow-any-caller on|off
 ```
 
-`setup` installs or updates the helper, turns Computer Use on, and opens the
-macOS permission guide when Accessibility or Screen Recording is missing.
-`--locale` sets the guide's language. Turning Computer Use off, or Allow any
-caller off, needs nothing. Turning Allow any caller on asks for Touch ID or the
-login password on the Mac. After a cancel, a program that is not admitted can
-ask again at most once every 10 minutes, counted for the whole helper.
+`setup` installs or updates the helper, starts it, and opens the macOS
+permission guide when Accessibility or Screen Recording is missing. `--locale`
+sets the guide's language. Turning Allow any caller off needs nothing. Turning
+it on asks for Touch ID or the login password on the Mac. After a cancel, a
+program that is not admitted can ask again at most once every 10 minutes,
+counted for the whole helper.
 
-In the Rome app, **Settings › This Mac** turns Computer Use on and off and
-changes Allow any caller. Turn on **Rome Computer Use** in the Accessibility and
-Screen Recording panes of System Settings. If the app is missing from the list,
-drag it from the guide into System Settings.
+In the Rome app, **Settings › This Mac** opens the permission guide and changes
+Allow any caller. Turn on **Rome Computer Use** in the Accessibility and Screen
+Recording panes of System Settings. If the app is missing from the list, drag it
+from the guide into System Settings. The device switch, **Computer use** in the
+Rome app's settings or **Allow remote execution** in the `rome-node` Web UI,
+turns every remote action on this Mac on or off. While it is off, the host runs
+in limited mode and Core reports Window Control calls as `switch_off`.
 
 ### Capability and actions
 
@@ -1145,8 +1147,7 @@ drag it from the guide into System Settings.
 ```
 
 `state` is `off` when the helper is unavailable or does not admit the host,
-`not_set_up` while the switch is off, `needs_permission` while a macOS permission
-is missing, and `on` otherwise. `stopMark` is the helper's current stop mark
+`needs_permission` while a macOS permission is missing, and `on` otherwise. `stopMark` is the helper's current stop mark
 when the host knows it. Reading the capability never installs or starts the helper.
 
 Every action's arguments carry `protocol: 2`. Window actions also carry a
@@ -1177,14 +1178,15 @@ A call from another connection or chat while the lease is held gets `busy`,
 with nothing about the holder. Each Rome instance's calls arrive over their own
 helper connection. A lease ends after 30 minutes without a successful observe
 or action, after 4 hours since the first lease after the turn's newest guardian
-message, on release, Stop, a lost permission, the switch turning off, sleep, a
-disconnect, or a helper restart. Its bindings go with it, and the next call
+message, on release, Stop, a lost permission, sleep, a disconnect (turning the device
+switch off disconnects the host), or a helper restart. Its bindings go with it, and the next call
 fails once with `lease_ended` and a `reason`.
 
 A call that cannot run is refused with the first reason that applies:
 `not_admitted`, `switch_off`, `stopped` or `restarted`, `needs_system_permission`
-(with `missing` and `guideOpened`), `blocked_app`, `capped`, then `busy`. The
-helper opens the permission guide once per lease attempt.
+(with `missing` and `guideOpened`), `blocked_app`, `capped`, then `busy`.
+`switch_off` is Core's answer for a Mac whose device switch is off. The helper
+makes every other refusal and opens the permission guide once per lease attempt.
 
 The helper sets a new random **stop mark** at every menu-bar Stop and every
 start. A lease starts only for a call whose `mark` is the current one: an older

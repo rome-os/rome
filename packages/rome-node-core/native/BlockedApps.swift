@@ -26,7 +26,7 @@ enum BlockedApps {
 
     // The helper checks these before it reads a window or sends it input. Nothing on the Mac changes the list.
     static let bundles: Set<String> = [
-        "com.rome.desktop", bundleIdentifier, "com.rome.computer-use",
+        "com.rome.desktop", bundleIdentifier,
         "com.apple.ScreenContinuity",
         "com.apple.keychainaccess",
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",

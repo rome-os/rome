@@ -1,7 +1,7 @@
 # macOS Computer Use helper
 
 The standalone arm64 bundle is `Rome Computer Use.app` with bundle ID
-`com.rome.computer-use.helper`. Its executable is `Contents/MacOS/RomeComputerUse`.
+`com.rome.computer-use`. Its executable is `Contents/MacOS/RomeComputerUse`.
 It uses public Accessibility and ScreenCaptureKit APIs on macOS 14 or later.
 The design is in [Computer Use](../../../docs/design/computer-use.md) and
 [the ADR](../../../docs/adrs/the-mac-helper-decides-computer-use-access.md).
@@ -28,33 +28,26 @@ tests check the same file, so a change to the wire format changes both.
 
 `verify` requires a valid Apple signature. `verify --self-test-build` checks
 the bundle structure without requiring a signature. `verify --release`
-requires a Developer ID Application signature, a stapled notarization ticket,
-and a designated requirement that names the bundle's generation.
+requires a Developer ID Application signature with Rome's team and a stapled
+notarization ticket.
 
 Build a production bundle with `build --identity 'Apple signing identity'`.
-The script signs the helper with this designated requirement:
-
-```text
-identifier "com.rome.computer-use.helper" and anchor apple generic
-and certificate leaf[subject.OU] = "<team>" and info[RomeHelperGeneration] = "<generation>"
-```
-
-`RomeHelperGeneration` comes from `Info.plist`. macOS grants Accessibility and
-Screen Recording to the designated requirement. Raising the generation leaves
-every older helper without those grants, at the cost of one more grant by the
-person. Raise it to retire a helper build found unsafe.
+The helper keeps the bundle ID of earlier builds, so the person's
+Accessibility and Screen Recording grants survive an update. Earlier builds
+keep those grants too. See the accepted limits in the
+[design](../../../docs/design/computer-use.md#accepted-limits).
 
 The team is `4YWXB26F39`, compiled into the helper from `HelperTeam.swift`.
 For a local signing team, pass `--team TEAMID`. The script then compiles a
-replacement for that file and names the team in the designated requirement.
+replacement for that file.
 The helper never reads its team from the environment, its arguments, or files.
 
 The helper stores its settings in the data-protection Keychain, which needs a
 `com.apple.application-identifier` entitlement. Pass `--provisioning-profile PATH`
-with a macOS profile for `<team>.com.rome.computer-use.helper`, or a wildcard
+with a macOS profile for `<team>.com.rome.computer-use`, or a wildcard
 profile of that team. The script embeds the profile and signs with that
 application identifier. Without the entitlement, the Keychain refuses the
-item, so the switch and Allow any caller read as off and cannot turn on.
+item, so Allow any caller reads as off and cannot turn on.
 
 The default output is under `.scratch/rome-node-native/`. Use `--app PATH` to
 select an output named `Rome Computer Use.app`. Use
@@ -102,19 +95,7 @@ Other entry points of the signed bundle:
 | `--agent` | Serve callers as the launch agent |
 | `--setup-permissions [all\|accessibility\|screen-recording] [--locale TAG]`, or none | Open the permission guide |
 | `--check-permissions` | Print `{"accessibility":bool,"screenRecording":bool}` |
-| `--migrate-old-grants` | Reset the old identifier's grants and print the outcome |
 | `--execute-approved DIR PID` | Run window operations for the helper with that PID (see [Permissions](#permissions)) |
-
-## Migrate old grants
-
-Helper builds before the generation used the bundle ID `com.rome.computer-use`.
-Those builds admit whichever program launches them, so the person's grants
-must not cover them. Setup runs `--migrate-old-grants`, which calls
-`tccutil reset Accessibility com.rome.computer-use` and
-`tccutil reset ScreenCapture com.rome.computer-use`. It prints
-`{"accessibility":bool,"screenRecording":bool}`, where `true` means `tccutil`
-succeeded. When a reset fails, setup asks the person to remove the old entry
-in System Settings.
 
 ## Admission
 
@@ -136,10 +117,10 @@ and certificate leaf[subject.OU] = "<team>" and info[RomeCallerAdmission] = "1"
 The audit token names one process generation, so a PID reused after `exec`
 cannot pass for the app. Every request checks the peer's identity again.
 
-A connection that is not admitted may call only `hello`, `allow_any_caller`
-and `set_switch` with `on: false`. Every other method gets `not_admitted`
-and nothing else. It learns nothing about the switch, the permissions or the
-lease, and it cannot open the permission guide.
+A connection that is not admitted may call only `hello` and
+`allow_any_caller`. Every other method gets `not_admitted` and nothing else.
+It learns nothing about the permissions or the lease, and it cannot open the
+permission guide.
 
 ### Allow any caller
 
@@ -158,25 +139,23 @@ every program the person runs will be able to use Computer Use.
 
 ### Settings
 
-The Computer Use switch, Allow any caller and the decline live in one
-data-protection Keychain item:
+Allow any caller and its decline live in one data-protection Keychain item.
+The helper has no other setting: once it has Accessibility and Screen
+Recording, Computer Use is on.
 
 | Attribute | Value |
 | --- | --- |
-| Access group | `<team>.com.rome.computer-use.helper` |
-| Service | `com.rome.computer-use.helper.settings` |
+| Access group | `<team>.com.rome.computer-use` |
+| Service | `com.rome.computer-use.settings` |
 | Account | `settings` |
-| Value | `{"switch":bool,"allowAnyCaller":bool,"declined":bool}` |
+| Value | `{"allowAnyCaller":bool,"declined":bool}` |
 
 Every query names the access group and the data-protection Keychain. Another
 program of the same user cannot write an item that the helper reads, because
 it cannot use the helper's access group. A missing, unreadable or malformed
-item reads as everything off. Turning the switch or Allow any caller off takes
-effect even when the Keychain write fails. Turning either one on takes effect
-only once the write succeeds.
-
-`set_switch` with `on: true` needs an admitted connection. With `on: false`
-it works from any connection and ends the lease with `switch_off`.
+item reads as Allow any caller off. Turning Allow any caller off takes effect
+even when the Keychain write fails. Turning it on takes effect only once the
+write succeeds.
 
 ## Leases
 
@@ -196,12 +175,11 @@ Every window call carries a `lease` object:
 A call is refused with the first reason that applies, in this order, for the holder too:
 
 1. `not_admitted`
-2. `switch_off`
-3. `stopped` when the call's mark is one this helper issued before its current mark, or `restarted` when this helper never issued it (an empty mark included)
-4. `needs_system_permission`, with `missing` and `guideOpened`
-5. `blocked_app`
-6. `capped`
-7. `busy`
+2. `stopped` when the call's mark is one this helper issued before its current mark, or `restarted` when this helper never issued it (an empty mark included)
+3. `needs_system_permission`, with `missing` and `guideOpened`
+4. `blocked_app`
+5. `capped`
+6. `busy`
 
 `busy` names nobody, even for a call from another connection that names the
 holder's chat. When a lease ended, the holder's next window call fails once
@@ -235,7 +213,6 @@ A lease ends with one of these reasons:
 | `released` | The holder called `release`. |
 | `stopped` | The person pressed **Stop**. |
 | `permission_lost` | A permission went missing during the lease. |
-| `switch_off` | The switch turned off. |
 | `sleep` | The Mac slept, the screens slept, the screen locked, or the session switched away. |
 | `disconnected` | The holder's connection closed, or the helper stopped. |
 | `not_admitted` | Allow any caller was revoked for a caller admitted through it. |
@@ -246,8 +223,8 @@ After an end other than `stopped`, a restart or the cap, the same turn's next
 call can start a lease again.
 
 While a lease is held, the menu bar shows that Rome is in control and offers
-**Stop**. While the switch or Allow any caller is on, the menu also turns the
-switch off and stops allowing any program.
+**Stop**. While Allow any caller is on, the menu also stops allowing any
+program.
 
 ## Blocked apps
 
@@ -338,8 +315,7 @@ known. Window titles stay private.
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `hello` | `protocol: 2`, `caller: {kind: "rome_app"\|"cli"\|"other", version}`, optional `locale` | `protocol`, `helperVersion`, `helperBuild`, `admitted: true`, `via: "rome_app"\|"any_caller"`, `stopMark` |
-| `state` | | `switch`, `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
-| `set_switch` | `on` | The `state` result, or `{switch: false}` for a caller that is not admitted |
+| `state` | | `allowAnyCaller`, `permissions: {accessibility, screenRecording}`, `lease: "idle"\|"active"`, `stopMark` |
 | `allow_any_caller` | `on` | The `state` result, or `{allowAnyCaller: false}` for a caller that is not admitted |
 | `open_permission_guide` | | `opened`, `missing` |
 | `windows` | `lease`, optional `application` | `windows` array of eligible windows |
@@ -506,7 +482,7 @@ A call or event batch that crossed the final check can still reach its destinati
 | `upgrade_required` | The caller and the helper speak different protocol versions. `update` names which one to update. |
 | `not_admitted` | The caller is not admitted, or a demoted caller called again |
 | `rate_limited` | An Allow any caller question was asked less than 10 minutes ago. `retryAfterMs` says when to ask again. |
-| `switch_off`, `stopped`, `restarted`, `capped`, `busy` | Lease refusals, in the order above |
+| `stopped`, `restarted`, `capped`, `busy` | Lease refusals, in the order above |
 | `needs_system_permission` | A permission is missing. `missing` lists it and `guideOpened` reports the guide. |
 | `blocked_app` | The target window belongs to a blocked app |
 | `lease_ended` | The lease ended. `reason` gives the end reason. |

@@ -90,7 +90,6 @@ struct LeaseTicket: @unchecked Sendable {
 
 struct BrokerStatus: Equatable, Sendable {
     var leaseActive = false
-    var switchOn = false
     var allowAnyCaller = false
 }
 
@@ -166,7 +165,7 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     var status: BrokerStatus {
-        locked { BrokerStatus(leaseActive: lease != nil, switchOn: settings.switchOn, allowAnyCaller: settings.allowAnyCaller) }
+        locked { BrokerStatus(leaseActive: lease != nil, allowAnyCaller: settings.allowAnyCaller) }
     }
 
     var blockedOrigins: Set<BlockedOrigin> { locked { origins } }
@@ -174,7 +173,7 @@ final class AccessBroker: @unchecked Sendable {
     var stopMark: String { locked { currentMark } }
 
     private func statusChanged() {
-        let status = BrokerStatus(leaseActive: lease != nil, switchOn: settings.switchOn, allowAnyCaller: settings.allowAnyCaller)
+        let status = BrokerStatus(leaseActive: lease != nil, allowAnyCaller: settings.allowAnyCaller)
         onStatus?(status)
     }
 
@@ -211,7 +210,7 @@ final class AccessBroker: @unchecked Sendable {
 
     // Turning something off takes effect in memory even when the keychain write fails.
     private func store(_ next: HelperSettings) throws {
-        let safer = (!next.switchOn || settings.switchOn) && (!next.allowAnyCaller || settings.allowAnyCaller)
+        let safer = !next.allowAnyCaller || settings.allowAnyCaller
         do {
             try environment.store.write(next)
             settings = next
@@ -285,25 +284,9 @@ final class AccessBroker: @unchecked Sendable {
         _ = try locked { try admittedCaller(id) }
         let permissions = environment.permissions.snapshot(maxAge: 3)
         return locked {
-            ["switch": settings.switchOn, "allowAnyCaller": settings.allowAnyCaller, "permissions": permissions.result,
+            ["allowAnyCaller": settings.allowAnyCaller, "permissions": permissions.result,
              "lease": lease == nil ? "idle" : "active", "stopMark": currentMark]
         }
-    }
-
-    func setSwitch(_ id: UInt64, on: Bool) throws -> [String: Any] {
-        let isAdmitted: Bool = try locked {
-            let isAdmitted = callers[id].map(admitted) ?? false
-            var next = settings
-            next.switchOn = on
-            guard isAdmitted || !on else { throw Failure("not_admitted") }
-            defer {
-                if !settings.switchOn { endLease("switch_off") }
-                statusChanged()
-            }
-            try store(next)
-            return isAdmitted
-        }
-        return isAdmitted ? try state(id) : ["switch": false]
     }
 
     func allowAnyCaller(_ id: UInt64, on: Bool) throws -> [String: Any] {
@@ -373,7 +356,6 @@ final class AccessBroker: @unchecked Sendable {
         expire()
         let holder = Holder(connection: id, chat: claim.chat)
         if let reason = notices.removeValue(forKey: holder) { throw Failure.leaseEnded(reason) }
-        guard settings.switchOn else { throw Failure("switch_off") }
         if let failure = markFailure(claim.mark) { throw failure }
         return caller
     }
@@ -517,16 +499,6 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     func sleep() { locked { endLease("sleep") } }
-
-    func turnSwitchOff() {
-        locked {
-            var next = settings
-            next.switchOn = false
-            try? store(next)
-            endLease("switch_off")
-            statusChanged()
-        }
-    }
 
     func revokeAnyCaller() {
         locked {

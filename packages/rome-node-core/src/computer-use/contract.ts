@@ -23,7 +23,11 @@ export const leaseActions = computerUseActions.filter(
   (action): action is Exclude<ComputerUseAction, "computer.watch"> => action !== "computer.watch",
 );
 
-/** Why the helper refused a call, in the order it checks them. */
+/**
+ * Why a call was refused, in the order Core reports them. `switch_off` is the device switch: a Mac
+ * with it off runs the limited host, which answers `computer_use_off`, and Core reports that as
+ * `switch_off`. The helper makes every other refusal.
+ */
 export const refusalOrder = [
   "not_admitted",
   "switch_off",
@@ -36,19 +40,21 @@ export const refusalOrder = [
 ] as const;
 export type Refusal = (typeof refusalOrder)[number];
 
+/** The refusals the helper makes, in the order it checks them. */
+export const helperRefusalOrder = refusalOrder.filter((refusal) => refusal !== "switch_off");
+
 export const leaseEndReasons = [
   "session_expired",
   "released",
   "stopped",
   "permission_lost",
-  "switch_off",
   "sleep",
   "disconnected",
   "not_admitted",
 ] as const;
 export type LeaseEndReason = (typeof leaseEndReasons)[number];
 
-export const capabilityStates = ["off", "not_set_up", "needs_permission", "on"] as const;
+export const capabilityStates = ["off", "needs_permission", "on"] as const;
 export type CapabilityState = (typeof capabilityStates)[number];
 
 /**

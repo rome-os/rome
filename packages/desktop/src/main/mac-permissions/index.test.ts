@@ -26,12 +26,10 @@ rs.mock("electron", () => ({
 
 function setup({
   enabled = true,
-  optedIn = false,
   cached,
   confirmed = cached === true,
 }: {
   enabled?: boolean;
-  optedIn?: boolean;
   cached?: boolean;
   confirmed?: boolean;
 } = {}) {
@@ -46,26 +44,14 @@ function setup({
   const computerUse = {
     status: rs.fn(() => ({
       enabled,
-      switchOn: optedIn,
       allowAnyCaller: false as boolean | undefined,
       helperPresent: true,
       permissionResult: cached,
       permissionsGranted: cached === true,
-      state: !enabled
-        ? ("off" as const)
-        : !optedIn
-          ? ("not_set_up" as const)
-          : cached
-            ? ("on" as const)
-            : ("needs_permission" as const),
+      state: !enabled ? ("off" as const) : cached ? ("on" as const) : ("needs_permission" as const),
     })),
     grantConfirmed: rs.fn(() => confirmed),
-    setup: rs.fn(async () => {
-      optedIn = true;
-    }),
-    setSwitch: rs.fn(async (on: boolean) => {
-      optedIn = on;
-    }),
+    setup: rs.fn(async () => {}),
     setAllowAnyCaller: rs.fn(async () => {}),
     refreshPermissions: rs.fn(async () => {}),
     onChange: rs.fn(() => unsubscribe),
@@ -92,8 +78,8 @@ afterEach(() => {
   rs.useRealTimers();
 });
 
-it("reads without prompting or touching the Computer Use helper before opt-in", () => {
-  const { settings, computerUse } = setup();
+it("reads without prompting or touching the Computer Use helper", () => {
+  const { settings, computerUse } = setup({ cached: false });
   const watch = watchMacPermissions(settings, computerUse, rs.fn());
   expect(watch.getAll()).toEqual({
     notifications: "unknown",
@@ -103,7 +89,6 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
     shareSelection: "off",
     computerUse: "off",
     computerUseDeviceEnabled: true,
-    computerUseSwitch: false,
     computerUseAllowAnyCaller: false,
   });
   watch.onFocus();
@@ -201,7 +186,7 @@ it("polls Accessibility after an explicit request and reads the persisted grant 
   reopened.dispose();
 });
 
-it("runs the Computer Use guide on opt-in and stops polling when both grants are ready", async () => {
+it("runs the Computer Use guide on request and stops polling when both grants are ready", async () => {
   const { settings, computerUse, unsubscribe, grantComputerUse } = setup();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
@@ -219,7 +204,7 @@ it("runs the Computer Use guide on opt-in and stops polling when both grants are
 });
 
 it("bounds Computer Use polling and reopens the guide when access needs to be granted again", async () => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: false, confirmed: true });
+  const { settings, computerUse } = setup({ cached: false, confirmed: true });
   const watch = watchMacPermissions(settings, computerUse, rs.fn());
   expect(watch.getAll().computerUse).toBe("denied");
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
@@ -244,7 +229,7 @@ it("bounds Computer Use polling and reopens the guide when access needs to be gr
 });
 
 it("returns to off when the first grant expires or fails", async () => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: false });
+  const { settings, computerUse } = setup({ cached: false });
   const watch = watchMacPermissions(settings, computerUse, rs.fn());
   expect(watch.getAll().computerUse).toBe("off");
   await watch.request("computerUse");
@@ -260,19 +245,15 @@ it("returns to off when the first grant expires or fails", async () => {
   watch.dispose();
 });
 
-it("changes the helper's switch and Allow any caller and publishes the result", async () => {
-  const { settings, computerUse } = setup({ optedIn: true, cached: true });
+it("changes the helper's Allow any caller and publishes the result", async () => {
+  const { settings, computerUse } = setup({ cached: true });
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
-  await watch.setComputerUse("allowAnyCaller", true);
+  await watch.setAllowAnyCaller(true);
   expect(computerUse.setAllowAnyCaller).toHaveBeenCalledExactlyOnceWith(true);
-  await watch.setComputerUse("switch", false);
-  expect(computerUse.setSwitch).toHaveBeenCalledExactlyOnceWith(false);
-  expect(changed).toHaveBeenLastCalledWith(
-    expect.objectContaining({ computerUse: "off", computerUseSwitch: false }),
-  );
-  computerUse.setSwitch.mockRejectedValueOnce(new Error("not_admitted"));
-  await expect(watch.setComputerUse("switch", true)).rejects.toThrow("not_admitted");
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ computerUse: "on" }));
+  computerUse.setAllowAnyCaller.mockRejectedValueOnce(new Error("not_admitted"));
+  await expect(watch.setAllowAnyCaller(true)).rejects.toThrow("not_admitted");
   watch.dispose();
 });
 
@@ -312,7 +293,7 @@ it("keeps waiting across blur, hide and navigation and resumes updates in the da
 });
 
 it("reads, subscribes and handles focus and show without probing or prompting in the dashboard", async () => {
-  const { settings, computerUse } = setup({ optedIn: true });
+  const { settings, computerUse } = setup();
   const window = new EventEmitter();
   rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
     window as unknown as Electron.BrowserWindow,
@@ -358,7 +339,7 @@ it("reads, subscribes and handles focus and show without probing or prompting in
 });
 
 it("validates permission IPC in the main process and detaches destroyed windows", async () => {
-  const { settings, computerUse } = setup();
+  const { settings, computerUse } = setup({ cached: false });
   const window = new EventEmitter();
   rs.mocked(BrowserWindow.fromWebContents).mockReturnValue(
     window as unknown as Electron.BrowserWindow,
@@ -406,14 +387,11 @@ it("validates permission IPC in the main process and detaches destroyed windows"
   expect(() => request(local, "unknown")).toThrow();
   expect(() => open(local, ["computerUse"])).toThrow();
   expect(computerUse.setup).not.toHaveBeenCalled();
-  const setSwitch = invoke.get("macPermissions:setComputerUse")!;
   const setAllowAnyCaller = invoke.get("macPermissions:setAllowAnyCaller")!;
   expect(() => setAllowAnyCaller(remote, true)).toThrow("not available");
-  expect(() => setSwitch(local, "on")).toThrow();
+  expect(() => setAllowAnyCaller(local, "on")).toThrow();
   await setAllowAnyCaller(local, true);
   expect(computerUse.setAllowAnyCaller).toHaveBeenCalledExactlyOnceWith(true);
-  await setSwitch(local, false);
-  expect(computerUse.setSwitch).toHaveBeenCalledExactlyOnceWith(false);
 
   expect(getAll(local)).toMatchObject({ computerUse: "off" });
   await request(local, "computerUse");

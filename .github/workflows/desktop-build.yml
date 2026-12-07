@@ -151,6 +151,7 @@ jobs:
           notarize: "false"
           certificate: ${{ secrets.CSC_LINK }}
           certificate-password: ${{ secrets.CSC_KEY_PASSWORD }}
+          provisioning-profile: ${{ secrets.MAC_COMPUTER_USE_PROVISIONING_PROFILE }}
 
       - name: Package macOS app (unsigned)
         if: ${{ env.HAS_MAC_SIGNING_SECRETS != 'true' || steps.mac-signing.outputs.enabled != 'true' }}
@@ -225,7 +226,7 @@ jobs:
             test "$helper_copies" = "$helper"
             test -x "$helper/Contents/MacOS/RomeComputerUse"
             test "$(lipo -archs "$helper/Contents/MacOS/RomeComputerUse")" = arm64
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = com.rome.computer-use.helper
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$helper/Contents/Info.plist")" = com.rome.computer-use
           else
             test -z "$helper_copies"
           fi
@@ -235,14 +236,17 @@ jobs:
             if [ "$BUILD_ARCH" = arm64 ]; then
               codesign --verify --strict --verbose=2 "$helper"
               helper_signature="$(codesign --display --verbose=4 "$helper" 2>&1)"
-              printf '%s\n' "$helper_signature" | grep -Fx 'Identifier=com.rome.computer-use.helper'
+              printf '%s\n' "$helper_signature" | grep -Fx 'Identifier=com.rome.computer-use'
               printf '%s\n' "$helper_signature" | grep -q '^Authority=Developer ID Application:'
               helper_team="$(printf '%s\n' "$helper_signature" | sed -n 's/^TeamIdentifier=//p')"
               app_team="$(codesign --display --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
               test "$helper_team" = 4YWXB26F39
               test "$helper_team" = "$app_team"
+              # Either no entitlements, or only the application identifier the provisioning profile grants.
               helper_entitlements="$(codesign --display --entitlements - --xml "$helper" 2>/dev/null)"
-              test -z "$helper_entitlements"
+              if [ -n "$helper_entitlements" ]; then
+                test "$(printf '%s' "$helper_entitlements" | plutil -convert json -o - -)" = '{"com.apple.application-identifier":"4YWXB26F39.com.rome.computer-use"}'
+              fi
             fi
             codesign --verify --deep --strict --verbose=2 "$app"
             spctl --assess --type execute --verbose "$app"

@@ -92,9 +92,6 @@ describe("the host against the Core and host fixture", () => {
     const { capability } = await computer.info("core-1");
     expect(isCapability(capability)).toBe(true);
     expect(capability).toEqual(fixture.capability);
-    helper.settings.switch = false;
-    expect((await computer.info("core-1")).capability.state).toBe("not_set_up");
-    helper.settings.switch = true;
     helper.setPermission("accessibility", false);
     expect((await computer.info("core-1")).capability.state).toBe("needs_permission");
     computer.disconnect();

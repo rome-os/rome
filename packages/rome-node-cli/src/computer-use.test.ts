@@ -4,7 +4,6 @@ import { parseComputerUse, runComputerUse } from "./computer-use.js";
 
 type Host = Parameters<typeof runComputerUse>[1]["host"];
 const state = {
-  switch: true,
   allowAnyCaller: true,
   permissions: { accessibility: true, screenRecording: false },
   lease: "idle",
@@ -18,8 +17,6 @@ function fakeHost({ ready = true, failOpen }: { ready?: boolean; failOpen?: obje
       calls.push([method, params]);
       if (method === "open_permission_guide")
         return { opened: true, missing: ["screen_recording"] };
-      if (method === "set_switch" && (params as { on: boolean }).on === false)
-        return { switch: false };
       return state;
     }),
     close: rs.fn(),
@@ -51,7 +48,7 @@ async function run(args: string[], host: Host, locale?: string) {
 }
 
 describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS", () => {
-  it("sets up: stages the helper, turns the switch on and opens the guide", async () => {
+  it("sets up: stages the helper and opens the guide", async () => {
     const fake = fakeHost();
     const out = await run(["setup"], fake.host, "ja-JP");
     expect(fake.ensure).toHaveBeenCalledWith({ force: true });
@@ -63,7 +60,7 @@ describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS"
       }),
     );
     expect(fake.calls).toEqual([
-      ["set_switch", { on: true }],
+      ["state", undefined],
       ["open_permission_guide", undefined],
     ]);
     expect(out).toContain("System Settings");
@@ -71,12 +68,10 @@ describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS"
     expect(fake.connection.close).toHaveBeenCalled();
   });
 
-  it("turns Allow any caller and the switch on and off through the helper", async () => {
+  it("turns Allow any caller on and off through the helper", async () => {
     for (const [args, call, unadmitted] of [
       [["allow-any-caller", "on"], ["allow_any_caller", { on: true }], true],
       [["allow-any-caller", "off"], ["allow_any_caller", { on: false }], true],
-      [["on"], ["set_switch", { on: true }], false],
-      [["off"], ["set_switch", { on: false }], true],
     ] as const) {
       const fake = fakeHost();
       await run([...args], fake.host);
@@ -94,7 +89,9 @@ describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS"
     [{ code: "upgrade_required", details: { update: "caller" } }, "Update Rome Node"],
     [{ code: "upgrade_required", details: { update: "helper" } }, "Update the Rome app"],
   ])("explains %o", async (failOpen, message) => {
-    await expect(run(["on"], fakeHost({ failOpen }).host)).rejects.toThrow(message);
+    await expect(run(["allow-any-caller", "on"], fakeHost({ failOpen }).host)).rejects.toThrow(
+      message,
+    );
   });
 
   it("reports a helper it could not stage", async () => {
@@ -115,8 +112,12 @@ it("parses only the documented commands", () => {
     ["allow-any-caller"],
     ["allow-any-caller", "yes"],
     ["status"],
+    ["on"],
+    ["off"],
   ])
     expect(() => parseComputerUse(["computer-use", ...args])).toThrow("--help");
-  expect(() => parseComputerUse(["computer-use", "on"], "en")).toThrow("--locale");
+  expect(() => parseComputerUse(["computer-use", "allow-any-caller", "on"], "en")).toThrow(
+    "--locale",
+  );
   expect(commandHelp(["computer-use", "setup"], false)).toContain("allow-any-caller on|off");
 });

@@ -8,20 +8,11 @@ let repository = package.deletingLastPathComponent().deletingLastPathComponent()
 let native = package.appendingPathComponent("native", isDirectory: true)
 let appName = "Rome Computer Use.app"
 let executableName = "RomeComputerUse"
-let bundleID = "com.rome.computer-use.helper"
+let bundleID = "com.rome.computer-use"
 let releaseTeam = "4YWXB26F39"
-let generationKey = "RomeHelperGeneration"
 let testKey = "RomeComputerUseSelfTest"
 
-// macOS grants permissions to this requirement, so raising the generation in Info.plist retires older helpers.
-func designatedRequirement(team: String, generation: String) -> String {
-    #"identifier "\#(bundleID)" and anchor apple generic and certificate leaf[subject.OU] = "\#(team)" and info[\#(generationKey)] = "\#(generation)""#
-}
-
-func releaseSigningRequirement(generation: String) -> String {
-    designatedRequirement(team: releaseTeam, generation: generation) +
-        " and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13]"
-}
+let releaseSigningRequirement = #"anchor apple generic and identifier "\#(bundleID)" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "\#(releaseTeam)""#
 
 func validTeam(_ team: String) -> Bool {
     team.utf8.count == 10 && team.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) }
@@ -127,8 +118,7 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
     let info = try plist(infoPath)
     guard info["CFBundleIdentifier"] as? String == bundleID,
           info["CFBundleExecutable"] as? String == executableName,
-          info["CFBundlePackageType"] as? String == "APPL",
-          let generation = info[generationKey] as? String, !generation.isEmpty else {
+          info["CFBundlePackageType"] as? String == "APPL" else {
         throw BuildError("The helper bundle identity is incorrect.")
     }
     guard info["CFBundleIconFile"] as? String == "icon",
@@ -148,7 +138,7 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
     }
     if signed || release {
         guard info[testKey] as? Bool == false else { throw BuildError("A compile-only helper cannot be released or installed.") }
-        let expression = release ? releaseSigningRequirement(generation: generation) : "anchor apple generic and identifier \"\(bundleID)\""
+        let expression = release ? releaseSigningRequirement : "anchor apple generic and identifier \"\(bundleID)\""
         var requirement: SecRequirement?
         var code: SecStaticCode?
         guard SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess,
@@ -156,14 +146,6 @@ func validate(_ app: URL, signed: Bool = false, release: Bool = false, allowLega
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess else {
             throw BuildError(release ? "The release helper needs a valid Developer ID Application signature." :
                 "The helper needs a valid Apple-issued signature.")
-        }
-        // The designated requirement names the generation, so permissions granted to this build skip older ones.
-        var designated: SecRequirement?
-        var text: CFString?
-        guard SecCodeCopyDesignatedRequirement(code, [], &designated) == errSecSuccess, let designated,
-              SecRequirementCopyString(designated, [], &text) == errSecSuccess,
-              let text = text as String?, text.contains(#"info[\#(generationKey)] = "\#(generation)""#) else {
-            throw BuildError("The helper's designated requirement must name its generation.")
         }
     }
     if release { try run("/usr/bin/xcrun", ["stapler", "validate", app.path]) }
@@ -309,9 +291,7 @@ func build(_ output: URL, selfTest: Bool, identity: String?, profile: String?, t
         }
         try run("/usr/bin/xcrun", args + sources + ["-o", executable(app).path])
         if let identity {
-            let generation = try require(info[generationKey] as? String, "The helper's Info.plist lacks \(generationKey).")
-            var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity,
-                           "--requirements", "=designated => " + designatedRequirement(team: team ?? releaseTeam, generation: generation)]
+            var signing = ["--force", "--options", "runtime", "--timestamp", "--sign", identity]
             if let profile {
                 let embedded = try embedProfile(URL(fileURLWithPath: profile), in: app)
                 let stage = app.deletingLastPathComponent()
@@ -361,15 +341,13 @@ func test(_ app: URL) throws {
         throw BuildError("Expected a concrete helper application identifier.")
     }
     for invalid in [profile("TESTTEAM00.com.example.other"), profile("TESTTEAM00.*", platform: "iOS"), profile(".*"),
-                    profile("OTHERTEAM0.\(bundleID)"), profile("TESTTEAM00.com.rome.computer-use")] {
+                    profile("OTHERTEAM0.\(bundleID)"), profile("TESTTEAM00.com.rome.computer-use.helper")] {
         try rejects("The macOS provisioning profile must authorize TESTTEAM00.\(bundleID).") {
             _ = try applicationIdentifier(in: invalid, team: "TESTTEAM00")
         }
     }
-    guard validTeam(releaseTeam), !validTeam("4ywxb26f39"), !validTeam("4YWXB26F3"), !validTeam("4YWXB26F39\""),
-          designatedRequirement(team: releaseTeam, generation: "1") ==
-            #"identifier "com.rome.computer-use.helper" and anchor apple generic and certificate leaf[subject.OU] = "4YWXB26F39" and info[RomeHelperGeneration] = "1""# else {
-        throw BuildError("Expected the helper's designated requirement to name its team and generation.")
+    guard validTeam(releaseTeam), !validTeam("4ywxb26f39"), !validTeam("4YWXB26F3"), !validTeam("4YWXB26F39\"") else {
+        throw BuildError("Expected only 10-character uppercase team IDs to be valid.")
     }
     let root = try temporaryDirectory("/private/tmp/rome-native-build.XXXXXX", failure: "Cannot make test directory.")
     defer { try? files.removeItem(at: root) }
@@ -502,7 +480,7 @@ func testNodeClient(_ app: URL, state: URL) throws {
           peer.send({ v: 2, id: 's', method: 'state' });
           const state = await peer.next();
           assert.deepEqual(state.result, {
-            switch: true, allowAnyCaller: true, permissions: { accessibility: true, screenRecording: true },
+            allowAnyCaller: true, permissions: { accessibility: true, screenRecording: true },
             lease: 'idle', stopMark: hello.result.stopMark,
           });
           const lease = { chat: 'chat-1', turn: 'turn-1', message: 'message-1', mark: hello.result.stopMark };

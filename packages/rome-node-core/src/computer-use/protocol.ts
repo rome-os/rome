@@ -24,7 +24,6 @@ const wireErrorCodes = [
   "method_unavailable",
   "not_admitted",
   "rate_limited",
-  "switch_off",
   "stopped",
   "restarted",
   "needs_system_permission",
@@ -167,7 +166,6 @@ export interface Caller {
 }
 
 export interface HelperState {
-  switch: boolean;
   allowAnyCaller: boolean;
   permissions: { accessibility: boolean; screenRecording: boolean };
   lease: "idle" | "active";
@@ -177,7 +175,6 @@ export interface HelperState {
 export interface RequestParams {
   hello: { protocol: number; caller: Caller; locale?: string };
   state: undefined;
-  set_switch: { on: boolean };
   allow_any_caller: { on: boolean };
   open_permission_guide: undefined;
   windows: { lease: Lease; application?: string };
@@ -198,7 +195,6 @@ export interface Results {
     stopMark: string;
   };
   state: HelperState;
-  set_switch: HelperState | { switch: false };
   allow_any_caller: HelperState | { allowAnyCaller: false };
   open_permission_guide: { opened: boolean; missing: MissingPermission[] };
   windows: { windows: WindowRecord[] };
@@ -432,7 +428,6 @@ function isScreenshot(value: unknown): value is ScreenshotDescriptor {
 function isState(result: JsonObject): boolean {
   const { permissions } = result;
   return (
-    typeof result.switch === "boolean" &&
     typeof result.allowAnyCaller === "boolean" &&
     isObject(permissions) &&
     typeof permissions.accessibility === "boolean" &&
@@ -451,7 +446,6 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     (result.via === "rome_app" || result.via === "any_caller") &&
     isStopMark(result.stopMark),
   state: isState,
-  set_switch: (result) => isState(result) || (hasOnlyKeys(result, "switch") && !result.switch),
   allow_any_caller: (result) =>
     isState(result) || (hasOnlyKeys(result, "allowAnyCaller") && result.allowAnyCaller === false),
   open_permission_guide: (result) =>
@@ -485,9 +479,6 @@ function leased(params: unknown, rest: (others: JsonObject) => boolean): boolean
   return rest(others);
 }
 
-const switchParams = (params: unknown) =>
-  isObject(params) && hasOnlyKeys(params, "on") && typeof params.on === "boolean";
-
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
@@ -496,8 +487,8 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     isCaller(params.caller) &&
     (params.locale === undefined || isNonemptyString(params.locale)),
   state: (params) => params === undefined,
-  set_switch: switchParams,
-  allow_any_caller: switchParams,
+  allow_any_caller: (params) =>
+    isObject(params) && hasOnlyKeys(params, "on") && typeof params.on === "boolean",
   open_permission_guide: (params) => params === undefined,
   windows: (params) =>
     leased(

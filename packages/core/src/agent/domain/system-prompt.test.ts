@@ -277,7 +277,16 @@ describe("the prompts and device connections", () => {
       "ask the guardian to send a new message",
     ])
       expect(prompt).toContain(term);
-    for (const gone of ["request_access", "requestId", "pending_consent", "computer.consent"])
+    expect(prompt).toContain(
+      "On `switch_off`, ask them to turn on Computer use for this Mac in the Rome Mac app's settings.",
+    );
+    for (const gone of [
+      "request_access",
+      "requestId",
+      "pending_consent",
+      "computer.consent",
+      "rome-node computer-use on",
+    ])
       expect(prompt).not.toContain(gone);
     expect(prompt).toContain(
       "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",

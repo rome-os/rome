@@ -321,8 +321,6 @@ extension SelfTest {
         access.answer(.confirmed)
         _ = try access.broker.allowAnyCaller(other, on: true)
         record(mark: stale)
-        _ = try access.broker.setSwitch(caller, on: true)
-        record(mark: stale)
         record(mark: "never-issued")
         record()
         access.missing = []
@@ -345,7 +343,7 @@ extension SelfTest {
 
     // Ends one lease for every reason and returns the reasons the holder was told.
     private func leaseEndReasons() throws -> [String] {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true, allowAnyCaller: true))
+        let access = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
         let rome = access.connect(romeApp: true)
         var reasons: [String] = []
         func end(_ caller: UInt64, chat: String, _ trigger: () throws -> Void) throws {
@@ -357,8 +355,6 @@ extension SelfTest {
         try end(rome, chat: "release") { _ = try access.broker.release(rome, LeaseClaim(chat: "release", turn: "", message: "", mark: "")) }
         try end(rome, chat: "stop") { access.broker.stop() }
         try end(rome, chat: "permission") { access.missing = ["accessibility"]; access.broker.checkPermissions(); access.missing = [] }
-        try end(rome, chat: "switch") { access.broker.turnSwitchOff() }
-        _ = try access.broker.setSwitch(rome, on: true)
         try end(rome, chat: "sleep") { access.broker.sleep() }
         let gone = access.connect(romeApp: true)
         try end(gone, chat: "gone") { access.broker.disconnect(gone) }
@@ -412,17 +408,17 @@ extension SelfTest {
     func settingsStore() throws {
         let items = MemoryKeychainItems()
         let store = SettingsStore(accessGroup: SettingsStore.accessGroup, items: items)
-        try expect(store.read() == HelperSettings(), "a missing item reads as everything off")
-        try store.write(HelperSettings(switchOn: true, allowAnyCaller: true))
-        try expect(store.read() == HelperSettings(switchOn: true, allowAnyCaller: true), "the helper reads back its own item")
-        try store.write(HelperSettings(switchOn: false, allowAnyCaller: true, declined: false))
-        try expect(store.read().switchOn == false, "an update replaces the item")
-        try expect(SettingsStore.accessGroup == "\(helperTeam).com.rome.computer-use.helper", "the access group names Rome's team")
+        try expect(store.read() == HelperSettings(), "a missing item reads as Allow any caller off")
+        try store.write(HelperSettings(allowAnyCaller: true))
+        try expect(store.read() == HelperSettings(allowAnyCaller: true), "the helper reads back its own item")
+        try store.write(HelperSettings(allowAnyCaller: false, declined: true))
+        try expect(store.read() == HelperSettings(declined: true), "an update replaces the item")
+        try expect(SettingsStore.accessGroup == "\(helperTeam).com.rome.computer-use", "the access group names Rome's team")
 
-        let on = try JSONEncoder().encode(HelperSettings(switchOn: true, allowAnyCaller: true))
+        let on = try JSONEncoder().encode(HelperSettings(allowAnyCaller: true))
         let service = SettingsStore.service, account = SettingsStore.account
         for (key, place) in [
-            (MemoryKeychainItems.Key(group: "OTHERTEAM1.com.rome.computer-use.helper", service: service, account: account,
+            (MemoryKeychainItems.Key(group: "OTHERTEAM1.com.rome.computer-use", service: service, account: account,
                                      dataProtection: true), "another access group"),
             (MemoryKeychainItems.Key(group: nil, service: service, account: account, dataProtection: true), "no access group"),
             (MemoryKeychainItems.Key(group: SettingsStore.accessGroup, service: service, account: account,
@@ -433,26 +429,27 @@ extension SelfTest {
             try expect(SettingsStore(accessGroup: SettingsStore.accessGroup, items: outside).read() == HelperSettings(),
                        "an item re-created in \(place) is not read as on")
             let access = AccessFixture(items: outside)
-            try expect(access.broker.status == BrokerStatus(), "the helper starts with everything off despite \(place)")
+            try expect(access.broker.status == BrokerStatus(), "the helper starts with Allow any caller off despite \(place)")
             let script = access.connect(romeApp: false)
             try refuses("not_admitted", "a caller is not admitted by an item in \(place)") { _ = try access.broker.state(script) }
         }
         let corrupt = MemoryKeychainItems()
         corrupt.seed(MemoryKeychainItems.Key(group: SettingsStore.accessGroup, service: service, account: account, dataProtection: true),
-                     Data(#"{"switch":true}"#.utf8))
+                     Data(#"{"allowAnyCaller":true}"#.utf8))
         try expect(SettingsStore(accessGroup: SettingsStore.accessGroup, items: corrupt).read() == HelperSettings(),
-                   "an unreadable item reads as everything off")
+                   "an unreadable item reads as Allow any caller off")
         items.failWrites = true
-        try rejects("key_store_unavailable") { try store.write(HelperSettings(switchOn: true)) }
+        try rejects("key_store_unavailable") { try store.write(HelperSettings(allowAnyCaller: true)) }
 
-        // Turning the switch off holds in memory even when the keychain refuses the write.
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        // Turning Allow any caller off holds in memory even when the keychain refuses the write.
+        let access = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
         let rome = access.connect(romeApp: true)
         access.items.failWrites = true
-        try rejects("key_store_unavailable") { _ = try access.broker.setSwitch(rome, on: false) }
-        try expect(!access.broker.status.switchOn, "a failed write still turns the switch off")
-        try rejects("key_store_unavailable") { _ = try access.broker.setSwitch(rome, on: true) }
-        try expect(!access.broker.status.switchOn, "a failed write never turns the switch on")
+        try rejects("key_store_unavailable") { _ = try access.broker.allowAnyCaller(rome, on: false) }
+        try expect(!access.broker.status.allowAnyCaller, "a failed write still turns Allow any caller off")
+        access.answer(.confirmed)
+        try rejects("key_store_unavailable") { _ = try access.broker.allowAnyCaller(rome, on: true) }
+        try expect(!access.broker.status.allowAnyCaller, "a failed write never turns Allow any caller on")
     }
 
     func admission() throws {
@@ -461,7 +458,6 @@ extension SelfTest {
         let script = access.connect(romeApp: false)
         for (name, call) in [
             ("state", { _ = try access.broker.state(script) }),
-            ("set_switch on", { _ = try access.broker.setSwitch(script, on: true) }),
             ("open_permission_guide", { _ = try access.broker.openGuide(script) }),
             ("windows", { _ = try access.call(script) }),
             ("release", { _ = try access.broker.release(script, LeaseClaim(chat: "c", turn: "t", message: "m", mark: "")) }),
@@ -472,8 +468,6 @@ extension SelfTest {
                        "an unadmitted caller gets only not_admitted for \(name)")
         }
         try expect(access.guides == 0 && access.reasons.isEmpty, "an unadmitted caller opens no guide and raises no question")
-        try expect(NSDictionary(dictionary: try access.broker.setSwitch(script, on: false)).isEqual(to: ["switch": false]),
-                   "anyone can turn the switch off and learns nothing else")
         try expect(NSDictionary(dictionary: try access.broker.allowAnyCaller(script, on: false)).isEqual(to: ["allowAnyCaller": false]),
                    "anyone can revoke Allow any caller and learns nothing else")
 
@@ -487,7 +481,7 @@ extension SelfTest {
         try expect(mark.utf8.count == 22 && mark.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" },
                    "a stop mark is 16 random bytes in base64url without padding")
         let state = try access.broker.state(rome)
-        try expect(state["switch"] as? Bool == false && state["allowAnyCaller"] as? Bool == false && state["lease"] as? String == "idle" &&
+        try expect(state["allowAnyCaller"] as? Bool == false && state["lease"] as? String == "idle" &&
                    NSDictionary(dictionary: state["permissions"] as? [String: Any] ?? [:])
                     .isEqual(to: ["accessibility": false, "screenRecording": false]), "the Rome app reads the state")
         try refuses("upgrade_required", "hello on another protocol") { _ = try access.hello(rome, protocol: 1) }
@@ -497,7 +491,7 @@ extension SelfTest {
         let admitted = open.connect(romeApp: false)
         try expect(try open.hello(admitted)["via"] as? String == "any_caller" && open.reasons.isEmpty,
                    "any caller is admitted while Allow any caller is on")
-        try refuses("switch_off", "an admitted caller sees the switch") { _ = try open.call(admitted) }
+        try expect(try open.call(admitted).gate.endReason == nil, "a caller admitted through Allow any caller starts a lease")
     }
 
     func allowAnyCaller() throws {
@@ -506,8 +500,7 @@ extension SelfTest {
         try refuses("not_admitted", "a cancelled question refuses the caller") { _ = try access.hello(script) }
         try expect(access.reasons.count == 1 && access.reasons[0].contains("/opt/tools/bin/agent-script") &&
                    access.reasons[0].contains("every program you run"), "the question names the program and its reach")
-        try expect(access.settings == HelperSettings(declined: true) && !access.broker.status.switchOn,
-                   "a cancelled authentication leaves the switch and Allow any caller off")
+        try expect(access.settings == HelperSettings(declined: true), "a cancelled authentication leaves Allow any caller off")
         try refuses("not_admitted", "the same connection asks once") { _ = try access.hello(script) }
         let next = access.connect(romeApp: false)
         try refuses("not_admitted", "the next connection is refused") { _ = try access.hello(next) }
@@ -550,7 +543,6 @@ extension SelfTest {
                    "the first hello of a new connection asks and is admitted on confirmation")
 
         // Revoking demotes connections admitted through Allow any caller.
-        _ = try fresh.broker.setSwitch(first, on: true)
         let ticket = try fresh.call(first)
         let romeApp = fresh.connect(romeApp: true)
         _ = try fresh.broker.allowAnyCaller(romeApp, on: false)
@@ -562,7 +554,7 @@ extension SelfTest {
     }
 
     func leases() throws {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let first = access.connect(romeApp: true)
         let second = access.connect(romeApp: true)
         let ticket = try access.call(first)
@@ -591,7 +583,7 @@ extension SelfTest {
     }
 
     func stopMarks() throws {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let rome = access.connect(romeApp: true)
         let other = access.connect(romeApp: true)
         let script = access.connect(romeApp: false)
@@ -623,7 +615,7 @@ extension SelfTest {
 
     func leaseLimits() throws {
         let hour: TimeInterval = 3600, minute: TimeInterval = 60
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let rome = access.connect(romeApp: true)
         var ticket = try access.call(rome)
         for _ in 0..<3 {
@@ -645,7 +637,7 @@ extension SelfTest {
         let steered = try access.call(rome, message: "message-2")
         try expect(steered.gate.endReason == nil, "a newer guardian message starts a lease and restarts the cap")
 
-        let idle = AccessFixture(settings: HelperSettings(switchOn: true))
+        let idle = AccessFixture()
         let caller = idle.connect(romeApp: true)
         let lease = try idle.call(caller)
         idle.advance(20 * minute)
@@ -664,7 +656,7 @@ extension SelfTest {
         try refuses("lease_ended", "the idle end is reported once") { _ = try idle.call(caller) }
         try expect(try idle.call(caller).gate !== lease.gate, "the same turn can start a lease again after the idle limit")
 
-        let failed = AccessFixture(settings: HelperSettings(switchOn: true))
+        let failed = AccessFixture()
         let failing = failed.connect(romeApp: true)
         let held = try failed.call(failing)
         failed.advance(29 * minute)
@@ -675,9 +667,8 @@ extension SelfTest {
     }
 
     func leaseEnds() throws {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let rome = access.connect(romeApp: true)
-        let script = access.connect(romeApp: false)
         func check(_ reason: String, chat: String, _ trigger: () throws -> Void) throws {
             let ticket = try access.call(rome, chat: chat)
             try trigger()
@@ -685,12 +676,9 @@ extension SelfTest {
             try expect(access.events(rome).contains { $0["event"] as? String == "lease_ended" && $0["reason"] as? String == reason },
                        "the holder hears the \(reason) end")
         }
-        try check("switch_off", chat: "a") { _ = try access.broker.setSwitch(script, on: false) }
-        _ = try access.broker.setSwitch(rome, on: true)
-        let failure = refusal { _ = try access.call(rome, chat: "a") }
-        try expect(failure?.code == "lease_ended" && failure?.reason == "switch_off", "the next call fails once with the reason")
         try check("sleep", chat: "b") { access.broker.sleep() }
-        try refuses("lease_ended", "after sleep the next call reports the end") { _ = try access.call(rome, chat: "b") }
+        let failure = refusal { _ = try access.call(rome, chat: "b") }
+        try expect(failure?.code == "lease_ended" && failure?.reason == "sleep", "the next call fails once with the reason")
         try expect(access.run(try access.call(rome, chat: "b")) == nil, "the same turn starts a lease again after sleep")
         _ = try access.broker.release(rome, LeaseClaim(chat: "b", turn: "", message: "", mark: ""))
         try check("permission_lost", chat: "c") {
@@ -711,7 +699,7 @@ extension SelfTest {
     }
 
     func permissionGate() throws {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let rome = access.connect(romeApp: true)
         access.missing = ["screen_recording"]
         let first = refusal { _ = try access.call(rome) }
@@ -731,16 +719,13 @@ extension SelfTest {
         let lost = refusal { _ = try access.call(rome, chat: "holder") }
         try expect(lost?.code == "lease_ended" && lost?.reason == "permission_lost" && holder.gate.endReason == "permission_lost",
                    "the holder's call ends its lease when a permission is missing")
-        _ = try access.broker.setSwitch(rome, on: false)
-        try refuses("switch_off", "with the switch off a missing permission is not reported") { _ = try access.call(rome) }
-        try expect(access.guides == 2, "the guide never opens while the switch is off")
         access.missing = ["accessibility", "screen_recording"]
         try expect(try access.broker.openGuide(rome)["opened"] as? Bool == true && access.guides == 3,
                    "an admitted caller can open the guide")
     }
 
     func blockedRefusals() throws {
-        let access = AccessFixture(settings: HelperSettings(switchOn: true))
+        let access = AccessFixture()
         let rome = access.connect(romeApp: true)
         var window: UInt32 = 100
         for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper"] {
@@ -877,8 +862,6 @@ extension SelfTest {
         try send(rome, hello)
         try expect(try receive(rome)["result"].flatMap { ($0 as? [String: Any])?["via"] as? String } == "rome_app",
                    "the Rome app is admitted")
-        try send(rome, ["v": 2, "id": "s", "method": "set_switch", "params": ["on": true]])
-        try expect((try receive(rome)["result"] as? [String: Any])?["switch"] as? Bool == true, "the Rome app turns the switch on")
         try send(rome, ["v": 2, "id": "w", "method": "windows", "params": ["lease": access.lease()]])
         try expect((try receive(rome)["result"] as? [String: Any])?["dispatched"] as? Bool == true,
                    "a window call runs on the worker and answers on the connection")
@@ -950,7 +933,7 @@ extension SelfTest {
         let items = MemoryKeychainItems()
         let store = SettingsStore(accessGroup: SettingsStore.accessGroup, items: items)
         switch fixture {
-        case "any-caller": try store.write(HelperSettings(switchOn: true, allowAnyCaller: true))
+        case "any-caller": try store.write(HelperSettings(allowAnyCaller: true))
         case "closed": break
         default: throw Failure("invalid_request")
         }

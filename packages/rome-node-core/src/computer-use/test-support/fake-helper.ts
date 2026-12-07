@@ -1,6 +1,6 @@
 // A TypeScript stand-in for the macOS Computer Use helper, for tests. It speaks helper wire
 // protocol 2 (`native/fixtures/wire-protocol.json`) over a real Unix socket and models the parts
-// of the helper that decide access: admission, the switch, Allow any caller, the macOS
+// of the helper that decide access: admission, Allow any caller, the macOS
 // permissions, the one lease slot, stop marks, the idle limit and the 4-hour cap.
 // ../fake-helper.test.ts checks it against the wire fixture that the Swift self-test also reads.
 
@@ -104,9 +104,17 @@ class FakeConnection {
       const length = this.buffer.readUInt32BE(0);
       const binary = this.buffer.readUInt32BE(4);
       if (this.buffer.byteLength < 8 + length + binary) return;
-      const message = JSON.parse(this.buffer.subarray(8, 8 + length).toString()) as Json;
+      let message: unknown;
+      try {
+        message = JSON.parse(this.buffer.subarray(8, 8 + length).toString());
+      } catch {}
       this.buffer = this.buffer.subarray(8 + length + binary);
-      this.handle(message);
+      if (!message || typeof message !== "object" || Array.isArray(message)) {
+        this.send(failure(null, "invalid_frame"));
+        this.socket.end();
+        return;
+      }
+      this.handle(message as Json);
     }
   }
 
@@ -124,17 +132,10 @@ class FakeConnection {
     if (!this.via) {
       if (method === "allow_any_caller")
         return this.send(this.helper.allowAnyCaller(this, id, params));
-      if (method === "set_switch" && params.on === false) {
-        this.helper.setSwitch(false);
-        return this.send(reply(id, { switch: false }));
-      }
       return this.send(failure(id, "not_admitted"));
     }
     switch (method) {
       case "state":
-        return this.send(reply(id, this.helper.state()));
-      case "set_switch":
-        this.helper.setSwitch(params.on === true);
         return this.send(reply(id, this.helper.state()));
       case "allow_any_caller":
         return this.send(this.helper.allowAnyCaller(this, id, params));
@@ -186,7 +187,7 @@ class FakeConnection {
 
 /** One Mac user's helper. Tests drive the person's side through its methods. */
 export class FakeHelper {
-  readonly settings = { switch: true, allowAnyCaller: false, declined: false };
+  readonly settings = { allowAnyCaller: false, declined: false };
   readonly permissions = { accessibility: true, screenRecording: true };
   readonly blocked = new Set<string>();
   readonly connections = new Set<FakeConnection>();
@@ -265,9 +266,9 @@ export class FakeHelper {
     if (!granted) this.endLease("permission_lost");
   }
 
-  setSwitch(on: boolean): void {
-    this.settings.switch = on;
-    if (!on) this.endLease("switch_off");
+  /** The Mac goes to sleep. */
+  sleep(): void {
+    this.endLease("sleep");
   }
 
   revokeAnyCaller(): void {
@@ -300,7 +301,6 @@ export class FakeHelper {
 
   state(): Json {
     return {
-      switch: this.settings.switch,
       allowAnyCaller: this.settings.allowAnyCaller,
       permissions: { ...this.permissions },
       lease: this.lease ? "active" : "idle",
@@ -358,7 +358,6 @@ export class FakeHelper {
       connection.ended.delete(lease.chat);
       return [failure(id, "lease_ended", { reason: ended })];
     }
-    if (!this.settings.switch) return [failure(id, "switch_off")];
     if (lease.mark !== this.stopMark)
       return [failure(id, this.issued.includes(lease.mark) ? "stopped" : "restarted")];
     const missing = this.missing();
