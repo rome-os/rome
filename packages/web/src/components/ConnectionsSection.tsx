@@ -103,7 +103,7 @@ export function ConnectionsSection({
   // that still works and retries by itself.
   const needsAttention = (card: ConnectionCard) => {
     const status = connectionStatus(card);
-    return status.tone === "attention" && !(status.label === "Working" && card.degradation);
+    return status.tone === "attention" && !status.selfRetrying;
   };
 
   // The services Rome reaches through Composio, from the Connector app.
