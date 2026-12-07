@@ -853,6 +853,7 @@
       "connect": "连接 Slack",
       "connectIn": "在 {{workspace}} 连接 Slack",
       "disconnect": "断开你的账号",
+      "disconnectIn": "断开你在 {{workspace}} 的账号",
       "connectFailed": "无法打开 Slack，请重试。",
       "disconnectFailed": "无法断开 Slack，请重试。",
       "notConnected": "未连接",

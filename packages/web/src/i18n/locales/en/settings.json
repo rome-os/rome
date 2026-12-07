@@ -853,6 +853,7 @@
       "connect": "Connect Slack",
       "connectIn": "Connect Slack in {{workspace}}",
       "disconnect": "Disconnect your account",
+      "disconnectIn": "Disconnect your account in {{workspace}}",
       "connectFailed": "Couldn't open Slack. Try again.",
       "disconnectFailed": "Couldn't disconnect Slack. Try again.",
       "notConnected": "Not connected",

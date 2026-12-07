@@ -134,6 +134,20 @@ describe("the Slack panels under each person's line on Settings → Team", () =>
     expect(screen.getByRole("button", { name: "Connect Slack in Hikes" })).toBeTruthy();
   });
 
+  it("names the workspace each Disconnect removes when this Rome is in several", () => {
+    panels(
+      {
+        workspaces: [
+          { ...lab, you: mei },
+          { ...lab, teamId: "T2", teamName: "Hikes", you: mei },
+        ],
+      },
+      true,
+    );
+    expect(screen.getByRole("button", { name: "Disconnect your account in Lab" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect your account in Hikes" })).toBeTruthy();
+  });
+
   it("shows beside the Discord panel, and by itself while Rome's Discord bot is off", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

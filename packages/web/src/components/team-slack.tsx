@@ -156,7 +156,9 @@ function SlackPanel({
     actions = (
       <IconButton
         size="sm"
-        label={t("team.slack.disconnect")}
+        label={
+          where ? t("team.slack.disconnectIn", { workspace: where }) : t("team.slack.disconnect")
+        }
         icon={<Unlink />}
         className="text-muted-foreground hover:text-foreground"
         disabled={busy}
