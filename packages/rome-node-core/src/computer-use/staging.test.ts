@@ -128,3 +128,11 @@ it("starts the staged copy, not the package's, when both exist", async () => {
   await expect(setup.ensure()).resolves.toBe(true);
   expect(installAgent).toHaveBeenCalledTimes(1);
 });
+
+// Every helper that spoke protocol 1 shipped as build 1, and staging keeps a staged copy of the
+// same build, so an update would leave such a helper running under the new launch agent.
+it("bundles a helper whose build is above every helper that spoke protocol 1", async () => {
+  const source = await fs.readFile(new URL("../../native/Info.plist", import.meta.url), "utf8");
+  const build = /<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/.exec(source)?.[1];
+  expect(Number(build)).toBeGreaterThan(1);
+});
