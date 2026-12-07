@@ -31,25 +31,42 @@ for (const chat of [
     await expect(page.locator("[data-chat-composer-box] textarea")).toBeVisible({
       timeout: 30_000,
     });
-    // A styled scrollbar reserves a classic gutter even on macOS Chromium.
-    await page.addStyleTag({
-      content:
-        "* { scrollbar-width: auto !important; scrollbar-color: auto !important; scrollbar-gutter: stable; } ::-webkit-scrollbar { width: 16px; }",
-    });
     const header = page.locator("[data-slot=progressive-blur]").first().locator("xpath=..");
     const headerBounds = (await header.boundingBox())!;
-    const hit = await page.locator("[data-chat-scroller]").evaluate(
-      (scroller, y) => {
-        const bounds = scroller.getBoundingClientRect();
+    const y = headerBounds.y + headerBounds.height / 2;
+    const scroller = page.locator("[data-chat-scroller]");
+    const overlay = await scroller.evaluate((el) => el.matches("[data-slot=scroll-area-viewport]"));
+    if (overlay) {
+      // The scroll area's own scrollbar floats over the pane's right edge and
+      // shows while the pointer is over the pane: the header must not cover it.
+      const bounds = (await scroller.boundingBox())!;
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      const bar = page
+        .locator("[data-slot=scroll-area]")
+        .filter({ has: scroller })
+        .locator("> [data-slot=scroll-area-scrollbar]");
+      await expect(bar).toHaveAttribute("data-state", "visible");
+      const hitsBar = await bar.evaluate(
+        (el, point) => el.contains(document.elementFromPoint(point.x, point.y)),
+        { x: bounds.x + bounds.width - 4, y },
+      );
+      expect(hitsBar).toBe(true);
+    } else {
+      // A styled scrollbar reserves a classic gutter even on macOS Chromium.
+      await page.addStyleTag({
+        content:
+          "* { scrollbar-width: auto !important; scrollbar-color: auto !important; scrollbar-gutter: stable; } ::-webkit-scrollbar { width: 16px; }",
+      });
+      const hit = await scroller.evaluate((el, y) => {
+        const bounds = el.getBoundingClientRect();
         return {
-          gutter: scroller.offsetWidth - scroller.clientWidth,
-          hitsScroller: document.elementFromPoint(bounds.right - 4, y) === scroller,
+          gutter: el.offsetWidth - el.clientWidth,
+          hitsScroller: document.elementFromPoint(bounds.right - 4, y) === el,
         };
-      },
-      headerBounds.y + headerBounds.height / 2,
-    );
-    expect(hit.gutter).toBe(16);
-    expect(hit.hitsScroller).toBe(true);
+      }, y);
+      expect(hit.gutter).toBe(16);
+      expect(hit.hitsScroller).toBe(true);
+    }
     await header.getByRole("button").first().click();
     await expect(page.getByRole("menu")).toBeVisible();
   });

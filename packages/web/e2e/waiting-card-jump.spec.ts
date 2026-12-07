@@ -65,7 +65,7 @@ for (const viewport of [
         });
         const scroller = page
           .locator("[data-chat-transcript]")
-          .locator("xpath=ancestor::*[contains(@class, 'overflow-y-auto')][1]");
+          .locator("xpath=ancestor::*[@data-chat-scroller][1]");
         const composer = await page
           .locator("[data-chat-composer-box]")
           .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
@@ -145,7 +145,7 @@ for (const viewport of [
         }
         await expect(page.locator("[data-chat-pending-card]")).toHaveCount(0);
         await page.locator("[data-chat-transcript]").evaluate((el) => {
-          const scroller = el.closest<HTMLElement>(".overflow-y-auto")!;
+          const scroller = el.closest<HTMLElement>("[data-chat-scroller]")!;
           scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
         });
         await expect(jump).toHaveCount(0);
