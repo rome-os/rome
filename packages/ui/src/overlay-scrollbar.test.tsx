@@ -78,4 +78,16 @@ describe("OverlayScrollbar", () => {
     fireEvent.pointerLeave(pane);
     expect(thumbOf(container).hasAttribute("data-visible")).toBe(false);
   });
+
+  it("hides the thumb when its scroller goes away", () => {
+    const pane = document.createElement("div");
+    sized(pane, 400, 1600);
+    const { container, rerender } = render(<OverlayScrollbar scroller={pane} />);
+    fireEvent.scroll(pane);
+    expect(thumbOf(container).hasAttribute("data-scrolling")).toBe(true);
+
+    rerender(<OverlayScrollbar scroller={null} />);
+    expect(thumbOf(container).hasAttribute("data-hidden")).toBe(true);
+    expect(thumbOf(container).hasAttribute("data-scrolling")).toBe(false);
+  });
 });

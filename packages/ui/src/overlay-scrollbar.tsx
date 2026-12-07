@@ -99,6 +99,10 @@ export function OverlayScrollbar({ scroller, className }: OverlayScrollbarProps)
     return () => {
       clearTimeout(hide);
       pane.removeAttribute("data-overlay-scrollbar-host");
+      // Detached from its scroller, the thumb hides until the next one.
+      bar.dataset.hidden = "";
+      delete bar.dataset.scrolling;
+      delete bar.dataset.visible;
       pane.removeEventListener("scroll", onScroll);
       for (const el of [pane, bar]) {
         el.removeEventListener("pointerenter", enter);
