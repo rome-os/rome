@@ -2,7 +2,7 @@
 // image model's credential and charges each image. Contract:
 // docs/concepts/rome-cloud.md#rome-credits.
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type {
   ImageGenerationProvider,
@@ -19,6 +19,8 @@ const REQUEST_TIMEOUT_MS = 240_000;
 
 /** Rome Cloud's limit on one request's input images, before base64. */
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
+
+const TOO_LARGE = "the input images are larger than 20 MB in all";
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".png": "image/png",
@@ -66,12 +68,14 @@ async function readInputImages(
     if (!mimeType) return { error: `input image must be a PNG, JPEG or WebP file: ${path}` };
     let bytes: Buffer;
     try {
+      // The size is checked before the read, so a file over the limit is never
+      // loaded into the main process.
+      total += (await stat(path)).size;
+      if (total > MAX_INPUT_BYTES) return { error: TOO_LARGE };
       bytes = await readFile(path);
     } catch {
       return { error: `input image could not be read: ${path}` };
     }
-    total += bytes.byteLength;
-    if (total > MAX_INPUT_BYTES) return { error: "the input images are larger than 20 MB in all" };
     images.push({ data: bytes.toString("base64"), mimeType });
   }
   return images;
@@ -136,7 +140,7 @@ export function createRomeCreditsImageProvider(
 
       let response: Response;
       try {
-        response = await fetchImpl(new URL("/v1/images/generations", caller.origin), {
+        response = await fetchImpl(new URL("/v1/inference/images", caller.origin), {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({

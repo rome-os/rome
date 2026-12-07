@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, open, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, rs } from "@rstest/core";
@@ -37,7 +37,7 @@ describe("createRomeCreditsImageProvider", () => {
       image: { data: IMAGE, mimeType: "image/png", revisedPrompt: "a red fox, snow" },
     });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
-    expect(String(url)).toBe("https://cloud.example/v1/images/generations");
+    expect(String(url)).toBe("https://cloud.example/v1/inference/images");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer instance-bearer");
     expect(JSON.parse(init.body as string)).toEqual({ prompt: "a red fox" });
   });
@@ -63,6 +63,24 @@ describe("createRomeCreditsImageProvider", () => {
     const result = await images.generate({ prompt: "p", inputImagePaths: ["/tmp/clip.gif"] });
 
     expect(result.status).toBe("failed");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("fails input images over 20 MB in all, without reading them or asking Rome Cloud", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-credits-image-"));
+    const path = join(dir, "huge.png");
+    // A sparse file: 21 MB in size, no bytes on disk.
+    const file = await open(path, "w");
+    await file.truncate(21 * 1024 * 1024);
+    await file.close();
+    const { provider: images, fetchImpl } = provider(Response.json({ data: IMAGE }));
+
+    const result = await images.generate({ prompt: "p", inputImagePaths: [path] });
+
+    expect(result).toEqual({
+      status: "failed",
+      message: "the input images are larger than 20 MB in all",
+    });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
