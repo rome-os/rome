@@ -455,7 +455,7 @@
             }
           },
           "qr": {
-            "title": "Scan with the Feishu app",
+            "title": "Scan with Feishu or Lark",
             "body": {
               "scan": "Scan this QR code in the Feishu/Lark mobile app to create Rome's agent app in your tenant.",
               "expires": "The QR code expires at {{expiresAt}}."

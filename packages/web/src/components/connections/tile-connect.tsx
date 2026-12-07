@@ -104,10 +104,10 @@ export function TileConnect({
   const answered = useRef<string | null>(null);
   const { submit } = setup;
   useEffect(() => {
-    if (!presetForm || other || !setup.cid || answered.current === setup.cid) return;
+    if (!presetForm || other || setup.error || !setup.cid || answered.current === setup.cid) return;
     answered.current = setup.cid;
     submit(presets.answers);
-  }, [presetForm, other, setup.cid, presets, submit]);
+  }, [presetForm, other, setup.error, setup.cid, presets, submit]);
 
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
@@ -209,7 +209,7 @@ export function TileConnect({
           </div>
         </DialogHeader>
         <DialogBody>
-          {presetForm && !other ? (
+          {presetForm && !other && !setup.error ? (
             <div className="flex justify-center py-6">
               <Spinner label={t("common.connecting")} />
             </div>
@@ -226,7 +226,7 @@ export function TileConnect({
               plain
               preset={presetForm && other ? presets.other.answers : undefined}
               aside={
-                presets && !other ? (
+                presets && !other && asks ? (
                   <Button
                     type="button"
                     variant="link"

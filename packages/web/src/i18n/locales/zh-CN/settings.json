@@ -455,7 +455,7 @@
             }
           },
           "qr": {
-            "title": "用飞书 App 扫码",
+            "title": "用飞书或 Lark 扫码",
             "body": {
               "scan": "请使用飞书或 Lark 手机客户端扫描此二维码，在你的企业中创建 Rome 应用。",
               "expires": "二维码将于 {{expiresAt}} 过期。"

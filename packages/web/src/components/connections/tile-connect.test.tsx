@@ -271,7 +271,7 @@ describe("TileConnect", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
     expect(
-      await within(dialog).findByRole("img", { name: "Scan with the Feishu app" }),
+      await within(dialog).findByRole("img", { name: "Scan with Feishu or Lark" }),
     ).toBeTruthy();
     expect(answers).toEqual([{ mode: "agent-ready", domain: "feishu" }]);
 
@@ -280,6 +280,35 @@ describe("TileConnect", () => {
     await within(dialog).findByText("Domain");
     expect(within(dialog).queryByText("Setup method")).toBeNull();
     expect(answers).toHaveLength(1);
+  });
+
+  it("shows Feishu's mode form with the error when its own answer is refused", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+        ],
+      },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/input")
+        ? new Response("", { status: 404 })
+        : new Response(JSON.stringify({ cid: "cid-1", state: modeForm }), { status: 200 }),
+    );
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    await within(dialog).findByText("This setup is no longer active.");
+    expect(within(dialog).getByText("Setup method")).toBeTruthy();
   });
 
   it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
@@ -365,7 +394,7 @@ describe("TileConnect", () => {
     fakeSetups({
       status: "presenting",
       view: {
-        title: "Scan with the Feishu app",
+        title: "Scan with Feishu or Lark",
         progress: true,
         links: [
           { label: "Open the app-creation page", url: "https://open.feishu.cn/create" },
