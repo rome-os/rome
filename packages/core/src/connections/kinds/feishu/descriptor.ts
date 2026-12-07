@@ -250,7 +250,7 @@ function agentReadyQrView(qr: FeishuAgentReadyQr): SetupView {
   return {
     id: "feishu.qr",
     ...(qr.expiresAt ? { params: { expiresAt: qr.expiresAt } } : {}),
-    title: "Scan to create the agent app",
+    title: "Scan with Feishu or Lark",
     body: [
       {
         id: "scan",
