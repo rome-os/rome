@@ -10,6 +10,7 @@ import { actionExecutionContext } from "../apps/actions/context.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
 import { validateConsentWatch } from "../agent/index.js";
+import { registeringConsentWait } from "./defer.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import type { Routine, Trigger } from "./types.js";
@@ -487,7 +488,8 @@ export async function createRoutine(
       args,
       createdAt: new Date(),
     };
-    await activateRoutine(routine, deps.routineEngine);
+    registeringConsentWait.getStore()?.(routineId);
+    await registeringConsentWait.exit(() => activateRoutine(routine, deps.routineEngine));
   }
 
   return { status: "ok", data: { routineId } };

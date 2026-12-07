@@ -276,7 +276,7 @@ function LiveTaskChatCard({
 }) {
   const { t } = useTranslation("chat");
   // The row from the lists already loaded, such as the sidebar's: no list of its own.
-  const { session, invalidate } = useChatSession(chatId);
+  const { session, invalidate, refreshRow } = useChatSession(chatId);
   const [liveRunning, setLiveRunning] = useState<boolean | null>(null);
   useLiveEvents(
     chatStatusTopic,
@@ -286,8 +286,10 @@ function LiveTaskChatCard({
         fn: ({ sessionId, running }) => {
           if (sessionId !== chatId) return;
           setLiveRunning(running);
-          // A stop changes awaitingGuardian and lastTurnFailed, which the list carries.
-          if (!running) void invalidate();
+          // A stop changes awaitingGuardian and lastTurnFailed, which the
+          // chat's row carries. The sidebar reads the same row on the same
+          // event, and the two share one read.
+          if (!running) void refreshRow();
         },
       },
     },

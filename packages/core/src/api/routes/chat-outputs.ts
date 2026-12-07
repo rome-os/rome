@@ -5,7 +5,12 @@ import { Hono } from "hono";
 import type { ChatOutputChanges } from "../../chats/outputs/changes.js";
 import { ChatOutputs } from "../../chats/outputs/chat-outputs.js";
 import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
-import { fileIdentity, ImageThumbnails, THUMBNAIL_IMAGE_TYPES } from "../../assets/thumbnails.js";
+import {
+  fileIdentity,
+  type ImageThumbnails,
+  imageThumbnails,
+  THUMBNAIL_IMAGE_TYPES,
+} from "../../assets/thumbnails.js";
 import { describeFile, parseRangeHeader } from "../../lib/file-browser-server.js";
 import { resolveWebchatProjectPath } from "../../webchat/projects.js";
 import { ownerOf } from "../../webchat/owner.js";
@@ -66,7 +71,7 @@ export function chatOutputsRoutes(
   options: ChatOutputsRouteOptions = {},
 ): Hono {
   const app = new Hono();
-  const thumbnails = options.thumbnails ?? new ImageThumbnails();
+  const thumbnails = options.thumbnails ?? imageThumbnails;
   const outputs = new ChatOutputs({
     repo: new ChatOutputsRepository(deps.db),
     chat: async (id) => {
@@ -168,6 +173,20 @@ export function chatOutputsRoutes(
     // Any policy on a PDF blanks the browser's own viewer, which the Projects
     // page's asset route also serves it to without one.
     if (described.kind !== "pdf") headers["Content-Security-Policy"] = `${CSP}; sandbox`;
+    // Files change in place: a client keeps one by its ETag and asks again
+    // with it, and an unchanged file costs no read.
+    const etag = `W/"${Math.trunc(file.mtimeMs)}-${file.size}"`;
+    headers.ETag = etag;
+    const validators = (c.req.header("If-None-Match") ?? "").split(",").map((tag) => tag.trim());
+    if (
+      validators.some((tag) => tag === "*" || tag.replace(/^W\//, "") === etag.replace(/^W\//, ""))
+    ) {
+      await file.handle.close();
+      return new Response(null, {
+        status: 304,
+        headers: { "Cache-Control": "private, no-cache", ETag: etag },
+      });
+    }
     // A player asks for parts of a video or audio file as it plays and seeks.
     const asked = rangeOf(c.req.header("range"), file.size);
     const range = asked === "unsatisfiable" ? null : asked;

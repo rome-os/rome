@@ -2,7 +2,7 @@ import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, Plus, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import {
   ComposioServicePane,
@@ -12,6 +12,8 @@ import {
   useComposioServices,
 } from "@/components/connections/composio-services";
 import { ConnectionDetailPane } from "@/components/ConnectionDetail";
+import { TileConnect } from "@/components/connections/tile-connect";
+import { isElectronShell } from "@/lib/electron-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
@@ -31,25 +33,38 @@ import type { ApiConnection } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
-/** One card in either grid: Connected and Add read as the same anatomy. */
-const CARD = "h-auto w-full bg-surface py-2 text-left hover:bg-accent";
+/** One card in either grid: Connected and Add read as the same anatomy. A
+ *  tile keeps the arrow cursor; its darkening is the sign it opens. */
+const CARD = "h-auto w-full cursor-default bg-surface p-3 text-left hover:bg-accent";
+/** A tile under Add: not itself a button, since it holds its Connect. Its
+ *  name opens the detail from anywhere on it but its own actions
+ *  (`TILE_ACTIONS`), and it darkens as a card does only while the pointer is
+ *  on the name, so an action never looks like it opens the detail. */
+const ADD_TILE =
+  "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors has-[>button:hover]:bg-accent";
+/** Stretches a tile's name button over the whole tile. */
+const TILE_NAME =
+  "flex min-w-0 flex-1 cursor-default items-center gap-3 text-left after:absolute after:inset-0";
+/** Keeps a tile's own actions above its stretched name. */
+const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
 /** How long the first load waits for the Composio services before showing
  *  the lists without them. */
 export const COMPOSIO_WAIT_MS = 3_000;
 
 /**
- * The Connections tab: a search box, then two grids of the same cards,
- * Connected and Add.
+ * The Connections tab: a search box, then three grids of the same cards,
+ * Needs attention, Connected and Add.
  *
- * Connected lists every service that gives Rome access, Rome's own and
- * Composio's, attention first; each card shows its status and opens its
- * detail as a pane in place of the grids. Add lists the rest; each card opens
- * its connect ceremony, and a Composio service starts its authorization in a
- * new tab. Composio services need the Composio account first, so while it is
+ * Needs attention and Connected list every service that gives Rome access,
+ * Rome's own and Composio's, split by whether it needs the guardian; each card
+ * shows its status and opens its
+ * detail as a pane in place of the grids. Add lists the rest; each card
+ * connects in place (`TileConnect`), and a Composio service starts its
+ * authorization in a new tab. Composio services need the Composio account first, so while it is
  * signed out the Add grid leads with its sign-in and those cards stay disabled.
  *
  * Search matches names in both lists, and also what an unconnected service
- * does, which its tile shows on hover and its detail states.
+ * does, which its detail states.
  */
 export function ConnectionsSection({
   connections,
@@ -95,7 +110,12 @@ export function ConnectionsSection({
   const matches = (card: ConnectionCard, withDescription: boolean) =>
     !needle ||
     `${card.label} ${withDescription ? describe(card) : ""}`.toLocaleLowerCase().includes(needle);
-  const needsAttention = (card: ConnectionCard) => connectionStatus(card).tone === "attention";
+  // Amber means the guardian has something to do, except on a connection
+  // that still works and retries by itself.
+  const needsAttention = (card: ConnectionCard) => {
+    const status = connectionStatus(card);
+    return status.tone === "attention" && !status.selfRetrying;
+  };
 
   // The services Rome reaches through Composio, from the Connector app.
   const composioInstalled = composio?.installed === true;
@@ -126,11 +146,15 @@ export function ConnectionsSection({
 
   const connectedCards = cards.filter(isConnectedCard);
   const connectedServices = composioServices.rows.connected;
-  const shownConnected: (ConnectionCard | ComposioServiceRow)[] = [
+  const workingCards = connectedCards.filter((card) => !needsAttention(card));
+  const workingServices = connectedServices.filter((row) => !row.needsAttention);
+  const shownAttention: (ConnectionCard | ComposioServiceRow)[] = [
     ...connectedCards.filter((card) => needsAttention(card) && matches(card, false)),
     ...connectedServices.filter((row) => row.needsAttention && matchesService(row, false)),
-    ...connectedCards.filter((card) => !needsAttention(card) && matches(card, false)),
-    ...connectedServices.filter((row) => !row.needsAttention && matchesService(row, false)),
+  ];
+  const shownConnected: (ConnectionCard | ComposioServiceRow)[] = [
+    ...workingCards.filter((card) => matches(card, false)),
+    ...workingServices.filter((row) => matchesService(row, false)),
   ];
   // Signed out, the Composio sign-in stands in for the Composio account tile.
   const shownAvailable = cards.filter(
@@ -151,6 +175,7 @@ export function ConnectionsSection({
   const nothingMatches =
     needle !== "" &&
     !showComposioSignIn &&
+    shownAttention.length === 0 &&
     shownConnected.length === 0 &&
     shownAvailable.length === 0 &&
     shownAvailableServices.length === 0;
@@ -211,31 +236,86 @@ export function ConnectionsSection({
           />,
         );
 
+  // A connection whose access the platform stopped accepting gives it again
+  // from its tile. The rest of Needs attention opens its detail, as Connected
+  // does: Shopify's Reconnect is its install page, and a Composio service
+  // reconnects from its pane.
+  const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
+    const broken =
+      // A service the host cannot offer opens its detail, which says why.
+      "route" in row && row.service !== "shopify" && row.connect?.available !== false
+        ? (row.slots.find((slot) => slot.state === "broken") ??
+          // The card does not say which account is unknown, so only a card of
+          // one account reconnects it from the tile.
+          (row.accountUnknown && row.slots.length === 1 && row.slots[0]!.state === "working"
+            ? row.slots[0]
+            : undefined))
+        : undefined;
+    if (!broken || !("route" in row)) return renderRow(row);
+    return cardSlot(
+      row.route,
+      <div className={ADD_TILE}>
+        <button
+          type="button"
+          onClick={() => select(row.route)}
+          className={TILE_NAME}
+          aria-label={`Open ${row.label}`}
+        >
+          <ConnectionBrandBadge connection={row.service} />
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-ui text-foreground">{row.label}</span>
+            <StatusIndicator card={row} className="text-aux" />
+          </span>
+        </button>
+        <span className={TILE_ACTIONS}>
+          <TileConnect
+            card={row}
+            slot={broken}
+            again
+            onRefresh={() => void onRefresh(true)}
+            onFlash={onFlash}
+          />
+        </span>
+      </div>,
+    );
+  };
+
+  // Each tile under Add connects in place, except those `opensDetailToConnect`
+  // names.
   const renderTile = (card: ConnectionCard) =>
     cardSlot(
       card.route,
-      <Button
-        type="button"
-        variant="outline"
-        size="default"
-        align="between"
-        onClick={() => select(card.route)}
-        title={describe(card) || undefined}
-        className={CARD}
-        aria-label={`Open ${card.label}`}
-      >
-        <span className="flex min-w-0 items-center gap-3">
+      <div className={ADD_TILE}>
+        {/* The name opens the detail, as it does in the other groups. */}
+        <button
+          type="button"
+          onClick={() => select(card.route)}
+          title={describe(card) || undefined}
+          className={TILE_NAME}
+          aria-label={`Open ${card.label}`}
+        >
           <ConnectionBrandBadge connection={card.service} />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-ui text-foreground">{card.label}</span>
-            {/* A service the host cannot offer says so instead of offering a connect. */}
-            {card.connect?.available === false ? <StatusIndicator card={card} /> : null}
-          </span>
+          <span className="truncate text-ui text-foreground">{card.label}</span>
+        </button>
+        <span className={TILE_ACTIONS}>
+          {/* A service the host cannot offer says so instead of offering a connect. */}
+          {card.connect?.available === false ? (
+            <StatusIndicator card={card} />
+          ) : opensDetailToConnect(card) ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => select(card.route)}
+              aria-label={t("connections.connectService", { name: card.label })}
+            >
+              {t("common.connect")}
+            </Button>
+          ) : (
+            <TileConnect card={card} onRefresh={() => void onRefresh(true)} onFlash={onFlash} />
+          )}
         </span>
-        {card.connect?.available === false ? null : (
-          <Plus className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        )}
-      </Button>,
+      </div>,
     );
 
   const renderServiceTile = (row: ComposioServiceRow) =>
@@ -341,11 +421,21 @@ export function ConnectionsSection({
                 {t("connections.search.noMatch.all", { query: query.trim() })}
               </p>
             ) : null}
+            {shownAttention.length > 0 ? (
+              <section className="flex flex-col gap-2" aria-labelledby="attention-heading">
+                <h3 id="attention-heading" className="text-section text-foreground">
+                  {t("connections.sections.attention")}
+                </h3>
+                <ListCollection className={TILE_GRID}>
+                  {shownAttention.map(renderAttention)}
+                </ListCollection>
+              </section>
+            ) : null}
             {shownConnected.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
                 <h3 id="connected-heading" className="text-section text-foreground">
                   {t("connections.sections.connected", {
-                    count: connectedCards.length + connectedServices.length,
+                    count: workingCards.length + workingServices.length,
                   })}
                 </h3>
                 <ListCollection className={TILE_GRID}>
@@ -433,4 +523,18 @@ function ConnectionsSkeleton({ label }: { label: string }) {
       ))}
     </div>
   );
+}
+
+/** Whether a tile's Connect opens the detail, which asks something first.
+ *  Shopify offers two ways in, its install page or the guardian's own app. A
+ *  card of several accounts (Telegram's bot and personal account) asks which
+ *  one. A Discord bot of the guardian's own needs Discord's setup steps. In
+ *  the desktop app, Rome's GitHub App goes on to its install page once
+ *  connected, which only its detail does. */
+function opensDetailToConnect(card: ConnectionCard): boolean {
+  if (card.service === "shopify" || card.slots.length > 1) return true;
+  // A Discord bot of the guardian's own works only after steps in Discord's
+  // portal (Message Content Intent, the invite), which the dialog leaves out.
+  if (card.service === "discord") return true;
+  return card.service === "github_app" && isElectronShell();
 }

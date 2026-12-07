@@ -47,6 +47,7 @@ it("reads the preference and bundle status passively and reveals an installed he
     enabled: false,
     helperPresent: false,
     optedIn: true,
+    permissionResult: undefined,
     permissionsGranted: false,
     state: "off",
   });
@@ -58,6 +59,7 @@ it("reads the preference and bundle status passively and reveals an installed he
     enabled: true,
     helperPresent: true,
     optedIn: true,
+    permissionResult: undefined,
     permissionsGranted: false,
     state: "needs_permission",
   });

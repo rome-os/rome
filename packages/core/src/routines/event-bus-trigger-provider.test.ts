@@ -72,17 +72,51 @@ describe("EventBusTriggerProvider", () => {
     provider = new EventBusTriggerProvider(bus, repo);
   });
 
+  it.each([
+    true,
+    false,
+  ])("ends an unbound wait without notifying the request card (scoped: %s)", async (scoped) => {
+    const observe = rs.fn(async () => {});
+    const read = rs.fn();
+    const fire = rs.fn(async () => {});
+    provider = new EventBusTriggerProvider(
+      bus,
+      repo,
+      new ComputerConsentWatcher({ status: read }),
+      observe,
+      () => false,
+    );
+    await provider.activate(
+      buildRoutine({
+        trigger: {
+          type: "event-bus",
+          once: true,
+          sourcePattern: "rome-node",
+          eventName: COMPUTER_CONSENT_EVENT,
+          filter: [
+            { field: "deviceId", equals: "mac" },
+            { field: "requestId", equals: "a" },
+            ...(scoped ? [{ field: "scopeId", equals: "chat:1" }] : []),
+          ],
+        },
+        args: { deadline: new Date(Date.now() + 60000).toISOString() },
+      }),
+      fire,
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(repo.updates).toEqual([{ id: "r-1", data: { enabled: false } }]);
+    expect(fire).toHaveBeenCalledWith(expect.objectContaining({ status: "not_found" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
+  });
+
   it("refuses invalid recovered consent watches before polling or delivering events", async () => {
     const read = rs.fn(async () => ({
       ok: true as const,
       result: { status: "not_found", requestId: "a" },
     }));
     const fire = rs.fn(async () => {});
-    provider = new EventBusTriggerProvider(
-      bus,
-      repo,
-      new ComputerConsentWatcher({ runAction: read }),
-    );
+    provider = new EventBusTriggerProvider(bus, repo, new ComputerConsentWatcher({ status: read }));
     const trigger = {
       type: "event-bus" as const,
       eventName: COMPUTER_CONSENT_EVENT,
@@ -90,6 +124,7 @@ describe("EventBusTriggerProvider", () => {
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: "mac" },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: "a" },
       ],
     };
@@ -124,7 +159,7 @@ describe("EventBusTriggerProvider", () => {
         bus,
         repo,
         new ComputerConsentWatcher({
-          runAction: async () => ({
+          status: async () => ({
             ok: true,
             result: {
               status: "pending_consent",
@@ -143,6 +178,7 @@ describe("EventBusTriggerProvider", () => {
       sourcePattern: "rome-node",
       filter: [
         { field: "deviceId", equals: "mac" },
+        { field: "scopeId", equals: "chat:1" },
         { field: "requestId", equals: "a" },
       ],
     };
@@ -175,6 +211,7 @@ describe("EventBusTriggerProvider", () => {
         once: true,
         filter: [
           { field: "deviceId", equals: "mac" },
+          { field: "scopeId", equals: "chat:1" },
           { field: "requestId", equals: "a" },
         ],
       },

@@ -1,3 +1,4 @@
+import { toolResultImage } from "../../../domain/rome-tools.js";
 import {
   type ModelToolCallContext,
   ROME_TOOL_GROUPS,
@@ -25,11 +26,14 @@ export interface RomeDynamicTools {
 }
 
 function toDynamicResponse(result: RomeToolResult): DynamicToolCallResponse {
+  const image = result[toolResultImage];
   return {
-    contentItems: result.content.map((item) => ({
-      type: "inputText" as const,
-      text: item.text,
-    })),
+    contentItems: [
+      ...result.content.map((item) => ({ type: "inputText" as const, text: item.text })),
+      ...(image
+        ? [{ type: "inputImage" as const, imageUrl: `data:${image.mimeType};base64,${image.data}` }]
+        : []),
+    ],
     success: result.isError !== true,
   };
 }
@@ -115,8 +119,11 @@ export function createRomeDynamicTools(tools: RomeTools): RomeDynamicTools {
       const args = recordInput(input);
       if (!args) return errorResult(`Invalid arguments for dynamic tool: ${name}`);
       try {
-        const traceOutput = await tools.callTool(group, name, args, context);
-        return { response: toDynamicResponse(traceOutput), traceOutput };
+        const result = await tools.callTool(group, name, args, context);
+        const { [toolResultImage]: image, ...traceOutput } = result;
+        if (image)
+          traceOutput.content = [...traceOutput.content, { type: "text", text: "[image omitted]" }];
+        return { response: toDynamicResponse(result), traceOutput };
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err));
       }

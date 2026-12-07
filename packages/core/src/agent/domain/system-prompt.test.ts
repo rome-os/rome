@@ -255,15 +255,15 @@ describe("the prompts and device connections", () => {
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
+    expect(prompt).toContain("call system:use_computer through execute_action");
+    expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`/);
+    expect(prompt).toContain("`screenshot: true` to see the PNG inline");
     expect(prompt).toContain(
-      "`rome-node device describe <id>` to check for Window Control (`computer_use`)",
+      "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
     );
-    expect(prompt).toMatch(
-      /`computer\.windows`.*`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
-    );
-    expect(prompt).toContain("`screenshot: true` and pass `--output <path>`");
     for (const term of [
-      "rome-node device run <id> computer.request_access",
+      "operation request_access",
+      "scopeId",
       "consent_required",
       "pending_consent",
       "needs_system_permission",

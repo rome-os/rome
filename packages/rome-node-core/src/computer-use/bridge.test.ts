@@ -552,6 +552,26 @@ describe("Computer Use Unix socket bridge", () => {
     await input;
   });
 
+  it("requests occluder metadata and retains it on an action failure", async () => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("act");
+    const code = "window_occluded";
+    const occluder = {
+      pid: 123,
+      app: "universalAccessAuthWarn",
+      layer: 3,
+      window: 18,
+      bounds: [0, 0, 1, 1],
+    };
+    const failure = expect(bridge.act(action)).rejects.toMatchObject({ code, occluder });
+    const request = await next;
+    expect(request.includeOccluder).toBe(true);
+    helper.write(encodeFrame({ v: 1, id: request.id, ok: false, error: { code, occluder } }));
+    await failure;
+    expect(bridge.closed).toBe(false);
+  });
+
   it("correlates reverse-order replies for different methods and returns a raw screenshot", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();

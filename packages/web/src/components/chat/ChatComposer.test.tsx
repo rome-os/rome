@@ -1205,6 +1205,30 @@ describe("New chat draft", () => {
     expect(input().value).toBe("failed message");
   });
 
+  it("puts handed-over text in the empty field when its send fails, with the page it names", async () => {
+    const composerRef = createRef<ChatComposerHandle>();
+    let rejectSend: (error: Error) => void = () => {};
+    const onSend = rs.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+    renderComposer({ persistNewChatDraft: false, onSend }, { composerRef });
+    act(() =>
+      composerRef.current?.submit("Rain here?", {
+        keepOnFailure: true,
+        appPage: "/apps/weather/week",
+      }),
+    );
+    expect(onSend.mock.calls[0][0]).toMatchObject({
+      text: "Rain here?",
+      appPage: "/apps/weather/week",
+    });
+    await act(async () => rejectSend(new Error("post failed")));
+    expect(input().value).toBe("Rain here?");
+  });
+
   it("does not load or persist an existing-session composer's edits", () => {
     saveNewChatDraft(draft);
     renderComposer({ persistNewChatDraft: false });

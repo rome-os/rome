@@ -28,16 +28,11 @@ function answering(handlers: Record<string, () => Response>) {
   return calls;
 }
 
-function line(
-  discord: TeamDiscord | undefined,
-  mine: boolean,
-  account?: DiscordAccountSeen,
-  alone = false,
-) {
+function line(discord: TeamDiscord | undefined, mine: boolean, account?: DiscordAccountSeen) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <DiscordPanel discord={discord} mine={mine} account={account} alone={alone} />
+      <DiscordPanel discord={discord} mine={mine} account={account} />
     </QueryClientProvider>,
   );
 }
@@ -70,7 +65,6 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     cleanup();
     line(base, false);
     expect(screen.getByText("Not connected")).toBeTruthy();
-    // No "Connect more platforms" either: nobody connects for someone else.
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -110,19 +104,5 @@ describe("the Discord panel under each person's line on Settings → Team", () =
     line({ ...base, you: { userId: "7", name: "Mei", avatarUrl: null }, directHere: true }, true);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect your account" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/connections/discord-app/account"));
-  });
-
-  it("offers more platforms beside the person's own panel, as coming soon", () => {
-    const calls = answering({});
-    line(base, true);
-    const more = screen.getByRole("button", { name: /Connect more platforms/ });
-    fireEvent.click(more);
-    expect(calls).toEqual([]);
-  });
-
-  it("shows the person's own panel alone, with no more platforms beside it", () => {
-    line(base, true, undefined, true);
-    expect(screen.getByRole("button", { name: "Connect Discord" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Connect more platforms/ })).toBeNull();
   });
 });

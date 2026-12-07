@@ -312,6 +312,34 @@ describe("AI Tools refresh", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("says when Claude's quota is used up, and when that can't be confirmed", async () => {
+    let claude: Record<string, unknown> = {
+      loggedIn: true,
+      authMethod: "claude.ai",
+      quotaExhausted: true,
+      quotaExhaustedUntil: "2026-12-09T01:59:00.000Z",
+      quotaUnconfirmed: true,
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
+      const url = String(input);
+      if (url === "/api/ai-tools/status" || url === "/api/ai-tools/refresh") {
+        return ok({ claude, codex: { loggedIn: false } });
+      }
+      return ok({});
+    }) as typeof fetch);
+
+    render(<AiToolsPanel showUsage />);
+    const user = userEvent.setup();
+    expect(await screen.findByText("Quota status unknown")).toBeTruthy();
+    expect(screen.getByText(/Retry in a chat, or send a message, to check/)).toBeTruthy();
+    expect(screen.queryByText("Connected")).toBeNull();
+
+    claude = { ...claude, quotaUnconfirmed: undefined };
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Quota used up")).toBeTruthy();
+    expect(screen.queryByText(/Retry in a chat/)).toBeNull();
+  });
+
   it("keeps a refresh failure visible", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
       const url = String(input);

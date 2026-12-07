@@ -1,11 +1,46 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resizeAssetImage } from "../lib/file-browser-server.js";
 import { createLogger } from "../logger.js";
 import { getImageThumbnailCacheDir } from "../paths.js";
 
 const log = createLogger("image-thumbnails");
+
+const MAX_RESIZE_INPUT_PIXELS = 64_000_000;
+
+/**
+ * The picture at `input`, a path or its bytes, as a WebP no wider or taller
+ * than `width`, or null when it cannot be decoded, or is animated and
+ * `firstFrame` is not set: with it, an animation gives its first frame.
+ * `sharp` loads on first use, so a missing native binary only turns resizing off.
+ */
+export async function resizeAssetImage(
+  input: string | Buffer,
+  width: number,
+  { firstFrame = false }: { firstFrame?: boolean } = {},
+): Promise<Buffer | null> {
+  try {
+    const { default: sharp } = await import("sharp");
+    const image = sharp(input, {
+      limitInputPixels: MAX_RESIZE_INPUT_PIXELS,
+      ...(firstFrame ? { pages: 1 } : {}),
+    });
+    if (!firstFrame) {
+      const { pages } = await image.metadata();
+      if ((pages ?? 1) > 1) return null;
+    }
+    return await image
+      .rotate()
+      .resize({ width, height: width, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toBuffer();
+  } catch (error) {
+    log.warn("could not shrink a picture", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
 
 /**
  * What a thumbnail is made as. Raise it when that changes, such as the
@@ -226,3 +261,10 @@ export class ImageThumbnails {
     else this.running -= 1;
   }
 }
+
+/**
+ * The instance's thumbnail maker. Every route that serves a thumbnail shares
+ * it, so they share its limit on pictures shrunk at once and its record of
+ * the pictures that could not be.
+ */
+export const imageThumbnails = new ImageThumbnails();

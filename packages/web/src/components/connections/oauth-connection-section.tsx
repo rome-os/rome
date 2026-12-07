@@ -7,7 +7,10 @@ import { ConnectionSlotCard, SlotCeremonyFrame } from "@/components/connection-s
 import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { warnIfAccessKept } from "@/components/connections/access-kept-warning";
-import { revokeConnectionGrant } from "@/lib/connections-api";
+import {
+  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
+  revokeConnectionGrant,
+} from "@/lib/connections-api";
 import { isElectronShell } from "@/lib/electron-shell";
 import {
   connectionIdentitySubtitle,
@@ -16,7 +19,8 @@ import {
 } from "@/lib/connection-cards";
 
 /**
- * Hand the guardian to the broker.
+ * Hand the guardian to the broker, or to GitHub's page that installs Rome's
+ * GitHub App.
  *
  * In the desktop shell that has to be the SYSTEM browser. The Electron window
  * is a fresh session with no keychain and no platform authenticator, so an
@@ -83,6 +87,39 @@ export function OAuthConnectionSection({
 
   const label = card.label;
   const shopifyInstallUrl = card.service === "shopify" ? (card.connect?.url ?? null) : null;
+  // Rome's GitHub App reaches only the repositories it is installed on, which
+  // the guardian picks on GitHub. The page opens where the broker does, and
+  // GitHub's Setup URL brings the browser back here through Rome Cloud.
+  const githubAppInstallUrl = card.install?.url ?? null;
+  const installations = card.install?.installations ?? null;
+  const noRepositories = installations === 0;
+  const githubAppInstallLink = (variant: "default" | "outline", size?: "sm") =>
+    githubAppInstallUrl ? (
+      <Button variant={variant} size={size} onClick={() => openAuthorizeUrl(githubAppInstallUrl)}>
+        {t("connections.oauth.githubApp.install")}
+      </Button>
+    ) : null;
+
+  // A connect of Rome's GitHub App that reaches no installation goes straight
+  // on to GitHub's install page, so connecting and picking repositories is one
+  // trip. In a browser the OAuth callback does that before this card shows. In
+  // the desktop shell the callback runs in the system browser, which has no
+  // dashboard session to count with, so this card does it once the setup it
+  // watches finishes. "Just connected" lasts until the installations are
+  // known, so a later change never sends the guardian away, and no longer than
+  // the dashboard's quick reads of an unknown count: a late answer must not
+  // pull the guardian off a page they are by then using.
+  const [justConnected, setJustConnected] = useState(false);
+  useEffect(() => {
+    if (!justConnected) return;
+    const expire = setTimeout(() => setJustConnected(false), INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS);
+    return () => clearTimeout(expire);
+  }, [justConnected]);
+  useEffect(() => {
+    if (!justConnected || slot.state !== "working" || installations === null) return;
+    setJustConnected(false);
+    if (installations === 0 && githubAppInstallUrl) openAuthorizeUrl(githubAppInstallUrl);
+  }, [justConnected, slot.state, installations, githubAppInstallUrl]);
 
   // The setup addresses the connection by id, or by the bare service name when
   // the guardian has never connected (the terminal grant mints the row).
@@ -91,6 +128,7 @@ export function OAuthConnectionSection({
     grant: slot.grant ?? "",
     activeCid: slot.activeSetupCid,
     onDone: () => {
+      if (isElectronShell()) setJustConnected(true);
       void onRefresh();
     },
   });
@@ -240,14 +278,16 @@ export function OAuthConnectionSection({
         ) : (
           <div>
             {setup.error && <p className="mb-2 text-ui text-destructive-fg">{setup.error}</p>}
-            <Button
-              disabled={setup.busy}
-              aria-label={setup.busy ? t("common.connecting") : undefined}
-              onClick={() => beginConnect()}
-            >
-              {setup.busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
-              {t("common.connect")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                disabled={setup.busy}
+                aria-label={setup.busy ? t("common.connecting") : undefined}
+                onClick={() => beginConnect()}
+              >
+                {setup.busy && <Spinner data-icon="inline-start" label={t("common.connecting")} />}
+                {t("common.connect")}
+              </Button>
+            </div>
           </div>
         )}
       </ConnectionSlotCard>
@@ -273,6 +313,17 @@ export function OAuthConnectionSection({
       )}
       {t("common.disconnect")}
     </Button>
+  );
+
+  // The one GitHub card says which of GitHub's two connections this is.
+  const identitySubtitle = connectionIdentitySubtitle(slot.display, accountLine);
+  const connectedSubtitle = card.githubMethod ? (
+    <>
+      {identitySubtitle && <span className="block">{identitySubtitle}</span>}
+      <span className="block">{t(`connections.oauth.githubMethod.${card.githubMethod}`)}</span>
+    </>
+  ) : (
+    identitySubtitle
   );
 
   const inputState = setup.state?.status === "awaiting-input" ? setup.state : null;
@@ -305,7 +356,7 @@ export function OAuthConnectionSection({
       state="connected"
       role={role}
       identityTitle={accountLine}
-      connectedSubtitle={connectionIdentitySubtitle(slot.display, accountLine)}
+      connectedSubtitle={connectedSubtitle}
       action={
         canStartReconnect ? (
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -351,6 +402,15 @@ export function OAuthConnectionSection({
           <p className="text-ui text-muted-foreground">
             {t("connections.oauth.shopify.installNote")}
           </p>
+        </div>
+      ) : noRepositories || githubAppInstallUrl ? (
+        <div className="space-y-2">
+          {noRepositories && (
+            <p className="text-ui text-warning-fg">
+              {t("connections.oauth.githubApp.noRepositories")}
+            </p>
+          )}
+          {githubAppInstallLink(noRepositories ? "default" : "outline", "sm")}
         </div>
       ) : null}
     </ConnectionSlotCard>

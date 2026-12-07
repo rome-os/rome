@@ -599,6 +599,14 @@ It derives `from` from the authenticated connection. Requests carry
 `{ type: "response", ok: false, error: { code, message } }`.
 The CLI daemon accepts a response only from the selected target with the matching request ID.
 
+A socket can stay open, and answer WebSocket pings, after the Gateway has stopped
+relaying for it, for example when a newer connection of the same device took its place.
+Every message to such a device gets `target_unavailable`. So a connection that has
+received nothing from the Gateway for 60 seconds sends it a probe, `{ id, to:
+"gateway-probe", payload: null }`. No device has that id, so the Gateway answers
+`target_unavailable` on a socket it relays for and closes any other. Any message counts
+as the answer. Without one within 15 seconds the client drops the socket and reconnects.
+
 ## Rome desktop
 
 The macOS app opens a Rome from Rome Cloud and connects its computer as a device.
@@ -614,6 +622,15 @@ to Rome. **Enable now** for Computer Use opens the helper's own permission guide
 It asks for Accessibility and Screen Recording, and each session still asks for
 approval. **Skip** and **Open Rome** both continue to Rome.
 
+In the Mac app, **Settings → This Mac** shows these four permissions. The page
+reads Computer Use from the device's permission cache. If a device check finds
+that a confirmed grant is missing, the page shows **Needs re-grant** and opens
+the guide on request. While the grant is in progress, the page shows
+**Waiting for System Settings**. The notifications row offers **Turn on** if
+Rome has yet to ask macOS for permission. After the request, **On** shows that
+Rome's notification preference is enabled. Open System Settings from the row to
+check the macOS notification permission.
+
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
 the app adopts the PATH of the user's login shell, because an app opened from
@@ -621,8 +638,13 @@ Finder or the Dock gets only the system directories.
 
 While the app runs signed in it is always connected to the Gateway. It disconnects
 only when the user signs out, the app quits, the network is lost, or the device is
-removed from the account, so the device's connected or offline state is real. Two
-independent choices apply on top of the connection, and both persist across restarts.
+removed from the account, so the device's connected or offline state is real. When
+another connection of the same device replaces it (close code 4002), the app shows
+offline and connects again after a minute. The wait doubles each time that repeats, up
+to 30 minutes, and starts over once a connection has held for 10 minutes. The app is
+the only holder of its sign-in, so what replaced it is most likely its own earlier
+handshake that the Gateway finished late. Two independent choices apply on top of the
+connection, and both persist across restarts.
 
 - **Computer use** (on by default) decides whether Rome may
   run programs and read files on this computer. Turning it off keeps the connection but
@@ -1235,10 +1257,26 @@ The host seals the request as soon as it accepts a cancel. A late approval
 cannot revive the request. A confirmed stop can be retried only in its own
 namespace.
 
-Until Core sends scoped requests, its chats still share one legacy session per
-peer. Legacy operations can reach only that session. A scoped client must
-require the advertised version and keep both tokens private. Host isolation
-is tracked in [#2195](https://github.com/rome-os/rome/issues/2195).
+Agents call `system:use_computer` through `execute_action`. Core derives
+`chat:<chats.id>` from the live guardian turn's stored dashboard chat. If a
+dashboard member can open the chat by ID, Core refuses the call. A promoted
+fork, topic or task has its own chat ID and needs its own Mac approval.
+
+Core keeps both tokens in memory. Tools, chat cards and consent waits use
+the device ID, scope ID and request ID. A deferred turn can continue only
+the request its routine registered. After a Core restart, request access again.
+Editing the routine revokes its binding. Screenshots return to the model inline.
+Core reads the `computer_use` capability's `connectionId` when requesting access.
+A version 1 host without this ID needs an update.
+Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses
+an operation already in transit. A reconnect ends the request.
+
+Core treats loopback and trusted container callers as the guardian.
+[Phase 4 host isolation](https://github.com/rome-os/rome/issues/2195) covers these
+callers and the agent's Bash shell, which can invoke `rome-node` under Core's OS user.
+
+The native helper's `access_status` can report `authorized` after macOS revokes
+permission, until its watchdog observes the change.
 
 With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a

@@ -53,6 +53,7 @@ import {
   isLayoutLoaded,
   placeWidgetsIfSessionActive,
   setActiveSession,
+  showAppIfSessionActive,
   type PlacementLink,
   updatePlacementLink,
   updatePlacementLinks,
@@ -303,6 +304,25 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     collapseToolsOnMount();
   }, []);
 
+  // An app chat opens with its app's tab shown, once each time it is entered
+  // and its layout is in (docs/domains/chats.md#app-chat).
+  const conciergeChats = useConciergeChats();
+  const appChatAppId = urlSessionId
+    ? conciergeChats.find((chat) => chat.id === urlSessionId)?.appId
+    : undefined;
+  const appChatAppIdRef = useRef(appChatAppId);
+  appChatAppIdRef.current = appChatAppId;
+  const appShownForRef = useRef<string | null>(null);
+  const showChatApp = useCallback((targetSessionId: string) => {
+    const appId = appChatAppIdRef.current;
+    if (!appId || appShownForRef.current === targetSessionId) return;
+    if (!isLayoutLoaded(targetSessionId)) return;
+    appShownForRef.current = targetSessionId;
+    showAppIfSessionActive(targetSessionId, appId, {
+      chatFirst: window.innerWidth < COMPACT_WIDTH,
+    });
+  }, []);
+
   const suppressProjectsRef = useRef(false);
   // A widget handoff waiting for the session's server layout, so it lands on top
   // of that layout instead of making it lose the revision guard.
@@ -313,6 +333,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   useLayoutEffect(() => {
     flushLayout();
     suppressProjectsRef.current = false;
+    appShownForRef.current = null;
     setChatSessionId(urlSessionId);
     setActiveSession(urlSessionId ?? null);
     pendingWidgetsRef.current = null;
@@ -340,13 +361,22 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     }
   }, [urlSessionId, initialWidgets, initialWidgetsKey, flushLayout]);
 
-  const handleSessionLayout = useCallback((sessionId: string, layout: unknown[] | null) => {
-    applyFirstPageLayout(sessionId, layout);
-    const pending = pendingWidgetsRef.current;
-    if (pending?.sessionId !== sessionId) return;
-    pendingWidgetsRef.current = null;
-    pending.apply();
-  }, []);
+  const handleSessionLayout = useCallback(
+    (sessionId: string, layout: unknown[] | null) => {
+      applyFirstPageLayout(sessionId, layout);
+      const pending = pendingWidgetsRef.current;
+      if (pending?.sessionId === sessionId) {
+        pendingWidgetsRef.current = null;
+        pending.apply();
+      }
+      showChatApp(sessionId);
+    },
+    [showChatApp],
+  );
+
+  useEffect(() => {
+    if (urlSessionId && appChatAppId) showChatApp(urlSessionId);
+  }, [urlSessionId, appChatAppId, showChatApp]);
 
   useEffect(() => {
     return eventBus.on<{ appId: string }>("app:installed", ({ appId }) => {
@@ -425,7 +455,6 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     pinnedAgentMention,
     forkable,
   } = useSessionIdentity(chatSessionId);
-  const conciergeChats = useConciergeChats();
   const conciergeName = useConciergeName();
   const isConcierge =
     chatSessionId !== undefined &&

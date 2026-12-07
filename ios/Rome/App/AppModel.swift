@@ -207,6 +207,9 @@ final class Workspace {
     let voiceConversation: VoiceConversationController
     /// The guardian's AI accounts and default model.
     let aiModel: AIModelStore
+    /// The voice and speed a voice conversation speaks with, as Settings'
+    /// Voice row and page show them.
+    let conversationVoice: ConversationVoiceModel
     /// The release the instance runs, kept on this phone, for the features
     /// that check it.
     let release: InstanceRelease
@@ -225,6 +228,7 @@ final class Workspace {
         voiceInput = VoiceInputService(backend: backend, instance: self.drafts.instance)
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
+        conversationVoice = ConversationVoiceModel(backend: backend)
         release = InstanceRelease(backend: backend, host: host, defaults: defaults)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.
         transcripts = TranscriptCache(root: self.drafts.root.deletingLastPathComponent().appending(path: "Transcripts", directoryHint: .isDirectory), instance: self.drafts.instance, account: backend.account)
@@ -235,14 +239,17 @@ final class Workspace {
         let main = TranscriptStore(sessionId: mainId, kind: .concierge, backend: backend)
         main.drafts = ChatDrafts(store: self.drafts, chat: mainId)
         main.cache = transcripts
-        main.share.release = release
         main.showCached()
-        if main.loaded { conciergeState = .ready }
+        // Kept rows show the chat at once, the composer under them; they
+        // land a moment later, as a first fetch's do.
+        if transcripts.keeps(chat: mainId) { conciergeState = .ready }
         concierge = main
-        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host))
+        // One chat list for the task cards and the drawer.
+        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host), list: taskChats.list)
         archivedTopics = ArchivedTopicsStore(backend: backend)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
+        taskChats.list.isMain = { [weak self] id in self?.isMainChat(id) ?? (id == conciergeChatID) }
     }
 
     /// A chat's share sheet is up: it covers the chat.
@@ -265,7 +272,6 @@ final class Workspace {
         let store = TranscriptStore(sessionId: chatId, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
         store.cache = transcripts
-        store.share.release = release
         store.showCached()
         topicStores[chatId] = store
         trimStoresSoon()
@@ -330,7 +336,6 @@ final class Workspace {
         if let store = taskStores[chatId] { return store }
         let store = TranscriptStore(sessionId: chatId, kind: .task, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: chatId)
-        store.share.release = release
         taskStores[chatId] = store
         trimStoresSoon()
         return store
@@ -373,20 +378,7 @@ final class Workspace {
     /// first turn is spoken. nil when it could not, with `startFailure` set.
     func startEmptyTopicChat() async -> TranscriptStore? {
         startFailure = nil
-        // An instance before working folders would drop them unsaid: they
-        // stay picked for one that takes them. One whose release cannot be
-        // read starts no chat: it may take them or not, and a chat started
-        // without them would lose them unsaid.
-        let picked = newTopicFolders
-        var folders: [WorkingFolder] = []
-        if !picked.isEmpty {
-            do {
-                if try await WorkingFolderSupport.of(release, backend: backend) { folders = picked }
-            } catch {
-                startFailure = SendFailure(error)
-                return nil
-            }
-        }
+        let folders = newTopicFolders
         let chat: ConciergeChat
         do {
             chat = try await backend.startTopicChat(workingFolders: folders)
@@ -418,16 +410,6 @@ final class Workspace {
             archivedTopics.rename(chatId, to: saved.name)
         }
         return saved
-    }
-
-    /// Renames a topic chat. Returns whether the server took it.
-    @discardableResult
-    func renameTopic(_ chatId: String, to name: String) async -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, (try? await backend.renameChat(chatId, to: trimmed)) != nil else { return false }
-        topics.rename(chatId, to: trimmed)
-        archivedTopics.rename(chatId, to: trimmed)
-        return true
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the
@@ -489,6 +471,11 @@ final class Workspace {
             return .topic(session.id)
         }
         if topics.chat(session.id) != nil { return .topic(session.id) }
+        // A topic chat started while the drawer was closed is not listed yet.
+        if Self.chatLinkTarget(session) == .topic(session.id) {
+            topics.refresh()
+            return .topic(session.id)
+        }
         return .taskChat(session.id, title: session.name)
     }
 
@@ -500,8 +487,8 @@ final class Workspace {
         if isMainChat(id) { return .main }
         if topics.chat(id) != nil || archivedTopics.contains(id) { return .topic(id) }
         if let known = taskChats.chats[id], let target = Self.chatLinkTarget(known) { return target }
-        guard let session = try? await backend.sessions().first(where: { $0.id == id }),
-              let target = Self.chatLinkTarget(session) else { return nil }
+        await taskChats.refresh()
+        guard let session = taskChats.chats[id], let target = Self.chatLinkTarget(session) else { return nil }
         if case .topic = target {
             if archivedTopics.note(session) { topics.remove(id) } else { topics.refresh() }
         }
@@ -534,8 +521,8 @@ final class Workspace {
     }
 
     /// The follows and open tasks that archiving or deleting topic chat
-    /// `chatId` would move, or nil when they cannot be read within `wait`: an
-    /// older instance, or a slow network. Both then move them, as before.
+    /// `chatId` would move, or nil when they cannot be read within `wait`, as
+    /// on a slow network. They then move, as before.
     func topicWork(_ chatId: String, wait: Duration = .seconds(3)) async -> ConciergeChatWork? {
         let backend = backend
         return await withTaskGroup(of: ConciergeChatWork?.self) { group in
@@ -643,6 +630,8 @@ final class Workspace {
     /// Kept rows from last time stay on screen while this runs, and when the
     /// instance cannot be reached: the store fetches again when it is back.
     func openConcierge() async {
+        // Kept rows still being read count: they show the chat offline too.
+        await concierge.cachedShown()
         if !concierge.loaded { conciergeState = .loading }
         do {
             let info = try await backend.conciergeSession()
@@ -675,7 +664,6 @@ final class Workspace {
         let store = TranscriptStore(sessionId: id, kind: .concierge, backend: backend)
         store.drafts = ChatDrafts(store: drafts, chat: id)
         store.cache = transcripts
-        store.share.release = release
         store.showCached()
         concierge = store
     }
@@ -860,8 +848,12 @@ final class AppModel {
         // the widget's copy of the apps is filed under.
         didSet {
             guard workspace !== oldValue else { return }
-            // Pictures on disk stay only for the instance now open.
-            images.reset(instance: workspace == nil ? nil : currentInstanceID)
+            // Pictures and opened files on disk stay only for the instance now open.
+            images.reset(instance: workspace == nil ? nil : currentInstanceID, account: cloud.account.stamp())
+            if let origin = workspace?.backend.origin {
+                let instance = APIClient.originString(origin)
+                Task.detached(priority: .utility) { OpenedFiles.shared.removeAll(except: instance) }
+            }
             workspace?.instanceID = currentInstanceID
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
@@ -1147,6 +1139,10 @@ final class AppModel {
             await workspace.readRole()
             if self.workspace === workspace { KeptIdentity.save(workspace.kept, for: instanceID) }
         }
+        #if DEBUG
+        // The demo goes by its own minimums, a real Rome by the app's.
+        update.minimums = workspace.backend is DemoBackend ? demoMinimums : instanceMinimums
+        #endif
         Task { await update.attach(backend: workspace.backend, instanceID: instanceID) }
         if pendingPush != nil {
             await routePendingPush()
@@ -1642,7 +1638,7 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, recent apps, update prompts already answered, the folded topic chats,
+    /// pictures, opened files, recent apps, update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
     /// switches and activity log. Gone on
@@ -1653,6 +1649,7 @@ final class AppModel {
         TranscriptCache.removeAll()
         ImageDiskCache.shared.removeAll()
         ImageDiskCache.thumbnails.removeAll()
+        OpenedFiles.shared.removeAll()
         LanguageSync.removeAll()
         RecentApps.removeAll()
         UpdateBannerStore.removeAll()
@@ -1919,6 +1916,7 @@ final class AppModel {
         if let drafts = workspace?.drafts { Task { await drafts.flush() } }
         workspace?.transcripts.flush()
         workspace?.leftForBackground()
+        images.leftForBackground()
         sayGoodbye()
     }
 

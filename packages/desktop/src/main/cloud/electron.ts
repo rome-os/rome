@@ -1,6 +1,6 @@
 import { app, net, safeStorage, session, shell } from "electron";
 import { hostname, release } from "os";
-import { ROME_CLOUD_ORIGIN } from "../rome-cloud";
+import { romeCloudOrigin } from "../rome-cloud";
 import { CloudAccount, type InstanceCookieStore } from "./account";
 import { EncryptedFileStore } from "./credential-store";
 import { computerPlatform } from "./sign-in";
@@ -45,7 +45,7 @@ export function deviceName(): string {
 /** Needs `app` ready: `safeStorage` reaches the keychain only after that. */
 export function createCloudAccount(): CloudAccount {
   return new CloudAccount({
-    cloudOrigin: ROME_CLOUD_ORIGIN,
+    cloudOrigin: romeCloudOrigin(),
     store: new EncryptedFileStore(safeStorage),
     cookies: windowCookies,
     // Chromium's network stack, so requests follow the system proxy the same

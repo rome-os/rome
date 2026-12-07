@@ -1,0 +1,551 @@
+// @rstest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
+import i18n from "@/i18n";
+import { TileConnect } from "@/components/connections/tile-connect";
+import { buildConnectionCards } from "@/lib/connection-cards";
+import type { ApiConnection } from "@/lib/connections-api";
+import type { SetupState } from "@/lib/setup-api";
+
+rs.mock("sonner", () => ({
+  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
+}));
+
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
+
+/** A setup server: each start begins `first`, an answer moves it to `next`,
+ *  and the setup polls as `polled` once `connect()` is called. */
+function fakeSetups(first: SetupState, next: SetupState = { status: "done", grant: {} }) {
+  let current = first;
+  const requests: string[] = [];
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    requests.push(`${init?.method ?? "GET"} ${url}`);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (url.endsWith("/setup")) {
+      current = first;
+      return json({ cid: "cid-1", state: current, reattached: false });
+    }
+    if (url.endsWith("/input")) {
+      current = next;
+      return json({ accepted: true, state: current });
+    }
+    if (url.endsWith("/cancel")) {
+      current = { status: "cancelled" };
+      return json({ state: current });
+    }
+    return json({ state: current });
+  });
+  return {
+    requests,
+    connect: () => {
+      current = next;
+    },
+  };
+}
+
+function connection(kind: string, grant: string): ApiConnection {
+  return {
+    id: `conn-${kind}`,
+    label: kind,
+    connectionKind: kind,
+    state: null,
+    grants: { [grant]: "unauthorized" },
+    display: {},
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: { url: null, available: true, unavailableReason: null },
+    setups: {},
+    channel: null,
+    agent: null,
+    severalAccounts: false,
+  } as ApiConnection;
+}
+
+function renderTile(kind: string, grant: string, again = false) {
+  const onRefresh = rs.fn();
+  const onFlash = rs.fn();
+  const card = buildConnectionCards([connection(kind, grant)])[0]!;
+  const { unmount } = render(
+    <MemoryRouter>
+      <TileConnect card={card} again={again} onRefresh={onRefresh} onFlash={onFlash} />
+    </MemoryRouter>,
+  );
+  return { onRefresh, onFlash, unmount };
+}
+
+let opened: string[];
+beforeEach(() => {
+  opened = [];
+  rs.spyOn(window, "open").mockImplementation((url) => {
+    opened.push(String(url));
+    return {} as Window;
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+});
+
+const POLL = { timeout: 5000 };
+
+describe("TileConnect", () => {
+  it("opens the sign-in page in a new tab, waits on the tile, and says when it connected", async () => {
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const { onRefresh } = renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    server.connect();
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+    expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything());
+  });
+
+  it("still says it connected when a refresh moved the card before the setup answered", async () => {
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    const { unmount } = renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
+    unmount();
+    server.connect();
+
+    await waitFor(
+      () => expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything()),
+      POLL,
+    );
+  });
+
+  it("reconnects Discord's app without opening its add-to-server page again", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: { title: "Connecting", progress: true },
+    });
+    const { onRefresh } = renderTile("discord_app", "bot", true);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    server.connect();
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+    expect(opened).toEqual([]);
+  });
+
+  it("cancels a sign-in from the tile and offers Connect again", async () => {
+    const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await screen.findByRole("button", { name: "Connect Google" });
+    expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+
+    // The cancel's answer has landed: a next Connect starts afresh.
+    await waitFor(() => expect(server.requests.at(-1)).toBe("POST /api/setups/cid-1/cancel"));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    await waitFor(() => expect(opened).toEqual(["https://broker/google", "https://broker/google"]));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("offers Connect again only once the cancel has reached the server", async () => {
+    const starts: string[] = [];
+    let cancelled: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      const signIn = { status: "awaiting-redirect", url: "https://broker/google" };
+      if (url.endsWith("/cancel"))
+        return new Promise<Response>((resolve) => {
+          cancelled = () => resolve(json({ state: { status: "cancelled" } }));
+        });
+      if (url.endsWith("/setup")) {
+        starts.push(url);
+        return json({ cid: "cid-1", state: signIn, reattached: false });
+      }
+      return json({ state: signIn });
+    });
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    const connect = await screen.findByRole("button", { name: "Connect Google" });
+    expect(connect.hasAttribute("disabled")).toBe(true);
+    cancelled();
+    await waitFor(() => expect(connect.hasAttribute("disabled")).toBe(false));
+    expect(starts).toHaveLength(1);
+  });
+
+  it("puts the tile back to Connect when the server loses its setup", async () => {
+    fakeSetups({
+      status: "presenting",
+      view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AA" },
+    });
+    renderTile("whatsapp", "user");
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+    await screen.findByRole("dialog");
+
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), POLL);
+    expect(screen.getByRole("button", { name: "Connect WhatsApp" })).toBeTruthy();
+  });
+
+  it("offers the sign-in page as a link when the browser blocks the new tab", async () => {
+    fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
+    rs.spyOn(window, "open").mockReturnValue(null);
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+
+    const link = await screen.findByRole("link", { name: "Continue in Google" });
+    expect(link.getAttribute("href")).toBe("https://broker/google");
+  });
+
+  it("asks for a bot token in a dialog, and closes it once connected", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    });
+    const { onRefresh } = renderTile("telegram", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    expect(opened).toEqual([]);
+    fireEvent.change(within(dialog).getByLabelText("Bot token"), {
+      target: { value: "123:abc" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onRefresh).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.", expect.anything());
+  });
+
+  it("shows the fields and links of a form, without its instructions", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: {
+        instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
+        steps: [{ text: "Open Telegram and start a chat with @BotFather." }],
+        links: [{ label: "Open @BotFather", url: "https://t.me/BotFather" }],
+        fields: [
+          { name: "token", label: "Bot token", description: "Looks like 123:abc", secret: true },
+        ],
+        note: "Keep the token secret.",
+      },
+    });
+    renderTile("telegram", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    expect(within(dialog).getByLabelText("Bot token")).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "Open @BotFather" })).toBeTruthy();
+    for (const prose of [
+      "Create a Telegram bot with @BotFather, then paste its token below.",
+      "Open Telegram and start a chat with @BotFather.",
+      "Looks like 123:abc",
+      "Keep the token secret.",
+    ]) {
+      expect(within(dialog).queryByText(prose)).toBeNull();
+    }
+  });
+
+  it("shows a QR code with its one line, and cancels from the dialog", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Scan with WhatsApp",
+        body: ["Open WhatsApp on your phone, then Linked devices."],
+        qr: "data:image/png;base64,AAAA",
+      },
+    });
+    renderTile("whatsapp", "session");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect WhatsApp" });
+    expect(within(dialog).getByRole("img", { name: "Scan with WhatsApp" })).toBeTruthy();
+    expect(
+      within(dialog).queryByText("Open WhatsApp on your phone, then Linked devices."),
+    ).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
+  });
+
+  it("shows Feishu's QR code first, with an existing app as the other way", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+          { name: "domain", label: "Domain", secret: false, options: ["feishu", "lark"] },
+        ],
+      },
+    };
+    const qr: SetupState = {
+      status: "presenting",
+      view: {
+        id: "feishu.qr",
+        title: "Scan to create the agent app",
+        links: [{ id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" }],
+      },
+    };
+    const answers: unknown[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) return json({ cid: `cid-${answers.length}`, state: modeForm });
+      if (url.endsWith("/input")) {
+        answers.push(JSON.parse(String(init?.body)).answers);
+        return json({ accepted: true, state: qr });
+      }
+      return json({ state: qr });
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    expect(
+      await within(dialog).findByRole("img", { name: "Scan with Feishu or Lark" }),
+    ).toBeTruthy();
+    expect(answers).toEqual([{ mode: "agent-ready", domain: "feishu" }]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use an existing app" }));
+
+    await within(dialog).findByText("Domain");
+    expect(within(dialog).queryByText("Setup method")).toBeNull();
+    expect(answers).toHaveLength(1);
+  });
+
+  it("keeps the dialog when the old QR setup reads cancelled before the restart answers", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+          { name: "domain", label: "Domain", secret: false, options: ["feishu", "lark"] },
+        ],
+      },
+    };
+    const qr: SetupState = {
+      status: "presenting",
+      view: {
+        id: "feishu.qr",
+        title: "Scan",
+        links: [{ id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" }],
+      },
+    };
+    let starts = 0;
+    let restarted = false;
+    let answerRestart: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) {
+        starts += 1;
+        if (starts === 1) return json({ cid: "cid-1", state: modeForm });
+        restarted = true;
+        await new Promise<void>((resolve) => (answerRestart = resolve));
+        return json({ cid: "cid-2", state: modeForm });
+      }
+      if (url.endsWith("/input")) return json({ accepted: true, state: qr });
+      // The server cancelled the QR setup when the restart began.
+      return json({ state: restarted ? { status: "cancelled" } : qr });
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    await within(dialog).findByRole("img");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use an existing app" }));
+
+    // Past one poll of the old setup, which now reads cancelled.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(screen.getByRole("dialog", { name: "Connect Feishu" })).toBeTruthy();
+    answerRestart();
+    await within(screen.getByRole("dialog")).findByText("Domain");
+  }, 10000);
+
+  it("shows Feishu's mode form with the error when its own answer is refused", async () => {
+    const modeForm: SetupState = {
+      status: "awaiting-input",
+      form: {
+        id: "feishu.mode",
+        fields: [
+          {
+            name: "mode",
+            label: "Setup method",
+            secret: false,
+            options: ["agent-ready", "manual"],
+          },
+        ],
+      },
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("/input")
+        ? new Response("", { status: 404 })
+        : new Response(JSON.stringify({ cid: "cid-1", state: modeForm }), { status: 200 }),
+    );
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
+    await within(dialog).findByText("This setup is no longer active.");
+    expect(within(dialog).getByText("Setup method")).toBeTruthy();
+  });
+
+  it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    });
+    const { onFlash } = renderTile("telegram", "bot");
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
+
+    fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+
+    await within(dialog).findByText("This setup is no longer active.");
+    expect(onFlash).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Connect Telegram" })).toBeTruthy();
+  });
+
+  it("drops an answer to a closed dialog, so it cannot end the next Connect", async () => {
+    const form: SetupState = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    };
+    let answerOld: (response: Response) => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (url.endsWith("/setup")) return json({ cid: "cid-1", state: form, reattached: false });
+      if (url.endsWith("/input")) return new Promise<Response>((resolve) => (answerOld = resolve));
+      return json({ state: { status: "cancelled" } });
+    });
+    renderTile("telegram", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    answerOld(new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } })));
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(screen.getByRole("dialog")).getByLabelText("Bot token")).toBeTruthy();
+  });
+
+  it("offers Cancel only once the setup has started, so no start lands after it", async () => {
+    rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
+    renderTile("google", "user");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+
+    await screen.findByRole("status");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("opens a waiting view's platform page in a new tab, as Slack's approve screen", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Approve in Slack",
+        progress: true,
+        links: [{ label: "Open Slack", url: "https://slack.com/oauth/approve" }],
+      },
+    });
+    const { onRefresh } = renderTile("slack_app", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
+
+    await waitFor(() => expect(opened).toEqual(["https://slack.com/oauth/approve"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    server.connect();
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+  });
+
+  it("shows a QR code beside a link in the dialog, and opens no tab", async () => {
+    fakeSetups({
+      status: "presenting",
+      view: {
+        title: "Scan with Feishu or Lark",
+        progress: true,
+        links: [
+          { label: "Open the app-creation page", url: "https://open.feishu.cn/create" },
+          { id: "qrCode", label: "QR code", url: "data:image/png;base64,AAAA" },
+        ],
+      },
+    });
+    renderTile("feishu", "app");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
+
+    await screen.findByRole("dialog", { name: "Connect Feishu" });
+    expect(opened).toEqual([]);
+  });
+
+  it("waits on the tile for a setup that needs nothing from the guardian", async () => {
+    const server = fakeSetups({
+      status: "presenting",
+      view: { title: "Setting up email", progress: true },
+    });
+    const { onRefresh } = renderTile("email", "inbox");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
+
+    await screen.findByRole("button", { name: "Cancel" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opened).toEqual([]);
+    server.connect();
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
+  });
+
+  it("says why a setup failed and offers Connect again", async () => {
+    fakeSetups({ status: "failed", reason: "Rome Cloud is unreachable." });
+    const { onFlash } = renderTile("email", "inbox");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
+
+    await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Rome Cloud is unreachable."));
+    expect(screen.getByRole("button", { name: "Connect Email" })).toBeTruthy();
+  });
+});

@@ -76,6 +76,7 @@ describe("parseDeferInput", () => {
 describe("parseDeferInput with an event", () => {
   const filter = [
     { field: "deviceId", equals: "mac" },
+    { field: "scopeId", equals: "chat:1" },
     { field: "requestId", equals: "a" },
   ];
   const consentWait = (overrides: Record<string, unknown> = {}, taskChecks = false) =>

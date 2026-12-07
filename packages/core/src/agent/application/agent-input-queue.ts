@@ -61,6 +61,14 @@ export interface AgentInputReceipt {
 /** The options of an input the queue holds, whose priority is the queue's own. */
 type QueueOptions = Omit<SubmitOptions, "priority"> & { priority?: InputPriority };
 
+function turnOrigin(options: QueueOptions): "user" | "system" | undefined {
+  return options.explicitInitiatedBy === false ? undefined : options.initiatedBy;
+}
+
+function sameSource(a: QueueOptions, b: QueueOptions): boolean {
+  return turnOrigin(a) === turnOrigin(b) && a.resumeRoutineId === b.resumeRoutineId;
+}
+
 interface Entry {
   input: AgentTurnInput & { inputId: string };
   options: QueueOptions;
@@ -107,6 +115,7 @@ export class AgentInputQueue {
     private readonly reportError: (error: unknown) => void,
     /** Another person's input joined running turn `turnId`: from now on it acts for no one. */
     private readonly mixActors: (turnId: string) => void = () => {},
+    private readonly mixSources: (turnId: string) => void = () => {},
   ) {}
 
   get busy(): boolean {
@@ -170,9 +179,11 @@ export class AgentInputQueue {
     this.carried = NOTHING_CARRIED;
     // Inputs from more than one person in one turn leave it acting for no one,
     // so nothing it does is taken as any one of theirs.
-    const mixed = [...turn.interrupted, ...turn.prompted].some(
-      (part) => !sameActor(part.options.actor, first.options.actor),
-    );
+    const joined = [...turn.interrupted, ...turn.prompted];
+    const mixedSource = joined.some((part) => !sameSource(part.options, first.options));
+    const mixed = joined.some((part) => !sameActor(part.options.actor, first.options.actor));
+    // The guardian asked for the turn when any of its inputs is theirs.
+    const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
     const handle = this.startTurn(
       joinPrompts(
@@ -180,7 +191,11 @@ export class AgentInputQueue {
         turn.prompted.map((part) => part.input),
         turn.interrupted.map((part) => part.input),
       ),
-      mixed ? rest : first.options,
+      {
+        ...(mixed ? rest : first.options),
+        ...(mixedSource && { mixedInputSource: true }),
+        ...(askedByGuardian && { askedByGuardian: true as const }),
+      },
     );
     this.active = { handle, turn, mixed, actor: mixed ? undefined : first.options.actor };
     // The first input lands before the rest, so its reader sees the turn first.
@@ -238,6 +253,7 @@ export class AgentInputQueue {
       active.actor = undefined;
       this.mixActors(active.handle.id);
     }
+    if (!sameSource(entry.options, active.turn.first.options)) this.mixSources(active.handle.id);
     active.turn = steer(active.turn, entry);
     entry.turnId = active.handle.id;
     active.dispatch = (async () => {

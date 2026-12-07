@@ -27,14 +27,24 @@ enum LiveEvent: Sendable {
     case agentName(String?)
     /// A chat was renamed.
     case sessionName(sessionId: String, name: String)
-    /// Something a Concierge chat's task list holds changed
-    /// (`tasks_changed` on `chat.tasks:<chatId>`): read the list again.
-    /// `follows`: a follow was among what changed, so its source's state is
-    /// read again too (`GET /concierge/connectors`).
-    case taskListChanged(chatId: String, follows: Bool = false)
+    /// Something a Concierge chat's task list holds changed, or a task of
+    /// its owner's other Concierge chats (`tasks_changed` on
+    /// `chat.tasks:<chatId>`). `follows`: a follow was among what changed, so
+    /// its source's state is read again too (`GET /concierge/connectors`).
+    /// `taskIds`: the tasks that changed, so a task link reads only these
+    /// again; nil when any may have. `list`: false
+    /// when the list shows none of what changed, so it is not read again.
+    case taskListChanged(chatId: String, follows: Bool = false, taskIds: [String]? = nil, list: Bool = true)
+    /// `outputs_changed` on `chat.session:<chatId>`: the chat's outputs may
+    /// have changed, so the Outputs tab reads its list again.
+    case outputsChanged(chatId: String)
     /// Events may have been missed: the app came back to the foreground, or
     /// the socket came back after a drop. Listeners refetch what they show.
     case reconnected
+    /// The server confirmed a topic this listener asked for first, which no
+    /// one held yet: an event sent before it never arrived, so a listener
+    /// that read before subscribing reads again.
+    case subscribed
 }
 
 /// How a turn shows the typing dots: `exact` where the provider says when
@@ -149,6 +159,8 @@ final class LiveEventsSocket: LiveEventSource {
     private struct Subscription {
         let topic: String
         let handler: @MainActor (LiveEvent) -> Void
+        /// The server has confirmed the topic since this subscription began.
+        var confirmed = false
     }
 
     private let client: APIClient
@@ -170,7 +182,8 @@ final class LiveEventsSocket: LiveEventSource {
     func subscribe(_ topic: String, _ handler: @escaping @MainActor (LiveEvent) -> Void) -> UUID {
         let token = UUID()
         let isNew = !subscriptions.values.contains { $0.topic == topic }
-        subscriptions[token] = Subscription(topic: topic, handler: handler)
+        let held = subscriptions.values.contains { $0.topic == topic && $0.confirmed }
+        subscriptions[token] = Subscription(topic: topic, handler: handler, confirmed: held)
         if task == nil {
             connect()
         } else if isNew {
@@ -314,12 +327,15 @@ final class LiveEventsSocket: LiveEventSource {
         task.send(.string(frame)) { _ in }
     }
 
-    private func handle(_ frame: LiveFrame) {
+    /// Delivers one frame to the topic's listeners; internal so tests can feed frames.
+    func handle(_ frame: LiveFrame) {
         switch frame {
         case .subscribed(let topic):
-            guard resync.confirmed(topic) else { return }
-            for subscription in Array(subscriptions.values) where subscription.topic == topic {
-                subscription.handler(.reconnected)
+            let owed = resync.confirmed(topic)
+            for (token, subscription) in Array(subscriptions) where subscription.topic == topic {
+                let first = !subscription.confirmed
+                subscriptions[token]?.confirmed = true
+                if owed { subscription.handler(.reconnected) } else if first { subscription.handler(.subscribed) }
             }
         case .event(let topic, let event):
             for subscription in subscriptions.values where subscription.topic == topic {
@@ -372,7 +388,15 @@ final class LiveEventsSocket: LiveEventSource {
             return .sessionName(sessionId: id, name: name)
         case "tasks_changed":
             guard let id = data["chatId"]?.string else { return nil }
-            return .taskListChanged(chatId: id, follows: data["follows"]?.bool == true)
+            return .taskListChanged(
+                chatId: id,
+                follows: data["follows"]?.bool == true,
+                taskIds: data["taskIds"]?.array.map { $0.compactMap(\.string) },
+                list: data["list"]?.bool != false
+            )
+        case "outputs_changed":
+            guard let id = data["chatId"]?.string else { return nil }
+            return .outputsChanged(chatId: id)
         case "message_insert":
             guard let message = data.decoded(ChatMessage.self) else { return nil }
             return .messageInsert(message)

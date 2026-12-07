@@ -22,8 +22,11 @@ export interface RunParams extends SdkRunParams {
   /** The id of the one Concierge task this turn reports on. Absent, it
    *  reports on none or on several. */
   reportedTask?: string;
+  resumeRoutineId?: string;
   /** The reasoning effort of this turn alone, over the session's. Absent, the session's. */
   reasoningEffort?: ModelReasoningEffort;
+  /** The guardian asked for this turn just now (SendTurnOptions.askedByGuardian). */
+  askedByGuardian?: true;
   /** Whether the runner saves the turn's trace. Defaults to every channel but
    *  webchat, whose chat route saves the trace of the turns it runs. */
   persistTrace?: boolean;

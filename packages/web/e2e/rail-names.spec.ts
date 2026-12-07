@@ -73,7 +73,7 @@ test.describe("desktop", () => {
 
     const tree = await chatLink.evaluate((link) => {
       const group = link.closest("[data-project-group]")!;
-      const column = group.closest(".overflow-y-auto")!.getBoundingClientRect();
+      const column = group.closest("[data-slot=scroll-area-viewport]")!.getBoundingClientRect();
       const guide = group.querySelector("[data-tree-guide]")!.getBoundingClientRect();
       const marker = group.querySelector("[data-tree-indicator]")!.getBoundingClientRect();
       const folder = group.querySelector("button > span")!.getBoundingClientRect();
@@ -105,7 +105,7 @@ test.describe("desktop", () => {
       const search = document.querySelector("aside nav button.rounded-full")!;
       const app = document.querySelector('aside nav a[href^="/apps/"]')!;
       return [nav, newTopic, main, topic, search, app].map((row) => {
-        const column = row.closest(".overflow-y-auto") ?? row.closest("aside")!;
+        const column = row.closest("[data-slot=scroll-area-viewport]") ?? row.closest("aside")!;
         const box = row.getBoundingClientRect();
         const icon = row.children[0].getBoundingClientRect();
         const text = row.children[1].getBoundingClientRect();

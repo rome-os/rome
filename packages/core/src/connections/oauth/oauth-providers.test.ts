@@ -47,7 +47,7 @@ describe("oauth-providers", () => {
     delete process.env.SHOW_GITHUB_APP_OAUTH;
 
     expect(showGoogleOAuth()).toBe(false);
-    expect(getEnabledOAuthProviders()).toEqual(["github", "shopify"]);
+    expect(getEnabledOAuthProviders()).toEqual(["github", "github_app", "shopify"]);
     expect(isEnabledOAuthProvider("google")).toBe(false);
     expect(isEnabledOAuthProvider("github")).toBe(true);
   });
@@ -58,7 +58,7 @@ describe("oauth-providers", () => {
     delete process.env.SHOW_GITHUB_APP_OAUTH;
 
     expect(showGoogleOAuth()).toBe(true);
-    expect(getEnabledOAuthProviders()).toEqual(["google", "github", "shopify"]);
+    expect(getEnabledOAuthProviders()).toEqual(["google", "github", "github_app", "shopify"]);
     expect(isEnabledOAuthProvider("google")).toBe(true);
   });
 
@@ -71,13 +71,13 @@ describe("oauth-providers", () => {
     expect(isEnabledOAuthProvider("microsoft")).toBe(true);
   });
 
-  it("offers GitHub by repository only when its flag is truthy, and renews it through Rome Cloud", () => {
+  it("offers GitHub by repository unless its flag turns it off, and renews it through Rome Cloud", () => {
     delete process.env.SHOW_GITHUB_APP_OAUTH;
-    expect(showGithubAppOAuth()).toBe(false);
+    expect(showGithubAppOAuth()).toBe(true);
+    expect(isEnabledOAuthProvider("github_app")).toBe(true);
+    process.env.SHOW_GITHUB_APP_OAUTH = "false";
     expect(isEnabledOAuthProvider("github_app")).toBe(false);
     expect(OAUTH_PROVIDERS).toContain("github_app");
-    process.env.SHOW_GITHUB_APP_OAUTH = "true";
-    expect(isEnabledOAuthProvider("github_app")).toBe(true);
     expect(isEnabledOAuthProvider("github")).toBe(true);
     // Its user access token lasts 8 hours; the OAuth app's never expires.
     expect(ROME_CLOUD_REFRESHABLE_PROVIDERS.has("github_app")).toBe(true);

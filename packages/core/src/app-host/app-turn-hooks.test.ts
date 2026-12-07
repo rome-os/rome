@@ -61,6 +61,39 @@ describe("AppTurnHooks", () => {
     ]);
   });
 
+  it("admits a hook run as system work without a Computer Use actor or resume routine", async () => {
+    const dir = await createHookDir(
+      "run-origin",
+      `
+      deps.agentRunner.run({agentName: "main", prompt: "summarize", actor: {kind: "guardian"},
+        initiatedBy: "user", resumeRoutineId: "wait"});
+      return { onAgentTurnFinished() {} };
+    `,
+    );
+    const calls: import("../core/types.js").RunParams[] = [];
+    const artifact = hookRef("app.origin", "agent-turn-finished", dir);
+    const catalog = catalogWithHooks([artifact]);
+    const dispatcher = new AppTurnHooks({
+      appRuntimeServices: {
+        catalog,
+        repositories: { settings: { get: async () => null, set: async () => {} } },
+        db: {} as RomeAppRuntimeServices["db"],
+        actionEngine: {} as ActionEngine,
+        agentRunner: {
+          run(params) {
+            calls.push(params);
+            return (async function* () {})();
+          },
+        },
+      },
+    });
+    expect(await dispatcher.loadFromCatalog(catalog)).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].initiatedBy).toBe("system");
+    expect(calls[0].actor).toBeUndefined();
+    expect(calls[0].resumeRoutineId).toBeUndefined();
+  });
+
   it("isolates lifecycle payload mutations between app hooks", async () => {
     const mutator = await createHookDir(
       "mutator",

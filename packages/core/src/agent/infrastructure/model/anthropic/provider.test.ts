@@ -331,6 +331,35 @@ describe("AnthropicProvider", () => {
       }
     }
 
+    it("tells the account at the provider's first answer, before the turn ends", async () => {
+      const order: string[] = [];
+      const servedTurn = rs.fn((_sentAt: number) => {
+        order.push("served");
+      });
+      scripted(async function* (sent) {
+        const prompt = await sent();
+        // The SDK's synthetic message for a failed API call is no answer.
+        yield { ...say("API Error: 500", prompt.uuid), uuid: "u-error", error: "server_error" };
+        order.push("error");
+        yield say("working", prompt.uuid);
+        order.push("first answer");
+        yield say("still working", prompt.uuid);
+        order.push("result");
+        yield result("done", [prompt.uuid], "human");
+      });
+      const sentBefore = Date.now();
+      const session = await new AnthropicProvider({
+        account: { refusedTurn: rs.fn(), servedTurn },
+      }).openSession(buildParams());
+      await session.sendUserInput({ text: "go", inputId: SENT });
+      await nextTurn(session.events[Symbol.asyncIterator]());
+      await session.close();
+
+      expect(order).toEqual(["error", "served", "first answer", "result"]);
+      expect(servedTurn).toHaveBeenCalledTimes(1);
+      expect(servedTurn.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(sentBefore);
+    });
+
     it("answers a resumed prompt with its own result, past the SDK's empty one (#510)", async () => {
       scripted(async function* (sent) {
         const prompt = await sent();
@@ -2580,6 +2609,122 @@ describe("AnthropicProvider", () => {
         { type: "text", content: "Let me look that up.", turnPhase: "commentary" },
         { type: "text", content: "You have two files.", turnPhase: "final" },
       ]);
+    });
+
+    it("preserves send_message image attachments and external MCP image previews but omits an uncorrelated MCP preview on replay", async () => {
+      const input = {
+        action_name: "system:send_message",
+        json_args: {
+          attachments: [{ type: "image", source: "/workspace/plot.png", caption: "Plot" }],
+        },
+      };
+      const preview = [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ];
+      mockQuery([
+        {
+          type: "assistant",
+          message: {
+            content: [
+              { type: "tool_use", id: "send", name: "mcp__actions__execute_action", input },
+              { type: "tool_use", id: "preview", name: "mcp__gallery__preview", input: {} },
+            ],
+          },
+        },
+        {
+          type: "user",
+          isReplay: true,
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "preview", content: preview },
+              { type: "tool_result", tool_use_id: "earlier-preview", content: preview },
+            ],
+          },
+          session_id: "sess",
+        },
+        {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          num_turns: 1,
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          duration_ms: 1,
+        },
+      ]);
+      const session = await new AnthropicProvider().openSession(buildParams());
+      const messages = await collectEvents(session);
+      await session.close();
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_use", id: "send", input }),
+      );
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_result", toolUseId: "preview", output: preview }),
+      );
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          type: "tool_result",
+          toolUseId: "earlier-preview",
+          output: [{ type: "text", text: "[image omitted]" }],
+        }),
+      );
+    });
+
+    it.each([
+      [true, true],
+      [false, true],
+      [true, false],
+      [false, false],
+    ])("omits images from the trace (content block: %s, tool known: %s)", async (block, known) => {
+      const content = [
+        { type: "text", text: "bound" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ];
+      mockQuery([
+        {
+          type: "assistant",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: known ? "call" : "other",
+                name: "mcp__actions__execute_action",
+                input: { action_name: "system:use_computer", json_args: { operation: "observe" } },
+              },
+            ],
+          },
+        },
+        {
+          type: "user",
+          parent_tool_use_id: "call",
+          tool_use_result: { content },
+          message: {
+            role: "user",
+            content: block ? [{ type: "tool_result", tool_use_id: "call", content }] : [],
+          },
+          session_id: "sess",
+        },
+        {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          num_turns: 1,
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          duration_ms: 1,
+        },
+      ]);
+      const session = await new AnthropicProvider().openSession(buildParams());
+      const messages = await collectEvents(session);
+      await session.close();
+      const text = [
+        { type: "text", text: "bound" },
+        { type: "text", text: "[image omitted]" },
+      ];
+      expect(messages).toContainEqual(
+        expect.objectContaining({ type: "tool_result", output: block ? text : { content: text } }),
+      );
     });
 
     it("falls back to top-level tool_use_result when content blocks are absent", async () => {

@@ -521,6 +521,33 @@ describe("sweepCheckouts", () => {
     expect(pruned).toBe(1);
   });
 
+  it("drops records of missing worktrees unless one holds the only copy of a commit", async () => {
+    const a = clone("a");
+    const gone = join(base, "gone");
+    git(a, "worktree", "add", "-q", "-b", "gone", gone);
+    const merged = join(base, "merged");
+    git(a, "worktree", "add", "-q", "--detach", merged);
+    const loose = join(base, "loose");
+    git(a, "worktree", "add", "-q", "--detach", loose);
+    commit(loose, "loose.txt", "detached work");
+    const locked = join(base, "locked");
+    git(a, "worktree", "add", "-q", "-b", "locked", locked);
+    git(a, "worktree", "lock", locked);
+    for (const dir of [gone, merged, loose, locked]) rmSync(dir, { recursive: true, force: true });
+
+    const report = await sweepCheckouts(options, { prune: async () => [], readDisk: disk(50) });
+    expect(report.missingWorktrees.sort()).toEqual([gone, merged].sort());
+    const list = git(a, "worktree", "list");
+    expect(list).not.toContain(gone);
+    expect(list).not.toContain(merged);
+    expect(list).toContain(loose);
+    expect(list).toContain(locked);
+    expect(git(a, "branch", "--list", "gone")).toContain("gone");
+    expect(describeSweep(report)).toBe(
+      "Cleared the git records of 2 worktrees whose folder was gone. 50.0 GB of 100.0 GB is free.",
+    );
+  });
+
   it("describes a sweep in one sentence, and says nothing when nothing happened on a roomy disk", () => {
     const report = (over: Partial<SweepReport>): SweepReport => ({
       removed: [],
@@ -529,6 +556,7 @@ describe("sweepCheckouts", () => {
       vetoed: [],
       reviewFailed: false,
       cachesPruned: [],
+      missingWorktrees: [],
       disk: { totalBytes: 100 * GB, freeBytes: 50 * GB },
       ...over,
     });

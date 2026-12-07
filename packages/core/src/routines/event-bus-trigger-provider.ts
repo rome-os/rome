@@ -64,6 +64,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     private routinesRepo: Pick<RoutinesRepository, "update">,
     private consentWatcher?: ComputerConsentWatcher,
     private observeConsent?: ObserveConsent,
+    private ownsConsentWait?: (routine: Routine, watch: ConsentWatchParams) => boolean,
   ) {}
 
   async activate(
@@ -79,8 +80,22 @@ export class EventBusTriggerProvider implements TriggerProvider {
     }
     this.ensureSubscribed();
     const { watch } = validated;
-    const registration: Registration = { routine, fire, consentParams: watch };
+    const registration: Registration = { routine, fire };
     this.registrations.set(routine.id, registration);
+    if (
+      watch &&
+      (!watch.scopeId || (this.ownsConsentWait && !this.ownsConsentWait(routine, watch)))
+    ) {
+      this.fireOnce(routine.id, {
+        status: "not_found",
+        deviceId: watch.deviceId,
+        requestId: watch.requestId,
+        scopeId: watch.scopeId,
+        reason: "This request has ended. Request access again in this chat.",
+      });
+      return;
+    }
+    registration.consentParams = watch;
     const deadline = trigger.once ? deadlineOf(routine) : null;
     if (deadline) {
       const payload = {
@@ -102,7 +117,11 @@ export class EventBusTriggerProvider implements TriggerProvider {
     }
     if (watch) {
       registration.consent = withoutSessionActor(() =>
-        this.consentWatcher?.watch(watch, (payload) => this.fireOnce(routine.id, payload)),
+        this.consentWatcher?.watch(
+          watch,
+          (payload) => this.fireOnce(routine.id, payload),
+          () => this.ownsConsentWait?.(routine, watch) ?? true,
+        ),
       );
       this.notifyConsent(registration);
     }

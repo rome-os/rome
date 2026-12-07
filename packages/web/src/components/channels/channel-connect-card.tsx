@@ -14,10 +14,8 @@ import {
 import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
-import {
-  openDiscordPage,
-  reserveDiscordTab,
-} from "@/components/connections/discord-servers-section";
+import { reservePageTab } from "@/lib/external-page";
+import { openDiscordPage } from "@/components/connections/discord-servers-section";
 import { DiscordAppView } from "@/components/connections/discord-app-view";
 
 // Every Talk channel connects through the setup: the card
@@ -39,7 +37,8 @@ import { DiscordAppView } from "@/components/connections/discord-app-view";
 function FeishuPresenting(props: SetupRenderProps) {
   const { t } = useTranslation("settings");
   const { state } = props;
-  if (state.status !== "presenting") return <StandardSetupRenderer {...props} />;
+  // Plain, the standard renderer shows the QR code on its own.
+  if (state.status !== "presenting" || props.plain) return <StandardSetupRenderer {...props} />;
   const qr = state.view.links?.find((link) => link.url.startsWith("data:image/"));
   if (!qr) return <StandardSetupRenderer {...props} />;
   const view = { ...state.view, links: state.view.links?.filter((link) => link !== qr) };
@@ -76,6 +75,13 @@ export interface ChannelConnectConfig {
   copyService?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
+  /** How a connect from a tile answers the setup's first form by itself,
+   *  and the link in its dialog that answers it the `other` way instead. */
+  presets?: {
+    form: string;
+    answers: Record<string, string>;
+    other: { labelKey: string; answers: Record<string, string> };
+  };
   /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
@@ -145,6 +151,13 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     service: "feishu",
     defaultGrant: "app",
     renderPresenting: FeishuPresenting,
+    // The QR code creates Rome's app in the guardian's tenant, Feishu or Lark,
+    // so a tile starts there; an existing app's credentials are the other way.
+    presets: {
+      form: "feishu.mode",
+      answers: { mode: "agent-ready", domain: "feishu" },
+      other: { labelKey: "channels.feishu.existingApp", answers: { mode: "manual" } },
+    },
   },
   email: {
     service: "email",
@@ -162,7 +175,7 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     blurbKey: "channels.discordApp.blurb",
     connectLabelKey: "channels.discordApp.link",
     pageAfterConnect: {
-      reserve: reserveDiscordTab,
+      reserve: reservePageTab,
       open: openDiscordPage,
       failedKey: "channels.discordApp.addFailed",
     },

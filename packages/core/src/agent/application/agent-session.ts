@@ -278,6 +278,10 @@ export interface SendTurnOptions {
    *  when the turn runs, so who said it is current then. */
   currentId?: number | null;
   initiatedBy?: "user" | "system";
+  /** False when a wrapper defaulted initiatedBy; currentTurnSource treats omitted origin as non-user. */
+  explicitInitiatedBy?: boolean;
+  resumeRoutineId?: string;
+  mixedInputSource?: boolean;
   /** Pushes the messages said in the turn at this level (RunParams.pushLevel). */
   pushLevel?: PushLevel;
   /**
@@ -288,6 +292,12 @@ export interface SendTurnOptions {
   actor?: TurnActor;
   /** The Concierge task the turn reports on, which no message of the owner started (TurnFacts.reportedTask). */
   reportedTask?: string;
+  /**
+   * The guardian asked for this turn just now, with a message or a card's
+   * Retry: it may run to check a usage limit the account could not confirm
+   * (ModelResolutionRequest.unconfirmedLimit).
+   */
+  askedByGuardian?: true;
 }
 
 export interface AgentSessionStatusEvent {
@@ -1643,13 +1653,14 @@ async function openSession(
     refs: TurnExecRefs,
     pushLevel: () => PushLevel | undefined = () => undefined,
     reportedTask: () => string | undefined = () => undefined,
+    source?: TurnFacts["source"],
   ): TurnFacts => ({
     agentName: key.agentName,
     continuityKey: key.channelThreadKey,
     get sessionId() {
       return refs.sessionId;
     },
-    isSubagent: opts.isSubagent === true,
+    isSubagent: opts.isSubagent === true || init.isSubagent === true,
     // Read on every call, so a grant or a revoke applies from the next turn
     // in the same session. An agent whose definition omits its actions, or
     // that the catalog no longer holds, may call none: never the list it
@@ -1663,6 +1674,7 @@ async function openSession(
     sharedContext: refs.getSharedContext,
     pushLevel,
     actor: refs.getActor,
+    source,
     live: () => refs.isLive?.() === true,
     captureTaskInputLiveness: refs.captureTaskInputLiveness,
     reportedTask,
@@ -1672,6 +1684,7 @@ async function openSession(
     sessionExecRefs,
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
+    () => impl.currentTurnSource,
   );
 
   const makeExecuteSubagent =
@@ -2014,15 +2027,18 @@ async function openSession(
       ),
     });
   } else {
-    initialResolution = await deps.modelResolver.resolve(
-      modelResolutionRequest(
+    initialResolution = await deps.modelResolver.resolve({
+      ...modelResolutionRequest(
         selectionId,
         sessionPin,
         config,
         credits,
         deps.heldProvider?.(key.channelThreadKey),
       ),
-    );
+      // Opening runs no turn: each turn resolves again, and only one the
+      // guardian asked for gets past a limit the account cannot confirm.
+      unconfirmedLimit: "pass",
+    });
     modelSession = await openModelSession(initialResolution, resumed?.provider, modelThreadId);
     threadResumed =
       modelThreadId !== undefined && resumed?.provider === initialResolution.modelProvider.id;
@@ -2262,9 +2278,15 @@ interface TurnSink {
   quotedId?: number | null;
   currentId?: number | null;
   initiatedBy?: "user" | "system";
+  turnOrigin?: "user" | "system";
+  resumeRoutineId?: string;
+  mixedInputSource?: boolean;
   pushLevel?: PushLevel;
   actor?: TurnActor;
   reportedTask?: string;
+  askedByGuardian?: true;
+  /** Ends the check of an unconfirmed usage limit this turn runs, if it runs one. */
+  endLimitCheck?: () => void;
   lifecycleFinishDispatched: boolean;
   lifecycleInterrupted: boolean;
   /** The guardian stopped the turn, not a `now` input superseding it. Its
@@ -2526,6 +2548,9 @@ class AgentSessionImpl implements AgentSession {
         this.currentSink.actor = undefined;
       }
     },
+    (turnId) => {
+      if (this.currentSink?.turnId === turnId) this.currentSink.mixedInputSource = true;
+    },
   );
   private keepAlive: boolean;
   private onClosed: () => void;
@@ -2634,6 +2659,14 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnPushLevelRef(): PushLevel | undefined {
     return this.currentSink?.pushLevel;
+  }
+
+  get currentTurnSource(): ReturnType<NonNullable<TurnFacts["source"]>> {
+    const sink = this.currentSink;
+    if (!sink || sink.mixedInputSource) return;
+    if (sink.turnOrigin === "user") return { kind: "user" };
+    if (sink.turnOrigin === "system") return { kind: "system", routineId: sink.resumeRoutineId };
+    return;
   }
 
   get currentTurnActorRef(): TurnActor | undefined {
@@ -2798,23 +2831,29 @@ class AgentSessionImpl implements AgentSession {
     this.oneTurnSelection = selectionId;
   }
 
-  /** `turn` marks a turn of the session's own, which takes up a one-turn selection. */
-  private async ensureModelSessionForTurn(turn = false): Promise<void> {
+  /**
+   * `turn` marks a turn of the session's own, which takes up a one-turn
+   * selection. Its sink carries whether the guardian asked for it, and takes
+   * the end of a usage-limit check it runs.
+   */
+  private async ensureModelSessionForTurn(turn = false, sink?: TurnSink): Promise<void> {
     if (this.config.codeBacked) return;
     const oneTurn = turn ? this.oneTurnSelection : undefined;
     if (turn) {
       this.oneTurnSelection = undefined;
       this.runsOneTurnSelection = oneTurn !== undefined;
     }
-    const resolution = await this.deps.modelResolver.resolve(
-      modelResolutionRequest(
-        oneTurn ?? this.selectionId,
-        this.sessionPin,
-        this.config,
-        this.deps.onRomeCredits?.() === true,
-        this.deps.heldProvider?.(this.key.channelThreadKey),
-      ),
+    const request = modelResolutionRequest(
+      oneTurn ?? this.selectionId,
+      this.sessionPin,
+      this.config,
+      this.deps.onRomeCredits?.() === true,
+      this.deps.heldProvider?.(this.key.channelThreadKey),
     );
+    const resolution = await this.deps.modelResolver.resolve(
+      sink?.askedByGuardian ? { ...request, unconfirmedLimit: "check" } : request,
+    );
+    if (sink && resolution.endLimitCheck) sink.endLimitCheck = resolution.endLimitCheck;
     if (
       this.modelSessionAvailable &&
       resolution.modelProvider.id === this.modelSession.providerId &&
@@ -3338,6 +3377,8 @@ class AgentSessionImpl implements AgentSession {
   }
 
   private finalizeTurn(sink: TurnSink, terminal: TurnResultEvent | TurnErrorEvent): void {
+    // The provider has answered the check by now: the account learned it.
+    sink.endLimitCheck?.();
     if (this.currentSink === sink) {
       this.finalizeTurnSpans(sink, terminal);
     }
@@ -4040,9 +4081,13 @@ class AgentSessionImpl implements AgentSession {
       quotedId: options?.quotedId ?? null,
       currentId: options?.currentId ?? null,
       initiatedBy: options?.initiatedBy ?? "user",
+      turnOrigin: options?.explicitInitiatedBy === false ? undefined : options?.initiatedBy,
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,
+      ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+      resumeRoutineId: options?.resumeRoutineId,
+      mixedInputSource: options?.mixedInputSource,
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,
       stoppedByGuardian: false,
@@ -4152,7 +4197,7 @@ class AgentSessionImpl implements AgentSession {
     // boundary, before the sink is attached, so a backend replacement cannot
     // leak close events into the new turn.
     if (!sink.lifecycleInterrupted) {
-      await this.ensureModelSessionForTurn(true);
+      await this.ensureModelSessionForTurn(true, sink);
     }
     if (sink.lifecycleInterrupted) {
       await this.modelSession.interrupt("user-stop");

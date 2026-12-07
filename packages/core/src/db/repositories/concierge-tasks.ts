@@ -422,6 +422,12 @@ export class ConciergeTasksRepository {
     return found[0] ?? null;
   }
 
+  /** The tasks of `ids` that exist, each with its chat, in one read. */
+  async getManyWithChat(ids: readonly string[]): Promise<ConciergeTaskWithChat[]> {
+    if (ids.length === 0) return [];
+    return this.withChat(inArray(taskChats.sessionId, [...ids]));
+  }
+
   /** The rows of the task chats `sessionIds`, in one read. */
   async findBySessions(sessionIds: readonly string[]): Promise<ConciergeTaskRow[]> {
     return this.getMany([...new Set(sessionIds)]);

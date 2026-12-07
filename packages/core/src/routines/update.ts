@@ -23,7 +23,7 @@ import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import type { Routine, Trigger } from "./types.js";
 
 export type UpdateRoutineResult =
-  | { status: "updated"; routine: Routine }
+  | { status: "updated"; routine: Routine; chatId: string | null }
   | { status: "not-found" }
   | { status: "refused"; error: string };
 
@@ -42,7 +42,7 @@ export interface RoutineChanges {
 export async function updateRoutine(
   deps: {
     routines: Pick<RoutinesRepository, "findById" | "update">;
-    engine: Pick<RoutineEngine, "activate" | "deactivate">;
+    engine: Pick<RoutineEngine, "activate" | "deactivate" | "revokeConsentWait">;
   },
   id: string,
   changes: RoutineChanges,
@@ -63,6 +63,8 @@ export async function updateRoutine(
     if (error) return { status: "refused", error };
   }
 
+  // Revoke before the write so a fire cannot resume with edited instructions and the old grant.
+  deps.engine.revokeConsentWait?.(id);
   // A new trigger's next fire is set again when it is activated.
   await deps.routines.update(id, changes.trigger ? { ...changes, nextRunAt: null } : changes);
   const updated = await deps.routines.findById(id);
@@ -70,7 +72,7 @@ export async function updateRoutine(
   const routine = toRoutine(updated);
   await deps.engine.deactivate(id);
   if (routine.enabled) await deps.engine.activate(routine);
-  return { status: "updated", routine };
+  return { status: "updated", routine, chatId: updated.chatId };
 }
 
 /** A change someone asks for: a new name, what the routine runs, or when. */

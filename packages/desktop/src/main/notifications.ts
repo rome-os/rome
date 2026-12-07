@@ -6,14 +6,31 @@ import { createLogger } from "./logger";
 const log = createLogger("notifications");
 
 export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
+const NOTIFICATIONS_REQUESTED_KEY = "notifications.requested";
+const MAC_SETUP_KEY = "onboarding.macSetup";
 
 export function notificationsEnabled(settings: Pick<SettingsAccess, "read">): boolean {
   return settings.read(NOTIFICATIONS_ENABLED_KEY) !== "false";
 }
 
-export function requestNotificationAuthorization(): void {
+export function notificationsRequested(settings: Pick<SettingsAccess, "read">): boolean {
+  const recorded = settings.read(NOTIFICATIONS_REQUESTED_KEY);
+  if (recorded !== null) return recorded === "true";
+  // Older builds prompted on Mac setup completion without recording the flag.
+  return settings.read(MAC_SETUP_KEY) === "done";
+}
+
+export function markNotificationsNotRequested(settings: SettingsAccess): void {
+  if (settings.read(NOTIFICATIONS_REQUESTED_KEY) === null) {
+    settings.write(NOTIFICATIONS_REQUESTED_KEY, "false");
+  }
+}
+
+export function requestNotificationAuthorization(settings: SettingsAccess): void {
+  if (settings.read(NOTIFICATIONS_REQUESTED_KEY) === "true") return;
   // Creating Electron's presenter requests authorization without showing a notification.
   Notification.isSupported();
+  settings.write(NOTIFICATIONS_REQUESTED_KEY, "true");
 }
 
 /** The part of a BrowserWindow this module uses. */

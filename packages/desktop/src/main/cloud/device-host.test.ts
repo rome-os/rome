@@ -373,6 +373,60 @@ describe("DeviceHost", () => {
     });
   });
 
+  it("connects again after another connection replaced this one, waiting longer each time", async () => {
+    rs.useFakeTimers();
+    try {
+      const { subject, gateway } = host();
+      const replace = async () => {
+        gateway.emit({ type: "connection", status: "superseded" });
+        gateway.end(new Error("Another connection replaced this device."));
+        await rs.advanceTimersByTimeAsync(0);
+      };
+      subject.start();
+      await rs.advanceTimersByTimeAsync(0);
+      await replace();
+      await rs.advanceTimersByTimeAsync(59_999);
+      expect(gateway.connect).toHaveBeenCalledTimes(1);
+      await rs.advanceTimersByTimeAsync(1);
+      expect(gateway.connect).toHaveBeenCalledTimes(2);
+      expect(subject.status().state).toBe("connecting");
+
+      await replace();
+      await rs.advanceTimersByTimeAsync(119_999);
+      expect(gateway.connect).toHaveBeenCalledTimes(2);
+      await rs.advanceTimersByTimeAsync(1);
+      expect(gateway.connect).toHaveBeenCalledTimes(3);
+
+      // A connection that held for a while starts the wait over.
+      gateway.emit({ type: "connection", status: "online" });
+      await rs.advanceTimersByTimeAsync(10 * 60_000);
+      await replace();
+      await rs.advanceTimersByTimeAsync(60_000);
+      expect(gateway.connect).toHaveBeenCalledTimes(4);
+      await subject.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("does not connect again after a stop while waiting to", async () => {
+    rs.useFakeTimers();
+    try {
+      const { subject, gateway } = host();
+      subject.start();
+      await rs.advanceTimersByTimeAsync(0);
+      gateway.emit({ type: "connection", status: "superseded" });
+      gateway.end(new Error("Another connection replaced this device."));
+      await rs.advanceTimersByTimeAsync(0);
+      await subject.stop();
+      await rs.advanceTimersByTimeAsync(30 * 60_000);
+      expect(gateway.connect).toHaveBeenCalledTimes(1);
+      expect(subject.status()).toEqual({ state: "off" });
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("resolves start once the status says how it connects", async () => {
     let enabled = false;
     const { subject } = host({ enabled: () => enabled });

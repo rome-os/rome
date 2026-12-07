@@ -147,7 +147,7 @@ export function ConnectionSlotCard({
       <div
         className={cn(
           "flex min-w-0 gap-3",
-          connected ? "grow basis-48 items-center" : "flex-1 items-start",
+          connected ? "grow basis-64 items-center" : "flex-1 items-start",
         )}
       >
         {connected ? (

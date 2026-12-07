@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 import { fetchJson } from "@/lib/fetch-json";
 import { useAppsList, useStoreListingVersion } from "@/hooks/use-apps";
 import { useDocumentTitle } from "@/hooks/use-document-title";
-import { useAppLifecycle } from "@/hooks/use-app-lifecycle";
+import { canChatWithApp, useAppLifecycle } from "@/hooks/use-app-lifecycle";
 
 type CapabilityKey = keyof AppArtifactDetails;
 
@@ -168,10 +168,9 @@ export default function AppDetailPage() {
   };
 
   const renderManageSection = (app: InstalledAppCard) => {
-    // The row's hint speaks of the source project, so it stays with apps that have one.
-    const hasSourceProject = app.projectPath !== null;
+    const chatAvailable = canChatWithApp(app);
     const hasSettingRow =
-      app.canToggle || hasSourceProject || app.canManagePublicAccess || app.canPublish;
+      app.canToggle || chatAvailable || app.canManagePublicAccess || app.canPublish;
     if (!hasSettingRow && !app.canUninstall) return null;
 
     const busy = lifecycle.lifecycleBusy || lifecycle.accessBusy;
@@ -227,7 +226,7 @@ export default function AppDetailPage() {
                 </FormRowControl>
               </FormRow>
             ) : null}
-            {hasSourceProject ? (
+            {chatAvailable ? (
               <FormRow>
                 <FormRowHeading>
                   <FormRowLabel>{t("installed.chatWithApp")}</FormRowLabel>

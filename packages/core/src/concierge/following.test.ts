@@ -555,6 +555,25 @@ describe("follow", () => {
     expect(follow?.preference).toBe("Only PRs that touch the billing code matter.");
   });
 
+  it("follows, changes and stops a repository named through Rome's GitHub App, kept under github", async () => {
+    const s = setup();
+    await s.following().follow({ source: "github_app", target: "acme/widgets" });
+    expect(keys(s)).toContain(
+      "concierge-follow:github:acme/widgets:provider:event:github.pull_request",
+    );
+    expect(watchIn(await s.following().list(), "github")!.follows).toHaveLength(1);
+    await s.following().configure({
+      source: "github_app",
+      target: "acme/widgets",
+      preference: "Only billing.",
+    });
+    expect(watchIn(await s.following().list(), "github")!.follows![0]?.preference).toBe(
+      "Only billing.",
+    );
+    await s.following().unfollow("github_app", "acme/widgets");
+    expect(watchIn(await s.following().list(), "github")!.follows).toEqual([]);
+  });
+
   it("turns on a kind that needs an option when the option is set, and its routines with it", async () => {
     const s = setup();
     await s.following().follow({

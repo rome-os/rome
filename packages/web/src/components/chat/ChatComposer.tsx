@@ -43,7 +43,7 @@ import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
 import { PendingUploadsList } from "./composer/PendingUploadsList";
-import { usePendingAttachments } from "./composer/use-pending-attachments";
+import { uploadsTooLarge, usePendingAttachments } from "./composer/use-pending-attachments";
 import { ReasoningEffortMenu } from "./composer/ReasoningEffortMenu";
 import { SkillCommandChip, type SkillSelection } from "./composer/SkillCommandChip";
 import { SlashSkillMenu } from "./composer/SlashSkillMenu";
@@ -109,6 +109,11 @@ export interface ChatComposerSnapshot {
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
+  // The page of an app chat's app the message was written on, an
+  // `/apps/<appId>/…` address. Sent as the chat's workspace in place of what
+  // its app tab says, which may not have opened yet
+  // (docs/domains/chats.md#app-chat).
+  appPage?: string;
   // How a Concierge message meets a running turn, sent as `priority`. Unset,
   // it supersedes the turn ("now"); during a voice conversation it joins the
   // turn or waits for it ("next"), so the spoken reply is not cut off.
@@ -128,6 +133,13 @@ export interface ChatComposerSendControls {
   signal: AbortSignal;
 }
 
+/** How {@link ChatComposerHandle.submit} sends text that was not typed in the field. */
+export interface ChatComposerSubmitOptions {
+  skillName?: string;
+  keepOnFailure?: boolean;
+  appPage?: string;
+}
+
 export interface ChatComposerHandle {
   focus: () => void;
   insertText: (text: string, options?: { focus?: boolean }) => void;
@@ -139,8 +151,11 @@ export interface ChatComposerHandle {
    * provided text plus the composer's *current* selections (model /
    * project / reasoning / skill) so a programmatic send is as faithful as a
    * user-typed one. No-op while the composer is busy or the turn is empty.
+   * `keepOnFailure` puts the text in the empty field when the send fails, for
+   * text that was never in it, such as a message handed over from an app's
+   * page; `appPage` is the page of the app it was written on.
    */
-  submit: (text: string, opts?: { skillName?: string }) => void;
+  submit: (text: string, opts?: ChatComposerSubmitOptions) => void;
   /**
    * Read the per-turn metadata (reasoning) the composer would currently send.
    * Used by non-composer submit paths (e.g. inline app component results) to
@@ -611,7 +626,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         skillPicker.close();
       },
       addFiles: addPendingFiles,
-      submit: (text: string, opts?: { skillName?: string }) => {
+      submit: (text: string, opts?: ChatComposerSubmitOptions) => {
         if (uploadInFlightRef.current) return;
         const trimmed = text.trim();
         const skillName = opts?.skillName ?? draftSkill?.name;
@@ -625,6 +640,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           deviceFolder: draftDeviceFolder ?? undefined,
           agentMention: draftAgentMention ?? undefined,
           skillName,
+          ...(opts?.appPage ? { appPage: opts.appPage } : {}),
         };
         void invokeOnSend(snapshot)
           .then(() => {
@@ -636,6 +652,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           .catch(() => {
             // The imperative submit path leaves its inputs in place, so the
             // parent error banner is sufficient and the turn remains retryable.
+            // Text that was never in the field goes there, so it is not lost.
+            if (opts?.keepOnFailure) {
+              setInputText((current) =>
+                current === "" && !voiceActiveRef.current ? trimmed : current,
+              );
+            }
           });
       },
       getMetadataSnapshot: () => ({
@@ -684,6 +706,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const comments = replyDraft?.comments ?? [];
     if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
       return;
+    if (uploadsTooLarge(pendingUploads)) return;
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.
@@ -1229,7 +1252,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   textareaFocusedAtPressRef.current = false;
                   tapSlot("send", () => void runSend());
                 }}
-                disabled={uploadInFlight || voice.active}
+                disabled={uploadInFlight || voice.active || uploadsTooLarge(pendingUploads)}
                 title={sendActionLabel}
                 aria-label={sendActionLabel}
                 className="touch-target"

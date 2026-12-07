@@ -63,7 +63,37 @@ describe("connectionStatus — status vocabulary", () => {
       label: "Working",
       tone: "attention",
       title: "The platform reported a stale session. Automatic retry at 2026-07-20T12:00:00.000Z.",
+      selfRetrying: true,
     });
+  });
+
+  it("Rome's GitHub App installed on no repository ⇒ amber Working, saying to install it", () => {
+    const status = (installations: number | null) =>
+      connectionStatus(
+        card({
+          service: "github_app",
+          slots: [slot("working")],
+          install: { url: "https://github.com/apps/rome-os/installations/new", installations },
+        }),
+      );
+    expect(status(0)).toMatchObject({ label: "Working", tone: "attention" });
+    expect(status(0).title).toContain("Install it on GitHub");
+    expect(status(1)).toEqual({ label: "Working", tone: "success" });
+    // Unknown (GitHub did not answer) is not a reason to warn.
+    expect(status(null)).toEqual({ label: "Working", tone: "success" });
+  });
+
+  it("an App on no repository outranks a degradation, since only the guardian can install it", () => {
+    const status = connectionStatus(
+      card({
+        service: "github_app",
+        slots: [slot("working")],
+        degradation: { reason: "GitHub is slow.", retryAt: null },
+        install: { url: "https://github.com/apps/rome-os/installations/new", installations: 0 },
+      }),
+    );
+    expect(status.title).toContain("Install it on GitHub");
+    expect(status.selfRetrying).toBeUndefined();
   });
 
   it("a broken slot beats a working sibling ⇒ attention-toned Broken", () => {

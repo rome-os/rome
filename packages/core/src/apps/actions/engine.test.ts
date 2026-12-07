@@ -9,6 +9,8 @@ import {
 } from "./engine.js";
 import { actionExecutionContext, type ActionExecutionStore } from "./context.js";
 import { hashArgs, replayContext, type JournalEntry } from "./replay.js";
+import { createRomeAppContext, type RomeAppRuntimeServices } from "../context.js";
+import type { ResolvedApp } from "../state.js";
 import { ActionRegistryImpl } from "./registry.js";
 import type { MemoryHeadroom } from "../../instance/memory-headroom.js";
 import { type Action, type ActionResult, withApprovalPerCall } from "./types.js";
@@ -201,6 +203,67 @@ describe("ActionEngine", () => {
 
       await engine.stopWorkerWarmPool();
       expect(children[0].sent).toContainEqual({ type: "shutdown" });
+    });
+
+    it.each([
+      "routine",
+      "detached app",
+    ] as const)("accepts a %s resume and exposes consent authority only for the main dispatch", async (source) => {
+      const registry = new ActionRegistryImpl();
+      registry.register(buildAction("system:resume_session"));
+      const { children, actionWorkerFork } = installFakeChildProcessFactory({ autoRespond: false });
+      const engine = new ActionEngine(registry, createActionEngineRepos(), {
+        processRole: "main",
+        workerWarmPoolSize: 1,
+        actionWorkerFork,
+      });
+      engine.setWorkerRpcServer({
+        register: (rpc: IpcRpc) =>
+          rpc.handle(
+            "test.assignment",
+            async (_params, ctx) => ctx.assignedAction?.()?.context.executionId ?? null,
+          ),
+      } as unknown as WorkerRpcServer);
+      engine.startWorkerWarmPool();
+      const child = children[0];
+      child.emit("message", { type: "ready" });
+      const app = createRomeAppContext(
+        { appId: "notes", manifest: { id: "notes", version: "1.0.0" } } as ResolvedApp,
+        { actionEngine: engine } as RomeAppRuntimeServices,
+      );
+      const args = {
+        sessionId: "session",
+        agentName: "main",
+        channel: "webchat",
+        threadId: "chat",
+      };
+      const run =
+        source === "routine"
+          ? engine.run("system:resume_session", args, { executionId: "e-1" })
+          : app.runAction("system:resume_session", args, { detached: true });
+      if (source === "detached app")
+        await expect(run).resolves.toMatchObject({ executionId: expect.any(String) });
+      await rs.waitFor(() => expect(child.pendingActionNames).toEqual(["system:resume_session"]));
+      const check = async (reqId: string, result: string | null) => {
+        child.emit("message", {
+          type: "rpc_request",
+          reqId,
+          method: "test.assignment",
+          params: {},
+        });
+        await rs.waitFor(() =>
+          expect(child.sent).toContainEqual({ type: "rpc_response", reqId, result }),
+        );
+      };
+      try {
+        await check("running", source === "routine" ? "e-1" : null);
+        child.completeNext();
+        await run;
+        await check("idle", null);
+      } finally {
+        if (child.pendingActionNames.length) child.completeNext();
+        await engine.stopWorkerWarmPool();
+      }
     });
 
     it("serves a worker's call as no one's, whoever's work forked the worker", async () => {

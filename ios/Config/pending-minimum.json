@@ -1,16 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "Service marks are PNG files the instance serves, at the URLs its connector list and connect cards give; an older instance gets the marks the app ships.",
-      "pr": 3028,
-      "server": "#3028"
-    },
-    {
-      "tier": "background",
-      "reason": "Settings read and change a chat's instructions, and the main Chat's settings, through /concierge/chats/:chatId/settings, which answers the main chat and the instructions' fields only from this release.",
-      "pr": 3068,
-      "server": "#3065"
-    }
-  ]
+  "entries": []
 }

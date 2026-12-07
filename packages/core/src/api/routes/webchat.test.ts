@@ -9341,8 +9341,21 @@ describe("Webchat API", () => {
           id: string;
           running: boolean;
           lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
         }>;
-        return rows.find((row) => row.id === sessionId);
+        const row = rows.find((each) => each.id === sessionId);
+        // One chat's own read says the same as its row in the list.
+        const own = (await (await app.request(`/chat/sessions/${sessionId}`)).json()) as {
+          running: boolean;
+          lastTurnFailed: boolean;
+          awaitingGuardian: boolean;
+        };
+        expect(row).toMatchObject({
+          running: own.running,
+          lastTurnFailed: own.lastTurnFailed,
+          awaitingGuardian: own.awaitingGuardian,
+        });
+        return row;
       };
 
       let release!: () => void;
@@ -10046,6 +10059,42 @@ describe("Webchat API", () => {
       await send({ kind: "guardian", userId: "seat", via: "cookie" });
       await send({ kind: "visitor", accountId: "ann", email: "ann@example.com" });
       expect(levels).toEqual(["active", undefined]);
+    });
+
+    it("lets only the guardian's own message check a usage limit, not a loopback caller", async () => {
+      const asked: Array<true | undefined> = [];
+      deps.agentSessionManager = fakeSessionManager(async () => ({
+        key: { agentName: "main", channelThreadKey: "webchat:test" },
+        sessionId: "agent-session",
+        status: "idle",
+        startTurn(_input: AgentTurnInput, options?: { askedByGuardian?: true }) {
+          asked.push(options?.askedByGuardian);
+          return testTurnHandle({
+            turnId: `turn-${asked.length}`,
+            events: (async function* () {
+              yield { type: "result" as const, content: "" };
+            })(),
+            turnContext: otelContext.active(),
+          });
+        },
+        onStatusChange: () => () => undefined,
+        stop: async () => undefined,
+        close: async () => undefined,
+      }));
+      await deps.webchatRepo.createSession("probe-chat", "Probe");
+      const { routes } = createWebchatRuntime(deps);
+      const send = (actor: SessionActor) =>
+        runWithSessionActor(actor, () =>
+          routes.request("/chat/sessions/probe-chat/turns", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: "Hello" }),
+          }),
+        );
+      await send({ kind: "guardian", userId: "seat", via: "cookie" });
+      await send({ kind: "guardian", userId: "seat", via: "loopback" });
+      await send({ kind: "visitor", accountId: "ann", email: "ann@example.com" });
+      expect(asked).toEqual([true, undefined, undefined]);
     });
 
     it("gives nothing said as an agent account, or by a loopback caller, under a guardian actor", async () => {

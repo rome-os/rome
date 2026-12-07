@@ -69,7 +69,9 @@ async function configurePersistentGithubCliAuth(accessToken: string): Promise<vo
 }
 
 async function clearPersistentGithubCliAuth(): Promise<void> {
-  await runGh(["auth", "logout", "--hostname", "github.com", "--yes"]);
+  // `gh auth logout` has no `--yes` flag; with prompts disabled it logs out
+  // without asking.
+  await runGh(["auth", "logout", "--hostname", "github.com"]);
 }
 
 async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise<void> {

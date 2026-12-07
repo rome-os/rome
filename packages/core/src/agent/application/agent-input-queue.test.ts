@@ -317,8 +317,9 @@ describe("who an input turn acts for", () => {
   const visitor = { kind: "visitor", accountId: "acct-v" };
 
   function actorSetup() {
-    const startedWith: Array<{ actor?: object }> = [];
+    const startedWith: Array<{ actor?: object; askedByGuardian?: true }> = [];
     const mixed: string[] = [];
+    const mixedSources: string[] = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
       (_input, options) => {
@@ -328,6 +329,7 @@ describe("who an input turn acts for", () => {
       () => ({ steerUserInput: steer }),
       rs.fn(),
       (turnId) => mixed.push(turnId),
+      (turnId) => mixedSources.push(turnId),
     );
     const submit = (
       inputId: string,
@@ -338,7 +340,7 @@ describe("who an input turn acts for", () => {
         { inputId, prompt: inputId },
         { ...(actor ? { actor } : {}), ...(priority ? { priority } : {}) },
       );
-    return { queue, submit, startedWith, mixed, steer };
+    return { queue, submit, startedWith, mixed, mixedSources, steer };
   }
 
   it("marks a running turn mixed when another person's input is steered into it", async () => {
@@ -356,6 +358,37 @@ describe("who an input turn acts for", () => {
     expect(s.mixed).toEqual([a.turnId]);
   });
 
+  it("withdraws Computer Use authority when a routine steers a guardian's turn", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", guardian);
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.queue.submit(
+      { inputId: "b", prompt: "resume" },
+      { actor: guardian, initiatedBy: "system", resumeRoutineId: "routine" },
+    );
+    await tick();
+    expect(s.mixedSources).toEqual([a.turnId]);
+    expect(s.mixed).toEqual([]);
+  });
+
+  it("treats an omitted or defaulted initiatedBy as a distinct origin from an explicit user turn", async () => {
+    const s = actorSetup();
+    const a = s.queue.submit(
+      { inputId: "a", prompt: "user" },
+      { actor: guardian, initiatedBy: "user" },
+    );
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    s.queue.submit(
+      { inputId: "b", prompt: "defaulted" },
+      { actor: guardian, initiatedBy: "user", explicitInitiatedBy: false },
+    );
+    await tick();
+    expect(s.mixedSources).toEqual([a.turnId]);
+    expect(s.mixed).toEqual([]);
+  });
+
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {
     const s = actorSetup();
     const a = s.submit("a", guardian);
@@ -367,5 +400,24 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]?.actor).toBe(guardian);
     expect(s.startedWith[1]).not.toHaveProperty("actor");
+  });
+
+  it("starts a bundled turn as the guardian's ask when any of its inputs is theirs", async () => {
+    const s = actorSetup();
+    const a = s.submit("a", guardian);
+    // A routine's input comes first, the guardian's own message after it.
+    s.queue.submit(
+      { inputId: "b", prompt: "routine" },
+      { actor: guardian, initiatedBy: "system", priority: "now" },
+    );
+    s.queue.submit(
+      { inputId: "c", prompt: "guardian" },
+      { actor: guardian, initiatedBy: "user", askedByGuardian: true, priority: "now" },
+    );
+    s.queue.finish(a.turnId);
+    await tick();
+    expect(s.startedWith).toHaveLength(2);
+    expect(s.startedWith[0]).not.toHaveProperty("askedByGuardian");
+    expect(s.startedWith[1]).toMatchObject({ askedByGuardian: true });
   });
 });

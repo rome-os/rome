@@ -350,15 +350,21 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// What the Concierge is doing in this chat now. Absent on older
     /// instances, and for a state this build does not know: no status line.
     var activity: ConciergeActivity? = nil
+    /// When it last moved, as its row in `GET /chat/sessions` says.
+    var activityAt: String? = nil
+    /// When its owner pinned it; nil when not pinned.
+    var pinnedAt: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil) {
         self.id = id
         self.name = name
         self.main = main
         self.unread = unread
         self.activity = activity
+        self.activityAt = activityAt
+        self.pinnedAt = pinnedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -368,6 +374,8 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         main = try container.decode(Bool.self, forKey: .main)
         unread = try container.decodeIfPresent(Int.self, forKey: .unread)
         activity = (try? container.decodeIfPresent(JSONValue.self, forKey: .activity)).flatMap { $0 }.flatMap(ConciergeActivity.init(json:))
+        activityAt = try? container.decodeIfPresent(String.self, forKey: .activityAt)
+        pinnedAt = try? container.decodeIfPresent(String.self, forKey: .pinnedAt)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -377,6 +385,8 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encode(main, forKey: .main)
         try container.encodeIfPresent(unread, forKey: .unread)
         try container.encodeIfPresent(activity?.json, forKey: .activity)
+        try container.encodeIfPresent(activityAt, forKey: .activityAt)
+        try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
     }
 }
 
@@ -1063,8 +1073,7 @@ struct ChatShareLink: Codable, Identifiable, Hashable, Sendable {
 struct TeamMembers: Codable, Equatable, Sendable {
     /// The members' emails.
     var cloudEmailAccess: [String]
-    /// The members' emails that have signed in at least once; nil from an
-    /// instance before invite links (#2970).
+    /// The members' emails that have signed in at least once.
     var joined: [String]? = nil
 }
 
@@ -1173,8 +1182,7 @@ struct WorkingFolder: Codable, Hashable, Identifiable, Sendable {
 
 /// `GET` and `PATCH /concierge/chats/:chatId/settings`: a Concierge chat's
 /// settings, the main chat's or a topic chat's. The main chat's name is
-/// always "Main chat". The instructions' fields are absent from an instance
-/// before them.
+/// always "Main chat".
 struct ChatSettings: Codable, Equatable, Sendable {
     var name: String
     var workingFolders: [WorkingFolder]

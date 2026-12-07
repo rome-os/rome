@@ -1,5 +1,6 @@
 import { readModelSelectionInput } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
+import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
   ConciergeTurnTiming,
   reportConciergeTurn,
@@ -127,9 +128,11 @@ import {
   normalizeConversationTitle,
 } from "../../core/conversation-title.js";
 import {
+  canControlComputer,
   currentChatOwner,
   currentSessionActor,
   guardianActor,
+  guardianSignedIn,
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
@@ -157,6 +160,7 @@ import { isTransientDelta } from "../../agent/index.js";
 import { MessageWriting, messageWritingModeOf } from "../../core/message-writing.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
+import { appPagePath } from "../../concierge/app-context.js";
 import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
@@ -1304,6 +1308,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const isSessionRunning = (sessionId: string): boolean =>
     (activeStreams.get(sessionId)?.some((stream) => !stream.finished) ?? false) ||
     deps.agentTurnStreamRegistry.listBySession(sessionId).length > 0;
+  // What a chat's row in a list says beside its stored fields, the list's
+  // rows and one chat's own read alike.
+  const listedState = (
+    sessionId: string,
+    stored: { lastTurnFailed: boolean; awaitingGuardian: boolean },
+  ) => {
+    const running = isSessionRunning(sessionId);
+    return {
+      running,
+      // A new turn's trace is written a moment after it starts, so until
+      // then the newest trace is the previous turn's. Running wins.
+      // A provider card in the chat says why and what to do: no red mark beside it.
+      lastTurnFailed:
+        stored.lastTurnFailed && !running && !deps.providerFailures?.carded(sessionId),
+      awaitingGuardian: stored.awaitingGuardian && !running,
+    };
+  };
   // Sessions running right now, so a status stream can open with a snapshot.
   const runningSessions = new Set<string>();
   /** Listeners told when a session's running turn changes in any way, tools included. */
@@ -1903,7 +1924,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const enrichStoredMessages = async (sessionId: string, messages: StoredMessages) => {
     const withTraces = await attachMessageStatuses(
       sessionId,
-      await attachTraceSummaries(sessionId, await fillTaskCards(sessionId, messages)),
+      await attachTraceSummaries(
+        sessionId,
+        await fillTaskCards(sessionId, withConnectCardMarks(messages)),
+      ),
     );
     // Only the shown user messages are read, so a page costs the same however long the chat is.
     const userIds = messages.flatMap((m) => (m.role === "user" ? [m.id] : []));
@@ -2887,19 +2911,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       await currentChatOwner(),
     );
     return c.json(
-      sessions.map((session) => {
-        const running = isSessionRunning(session.id);
-        return {
-          ...sessionResponse(session, session.messageCount),
-          running,
-          // A new turn's trace is written a moment after it starts, so until
-          // then the newest trace is the previous turn's. Running wins.
-          // A provider card in the chat says why and what to do: no red mark beside it.
-          lastTurnFailed:
-            session.lastTurnFailed && !running && !deps.providerFailures?.carded(session.id),
-          awaitingGuardian: session.awaitingGuardian && !running,
-        };
-      }),
+      sessions.map((session) => ({
+        ...sessionResponse(session, session.messageCount),
+        ...listedState(session.id, session),
+      })),
     );
   });
 
@@ -3240,7 +3255,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getContinuableSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
-    const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
+    const [messageCount, stored] = await Promise.all([
+      deps.webchatRepo.getMessageCount(sessionId),
+      deps.webchatRepo.listedStateOf(sessionId),
+    ]);
     const runtimeSession = await deps.sessionRepository.current(
       webchatSessionKey(sessionId),
       session.agentName ?? MAIN_AGENT,
@@ -3252,6 +3270,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : null;
     return c.json({
       ...sessionResponse(session, messageCount),
+      // The same state as the chat's row in a list, so a client can update
+      // that row from this read alone.
+      ...(stored ? listedState(sessionId, stored) : {}),
       model: runtimeSession?.model ?? null,
       reasoningEffort: runtimeSession?.reasoningEffort ?? null,
       ...(task
@@ -3700,6 +3721,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
     const { sessionId, messageId } = c.req.param();
+    if (!canControlComputer(await currentSessionActor()))
+      return c.json({ error: "Only the guardian can cancel Computer Use." }, 403);
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const status = await deps.computerAccessCards?.cancel(sessionId, messageId);
@@ -4671,11 +4694,25 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     ].join("\n");
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
+    // A Concierge turn opens with the chat it runs in and the person whose
+    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
+    const conciergeChat = isConciergeChat(session)
+      ? await deps.concierge?.conciergeChat(sessionId)
+      : null;
+    // An app chat's workspace names only the page of its app open beside it,
+    // which its `<app_context>` links; it opens no `<workspace_context>`.
+    const appChatId = conciergeChat?.appId;
+    const appPage = appChatId
+      ? (body.workspace?.apps ?? [])
+          .filter((app) => app?.appId === appChatId && typeof app.url === "string")
+          .map((app) => appPagePath(appChatId, app.url))
+          .find((page) => page !== null)
+      : undefined;
     // Prepend `<workspace_context>` for this turn only. Lives on the
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
     // one with an open workspace says it closed with an empty block.
-    const openWorkspace = buildWorkspaceContextSection(body.workspace);
+    const openWorkspace = appChatId ? null : buildWorkspaceContextSection(body.workspace);
     const workspaceSection =
       openWorkspace ?? (workspaceOpenIn.has(sessionId) ? EMPTY_WORKSPACE_CONTEXT : null);
     if (openWorkspace) workspaceOpenIn.add(sessionId);
@@ -4683,13 +4720,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const contextPrompt = workspaceSection
       ? `${workspaceSection}\n\n${repliedPrompt}`
       : repliedPrompt;
-    // A Concierge turn opens with the chat it runs in and the person whose
-    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
-    const conciergeChat = isConciergeChat(session)
-      ? await deps.concierge?.conciergeChat(sessionId)
-      : null;
     const conciergeHeader =
-      conciergeChat && deps.concierge ? await deps.concierge.turnHeader(conciergeChat) : null;
+      conciergeChat && deps.concierge
+        ? await deps.concierge.turnHeader(conciergeChat, appPage)
+        : null;
     let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
@@ -5446,6 +5480,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // the owner's own message pushes.
     const pushesTo = privateOwnerOf(session);
     const options = {
+      initiatedBy:
+        said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
+      ...(guardianAsks(actor, saidBy) && !said.taskInput ? { askedByGuardian: true as const } : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }
         : {}),
@@ -6060,6 +6097,18 @@ export function turnActor(
 ): SessionActor | undefined {
   if (saidBy !== undefined) return undefined;
   return actor?.kind === "guardian" || actor?.kind === "visitor" ? actor : undefined;
+}
+
+/**
+ * Whether the guardian wrote a sent message themself, signed in, so its turn
+ * may check a usage limit Rome cannot confirm. A loopback caller is Rome's own
+ * work, and a message said as someone else is not the guardian asking.
+ */
+export function guardianAsks(
+  actor: SessionActor | undefined,
+  saidBy: Account | undefined,
+): boolean {
+  return saidBy === undefined && guardianSignedIn(actor);
 }
 
 /**

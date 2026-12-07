@@ -195,7 +195,6 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
     let kindKey: String
     let service: String
     let name: String
-    let icon: String?
     let iconURLs: ConnectorIconURLs?
     let origin: String?
     let connectionId: String?
@@ -221,7 +220,6 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         kindKey = entry.kindKey
         service = entry.service
         name = entry.name
-        icon = entry.icon
         iconURLs = entry.iconURLs
         origin = entry.origin
         connectionId = entry.connectionId
@@ -239,6 +237,10 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         case .dashboard, nil: return false
         }
     }
+
+    /// Only the web sets it up: a bot, a token or a pairing. A service that
+    /// Rome Cloud cannot offer says why instead (`unavailableReason`).
+    var setsUpOnWeb: Bool { !connectsHere && unavailableReason == nil }
 
     /// Why this phone cannot connect it, where Rome Cloud said.
     var unavailableReason: String? {
@@ -299,6 +301,8 @@ struct ConnectionListRow<Mark: View>: View {
     var dot: ConnectionDot?
     /// What the dot says, for VoiceOver.
     var state: String?
+    /// A word before the chevron, such as On the web.
+    var note: String? = nil
     var last = false
     @ViewBuilder let mark: () -> Mark
 
@@ -308,6 +312,13 @@ struct ConnectionListRow<Mark: View>: View {
             HStack(spacing: 10) {
                 title.romeFont(17).foregroundStyle(Palette.fg).lineLimit(1)
                 Spacer(minLength: 8)
+                if let note {
+                    Text(verbatim: note)
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 if let dot {
                     Circle().fill(dot.color).frame(width: 8, height: 8)
                 }
@@ -324,7 +335,7 @@ struct ConnectionListRow<Mark: View>: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(Text(verbatim: state ?? ""))
+        .accessibilityValue(Text(verbatim: [state, note].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -338,9 +349,15 @@ struct ServiceRow: View {
     var last = false
 
     var body: some View {
-        ConnectionListRow(title: Text(verbatim: title ?? entry.name), dot: dot, state: state, last: last) {
-            ConnectorMark(icon: entry.icon, urls: entry.iconURLs, label: entry.name, size: 30)
+        ConnectionListRow(title: Text(verbatim: title ?? entry.name), dot: dot, state: state, note: note, last: last) {
+            ConnectorMark(urls: entry.iconURLs, label: entry.name, size: 30)
         }
+    }
+
+    /// A service this phone cannot connect or reconnect, as only the web
+    /// sets it up, says so on its row.
+    private var note: String? {
+        entry.state != .working && entry.setsUpOnWeb ? String(localized: "On the web") : nil
     }
 
     private var dot: ConnectionDot? {
@@ -402,7 +419,7 @@ struct ServiceConnectionScreen: View {
 
     private func header(_ entry: ServiceEntry) -> some View {
         VStack(spacing: 10) {
-            ConnectorMark(icon: entry.icon, urls: entry.iconURLs, label: entry.name, size: 72)
+            ConnectorMark(urls: entry.iconURLs, label: entry.name, size: 72)
                 .accessibilityHidden(true)
             Text(verbatim: entry.name)
                 .romeFont(28, .bold)

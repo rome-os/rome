@@ -35,12 +35,28 @@ struct ImageDiskCache: Sendable {
     }
 
     func store(_ data: Data, instance: String, key: String) {
+        store(data, etag: nil, instance: instance, key: key)
+    }
+
+    /// Keeps `data`, and its ETag beside it when it has one, so the next use
+    /// can ask whether it changed.
+    func store(_ data: Data, etag: String?, instance: String, key: String) {
         let url = dataFile(instance: instance, key: key)
         let folder = url.deletingLastPathComponent()
         var attributes: [FileAttributeKey: Any] = [:]
         if let protection { attributes[.protectionKey] = protection }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: attributes)
-        try? data.write(to: url, options: protection == .complete ? [.atomic, .completeFileProtection] : .atomic)
+        let options: Data.WritingOptions = protection == .complete ? [.atomic, .completeFileProtection] : .atomic
+        try? data.write(to: url, options: options)
+        let tag = url.deletingPathExtension().appendingPathExtension("etag")
+        if let etag { try? Data(etag.utf8).write(to: tag, options: options) } else { try? FileManager.default.removeItem(at: tag) }
+    }
+
+    /// A stored picture's bytes and the ETag kept with them.
+    func dataAndTag(instance: String, key: String) -> (data: Data, etag: String?)? {
+        guard let data = data(instance: instance, key: key) else { return nil }
+        let tag = dataFile(instance: instance, key: key).deletingPathExtension().appendingPathExtension("etag")
+        return (data, (try? Data(contentsOf: tag)).flatMap { String(data: $0, encoding: .utf8) })
     }
 
     /// Every instance's folder but `instance`'s; all of them for nil.
@@ -128,6 +144,7 @@ struct ImageDiskCache: Sendable {
         for file in files.sorted(by: { $0.date < $1.date }) where total > limit {
             try? manager.removeItem(at: file.url)
             try? manager.removeItem(at: file.url.deletingPathExtension().appendingPathExtension("json"))
+            try? manager.removeItem(at: file.url.deletingPathExtension().appendingPathExtension("etag"))
             total -= file.size
         }
     }

@@ -7,7 +7,7 @@ import { ZoomableImage } from "./ChatImage";
 
 // A picture on this instance's asset routes loads as a thumbnail this wide.
 // The viewer and Download use the original.
-const TILE_WIDTH = 600;
+const TILE_WIDTH = 900;
 
 const FRAME_CLASS = "block w-full rounded-12 bg-surface-muted object-cover";
 const GRID_ASPECT = "aspect-[4/3]";

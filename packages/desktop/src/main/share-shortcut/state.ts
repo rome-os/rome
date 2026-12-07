@@ -8,6 +8,7 @@ export const SHARE_SHORTCUT_LABEL = "⌥D";
 
 /** The settings key holding the app the shortcut opens. */
 export const SHARE_SHORTCUT_KEY = "shareShortcut.app";
+export const SHARE_SELECTION_REQUESTED_KEY = "shareShortcut.accessibilityRequested";
 
 export const SHARE_PANEL_DEFAULT_SIZE = { width: 420, height: 560 };
 /** The sizes an app may ask for, as core's SHARE_PANEL_LIMITS. */

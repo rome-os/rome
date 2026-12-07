@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
 import { AppActionsFab } from "@/components/app-actions-fab";
+import { AppChatDock } from "@/components/app-chat-dock";
 import { RomeAppHost } from "@/components/rome-app-host";
 import { SlotContent } from "@/components/slot";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -23,6 +24,8 @@ interface AppManifestResponse {
   styleUrls: string[];
   accessMode?: "private" | "public" | "cloud-email";
   callerAccessAllowed?: boolean;
+  /** Whether the caller may enter the dashboard: the guardian or a member. */
+  dashboardAccessAllowed?: boolean;
   bootstrap: {
     appId: string;
     version: string;
@@ -160,7 +163,8 @@ export default function AppEmbeddedPage() {
   // renders through AppFullPage and never mounts it — that surface is
   // user-facing.
   return (
-    <div className="min-h-full bg-app-canvas">
+    // A column, so the app chat box sits at the bottom of a short page too.
+    <div className="flex min-h-full flex-col bg-app-canvas">
       <RomeAppHost
         appId={manifest.appId}
         appName={manifest.appName}
@@ -168,6 +172,11 @@ export default function AppEmbeddedPage() {
         styleUrls={styleUrls}
         bootstrap={bootstrap}
       />
+      {/* The guardian and members message the app's app chat from here; a
+          visitor to the app alone has no Concierge. */}
+      {isGuardian || manifest.dashboardAccessAllowed === true ? (
+        <AppChatDock key={manifest.appId} appId={manifest.appId} />
+      ) : null}
       {isGuardian ? <AppActionsFab appId={manifest.appId} /> : null}
       {/* On a phone the sidebar is a closed drawer and the tab title is out of
           sight, so the mobile header names the app. "Rome" stays the link home

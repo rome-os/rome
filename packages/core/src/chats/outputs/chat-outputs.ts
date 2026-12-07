@@ -51,6 +51,8 @@ const BACKFILL_RETRY_MS = [5_000, 30_000];
 export interface OpenOutputFile {
   handle: FileHandle;
   size: number;
+  /** When it was last written, from the same stat as `size`. */
+  mtimeMs: number;
   /** The path that was opened, for its type. */
   path: string;
   name: string;
@@ -297,8 +299,8 @@ export class ChatOutputs {
     const path = await this.servable(entry);
     if (!path) return null;
     try {
-      const { handle, size } = await openRegularFile(path);
-      return { handle, size, path, name: row.name };
+      const { handle, size, mtimeMs } = await openRegularFile(path);
+      return { handle, size, mtimeMs, path, name: row.name };
     } catch {
       return null;
     }

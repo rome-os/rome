@@ -301,6 +301,30 @@ describe("agent model pins through Sessions", () => {
     expect(openai.calls.map((call) => call.model)).toEqual([MODEL, MODEL]);
   });
 
+  it("runs only the guardian's turns past a usage limit the account cannot confirm", async () => {
+    // A held limit with no usage read to confirm it, as when the token expired.
+    state.openai = { ...reportOf("usage_limit_reached"), usageLimitUnconfirmed: true };
+    // Opening runs no turn, so it gets past the limit.
+    const session = await createManager().open(key, { workingDir: directory });
+
+    const background = await collect(
+      (await startAfter(session, { prompt: "routine" }, { initiatedBy: "system" })).events(),
+    );
+    expect(background).toContainEqual(
+      expect.objectContaining({ type: "error", reason: "quota_exhausted" }),
+    );
+    expect(openai.calls).toHaveLength(0);
+
+    await collect(
+      (await startAfter(session, { prompt: "retry" }, { askedByGuardian: true })).events(),
+    );
+    // The first check ended with its turn, so the next one may run.
+    await collect(
+      (await startAfter(session, { prompt: "again" }, { askedByGuardian: true })).events(),
+    );
+    expect(openai.calls.map((call) => call.model)).toEqual([MODEL, MODEL]);
+  });
+
   it("tells in-process listeners once of a later turn that fails before it starts", async () => {
     const lifecycle = new TurnListeners(new AppTurnHooks());
     const finished: string[] = [];

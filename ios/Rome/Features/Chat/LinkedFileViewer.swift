@@ -70,15 +70,14 @@ private struct LinkedFileViewer: ViewModifier {
                 // The viewer shows this one file, already downloaded.
                 PhotoViewer(images: [picture.file.viewerImage], start: 0)
                     .environment(\.apiFileLoader) { _, _ in picture.data }
+                    .environment(\.instancePictures, nil)
             }
             .fullScreenCover(item: $playing) { item in
                 StreamPlayer(item: item) { notice = String(localized: "Failed to load the file") }
                     .ignoresSafeArea()
             }
+            // The file stays where it is, kept for the next time it opens.
             .quickLookPreview($preview)
-            .onChange(of: preview) { old, new in
-                if new == nil, let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
-            }
             .sheet(item: $sharing) { shared in
                 ActivitySheet(items: [shared.url])
                     .presentationDetents([.medium, .large])
@@ -94,6 +93,15 @@ private struct LinkedFileViewer: ViewModifier {
 
     private var covers: Bool { preview != nil || sharing != nil || picture != nil || playing != nil }
 
+    /// The picture's bytes for the viewer, read off the main actor; nil past
+    /// what the viewer loads.
+    private static func picture(at url: URL) async -> Data? {
+        await Task.detached(priority: .userInitiated) {
+            guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= APIClient.imageLimit else { return nil }
+            return try? Data(contentsOf: url)
+        }.value
+    }
+
     private func open(_ file: LinkedFile?) {
         guard let file else {
             notice = String(localized: "This file cannot be opened here.")
@@ -105,7 +113,7 @@ private struct LinkedFileViewer: ViewModifier {
         Task {
             defer { loading = false }
             do {
-                // An instance that cannot say what it is gets the download tried.
+                // A file whose kind cannot be read gets the download tried.
                 switch (try? await backend.linkedFileKind(file)) ?? .file {
                 case .folder:
                     if let page = file.page { openPage(page) } else { notice = String(localized: "This file cannot be opened here.") }
@@ -119,18 +127,17 @@ private struct LinkedFileViewer: ViewModifier {
                 // has not, and a debug build cannot hand a dev host's access
                 // headers to AVKit: those download the file instead.
                 if file.opening == .media, let origin = backend.origin,
-                   let url = APIClient.fileURL(origin: origin, apiPath: file.streamPath, percentEncodedQuery: file.query),
+                   let url = APIClient.fileURL(origin: origin, apiPath: file.readPath, percentEncodedQuery: file.query),
                    !DevAccess.stamps(url) {
                     playing = MediaItem(url: url, cookie: backend.webSessionCookie())
                     return
                 }
-                let data = try await backend.linkedFile(file)
+                let url = try await backend.linkedFile(file)
                 // A picture past what the viewer loads opens in Quick Look.
-                if file.opening == .picture, data.count <= APIClient.imageLimit {
+                if file.opening == .picture, let data = await Self.picture(at: url) {
                     picture = Picture(file: file, data: data)
                     return
                 }
-                guard let url = AgentOutputsView.write(data, name: file.name) else { throw APIError.network }
                 if file.opening != .share, AgentOutputsView.quickLookReads(url) {
                     preview = url
                 } else {
@@ -177,9 +184,10 @@ extension LinkedFile: Identifiable {
         }
     }
 
-    /// Where a player reads it in parts: a project or memory file's asset
-    /// route, which answers ranges where its download does not.
-    var streamPath: String {
+    /// Where the phone reads it: a project or memory file's asset route,
+    /// which answers ranges, for a player, and an ETag, so a kept copy is
+    /// only checked again, where its download does neither.
+    var readPath: String {
         for folder in ["projects", "memory"] where apiPath == "/\(folder)/download" { return "/\(folder)/asset" }
         return apiPath
     }

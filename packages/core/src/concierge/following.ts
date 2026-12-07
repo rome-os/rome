@@ -53,6 +53,7 @@ import {
 import {
   agentViewOf,
   mergeConnectors,
+  watchSourceOf,
   type ProviderService,
   type ProviderWatchSection,
 } from "./connectors.js";
@@ -602,7 +603,8 @@ export function startConciergeFollowing(
     (await readProviders(fresh)).watch;
   const sourceOf = async (name: string, fresh = false) => {
     const sources = await readSources(fresh);
-    const found = sources.find((s) => s.source === name);
+    // A service the list names under another source (`github_app`) follows through it.
+    const found = sources.find((s) => s.source === watchSourceOf(name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -1316,7 +1318,8 @@ export function startConciergeFollowing(
       );
     },
 
-    async unfollow(sourceName, rawTarget, owner = GUARDIAN_OWNER) {
+    async unfollow(listedSource, rawTarget, owner = GUARDIAN_OWNER) {
+      const sourceName = watchSourceOf(listedSource);
       const stored = await readStored();
       const target = rawTarget.trim();
       const existing = findFollow(

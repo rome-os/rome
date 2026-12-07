@@ -13,6 +13,7 @@
     "./task-link": "./src/task-link.ts",
     "./chat-outputs": "./src/chat-outputs.ts",
     "./image-thumbnails": "./src/image-thumbnails.ts",
+    "./uploads": "./src/uploads.ts",
     "./file-kinds": "./src/file-kinds.ts",
     "./concierge": "./src/concierge.ts",
     "./concierge-activity": "./src/concierge-activity.ts",

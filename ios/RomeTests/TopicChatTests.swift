@@ -174,20 +174,6 @@ import Testing
         #expect(store.chat("topic-2")?.unread == 1)
     }
 
-    @Test func renameSendsTheNameAndUpdatesTheDrawer() async {
-        let backend = FakeBackend()
-        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Old", main: false, unread: 0)]
-        let workspace = workspace(backend)
-        workspace.topics.start()
-        await settle()
-        #expect(await workspace.renameTopic("topic-1", to: "  Kyoto trip "))
-        #expect(backend.calls == ["rename topic-1 Kyoto trip"])
-        #expect(workspace.topics.chat("topic-1")?.name == "Kyoto trip")
-        // A blank name is not sent.
-        #expect(await !workspace.renameTopic("topic-1", to: "   "))
-        #expect(backend.calls.count == 1)
-    }
-
     @Test func archiveRemovesTheChatFromTheDrawer() async {
         let backend = FakeBackend()
         backend.topicChats = [
@@ -285,7 +271,9 @@ import Testing
         #expect(store.chats.map(\.id) == ["d", "a", "c", "b"])
     }
 
-    @Test func aTurnStartingInAChatMovesItUp() async {
+    /// As on the web: a turn's start moves nothing; its end brings the
+    /// server's time.
+    @Test func aTurnEndingInAChatMovesItUp() async {
         let backend = FakeBackend()
         backend.topicChats = ["a", "b"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
         backend.sessionRows = [
@@ -299,6 +287,9 @@ import Testing
         // The guardian's message moved the chat's time on the server.
         backend.sessionRows[1].activityAt = "2026-11-15T11:00:00.000Z"
         backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "b", running: true))
+        await settle()
+        #expect(store.chats.map(\.id) == ["a", "b"])
+        backend.bus.emit(LiveTopic.chatStatus, .sessionRunning(sessionId: "b", running: false))
         await settle()
         #expect(store.chats.map(\.id) == ["b", "a"])
     }

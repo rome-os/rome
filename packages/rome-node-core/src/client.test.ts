@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, rs as vi } from "@rstest/core";
-import { connectGateway, type ClientSocket } from "./client.js";
+import {
+  connectGateway,
+  PROBE_IDLE_MS,
+  PROBE_TARGET,
+  PROBE_TIMEOUT_MS,
+  type ClientSocket,
+} from "./client.js";
 import { CLOSE } from "./protocol.js";
 import {
   decodeMeta,
@@ -15,6 +21,8 @@ import {
 class Socket implements ClientSocket {
   readyState = 0;
   bufferedAmount = 0;
+  /** Like the Gateway, answer a probe on a connection it relays for. */
+  answersProbes = true;
   sent: (string | Uint8Array)[] = [];
   listeners = new Map<string, ((event: never) => void)[]>();
   addEventListener(type: string, listener: (event: never) => void) {
@@ -29,6 +37,11 @@ class Socket implements ClientSocket {
   }
   send(data: string | Uint8Array) {
     this.sent.push(data);
+    const probe = typeof data === "string" ? JSON.parse(data) : null;
+    if (this.answersProbes && probe?.to === PROBE_TARGET) {
+      const answer = { id: probe.id, type: "error", code: "target_unavailable" };
+      queueMicrotask(() => this.emit("message", { data: JSON.stringify(answer) }));
+    }
   }
   close(code = 1000) {
     this.readyState = 3;
@@ -445,5 +458,87 @@ describe("JWT connections", () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(reauth).not.toHaveBeenCalled();
     client.stop();
+  });
+});
+
+describe("Gateway probe", () => {
+  const probesSent = (socket: Socket) =>
+    socket.sent.filter((data) => typeof data === "string" && data.includes(PROBE_TARGET));
+
+  it("probes a quiet connection and keeps it when the Gateway answers", async () => {
+    const f = fixture();
+    f.sockets[0].open();
+    await vi.advanceTimersByTimeAsync(PROBE_IDLE_MS - 1);
+    expect(probesSent(f.sockets[0])).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(JSON.parse(probesSent(f.sockets[0])[0] as string)).toEqual({
+      id: "gateway-probe-1",
+      to: PROBE_TARGET,
+      payload: null,
+    });
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+    expect(f.sockets[0].readyState).toBe(1);
+    expect(f.factory).toHaveBeenCalledTimes(1);
+    // The answer is the probe's own, not a route error for the caller.
+    expect(f.messages).not.toHaveBeenCalled();
+    f.client.stop();
+  });
+
+  it("drops a connection the Gateway does not answer and reconnects", async () => {
+    const f = fixture();
+    f.sockets[0].answersProbes = false;
+    f.sockets[0].open();
+    await vi.advanceTimersByTimeAsync(PROBE_IDLE_MS + PROBE_TIMEOUT_MS - 1);
+    expect(f.sockets[0].readyState).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.sockets[0].readyState).toBe(3);
+    expect(f.statuses).toHaveBeenLastCalledWith("retrying");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.factory).toHaveBeenCalledTimes(2);
+    f.client.stop();
+  });
+
+  it("does not probe while the Gateway sends messages", async () => {
+    const f = fixture();
+    f.sockets[0].answersProbes = false;
+    f.sockets[0].open();
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(PROBE_IDLE_MS - 1000);
+      f.sockets[0].emit("message", {
+        data: JSON.stringify({ id: `m${i}`, from: "peer", payload: null }),
+      });
+    }
+    expect(probesSent(f.sockets[0])).toEqual([]);
+    expect(f.sockets[0].readyState).toBe(1);
+    f.client.stop();
+  });
+
+  it("counts any message as the answer", async () => {
+    const f = fixture();
+    f.sockets[0].answersProbes = false;
+    f.sockets[0].open();
+    await vi.advanceTimersByTimeAsync(PROBE_IDLE_MS);
+    expect(probesSent(f.sockets[0])).toHaveLength(1);
+    f.sockets[0].emit("message", { data: new Uint8Array([1, 2, 3]) });
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+    expect(f.sockets[0].readyState).toBe(1);
+    f.client.stop();
+  });
+
+  it("passes on route errors for other ids", async () => {
+    const f = fixture();
+    f.sockets[0].open();
+    const error = { id: "request-1", type: "error", code: "target_unavailable" };
+    f.sockets[0].emit("message", { data: JSON.stringify(error) });
+    expect(f.messages).toHaveBeenCalledExactlyOnceWith(error);
+    f.client.stop();
+  });
+
+  it("stops probing once the connection stops", async () => {
+    const f = fixture();
+    f.sockets[0].open();
+    f.client.stop();
+    await vi.advanceTimersByTimeAsync(PROBE_IDLE_MS * 3);
+    expect(probesSent(f.sockets[0])).toEqual([]);
   });
 });

@@ -12,11 +12,12 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import Zoom from "react-medium-image-zoom";
+import { Controlled as ControlledZoom } from "react-medium-image-zoom";
 import "./composer/pending-image-preview.css";
 import { useDesktop } from "@/hooks/use-desktop";
 import { mediaKindOfSrc, thumbnailSrc } from "@/lib/asset-links";
 import { replyPictures, VIEWER_PICTURE_ATTR } from "@/lib/reply-pictures";
+import { resolveViewerSource, useViewerSource, VIEWER_LARGE_WIDTH } from "@/lib/viewer-sources";
 import { cn } from "@/lib/utils";
 import { FileChip } from "./FileChip";
 import {
@@ -27,6 +28,11 @@ import {
 
 const NoGlyph = () => null;
 
+/** The file name at the end of `src`, without its query. */
+function fileNameOf(src: string): string {
+  return decodeURIComponent(src.split(/[?#]/)[0]?.split("/").at(-1) ?? "") || src;
+}
+
 /**
  * True inside a Markdown link. A tap on a linked picture belongs to the link,
  * so the picture does not open the viewer there.
@@ -34,16 +40,26 @@ const NoGlyph = () => null;
 export const InsideLinkContext = createContext(false);
 
 // A picture on this instance's asset routes loads as a thumbnail this wide.
-// The viewer and Download use the original.
+// The viewer shows the original, or a large picture at 2048 until asked for
+// the original (`viewer-sources`); Download saves the original.
 const THUMBNAIL_WIDTH = 900;
+// The narrowest width at which the instance sends the original of a picture it
+// cannot shrink (thumbnail-response.ts); below it, it answers 404.
+const ORIGINAL_FALLBACK_WIDTH = 900;
+// How long a tap waits to learn the original's size before the viewer opens.
+const OPEN_WAIT_MS = 400;
 
 /**
- * Opens its picture in the viewer on a tap. `src` is the original, which the
- * viewer swaps in and Download saves; `thumbnail` is what `children` shows.
- * The viewer's component is stable for one picture, so a streaming re-render
- * does not remount an open viewer. It downloads the original even while the
- * viewer still shows the thumbnail. `children` is the picture's `<img>`, which
- * it marks, so the viewer can page to the other pictures of the same message.
+ * Opens its picture in the viewer on a tap. `src` is the original, which
+ * Download saves; `thumbnail` is what `children` shows. The viewer swaps in
+ * the original, or for a picture past `VIEWER_ORIGINAL_MAX_BYTES` its 2048
+ * px version with a button for the original. A hover or press starts asking
+ * the original's size, and a tap opens the viewer once it is known, or after
+ * `OPEN_WAIT_MS` with the 2048 version. The viewer's component is stable for
+ * one picture, so a streaming re-render does not remount an open viewer. It
+ * downloads the original even while the viewer still shows the thumbnail.
+ * `children` is the picture's `<img>`, which it marks, so the viewer can page
+ * to the other pictures of the same message.
  */
 export function ZoomableImage({
   src,
@@ -59,6 +75,10 @@ export function ZoomableImage({
   const { t } = useTranslation("chat");
   const desktop = useDesktop();
   const trigger = useRef<HTMLImageElement>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const opening = useRef(false);
+  const view = useViewerSource(src);
+  const zoomSrc = view.known ? view.shown : thumbnailSrc(src, VIEWER_LARGE_WIDTH);
   // One component for the picture's whole life, so a re-render, or a message
   // that moves its pictures while it streams, never remounts an open viewer.
   const latestSrc = useRef(src);
@@ -77,28 +97,41 @@ export function ZoomableImage({
       },
     [],
   );
+  const open = () => {
+    if (opening.current) return;
+    opening.current = true;
+    void resolveViewerSource(src, OPEN_WAIT_MS).then(() => {
+      opening.current = false;
+      setZoomed(true);
+    });
+  };
+  const askSize = () => void resolveViewerSource(src);
   const marked = isValidElement(children)
     ? cloneElement(children as ReactElement<Record<string, unknown>>, {
         ref: trigger,
         [VIEWER_PICTURE_ATTR]: "",
         "data-viewer-src": src,
         "data-viewer-alt": alt ?? "",
+        onPointerEnter: askSize,
+        onPointerDown: askSize,
       })
     : children;
   return (
-    <Zoom
+    <ControlledZoom
+      isZoomed={zoomed}
+      onZoomChange={(next) => (next ? open() : setZoomed(false))}
       a11yNameButtonZoom={t("composer.previewImage")}
       a11yNameButtonUnzoom={t("composer.closeImagePreview")}
       classDialog="pending-image-preview"
       IconZoom={NoGlyph}
       IconUnzoom={X}
       ZoomContent={ZoomContent}
-      zoomImg={thumbnail === src ? undefined : { src, alt }}
+      zoomImg={zoomSrc === thumbnail ? undefined : { src: zoomSrc, alt }}
       canSwipeToUnzoom={false}
       zoomMargin={viewerMargin(desktop)}
     >
       {marked}
-    </Zoom>
+    </ControlledZoom>
   );
 }
 
@@ -106,6 +139,8 @@ type ChatImageProps = ComponentPropsWithoutRef<"img"> & {
   node?: unknown;
   /** Replaces the wrapper's vertical margin, for a picture that sits in a row. */
   wrapperClassName?: string;
+  /** The thumbnail width to ask the server for: one of `IMAGE_THUMBNAIL_WIDTHS`. */
+  thumbnailWidth?: number;
 };
 
 /**
@@ -124,7 +159,7 @@ export function ChatMedia({
   label?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const name = label || src.split(/[?#]/)[0]?.split("/").at(-1) || src;
+  const name = label || fileNameOf(src);
   return (
     <div data-streamdown="media-wrapper" className="my-4 inline-block max-w-full">
       {failed ? (
@@ -169,6 +204,7 @@ export function ChatImage({
   alt,
   className,
   wrapperClassName,
+  thumbnailWidth = THUMBNAIL_WIDTH,
   onError,
   ...props
 }: ChatImageProps) {
@@ -178,10 +214,12 @@ export function ChatImage({
   if (!src) return null;
   const media = mediaKindOfSrc(src);
   if (media) return <ChatMedia src={src} kind={media} label={alt} />;
-  const thumbnail = thumbnailSrc(src, THUMBNAIL_WIDTH);
+  const thumbnail = thumbnailSrc(src, thumbnailWidth);
 
   const image = (
     <img
+      loading="lazy"
+      decoding="async"
       {...props}
       src={thumbnail}
       alt={alt}
@@ -199,7 +237,16 @@ export function ChatImage({
       data-streamdown="image-wrapper"
       className={cn("my-4 block w-fit max-w-full", wrapperClassName)}
     >
-      {failedSrc === src ? (
+      {failedSrc === src &&
+      thumbnail !== src &&
+      thumbnailWidth < ORIGINAL_FALLBACK_WIDTH &&
+      !insideLink ? (
+        // A small tile's width answers 404 when the instance cannot shrink
+        // the picture, such as one too large: the original stays one tap
+        // away, as a file. At 900 the server sends the original itself, so a
+        // failure there means the file is missing, and the text says so.
+        <FileChip href={src} label={alt || fileNameOf(src)} />
+      ) : failedSrc === src ? (
         <span
           data-streamdown="image-fallback"
           title={alt}

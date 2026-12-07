@@ -7,8 +7,7 @@ import type { ChatOutputsResponse } from "@rome/api-types/chat-outputs";
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { ChatOutputChanges } from "../../chats/outputs/changes.js";
-import { ImageThumbnails } from "../../assets/thumbnails.js";
-import { resizeAssetImage } from "../../lib/file-browser-server.js";
+import { ImageThumbnails, resizeAssetImage } from "../../assets/thumbnails.js";
 import { chatOutputsRoutes, rangeOf } from "./chat-outputs.js";
 
 describe("chat outputs content route", () => {
@@ -17,6 +16,7 @@ describe("chat outputs content route", () => {
   let saved: string | undefined;
   let app: ReturnType<typeof chatOutputsRoutes>;
   let contentUrl: string;
+  let clip: string;
 
   beforeEach(async () => {
     testDb = createTestDb();
@@ -27,7 +27,7 @@ describe("chat outputs content route", () => {
     process.env.ROME_PROJECTS_ROOT = projects;
     const chats = new ChatsWebChatRepository(testDb.db);
     await chats.createSession("chat-1", "Chat");
-    const clip = join(projects, "demo", "clip.mp4");
+    clip = join(projects, "demo", "clip.mp4");
     writeFileSync(clip, "0123456789");
     await chats.appendTraceBlocks({
       messageId: "t1-trace",
@@ -83,6 +83,23 @@ describe("chat outputs content route", () => {
     const response = await app.request(contentUrl, { headers: { Range: "bytes=20-" } });
     expect(response.status).toBe(416);
     expect(response.headers.get("Content-Range")).toBe("bytes */10");
+  });
+
+  it("answers 304 to the file's ETag until the file changes", async () => {
+    const first = await app.request(contentUrl);
+    const etag = first.headers.get("ETag");
+    expect(etag).toMatch(/^W\/"\d+-10"$/);
+
+    const unchanged = await app.request(contentUrl, { headers: { "If-None-Match": etag ?? "" } });
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("ETag")).toBe(etag);
+    expect(await unchanged.text()).toBe("");
+
+    writeFileSync(clip, "0123456789ab");
+    const changed = await app.request(contentUrl, { headers: { "If-None-Match": etag ?? "" } });
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get("ETag")).not.toBe(etag);
+    expect(await changed.text()).toBe("0123456789ab");
   });
 });
 

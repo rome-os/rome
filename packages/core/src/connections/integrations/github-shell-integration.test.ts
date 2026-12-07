@@ -100,13 +100,15 @@ describe("github shell integration", () => {
     expect(childProcess.spawn).not.toHaveBeenCalled();
   });
 
-  it("logs gh out on disconnect", async () => {
-    await clearGithubShellIntegrationForProvider("github");
+  it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {
+    await clearGithubShellIntegrationForProvider(provider);
 
     expect(childProcess.spawn).toHaveBeenCalledWith(
       "gh",
-      ["auth", "logout", "--hostname", "github.com", "--yes"],
-      expect.any(Object),
+      ["auth", "logout", "--hostname", "github.com"],
+      expect.objectContaining({
+        env: expect.objectContaining({ GH_PROMPT_DISABLED: "1" }),
+      }),
     );
   });
 });

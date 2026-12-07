@@ -214,7 +214,7 @@ private let composio = MessagePart.ConnectEntry.composio(
         let backend = FakeBackend()
         backend.connectorReads = [[ConnectorState(service: "github", state: "working", account: "lin-dev")]]
         let store = TranscriptStore(sessionId: "c-1", kind: .concierge, backend: backend)
-        let part = MessagePart.ConnectCardPart(service: "github", label: "GitHub", icon: "brand:github", connect: oauth)
+        let part = MessagePart.ConnectCardPart(service: "github", label: "GitHub", connect: oauth)
         await store.checkConnected(part, rowId: "m:0")
         #expect(store.connectPhases["m:0"] == .connected(account: "lin-dev"))
         #expect(backend.notified.isEmpty)
@@ -250,17 +250,17 @@ private let composio = MessagePart.ConnectEntry.composio(
     @Test func readsEveryEntryKind() throws {
         let card = MessagePart.parse(#"[{"type":"connect_card","service":"gmail","label":"Gmail","icon":"glyph:gmail","connect":{"kind":"composio","method":"POST","path":"/api/apps/connector/connect","body":{"provider":"gmail"},"needsLogin":true,"login":{"method":"POST","path":"/api/apps/connector/login/start"}}}]"#)
         guard case .connectCard(let part) = try #require(card.first) else { Issue.record("not a connect card"); return }
-        #expect(part.service == "gmail" && part.label == "Gmail" && part.icon == "glyph:gmail")
+        #expect(part.service == "gmail" && part.label == "Gmail")
         guard case .composio(_, let path, _, let needsLogin, let login) = part.connect else { Issue.record("not composio"); return }
         #expect(path == "/api/apps/connector/connect" && needsLogin && login?.path == "/api/apps/connector/login/start")
-        // A card written before `icon` existed, and an unknown kind: the dashboard's way in.
+        // A card with no mark, and an unknown kind: the dashboard's way in.
         let old = MessagePart.parse(#"[{"type":"connect_card","service":"x","label":"X","connect":{"kind":"later"}}]"#)
         guard case .connectCard(let oldPart) = try #require(old.first) else { Issue.record("not a connect card"); return }
-        #expect(oldPart.icon == nil && oldPart.iconURLs == nil && oldPart.connect == .dashboard)
+        #expect(oldPart.iconURLs == nil && oldPart.connect == .dashboard)
     }
 
     /// A card carries its mark's files where the instance gives them; a null
-    /// `iconUrl` is a service with no mark, not an older instance.
+    /// `iconUrl` is a service with no mark.
     @Test func readsTheMarksFiles() throws {
         let card = MessagePart.parse(#"[{"type":"connect_card","service":"github","label":"GitHub","icon":"brand:github","iconUrl":"/service-icons/brand-github.png?v=1","iconDarkUrl":"/service-icons/brand-github-dark.png?v=2","connect":{"kind":"dashboard"}}]"#)
         guard case .connectCard(let part) = try #require(card.first) else { Issue.record("not a connect card"); return }

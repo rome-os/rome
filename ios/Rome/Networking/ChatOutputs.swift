@@ -56,6 +56,9 @@ struct ChatOutput: Codable, Identifiable, Hashable, Sendable {
     /// `/api/chat/sessions/:id/outputs/:outputId/content`; nil while the file
     /// cannot be served.
     var contentUrl: String?
+    /// `/api/chat/sessions/:id/outputs/:outputId/thumbnail`, asked with `?w=`
+    /// for a small WebP of a picture the instance can shrink; nil otherwise.
+    var thumbnailUrl: String? = nil
 
     var date: Date? { RomeDate.parse(at) }
 }

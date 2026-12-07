@@ -282,8 +282,8 @@ import Testing
     }
 
     @Test func aTileAsksForAThumbnailOfTheInstancesOwnPictures() {
-        #expect(PictureTile.pixels == 600)
-        #expect(ImageFetch.assetQuery("path=projects%2Fa.png", path: "/projects/asset/a.png", width: Int(PictureTile.pixels)) == "path=projects%2Fa.png&w=600")
+        #expect(PictureTile.pixels == 900)
+        #expect(ImageFetch.assetQuery("path=projects%2Fa.png", path: "/projects/asset/a.png", width: Int(PictureTile.pixels)) == "path=projects%2Fa.png&w=900")
     }
 }
 
@@ -338,8 +338,57 @@ final class HugeProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Streams megabyte chunks with no declared length, and after `chunks` of
+/// them holds the body open, unfinished, until the client stops it (or
+/// `holdLimit` passes). A client that stops as it passes its limit never sees
+/// the end; one that waits for the whole body only stops once it ended.
+/// Nothing here races the client: the stream does not run out under a slow one.
+final class StreamingProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var ended = false
+    static let chunks = 40
+    static let holdLimit: TimeInterval = 10
+    private var stopped = false
+    private let lock = NSLock()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        DispatchQueue.global().async { [self] in
+            for _ in 0..<Self.chunks {
+                if lock.withLock({ stopped }) { return }
+                client?.urlProtocol(self, didLoad: Data(count: 1024 * 1024))
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            let holdUntil = Date.now.addingTimeInterval(Self.holdLimit)
+            while Date.now < holdUntil {
+                if lock.withLock({ stopped }) { return }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            Self.ended = true
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() { lock.withLock { stopped = true } }
+}
+
 @MainActor
 @Suite struct ImageSafetyTests {
+    /// A body with no declared length stops as it passes the limit, not
+    /// once it has all come.
+    @Test func aStreamPastTheLimitIsStoppedWhileItComes() async {
+        StreamingProtocol.ended = false
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StreamingProtocol.self]
+        let session = URLSession(configuration: configuration)
+        await #expect(throws: APIError.tooLarge) {
+            _ = try await APIClient.cappedData(for: URLRequest(url: URL(string: "https://example.com/endless.jpg")!), in: session, limit: 5 * 1024 * 1024)
+        }
+        #expect(!StreamingProtocol.ended, "the client waited for the whole body")
+    }
+
+
     @Test func anImagePastTwentyMegabytesIsNotLoaded() async {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HugeProtocol.self]

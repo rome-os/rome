@@ -7,9 +7,10 @@
  * standard renderer.
  */
 
-import { useId, useState, type ComponentType, type ReactElement } from "react";
+import { useId, useState, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,14 @@ export interface SetupRenderProps {
   onSubmit: (answers: Record<string, string>) => void;
   onCancel: () => void;
   onRetry: () => void;
+  /** Shows only what the guardian acts on: the fields, a QR code, links and
+   *  the buttons, with no instructions, notes or how-to steps. */
+  plain?: boolean;
+  /** Answers given ahead for some of a form's fields: those fields stay
+   *  hidden, and their answers go with the guardian's. */
+  preset?: Record<string, string>;
+  /** Shown under a plain view, above its buttons. */
+  aside?: ReactNode;
 }
 
 /** Generic button/heading labels; server copy carries everything else. */
@@ -98,6 +107,8 @@ export function StandardSetupRenderer(
     case "awaiting-input":
       return <AwaitingInput {...props} labels={labels} />;
     case "presenting":
+      if (props.plain)
+        return <PlainPresenting {...props} view={state.view} cancel={labels.cancel} />;
       return (
         <div className="space-y-2" data-testid="setup-presenting">
           <ViewBody view={state.view} />
@@ -185,22 +196,25 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const setField = (name: string, value: string): void =>
     setValues((prev) => ({ ...prev, [name]: value }));
 
-  const complete = form.fields.every((f) => (values[f.name] ?? "").trim().length > 0);
-  const instructions = form.instructions
-    ? translateFormText("instructions", form.instructions)
-    : undefined;
-  const note = form.note ? translateFormText("note", form.note) : undefined;
+  const fields = form.fields.filter((field) => !(props.preset && field.name in props.preset));
+  const complete = fields.every((f) => (values[f.name] ?? "").trim().length > 0);
+  const submit = () => props.onSubmit({ ...props.preset, ...values });
+  const { plain } = props;
+  const instructions =
+    form.instructions && !plain ? translateFormText("instructions", form.instructions) : undefined;
+  const note = form.note && !plain ? translateFormText("note", form.note) : undefined;
 
   return (
     <div className="space-y-3" data-testid="setup-input">
       {instructions && <p className="text-aux text-muted-foreground">{instructions}</p>}
-      <StepList steps={form.steps} />
+      {plain ? null : <StepList steps={form.steps} />}
       <LinkList links={form.links} />
-      {form.fields.map((field) => {
+      {fields.map((field) => {
         const fieldLabel = translateFormText(`fields.${field.name}.label`, field.label);
-        const fieldDescription = field.description
-          ? translateFormText(`fields.${field.name}.description`, field.description)
-          : undefined;
+        const fieldDescription =
+          field.description && !plain
+            ? translateFormText(`fields.${field.name}.description`, field.description)
+            : undefined;
         return (
           <Field key={field.name}>
             <FieldLabel htmlFor={`${uid}-${field.name}`}>{fieldLabel}</FieldLabel>
@@ -251,9 +265,21 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
       {note && <p className="text-aux text-muted-foreground">{note}</p>}
       {error && <p className="text-aux text-destructive-fg">{error}</p>}
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
-      <Button size="sm" onClick={() => props.onSubmit(values)} disabled={props.busy || !complete}>
-        {labels.submit}
-      </Button>
+      {plain ? (
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
+            {labels.cancel}
+          </Button>
+          <Button onClick={submit} disabled={props.busy || !complete}>
+            {props.busy && <Spinner data-icon="inline-start" label={labels.submit} />}
+            {labels.submit}
+          </Button>
+        </div>
+      ) : (
+        <Button size="sm" onClick={submit} disabled={props.busy || !complete}>
+          {labels.submit}
+        </Button>
+      )}
     </div>
   );
 }
@@ -310,15 +336,61 @@ function ViewBody({ view }: { view: SetupView }): ReactElement {
           {paragraph.text}
         </p>
       ))}
-      {view.qr && (
-        <img
-          src={view.qr}
-          alt={title ?? "QR code"}
-          className="h-44 w-44 rounded-8 border border-border bg-white p-2"
-        />
-      )}
+      {view.qr && <QrImage src={view.qr} alt={title ?? "QR code"} />}
       <StepList steps={view.steps} />
       <LinkList links={links} />
+    </div>
+  );
+}
+
+/** A QR code on white, so a phone can scan it in a dark theme too. */
+function QrImage(props: { src: string; alt: string }): ReactElement {
+  return (
+    <img
+      src={props.src}
+      alt={props.alt}
+      className="size-44 rounded-8 border border-border bg-white p-2"
+    />
+  );
+}
+
+/** A presented view with nothing to read: a QR code to scan, its title as
+ *  the one line, its links, and Cancel. A view that only waits shows a
+ *  spinner beside its title. */
+function PlainPresenting(
+  props: SetupRenderProps & { view: SetupView; cancel: string },
+): ReactElement {
+  const { t, i18n } = useTranslation("settings");
+  const { view } = props;
+  const params = formatViewParams(view.params, i18n.language);
+  const translate = (subkey: string, fallback: string): string =>
+    view.id
+      ? t(`connections.setup.views.${view.id}.${subkey}`, { ...params, defaultValue: fallback })
+      : fallback;
+  const qr = view.qr ?? view.links?.find((link) => link.url.startsWith("data:image/"))?.url;
+  const links = view.links
+    ?.filter((link) => !link.url.startsWith("data:"))
+    .map((link) =>
+      link.id ? { ...link, label: translate(`links.${link.id}`, link.label) } : link,
+    );
+  const title = view.title ? translate("title", view.title) : undefined;
+  return (
+    <div className="flex flex-col items-center gap-3" data-testid="setup-presenting">
+      {qr && <QrImage src={qr} alt={title ?? "QR code"} />}
+      {title && (
+        <p className="flex items-center gap-2 text-ui text-foreground">
+          {view.progress && !qr && <Spinner size="sm" />}
+          {title}
+        </p>
+      )}
+      <LinkList links={links} />
+      {props.aside}
+      {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
+      <div className="flex w-full justify-end pt-2">
+        <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>
+          {props.cancel}
+        </Button>
+      </div>
     </div>
   );
 }

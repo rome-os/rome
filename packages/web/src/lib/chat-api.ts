@@ -251,11 +251,19 @@ function shareInFlight<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 
 export function getSession(sessionId: string): Promise<ChatSession | null> {
-  return shareInFlight(`session:${sessionId}`, async () => {
-    const res = await fetch(`/api/chat/sessions/${sessionId}`, { credentials: "include" });
-    if (res.status === 404) return null;
-    return jsonOrThrow<ChatSession>(res);
+  return shareInFlight(`session:${sessionId}`, () => readSession(sessionId));
+}
+
+/**
+ * Chat `sessionId` read now, never from a read already in flight, which may
+ * have been asked before what the caller waits for; null when it is gone.
+ */
+export async function readSession(sessionId: string): Promise<ChatSession | null> {
+  const res = await fetch(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+    credentials: "include",
   });
+  if (res.status === 404) return null;
+  return jsonOrThrow<ChatSession>(res);
 }
 
 /**

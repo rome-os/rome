@@ -37,7 +37,7 @@ function bubble(text: string) {
 }
 
 describe("a guardian message with uploads", () => {
-  it("shows pictures as thumbnails and other files as chips, under the text", () => {
+  it("shows pictures as tiles and other files as chips, above the text bubble and outside it", () => {
     const { container } = bubble(
       [
         "Two pictures and a file",
@@ -52,8 +52,8 @@ describe("a guardian message with uploads", () => {
     expect(screen.getByText("Two pictures and a file")).toBeTruthy();
     const images = screen.getAllByRole("img", { name: "image.png" });
     expect(images.map((image) => image.getAttribute("src"))).toEqual([
-      `/api/assets/${ID}.png?w=900`,
-      `/api/assets/${OTHER}.png?w=900`,
+      `/api/assets/${ID}.png?w=320`,
+      `/api/assets/${OTHER}.png?w=320`,
     ]);
     const chip = screen.getByText("budget.xlsx").closest("a") as HTMLAnchorElement;
     expect(chip.getAttribute("href")).toBe(`/api/assets/${ID}.xlsx`);
@@ -62,12 +62,29 @@ describe("a guardian message with uploads", () => {
     // The upload lines are not left behind as text.
     expect(container.textContent).not.toContain("File 1");
     expect(container.querySelectorAll("li")).toHaveLength(0);
+    // The files sit outside the bubble, before it.
+    const bubbleEl = container.querySelector("[data-chat-bubble]") as HTMLElement;
+    const files = container.querySelector("[data-uploaded-pictures]") as HTMLElement;
+    expect(bubbleEl.contains(files)).toBe(false);
+    expect(bubbleEl.textContent).toBe("Two pictures and a file");
+    expect(files.compareDocumentPosition(bubbleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Several pictures are square tiles.
+    expect(images[0]?.className).toContain("object-cover");
   });
 
-  it("renders a message of only files without an empty text block", () => {
+  it("asks for the larger thumbnail for one picture, which keeps its shape", () => {
+    bubble(`Is this right?\n\n- File 1: [kitchen.jpg](</api/assets/${ID}.jpg>)`);
+    const image = screen.getByRole("img", { name: "kitchen.jpg" });
+    expect(image.getAttribute("src")).toBe(`/api/assets/${ID}.jpg?w=900`);
+    expect(image.className).toContain("object-contain");
+    expect(image.className).not.toContain("object-cover");
+  });
+
+  it("renders a message of only files without a bubble", () => {
     const { container } = bubble(`- File 1: [image.png](</api/assets/${ID}.png>)`);
     expect(screen.getByRole("img", { name: "image.png" })).toBeTruthy();
     expect(container.querySelector("p")).toBeNull();
+    expect(container.querySelector("[data-chat-bubble]")).toBeNull();
   });
 
   it("keeps older /projects upload lines as the links they were", () => {

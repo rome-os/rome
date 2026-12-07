@@ -439,6 +439,7 @@ const sessionSelectFields = {
   triggerKind: romeSessions.triggerKind,
   archivedAt: romeSessions.archivedAt,
   pinnedAt: romeSessions.pinnedAt,
+  appId: romeSessions.appId,
   createdAt: romeSessions.createdAt,
   activityAt: sql<number>`cast(${romeSessions.activityAt} as integer)`.mapWith(Number),
   lastSeenActivityAt: romeSessions.lastSeenActivityAt,
@@ -1175,6 +1176,8 @@ export class WebChatRepository {
     deviceFolder: StoredDeviceFolder | null = null,
     // Who chose largeModelSelection: its owner, or Rome; null when unknown.
     largeModelSelectionBy: ModelSelectionBy | null = "owner",
+    // The app a Concierge topic chat is with; set only here, it never changes.
+    appId: string | null = null,
   ) {
     const now = new Date();
     if (projectPath?.trim()) {
@@ -1202,6 +1205,7 @@ export class WebChatRepository {
       sourceThreadName: name,
       sourceThreadType: "private",
       handoffSpec,
+      appId,
       createdAt: now,
       activityAt: now,
       lastSeenActivityAt: type === "webchat" ? now : null,
@@ -1396,6 +1400,25 @@ export class WebChatRepository {
         )
         .run();
     });
+  }
+
+  /**
+   * The state a listed chat carries beside its stored row, for chat `id`
+   * alone: whether its latest turn failed and whether it waits on the
+   * guardian, read as {@link listSessions} reads them. Null when no chat has
+   * that id.
+   */
+  async listedStateOf(
+    id: string,
+  ): Promise<{ lastTurnFailed: boolean; awaitingGuardian: boolean } | null> {
+    const [row] = await this.db
+      .select({
+        lastTurnFailed: sessionLastTurnFailed,
+        awaitingGuardian: this.awaitingGuardianColumn,
+      })
+      .from(romeSessions)
+      .where(eq(romeSessions.id, id));
+    return row ?? null;
   }
 
   /**
@@ -1800,12 +1823,17 @@ export class WebChatRepository {
    * the row, and recording under that id would recreate it.
    */
   async chatOfSession(sessionId: string) {
-    const rows = await this.db
-      .select({ chat: romeSessions })
+    return this.sessionChatBinding(sessionId)?.chat ?? null;
+  }
+
+  sessionChatBinding(sessionId: string) {
+    const row = this.db
+      .select({ chat: romeSessions, version: sessions.chatBindingVersion })
       .from(sessions)
       .innerJoin(romeSessions, eq(romeSessions.id, sessions.chatId))
-      .where(eq(sessions.id, sessionId));
-    return rows[0] ? withSessionKind(rows[0].chat) : null;
+      .where(eq(sessions.id, sessionId))
+      .get();
+    return row ? { chat: withSessionKind(row.chat), version: row.version } : null;
   }
 
   /** The channel that opened chat `chatId`, or null for a chat no channel opened. */

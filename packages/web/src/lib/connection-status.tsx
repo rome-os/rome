@@ -22,6 +22,7 @@
  * Mapping over the card's slot states:
  *   any slot broken                        → amber dot, "Broken"
  *   working, but no account known          → amber dot, "Broken"
+ *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
  *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
  *   any slot working                       → green dot, "Working"
  *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
@@ -39,6 +40,8 @@ export interface ConnectionStatus {
   tone: DotTone;
   /** Optional detail surfaced as a hover tooltip. */
   title?: string;
+  /** The amber dot clears by itself, with nothing for the guardian to do. */
+  selfRetrying?: boolean;
 }
 
 /** Maps a card's slot states onto the dot+text status vocabulary. */
@@ -63,6 +66,15 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
         "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
     };
   }
+  // Signed in to Rome's GitHub App, which is installed nowhere: it reaches
+  // no repository until the guardian installs it on GitHub.
+  if (states.has("working") && card.install?.installations === 0) {
+    return {
+      label: "Working",
+      tone: "attention",
+      title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
+    };
+  }
   if (card.degradation) {
     const retry = card.degradation.retryAt
       ? ` Automatic retry at ${card.degradation.retryAt}.`
@@ -71,6 +83,7 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
       label: "Working",
       tone: "attention",
       title: `${card.degradation.reason}${retry}`,
+      selfRetrying: true,
     };
   }
   if (states.has("working")) {

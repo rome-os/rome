@@ -51,9 +51,6 @@ final class VoiceInputService {
         checkedAt = Date()
         do {
             info = try await backend.voiceInputInfo()
-        } catch APIError.notFound {
-            // An instance older than voice input: an answer, held for the minute.
-            info = nil
         } catch {
             // An instance still waking, or no network: keep what it last said, and let the
             // next field to open ask again.
@@ -71,9 +68,6 @@ final class VoiceInputService {
         let offered: Bool
         do {
             offered = try await backend.voiceConversationInfo()?.available ?? false
-        } catch APIError.notFound {
-            // An instance older than voice conversations.
-            offered = false
         } catch {
             return
         }

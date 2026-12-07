@@ -25,6 +25,7 @@ import type {
   CapabilityDegradation,
   ConnectHint,
   ConnectionState,
+  GithubAppInstall,
   GrantDisplay,
 } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -97,6 +98,15 @@ export interface ConnectionCard {
   /** Rome holds access, but its channel does not know which account it is,
    *  so it hears and sends nothing. */
   accountUnknown?: boolean;
+  /** Rome's GitHub App only: where to install it, and how many installations
+   *  the connection reaches. */
+  install?: GithubAppInstall;
+  /** The one GitHub card only: which of GitHub's two connections it shows,
+   *  Rome's GitHub App (`app`) or Rome's OAuth app (`oauth`). */
+  githubMethod?: "app" | "oauth";
+  /** The one GitHub card only, while neither connection is connected: Rome's
+   *  OAuth app, offered under "Advanced". */
+  advanced?: ConnectionCard;
 }
 
 /** Fixed dashboard ordering: Talk channels, then OAuth services; services
@@ -266,6 +276,7 @@ function toCard(connection: ApiConnection): ConnectionCard {
     link: connection.link ?? null,
     severalAccounts: connection.severalAccounts === true,
     ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
+    ...(connection.install ? { install: connection.install } : {}),
   };
 }
 
@@ -368,6 +379,8 @@ export function buildConnectionCards(
     }
   }
 
+  foldGithub(cards);
+
   if (composio?.installed) {
     cards.set("composio", composioCard(composio));
   }
@@ -387,6 +400,37 @@ export function buildConnectionCards(
   });
   labelAccounts(sorted);
   return sorted;
+}
+
+/**
+ * GitHub's two connections show as one "GitHub" card, routed as `github`, once
+ * Rome's GitHub App (`github_app`) is listed. The app leads, with Rome's OAuth
+ * app (`github`) under "Advanced". Only one of the two can be connected, so a
+ * connected one is the card and Advanced is gone: a guardian connected through
+ * the OAuth app keeps the card they had.
+ */
+function foldGithub(cards: Map<string, ConnectionCard>): void {
+  const app = cards.get("github_app");
+  const oauth = cards.get("github");
+  if (!app || !oauth) return;
+  cards.delete("github_app");
+  if (isConnectedCard(oauth)) {
+    cards.set("github", { ...oauth, githubMethod: "oauth" });
+    return;
+  }
+  cards.set("github", {
+    ...app,
+    route: "github",
+    label: serviceLabel("github"),
+    githubMethod: "app",
+    ...(isConnectedCard(app) ? {} : { advanced: oauth }),
+  });
+}
+
+/** The route a card opens at for `route`: `github_app`'s own route, where
+ *  connecting it returns, opens the one GitHub card. */
+export function cardRoute(cards: ConnectionCard[], route: string): string {
+  return route === "github_app" && !cards.some((card) => card.route === route) ? "github" : route;
 }
 
 /** Within one service the first account leads. Later accounts keep the order

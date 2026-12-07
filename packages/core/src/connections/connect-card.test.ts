@@ -44,7 +44,7 @@ describe("connect_service", () => {
     expect(await toolOutput("github", true)).toMatchObject({
       pendingInteraction: true,
       appId: "core",
-      render: { componentId: "connect-card", props: { kind: "github" }, builtin: true },
+      render: { componentId: "connect-card", props: { kind: "github_app" }, builtin: true },
     });
     const ui = connectCardUiFromProps({ kind: "github" });
     expect(ui && checkWidgetUi(ui)).toEqual([]);
@@ -60,6 +60,27 @@ describe("connect_service", () => {
     const output = await toolOutput("github", true);
     expect(typeof output).toBe("string");
     expect(output).toContain("Settings › Connections");
+  });
+
+  it("connects GitHub through the GitHub App when it is offered, unless GitHub's OAuth app is connected", async () => {
+    const kindShown = async (sources: ConnectCardSources) =>
+      ((await toolOutput("github", true, sources)) as { render: { props: { kind: string } } })
+        .render.props.kind;
+
+    expect(await kindShown({ connected: () => false })).toBe("github_app");
+    expect(await kindShown({ connected: (kind) => kind === "github" })).toBe("github");
+    // A Rome Cloud with no GitHub App set up turns it off: the OAuth card is back.
+    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "false");
+    expect(await kindShown({ connected: () => false })).toBe("github");
+  });
+
+  it("names the GitHub App's card GitHub, as Settings does", async () => {
+    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "true");
+    const ui = connectCardUiFromProps({ kind: "github_app" });
+    expect(JSON.stringify(ui)).toContain('"text":"Connect GitHub"');
+    expect(JSON.stringify(ui)).not.toContain("by repository");
+    const noCard = await toolOutput("github_app", false);
+    expect(noCard).toContain("connect GitHub in Settings › Connections");
   });
 
   it("refuses a kind Rome does not connect itself", () => {

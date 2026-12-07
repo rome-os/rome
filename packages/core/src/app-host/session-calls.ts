@@ -11,14 +11,19 @@ import type { IpcCallContext } from "../apps/actions/ipc.js";
 import type { MainBackendTurnRunner } from "./backend-turn.js";
 import { actionCaller, sendForCaller } from "./caller-notify.js";
 
-const SessionContinueParams = z.object({
-  agentName: z.string().min(1),
-  sessionId: z.string().min(1),
+const ResumeTarget = z.object({
+  agentName: z.string().trim().min(1),
+  sessionId: z.string().trim().min(1),
   channel: z.string().min(1),
   threadId: z.string().min(1),
   channelUserId: z.string().optional(),
-  prompt: z.string(),
   ownerKey: z.string().optional(),
+});
+
+const SessionContinueParams = ResumeTarget.extend({
+  agentName: z.string().min(1),
+  sessionId: z.string().min(1),
+  prompt: z.string(),
 });
 
 // An optional sender-supplied body. `{}` (the legacy no-arg call) is
@@ -28,6 +33,7 @@ const SessionContinueParams = z.object({
 const NotifySendParams = z.object({ body: z.string().optional() }).strict();
 
 export interface SessionWorkerCallsDeps {
+  eventRoutineFor?: (executionId: string) => Promise<string | undefined>;
   /** Runs the turn the `system:resume_session` action asks for, and delivers its reply. */
   backendTurnRunner: Pick<MainBackendTurnRunner, "runAndDeliver">;
   /** Sends a push through Rome Cloud's `/api/notify` with the instance token. */
@@ -43,10 +49,39 @@ export function sessionWorkerCalls(
   return {
     "session.continue": async (params, context) => {
       const turn = parseWorkerCallParams("session.continue", SessionContinueParams, params);
-      // The woken turn acts for the person of the action that woke it, as the
-      // IPC boundary captured them, such as the person whose reminder fired.
-      const actor = context?.callerActionContext?.actor;
-      await deps.backendTurnRunner.runAndDeliver(turn, actor ? { actor } : undefined);
+      if (!context) {
+        await deps.backendTurnRunner.runAndDeliver(turn);
+        return { ok: true };
+      }
+      const assigned = context.assignedAction?.();
+      const caller = context.callerActionContext;
+      const executionId = caller?.executionId;
+      const resumeRoutineId =
+        context.callerActionName === "system:resume_session" && executionId
+          ? await deps.eventRoutineFor?.(executionId)
+          : undefined;
+      if (!resumeRoutineId) {
+        await deps.backendTurnRunner.runAndDeliver(
+          turn,
+          caller?.actor ? { actor: caller.actor } : undefined,
+        );
+        return { ok: true };
+      }
+      if (
+        assigned?.actionName !== "system:resume_session" ||
+        assigned.context.executionId !== executionId
+      )
+        throw new Error("Session continuation is not assigned to this worker.");
+      const target = parseWorkerCallParams("session.continue", ResumeTarget, assigned.args);
+      if (ResumeTarget.keyof().options.some((field) => target[field] !== turn[field]))
+        throw new Error("Session continuation does not match the dispatched target.");
+      if (context.assignedAction?.() !== assigned)
+        throw new Error("Session continuation is no longer assigned to this worker.");
+      const actor = assigned.context.actor;
+      await deps.backendTurnRunner.runAndDeliver(
+        { ...target, prompt: turn.prompt },
+        actor ? { actor, resumeRoutineId } : undefined,
+      );
       return { ok: true };
     },
     "notify.send": async (params, context) => {

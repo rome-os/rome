@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { romeNewsConfig } from "@/config/quick-entries";
 import { LAST_CONCIERGE_KEY, seedChatListMode } from "@/test/chat-list-mode";
@@ -27,7 +27,7 @@ rs.mock("@/components/logo", () => ({
 
 // Host-wiring tests drive Chat's callbacks through this stub. The draft tests
 // mount the real Chat, because the draft composer lives inside it.
-const chatStub = rs.hoisted(() => ({ enabled: false }));
+const chatStub = rs.hoisted(() => ({ enabled: false, appChatId: undefined as string | undefined }));
 
 function StubChat({
   sessionId,
@@ -56,8 +56,11 @@ function StubChat({
 }
 
 rs.mock("./Chat", () => ({
-  Chat: (props: ChatProps) =>
-    chatStub.enabled ? <StubChat {...props} /> : <chatModule.Chat {...props} />,
+  Chat: (props: ChatProps) => {
+    // The app the latest render's chat is with.
+    chatStub.appChatId = props.appChatId;
+    return chatStub.enabled ? <StubChat {...props} /> : <chatModule.Chat {...props} />;
+  },
 }));
 
 // jsdom has no element scrolling, which the real hook drives on every send.
@@ -154,23 +157,39 @@ const testNewsFeed = {
 function ChatHost({
   sessionId: initialSessionId,
   onSessionCreated,
+  newTopicButton = false,
   ...props
-}: Partial<ChatComponentProps>) {
+}: Partial<ChatComponentProps> & { newTopicButton?: boolean }) {
   const [sessionId, setSessionId] = useState(initialSessionId);
   const { state } = useLocation();
+  const navigate = useNavigate();
   return (
-    <ChatComponent
-      initialDraftText={state?.draft}
-      initialSkillName={state?.skill}
-      initialProjectName={state?.projectPath}
-      initialAgentMention={state?.agentMention}
-      {...props}
-      sessionId={sessionId}
-      onSessionCreated={(id) => {
-        setSessionId(id);
-        onSessionCreated?.(id);
-      }}
-    />
+    <>
+      {newTopicButton ? (
+        // As the Concierge entry's plus opens a new topic chat.
+        <button
+          type="button"
+          onClick={() => {
+            setSessionId(undefined);
+            navigate("/chat", { state: { conciergeTopic: true } });
+          }}
+        >
+          Start a new topic
+        </button>
+      ) : null}
+      <ChatComponent
+        initialDraftText={state?.draft}
+        initialSkillName={state?.skill}
+        initialProjectName={state?.projectPath}
+        initialAgentMention={state?.agentMention}
+        {...props}
+        sessionId={sessionId}
+        onSessionCreated={(id) => {
+          setSessionId(id);
+          onSessionCreated?.(id);
+        }}
+      />
+    </>
   );
 }
 
@@ -185,7 +204,7 @@ const toolPane: ToolTraceHost = {
 };
 
 function renderChatComponent(
-  props: Partial<ChatComponentProps> = {},
+  props: Partial<ChatComponentProps> & { newTopicButton?: boolean } = {},
   homeData?: {
     sessions: Array<Record<string, unknown>>;
     projects: Array<Record<string, unknown>>;
@@ -436,6 +455,43 @@ describe("ChatComponent new topic draft hand-off", () => {
 
     await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
     expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+  });
+
+  it("makes an app chat with the app its draft names, and the next new topic is with none", async () => {
+    const posted: unknown[] = [];
+    const onSessionCreated = rs.fn();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated, newTopicButton: true },
+      { sessions: [], projects: [] },
+      { pathname: "/chat", state: { conciergeTopic: true, appChat: "weather" } },
+    );
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats") {
+        posted.push(JSON.parse(String(init.body)));
+        return Response.json({
+          id: "topic-9",
+          name: "New Chat",
+          main: false,
+          unread: 0,
+          appId: "weather",
+        });
+      }
+      return original(input, init);
+    }) as typeof fetch);
+    await screen.findByRole("textbox");
+    expect(chatStub.appChatId).toBe("weather");
+    await userEvent.setup().keyboard("Rain tomorrow?{Enter}");
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(posted).toEqual([{ appId: "weather" }]);
+    // The chat list does not have it yet; the chat stays with its app.
+    expect(chatStub.appChatId).toBe("weather");
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start a new topic" }));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "What's this topic about?" })).toBeTruthy(),
+    );
+    expect(chatStub.appChatId).toBeUndefined();
   });
 
   it("leaves a newer topic draft alone when the first send's chat is made late", async () => {

@@ -517,6 +517,8 @@
     "imageCounter": "{{current}} / {{total}}",
     "filePill": "#文件 {{index}}",
     "uploadProgressFor": "{{name}} 的上传进度",
+    "viewOriginal": "查看原图（{{size}} MB）",
+    "uploadsTooLarge": "这些文件加起来超过 {{limit}} MB，一条消息最多只能带这么多。去掉一些再发送。",
     "cancelUpload": "取消",
     "send": "发送",
     "sendTitle": "发送",
@@ -1003,5 +1005,8 @@
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”"
+  },
+  "appChat": {
+    "newChat": "与 {{name}} 新建对话"
   }
 }

@@ -57,6 +57,8 @@ export interface ChatSession {
   archivedAt?: string | null;
   /** ISO timestamp when this chat was pinned by the guardian, or null. */
   pinnedAt?: string | null;
+  /** The app a Concierge topic chat is with (docs/domains/chats.md#app-chat); null or absent for every other chat. */
+  appId?: string | null;
   createdAt: string;
   activityAt: string;
   lastSeenActivityAt: string | null;

@@ -1,5 +1,8 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import type { InputStatusEvent } from "@rome-os/app-runtime";
+import { TEST_TURN } from "../../test/tool-calls.js";
+import { romeToolPorts } from "../../core/rome-tool-ports.js";
+import type { SessionToolContext } from "../../core/session-tools.js";
 import type { ApiDeps } from "../deps.js";
 import { createWebchatRuntime } from "./webchat.js";
 import { runWithSessionActor, type SessionActor } from "../../access/session-actor.js";
@@ -148,6 +151,7 @@ function harness(owner = "guardian") {
           agentName: "core:concierge",
           chatId: "source",
           turnId: "source-turn",
+          initiatedBy: "user",
           actor,
           isCurrent: () => active,
         },
@@ -174,6 +178,41 @@ describe("webchat task actor admission without a database or provider", () => {
       speaker,
       undefined,
     );
+  });
+
+  it.each([
+    "user",
+    "system",
+  ] as const)("preserves the %s origin on a Concierge handoff to a task chat", async (origin) => {
+    const s = harness();
+    let context!: SessionToolContext;
+    const ports = romeToolPorts({
+      actionRegistry: {} as never,
+      actionEngine: {} as never,
+      sessionTools: async (value) => {
+        context = value;
+        return [];
+      },
+    });
+    await ports.sessionTools.forTurn(
+      {
+        ...TEST_TURN,
+        agentName: "core:concierge",
+        turnId: () => "source-turn",
+        live: () => true,
+        threadContext: () => ({ channel: "webchat", threadId: "source", threadType: "private" }),
+        actor: () => guardian,
+        source: () =>
+          origin === "system" ? { kind: origin, routineId: "source-wait" } : { kind: origin },
+      },
+      true,
+    );
+    const send = context.captureTaskInput!();
+    expect(await send("target", body, () => s.runtime.post("target", body, speaker))).toMatchObject(
+      { ok: true },
+    );
+    expect(s.submit.mock.calls[0][1]).toMatchObject({ actor: guardian, initiatedBy: origin });
+    expect(s.submit.mock.calls[0][1]).not.toHaveProperty("resumeRoutineId");
   });
 
   it("keeps the task's asking device while admitting its verified actor", async () => {
@@ -347,6 +386,7 @@ describe("webchat task actor admission without a database or provider", () => {
       }),
     );
     expect(response.status).toBe(200);
+    expect(s.submit.mock.calls[0][1]).toMatchObject({ initiatedBy: "user" });
     expect(s.submit).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ actor: guardian }),

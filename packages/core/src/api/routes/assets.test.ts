@@ -262,9 +262,10 @@ describe("GET /api/assets/:name", () => {
       const thumb = await app.request(`${url}?w=900`);
       expect(thumb.status).toBe(200);
       expect(thumb.headers.get("Content-Type")).toBe("image/webp");
-      expect(thumb.headers.get("ETag")).toBe(`"${stored.id}-w900"`);
+      expect(thumb.headers.get("ETag")).toMatch(/^"[0-9a-f]{40}"$/);
       expect(thumb.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable");
       expect(thumb.headers.get("Content-Disposition")).toBe("inline");
+      expect(thumb.headers.get("X-Content-Type-Options")).toBe("nosniff");
       const bytes = Buffer.from(await thumb.arrayBuffer());
       expect(bytes.subarray(0, 4).toString()).toBe("RIFF");
       expect(bytes.subarray(8, 12).toString()).toBe("WEBP");
@@ -278,14 +279,35 @@ describe("GET /api/assets/:name", () => {
     it("answers 304 for the width ETag only on the matching width", async () => {
       const stored = await store(await noisePng(1000), "shot.png");
       const url = `/api/assets/${stored.fileName}`;
-      const hit = await app.request(`${url}?w=600`, {
-        headers: { "If-None-Match": `"${stored.id}-w600"` },
-      });
+      const etag = (await app.request(`${url}?w=320`)).headers.get("ETag")!;
+      const hit = await app.request(`${url}?w=320`, { headers: { "If-None-Match": etag } });
       expect(hit.status).toBe(304);
-      const other = await app.request(`${url}?w=900`, {
-        headers: { "If-None-Match": `"${stored.id}-w600"` },
-      });
+      const other = await app.request(`${url}?w=900`, { headers: { "If-None-Match": etag } });
       expect(other.status).toBe(200);
+    });
+
+    it("answers 404 at a tile's width for a picture that cannot be shrunk", async () => {
+      const stored = await store("not a picture", "broken.png");
+      const url = `/api/assets/${stored.fileName}`;
+      expect((await app.request(`${url}?w=320`)).status).toBe(404);
+      const old = await app.request(`${url}?w=600`);
+      expect(old.status).toBe(200);
+      expect(await old.text()).toBe("not a picture");
+    });
+
+    it("opens no stream for a HEAD", async () => {
+      const stored = await store(await noisePng(400), "shot.png");
+      let handled: Response | undefined;
+      const probe = new Hono();
+      probe.use(async (c, next) => {
+        await next();
+        handled = c.res;
+      });
+      probe.route("/api", assetsRoutes());
+      const response = await probe.request(`/api/assets/${stored.fileName}`, { method: "HEAD" });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Length")).toBe(String(stored.size));
+      expect(handled?.body).toBeNull();
     });
 
     it("ignores an unsupported width and a type that is not resized", async () => {

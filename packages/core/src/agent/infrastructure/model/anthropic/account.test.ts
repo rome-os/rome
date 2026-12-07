@@ -147,6 +147,90 @@ describe("ClaudeAccount", () => {
     });
   });
 
+  it("marks a limit it cannot read the usage for as unconfirmed, and a served turn ends it", async () => {
+    let now = Date.parse("2026-12-05T20:00:00.000Z");
+    // The token expired while the limit was held: no usage can be read.
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }),
+      readUsage: async () => null,
+      now: () => now,
+    });
+    account.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    now += 6 * 60 * 60 * 1000;
+    await expect(account.report()).resolves.toMatchObject({
+      state: "usage_limit_reached",
+      usageLimitUntil: "2026-12-09T01:59:00.000Z",
+      usageLimitUnconfirmed: true,
+    });
+
+    const changed = rs.fn();
+    account.onChanged(changed);
+    account.servedTurn(now);
+    expect(changed).toHaveBeenCalledTimes(1);
+    // The limit held from the refusal and the last report are both gone.
+    const after = await account.report();
+    expect(after.state).toBe("available");
+    expect(after.usageLimitUntil).toBeUndefined();
+    expect(after.usageLimitUnconfirmed).toBeUndefined();
+
+    // A served turn with no limit held tells no one.
+    account.servedTurn(now);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a refusal seen after the served turn was sent", async () => {
+    let now = Date.parse("2026-12-05T20:00:00.000Z");
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }),
+      readUsage: async () => null,
+      now: () => now,
+    });
+    // A long turn went out before the refusal, and its answer arrives after it.
+    const sentAt = now;
+    now += 60_000;
+    account.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    const changed = rs.fn();
+    account.onChanged(changed);
+    now += 60_000;
+    account.servedTurn(sentAt);
+    expect(changed).not.toHaveBeenCalled();
+    await expect(account.report()).resolves.toMatchObject({ state: "usage_limit_reached" });
+  });
+
+  it("records a usage refusal again after a served turn ended the last one", async () => {
+    let now = Date.parse("2026-12-05T20:00:00.000Z");
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }),
+      readUsage: async () => null,
+      now: () => now,
+    });
+    account.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    account.servedTurn(now);
+    now += 60_000;
+    account.refusedTurn({ kind: "usage", until: "2026-12-07T03:00:00.000Z" });
+    await expect(account.report()).resolves.toMatchObject({
+      state: "usage_limit_reached",
+      usageLimitUntil: "2026-12-07T03:00:00.000Z",
+      usageLimitUnconfirmed: true,
+    });
+  });
+
+  it("confirms a limit a usage read shows", async () => {
+    const resetsAt = "2026-11-07T01:00:00.000Z";
+    const account = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "oauth" }),
+      readUsage: async () => ({ ...usage(100), fiveHour: { usedPercent: 100, resetsAt } }),
+      now: () => Date.parse("2026-11-07T00:00:00.000Z"),
+    });
+    const report = await account.report();
+    expect(report).toMatchObject({ state: "usage_limit_reached", usageLimitUntil: resetsAt });
+    expect(report.usageLimitUnconfirmed).toBeUndefined();
+  });
+
   it("reports a usage read that throws as an error read, not a failed account", async () => {
     const account = new ClaudeAccount({
       env: {},
