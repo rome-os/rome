@@ -453,7 +453,10 @@ describe("OAuthConnectionSection", () => {
       ([url]) => url === "/api/connections/conn-github/grants/user/setup",
     );
     expect(call).toBeTruthy();
-    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({ force: true });
+    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
+      force: true,
+      returnOrigin: window.location.origin,
+    });
   });
 
   it("offers only Connect before connecting Rome's GitHub App", () => {
@@ -679,7 +682,10 @@ describe("OAuthConnectionSection", () => {
     const call = fetchMock.mock.calls.find(
       ([url]) => url === "/api/connections/conn-shopify/grants/store/setup",
     );
-    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({ force: true });
+    expect(JSON.parse((call?.[1] as RequestInit).body as string)).toEqual({
+      force: true,
+      returnOrigin: window.location.origin,
+    });
   });
 
   it("opens the hand-off on its own after the guardian submits the own-app store form", async () => {

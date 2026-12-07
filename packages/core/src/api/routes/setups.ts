@@ -19,6 +19,7 @@
 import { Hono, type Context } from "hono";
 import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
+import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
 import type { ApiDeps } from "../deps.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
@@ -54,9 +55,10 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
     const body = await c.req
-      .json<{ force?: unknown; another?: unknown }>()
-      .catch(() => ({}) as { force?: unknown; another?: unknown });
+      .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown });
     const startedBy = await requestRomeCloudAccount();
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
       { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
       {
@@ -65,6 +67,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         force: body.force === true,
         another: body.another === true,
         ...(startedBy ? { startedBy } : {}),
+        ...(returnOrigin ? { returnOrigin } : {}),
       },
     );
     if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
@@ -152,6 +155,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         cid: resumed.cid,
         connectionKind: resumed.connectionKind,
         service: resumed.connectionKind,
+        ...(resumed.returnOrigin ? { returnOrigin: resumed.returnOrigin } : {}),
         ...outcome,
         state: wireState(outcome.state),
       },

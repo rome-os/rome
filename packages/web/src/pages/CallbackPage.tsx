@@ -49,7 +49,9 @@ type ReturnOutcome =
    *  from GitHub returns. */
   | { install: string; redirect: string }
   | { error: string }
-  | { delivered: true }
+  /** `returnTo` is the connection's page on the origin the connect started
+   *  from, when that is not this one. */
+  | { delivered: true; returnTo?: string }
   | { cancelled: true }
   /** A setup this browser owns came back failed, and the browser has no
    *  dashboard session — the desktop shell's system browser. The generic error
@@ -144,7 +146,12 @@ function handleOAuthReturnOnce(
       // Only a MATCHED setup asks. The sign-in leg below must not probe
       // identity: it runs before its own session exists, so the answer would be
       // both wrong and useless there.
-      if (!(await hasDashboardSession())) return { delivered: true };
+      if (!(await hasDashboardSession())) {
+        const origin = returned.returnOrigin;
+        return origin && origin !== window.location.origin
+          ? { delivered: true, returnTo: `${origin}${connectionPath(returned.connectionKind)}` }
+          : { delivered: true };
+      }
       // The setup consumed the leg and is finishing the redeem; the connection's
       // detail page re-attaches and settles it.
       const ended = returned.state?.status === "done" && Boolean(returned.state.grant?.ended);
@@ -273,6 +280,16 @@ export default function CallbackPage() {
           return;
         }
         if ("delivered" in outcome) {
+          // The connect started on another origin (127.0.0.1, a LAN address):
+          // load the connection's page there, which re-attaches to the setup
+          // and shows it connected, as a dashboard session here would.
+          // Navigating rather than closing: this may be the guardian's own Rome
+          // tab, sent away by the connection page's Connect.
+          if (outcome.returnTo) {
+            window.location.replace(outcome.returnTo);
+            return;
+          }
+          // Nowhere to go: the Mac app's system-browser tab.
           setDelivered(true);
           return;
         }

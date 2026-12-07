@@ -407,6 +407,54 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
 
+  const matchedFrom = (returnOrigin: string) => () =>
+    new Response(
+      JSON.stringify({
+        matched: true,
+        cid: "setup-gh",
+        connectionKind: "github",
+        returnOrigin,
+        accepted: true,
+        state: { status: "presenting", view: { progress: true } },
+      }),
+      { status: 200 },
+    );
+
+  it("brings a same-tab connect back to the connection's page on the origin it started from", async () => {
+    // The connection page's own Connect navigated this tab away from
+    // 127.0.0.1, so the return lands on the public origin with no session.
+    stubFetch({
+      setupReturn: matchedFrom("http://127.0.0.1:4141"),
+      identity: identity("anonymous"),
+    });
+    const close = rs.spyOn(window, "close");
+    const replace = rs.fn();
+    rs.stubGlobal("location", { ...window.location, replace });
+    renderCallbackAndTrackLanding("?handoff=h-same&state=s-same");
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("http://127.0.0.1:4141/settings/connections/github"),
+    );
+    expect(screen.queryByText("Authorization received")).toBeNull();
+    // Never closed: this may be the guardian's only Rome tab.
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("keeps the message when the connect started on this same origin", async () => {
+    // The Mac app names no origin, and a start on this origin with no session
+    // here has nowhere better to go.
+    stubFetch({
+      setupReturn: matchedFrom(window.location.origin),
+      identity: identity("anonymous"),
+    });
+    const replace = rs.fn();
+    rs.stubGlobal("location", { ...window.location, replace });
+    renderCallbackAndTrackLanding("?handoff=h-here&state=s-here");
+
+    expect(await screen.findByText("Authorization received")).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("still returns a guardian to the connection's own page", async () => {
     stubFetch({ setupReturn: matchedGithubSetup, identity: identity("guardian") });
     renderCallbackAndTrackLanding("?handoff=h-guard&state=s-guard");

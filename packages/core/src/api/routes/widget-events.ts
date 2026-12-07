@@ -5,6 +5,7 @@ import type { WebChatRepository } from "../../webchat/repository.js";
 import { privateOwnerOf } from "../../webchat/privacy.js";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
+import { returnOriginOf } from "../../lib/return-origin.js";
 import { deviceConnectPath } from "../../connections/connect-card.js";
 import type { SetupStartOutcome } from "../../connections/setup/start.js";
 import { ASKING_DEVICE_HEADER, createLiveRoutes } from "../../connections/device/live-route.js";
@@ -45,6 +46,8 @@ export interface SetupStartRequest {
   idOrKind: string;
   grant: string;
   force?: boolean;
+  /** The dashboard origin the card was pressed on, as the setup route takes it. */
+  returnOrigin?: string;
 }
 
 type CoreHandler = (context: Record<string, unknown>, io: CoreIo) => Promise<CoreReply>;
@@ -297,6 +300,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     const body = (await c.req.json().catch(() => null)) as {
       name?: unknown;
       context?: unknown;
+      returnOrigin?: unknown;
       turn?: unknown;
     } | null;
     const name = typeof body?.name === "string" ? body.name : "";
@@ -359,10 +363,12 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
       const reply = await handle(context, {
         origin,
         props: widget.props,
-        startSetup: async (request) =>
-          deps.startSetup
-            ? deps.startSetup(request)
-            : { status: "refused", code: 409, error: "Connect it in Settings › Connections." },
+        startSetup: async (request) => {
+          const returnOrigin = returnOriginOf(c.req.header("origin"), body?.returnOrigin);
+          return deps.startSetup
+            ? deps.startSetup({ ...request, ...(returnOrigin ? { returnOrigin } : {}) })
+            : { status: "refused", code: 409, error: "Connect it in Settings › Connections." };
+        },
         sameOrigin: isSameOriginMutationRequest(c.req.raw),
         memberEmail: callerEmail,
         connections: async () => {

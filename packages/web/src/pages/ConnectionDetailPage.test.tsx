@@ -451,7 +451,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     expect(starts).toEqual([
       {
         url: "/api/connections/feishu/grants/app/setup",
-        body: { force: false, another: true },
+        body: { force: false, another: true, returnOrigin: window.location.origin },
       },
     ]);
     expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();

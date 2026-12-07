@@ -32,10 +32,13 @@ export async function startConnectionSetup(
     another?: boolean;
     /** The Rome Cloud account of the person who pressed Connect. */
     startedBy?: string;
+    /** The dashboard origin Connect was pressed on, where the OAuth callback
+     *  sends the guardian back when it lands on another origin. */
+    returnOrigin?: string;
   },
 ): Promise<SetupStartOutcome> {
   const { registry, manager } = deps;
-  const { idOrKind, grant, force = false, another = false, startedBy } = request;
+  const { idOrKind, grant, force = false, another = false, startedBy, returnOrigin } = request;
   const target = resolveTarget(registry, idOrKind, another);
   if (!target) {
     return another
@@ -77,7 +80,11 @@ export async function startConnectionSetup(
   try {
     return {
       status: "started",
-      started: await manager.start(target, grant, { force, ...(startedBy ? { startedBy } : {}) }),
+      started: await manager.start(target, grant, {
+        force,
+        ...(startedBy ? { startedBy } : {}),
+        ...(returnOrigin ? { returnOrigin } : {}),
+      }),
     };
   } catch (err) {
     if (err instanceof NoSetupError) {
