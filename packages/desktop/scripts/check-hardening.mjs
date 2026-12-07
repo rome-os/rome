@@ -57,7 +57,11 @@ function scriptsUnder(root, dir = root) {
   });
 }
 
-/** The signature's hardened runtime flag and entitlements, or null when unsigned. */
+/**
+ * The signature's hardened runtime flag and entitlements, or null when the
+ * app carries no team signature. An unsigned arm64 pack is still ad hoc
+ * linker-signed, and no caller admits Rome by an ad hoc signature.
+ */
 function readSignature(app) {
   // codesign prints the signature's details on stderr.
   const { status, stderr } = spawnSync("/usr/bin/codesign", ["--display", "--verbose=2", app], {
@@ -67,6 +71,7 @@ function readSignature(app) {
     if (/not signed at all/.test(stderr)) return null;
     throw new Error(`codesign --display ${app}: ${stderr}`);
   }
+  if (/^Signature=adhoc$/m.test(stderr)) return null;
   return {
     hardenedRuntime: /flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(stderr),
     entitlements: plistJson(["--display", "--entitlements", "-", "--xml", app]),
