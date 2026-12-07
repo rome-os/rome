@@ -45,7 +45,7 @@ import { ProgressiveBlur } from "@rome-os/ui/progressive-blur";
 
 ## Scroll area
 
-`ScrollArea` is a pane with Rome's scrollbar: a rounded thumb with no track, inset from the edge, shown while the pointer is over the pane or it scrolls. It floats over the content and looks the same on every platform. It is built on Radix ScrollArea. Every other scroller gets the kit's thin default scrollbar from `styles.css`. Use `ScrollArea` for the app's main panes, where the scrollbar is part of the design. `viewportRef`, `viewportProps` and `viewportClassName` reach the element that scrolls.
+`ScrollArea` is a pane with Rome's scrollbar: a rounded thumb with no track, inset from the edge, shown while the pointer is over the pane or it scrolls, keyboard included. It floats over the content and looks the same on every platform. It is built on Radix ScrollArea. Use it for the app's main panes, where the scrollbar is part of the design. `viewportRef`, `viewportProps` and `viewportClassName` reach the element that scrolls.
 
 ```tsx
 import { ScrollArea } from "@rome-os/ui/scroll-area";
