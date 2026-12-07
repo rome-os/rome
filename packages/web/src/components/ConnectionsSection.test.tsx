@@ -165,6 +165,7 @@ function sectionWith(
 const goBack = () =>
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
 
+const attentionList = () => screen.getByRole("region", { name: "Needs attention" });
 const connectedList = () => screen.getByRole("region", { name: /^Connected/ });
 const addList = () => screen.getByRole("region", { name: "Add a connection" });
 const namesIn = (region: HTMLElement) =>
@@ -243,7 +244,7 @@ describe("ConnectionsSection — cards", () => {
     // registry's own health signal: the connection reads broken.
     renderSection([...minimalConnections(), oauth("github", "degraded")]);
 
-    const row = within(connectedList()).getByRole("button", { name: "Open GitHub" });
+    const row = within(attentionList()).getByRole("button", { name: "Open GitHub" });
     expect(within(row).getByText("Broken")).toBeTruthy();
     const dot = row.querySelector("span[aria-hidden]");
     expect(dot).toBeTruthy();
@@ -254,7 +255,7 @@ describe("ConnectionsSection — cards", () => {
     expect(row.querySelector("svg.lucide-triangle-alert")).toBeTruthy();
   });
 
-  it("a stale LinkedIn runtime reads Working with an attention dot while its grant remains authorized", () => {
+  it("keeps a stale LinkedIn runtime under Connected, Working with an attention dot, since it retries by itself", () => {
     renderSection([
       ...minimalConnections(),
       connection({
@@ -274,6 +275,7 @@ describe("ConnectionsSection — cards", () => {
       }),
     ]);
 
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
     const row = within(connectedList()).getByRole("button", { name: "Open LinkedIn" });
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-warning");
@@ -291,13 +293,21 @@ function mixed(): ApiConnection[] {
 }
 
 describe("ConnectionsSection — Connected and Add", () => {
-  it("lists connected services with whatever needs attention first, and the rest under Add", () => {
+  it("lists what needs attention above the rest of Connected, and the others under Add", () => {
     renderSection(mixed());
-    expect(connectedList().getAttribute("aria-labelledby")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Connected · 3" })).toBeTruthy();
-    // A broken connection stays connected and leads the list.
-    expect(namesIn(connectedList())).toEqual(["Open Slack", "Open Telegram", "Open GitHub"]);
+    expect(namesIn(attentionList())).toEqual(["Open Slack"]);
+    expect(screen.getByRole("heading", { name: "Connected · 2" })).toBeTruthy();
+    expect(namesIn(connectedList())).toEqual(["Open Telegram", "Open GitHub"]);
     expect(namesIn(addList())).toEqual(["Open WhatsApp", "Open Google"]);
+    const order = screen
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-labelledby"));
+    expect(order).toEqual(["attention-heading", "connected-heading", "add-heading"]);
+  });
+
+  it("leaves Needs attention out while everything works", () => {
+    renderSection([telegramBot("authorized", "rome_bot")]);
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
   it("shows status on Connected cards and what a service does only on hover under Add", () => {
@@ -899,15 +909,16 @@ describe("ConnectionsSection — Composio services", () => {
   it("lists connected Composio services beside Rome's own without route labels, broken ones leading", async () => {
     renderSection([oauth("github", "authorized")], signedIn());
     await screen.findByRole("button", { name: "Open Gmail" });
-    const accountsGroup = connectedList();
-    const names = within(accountsGroup)
-      .getAllByRole("button")
-      .map((row) => row.getAttribute("aria-label"));
-    // A broken Composio service leads the list like a broken Rome one, and the
-    // bridged GitHub account never shows as a Composio row.
-    expect(names).toEqual(["Open Notion", "Open GitHub", "Open Composio", "Open Gmail"]);
-    const notion = within(accountsGroup).getByRole("button", { name: "Open Notion" });
-    expect(within(accountsGroup).queryByText("via Composio")).toBeNull();
+    const names = (group: HTMLElement) =>
+      within(group)
+        .getAllByRole("button")
+        .map((row) => row.getAttribute("aria-label"));
+    // A broken Composio service needs attention like a broken Rome one, and
+    // the bridged GitHub account never shows as a Composio row.
+    expect(names(attentionList())).toEqual(["Open Notion"]);
+    expect(names(connectedList())).toEqual(["Open GitHub", "Open Composio", "Open Gmail"]);
+    const notion = within(attentionList()).getByRole("button", { name: "Open Notion" });
+    expect(within(attentionList()).queryByText("via Composio")).toBeNull();
     expect(within(notion).getByText("Broken")).toBeTruthy();
     fireEvent.click(notion);
     expect(
