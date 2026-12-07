@@ -38,7 +38,7 @@ export function DiscordAppView({
               )}
             </SectionHeading>
           </SectionHeader>
-          <DiscordPanel discord={discord} mine alone />
+          <DiscordPanel discord={discord} mine />
         </Section>
       )}
     </div>

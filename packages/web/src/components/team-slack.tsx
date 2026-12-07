@@ -4,9 +4,9 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { SlackIcon } from "@/components/brand-icons/slack-icon";
-import { AccountPanel } from "@/components/team-discord";
+import { AccountPanel } from "@/components/team-platforms";
 import { IconButton } from "@/components/ui/icon-button";
-import { isElectronShell } from "@/lib/electron-shell";
+import { openReservedPage, reservePageTab } from "@/lib/external-page";
 import { fetchJson } from "@/lib/fetch-json";
 
 // Each person's Slack account, in a panel under their line on Settings → Team,
@@ -55,18 +55,14 @@ export function useTeamSlack() {
 }
 
 /** Slack's page where the signed-in person connects their own account in
- *  workspace `teamId`. Rejects with the server's words, or with none. */
+ *  workspace `teamId`. */
 async function slackAccountLink(teamId: string): Promise<string> {
-  const response = await fetch(`${BASE}/account-link`, {
+  const { url } = await fetchJson<{ url: string }>(`${BASE}/account-link`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ teamId }),
+    json: { teamId },
+    fallback: "",
   });
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
-    throw new Error(typeof payload?.error === "string" ? payload.error : "");
-  }
-  return ((await response.json()) as { url: string }).url;
+  return url;
 }
 
 /**
@@ -118,22 +114,11 @@ function SlackPanel({
   const where = named && workspace.teamName ? workspace.teamName : null;
 
   async function connect() {
-    // Opened during the click, before the link is known, so no popup blocker
-    // stops it. The Mac app hands every page to the system browser.
-    const tab = isElectronShell() ? null : window.open("", "_blank");
+    const tab = reservePageTab();
     setBusy(true);
     try {
-      const url = await slackAccountLink(workspace.teamId);
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = url;
-      } else if (isElectronShell()) {
-        window.open(url);
-      } else {
-        window.location.assign(url);
-      }
+      await openReservedPage(tab, () => slackAccountLink(workspace.teamId));
     } catch (error) {
-      tab?.close();
       toast.error((error instanceof Error && error.message) || t("team.slack.connectFailed"));
     } finally {
       setBusy(false);

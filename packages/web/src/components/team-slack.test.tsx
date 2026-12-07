@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
 import { DiscordPanel } from "@/components/team-discord";
+import { PlatformPanels } from "@/components/team-platforms";
 import {
   type SlackAccountSeen,
   SlackPanels,
@@ -137,11 +138,13 @@ describe("the Slack panels under each person's line on Settings → Team", () =>
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <DiscordPanel
-          discord={{ on: false, you: null, directHere: null, guardian: null, members: {} }}
-          mine
-          beside={<SlackPanels slack={{ workspaces: [lab] }} mine accountIn={() => undefined} />}
-        />
+        <PlatformPanels mine>
+          <DiscordPanel
+            discord={{ on: false, you: null, directHere: null, guardian: null, members: {} }}
+            mine
+          />
+          <SlackPanels slack={{ workspaces: [lab] }} mine accountIn={() => undefined} />
+        </PlatformPanels>
       </QueryClientProvider>,
     );
     expect(screen.getByRole("button", { name: "Connect Slack" })).toBeTruthy();
