@@ -34,8 +34,8 @@ export type RunTool = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export interface StagingOptions {
-  /** The helper this program ships, copied to the staged path. */
-  templatePath: string;
+  /** The helper this program ships, copied to the staged path. Without it, only a staged copy runs. */
+  templatePath?: string;
   homeDir?: string;
   platform?: NodeJS.Platform;
   fs?: Pick<
@@ -203,7 +203,11 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     }
   }
 
-  async function copyTemplate(template: { build: number; version: string }, hasExisting: boolean) {
+  async function copyTemplate(
+    templatePath: string,
+    template: { build: number; version: string },
+    hasExisting: boolean,
+  ) {
     const tempDir = await fs.mkdtemp(join(parent, stagingPrefix));
     try {
       const copy = join(tempDir, APP_NAME);
@@ -241,9 +245,10 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
 
   let replaced = false;
   try {
+    if (!templatePath) throw new Error("This program ships no Computer Use helper");
     const template = await identity(templatePath);
     if (!existing || !(await keepStaged(template.build))) {
-      await copyTemplate(template, Boolean(existing));
+      await copyTemplate(templatePath, template, Boolean(existing));
       replaced = true;
     }
   } catch (error) {
@@ -274,9 +279,10 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
   }
 
   // LaunchServices names and draws the helper in System Settings from the staged copy only.
-  await execFile(lsregister, ["-u", templatePath]).catch((error) =>
-    log.warn(`lsregister -u ${templatePath}: ${error}`),
-  );
+  if (templatePath)
+    await execFile(lsregister, ["-u", templatePath]).catch((error) =>
+      log.warn(`lsregister -u ${templatePath}: ${error}`),
+    );
   await execFile(lsregister, ["-f", stagedPath]);
   return { path: stagedPath, replaced };
 }

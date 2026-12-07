@@ -2,7 +2,7 @@
 // protocol 2 (`native/fixtures/wire-protocol.json`) over a real Unix socket and models the parts
 // of the helper that decide access: admission, the switch, Allow any caller, the macOS
 // permissions, the one lease slot, stop marks, the idle limit and the 4-hour cap.
-// fake-helper.test.ts checks it against the wire fixture that the Swift self-test also reads.
+// ../fake-helper.test.ts checks it against the wire fixture that the Swift self-test also reads.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
@@ -83,10 +83,12 @@ class FakeConnection {
   /** Lease attempts that already opened the permission guide, by chat and message. */
   readonly guided = new Set<string>();
 
-  constructor(
-    private readonly helper: FakeHelper,
-    readonly socket: Socket,
-  ) {
+  private readonly helper: FakeHelper;
+  readonly socket: Socket;
+
+  constructor(helper: FakeHelper, socket: Socket) {
+    this.helper = helper;
+    this.socket = socket;
     socket.on("data", (chunk: Buffer) => this.receive(chunk));
     socket.on("error", () => {});
     socket.on("close", () => helper.disconnected(this));
@@ -205,7 +207,10 @@ export class FakeHelper {
   private readonly caps = new Map<string, { message: string; capStart: number }>();
   private lastExplicitAsk = -Infinity;
 
-  constructor(private readonly options: FakeHelperOptions) {
+  private readonly options: FakeHelperOptions;
+
+  constructor(options: FakeHelperOptions) {
+    this.options = options;
     this.now = options.now ?? Date.now;
     this.marks = [...(options.marks ?? [])];
     this.bindingIds = [...(options.bindings ?? [])];
@@ -238,6 +243,8 @@ export class FakeHelper {
       this.server.once("error", reject);
       this.server.listen(this.options.socketPath, resolve);
     });
+    // A process that hosts the fake still exits once its own work is done.
+    this.server.unref();
     chmodSync(this.options.socketPath, 0o600);
   }
 

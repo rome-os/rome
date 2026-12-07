@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import type { ActionResponse } from "../actions.js";
 import { isCapability } from "./contract.js";
-import { FakeHelper } from "./fake-helper.js";
+import { FakeHelper } from "./test-support/fake-helper.js";
 import { HelperConnection } from "./helper-client.js";
 import { ComputerUseHost } from "./host.js";
 import type { Caller } from "./protocol.js";

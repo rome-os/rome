@@ -184,7 +184,7 @@ export class ComputerUseHost {
     const connection = await Promise.race([
       this.deps.now() < peer.retryAt && !peer.connection
         ? Promise.resolve(undefined)
-        : this.connection(peer).catch(() => undefined),
+        : this.connection(peer, false).catch(() => undefined),
       new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), this.deps.infoWaitMs);
       }),
@@ -215,19 +215,32 @@ export class ComputerUseHost {
     return peer;
   }
 
-  private connection(peer: Peer): Promise<HelperConnection> {
-    if (peer.connection && !peer.connection.closed) return Promise.resolve(peer.connection);
+  /**
+   * The peer's helper connection. Only a call may stage and start the helper (`ensure`), so a
+   * `system.info` poll never installs anything on a Mac that has not used Computer Use.
+   */
+  private async connection(peer: Peer, ensure = true): Promise<HelperConnection> {
+    if (peer.connection && !peer.connection.closed) return peer.connection;
     if (this.deps.platform !== "darwin")
-      return Promise.reject(new ComputerUseError("computer_use_unsupported_platform"));
-    peer.opening ??= this.open(peer).finally(() => {
-      peer.opening = undefined;
+      throw new ComputerUseError("computer_use_unsupported_platform");
+    const opening = peer.opening;
+    if (opening) {
+      const connection = await opening.catch((cause) => {
+        if (!ensure) throw cause;
+      });
+      if (connection) return connection;
+      if (peer.opening) return this.connection(peer, ensure);
+    }
+    const next = this.open(peer, ensure).finally(() => {
+      if (peer.opening === next) peer.opening = undefined;
     });
-    return peer.opening;
+    peer.opening = next;
+    return next;
   }
 
-  private async open(peer: Peer): Promise<HelperConnection> {
+  private async open(peer: Peer, ensure: boolean): Promise<HelperConnection> {
     try {
-      const { ensureHelper } = this.deps;
+      const ensureHelper = ensure ? this.deps.ensureHelper : undefined;
       if (ensureHelper && !(await ensureHelper()))
         throw new ComputerUseError("computer_use_helper_missing");
       const options = { caller: this.deps.caller, locale: this.deps.locale?.() };
@@ -322,7 +335,7 @@ export class ComputerUseHost {
   }
 
   private async watch(peer: Peer, after: string | undefined): Promise<BinaryActionResult> {
-    const connection = await this.connection(peer);
+    const connection = await this.connection(peer, false);
     if (after === undefined || connection.stopMark !== after)
       return success({ stopMark: connection.stopMark });
     await new Promise<void>((resolve) => {

@@ -38,6 +38,11 @@ export interface ConnectOptions {
   requestTimeoutMs?: number;
   /** Checks that the program at the other end of the socket is the signed helper. */
   verifyPeer?: (signal: AbortSignal) => Promise<void>;
+  /**
+   * Keeps the connection when the helper does not admit it, for the calls it still takes from
+   * such a caller: asking for Allow any caller, and turning it or the switch off.
+   */
+  allowUnadmitted?: boolean;
 }
 
 export type ObserveResult = Omit<Results["observe"], "screenshot"> & {
@@ -113,7 +118,7 @@ export async function verifySignedHelper(signal: AbortSignal): Promise<void> {
 
 /** One connection to the helper of this Mac user, after `hello` admitted it. */
 export class HelperConnection {
-  #hello!: Results["hello"];
+  #via?: Results["hello"]["via"];
   #stopMark = "";
   #failure?: ComputerUseError;
   #lastId = 0n;
@@ -158,7 +163,7 @@ export class HelperConnection {
     const connection = new HelperConnection(socket, timeoutMs);
     try {
       await (options.verifyPeer ?? verifySignedHelper)(signal);
-      const { result } = await connection.#request(
+      const hello = connection.#request(
         "hello",
         {
           protocol: COMPUTER_USE_PROTOCOL,
@@ -167,11 +172,22 @@ export class HelperConnection {
         },
         { timeoutMs: AUTHENTICATION_TIMEOUT_MS, signal },
       );
+      const admitted = await hello.catch((error) => {
+        if (
+          options.allowUnadmitted &&
+          error instanceof ComputerUseError &&
+          error.code === "not_admitted"
+        )
+          return undefined;
+        throw error;
+      });
+      if (!admitted) return connection;
+      const { result } = admitted;
       if (result.protocol !== COMPUTER_USE_PROTOCOL)
         throw new ComputerUseError("upgrade_required", {
           details: { update: result.protocol < COMPUTER_USE_PROTOCOL ? "helper" : "caller" },
         });
-      connection.#hello = result;
+      connection.#via = result.via;
       connection.#stopMark ||= result.stopMark;
       return connection;
     } catch (cause) {
@@ -184,8 +200,9 @@ export class HelperConnection {
     return this.#stopMark;
   }
 
-  get admittedVia(): Results["hello"]["via"] {
-    return this.#hello.via;
+  /** How the helper admitted this connection, or undefined when it did not. */
+  get admittedVia(): Results["hello"]["via"] | undefined {
+    return this.#via;
   }
 
   get closed(): boolean {

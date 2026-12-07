@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { leaseEndReasons, refusalOrder } from "./contract.js";
-import { FAKE_HELPER_LIMITS, FakeHelper } from "./fake-helper.js";
+import { FAKE_HELPER_LIMITS, FakeHelper } from "./test-support/fake-helper.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import { HelperConnection } from "./helper-client.js";
 import { type JsonObject, makeRequest, type Method, parseMessage } from "./protocol.js";

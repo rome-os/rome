@@ -70,6 +70,7 @@ export function createHelperSetup(options: HelperSetupOptions): HelperSetup {
     },
     available: () =>
       (options.platform ?? process.platform) === "darwin" &&
-      (exists(options.templatePath) || exists(stagedHelperPath(options.homeDir))),
+      ((options.templatePath !== undefined && exists(options.templatePath)) ||
+        exists(stagedHelperPath(options.homeDir))),
   };
 }
