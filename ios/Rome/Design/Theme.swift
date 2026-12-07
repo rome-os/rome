@@ -27,6 +27,8 @@ enum Palette {
     static let secondaryCard = dynamic(0xFFFFFF, 0x2A2623)
     /// An icon tile or a track inside a `secondaryCard`.
     static let secondaryFill = dynamic(0xEFE9E1, 0x3A3430)
+    /// The picked segment raised out of a `secondaryFill` track.
+    static let segmentThumb = dynamic(0xFFFFFF, 0x5A524B)
 
     static let fg = dynamic(0x1A130F, 0xF4F3EF)
     static let sub = dynamic(0x7A6857, 0xB0A294)

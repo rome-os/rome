@@ -39,7 +39,14 @@ final class FakeBackend: RomeBackend {
     var sample: Data?
     var sampleAsks: [(VoiceSpeaking, String)] = []
 
-    func voiceSpeaking() async throws -> VoiceSpeaking { speaking }
+    /// Runs while a read of the voice and speed is on its way, after it read them.
+    var duringSpeakingRead: (() async -> Void)?
+
+    func voiceSpeaking() async throws -> VoiceSpeaking {
+        let read = speaking
+        if let duringSpeakingRead { await duringSpeakingRead() }
+        return read
+    }
 
     func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking {
         if let speakingSaveError { throw speakingSaveError }

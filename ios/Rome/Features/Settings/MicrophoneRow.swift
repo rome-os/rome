@@ -35,7 +35,7 @@ struct MicrophoneRow: View {
     }
 
     var body: some View {
-        SettingsRow(systemImage: "mic.badge.plus", title: "Microphone", last: last) {
+        SettingsRow(systemImage: "mic", title: "Microphone", last: last) {
             Menu {
                 Picker("Microphone", selection: Binding(
                     get: { shown },

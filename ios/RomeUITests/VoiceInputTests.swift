@@ -371,9 +371,9 @@ final class VoiceInputTests: XCTestCase {
 
     // MARK: Rule 10
 
-    /// Rule 10 on the phone: while Rome Cloud serves voice input, Settings names no transcription
-    /// provider or host anywhere, and shows no "Voice input" status row. The Microphone row
-    /// still shows.
+    /// Rule 10 on the phone: while Rome Cloud serves voice input, neither Settings nor its Voice
+    /// page names a transcription provider or host, and the Voice page shows no "Voice input"
+    /// status row. Its Microphone row still shows.
     @MainActor
     func testRule10TheAppNamesNoProvider() throws {
         let place = try voiceInputPlace()
@@ -386,14 +386,25 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "the navigation has no settings")
         settings.tap()
         XCTAssertTrue(app.staticTexts["Version"].waitForExistence(timeout: 10), "Settings never opened")
+        namesNoProvider(app, place, page: "settings")
+        // The microphone and the status row are on the Voice page.
+        let voice = app.buttons["settings-voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 10), "Settings has no Voice row while voice input works")
+        voice.tap()
         // A row that shows up late still fails.
-        XCTAssertFalse(app.descendants(matching: .any)["voice-input-place"].waitForExistence(timeout: 3), "Settings shows a \"Voice input\" status row")
-        XCTAssertTrue(app.descendants(matching: .any)["voice-input-microphone"].waitForExistence(timeout: 3), "Settings has no Microphone row while voice input works")
+        XCTAssertTrue(app.descendants(matching: .any)["voice-input-microphone"].waitForExistence(timeout: 5), "the Voice page has no Microphone row while voice input works")
+        XCTAssertFalse(app.descendants(matching: .any)["voice-input-place"].waitForExistence(timeout: 3), "the Voice page shows a \"Voice input\" status row")
+        namesNoProvider(app, place, page: "voice")
+    }
+
+    /// Fails when the page on screen names the transcription provider or host.
+    @MainActor
+    private func namesNoProvider(_ app: XCUIApplication, _ place: (provider: String, host: String), page: String) {
         for name in [place.provider, place.host] {
             let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", name, name))
             if shown.count > 0 {
-                printScreen(app, "rule 10: settings")
-                XCTFail("Settings names \"\(name)\"")
+                printScreen(app, "rule 10: \(page)")
+                XCTFail("The \(page) page names \"\(name)\"")
             }
         }
     }
