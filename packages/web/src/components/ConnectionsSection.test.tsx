@@ -173,10 +173,15 @@ const addTile = (label: string) =>
   within(addList())
     .getByRole("button", { name: `Connect ${label}` })
     .closest<HTMLElement>("[data-card]")!;
+/** Each card's own action: Connect on a tile under Add, else the Open its
+ *  name carries. */
 const namesIn = (region: HTMLElement) =>
-  within(region)
-    .queryAllByRole("button", { name: /^(Open|Connect) / })
-    .map((card) => card.getAttribute("aria-label"));
+  Array.from(region.querySelectorAll<HTMLElement>("[data-card]")).flatMap((card) =>
+    within(card)
+      .queryAllByRole("button", { name: /^(Open|Connect) / })
+      .slice(-1)
+      .map((button) => button.getAttribute("aria-label")),
+  );
 
 describe("Connection app access visibility", () => {
   it("keeps app access off the connections list even with a configured bot", () => {
@@ -240,7 +245,6 @@ describe("ConnectionsSection — cards", () => {
     );
     const open = rs.spyOn(window, "open").mockReturnValue({} as Window);
     renderSection([...minimalConnections(), oauth("github")]);
-    expect(within(addTile("GitHub")).queryByRole("button", { name: "Open GitHub" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
 
@@ -388,7 +392,17 @@ describe("ConnectionsSection — Connected and Add", () => {
     ]);
     const row = within(addList()).getByText("Shopify").closest<HTMLElement>("[data-card]")!;
     expect(within(row).getByText("Unavailable").getAttribute("title")).toBe("Not configured");
-    expect(within(row).queryByRole("button")).toBeNull();
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Open Shopify"]);
+  });
+
+  it("opens a service's detail from its name under Add, beside its Connect", () => {
+    renderSection([...minimalConnections(), oauth("github")]);
+    fireEvent.click(within(addTile("GitHub")).getByRole("button", { name: "Open GitHub" }));
+    expect(within(screen.getByRole("dialog")).getByText("GitHub")).toBeTruthy();
   });
 
   it("searches both lists, matching what a service does only under Add", () => {
