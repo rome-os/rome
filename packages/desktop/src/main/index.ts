@@ -564,7 +564,9 @@ const refusedSwitches = refusedLaunchSwitches(
   process.env,
 );
 if (refusedSwitches.length > 0) {
-  log.error(`This build does not start with ${refusedSwitches.join(", ")}`);
+  const message = `This build does not start with ${refusedSwitches.join(", ")}`;
+  log.error(message);
+  dialog.showErrorBox("Rome can't start", `${message}. Remove it and open Rome again.`);
   process.exit(1);
 }
 
