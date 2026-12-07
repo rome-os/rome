@@ -2,6 +2,7 @@
 // Computer Use calls carry the mark of the newest message it has taken in.
 
 import { context } from "@opentelemetry/api";
+import type { InputStatusEvent } from "@rome-os/app-runtime";
 import { describe, expect, it, rs } from "@rstest/core";
 import { AgentInputQueue, type AgentTurnHandle } from "../agent/index.js";
 import type { DeviceRunResult } from "../desktops/node-devices.js";
@@ -116,12 +117,18 @@ describe("Computer Use stop marks across turns", () => {
     await queue.beforeSend("turn-2");
     queue.ready("turn-2");
     send("m3");
-    await rs.waitFor(() => expect(turn.newestInput()).toBe("m3"));
+    // The provider accepted the steer, but the model has not read it, so Stop still holds.
+    await rs.waitFor(() => expect(steer).toHaveBeenCalled());
+    expect(turn.newestInput()).toBe("m2");
+    expect(await computer.execute(turn, deviceId, "windows")).toMatchObject({ status: "stopped" });
+    await queue.observe({ inputId: "m3", state: "consumed" } as InputStatusEvent, "turn-2");
+    expect(turn.newestInput()).toBe("m3");
     expect(await computer.execute(turn, deviceId, "windows")).toMatchObject({ status: "active" });
     const leases = devices.runAction.mock.calls
       .filter(([, action]) => action === "computer.windows")
       .map(([, , args]) => (args as { lease: object }).lease);
     expect(leases).toEqual([
+      { chat: "chat-1", turn: "turn-2", message: "m2", mark: first },
       { chat: "chat-1", turn: "turn-2", message: "m2", mark: first },
       { chat: "chat-1", turn: "turn-2", message: "m3", mark: second },
     ]);

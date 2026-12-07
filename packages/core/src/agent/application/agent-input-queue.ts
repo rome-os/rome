@@ -181,7 +181,7 @@ export class AgentInputQueue {
 
   /**
    * The id of the latest-arrived input running turn `turnId` has taken in:
-   * one it started from or was prompted with, or a steer the model accepted.
+   * one it started from or was prompted with, or a steer the model has read.
    * Undefined for a turn this queue is not running.
    */
   newestInput(turnId: string): string | undefined {
@@ -312,7 +312,7 @@ export class AgentInputQueue {
           await this.update(entry, "queued");
           if (this.active !== active && !this.active && !this.closed) this.startNext();
         } else {
-          if (this.active === active) this.takeIn(active, entry);
+          // Accepted is not read: the turn takes the steer in once the model has it (consumed).
           await this.update(entry, "accepted");
         }
       } catch (error) {
