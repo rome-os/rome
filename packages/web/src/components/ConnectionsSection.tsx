@@ -12,7 +12,6 @@ import {
   useComposioServices,
 } from "@/components/connections/composio-services";
 import { ConnectionDetailPane } from "@/components/ConnectionDetail";
-import { TileName } from "@/components/connections/tile-name";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
@@ -22,7 +21,6 @@ import { slotCardCopy } from "@/lib/connection-capability-copy";
 import {
   accountRoute,
   buildConnectionCards,
-  cardAccountType,
   isConnectedCard,
   type ConnectionCard,
 } from "@/lib/connection-cards";
@@ -209,7 +207,7 @@ export function ConnectionsSection({
           >
             <span className="flex min-w-0 items-center gap-3">
               <ConnectionBrandBadge connection={row.service} />
-              <TileName label={row.label} type={cardAccountType(row)} />
+              <span className="truncate text-ui text-foreground">{row.label}</span>
             </span>
             <StatusIndicator card={row} />
           </Button>,
@@ -240,7 +238,7 @@ export function ConnectionsSection({
       >
         <span className="flex min-w-0 items-center gap-3">
           <ConnectionBrandBadge connection={card.service} />
-          <TileName label={card.label} type={cardAccountType(card)} />
+          <span className="truncate text-ui text-foreground">{card.label}</span>
         </span>
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
