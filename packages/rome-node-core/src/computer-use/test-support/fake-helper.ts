@@ -104,9 +104,17 @@ class FakeConnection {
       const length = this.buffer.readUInt32BE(0);
       const binary = this.buffer.readUInt32BE(4);
       if (this.buffer.byteLength < 8 + length + binary) return;
-      const message = JSON.parse(this.buffer.subarray(8, 8 + length).toString()) as Json;
+      let message: unknown;
+      try {
+        message = JSON.parse(this.buffer.subarray(8, 8 + length).toString());
+      } catch {}
       this.buffer = this.buffer.subarray(8 + length + binary);
-      this.handle(message);
+      if (!message || typeof message !== "object" || Array.isArray(message)) {
+        this.send(failure(null, "invalid_frame"));
+        this.socket.end();
+        return;
+      }
+      this.handle(message as Json);
     }
   }
 
@@ -263,6 +271,11 @@ export class FakeHelper {
   setPermission(name: "accessibility" | "screenRecording", granted: boolean): void {
     this.permissions[name] = granted;
     if (!granted) this.endLease("permission_lost");
+  }
+
+  /** The Mac goes to sleep. */
+  sleep(): void {
+    this.endLease("sleep");
   }
 
   setSwitch(on: boolean): void {

@@ -107,6 +107,7 @@
   },
   "devDependencies": {
     "@types/jsdom": "^28.0.3",
-    "@types/turndown": "^5.0.6"
+    "@types/turndown": "^5.0.6",
+    "fast-check": "^4.11.0"
   }
 }
