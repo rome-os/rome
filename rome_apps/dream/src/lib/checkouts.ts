@@ -9,7 +9,17 @@
  * such as one the guardian asked to keep, but never adds one.
  */
 import { execFile } from "node:child_process";
-import { lstat, readFile, readdir, readlink, realpath, rm, stat, statfs } from "node:fs/promises";
+import {
+  lstat,
+  open,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rm,
+  stat,
+  statfs,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +41,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Directories whose ignored contents a build or an install recreates. A
  * checkout whose ignored files all sit under one of these, or match
  * `REGENERABLE_PATH` or `REGENERABLE_FILE`, loses nothing when removed. Any other ignored file, such
- * as `.env` or a data output, keeps the checkout.
+ * as `.env` or a data output, keeps the checkout unless another checkout of the repository holds
+ * the same bytes at the same path.
  */
 const REGENERABLE_DIRS = new Set([
   "node_modules",
@@ -68,6 +79,8 @@ const REGENERABLE_FILE = /(?:\.pyc|\.pyo|\.tsbuildinfo|\.DS_Store|\.coverage)$|\
 
 /** Directories the walk never enters: dependency trees hold no checkouts worth listing. */
 const SKIP_WALK = new Set(["node_modules", ".venv", "venv", "__pycache__", ".git"]);
+/** The most ignored files one assessment looks for in other checkouts before it keeps the checkout. */
+const MAX_COPY_FILES = 20_000;
 const MAX_WALK_DEPTH = 8;
 const MAX_WALK_DIRS = 200_000;
 
@@ -101,6 +114,8 @@ export interface CheckoutOptions {
   processCwds?: () => Promise<string[]>;
   /** Object directories that repositories under `root` borrow. Defaults to `findBorrowedObjects(root)`. */
   borrowed?: string[] | null;
+  /** The most bytes one assessment compares against copies in other checkouts before it keeps the checkout. Defaults to 1 GiB. */
+  maxCopyBytes?: number;
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -277,6 +292,74 @@ async function unsavedTips(
   return [...new Set(refs.split("\n").filter((sha) => commits.has(sha)))];
 }
 
+/** Whether the files at `a` and `b`, each `size` bytes long, hold the same bytes. */
+async function sameBytes(a: string, b: string, size: number): Promise<boolean> {
+  const fileA = await open(a, "r");
+  try {
+    const fileB = await open(b, "r");
+    try {
+      const chunk = 64 * 1024;
+      const bufA = Buffer.alloc(chunk);
+      const bufB = Buffer.alloc(chunk);
+      for (let position = 0; position < size; position += chunk) {
+        const want = Math.min(chunk, size - position);
+        const [readA, readB] = await Promise.all([
+          fileA.read(bufA, 0, want, position),
+          fileB.read(bufB, 0, want, position),
+        ]);
+        if (readA.bytesRead !== want || readB.bytesRead !== want) return false;
+        if (!bufA.subarray(0, want).equals(bufB.subarray(0, want))) return false;
+      }
+      return true;
+    } finally {
+      await fileB.close();
+    }
+  } finally {
+    await fileA.close();
+  }
+}
+
+/**
+ * Whether every file under the ignored entry `rel` of the checkout at `path`,
+ * a file or a folder, has a byte-identical copy at the same path in one of
+ * `others`. Only plain files and folders count, and a copy reached through a
+ * link is no copy: the link could lead back into `path`, or to a folder the
+ * other checkout may lose. Each comparison spends the file's size from
+ * `budget`. False once `budget` runs out.
+ */
+async function copiedElsewhere(
+  path: string,
+  rel: string,
+  others: Checkout[],
+  budget: { files: number; bytes: number },
+): Promise<boolean> {
+  const here = join(path, rel);
+  const info = await lstat(here).catch(() => null);
+  if (info?.isDirectory()) {
+    const names = await readdir(here).catch(() => null);
+    if (names === null) return false;
+    for (const name of names) {
+      if (!(await copiedElsewhere(path, join(rel, name), others, budget))) return false;
+    }
+    return true;
+  }
+  if (!info?.isFile()) return false;
+  budget.files -= 1;
+  if (budget.files < 0) return false;
+  for (const other of others) {
+    const there = join(other.path, rel);
+    const copy = await lstat(there).catch(() => null);
+    if (!copy?.isFile() || copy.size !== info.size) continue;
+    // Checkout paths are real paths, so this holds only when no folder on the way is a link.
+    // A checkout nested in `other` would find its own files there.
+    if ((await realpath(there).catch(() => null)) !== there || inside(path, there)) continue;
+    budget.bytes -= info.size;
+    if (budget.bytes < 0) return false;
+    if (await sameBytes(here, there, info.size).catch(() => false)) return true;
+  }
+  return false;
+}
+
 /**
  * Every object directory a repository under `root` borrows through
  * `objects/info/alternates` (`git clone --shared` or `--reference`). The walk
@@ -343,7 +426,7 @@ async function dependents(path: string, borrowed: string[] | null): Promise<stri
  * - it is a worktree or sits below a top-level project directory, and is outside the apps directory;
  * - another checkout of the same repository stays (for a worktree, its main checkout);
  * - no tracked file is modified, none is hidden from status, and no file is untracked;
- * - every ignored file is one a build or an install recreates;
+ * - every ignored file is one a build or an install recreates, or another checkout of the repository holds its bytes at the same path;
  * - it has no submodules, no stash, and no linked worktrees of its own;
  * - every ref and HEAD is on a durable remote or in a checkout that stays;
  * - nothing changed in it for `QUIET_DAYS`, and no process works inside it;
@@ -399,7 +482,17 @@ export async function assessCheckout(
     .split("\n")
     .filter((line) => line.startsWith("!! "))
     .map((line) => line.slice(3));
-  const kept = ignored.filter((entry) => !isRegenerable(entry));
+  // Data copied between checkouts of one repository, such as a cache, is not
+  // lost while a copy stays. Each removal assesses again against the
+  // checkouts still on disk, so the last copy always stays. Comparing reads
+  // the files, so only a checkout that passed the checks above pays for it.
+  const compare = reasons.length === 0;
+  const budget = { files: MAX_COPY_FILES, bytes: options.maxCopyBytes ?? 1024 ** 3 };
+  const kept: string[] = [];
+  for (const entry of ignored.filter((entry) => !isRegenerable(entry))) {
+    const rel = entry.replace(/\/$/, "");
+    if (!compare || !(await copiedElsewhere(path, rel, others, budget))) kept.push(entry);
+  }
   if (kept.length > 0) {
     reasons.push(
       `ignored files a build does not recreate: ${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ", …" : ""}`,
