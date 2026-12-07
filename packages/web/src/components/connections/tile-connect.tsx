@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ConnectionCard } from "@/lib/connection-cards";
 import { isElectronShell } from "@/lib/electron-shell";
-import { cancelSetup, type SetupState } from "@/lib/setup-api";
+import { cancelSetup, getSetupState, isTerminalSetup, type SetupState } from "@/lib/setup-api";
 
 /**
  * Connect, from a tile in Settings › Connections.
@@ -55,21 +55,36 @@ export function TileConnect({
       setStarted(false);
       setDialog(false);
       setBlockedPage(null);
-      toast.success(t("connections.connectedTo", { name: card.label }));
-      const tab = pageAfter.current;
-      pageAfter.current = undefined;
-      if (tab !== undefined && config?.pageAfterConnect) {
-        config.pageAfterConnect
-          .open(tab)
-          .catch((cause: unknown) =>
-            onFlash(
-              (cause instanceof Error && cause.message) || t(config.pageAfterConnect!.failedKey),
-            ),
-          );
-      }
+      announce();
       onRefresh();
     },
   });
+
+  // Says the account connected, and opens the page that follows connecting.
+  // Runs once the tile is gone too, so it reads nothing of the tile's state.
+  const announce = () => {
+    toast.success(t("connections.connectedTo", { name: card.label }));
+    const tab = pageAfter.current;
+    pageAfter.current = undefined;
+    if (tab !== undefined && config?.pageAfterConnect) {
+      config.pageAfterConnect
+        .open(tab)
+        .catch((cause: unknown) =>
+          onFlash(
+            (cause instanceof Error && cause.message) || t(config.pageAfterConnect!.failedKey),
+          ),
+        );
+    }
+  };
+  // A refresh can move the card to Connected before this tile hears its setup
+  // finish, which unmounts the tile. Its setup is then followed to the end,
+  // so the guardian still hears it connected.
+  const follow = useRef<(() => void) | null>(null);
+  follow.current =
+    started && setup.cid && setup.state && !isTerminalSetup(setup.state)
+      ? followToEnd.bind(null, setup.cid, announce, () => pageAfter.current?.close())
+      : null;
+  useEffect(() => () => follow.current?.(), []);
 
   const state = started ? setup.state : null;
   // The first form a tile answers by itself, unless the guardian chose the
@@ -253,4 +268,21 @@ function openPage(url: string): boolean {
   if (!tab) return false;
   tab.opener = null;
   return true;
+}
+
+const FOLLOW_POLL_MS = 1000;
+const FOLLOW_LIMIT = 300;
+
+/** Polls a setup no tile shows until it ends, then runs `done` if it
+ *  connected, or `ended` otherwise. */
+async function followToEnd(cid: string, done: () => void, ended: () => void): Promise<void> {
+  for (let i = 0; i < FOLLOW_LIMIT; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, FOLLOW_POLL_MS));
+    const state = await getSetupState(cid).catch(() => null);
+    if (state && !isTerminalSetup(state)) continue;
+    if (state?.status === "done") done();
+    else ended();
+    return;
+  }
+  ended();
 }
