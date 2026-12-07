@@ -179,6 +179,7 @@ export {
   type SegmentedControlOption,
   type SegmentedControlProps,
 } from "./segmented-control.js";
+export { ScrollArea, type ScrollAreaProps, ScrollBar } from "./scroll-area.js";
 export { Separator } from "./separator.js";
 export { Sheet, SheetDescription, SheetTitle, type SheetProps } from "./sheet.js";
 export { Skeleton } from "./skeleton.js";
