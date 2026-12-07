@@ -865,6 +865,25 @@
     touch-action: manipulation;
   }
 
+  /* One scrollbar for every scroller: the platform's own, thin, and clear
+     until the pointer is over its scroller. Hiding by color keeps the track's
+     width, so showing the thumb never reflows the content beside it. macOS
+     and iOS already hide idle scrollbars; this makes Windows and Linux match.
+
+     Standard properties only, no `::-webkit-scrollbar`: styling that
+     pseudo-element turns off macOS's overlay scrollbars, leaving a standing
+     strip they do not have today. Keyboard focus does not reveal the thumb,
+     since focus in a field inside a scroller is typing, not scrolling. A
+     component can still opt out, as `[scrollbar-width:none]` does. */
+  :where(*) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  :where(*:hover) {
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+
   /* Keep actionable chrome discoverable on hover. This lives in the base layer
      so deliberate component utilities such as `cursor-default` on menu items or
      `cursor-grab` on drag handles can still override it. */
