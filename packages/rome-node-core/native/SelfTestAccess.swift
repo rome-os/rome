@@ -417,12 +417,12 @@ extension SelfTest {
         try expect(store.read() == HelperSettings(switchOn: true, allowAnyCaller: true), "the helper reads back its own item")
         try store.write(HelperSettings(switchOn: false, allowAnyCaller: true, declined: false))
         try expect(store.read().switchOn == false, "an update replaces the item")
-        try expect(SettingsStore.accessGroup == "\(helperTeam).com.rome.computer-use.helper", "the access group names Rome's team")
+        try expect(SettingsStore.accessGroup == "\(helperTeam).com.rome.computer-use", "the access group names Rome's team")
 
         let on = try JSONEncoder().encode(HelperSettings(switchOn: true, allowAnyCaller: true))
         let service = SettingsStore.service, account = SettingsStore.account
         for (key, place) in [
-            (MemoryKeychainItems.Key(group: "OTHERTEAM1.com.rome.computer-use.helper", service: service, account: account,
+            (MemoryKeychainItems.Key(group: "OTHERTEAM1.com.rome.computer-use", service: service, account: account,
                                      dataProtection: true), "another access group"),
             (MemoryKeychainItems.Key(group: nil, service: service, account: account, dataProtection: true), "no access group"),
             (MemoryKeychainItems.Key(group: SettingsStore.accessGroup, service: service, account: account,

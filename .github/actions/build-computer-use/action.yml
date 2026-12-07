@@ -11,6 +11,11 @@ inputs:
     description: Base64 PKCS12 or runner-local certificate path.
   certificate-password:
     description: PKCS12 password.
+  provisioning-profile:
+    description: >-
+      Base64 macOS provisioning profile for 4YWXB26F39.com.rome.computer-use. It lets the helper
+      keep the Computer Use switch and Allow any caller in the data-protection keychain. Without
+      it, both stay off.
   api-key-id:
     description: App Store Connect API key id.
   api-issuer:
@@ -39,6 +44,7 @@ runs:
         APP_STORE_CONNECT_ISSUER_ID: ${{ inputs.api-issuer }}
         APP_STORE_CONNECT_P8_CONTENT: ${{ inputs.api-key }}
         NOTARIZE: ${{ inputs.notarize }}
+        PROVISIONING_PROFILE: ${{ inputs.provisioning-profile }}
       run: |
         set -euo pipefail
         test -n "$CSC_LINK" && test -n "$CSC_KEY_PASSWORD" || {
@@ -74,7 +80,15 @@ runs:
         }
         helper="packages/rome-node-core-darwin-arm64/dist/native/Rome Computer Use.app"
         script=packages/rome-node-core/scripts/computer-use.swift
-        (umask 022; swift "$script" build --app "$helper" --identity "$signing_identity")
+        profile_args=()
+        if [ -n "$PROVISIONING_PROFILE" ]; then
+          profile_path="$RUNNER_TEMP/computer-use.provisionprofile"
+          printf '%s' "$PROVISIONING_PROFILE" | base64 --decode > "$profile_path"
+          profile_args=(--provisioning-profile "$profile_path")
+        else
+          echo "::warning::No MAC_COMPUTER_USE_PROVISIONING_PROFILE. The helper cannot store the Computer Use switch or Allow any caller, so both stay off."
+        fi
+        (umask 022; swift "$script" build --app "$helper" --identity "$signing_identity" "${profile_args[@]}")
         if [ "$NOTARIZE" = true ]; then
           test -n "$APP_STORE_CONNECT_KEY_ID" && test -n "$APP_STORE_CONNECT_ISSUER_ID" && test -n "$APP_STORE_CONNECT_P8_CONTENT" || {
             echo "::error::Standalone helper publication requires the App Store Connect notarization key."

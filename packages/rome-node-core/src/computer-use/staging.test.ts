@@ -120,10 +120,9 @@ it("starts the staged copy, not the package's, when both exist", async () => {
   expect(installAgent).toHaveBeenCalledWith(expect.objectContaining({ restart: true }));
   expect(launchAgentPlist(home)).toContain(`<string>${join(stagedPath, binary)}</string>`);
   expect(launchAgentPlist(home)).not.toContain(templatePath);
-  // The new helper removes the old helper's grants after it is first staged.
-  expect(install.execFile).toHaveBeenCalledWith(
+  expect(install.execFile).not.toHaveBeenCalledWith(
     join(stagedPath, binary),
-    ["--migrate-old-grants"],
+    expect.anything(),
     expect.anything(),
   );
   await expect(setup.ensure()).resolves.toBe(true);

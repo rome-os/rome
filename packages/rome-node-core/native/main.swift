@@ -4,12 +4,9 @@ import Darwin
 import Foundation
 import Security
 
-let bundleIdentifier = "com.rome.computer-use.helper"
-let helperGeneration = "1"
-let oldBundleIdentifier = "com.rome.computer-use"
+let bundleIdentifier = "com.rome.computer-use"
 let designatedRequirement = """
-    identifier "\(bundleIdentifier)" and anchor apple generic and \
-    certificate leaf[subject.OU] = "\(helperTeam)" and info[RomeHelperGeneration] = "\(helperGeneration)"
+    identifier "\(bundleIdentifier)" and anchor apple generic and certificate leaf[subject.OU] = "\(helperTeam)"
     """
 
 func signedApp() -> Bool {
@@ -110,20 +107,6 @@ func runAgent() throws -> Never {
     exit(0)
 }
 
-// Removes the macOS permissions of helper builds that used the old identifier. Those builds admit any program that launches them.
-func migrateOldGrants() -> [String: Bool] {
-    func reset(_ service: String) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        process.arguments = ["reset", service, oldBundleIdentifier]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        process.waitUntilExit()
-        return process.terminationStatus == 0
-    }
-    return ["accessibility": reset("Accessibility"), "screenRecording": reset("ScreenCapture")]
-}
 #endif
 
 do {
@@ -166,12 +149,6 @@ do {
     }
     if arguments == ["--agent"] {
         try MainActor.assumeIsolated { try runAgent() }
-    }
-    if arguments == ["--migrate-old-grants"] {
-        var output = try JSONSerialization.data(withJSONObject: migrateOldGrants(), options: [.sortedKeys])
-        output.append(0x0a)
-        try FileHandle.standardOutput.write(contentsOf: output)
-        exit(0)
     }
     throw Failure("invalid_request")
     #endif

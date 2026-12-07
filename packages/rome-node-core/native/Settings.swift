@@ -35,7 +35,7 @@ protocol KeychainItems: Sendable {
 }
 
 struct SettingsStore: Sendable {
-    static let service = "com.rome.computer-use.helper.settings"
+    static let service = "com.rome.computer-use.settings"
     static let account = "settings"
     static let accessGroup = "\(helperTeam).\(bundleIdentifier)"
 
