@@ -329,16 +329,21 @@ function ViewBody({ view }: { view: SetupView }): ReactElement {
           {paragraph.text}
         </p>
       ))}
-      {view.qr && (
-        <img
-          src={view.qr}
-          alt={title ?? "QR code"}
-          className="h-44 w-44 rounded-8 border border-border bg-white p-2"
-        />
-      )}
+      {view.qr && <QrImage src={view.qr} alt={title ?? "QR code"} />}
       <StepList steps={view.steps} />
       <LinkList links={links} />
     </div>
+  );
+}
+
+/** A QR code on white, so a phone can scan it in a dark theme too. */
+function QrImage(props: { src: string; alt: string }): ReactElement {
+  return (
+    <img
+      src={props.src}
+      alt={props.alt}
+      className="size-44 rounded-8 border border-border bg-white p-2"
+    />
   );
 }
 
@@ -364,13 +369,7 @@ function PlainPresenting(
   const title = view.title ? translate("title", view.title) : undefined;
   return (
     <div className="flex flex-col items-center gap-3" data-testid="setup-presenting">
-      {qr && (
-        <img
-          src={qr}
-          alt={title ?? "QR code"}
-          className="size-44 rounded-8 border border-border bg-white p-2"
-        />
-      )}
+      {qr && <QrImage src={qr} alt={title ?? "QR code"} />}
       {title && (
         <p className="flex items-center gap-2 text-ui text-foreground">
           {view.progress && !qr && <Spinner size="sm" />}
