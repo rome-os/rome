@@ -6088,13 +6088,6 @@ export function turnActor(
 }
 
 /**
- * Whether the Concierge's reply to a sent message may reach the sender's
- * phone (ConciergePush): only a message the guardian or a visitor wrote,
- * signed in. A message said as someone else (an agent account, an automated
- * source) and a loopback caller acting as the guardian are not a person
- * writing.
- */
-/**
  * Whether the guardian wrote a sent message themself, signed in, so its turn
  * may check a usage limit Rome cannot confirm. A loopback caller is Rome's own
  * work, and a message said as someone else is not the guardian asking.
@@ -6106,6 +6099,13 @@ export function guardianAsks(
   return saidBy === undefined && guardianSignedIn(actor);
 }
 
+/**
+ * Whether the Concierge's reply to a sent message may reach the sender's
+ * phone (ConciergePush): only a message the guardian or a visitor wrote,
+ * signed in. A message said as someone else (an agent account, an automated
+ * source) and a loopback caller acting as the guardian are not a person
+ * writing.
+ */
 export function replyPushes(actor: SessionActor | undefined, saidBy: Account | undefined): boolean {
   if (saidBy !== undefined) return false;
   return actor?.kind === "visitor" || (actor?.kind === "guardian" && actor.via === "cookie");
