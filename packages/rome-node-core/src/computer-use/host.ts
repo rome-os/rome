@@ -24,16 +24,17 @@ const INFO_WAIT_MS = 1500;
 const WATCH_MS = 25_000;
 const RETRY_MS = 5_000;
 const MAX_ACTION_IDS = 1024;
-/** The helper's refusals that come before it sends any input. */
+/**
+ * The helper's refusals that come before it sends any input. `blocked_app` and `lease_ended` are
+ * left out: they can also stop an act between batches, after some input was sent.
+ */
 const REFUSED_BEFORE_INPUT = new Set<string>([
   "not_admitted",
   "stopped",
   "restarted",
   "needs_system_permission",
-  "blocked_app",
   "capped",
   "busy",
-  "lease_ended",
   "upgrade_required",
 ]);
 const empty = new Uint8Array();

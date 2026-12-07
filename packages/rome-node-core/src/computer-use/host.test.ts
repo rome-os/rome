@@ -147,6 +147,20 @@ describe("the host against the Core and host fixture", () => {
     computer.disconnect();
   });
 
+  it("keeps the outcome of an action ended after input may have been sent", async () => {
+    const computer = host();
+    const act = fixture.calls.find((call) => call.action === "computer.act")!;
+    await run(computer, "computer.bind", bindCall.args);
+    clock += 30 * 60_000;
+    helper.tick();
+    const first = await run(computer, act.action, act.args);
+    expect(first.response).toMatchObject({ ok: false, error: { code: "lease_ended" } });
+    await run(computer, "computer.bind", bindCall.args);
+    expect((await run(computer, act.action, act.args)).response).toEqual(first.response);
+    expect(helper.dispatches).toHaveLength(0);
+    computer.disconnect();
+  });
+
   it("answers the fixture's refusals", async () => {
     const [busy, permission, ended] = fixture.refusals;
     const computer = host();

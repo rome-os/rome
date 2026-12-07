@@ -129,6 +129,8 @@ export async function runComputerUse(
       locale,
       signal,
       allowUnadmitted: command !== "setup",
+      // allow_any_caller asks itself when it turns on; turning it off never should.
+      ...(command === "allow-any-caller" && { ask: false }),
     });
     try {
       if (command === "allow-any-caller") {

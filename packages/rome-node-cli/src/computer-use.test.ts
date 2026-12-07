@@ -76,7 +76,8 @@ describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS"
       const fake = fakeHost();
       await run([...args], fake.host);
       expect(fake.calls).toEqual([call]);
-      expect(fake.open.mock.calls[0][0]).toMatchObject({ allowUnadmitted: unadmitted });
+      // Turning it on asks through allow_any_caller, so the connection itself never asks.
+      expect(fake.open.mock.calls[0][0]).toMatchObject({ allowUnadmitted: unadmitted, ask: false });
       expect(fake.ensure).not.toHaveBeenCalled();
     }
   });
