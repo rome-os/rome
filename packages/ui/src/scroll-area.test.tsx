@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { ScrollArea } from "./scroll-area.js";
 
 afterEach(cleanup);
@@ -40,6 +40,8 @@ describe("ScrollArea", () => {
   });
 
   it("keeps showing the thumb while a flick scrolls on after the finger lifts", () => {
+    let now = 10_000;
+    const clock = rs.spyOn(performance, "now").mockImplementation(() => now);
     const viewport = createRef<HTMLDivElement>();
     const { container } = render(
       <ScrollArea viewportRef={viewport}>
@@ -47,8 +49,28 @@ describe("ScrollArea", () => {
       </ScrollArea>,
     );
     const root = container.querySelector<HTMLElement>("[data-slot=scroll-area]")!;
+    fireEvent.touchMove(viewport.current!);
     fireEvent.touchEnd(viewport.current!);
+    now += 2000;
     fireEvent.scroll(viewport.current!);
     expect(root.dataset.scrolling).toBe("");
+    clock.mockRestore();
+  });
+
+  it("stops counting scrolls as the person's a second after a key", () => {
+    let now = 10_000;
+    const clock = rs.spyOn(performance, "now").mockImplementation(() => now);
+    const viewport = createRef<HTMLDivElement>();
+    const { container } = render(
+      <ScrollArea viewportRef={viewport}>
+        <p>Content</p>
+      </ScrollArea>,
+    );
+    const root = container.querySelector<HTMLElement>("[data-slot=scroll-area]")!;
+    fireEvent.keyDown(viewport.current!, { key: "End" });
+    now += 1500;
+    fireEvent.scroll(viewport.current!);
+    expect(root.dataset.scrolling).toBeUndefined();
+    clock.mockRestore();
   });
 });
