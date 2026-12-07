@@ -1160,7 +1160,7 @@ export function RecentChats({
         </div>
         <div className="flex min-h-0 flex-1 flex-col">
           <div
-            className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-2 scrollbar-idle-hidden"
+            className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-2"
             onClickCapture={markOpening}
           >
             <NewChatRow

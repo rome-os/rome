@@ -138,7 +138,7 @@ export function ChainFocusLayer({
           if (window.getSelection()?.isCollapsed === false) return;
           if (!(event.target as Element).closest(KEEP)) onClose();
         }}
-        className="scrollbar-hover-shown concierge-header-clear flex h-full flex-col overflow-y-auto overscroll-contain bg-chat-canvas"
+        className="concierge-header-clear flex h-full flex-col overflow-y-auto overscroll-contain bg-chat-canvas"
       >
         <div data-chain-top aria-hidden className="shrink-0" />
         <div ref={content} data-chain-content className="flex shrink-0 flex-col">
