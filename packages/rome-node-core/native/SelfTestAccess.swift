@@ -637,6 +637,23 @@ extension SelfTest {
         let steered = try access.call(rome, message: "message-2")
         try expect(steered.gate.endReason == nil, "a newer guardian message starts a lease and restarts the cap")
 
+        // A newer message taken in while the lease is held restarts that lease's cap, so the older cap ends nothing.
+        let steering = AccessFixture()
+        let holder = steering.connect(romeApp: true)
+        let first = try steering.call(holder)
+        steering.advance(minute)
+        try expect(steering.run(try steering.call(holder, message: "message-2"), "observe") == nil, "the holder brings a newer message")
+        for _ in 0..<11 {
+            steering.advance(20 * minute)
+            steering.broker.tick()
+            try expect(steering.run(try steering.call(holder, message: "message-2"), "observe") == nil, "observing keeps the lease")
+        }
+        steering.advance(20 * minute)
+        steering.broker.tick()
+        try expect(first.gate.endReason == "session_expired", "the cap counts from the newer message, not from a fresh lease after it")
+        try refuses("lease_ended", "the expired lease is reported once") { _ = try steering.call(holder, message: "message-2") }
+        try refuses("capped", "the newer message cannot start another four hours") { _ = try steering.call(holder, message: "message-2") }
+
         let idle = AccessFixture()
         let caller = idle.connect(romeApp: true)
         let lease = try idle.call(caller)

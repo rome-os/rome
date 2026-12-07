@@ -126,7 +126,7 @@ final class AccessBroker: @unchecked Sendable {
         let holder: Holder
         let gate: LeaseGate
         let executor: any LeaseExecutor
-        let capStart: TimeInterval
+        var capStart: TimeInterval
         var lastActivity: TimeInterval
     }
 
@@ -407,6 +407,10 @@ final class AccessBroker: @unchecked Sendable {
                               capStart: caps[claim.chat]!.start, lastActivity: now)
                 guideAttempt = nil
                 statusChanged()
+            } else if caps[claim.chat]?.message != claim.message {
+                // A newer guardian message taken into the running turn restarts the cap for the lease it holds.
+                caps[claim.chat] = (claim.message, now)
+                lease!.capStart = now
             }
             return .lease(LeaseTicket(holder: holder, gate: lease!.gate, executor: lease!.executor))
         }
