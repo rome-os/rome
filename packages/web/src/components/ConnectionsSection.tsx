@@ -58,7 +58,7 @@ export const COMPOSIO_WAIT_MS = 3_000;
  * signed out the Add grid leads with its sign-in and those cards stay disabled.
  *
  * Search matches names in both lists, and also what an unconnected service
- * does, which its tile shows on hover and its detail states.
+ * does, which its detail states.
  */
 export function ConnectionsSection({
   connections,
