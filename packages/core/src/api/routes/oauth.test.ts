@@ -144,9 +144,11 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
       { accessToken: "gho_redeemed" },
       { login: "octocat", scopes: ["repo", "read:org"] },
     );
-    expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith("github", {
-      accessToken: "gho_redeemed",
-    });
+    expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith(
+      "github",
+      { accessToken: "gho_redeemed" },
+      { login: "octocat", scopes: ["repo", "read:org"] },
+    );
     // Only github was minted.
     expect(registry.find("google")).toHaveLength(0);
     // A redeem with no session yet is a sign-in.

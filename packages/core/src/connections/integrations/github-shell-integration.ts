@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { SecretRecord } from "../types.js";
+import type { ProfileRecord, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import { GITHUB_PROVIDERS, type OAuthProvider } from "../oauth/oauth-providers.js";
 
@@ -15,13 +15,15 @@ function getGhAuthEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-async function runGh(args: string[], stdin?: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn("gh", args, {
+/** Run `gh` or `git` and resolve with its stdout. */
+async function runCli(command: "gh" | "git", args: string[], stdin?: string): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const child = spawn(command, args, {
       env: getGhAuthEnv(),
-      stdio: ["pipe", "ignore", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
 
+    let stdout = "";
     let stderr = "";
     let settled = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -33,13 +35,17 @@ async function runGh(args: string[], stdin?: string): Promise<void> {
         reject(error);
         return;
       }
-      resolve();
+      resolve(stdout);
     };
     timeout = setTimeout(() => {
       child.kill("SIGTERM");
-      finish(new Error(`gh ${args.join(" ")} timed out.`));
+      finish(new Error(`${command} ${args.join(" ")} timed out.`));
     }, 10_000);
 
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -53,7 +59,7 @@ async function runGh(args: string[], stdin?: string): Promise<void> {
         return;
       }
 
-      finish(new Error(stderr.trim() || `gh ${args.join(" ")} exited with ${code}.`));
+      finish(new Error(stderr.trim() || `${command} ${args.join(" ")} exited with ${code}.`));
     });
 
     child.stdin.end(stdin);
@@ -61,17 +67,44 @@ async function runGh(args: string[], stdin?: string): Promise<void> {
 }
 
 async function configurePersistentGithubCliAuth(accessToken: string): Promise<void> {
-  await runGh(
+  await runCli(
+    "gh",
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token"],
     `${accessToken}\n`,
   );
-  await runGh(["auth", "setup-git", "--hostname", "github.com"]);
+  await runCli("gh", ["auth", "setup-git", "--hostname", "github.com"]);
+}
+
+/** The commit identity GitHub attributes to the connected user: their login and
+ *  the noreply address `<id>+<login>@users.noreply.github.com`, which never
+ *  exposes a real email. Null when the grant profile lacks the id or login. */
+function githubNoreplyIdentity(profile: ProfileRecord): Record<string, string> | null {
+  const { subject, login } = profile;
+  if (typeof subject !== "string" || !/^\d+$/.test(subject)) return null;
+  if (typeof login !== "string" || !login) return null;
+  return {
+    "user.name": login,
+    "user.email": `${subject}+${login}@users.noreply.github.com`,
+  };
+}
+
+/** Fill in the global git identity from the GitHub grant, key by key, only
+ *  where it is unset: an identity the user set themselves always wins. */
+async function configureGitIdentity(profile: ProfileRecord): Promise<void> {
+  const identity = githubNoreplyIdentity(profile);
+  if (!identity) return;
+  for (const [key, value] of Object.entries(identity)) {
+    // `git config --get` exits 1 when the key is unset.
+    const current = await runCli("git", ["config", "--global", "--get", key]).catch(() => "");
+    if (current.trim()) continue;
+    await runCli("git", ["config", "--global", key, value]);
+  }
 }
 
 async function clearPersistentGithubCliAuth(): Promise<void> {
   // `gh auth logout` has no `--yes` flag; with prompts disabled it logs out
   // without asking.
-  await runGh(["auth", "logout", "--hostname", "github.com"]);
+  await runCli("gh", ["auth", "logout", "--hostname", "github.com"]);
 }
 
 async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise<void> {
@@ -79,6 +112,16 @@ async function tryConfigurePersistentGithubCliAuth(accessToken: string): Promise
     await configurePersistentGithubCliAuth(accessToken);
   } catch (error) {
     log.warn("failed to persist GitHub CLI auth", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function tryConfigureGitIdentity(profile: ProfileRecord): Promise<void> {
+  try {
+    await configureGitIdentity(profile);
+  } catch (error) {
+    log.warn("failed to set the git identity from GitHub", {
       error: error instanceof Error ? error.message : String(error),
     });
   }
@@ -98,7 +141,9 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
  * Configure the in-container `gh`/`git` CLI for the guardian's GitHub OAuth
  * token, read from the grant's secret `material`. Both GitHub connections do
  * this: a GitHub App user access token works with `gh` and `git` like an OAuth
- * app token, and each renewal configures the new one. This is GitHub's
+ * app token, and each renewal configures the new one. It also fills in an unset
+ * global git identity from the grant's `profile`, so commits show as the
+ * connected user. This is GitHub's
  * provider-specific shell concern only; the on-disk token file the shell wrappers
  * and the connector read is owned separately by `provider-token-files.ts`
  * (`syncProviderTokenFile`), so the custody hook runs both.
@@ -106,6 +151,7 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
 export async function syncGithubShellIntegrationForProvider(
   provider: OAuthProvider,
   material: SecretRecord,
+  profile: ProfileRecord,
 ): Promise<void> {
   if (!GITHUB_PROVIDERS.has(provider)) {
     return;
@@ -118,6 +164,7 @@ export async function syncGithubShellIntegrationForProvider(
   }
 
   await tryConfigurePersistentGithubCliAuth(accessToken);
+  await tryConfigureGitIdentity(profile);
 }
 
 export async function clearGithubShellIntegrationForProvider(
