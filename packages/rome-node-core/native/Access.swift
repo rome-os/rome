@@ -240,7 +240,13 @@ final class AccessBroker: @unchecked Sendable {
         case .unanswered:
             return
         }
+        let promoting = next.allowAnyCaller && !settings.allowAnyCaller
         try store(next)
+        // A demoted connection stays open and missed every mark since. Readmitting it sends the current one;
+        // a caller that already holds it ignores it.
+        if promoting, let event = try? Wire.event("stop_mark", ["mark": currentMark]) {
+            for caller in callers.values where admitted(caller) && !caller.romeApp { caller.send(event) }
+        }
     }
 
     private func ask(_ caller: Caller) -> OwnerAnswer {

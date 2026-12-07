@@ -645,6 +645,18 @@ extension SelfTest {
         try expect(access.events(other).map { $0["event"] as? String } == ["stop_mark"] && access.events(script).isEmpty,
                    "every admitted connection hears the new mark, and an unadmitted one hears nothing")
         try refuses("lease_ended", "the holder's next call reports the end once") { _ = try access.call(rome, mark: before) }
+        // A connection demoted while the mark changed hears the current mark when it is admitted again.
+        let readmit = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
+        let romeCaller = readmit.connect(romeApp: true)
+        let cli = readmit.connect(romeApp: false)
+        _ = try readmit.broker.allowAnyCaller(romeCaller, on: false)
+        readmit.broker.stop()
+        let missed = readmit.broker.stopMark
+        try expect(!readmit.events(cli).contains { $0["mark"] as? String == missed }, "a demoted connection does not hear the mark")
+        readmit.answer(.confirmed)
+        _ = try readmit.broker.allowAnyCaller(romeCaller, on: true)
+        try expect(readmit.events(cli).contains { $0["event"] as? String == "stop_mark" && $0["mark"] as? String == missed },
+                   "a readmitted connection hears the mark it missed")
         try refuses("stopped", "a call carrying the previous mark") { _ = try access.call(rome, mark: before) }
         try refuses("stopped", "another chat whose message came before the Stop") { _ = try access.call(other, chat: "chat-2", mark: before) }
         try expect(try access.call(rome, mark: after).gate !== ticket.gate, "a call carrying the current mark gets a lease")
