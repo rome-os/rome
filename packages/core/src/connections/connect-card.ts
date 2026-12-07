@@ -4,7 +4,7 @@ import {
   getEnabledOAuthProviders,
   githubConnectKind,
   isOAuthProvider,
-  OAUTH_PROVIDER_DESCRIPTORS,
+  connectCardLabel,
   type OAuthProvider,
 } from "./oauth/oauth-providers.js";
 import { createRomeCloudOAuthStartUrl } from "./oauth/rome-cloud-oauth.js";
@@ -320,7 +320,7 @@ function deviceCardRequest(
 
 /** The connect card for a kind Rome connects itself. */
 function oauthCardRequest(kind: OAuthProvider): ConnectCardAnswer {
-  const label = OAUTH_PROVIDER_DESCRIPTORS[kind].label;
+  const label = connectCardLabel(kind);
   // Where this instance cannot start the kind's authorization, a card's
   // Connect could only fail: say why instead.
   const link = createRomeCloudOAuthStartUrl(kind);
@@ -389,7 +389,7 @@ export function connectCardUiFromProps(props: unknown): WidgetUi | null {
     );
   }
   if (typeof kind !== "string" || !isOAuthProvider(kind)) return null;
-  return connectCardUi(kind, OAUTH_PROVIDER_DESCRIPTORS[kind].label);
+  return connectCardUi(kind, connectCardLabel(kind));
 }
 
 export const CONNECT_CARD_ID = "connect-card";

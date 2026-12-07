@@ -6932,7 +6932,13 @@ describe("Concierge connect_card", () => {
     const s = setup();
     withServices(s, [github(null), app]);
     await s.tool("connect_card", { service: "github" });
-    expect(cards(s)[0][0]).toMatchObject({ service: "github_app" });
+    // Shown as Settings shows it, under the service the list names it by.
+    expect(cards(s)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
+
+    const asApp = setup();
+    withServices(asApp, [github(null), app]);
+    await asApp.tool("connect_card", { service: "github_app" });
+    expect(cards(asApp)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
 
     const broken = setup();
     withServices(broken, [github("broken"), app]);

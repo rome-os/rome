@@ -73,6 +73,15 @@ describe("connect_service", () => {
     expect(await kindShown({ connected: (kind) => kind === "github" })).toBe("github");
   });
 
+  it("names the GitHub App's card GitHub, as Settings does", async () => {
+    rs.stubEnv("SHOW_GITHUB_APP_OAUTH", "true");
+    const ui = connectCardUiFromProps({ kind: "github_app" });
+    expect(JSON.stringify(ui)).toContain('"text":"Connect GitHub"');
+    expect(JSON.stringify(ui)).not.toContain("by repository");
+    const noCard = await toolOutput("github_app", false);
+    expect(noCard).toContain("connect GitHub in Settings › Connections");
+  });
+
   it("refuses a kind Rome does not connect itself", () => {
     expect(parseConnectServiceInput({ kind: "notion" })).toMatchObject({ ok: false });
     expect(parseConnectServiceInput({ kind: "github" })).toEqual({ ok: true, kind: "github" });
