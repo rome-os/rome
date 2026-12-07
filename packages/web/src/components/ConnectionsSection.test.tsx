@@ -346,6 +346,16 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(JSON.parse(String(start?.[1]?.body))).toEqual({ force: true });
   });
 
+  it("offers no Reconnect for a service the host cannot offer", () => {
+    renderSection([
+      {
+        ...oauth("slack", "degraded"),
+        connect: { url: null, available: false, unavailableReason: "Not configured." },
+      } as ApiConnection,
+    ]);
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+  });
+
   it("leaves an unknown account on a card of two accounts to its detail", () => {
     renderSection([
       telegramBot("authorized", "rome_bot"),

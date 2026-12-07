@@ -236,7 +236,8 @@ export function ConnectionsSection({
   // reconnects from its pane.
   const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
     const broken =
-      "route" in row && row.service !== "shopify"
+      // A service the host cannot offer opens its detail, which says why.
+      "route" in row && row.service !== "shopify" && row.connect?.available !== false
         ? (row.slots.find((slot) => slot.state === "broken") ??
           // The card does not say which account is unknown, so only a card of
           // one account reconnects it from the tile.
