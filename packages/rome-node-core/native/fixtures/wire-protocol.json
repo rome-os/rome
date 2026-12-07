@@ -1,0 +1,268 @@
+{
+  "protocol": 2,
+  "frameLimits": { "metadata": 262144, "binary": 8388608 },
+  "lease": {
+    "chat": "chat-1",
+    "turn": "turn-1",
+    "message": "message-1",
+    "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+  },
+  "requests": [
+    {
+      "method": "hello",
+      "params": { "protocol": 2, "caller": { "kind": "cli", "version": "0.2.0" }, "locale": "en" },
+      "message": {
+        "v": 2,
+        "id": "r1",
+        "method": "hello",
+        "params": { "protocol": 2, "caller": { "kind": "cli", "version": "0.2.0" }, "locale": "en" }
+      }
+    },
+    {
+      "method": "state",
+      "message": { "v": 2, "id": "r2", "method": "state" }
+    },
+    {
+      "method": "set_switch",
+      "params": { "on": true },
+      "message": { "v": 2, "id": "r3", "method": "set_switch", "params": { "on": true } }
+    },
+    {
+      "method": "allow_any_caller",
+      "params": { "on": false },
+      "message": { "v": 2, "id": "r4", "method": "allow_any_caller", "params": { "on": false } }
+    },
+    {
+      "method": "windows",
+      "params": {
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        },
+        "application": "Notes"
+      },
+      "message": {
+        "v": 2,
+        "id": "r5",
+        "method": "windows",
+        "params": {
+          "lease": {
+            "chat": "chat-1",
+            "turn": "turn-1",
+            "message": "message-1",
+            "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+          },
+          "application": "Notes"
+        }
+      }
+    },
+    {
+      "method": "act",
+      "params": {
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        },
+        "binding": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33",
+        "action": "click",
+        "x": 40,
+        "y": 20
+      },
+      "message": {
+        "v": 2,
+        "id": "r6",
+        "method": "act",
+        "params": {
+          "lease": {
+            "chat": "chat-1",
+            "turn": "turn-1",
+            "message": "message-1",
+            "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+          },
+          "binding": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33",
+          "action": "click",
+          "x": 40,
+          "y": 20
+        }
+      }
+    },
+    {
+      "method": "release",
+      "params": {
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        }
+      },
+      "message": {
+        "v": 2,
+        "id": "r7",
+        "method": "release",
+        "params": {
+          "lease": {
+            "chat": "chat-1",
+            "turn": "turn-1",
+            "message": "message-1",
+            "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+          }
+        }
+      }
+    }
+  ],
+  "replies": [
+    {
+      "method": "hello",
+      "id": "r1",
+      "result": {
+        "protocol": 2,
+        "helperVersion": "1.0.0",
+        "helperBuild": 42,
+        "admitted": true,
+        "via": "any_caller",
+        "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+      },
+      "message": {
+        "v": 2,
+        "id": "r1",
+        "ok": true,
+        "result": {
+          "protocol": 2,
+          "helperVersion": "1.0.0",
+          "helperBuild": 42,
+          "admitted": true,
+          "via": "any_caller",
+          "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        }
+      }
+    },
+    {
+      "method": "state",
+      "id": "r2",
+      "result": {
+        "switch": true,
+        "allowAnyCaller": true,
+        "permissions": { "accessibility": true, "screenRecording": false },
+        "lease": "idle",
+        "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+      },
+      "message": {
+        "v": 2,
+        "id": "r2",
+        "ok": true,
+        "result": {
+          "switch": true,
+          "allowAnyCaller": true,
+          "permissions": { "accessibility": true, "screenRecording": false },
+          "lease": "idle",
+          "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        }
+      }
+    },
+    {
+      "method": "release",
+      "id": "r7",
+      "result": { "released": true },
+      "message": { "v": 2, "id": "r7", "ok": true, "result": { "released": true } }
+    }
+  ],
+  "failures": [
+    {
+      "id": "r5",
+      "code": "not_admitted",
+      "message": { "v": 2, "id": "r5", "ok": false, "error": { "code": "not_admitted" } }
+    },
+    {
+      "id": "r5",
+      "code": "needs_system_permission",
+      "extra": { "missing": ["screen_recording"], "guideOpened": true },
+      "message": {
+        "v": 2,
+        "id": "r5",
+        "ok": false,
+        "error": {
+          "code": "needs_system_permission",
+          "missing": ["screen_recording"],
+          "guideOpened": true
+        }
+      }
+    },
+    {
+      "id": "r6",
+      "code": "lease_ended",
+      "extra": { "reason": "session_expired" },
+      "message": {
+        "v": 2,
+        "id": "r6",
+        "ok": false,
+        "error": { "code": "lease_ended", "reason": "session_expired" }
+      }
+    },
+    {
+      "id": "r4",
+      "code": "rate_limited",
+      "extra": { "retryAfterMs": 600000 },
+      "message": {
+        "v": 2,
+        "id": "r4",
+        "ok": false,
+        "error": { "code": "rate_limited", "retryAfterMs": 600000 }
+      }
+    },
+    {
+      "id": null,
+      "code": "invalid_frame",
+      "message": { "v": 2, "id": null, "ok": false, "error": { "code": "invalid_frame" } }
+    }
+  ],
+  "events": [
+    { "message": { "v": 2, "event": "stop_mark", "mark": "c3RvcC1tYXJrLTAwMDAwMg" } },
+    { "message": { "v": 2, "event": "lease_ended", "chat": "chat-1", "reason": "stopped" } }
+  ],
+  "refusalOrder": [
+    "not_admitted",
+    "switch_off",
+    "stopped",
+    "restarted",
+    "needs_system_permission",
+    "blocked_app",
+    "capped",
+    "busy"
+  ],
+  "leaseEndReasons": [
+    "session_expired",
+    "released",
+    "stopped",
+    "permission_lost",
+    "switch_off",
+    "sleep",
+    "disconnected",
+    "not_admitted"
+  ],
+  "limits": { "idleMs": 1800000, "capMs": 14400000, "allowAnyCallerAskIntervalMs": 600000 },
+  "versionMismatch": [
+    {
+      "request": { "v": 1, "id": "r1", "method": "hello", "params": {} },
+      "reply": {
+        "v": 2,
+        "id": "r1",
+        "ok": false,
+        "error": { "code": "upgrade_required", "helperProtocol": 2, "update": "caller" }
+      }
+    },
+    {
+      "request": { "v": 3, "id": "r1", "method": "hello", "params": {} },
+      "reply": {
+        "v": 2,
+        "id": "r1",
+        "ok": false,
+        "error": { "code": "upgrade_required", "helperProtocol": 2, "update": "helper" }
+      }
+    }
+  ]
+}

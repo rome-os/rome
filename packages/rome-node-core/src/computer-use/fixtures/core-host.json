@@ -1,0 +1,161 @@
+{
+  "protocol": 2,
+  "capability": {
+    "id": "computer_use",
+    "prefix": "computer",
+    "title": "Window Control",
+    "personal": true,
+    "protocol": 2,
+    "state": "on",
+    "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ",
+    "actions": [
+      "computer.windows",
+      "computer.bind",
+      "computer.unbind",
+      "computer.observe",
+      "computer.act",
+      "computer.release",
+      "computer.watch"
+    ]
+  },
+  "calls": [
+    {
+      "action": "computer.windows",
+      "args": {
+        "protocol": 2,
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ",
+          "origin": "https://ray.romeos.cc"
+        },
+        "application": "Notes"
+      },
+      "result": {
+        "windows": [
+          {
+            "window": 101,
+            "appName": "Notes",
+            "bundleName": "Notes",
+            "bundleId": "com.apple.Notes",
+            "title": "Groceries",
+            "bounds": [0, 25, 800, 600]
+          }
+        ],
+        "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+      }
+    },
+    {
+      "action": "computer.bind",
+      "args": {
+        "protocol": 2,
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        },
+        "window": 101
+      },
+      "result": {
+        "binding": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33",
+        "window": {
+          "window": 101,
+          "appName": "Notes",
+          "bundleName": "Notes",
+          "bundleId": "com.apple.Notes",
+          "title": "Groceries",
+          "bounds": [0, 25, 800, 600]
+        },
+        "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+      }
+    },
+    {
+      "action": "computer.act",
+      "args": {
+        "protocol": 2,
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        },
+        "binding": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33",
+        "actionId": "5B2D0C6E-1E8B-4B7A-8C55-3A1D2E4F6B70",
+        "action": "click",
+        "x": 40,
+        "y": 20
+      },
+      "result": {
+        "binding": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33",
+        "actionId": "5b2d0c6e-1e8b-4b7a-8c55-3a1d2e4f6b70",
+        "dispatched": true,
+        "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+      }
+    },
+    {
+      "action": "computer.release",
+      "args": {
+        "protocol": 2,
+        "lease": {
+          "chat": "chat-1",
+          "turn": "turn-1",
+          "message": "message-1",
+          "mark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        }
+      },
+      "result": { "released": true, "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ" }
+    },
+    {
+      "action": "computer.watch",
+      "args": { "protocol": 2, "after": "c3RvcC1tYXJrLTAwMDAwMQ" },
+      "result": { "stopMark": "c3RvcC1tYXJrLTAwMDAwMg" }
+    }
+  ],
+  "refusals": [
+    {
+      "action": "computer.bind",
+      "response": {
+        "ok": false,
+        "code": "busy",
+        "message": "Another chat is using this Mac.",
+        "details": { "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ" }
+      }
+    },
+    {
+      "action": "computer.observe",
+      "response": {
+        "ok": false,
+        "code": "needs_system_permission",
+        "message": "Screen Recording is off for Rome Computer Use.",
+        "details": {
+          "missing": ["screen_recording"],
+          "guideOpened": true,
+          "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ"
+        }
+      }
+    },
+    {
+      "action": "computer.act",
+      "response": {
+        "ok": false,
+        "code": "lease_ended",
+        "message": "The lease ended: session_expired.",
+        "details": { "reason": "session_expired", "stopMark": "c3RvcC1tYXJrLTAwMDAwMQ" }
+      }
+    }
+  ],
+  "upgradeRequired": [
+    {
+      "action": "computer.scoped.request_access",
+      "args": {
+        "scope": { "scopeId": "chat:1" },
+        "connectionId": "8A0F4B9E-3C55-4C7B-9D7A-0B6E4D1F2A33"
+      }
+    },
+    { "action": "computer.request_access", "args": {} },
+    { "action": "computer.status", "args": {} },
+    { "action": "computer.bind", "args": { "window": 101 } }
+  ]
+}
