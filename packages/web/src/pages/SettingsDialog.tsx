@@ -80,7 +80,7 @@ export default function SettingsDialog({
       <div
         ref={section}
         tabIndex={-1}
-        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none"
+        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none scrollbar-hover-shown"
       >
         <SettingsBackContext.Provider value={back}>{children}</SettingsBackContext.Provider>
       </div>
