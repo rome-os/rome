@@ -214,8 +214,9 @@ export class ComputerUseHost {
   }
 
   /**
-   * The peer's helper connection. Only a call may stage and start the helper (`ensure`), so a
-   * `system.info` poll never installs anything on a Mac that has not used Computer Use.
+   * The peer's helper connection. Only a call may stage and start the helper and ask the person
+   * about Allow any caller (`ensure`), so a `system.info` poll never installs anything on a Mac
+   * that has not used Computer Use, and never raises a question.
    */
   private async connection(peer: Peer, ensure = true): Promise<HelperConnection> {
     if (peer.connection && !peer.connection.closed) return peer.connection;
@@ -241,7 +242,12 @@ export class ComputerUseHost {
       const ensureHelper = ensure ? this.deps.ensureHelper : undefined;
       if (ensureHelper && !(await ensureHelper()))
         throw new ComputerUseError("computer_use_helper_missing");
-      const options = { caller: this.deps.caller, locale: this.deps.locale?.() };
+      // Only a call may raise the Allow any caller question. A `system.info` poll or a watch never does.
+      const options: ConnectOptions = {
+        caller: this.deps.caller,
+        locale: this.deps.locale?.(),
+        ...(!ensure && { ask: false }),
+      };
       let connection: HelperConnection;
       try {
         connection = await this.deps.connect(options);

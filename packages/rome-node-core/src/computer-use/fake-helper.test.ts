@@ -145,6 +145,7 @@ describe("the fake helper against the helper wire fixture", () => {
     expect(outcomes).toEqual([
       ["r1", "reply"],
       ["r2", "reply"],
+      ["r3", "reply"],
       ["r4", "reply"],
       ["r5", "not_admitted"],
       ["r6", "not_admitted"],
@@ -184,6 +185,50 @@ describe("the fake helper against the helper wire fixture", () => {
   });
 });
 
+describe("the fake helper's Allow any caller question", () => {
+  let dir: string;
+  let helper: FakeHelper | undefined;
+  afterEach(async () => {
+    await helper?.close();
+    helper = undefined;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("asks only from a hello that may ask, at most once every 10 minutes", async () => {
+    dir = mkdtempSync(join(tmpdir(), "rome-cu-fake-"));
+    let clock = 0;
+    let answer: boolean | undefined;
+    const socketPath = join(dir, "run", "helper.sock");
+    helper = new FakeHelper({
+      socketPath,
+      now: () => clock,
+      marks: [wire.lease.mark],
+      authenticate: () => answer,
+    });
+    await helper.start();
+    const caller = { kind: "cli" as const, version: "1.0.0" };
+    const open = (ask?: boolean) =>
+      HelperConnection.open({ caller, socketPath, verifyPeer: async () => {}, ask });
+    answer = true;
+    await expect(open(false)).rejects.toMatchObject({ code: "not_admitted" });
+    expect(helper.asks).toBe(0);
+    // Nobody answers the first question, which is not a decline. The next hello within 10 minutes
+    // does not ask again.
+    answer = undefined;
+    await expect(open()).rejects.toMatchObject({ code: "not_admitted" });
+    expect(helper.asks).toBe(1);
+    answer = true;
+    clock += FAKE_HELPER_LIMITS.allowAnyCallerAskIntervalMs - 1;
+    await expect(open()).rejects.toMatchObject({ code: "not_admitted" });
+    expect(helper.asks).toBe(1);
+    clock += 1;
+    const connection = await open();
+    expect(connection.admittedVia).toBe("any_caller");
+    expect(helper.asks).toBe(2);
+    connection.close();
+  });
+});
+
 describe("the fake helper's conformance check", () => {
   const copy = () => structuredClone(wire) as unknown as Fixture;
 
@@ -206,7 +251,7 @@ describe("the fake helper's conformance check", () => {
         const limited = fixture.failures.find((failure) => failure.code === "rate_limited")!;
         (limited.message.error as Record<string, unknown>).retryAfterMs = 300_000;
       },
-      "failures[3]",
+      "failures[4]",
     ],
     [
       "an event",
@@ -243,7 +288,7 @@ describe("the fake helper's conformance check", () => {
         const message = { v: 2, id: "r9", ok: false, error: { code: "busy" } };
         fixture.failures.push({ id: "r9", code: "busy", message });
       },
-      "failures[5]: no scenario produces it",
+      "failures[6]: no scenario produces it",
     ],
   ])("fails when the fixture changes %s without the fake", async (_name, mutate, where) => {
     const fixture = copy();

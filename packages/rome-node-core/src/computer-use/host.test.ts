@@ -240,11 +240,39 @@ describe("callers the helper does not admit", () => {
   it("reports off and refuses calls with not_admitted", async () => {
     const computer = host({ kind: "cli", version: "1.0.0" });
     expect((await computer.info("core-1")).capability).toMatchObject({ state: "off" });
+    expect(helper.asks).toBe(0);
     clock += 10_000;
     expect(
       (await run(computer, "computer.windows", { protocol: 2, lease })).response,
     ).toMatchObject({ ok: false, error: { code: "not_admitted" } });
     expect(helper.asks).toBe(1);
+  });
+
+  it("asks about Allow any caller only for a window call, never for info or a watch", async () => {
+    await helper.close();
+    helper = new FakeHelper({
+      socketPath: join(dir, "run", "helper.sock"),
+      now: () => clock,
+      marks: [mark, nextMark],
+      authenticate: () => true,
+    });
+    await helper.start();
+    const computer = host({ kind: "cli", version: "1.0.0" });
+    for (let poll = 0; poll < 3; poll++) {
+      expect((await computer.info("core-1")).capability).toMatchObject({ state: "off" });
+      clock += 60_000;
+      expect(
+        (await run(computer, "computer.watch", { protocol: 2, after: mark })).response,
+      ).toMatchObject({ ok: false, error: { code: "not_admitted" } });
+      clock += 60_000;
+    }
+    expect(helper.asks).toBe(0);
+    expect(
+      (await run(computer, "computer.windows", { protocol: 2, lease })).response,
+    ).toMatchObject({ ok: true });
+    expect(helper.asks).toBe(1);
+    expect((await computer.info("core-1")).capability).toMatchObject({ state: "on" });
+    computer.disconnect();
   });
 
   it("names the helper when it answers in an older protocol", async () => {

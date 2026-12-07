@@ -173,7 +173,8 @@ export interface HelperState {
 }
 
 export interface RequestParams {
-  hello: { protocol: number; caller: Caller; locale?: string };
+  /** `ask: false` refuses an unadmitted caller without asking the person about Allow any caller. */
+  hello: { protocol: number; caller: Caller; locale?: string; ask?: false };
   state: undefined;
   allow_any_caller: { on: boolean };
   open_permission_guide: undefined;
@@ -482,10 +483,11 @@ function leased(params: unknown, rest: (others: JsonObject) => boolean): boolean
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "protocol", "caller", "locale") &&
+    hasOnlyKeys(params, "protocol", "caller", "locale", "ask") &&
     params.protocol === COMPUTER_USE_PROTOCOL &&
     isCaller(params.caller) &&
-    (params.locale === undefined || isNonemptyString(params.locale)),
+    (params.locale === undefined || isNonemptyString(params.locale)) &&
+    (params.ask === undefined || params.ask === false),
   state: (params) => params === undefined,
   allow_any_caller: (params) =>
     isObject(params) && hasOnlyKeys(params, "on") && typeof params.on === "boolean",

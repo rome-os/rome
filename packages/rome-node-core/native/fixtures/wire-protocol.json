@@ -23,6 +23,16 @@
       "message": { "v": 2, "id": "r2", "method": "state" }
     },
     {
+      "method": "hello",
+      "params": { "protocol": 2, "caller": { "kind": "cli", "version": "0.2.0" }, "ask": false },
+      "message": {
+        "v": 2,
+        "id": "r3",
+        "method": "hello",
+        "params": { "protocol": 2, "caller": { "kind": "cli", "version": "0.2.0" }, "ask": false }
+      }
+    },
+    {
       "method": "allow_any_caller",
       "params": { "on": false },
       "message": { "v": 2, "id": "r4", "method": "allow_any_caller", "params": { "on": false } }
@@ -165,6 +175,11 @@
     }
   ],
   "failures": [
+    {
+      "id": "r3",
+      "code": "not_admitted",
+      "message": { "v": 2, "id": "r3", "ok": false, "error": { "code": "not_admitted" } }
+    },
     {
       "id": "r5",
       "code": "not_admitted",

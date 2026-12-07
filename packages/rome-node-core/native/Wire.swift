@@ -78,6 +78,7 @@ struct Request {
         let protocolVersion: Int?
         let caller: Caller?
         let locale: String?
+        let ask: Bool?
         let on: Bool?
         let lease: LeaseClaim?
         let application: String?
@@ -102,7 +103,7 @@ struct Request {
 
         private enum CodingKeys: String, CodingKey {
             case protocolVersion = "protocol"
-            case caller, locale, on, lease, application, window, binding, screenshot, element, action, value
+            case caller, locale, ask, on, lease, application, window, binding, screenshot, element, action, value
             case x, y, toX, toY, button, clickCount, steps, deltaX, deltaY, modifiers, key, text
         }
     }

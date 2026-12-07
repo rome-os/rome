@@ -198,6 +198,18 @@ export async function fakeHelperMismatches(wire: WireFixture): Promise<string[]>
       );
     });
 
+    // A hello that must not ask refuses a caller nobody admitted, without a question.
+    await scenario({ authenticate: () => true }, async (helper, caller) => {
+      const passive = wire.requests.find((request) => request.message.id === "r3")?.message;
+      const from = passive ? caller.send(passive) : 0;
+      expect(
+        "failures",
+        failureAt("r3", "not_admitted"),
+        await caller.next((reply) => reply.id === "r3", from),
+      );
+      compare("asks after a hello that must not ask", helper.asks, 0);
+    });
+
     // A caller nobody admitted asks twice in a row, and the second ask is limited.
     await scenario({}, async (_helper, caller) => {
       await caller.call("first", "allow_any_caller", { on: true });

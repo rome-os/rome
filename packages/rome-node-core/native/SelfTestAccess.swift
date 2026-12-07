@@ -210,8 +210,10 @@ final class AccessFixture: @unchecked Sendable {
         return broker.finishWindowCall(ticket, method: method, error: error)
     }
 
-    func hello(_ id: UInt64, protocol version: Int = 2) throws -> [String: Any] {
-        try broker.hello(id, Self.request("hello", ["protocol": version, "caller": ["kind": "cli", "version": "0.2.0"]]).params)
+    func hello(_ id: UInt64, protocol version: Int = 2, ask: Bool? = nil) throws -> [String: Any] {
+        var params: [String: Any] = ["protocol": version, "caller": ["kind": "cli", "version": "0.2.0"]]
+        params["ask"] = ask
+        return try broker.hello(id, Self.request("hello", params).params)
     }
 }
 
@@ -253,7 +255,8 @@ extension SelfTest {
             if let on = params?["on"] as? Bool { try expect(request.params?.on == on, "\(request.method) carries on") }
             if request.method == "hello" {
                 try expect(request.params?.protocolVersion == helperProtocol && request.params?.caller?.kind == "cli" &&
-                           request.params?.locale == "en", "hello carries the protocol, caller and locale")
+                           request.params?.locale == params?["locale"] as? String && request.params?.ask == params?["ask"] as? Bool,
+                           "hello carries the protocol, caller, locale and ask")
             }
             if request.method == "act" {
                 try expect(request.params?.binding != nil && request.params?.action == "click" && request.params?.x == 40,
@@ -495,6 +498,17 @@ extension SelfTest {
     }
 
     func allowAnyCaller() throws {
+        let passive = AccessFixture()
+        passive.answer(.confirmed)
+        let watcher = passive.connect(romeApp: false)
+        try refuses("not_admitted", "a hello that must not ask") { _ = try passive.hello(watcher, ask: false) }
+        try refuses("not_admitted", "a second hello that must not ask") { _ = try passive.hello(passive.connect(romeApp: false), ask: false) }
+        try expect(passive.reasons.isEmpty && passive.settings == HelperSettings(), "a hello that must not ask raises no question")
+        try expect(try passive.hello(watcher)["via"] as? String == "any_caller" && passive.reasons.count == 1,
+                   "the same connection's asking hello still asks")
+        try expect(try passive.hello(passive.connect(romeApp: true), ask: false)["via"] as? String == "rome_app",
+                   "a hello that must not ask still admits an admitted caller")
+
         let access = AccessFixture()
         let script = access.connect(romeApp: false, executable: "/opt/tools/bin/agent-script")
         try refuses("not_admitted", "a cancelled question refuses the caller") { _ = try access.hello(script) }
@@ -539,6 +553,9 @@ extension SelfTest {
         try refuses("not_admitted", "an unanswered question refuses the caller") { _ = try fresh.hello(first) }
         try expect(!fresh.settings.declined, "an unanswered question is not a decline")
         fresh.answer(.confirmed)
+        try refuses("not_admitted", "a hello within 10 minutes of an unanswered question") { _ = try fresh.hello(fresh.connect(romeApp: false)) }
+        try expect(fresh.reasons.count == 1, "the hello limit counts for the whole helper")
+        fresh.advance(10 * 60)
         try expect(try fresh.hello(fresh.connect(romeApp: false))["via"] as? String == "any_caller" && fresh.reasons.count == 2,
                    "the first hello of a new connection asks and is admitted on confirmation")
 
