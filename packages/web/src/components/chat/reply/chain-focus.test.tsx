@@ -198,7 +198,7 @@ const mainEl = () => screen.getByTestId("main");
 const layer = () => document.querySelector<HTMLElement>("[data-chain-layer]");
 const bubbleIds = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("[data-message-part]")].map((b) => b.dataset.messagePart);
-const scrollerOf = () => document.querySelector<HTMLElement>("[data-chain-layer] > div")!;
+const scrollerOf = () => document.querySelector<HTMLElement>("[data-chain-scroller]")!;
 
 /** The page the server answers for the window of the chain around a2. */
 const page = (messages: ChatMessage[], edges: { hasOlder?: boolean; hasNewer?: boolean } = {}) => ({
@@ -339,7 +339,7 @@ describe("memory-first opening", () => {
     thread.mockReturnValueOnce(read.promise);
     const seen = renderChat();
     rs.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
-      const el = this.closest<HTMLElement>("[data-chain-layer] > div");
+      const el = this.closest<HTMLElement>("[data-chain-scroller]");
       const rows = seen.chain!.focus?.messages ?? [];
       const blank = el?.querySelector<HTMLElement>("[data-chain-top]")?.offsetHeight ?? 0;
       const heightOf = (m: ChatMessage) => (m.content === "expanded" ? 200 : 100);
@@ -587,7 +587,7 @@ describe("placing a chain", () => {
           offsets.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
         });
         rs.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
-          const scroller = this.closest<HTMLElement>("[data-chain-layer] > div");
+          const scroller = this.closest<HTMLElement>("[data-chain-scroller]");
           const blank = scroller?.querySelector<HTMLElement>("[data-chain-top]")?.offsetHeight ?? 0;
           const offset = scroller?.scrollTop ?? 0;
           if (this.hasAttribute("data-chain-content")) return rect(blank - offset, end);
@@ -651,7 +651,7 @@ describe("paging inside the layer", () => {
       offsets.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
     });
     rs.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function () {
-      const el = this.closest<HTMLElement>("[data-chain-layer] > div");
+      const el = this.closest<HTMLElement>("[data-chain-scroller]");
       const shift = blankOf(el, "top") - (el?.scrollTop ?? 0);
       const at = rows().findIndex(
         (m) => m.id === this.getAttribute("data-timeline-anchor")?.split(" ")[0],

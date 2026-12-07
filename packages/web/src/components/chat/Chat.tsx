@@ -55,6 +55,7 @@ import { usePresentationMode } from "@/lib/presentation-mode";
 import { extractFilesFromDataTransfer } from "@/lib/clipboard-files";
 import { useFileDropArea } from "@/hooks/use-file-drop-area";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { TraceDrawer, type TraceDrawerTarget } from "@/components/agent-trace/TraceDrawer";
 import { modelDisplayName } from "@/lib/model-display";
 import { senderFromIdentity } from "@/components/chat/SenderAvatar";
@@ -3101,11 +3102,15 @@ export function Chat({
                     on the bubbles. Padding sits inside the scroller's border box,
                     so the scrollbar does not move — only the content shifts. The
                     query MUST match ChatTimelineRail's visibility gate. */}
-                    <div
-                      ref={attachScroller}
-                      data-chat-scroller
-                      className={cn(
-                        "scrollbar-hover-shown relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+                    <ScrollArea
+                      className="min-h-0 flex-1"
+                      viewportRef={attachScroller}
+                      viewportProps={{ "data-chat-scroller": "" }}
+                      viewportClassName={cn(
+                        // The list grows to fill the pane and keeps the
+                        // composer's spacer at the bottom, so the content block
+                        // stays a full-height column.
+                        "relative overscroll-contain [&>div]:!flex [&>div]:min-h-full [&>div]:flex-col",
                         // Concierge has no timeline rail, so no lane for it. Its
                         // header floats over the messages, so the first one starts
                         // below it, and a jump to a message stops below it too.
@@ -3179,7 +3184,7 @@ export function Chat({
                         className="shrink-0"
                         style={{ height: floorHeight }}
                       />
-                    </div>
+                    </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
                     <AskRomeSelection root={chain.focus ? null : scrollerEl} />
                     {chain.focus ? (
