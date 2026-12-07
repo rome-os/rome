@@ -89,6 +89,10 @@ interface Managed {
   session: SetupSession;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
+  /** The dashboard origin the latest start came from. The OAuth return leg
+   *  lands on the instance's public origin; when that is another origin, the
+   *  callback sends the guardian back here. */
+  returnOrigin?: string;
   /** A redirect state this setup owned, kept past the moment the session stops
    *  advertising it — cancellation erases the URL, and an accepted leg moves the
    *  session off `awaiting-redirect`. Either way the correlation is the only
@@ -154,7 +158,7 @@ export class SetupManager {
   start(
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean; startedBy?: string } = {},
+    opts: { force?: boolean; startedBy?: string; returnOrigin?: string } = {},
   ): Promise<SetupStart> {
     const key = keyOfTarget(target, grant);
     return this.#startMutex.runExclusive(key, () => this.#startLocked(key, target, grant, opts));
@@ -164,7 +168,7 @@ export class SetupManager {
     key: string,
     target: SetupTarget,
     grant: string,
-    opts: { force?: boolean; startedBy?: string },
+    opts: { force?: boolean; startedBy?: string; returnOrigin?: string },
   ): Promise<SetupStart> {
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -172,6 +176,9 @@ export class SetupManager {
         await this.#cancelManaged(existing);
         // Leave it reachable by cid for a final poll; it is no longer active.
       } else {
+        // The guardian is now on the page that re-attached.
+        if (opts.returnOrigin) existing.returnOrigin = opts.returnOrigin;
+        else delete existing.returnOrigin;
         return { cid: existing.cid, state: existing.session.state, reattached: true };
       }
     }
@@ -193,6 +200,7 @@ export class SetupManager {
       grant,
       session,
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
+      ...(opts.returnOrigin ? { returnOrigin: opts.returnOrigin } : {}),
     };
     this.#byKey.set(key, managed);
     this.#byCid.set(cid, managed);
@@ -266,16 +274,21 @@ export class SetupManager {
    * so a plain reload is enough to hit it: mid-redemption the two paths race,
    * and the guardian can be shown a failure while the credential lands.
    *
-   * Returns `{ cid, connectionKind, outcome }` for the setup that owns the state (live,
+   * Returns `{ cid, connectionKind, returnOrigin, outcome }` for the setup that owns the state (live,
    * finished, or cancelled), or `null` when none does (unknown/expired, or a
    * flow that never started a setup). `connectionKind` names the connection the leg
    * belongs to, so the browser can return to that connection's own page rather
-   * than a fixed destination.
+   * than a fixed destination, on the origin it started from (`returnOrigin`).
    */
   provideReturnByState(
     state: string,
     payload: Record<string, string>,
-  ): { cid: string; connectionKind: string; outcome: Promise<SetupInputOutcome> } | null {
+  ): {
+    cid: string;
+    connectionKind: string;
+    returnOrigin?: string;
+    outcome: Promise<SetupInputOutcome>;
+  } | null {
     let owner: Managed | null = null;
     for (const managed of this.#byCid.values()) {
       const current = managed.session.state;
@@ -287,6 +300,7 @@ export class SetupManager {
         return {
           cid: managed.cid,
           connectionKind: managed.target.connectionKind,
+          ...(managed.returnOrigin ? { returnOrigin: managed.returnOrigin } : {}),
           outcome: managed.session.provideReturn(payload),
         };
       }
@@ -297,6 +311,7 @@ export class SetupManager {
       return {
         cid: owner.cid,
         connectionKind: owner.target.connectionKind,
+        ...(owner.returnOrigin ? { returnOrigin: owner.returnOrigin } : {}),
         outcome: Promise.resolve({
           accepted: false,
           reason:

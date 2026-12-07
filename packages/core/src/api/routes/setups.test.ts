@@ -684,6 +684,39 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     expect(grant?.profile).toEqual({ login: "octocat" });
   });
 
+  it("returns the leg to the dashboard origin the start was made on, and only that one", async () => {
+    const { app } = oauthHarness();
+    const start = (returnOrigin: string, origin: string) =>
+      app.request("/connections/github/grants/user/setup", {
+        method: "POST",
+        headers: { ...SAME_ORIGIN, origin },
+        body: JSON.stringify({ returnOrigin }),
+      });
+
+    // A start that names an origin other than the page it came from keeps none.
+    expect((await start("https://elsewhere.example", "http://127.0.0.1:4141")).status).toBe(200);
+    // A re-attach from the page itself records it.
+    await start("http://127.0.0.1:4141", "http://127.0.0.1:4141");
+
+    const ret = await deliverReturn(app, { state: "st-oauth-1", handoff: "h1" });
+    expect(await ret.json()).toMatchObject({
+      matched: true,
+      connectionKind: "github",
+      returnOrigin: "http://127.0.0.1:4141",
+    });
+  });
+
+  it("names no return origin for a start that sent a mismatched one", async () => {
+    const { app } = oauthHarness();
+    await app.request("/connections/github/grants/user/setup", {
+      method: "POST",
+      headers: { ...SAME_ORIGIN, origin: "http://127.0.0.1:4141" },
+      body: JSON.stringify({ returnOrigin: "https://elsewhere.example" }),
+    });
+    const ret = await deliverReturn(app, { state: "st-oauth-1", handoff: "h1" });
+    expect((await ret.json()) as Record<string, unknown>).not.toHaveProperty("returnOrigin");
+  });
+
   it("keeps ownership of a delivered return leg so a reload cannot reach sign-in (AC2)", async () => {
     let redeemCount = 0;
     const { app, registry } = oauthHarness({
