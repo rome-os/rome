@@ -230,7 +230,9 @@ export function ConnectionsSection({
         );
 
   // Each tile under Add connects in place. Shopify offers two ways in, its
-  // install page or the guardian's own app, so its Connect opens its detail.
+  // install page or the guardian's own app, and a card of several accounts
+  // (Telegram's bot and personal account) asks which one, so their Connect
+  // opens the detail.
   const renderTile = (card: ConnectionCard) =>
     cardSlot(
       card.route,
@@ -242,7 +244,7 @@ export function ConnectionsSection({
         {/* A service the host cannot offer says so instead of offering a connect. */}
         {card.connect?.available === false ? (
           <StatusIndicator card={card} />
-        ) : card.service === "shopify" ? (
+        ) : card.service === "shopify" || card.slots.length > 1 ? (
           <Button
             type="button"
             size="sm"
