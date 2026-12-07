@@ -324,6 +324,7 @@ export class AgentRunner {
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.resumeRoutineId ? { resumeRoutineId: params.resumeRoutineId } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
+        ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
       },
     );
     held.submitted = true;

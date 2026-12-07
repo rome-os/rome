@@ -21,6 +21,12 @@ export interface ModelAccountReport {
   requiresChatgptCredits?: boolean;
   /** When the usage limit ends, stated or assumed. Set only in usage_limit_reached. */
   usageLimitUntil?: string;
+  /**
+   * The limit is held from a refusal or an earlier read, and the usage could
+   * not be read to confirm it, as when the provider's token expired while no
+   * turn ran. Set only in usage_limit_reached.
+   */
+  usageLimitUnconfirmed?: true;
   /** The account's reports the availability was read off, kept as read. */
   account: ModelAccountStatus;
   usage?: ModelAccountUsage;
@@ -39,7 +45,30 @@ export type ModelAccountReports = Partial<Record<ProviderId, ModelAccountReport>
 export function currentReport(remembered: ModelAccountReport, now: Date): ModelAccountReport {
   if (remembered.state !== "usage_limit_reached") return remembered;
   if (Date.parse(remembered.usageLimitUntil ?? "") > now.getTime()) return remembered;
-  const { usageLimitUntil: _ended, ...rest } = remembered;
+  return liftLimit(remembered);
+}
+
+/**
+ * The reports as a turn that checks an unconfirmed usage limit reads them: a
+ * limit the account cannot confirm reads as available, any other report as it is.
+ */
+export function withUnconfirmedLimitsLifted(reports: ModelAccountReports): ModelAccountReports {
+  const lifted: ModelAccountReports = {};
+  for (const [provider, report] of Object.entries(reports) as Array<
+    [ProviderId, ModelAccountReport]
+  >) {
+    lifted[provider] = usageLimitUnconfirmed(report) ? liftLimit(report) : report;
+  }
+  return lifted;
+}
+
+/** The report holds a usage limit its account could not confirm with a usage read. */
+export function usageLimitUnconfirmed(report: ModelAccountReport | undefined): boolean {
+  return report?.state === "usage_limit_reached" && report.usageLimitUnconfirmed === true;
+}
+
+function liftLimit(report: ModelAccountReport): ModelAccountReport {
+  const { usageLimitUntil: _until, usageLimitUnconfirmed: _unconfirmed, ...rest } = report;
   return { ...rest, state: "available" };
 }
 

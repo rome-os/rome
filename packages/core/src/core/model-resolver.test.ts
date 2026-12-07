@@ -631,6 +631,134 @@ describe("ModelResolver", () => {
     });
   });
 
+  describe("a usage limit the account cannot confirm", () => {
+    const unconfirmed = () => ({
+      anthropic: { ...reportOf("usage_limit_reached"), usageLimitUnconfirmed: true as const },
+    });
+    const exact = {
+      kind: "exact" as const,
+      providerId: "anthropic" as const,
+      model: "claude-sonnet-5",
+    };
+
+    it("runs a turn the guardian asked for to check it, and holds the check until it ends", async () => {
+      const r = resolver(unconfirmed());
+      const checking = await r.resolve({ ...exact, unconfirmedLimit: "check" });
+      expect(checking).toMatchObject({ modelProvider: claude, model: "claude-sonnet-5" });
+      expect(checking.endLimitCheck).toBeTypeOf("function");
+
+      // One check per provider at a time: a second asked meanwhile is refused.
+      await expect(r.resolve({ ...exact, unconfirmedLimit: "check" })).rejects.toMatchObject({
+        reason: "quota_exhausted",
+      });
+      checking.endLimitCheck?.();
+      await expect(r.resolve({ ...exact, unconfirmedLimit: "check" })).resolves.toMatchObject({
+        modelProvider: claude,
+      });
+    });
+
+    it("keeps refusing background turns", async () => {
+      await expect(resolver(unconfirmed()).resolve(exact)).rejects.toMatchObject({
+        code: "model_provider_unavailable",
+        reason: "quota_exhausted",
+      });
+    });
+
+    it("lets a session open past it without holding a check", async () => {
+      const r = resolver(unconfirmed());
+      const opened = await r.resolve({ ...exact, unconfirmedLimit: "pass" });
+      expect(opened.endLimitCheck).toBeUndefined();
+      await expect(r.resolve({ ...exact, unconfirmedLimit: "check" })).resolves.toMatchObject({
+        modelProvider: claude,
+      });
+    });
+
+    it("keeps refusing a guardian's turn while the usage read confirms the limit", async () => {
+      await expect(
+        resolver({ anthropic: reportOf("usage_limit_reached") }).resolve({
+          ...exact,
+          unconfirmedLimit: "check",
+        }),
+      ).rejects.toMatchObject({ reason: "quota_exhausted" });
+    });
+
+    it("holds no check for a provider that is available", async () => {
+      const resolved = await resolver().resolve({ ...exact, unconfirmedLimit: "check" });
+      expect(resolved.endLimitCheck).toBeUndefined();
+    });
+
+    it("sends a guardian's turn to a provider that runs before one still to be checked", async () => {
+      // Without a default, Codex comes first in the order, but its limit is
+      // unconfirmed while Claude plainly runs.
+      const r = resolver({
+        openai: { ...reportOf("usage_limit_reached"), usageLimitUnconfirmed: true as const },
+      });
+      const resolved = await r.resolve({ kind: "tier", tier: "large", unconfirmedLimit: "check" });
+      expect(resolved).toMatchObject({ modelProvider: claude });
+      expect(resolved.endLimitCheck).toBeUndefined();
+    });
+  });
+
+  it("lets a guardian's turn past a limit an expired token hides, and its success frees the rest", async () => {
+    let now = Date.parse("2026-12-05T15:00:00.000Z");
+    // The CLI's token expired while the limit was held: usage reads as null.
+    const claudeAccount = new ClaudeAccount({
+      env: {},
+      readCliStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }),
+      readUsage: async () => null,
+      now: () => now,
+    });
+    const codexAccount: ModelAccount = {
+      report: async () => ({ state: "unauthorized", account: { loggedIn: false } }),
+      onChanged: () => () => {},
+      close: () => {},
+    };
+    const accounts = createModelAccounts({
+      accounts: { openai: codexAccount, anthropic: claudeAccount },
+      startRefresh: false,
+      refreshIntervalMs: null,
+      now: () => new Date(now),
+    });
+    const r = createModelResolver({ providers: [claude, codex], accounts });
+    const request = {
+      kind: "exact" as const,
+      providerId: "anthropic" as const,
+      model: "claude-sonnet-5-5",
+    };
+    claudeAccount.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    now += 8 * 60 * 60 * 1000;
+    await accounts.refresh("anthropic");
+    expect(accounts.read().anthropic).toMatchObject({ usageLimitUnconfirmed: true });
+
+    // A background turn stays refused; the guardian's Retry runs.
+    await expect(r.resolve(request)).rejects.toMatchObject({ reason: "quota_exhausted" });
+    const retry = await r.resolve({ ...request, unconfirmedLimit: "check" });
+    expect(retry.modelProvider).toBe(claude);
+
+    // The turn ran: the account says so, and the next read finds Claude available.
+    const refreshed = new Promise<void>((resolve) =>
+      accounts.onChanged((provider, change) => {
+        if (provider === "anthropic" && change === "refreshed") resolve();
+      }),
+    );
+    // The provider answered the checking turn: the rest runs while it goes on.
+    claudeAccount.servedTurn(now);
+    await refreshed;
+    expect(accounts.read().anthropic?.state).toBe("available");
+    await expect(r.resolve(request)).resolves.toMatchObject({ modelProvider: claude });
+
+    // A new refusal while the checking turn still runs: its check no longer
+    // holds the provider, so the guardian's next turn may check again.
+    now += 60_000;
+    claudeAccount.refusedTurn({ kind: "usage", until: "2026-12-09T01:59:00.000Z" });
+    await accounts.refresh("anthropic");
+    await expect(r.resolve({ ...request, unconfirmedLimit: "check" })).resolves.toMatchObject({
+      modelProvider: claude,
+    });
+    retry.endLimitCheck?.();
+    accounts.close();
+  });
+
   it("serves an exact Claude request once usage-derived exhaustion resets, even while usage probes fail", async () => {
     const now = Date.parse("2026-10-11T12:00:00.000Z");
     const resetsAt = new Date(now + 60 * 60 * 1000).toISOString();

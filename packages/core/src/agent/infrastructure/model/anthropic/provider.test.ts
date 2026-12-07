@@ -331,6 +331,35 @@ describe("AnthropicProvider", () => {
       }
     }
 
+    it("tells the account at the provider's first answer, before the turn ends", async () => {
+      const order: string[] = [];
+      const servedTurn = rs.fn((_sentAt: number) => {
+        order.push("served");
+      });
+      scripted(async function* (sent) {
+        const prompt = await sent();
+        // The SDK's synthetic message for a failed API call is no answer.
+        yield { ...say("API Error: 500", prompt.uuid), uuid: "u-error", error: "server_error" };
+        order.push("error");
+        yield say("working", prompt.uuid);
+        order.push("first answer");
+        yield say("still working", prompt.uuid);
+        order.push("result");
+        yield result("done", [prompt.uuid], "human");
+      });
+      const sentBefore = Date.now();
+      const session = await new AnthropicProvider({
+        account: { refusedTurn: rs.fn(), servedTurn },
+      }).openSession(buildParams());
+      await session.sendUserInput({ text: "go", inputId: SENT });
+      await nextTurn(session.events[Symbol.asyncIterator]());
+      await session.close();
+
+      expect(order).toEqual(["error", "served", "first answer", "result"]);
+      expect(servedTurn).toHaveBeenCalledTimes(1);
+      expect(servedTurn.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(sentBefore);
+    });
+
     it("answers a resumed prompt with its own result, past the SDK's empty one (#510)", async () => {
       scripted(async function* (sent) {
         const prompt = await sent();

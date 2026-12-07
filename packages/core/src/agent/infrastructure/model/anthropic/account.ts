@@ -123,7 +123,10 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
     if (usage && usageShowsCapacity(usage) && this.refusal) {
       if (usageReadClearsRefusal(this.refusal, readAt)) this.refusal = undefined;
     }
-    this.last = accountReport(status, usage, this.heldRefusal(), this.now(), this.last);
+    // Its served turn ends a limit (servedTurn), so a limit it cannot read may be checked.
+    this.last = accountReport(status, usage, this.heldRefusal(), this.now(), this.last, {
+      unconfirmable: true,
+    });
     this.refusal = refusalAfterReport(this.refusal, this.last);
     return this.last;
   }
@@ -234,6 +237,25 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
     if (refusal.kind === "usage") {
       this.refusal = usageRefusalAt(refusal, this.now());
     }
+    this.emitChanged();
+  }
+
+  /**
+   * The provider answered a turn, so the limit held is over. The turn also
+   * renewed the CLI's token, so the read this asks for can see the usage
+   * again. A turn sent before the refusal says nothing about it: the
+   * provider may answer a request it took before the limit.
+   */
+  servedTurn(sentAt: number): void {
+    const limited = this.last?.state === "usage_limit_reached";
+    if (!this.refusal && !limited) return;
+    if (this.refusal && sentAt < this.refusal.refusedAt) return;
+    this.refusal = undefined;
+    if (this.last && limited) {
+      const { usageLimitUntil: _until, usageLimitUnconfirmed: _unconfirmed, ...rest } = this.last;
+      this.last = { ...rest, state: "available" };
+    }
+    log.info("Claude ran a turn: the usage limit held is over");
     this.emitChanged();
   }
 

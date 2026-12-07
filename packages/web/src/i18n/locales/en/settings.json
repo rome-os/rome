@@ -892,12 +892,15 @@
       "connected": "Connected",
       "notConnected": "Not connected",
       "needsReauth": "Needs re-login",
+      "quotaUsedUp": "Quota used up",
+      "quotaUnknown": "Quota status unknown",
       "apiKeyActive": "API key active",
       "apiKeyNeedsUpdate": "API key needs update",
       "signedInWith": "Signed in with <1>{{method}}</1>",
       "signedIn": "Signed in",
       "justNow": "just now"
     },
+    "quotaUnknownNote": "{{provider}} reached its usage limit, and its usage can't be read right now to tell whether the limit is over. Retry in a chat, or send a message, to check.",
     "authSource": {
       "environmentApiKey": "Environment API key"
     },
