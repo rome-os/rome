@@ -320,7 +320,7 @@ describe("TileConnect", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
     let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
     fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
