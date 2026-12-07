@@ -37,6 +37,8 @@ function options() {
     if (tool === "/usr/bin/ditto") {
       expect(args[0]).toBe("--noqtn");
       await fs.cp(args[1], path, { recursive: true });
+    } else if (tool === "/usr/bin/xattr") {
+      expect(args.slice(0, -1)).toEqual(["-dr", "com.apple.quarantine"]);
     } else if (tool === "/usr/bin/codesign") {
       expect(args.slice(0, -1)).toEqual([
         "--verify",
@@ -74,8 +76,15 @@ afterEach(async () => {
 });
 
 it("stages a first copy without quarantine and makes its icon readable", async () => {
-  await expect(stageHelper(options())).resolves.toEqual({ path: stagedPath, replaced: true });
+  const install = options();
+  await expect(stageHelper(install)).resolves.toEqual({ path: stagedPath, replaced: true });
   expect(await build(stagedPath)).toBe("5");
+  // The copy is published under the staged path, so the quarantine flag is dropped from the copy.
+  const tools = install.execFile.mock.calls.map(([tool]) => tool);
+  expect(tools.indexOf("/usr/bin/xattr")).toBeGreaterThan(tools.indexOf("/usr/bin/ditto"));
+  expect(
+    install.execFile.mock.calls.find(([tool]) => tool === "/usr/bin/xattr")?.[1].at(-1),
+  ).toMatch(new RegExp(`/${APP_NAME}$`));
   expect((await fs.stat(join(stagedPath, "Contents/Resources/icon.icns"))).mode & 0o777).toBe(
     0o644,
   );

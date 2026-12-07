@@ -212,8 +212,10 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     try {
       const copy = join(tempDir, APP_NAME);
       // A template inside a downloaded app carries the quarantine flag, which would make
-      // Gatekeeper ask about the helper on its first start.
+      // Gatekeeper ask about the helper on its first start. `ditto --noqtn` keeps it on macOS 26,
+      // so the copy also drops it explicitly.
       await execFile("/usr/bin/ditto", ["--noqtn", templatePath, copy]);
+      await execFile("/usr/bin/xattr", ["-dr", "com.apple.quarantine", copy]);
       await makeReadable(copy);
       const copied = await identity(copy);
       if (copied.build !== template.build || copied.version !== template.version) {
