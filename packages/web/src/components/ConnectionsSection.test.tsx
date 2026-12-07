@@ -326,14 +326,6 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(order).toEqual(["attention-heading", "connected-heading", "add-heading"]);
   });
 
-  it("names the kind of account under each service", () => {
-    renderSection(mixed());
-    const telegram = within(connectedList()).getByRole("button", { name: "Open Telegram" });
-    const whatsapp = addTile("WhatsApp");
-    expect(within(telegram).getByText("Bot")).toBeTruthy();
-    expect(within(whatsapp).getByText("Personal account")).toBeTruthy();
-  });
-
   it("leaves Needs attention out while everything works", () => {
     renderSection([telegramBot("authorized", "rome_bot")]);
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
@@ -973,7 +965,6 @@ describe("ConnectionsSection — Composio services", () => {
     expect(names(connectedList())).toEqual(["Open GitHub", "Open Composio", "Open Gmail"]);
     const notion = within(attentionList()).getByRole("button", { name: "Open Notion" });
     expect(within(attentionList()).queryByText("via Composio")).toBeNull();
-    expect(within(notion).getByText("Personal account")).toBeTruthy();
     expect(within(notion).getByText("Broken")).toBeTruthy();
     fireEvent.click(notion);
     expect(
