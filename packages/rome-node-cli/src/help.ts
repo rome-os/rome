@@ -6,7 +6,7 @@ Usage:
 
 Commands:
   connect          Keep this computer online as a remote executor.
-  computer-use setup  Open the macOS permission guide for Rome Computer Use.
+  computer-use     Set up Rome Computer Use on this Mac and turn it on or off.
   web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
   auth status      Report local caller configuration without revealing the token.
@@ -32,12 +32,24 @@ Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
 const commands: Record<string, string> = {
-  "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
+  "computer-use": `Usage:
+  rome-node computer-use setup [--locale <tag>]
+  rome-node computer-use on
+  rome-node computer-use off
+  rome-node computer-use allow-any-caller on|off
 
-Open the Rome Computer Use permission guide on this Mac.
-The guide opens System Settings and shows how to grant Accessibility and
-Screen Recording to Rome Computer Use. By default it starts at the first
-missing permission and uses the system language.
+Rome Computer Use is the signed helper that sees and operates windows on this
+Mac. One copy runs for each Mac user, shared with the Rome app.
+
+setup             Install or update the helper, turn Computer Use on, and open the
+                  macOS permission guide if Accessibility or Screen Recording is
+                  missing. --locale sets the guide's language.
+on, off           Turn Computer Use on or off on this Mac. Off needs nothing.
+allow-any-caller  The helper admits the Rome app by its signature, and any other
+                  program, including rome-node, only while Allow any caller is on.
+                  Turning it on asks for Touch ID or your login password. After a
+                  cancel, rome-node can ask again at most once every 10 minutes.
+                  Turning it off needs nothing.
 `,
   watch: `Usage: rome-node watch
 
@@ -220,11 +232,12 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-On a Mac with Window Control:
-  computer.request_access  Request local approval or reopen the approved permission guide.
-  computer.status          Read the current state. Pass {requestId} to follow one request.
-  computer.windows         List windows after the request reaches authorized.
-  computer.bind            Bind a window by its numeric ID after authorization.
+On a Mac with Window Control, every call carries {protocol: 2}, and every
+call but computer.watch carries a lease {chat, turn, message, mark}:
+  computer.windows   List windows. The first call that touches a window takes the lease.
+  computer.bind      Bind a window by its numeric ID.
+  computer.release   End the lease.
+  computer.watch     Read the helper's stop mark. Pass {after} to wait for a new one.
 
 exec arguments:
   command      Required nonempty executable name or path.
@@ -371,7 +384,7 @@ Environment:
 export function commandHelp(positionals: string[], explicitTopic: boolean): string {
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
-  if (topic === "computer-use") return commands["computer-use setup"];
+  if (positionals[0] === "computer-use") return commands["computer-use"];
   if (Object.hasOwn(commands, topic)) return commands[topic];
   if (
     positionals[0] === "daemon" &&

@@ -1,125 +1,125 @@
 import { execFile as nodeExecFile } from "node:child_process";
-import { constants, existsSync } from "node:fs";
+import { constants } from "node:fs";
 import * as files from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
   APP_NAME,
-  type EnsureComputerUseHelper,
-  hasStagedHelperDirectory,
-  RELEASE_SIGNING_REQUIREMENT,
+  HELPER_EXECUTABLE,
+  HELPER_REQUIREMENT,
+  helperHome,
   stagedHelperPath,
-} from "@rome-os/node-core/host";
-import { parseCdhash } from "./app-shims/bundle";
+} from "./paths.js";
 
 const lsregister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 const stagingPrefix = ".Rome Computer Use.staging-";
 const backupPrefix = ".Rome Computer Use.old-";
-const executable = "Contents/MacOS/RomeComputerUse";
 const defaultStaleCleanupMs = 5 * 60_000;
-
-const AT_FDCWD = -2;
-const RENAME_SWAP = 2;
-const RENAME_EXCL = 4;
 
 const execFileAsync = promisify(nodeExecFile);
 
+/** Moves a finished copy to the staged path. `replace` says whether a copy is already there. */
 export type PublishBundle = (
   source: string,
   destination: string,
   replace: boolean,
 ) => void | Promise<void>;
 
+export type RunTool = (
+  tool: string,
+  args: string[],
+  options: { timeout: number; killSignal: "SIGKILL"; encoding: "utf8" },
+) => Promise<{ stdout: string; stderr: string }>;
+
 export interface StagingOptions {
-  templatePath: string;
-  stagedPath?: string;
+  /** The helper this program ships, copied to the staged path. Without it, only a staged copy runs. */
+  templatePath?: string;
   homeDir?: string;
   platform?: NodeJS.Platform;
-  fs?: Pick<typeof files, "access" | "chmod" | "lstat" | "mkdir" | "mkdtemp" | "readdir" | "rm">;
-  execFile?: (
-    tool: string,
-    args: string[],
-    options: { timeout: number; killSignal: "SIGKILL"; encoding: "utf8" },
-  ) => Promise<{ stdout: string; stderr: string }>;
+  fs?: Pick<
+    typeof files,
+    "access" | "chmod" | "lstat" | "mkdir" | "mkdtemp" | "readdir" | "rename" | "rm"
+  >;
+  execFile?: RunTool;
   publish?: PublishBundle;
   commandTimeoutMs?: number;
   staleCleanupMs?: number;
-  onReadyChange?: () => void;
   log: { warn(message: string): void; error(message: string): void };
 }
 
-let darwinRenameatx:
-  | ((fromFd: number, from: string, toFd: number, to: string, flags: number) => number)
-  | undefined;
-
-// Atomic bundle publish via Darwin renameatx_np so the staged path is never missing during updates.
-function darwinPublish(source: string, destination: string, replace: boolean): void {
-  const koffi = require("koffi") as typeof import("koffi");
-  darwinRenameatx ??= koffi
-    .load(null)
-    .func("int renameatx_np(int, const char *, int, const char *, unsigned int)");
-  const primary = replace ? RENAME_SWAP : RENAME_EXCL;
-  if (darwinRenameatx(AT_FDCWD, source, AT_FDCWD, destination, primary) === 0) return;
-  let errno = koffi.errno();
-  const fallback =
-    !replace && errno === koffi.os.errno.EEXIST
-      ? RENAME_SWAP
-      : replace && errno === koffi.os.errno.ENOENT
-        ? RENAME_EXCL
-        : undefined;
-  if (fallback !== undefined) {
-    if (darwinRenameatx(AT_FDCWD, source, AT_FDCWD, destination, fallback) === 0) return;
-    errno = koffi.errno();
-  }
-  throw new Error(`renameatx_np failed (errno ${errno})`);
+export interface StagedHelper {
+  path: string;
+  /** The staged copy changed in this run, so a running helper is an older build. */
+  replaced: boolean;
 }
 
-export function createStagedComputerUseHelper(options: StagingOptions & { stagedPath: string }) {
-  let state: "pending" | "ready" | "failed" = "pending";
-  const hasTemplate = () =>
-    existsSync(join(options.templatePath, executable)) &&
-    existsSync(join(options.templatePath, "Contents/Info.plist"));
-  const helperReady = () =>
-    state === "ready" &&
-    hasStagedHelperDirectory(options.stagedPath) &&
-    existsSync(join(options.stagedPath, executable)) &&
-    existsSync(join(options.stagedPath, "Contents/Info.plist"));
-  const helperAvailable = () => (state === "pending" ? hasTemplate() : helperReady());
-  const ensureHelper: EnsureComputerUseHelper = async (callOptions) => {
-    const wasAvailable = helperAvailable();
-    if (!callOptions?.force && helperReady()) return true;
-    // A copied executable can appear before its permissions and registration are ready.
-    if (state === "ready") state = "failed";
-    const next = await stageComputerUseHelper(options);
-    state = next ? "ready" : "failed";
-    if (helperAvailable() !== wasAvailable) options.onReadyChange?.();
-    return next;
-  };
-  return { ensureHelper, helperReady, helperAvailable };
+/** The helper inside this package's optional platform package, if it is installed. */
+export function packagedHelperPath(): string | undefined {
+  // esbuild replaces import.meta with an empty object in Desktop's CJS bundle.
+  if (typeof import.meta.url !== "string") return;
+  try {
+    const manifest = createRequire(import.meta.url).resolve(
+      "@rome-os/node-core-darwin-arm64/package.json",
+    );
+    return join(dirname(manifest), "dist", "native", APP_NAME);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error;
+  }
 }
 
 // Concurrent calls in the same process share one staging run.
-const staging = new Map<string, Promise<boolean>>();
+const staging = new Map<string, Promise<StagedHelper>>();
 
-export function stageComputerUseHelper(options: StagingOptions): Promise<boolean> {
-  if ((options.platform ?? process.platform) !== "darwin") return Promise.resolve(false);
-  const path = options.stagedPath ?? stagedHelperPath(options.homeDir);
+/**
+ * Copies the template helper to `~/.rome-computer-use` unless the staged copy is the same or a
+ * higher build, so the Rome app and the command line never downgrade each other's helper. Rejects
+ * when no signed copy is left at the staged path.
+ */
+export function stageHelper(options: StagingOptions): Promise<StagedHelper> {
+  if ((options.platform ?? process.platform) !== "darwin")
+    return Promise.reject(new Error("The Computer Use helper runs on macOS"));
+  const path = stagedHelperPath(options.homeDir);
   const active = staging.get(path);
   if (active) return active;
-  const result = syncHelper(options, path)
-    .catch((error) => {
-      options.log.error(`Computer Use helper unavailable at ${path}: ${error}`);
-      return false;
-    })
-    .finally(() => staging.delete(path));
+  const result = syncHelper(options, path).finally(() => staging.delete(path));
   staging.set(path, result);
   return result;
 }
 
-async function syncHelper(options: StagingOptions, stagedPath: string): Promise<boolean> {
-  const { templatePath, log, fs = files, publish = darwinPublish } = options;
-  const parent = dirname(stagedPath);
+/** Swaps without a moment where the staged path is missing when the caller can, by two renames otherwise. */
+async function renamePublish(
+  fs: NonNullable<StagingOptions["fs"]>,
+  source: string,
+  destination: string,
+  replace: boolean,
+): Promise<void> {
+  if (!replace) {
+    await fs.rename(source, destination);
+    return;
+  }
+  const previous = join(dirname(source), "previous");
+  await fs.rename(destination, previous);
+  try {
+    await fs.rename(source, destination);
+  } catch (error) {
+    await fs.rename(previous, destination);
+    throw error;
+  }
+}
+
+function buildNumber(value: unknown): number | undefined {
+  return typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : undefined;
+}
+
+async function syncHelper(options: StagingOptions, stagedPath: string): Promise<StagedHelper> {
+  const { templatePath, log, fs = files } = options;
+  const publish =
+    options.publish ??
+    ((source: string, destination: string, replace: boolean) =>
+      renamePublish(fs, source, destination, replace));
+  const parent = helperHome(options.homeDir);
   const uid = process.getuid!();
   const staleCleanupMs = options.staleCleanupMs ?? defaultStaleCleanupMs;
 
@@ -129,14 +129,6 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
       killSignal: "SIGKILL",
       encoding: "utf8",
     });
-  }
-
-  async function ownedDirectory(path: string) {
-    const info = await fs.lstat(path);
-    if (!info.isDirectory() || info.uid !== uid) {
-      throw new Error(`Unsafe helper directory: ${path}`);
-    }
-    return info;
   }
 
   async function setMode(path: string, directory: boolean) {
@@ -168,7 +160,7 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
         throw new Error(`Invalid helper: ${directory}`);
       }
     }
-    const binary = join(app, executable);
+    const binary = join(app, HELPER_EXECUTABLE);
     if (!(await fs.lstat(binary)).isFile()) {
       throw new Error(`Invalid helper executable: ${binary}`);
     }
@@ -177,19 +169,13 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
       "--verify",
       "--deep",
       "--strict",
-      `-R=${RELEASE_SIGNING_REQUIREMENT}`,
+      `-R=${HELPER_REQUIREMENT}`,
       app,
     ]);
   }
 
   async function identity(app: string) {
     await verify(app);
-    const { stdout, stderr } = await execFile("/usr/bin/codesign", [
-      "--display",
-      "--verbose=3",
-      app,
-    ]);
-    const cdhash = parseCdhash(`${stderr}\n${stdout}`);
     const plist = await execFile("/usr/bin/plutil", [
       "-convert",
       "json",
@@ -197,37 +183,40 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
       "-",
       join(app, "Contents/Info.plist"),
     ]);
-    const { CFBundleVersion: build, CFBundleShortVersionString: version } = JSON.parse(
-      plist.stdout,
-    );
-    if (!cdhash || typeof build !== "string" || !build || typeof version !== "string" || !version) {
+    const { CFBundleVersion, CFBundleShortVersionString: version } = JSON.parse(plist.stdout);
+    const build = buildNumber(CFBundleVersion);
+    if (build === undefined || typeof version !== "string" || !version) {
       throw new Error(`Invalid helper identity: ${app}`);
     }
-    return { cdhash, build, version };
+    return { build, version };
   }
 
-  async function syncBundle(hasExisting: boolean) {
-    const template = await identity(templatePath);
-    const matches = (other: typeof template) =>
-      other.cdhash === template.cdhash &&
-      other.build === template.build &&
-      other.version === template.version;
-    if (hasExisting && (await identity(stagedPath).then(matches, () => false))) {
-      if (
-        await makeReadable(stagedPath).then(
-          () => true,
-          () => false,
-        )
-      ) {
-        return;
-      }
+  /** Whether the staged copy is signed and at least as new as the template. */
+  async function keepStaged(templateBuild: number) {
+    try {
+      const staged = await identity(stagedPath);
+      if (staged.build < templateBuild) return false;
+      await makeReadable(stagedPath);
+      return true;
+    } catch {
+      return false;
     }
+  }
+
+  async function copyTemplate(
+    templatePath: string,
+    template: { build: number; version: string },
+    hasExisting: boolean,
+  ) {
     const tempDir = await fs.mkdtemp(join(parent, stagingPrefix));
     try {
       const copy = join(tempDir, APP_NAME);
-      await execFile("/usr/bin/ditto", [templatePath, copy]);
+      // A template inside a downloaded app carries the quarantine flag, which would make
+      // Gatekeeper ask about the helper on its first start.
+      await execFile("/usr/bin/ditto", ["--noqtn", templatePath, copy]);
       await makeReadable(copy);
-      if (!matches(await identity(copy))) {
+      const copied = await identity(copy);
+      if (copied.build !== template.build || copied.version !== template.version) {
         throw new Error("Copied helper identity differs from the template");
       }
       await publish(copy, stagedPath, hasExisting);
@@ -241,7 +230,9 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
   await fs.mkdir(parent, { mode: 0o755 }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "EEXIST") throw error;
   });
-  const parentInfo = await ownedDirectory(parent);
+  const parentInfo = await fs.lstat(parent);
+  if (!parentInfo.isDirectory() || parentInfo.uid !== uid)
+    throw new Error(`Unsafe helper directory: ${parent}`);
   if ((parentInfo.mode & 0o7777) !== 0o755) await fs.chmod(parent, 0o755);
 
   const existing = await fs.lstat(stagedPath).catch((error: NodeJS.ErrnoException) => {
@@ -252,8 +243,14 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     throw new Error(`Unsafe helper directory: ${stagedPath}`);
   }
 
+  let replaced = false;
   try {
-    await syncBundle(Boolean(existing));
+    if (!templatePath) throw new Error("This program ships no Computer Use helper");
+    const template = await identity(templatePath);
+    if (!existing || !(await keepStaged(template.build))) {
+      await copyTemplate(templatePath, template, Boolean(existing));
+      replaced = true;
+    }
   } catch (error) {
     if (!existing) throw error;
     try {
@@ -281,11 +278,11 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     }
   }
 
-  if (templatePath !== stagedPath) {
+  // LaunchServices names and draws the helper in System Settings from the staged copy only.
+  if (templatePath)
     await execFile(lsregister, ["-u", templatePath]).catch((error) =>
       log.warn(`lsregister -u ${templatePath}: ${error}`),
     );
-  }
   await execFile(lsregister, ["-f", stagedPath]);
-  return true;
+  return { path: stagedPath, replaced };
 }

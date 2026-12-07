@@ -16,8 +16,6 @@ export const AUDIT_OUTPUT_BYTES = 32 * 1024 * 1024;
 export const AUDIT_PUSH_BYTES = 10 * 1024 * 1024;
 const RETRY_MS = 5000;
 const PRUNE_MS = 60 * 60 * 1000;
-const COMPUTER_USE_GRANT_WHERE = `kind = 'end' AND outcome = 'ok' AND start_seq IS NOT NULL
-  AND action IN ('computer.windows', 'computer.bind', 'computer.observe', 'computer.act')`;
 
 export type AuditKind = "host" | "start" | "end" | "prune";
 export type AuditOutcome = "ok" | "exit_nonzero" | "error" | "interrupted";
@@ -282,8 +280,8 @@ CREATE TABLE content (
 PRAGMA user_version = ${AUDIT_SCHEMA_VERSION};
 COMMIT;`);
         }
-        db.exec(`CREATE INDEX IF NOT EXISTS idx_events_cu_grant ON events(action, kind, outcome, start_seq)
-          WHERE ${COMPUTER_USE_GRANT_WHERE}`);
+        // The index served the old Computer Use opt-in migration, which no longer reads the log.
+        db.exec("DROP INDEX IF EXISTS idx_events_cu_grant");
         // SQLite opens a read-only file without an error, so a rolled-back write proves access.
         db.exec(`BEGIN IMMEDIATE; PRAGMA user_version = ${AUDIT_SCHEMA_VERSION}; ROLLBACK;`);
       }
@@ -531,16 +529,6 @@ COMMIT;`);
   }
 
   // ── Readers ──
-
-  hasComputerUseGrant(): boolean {
-    try {
-      return Boolean(
-        this.db?.prepare(`SELECT 1 FROM events WHERE ${COMPUTER_USE_GRANT_WHERE} LIMIT 1`).get(),
-      );
-    } catch {
-      return false;
-    }
-  }
 
   private reader(): DatabaseSync {
     if (!this.db)

@@ -1,14 +1,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  createHelperPermissionCache,
-  type ComputerUseOptInSource,
-  type EnsureComputerUseHelper,
-  type HelperPermissionCache,
-  isComputerUseOptedIn,
-  launchPermissionSetup,
-  probeHelperPermissions,
-  setComputerUseOptIn,
+  type Caller,
+  HelperConnection,
+  type HelperSetup,
+  type HelperState,
 } from "@rome-os/node-core/host";
 import { shell } from "electron";
 import type { SettingsAccess } from "./app-shims/store";
@@ -18,80 +14,64 @@ const log = createLogger("computer-use-settings");
 const GRANT_CONFIRMED_KEY = "computerUse.grantConfirmed";
 
 const panes = {
-  accessibility: {
-    setup: "accessibility",
-    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-  },
-  screenRecording: {
-    setup: "screen-recording",
-    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-  },
+  accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  screenRecording: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
 } as const;
 export type ComputerUsePane = keyof typeof panes;
 
+export type ComputerUseState = "off" | "helper_missing" | "not_set_up" | "needs_permission" | "on";
+
+/**
+ * Computer Use as the Mac app shows it. The switch, Allow any caller and the macOS permissions
+ * are the helper's: this reads them from the helper and asks the helper to change them, and
+ * keeps no copy beyond the last answer it showed.
+ */
 export function createComputerUseSettings(
-  helperPath: string | (() => string),
+  stagedPath: string,
   enabled: () => boolean,
   options: {
-    ensureHelper?: EnsureComputerUseHelper;
-    helperReady?: () => boolean;
-    helperAvailable?: () => boolean;
-    probePermissions?: typeof probeHelperPermissions;
+    caller: Caller;
+    helper?: Pick<HelperSetup, "ensure" | "available">;
     getLocale?: () => string | undefined;
-    permissionCache?: HelperPermissionCache;
-    permissionCacheTtlMs?: number;
-    forceCooldownMs?: number;
-    now?: () => number;
     settings?: SettingsAccess;
-    isOptedIn?: () => boolean;
-    setOptedIn?: (optedIn: boolean, source?: ComputerUseOptInSource) => void;
-  } = {},
+    connect?: typeof HelperConnection.open;
+  },
 ) {
-  const {
-    probePermissions = probeHelperPermissions,
-    permissionCacheTtlMs = 15_000,
-    forceCooldownMs = 2_000,
-    now = Date.now,
-    isOptedIn = isComputerUseOptedIn,
-    permissionCache = createHelperPermissionCache({ probe: probePermissions, now }),
-  } = options;
+  const connect = options.connect ?? ((open) => HelperConnection.open(open));
   const listeners = new Set<() => void>();
-  let ready = true;
-  function presentPath() {
-    if (!(options.helperReady?.() ?? ready)) return;
-    try {
-      const path = typeof helperPath === "string" ? helperPath : helperPath();
-      if (existsSync(join(path, "Contents/MacOS/RomeComputerUse"))) return path;
-    } catch {
-      // Discovery can fail when an explicit development override is missing.
-    }
-  }
+  let helperState: HelperState | undefined;
+  let connection: HelperConnection | undefined;
+  let opening: Promise<HelperConnection> | undefined;
+  let reading: Promise<void> | undefined;
+
+  const staged = () => existsSync(join(stagedPath, "Contents/MacOS/RomeComputerUse"));
   const status = () => {
     const active = enabled();
-    const optedIn = isOptedIn();
-    const path = presentPath();
-    const helperPresent = Boolean(path || options.helperAvailable?.());
-    const permissionResult =
-      active && optedIn && path ? permissionCache.peek(path)?.result : undefined;
-    const permissionsGranted = permissionResult === true;
-    const state = !active
+    const helperPresent = staged() || Boolean(options.helper?.available());
+    const known = active ? helperState : undefined;
+    const permissionResult = known
+      ? known.permissions.accessibility && known.permissions.screenRecording
+      : undefined;
+    const state: ComputerUseState = !active
       ? "off"
       : !helperPresent
         ? "helper_missing"
-        : !optedIn
+        : known && !known.switch
           ? "not_set_up"
-          : permissionsGranted
+          : permissionResult
             ? "on"
             : "needs_permission";
     return {
       enabled: active,
       helperPresent,
-      optedIn,
+      switchOn: known?.switch,
+      allowAnyCaller: known?.allowAnyCaller,
       permissionResult,
-      permissionsGranted,
+      permissionsGranted: permissionResult === true,
       state,
-    } as const;
+    };
   };
+
   let grantConfirmed = options.settings?.read(GRANT_CONFIRMED_KEY) === "true";
   function rememberGrant() {
     if (grantConfirmed) return;
@@ -102,144 +82,115 @@ export function createComputerUseSettings(
       log.warn(`Could not save Computer Use grant history (${String(error)})`);
     }
   }
-  if (status().permissionsGranted) rememberGrant();
-  let published: ReturnType<typeof status> | undefined;
+  let published = JSON.stringify(status());
   function publishIfChanged() {
     const current = status();
     if (current.permissionsGranted) rememberGrant();
-    if (
-      published?.state === current.state &&
-      published.helperPresent === current.helperPresent &&
-      published.optedIn === current.optedIn &&
-      published.permissionResult === current.permissionResult
-    )
-      return;
-    published = current;
+    const next = JSON.stringify(current);
+    if (next === published) return;
+    published = next;
     for (const listener of listeners) listener();
   }
-  let invalidatingLocally = false;
-  permissionCache.onChange(() => {
-    publishIfChanged();
-    if (invalidatingLocally || !isOptedIn()) return;
-    const path = enabled() ? presentPath() : undefined;
-    // A finite TTL also treats an entry kept stale through a scoped session's permission loss as missing.
-    if (path && !permissionCache.peek(path, permissionCacheTtlMs)) {
-      void refreshPermissions();
-    }
-  });
-  function onChange(listener: () => void) {
-    published ??= status();
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-  function invalidatePermissions() {
-    invalidatingLocally = true;
-    try {
-      permissionCache.invalidate();
-    } finally {
-      invalidatingLocally = false;
-    }
+  function remember(state: Partial<HelperState>) {
+    if ("permissions" in state) helperState = state as HelperState;
+    else if (helperState) helperState = { ...helperState, ...state };
     publishIfChanged();
   }
-  async function refreshPermissions({ force = false } = {}): Promise<void> {
-    if (!isOptedIn()) {
-      publishIfChanged();
-      return;
-    }
-    const path = enabled() ? presentPath() : undefined;
-    if (!path) {
-      invalidatePermissions();
-      return;
-    }
-    publishIfChanged();
-    await permissionCache.check(path, {
-      ttlMs: permissionCacheTtlMs,
-      force,
-      forceCooldownMs,
-    });
-  }
-  function refreshForLifecycle({ activate = false } = {}): void {
-    if (!enabled() || !isOptedIn()) return;
-    void Promise.resolve().then(async () => {
-      if (!enabled() || !isOptedIn()) return;
-      if (!presentPath() && options.helperAvailable?.() && options.ensureHelper) {
-        await ensureReady();
-      }
-      await refreshPermissions({ force: activate && status().state === "needs_permission" });
-    });
-  }
-  function recordOptIn(optedIn: boolean, source?: ComputerUseOptInSource) {
-    if (options.setOptedIn) options.setOptedIn(optedIn, source);
-    else setComputerUseOptIn(optedIn, { source });
-  }
-  function setOptedIn(optedIn: boolean, source: ComputerUseOptInSource = "manual") {
-    recordOptIn(optedIn, source);
-    if (!optedIn) invalidatePermissions();
-    else publishIfChanged();
-  }
-  function refreshAfterSetup() {
-    invalidatePermissions();
-    void refreshPermissions({ force: true });
-  }
-  async function ensureReady(force = false) {
-    try {
-      ready = force ? await options.ensureHelper!({ force: true }) : await options.ensureHelper!();
-    } catch {
-      ready = false;
-    }
-    return ready;
-  }
-  const openGuided = async (pane?: ComputerUsePane) => {
-    try {
-      setOptedIn(true, "tray");
-    } catch {
-      // Allow opening the permission guide even if the preference file cannot be written.
-    }
-    invalidatePermissions();
-    for (const force of [false, true]) {
-      if (force && !options.ensureHelper) break;
-      if (options.ensureHelper && !(await ensureReady(force))) break;
-      const path = presentPath();
-      if (!path) break;
-      try {
-        const locale = options.getLocale?.();
-        await launchPermissionSetup({
-          appPath: path,
-          ...(pane ? { pane: panes[pane].setup } : {}),
-          ...(locale ? { locale } : {}),
+
+  /** The app's own connection to the helper. `install` stages and starts it first. */
+  async function helper(install: boolean): Promise<HelperConnection> {
+    if (connection && !connection.closed) return connection;
+    if (install && options.helper && !(await options.helper.ensure()))
+      throw new Error("The Computer Use helper could not be installed");
+    opening ??= connect({
+      caller: options.caller,
+      locale: options.getLocale?.(),
+      allowUnadmitted: true,
+    })
+      .then((opened) => {
+        connection = opened;
+        opened.onClose(() => {
+          if (connection === opened) connection = undefined;
         });
-      } catch {
-        // A signature failure can leave every file that the readiness check looks for.
-        continue;
-      }
-      refreshAfterSetup();
-      return;
+        return opened;
+      })
+      .finally(() => {
+        opening = undefined;
+      });
+    return opening;
+  }
+
+  /** Reads the helper's state. A helper that is not running reads as unknown, and is not started. */
+  function refreshPermissions(): Promise<void> {
+    if (!enabled()) {
+      helperState = undefined;
+      publishIfChanged();
+      return Promise.resolve();
     }
-    await shell.openExternal(panes[pane ?? "accessibility"].url);
-    refreshAfterSetup();
-  };
-  const setup = () => openGuided();
-  const open = (pane: ComputerUsePane) => openGuided(pane);
-  const revealHelper = async () => {
-    const path = (!options.ensureHelper || (await ensureReady())) && presentPath();
-    if (path) shell.showItemInFolder(path);
-  };
+    reading ??= helper(false)
+      .then((open) =>
+        open.admittedVia
+          ? open.call("state", undefined)
+          : Promise.reject(new Error("not_admitted")),
+      )
+      .then(remember, () => {
+        helperState = undefined;
+        publishIfChanged();
+      })
+      .finally(() => {
+        reading = undefined;
+      });
+    return reading;
+  }
+
+  async function setSwitch(on: boolean): Promise<void> {
+    const open = await helper(on);
+    remember(await open.call("set_switch", { on }));
+  }
+
+  /** Turning it on asks the person for Touch ID or their password, in the helper. */
+  async function setAllowAnyCaller(on: boolean): Promise<void> {
+    const open = await helper(on);
+    remember(await open.call("allow_any_caller", { on }));
+  }
+
+  /** Turns Computer Use on and opens the helper's guide to the missing permissions. */
+  async function setup(): Promise<void> {
+    try {
+      await setSwitch(true);
+      await (await helper(false)).call("open_permission_guide", undefined);
+    } catch (error) {
+      log.warn(`Could not open the Computer Use permission guide (${String(error)})`);
+      await shell.openExternal(panes.accessibility);
+    }
+  }
 
   return {
-    get optedIn() {
-      return isOptedIn();
-    },
-    setOptedIn,
     status,
     grantConfirmed: () => grantConfirmed,
     setup,
-    open,
-    revealHelper,
+    setSwitch,
+    setAllowAnyCaller,
+    /** Opens a privacy pane of System Settings. */
+    open: (pane: ComputerUsePane) => shell.openExternal(panes[pane]),
+    revealHelper: () => {
+      if (staged()) shell.showItemInFolder(stagedPath);
+    },
     refreshPermissions,
-    refreshForLifecycle,
-    invalidatePermissions,
-    onChange,
+    refreshForLifecycle: () => {
+      if (enabled()) void refreshPermissions();
+    },
+    /** Forgets the last state, as when Computer Use is turned off for the device. */
+    invalidatePermissions: () => {
+      helperState = undefined;
+      connection?.close();
+      publishIfChanged();
+    },
+    onChange(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { createExecutor } from "./executor.js";
 import * as executorModule from "./executor.js" with { rstest: "importActual" };
-import { connectHost } from "./connect.js";
+import { connectHost, type HostOptions } from "./connect.js";
 import { CloudError } from "./cloud.js";
 import * as cloudModule from "./cloud.js" with { rstest: "importActual" };
 import type { GatewayClientOptions } from "./client.js";
@@ -34,7 +34,7 @@ rs.mock("./executor.js", () => ({
 }));
 rs.mock("./client.js", () => ({ connectGateway: mocks.connect }));
 
-function runHost(signal: AbortSignal, computerUseLocale?: () => string) {
+function runHost(signal: AbortSignal, computerUse?: HostOptions["computerUse"]) {
   return connectHost({
     cloudUrl: saved.cloudUrl,
     name: "Test",
@@ -42,7 +42,7 @@ function runHost(signal: AbortSignal, computerUseLocale?: () => string) {
     credentials: { load: mocks.read, save: mocks.write, clear: mocks.remove },
     authorize: mocks.login,
     audit: noAudit,
-    computerUseLocale,
+    computerUse,
   });
 }
 
@@ -75,15 +75,13 @@ describe("executor credential lifecycle", () => {
     expect(mocks.login).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.connect.mock.calls[0][0].getToken()).toBe(saved.token);
-    expect(rs.mocked(createExecutor).mock.calls[0][6]?.deviceId?.()).toBe(saved.deviceId);
   });
-  it("forwards the locale getter to the executor without resolving it at connect time", async () => {
-    const computerUseLocale = rs.fn(() => "ja");
-    await expect(runHost(new AbortController().signal, computerUseLocale)).rejects.toThrow(
-      "replaced",
-    );
-    expect(rs.mocked(createExecutor).mock.calls[0][6]?.computerUseLocale).toBe(computerUseLocale);
-    expect(computerUseLocale).not.toHaveBeenCalled();
+  it("forwards the Computer Use options to the executor without resolving the locale", async () => {
+    const locale = rs.fn(() => "ja");
+    const computerUse = { caller: { kind: "rome_app" as const, version: "1.0.0" }, locale };
+    await expect(runHost(new AbortController().signal, computerUse)).rejects.toThrow("replaced");
+    expect(rs.mocked(createExecutor).mock.calls[0][5]).toBe(computerUse);
+    expect(locale).not.toHaveBeenCalled();
   });
   it("passes the notification handler to the Gateway connection", async () => {
     const onNotification = rs.fn();
@@ -115,7 +113,6 @@ describe("executor credential lifecycle", () => {
     await expect(runHost(new AbortController().signal)).rejects.toThrow("replaced");
     expect(mocks.login).toHaveBeenCalledTimes(1);
     expect(mocks.write).toHaveBeenCalledTimes(1);
-    expect(rs.mocked(createExecutor).mock.calls[0][6]?.deviceId?.()).toBe("new-device");
   });
   it("reauthorizes only confirmed-invalid credentials on explicit startup", async () => {
     mocks.config.mockRejectedValueOnce(new CloudError("invalid_device_session"));

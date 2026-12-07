@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { expect, it } from "@rstest/core";
 import { build } from "esbuild";
 
-it("loads the Node host and discovers its helper from an Electron CJS bundle", async () => {
+it("loads the Node host from an Electron CJS bundle, where only the app's own template exists", async () => {
   const packageDir = join(__dirname, "..", "..");
   const result = await build({
     stdin: {
       contents: `
-        export { connectHost, discoverHelper } from "@rome-os/node-core/host";
+        export { connectHost, packagedHelperPath, stagedHelperPath } from "@rome-os/node-core/host";
       `,
       resolveDir: packageDir,
     },
@@ -26,30 +26,17 @@ it("loads the Node host and discovers its helper from an Electron CJS bundle", a
   try {
     const bundle = join(dir, "bundle.cjs");
     writeFileSync(bundle, result.outputFiles[0].text);
-    const { connectHost, discoverHelper } = createRequire(__filename)(bundle) as {
+    const { connectHost, packagedHelperPath, stagedHelperPath } = createRequire(__filename)(
+      bundle,
+    ) as {
       connectHost: unknown;
-      discoverHelper(options: {
-        platform: "darwin";
-        applications: string[];
-        bundledAppPath?: string;
-        stagedAppPath?: string | null;
-      }): Promise<string>;
+      packagedHelperPath(): string | undefined;
+      stagedHelperPath(home: string): string;
     };
     expect(typeof connectHost).toBe("function");
-    const options = { platform: "darwin" as const, applications: [], stagedAppPath: null };
-    const helper = join(dir, "Rome Computer Use.app");
-    mkdirSync(helper);
-    await expect(discoverHelper({ ...options, bundledAppPath: helper })).resolves.toBe(helper);
-    await expect(discoverHelper(options)).rejects.toMatchObject({
-      code: "computer_use_helper_missing",
-    });
-    await expect(
-      discoverHelper({
-        ...options,
-        bundledAppPath: join(dir, "missing"),
-        applications: [join(dir, "absent"), dir],
-      }),
-    ).resolves.toBe(helper);
+    // The app stages from its own Resources, never from a node_modules copy.
+    expect(packagedHelperPath()).toBeUndefined();
+    expect(stagedHelperPath("/Users/a")).toBe("/Users/a/.rome-computer-use/Rome Computer Use.app");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

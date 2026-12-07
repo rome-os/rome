@@ -1,7 +1,9 @@
 import { join } from "node:path";
+import { hostComputerUse } from "../computer-use.js";
 import { platform as osPlatform } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { cloudOrigin, isRecord, validId } from "@rome-os/node-core";
+import * as host from "@rome-os/node-core/host";
 import {
   AuditStore,
   connectHost,
@@ -482,7 +484,13 @@ export class HostController {
 
     const run = (
       this.config.executionEnabled
-        ? this.doConnectHost({ ...baseOptions, audit: this.audit })
+        ? this.doConnectHost({
+            ...baseOptions,
+            audit: this.audit,
+            computerUse: hostComputerUse(host, this.version ?? "unknown", (message) =>
+              process.stderr.write(`${message}\n`),
+            ),
+          })
         : this.doConnectLimitedHost(baseOptions)
     )
       .then(() => {

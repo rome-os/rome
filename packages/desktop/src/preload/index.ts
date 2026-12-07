@@ -30,6 +30,12 @@ const macPermissions = {
     requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:request", id),
   openSystemSettings: (id: MacPermissionId): Promise<void> =>
     requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:openSystemSettings", id),
+  /** Turns the helper's Computer Use switch on or off. On installs and starts the helper. */
+  setComputerUse: (on: boolean): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:setComputerUse", on),
+  /** Turning Allow any caller on asks for Touch ID or the login password, in the helper. */
+  setAllowAnyCaller: (on: boolean): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("macPermissions:setAllowAnyCaller", on),
   onChange: (callback: (status: MacPermissions) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: MacPermissions) =>
       callback(status);

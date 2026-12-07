@@ -20,7 +20,7 @@ function image(width = 640, height = 480, bytes = 33) {
   png.writeUInt32BE(width, 16);
   png.writeUInt32BE(height, 20);
   const message = {
-    v: 1,
+    v: 2,
     id: "image",
     ok: true,
     result: { screenshot: { mimeType: "image/png", width, height, bytes } },
@@ -39,7 +39,7 @@ function collector() {
 describe("Computer Use frame codec", () => {
   it("uses big-endian byte lengths and round-trips metadata and raw PNGs", () => {
     const { decoder, frames } = collector();
-    const status = { v: 1, id: "测试", method: "status" };
+    const status = { v: 2, id: "测试", method: "state" };
     const first = encodeFrame(status);
     const { message, png } = image();
     const second = encodeFrame(message, png);
@@ -113,9 +113,9 @@ describe("Computer Use frame codec", () => {
   });
 
   it.each([
-    { v: 1, id: "1", method: "observe", params: { screenshot: true } },
-    { v: 1, id: "1", ok: false, error: { code: "capture_failed" } },
-    { v: 1, id: "1", ok: true, result: { stop: "running" } },
+    { v: 2, id: "1", method: "observe", params: { screenshot: true } },
+    { v: 2, id: "1", ok: false, error: { code: "capture_failed" } },
+    { v: 2, id: "1", ok: true, result: { released: true } },
   ])("rejects a binary payload as soon as non-image metadata arrives", (message) => {
     const { decoder } = collector();
     expect(() => decoder.push(unvalidated(JSON.stringify(message), 33))).toThrow("invalid_frame");

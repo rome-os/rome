@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -200,10 +200,7 @@ async function fixture(computerUse = false) {
       join(directory, "files"),
       undefined,
       testHelper?.preload,
-      {
-        HOME: directory,
-        ROME_NODE_COMPUTER_USE_HELPER: testHelper?.appPath ?? join(root, "missing.app"),
-      },
+      { HOME: directory },
     );
     if (letter === "a") firstHost = host;
     cleanup.push(async () => {
@@ -242,116 +239,64 @@ async function fixture(computerUse = false) {
   };
 }
 
-const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=",
-  "base64",
-);
-
 async function headlessHelper(root: string) {
-  const appPath = join(root, "Rome Computer Use.app");
-  const executable = join(appPath, "Contents", "MacOS", "RomeComputerUse");
-  await mkdir(join(appPath, "Contents", "MacOS"), { recursive: true });
-  await writeFile(executable, "");
-  await chmod(executable, 0o700);
   const preload = join(root, "headless-helper.mjs");
-  const bridgeModule = pathToFileURL(resolve("../rome-node-core/dist/computer-use/bridge.js")).href;
+  const dist = resolve("../rome-node-core/dist/computer-use");
+  const hostModule = pathToFileURL(join(dist, "host.js")).href;
+  const fakeHelper = pathToFileURL(
+    resolve("../rome-node-core/src/computer-use/test-support/fake-helper.ts"),
+  ).href;
   await writeFile(
     preload,
     `
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { ComputerUseBridge } from ${JSON.stringify(bridgeModule)};
-import { FrameDecoder, encodeFrame } from ${JSON.stringify(new URL("frames.js", bridgeModule).href)};
-import { ComputerUseError, createProof, verifyProof } from ${JSON.stringify(new URL("protocol.js", bridgeModule).href)};
-const discovery = new URL("discovery.js", ${JSON.stringify(bridgeModule)}).href;
+import { FakeHelper } from ${JSON.stringify(fakeHelper)};
+import { HelperConnection } from ${JSON.stringify(pathToFileURL(join(dist, "helper-client.js")).href)};
+const helper = new FakeHelper({
+  socketPath: join(homedir(), ".rome-computer-use", "run", "helper.sock"),
+  romeAppSigned: false,
+  authenticate: () => true,
+  windows: [{ window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] }],
+});
+await helper.start();
+// The fake helper is not signed, and the test may run on Linux.
+const open = HelperConnection.open.bind(HelperConnection);
+HelperConnection.open = (options) => open({ ...options, verifyPeer: async () => {} });
+const host = ${JSON.stringify(hostModule)};
 registerHooks({ load(url, context, next) {
-  if (url !== discovery) return next(url, context);
+  if (url !== host) return next(url, context);
   return { format: "module", shortCircuit: true, source: \`
-    export * from \${JSON.stringify(discovery + "?headless")};
-    import { discoverHelper as discover, findInstalledHelper as findInstalled } from \${JSON.stringify(discovery + "?headless")};
-    export function discoverHelper() {
-      return discover({ platform: "darwin", stagedAppPath: null });
-    }
-    export function findInstalledHelper() {
-      return findInstalled({ platform: "darwin", stagedAppPath: null });
+    export * from \${JSON.stringify(host + "?real")};
+    import { ComputerUseHost as Real } from \${JSON.stringify(host + "?real")};
+    export class ComputerUseHost extends Real {
+      constructor(options) { super({ ...options, platform: "darwin", ensureHelper: async () => true }); }
     }
   \` };
 }});
-const launch = ComputerUseBridge.launch.bind(ComputerUseBridge);
-ComputerUseBridge.launch = (options) => launch({
-  ...options, verifyBundle() {},
-  async launcher({ stateDir }) {
-    writeFileSync(${JSON.stringify(join(root, "helper-state-path"))}, stateDir);
-    const bootstrap = JSON.parse(readFileSync(join(stateDir, "bootstrap.json"), "utf8"));
-    const instance = randomUUID();
-    const binding = randomUUID();
-    const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
-    const window = { window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] };
-    const tree = { ref: "ref", title: "private-ax-text", role: "AXWindow", actions: [], children: [] };
-    let stopped = false;
-    const server = createServer((socket) => {
-      socket.on("close", () => server.close());
-      const decoder = new FrameDecoder(({ id, method, params }) => () => {
-        let result;
-        let body;
-        switch (method) {
-          case "hello": {
-            const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
-            if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", auth: "session", access: { status: "authorized", revision: 1 } };
-            break;
-          }
-          case "windows": result = { windows: [window] }; break;
-          case "access_status": return;
-          case "bind": result = { binding, window }; break;
-          case "observe": {
-            result = { binding, tree, truncated: false, refTTLms: 15000 };
-            if (params.screenshot) {
-              result.screenshot = { mimeType: "image/png", width: 1, height: 1, bytes: png.length };
-              body = png;
-            }
-            break;
-          }
-          case "act": result = { binding, dispatched: true }; break;
-          case "cancel": stopped = true; result = { stop: "cancel_requested", reason: "session_stopped" }; break;
-          case "status": result = { instance, ...(stopped ? { stop: "stop_confirmed", reason: "session_stopped" } : { stop: "running" }) }; break;
-          default: throw new Error(method);
-        }
-        socket.write(encodeFrame({ v: 1, id, ok: true, result }, body));
-      });
-      socket.on("data", (data) => decoder.push(data));
-    });
-    const socketPath = join(stateDir, "helper.sock");
-    server.listen(socketPath);
-    await once(server, "listening");
-    chmodSync(socketPath, 0o600);
-  }
-});
 `,
   );
-  return { appPath, preload: pathToFileURL(preload).href };
+  return { preload: pathToFileURL(preload).href };
 }
 
 it.skipIf(process.platform === "win32")(
-  "serves Computer Use by default and transfers PNG over Gateway frames without desktop access",
+  "serves Computer Use over protocol 2 and transfers PNG over Gateway frames without desktop access",
   async () => {
     const f = await fixture(true);
-    const optInPath = join(f.root, "host-a", ".rome-computer-use", "opt-in.json");
     const describe = await f.cli(["device", "describe", f.deviceA]);
     expect(describe.stderr).toBe("");
-    expect(JSON.parse(describe.stdout.toString())).toMatchObject({
+    const described = JSON.parse(describe.stdout.toString());
+    expect(described).toMatchObject({
       ok: true,
       result: {
         capabilities: [
           {
             id: "computer_use",
             prefix: "computer",
-            state: "not_set_up",
-            optedIn: false,
+            protocol: 2,
+            state: "on",
+            stopMark: expect.any(String),
             personal: true,
             actions: expect.arrayContaining(["computer.observe"]),
           },
@@ -361,100 +306,72 @@ it.skipIf(process.platform === "win32")(
           "computer.act": expect.stringContaining("actionId"),
         },
         actions: expect.arrayContaining([
-          "computer.request_access",
-          "computer.status",
           "computer.windows",
           "computer.bind",
           "computer.unbind",
           "computer.observe",
           "computer.act",
-          "computer.cancel",
+          "computer.release",
+          "computer.watch",
         ]),
       },
     });
-    await expect(access(optInPath)).rejects.toMatchObject({ code: "ENOENT" });
-    const run = async (action: string, args: unknown = {}, flags: string[] = [], code = 0) => {
+    const mark = described.result.capabilities[0].stopMark;
+    const lease = { chat: "chat-1", turn: "turn-1", message: "message-1", mark };
+    const run = async (action: string, args: object = {}, flags: string[] = [], code = 0) => {
       const reply = await f.cli([
         "device",
         "run",
         f.deviceA,
-        `computer.${action}`,
+        action,
         "--args",
-        JSON.stringify(args),
+        JSON.stringify({ protocol: 2, lease, ...args }),
         ...flags,
       ]);
       expect(reply.code).toBe(code);
       return JSON.parse(reply.stdout.toString());
     };
-    expect(await run("windows", {}, [], 1)).toMatchObject({
-      error: { code: "consent_required" },
+    expect(await run("computer.request_access", {}, [], 1)).toMatchObject({
+      error: { code: "upgrade_required" },
     });
-    async function authorize() {
-      const access = await run("request_access");
-      expect(access).toMatchObject({
-        ok: true,
-        result: {
-          status: expect.stringMatching(/^(pending_consent|authorized)$/),
-          requestId: expect.any(String),
-        },
-      });
-      const requestId = access.result.requestId;
-      if (access.result.status !== "authorized") {
-        let authorized = false;
-        for (let i = 0; i < 50; i++) {
-          const current = await run("status", { requestId });
-          if (current.result?.status === "authorized") {
-            authorized = true;
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        expect(authorized).toBe(true);
-      }
-    }
-    await authorize();
-    expect(JSON.parse(await readFile(optInPath, "utf8"))).toMatchObject({
-      version: 1,
-      optedIn: true,
-      source: "request_access",
+    expect(await run("computer.windows")).toMatchObject({
+      result: { windows: [{ window: 9 }], stopMark: mark },
     });
-    expect(await run("windows")).toMatchObject({ result: { windows: [{ window: 9 }] } });
     const {
       result: { binding },
-    } = await run("bind", { window: 9 });
-    const approved = await f.cli(["device", "describe", f.deviceA]);
-    expect(JSON.parse(approved.stdout.toString())).toMatchObject({
-      result: { capabilities: [{ id: "computer_use", state: "on", optedIn: true }] },
+    } = await run("computer.bind", { window: 9 });
+    expect(await run("computer.observe", { binding })).toMatchObject({
+      result: { binding, tree: { role: "AXWindow" }, stopMark: mark },
     });
-    expect(await run("observe", { binding })).toMatchObject({
-      result: { binding, tree: { title: "private-ax-text" } },
-    });
-    expect(
-      await run("observe", { binding, screenshot: true }, ["--output", "window.png"]),
-    ).toMatchObject({ result: { screenshot: { bytes: png.length, mimeType: "image/png" } } });
-    expect(await readFile(join(f.root, "window.png"))).toEqual(png);
+    const observed = await run("computer.observe", { binding, screenshot: true }, [
+      "--output",
+      "window.png",
+    ]);
+    expect(observed).toMatchObject({ result: { screenshot: { mimeType: "image/png" } } });
+    const png = await readFile(join(f.root, "window.png"));
+    expect(png.byteLength).toBe(observed.result.screenshot.bytes);
     // A shell in a chat others read runs a personal capability's action too.
     const shared = await f.cli(
-      ["device", "run", f.deviceA, "computer.observe", "--args", JSON.stringify({ binding })],
+      [
+        "device",
+        "run",
+        f.deviceA,
+        "computer.observe",
+        "--args",
+        JSON.stringify({ protocol: 2, lease, binding }),
+      ],
       undefined,
       { ROME_TURN_AUDIENCE: "shared" },
     );
     expect(shared.code).toBe(0);
     const actionId = randomUUID();
     const act = { binding, actionId, action: "type_text", text: "private-input-text" };
-    expect(await run("act", act)).toMatchObject({ result: { actionId, dispatched: true } });
-    expect(await run("cancel")).toMatchObject({ result: { stop: "cancel_requested" } });
-    expect(await run("cancel")).toMatchObject({ result: { stop: "stop_confirmed" } });
-    expect(await run("act", act, [], 1)).toMatchObject({ error: { code: "session_stopped" } });
-    const unavailable = await f.cli(["device", "run", f.deviceB, "computer.request_access"]);
-    expect(unavailable.code).toBe(1);
-    expect(JSON.parse(unavailable.stdout.toString())).toMatchObject({
-      error: {
-        code:
-          process.platform === "darwin"
-            ? "computer_use_helper_missing"
-            : "computer_use_unsupported_platform",
-      },
+    expect(await run("computer.act", act)).toMatchObject({
+      result: { actionId, dispatched: true },
+    });
+    expect(await run("computer.release")).toMatchObject({ result: { released: true } });
+    expect(await run("computer.observe", { binding }, [], 1)).toMatchObject({
+      error: { code: "binding_not_found" },
     });
     const audit = new DatabaseSync(join(f.root, "host-a", "audit", "audit.db"), { readOnly: true });
     const activity = new DatabaseSync(join(f.caller, "observe.db"), { readOnly: true });
@@ -467,12 +384,7 @@ it.skipIf(process.platform === "win32")(
       );
       for (const log of [host, caller]) {
         expect(log).toContain(actionId);
-        for (const secret of [
-          act.text,
-          "private-window-name",
-          "private-ax-text",
-          png.toString("base64"),
-        ])
+        for (const secret of [act.text, "private-window-name", png.toString("base64")])
           expect(log).not.toContain(secret);
       }
       expect(audit.prepare("SELECT COUNT(*) AS rows FROM content").get()).toEqual({ rows: 0 });
@@ -481,17 +393,11 @@ it.skipIf(process.platform === "win32")(
       activity.close();
     }
     await f.reconnect();
-    expect(await run("bind", { window: 9 }, [], 1)).toMatchObject({
-      error: { code: "consent_required" },
+    expect(await run("computer.bind", { window: 9 })).toMatchObject({
+      result: { binding: expect.not.stringMatching(binding) },
     });
-    await authorize();
-    const rebound = await run("bind", { window: 9 });
-    expect(rebound.result.binding).not.toBe(binding);
-    const stateDir = await readFile(join(f.root, "helper-state-path"), "utf8");
-    await expect(access(stateDir)).resolves.toBeUndefined();
     f.revoke();
     expect(await f.firstHost.exited).toBe(1);
-    await expect(access(stateDir)).rejects.toMatchObject({ code: "ENOENT" });
   },
   30_000,
 );

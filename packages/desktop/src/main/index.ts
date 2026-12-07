@@ -2,10 +2,9 @@ import { join } from "node:path";
 import { release } from "os";
 import {
   APP_NAME,
-  createHelperPermissionCache,
-  type EnsureComputerUseHelper,
-  findInstalledHelper,
-  migrateComputerUseOptIn,
+  type Caller,
+  type ComputerUseHostOptions,
+  createHelperSetup,
   stagedHelperPath,
 } from "@rome-os/node-core/host";
 import {
@@ -55,7 +54,6 @@ import type { Runtime } from "./runtime/runtime";
 import { createCloudAccount, deviceName } from "./cloud/electron";
 import { DeviceHost, type DeviceStatus } from "./cloud/device-host";
 import { createComputerUseSettings } from "./computer-use-settings";
-import { createStagedComputerUseHelper } from "./computer-use-staging";
 import { adoptLoginShellPath } from "./cloud/login-path";
 import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
@@ -166,53 +164,42 @@ async function bootstrap() {
     const notifyDeviceListeners = () => {
       for (const listener of deviceListeners) listener();
     };
-    const permissionCache = createHelperPermissionCache();
-    let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
-    let computerUseHelperAvailable: (() => boolean) | undefined;
-    let computerUseHelperPath: string | undefined;
+    let computerUse: ComputerUseHostOptions | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
     if (process.platform === "darwin") {
-      try {
-        migrateComputerUseOptIn(() => audit.hasComputerUseGrant());
-      } catch (error) {
-        log.warn(`Could not record Computer Use opt-in: ${error}`);
-      }
-      if (app.isPackaged) {
-        const stagedPath = stagedHelperPath();
-        const templatePath = join(process.resourcesPath, "native", APP_NAME);
-        const helper = createStagedComputerUseHelper({
-          templatePath,
-          stagedPath,
-          log,
-          onReadyChange: notifyDeviceListeners,
-        });
-        ensureComputerUseHelper = helper.ensureHelper;
-        computerUseHelperAvailable = helper.helperAvailable;
-        computerUseHelperPath = stagedPath;
-        computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
-          ...helper,
-          settings: desktopSettings,
-          permissionCache,
-          getLocale: locale.resolve,
-        });
-      } else {
-        computerUseHelperPath = join(
-          __dirname,
-          "../../../rome-node-core-darwin-arm64/dist/native",
-          APP_NAME,
-        );
-        computerUseSettings = createComputerUseSettings(
-          () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
-          readDeviceEnabled,
-          { getLocale: locale.resolve, permissionCache, settings: desktopSettings },
-        );
-      }
+      // A packaged app is the signed Rome app the helper admits by its signature. A development
+      // build is admitted only while Allow any caller is on.
+      const caller: Caller = {
+        kind: app.isPackaged ? "rome_app" : "other",
+        version: app.getVersion(),
+      };
+      const helper = createHelperSetup({
+        templatePath: app.isPackaged
+          ? join(process.resourcesPath, "native", APP_NAME)
+          : join(__dirname, "../../../rome-node-core-darwin-arm64/dist/native", APP_NAME),
+        log,
+      });
+      computerUse = {
+        caller,
+        locale: locale.resolve,
+        ensureHelper: async (options) => {
+          const ready = await helper.ensure(options);
+          notifyDeviceListeners();
+          return ready;
+        },
+      };
+      computerUseSettings = createComputerUseSettings(stagedHelperPath(), readDeviceEnabled, {
+        caller,
+        helper,
+        settings: desktopSettings,
+        getLocale: locale.resolve,
+      });
     }
     const refreshPermissions = () => {
       if (!isQuitting()) computerUseSettings?.refreshForLifecycle();
     };
     app.on("activate", () => {
-      if (!isQuitting()) computerUseSettings?.refreshForLifecycle({ activate: true });
+      if (!isQuitting()) computerUseSettings?.refreshForLifecycle();
     });
     app.on("browser-window-focus", refreshPermissions);
 
@@ -226,12 +213,7 @@ async function bootstrap() {
           enabled: readDeviceEnabled,
           signOut,
           prepare: process.platform === "darwin" ? adoptLoginShellPath : undefined,
-          computerUseHelperPath,
-          permissionCache,
-          computerUseLocale: locale.resolve,
-          ensureComputerUseHelper,
-          computerUseHelperAvailable,
-          strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
+          computerUse,
           audit,
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
           onNotification: (notification) =>

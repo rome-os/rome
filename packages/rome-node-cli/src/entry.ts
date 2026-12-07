@@ -19,6 +19,7 @@ import { copyRequest } from "./copy.js";
 import { CLI_AUDIT_HINT, cliAuditPath, runAudit } from "./audit.js";
 import type { ConnectUi } from "./connect-ui.js";
 import { loadConnectUi } from "./load-connect-ui.js";
+import { hostComputerUse, parseComputerUse, runComputerUse } from "./computer-use.js";
 
 const version = (): string | undefined => {
   try {
@@ -106,7 +107,6 @@ async function main(): Promise<void> {
       host: { type: "string" },
       port: { type: "string" },
       "assets-dir": { type: "string" },
-      pane: { type: "string", multiple: true },
       locale: { type: "string", multiple: true },
     },
   });
@@ -118,75 +118,26 @@ async function main(): Promise<void> {
     return;
   }
   if (positionals[0] === "computer-use") {
-    if (
-      positionals[1] !== "setup" ||
-      positionals.length !== 2 ||
-      Object.keys(values).some((flag) => flag !== "pane" && flag !== "locale")
-    ) {
-      throw new Error("Run rome-node computer-use setup --help for usage.");
-    }
-    const pane = values.pane?.[0];
-    if (
-      (values.pane?.length ?? 0) > 1 ||
-      (pane !== undefined &&
-        pane !== "accessibility" &&
-        pane !== "screen-recording" &&
-        pane !== "all")
-    ) {
-      throw new Error("--pane accepts one of accessibility, screen-recording, or all.");
-    }
+    if (Object.keys(values).some((flag) => flag !== "locale"))
+      throw new Error("Run rome-node computer-use --help for usage.");
     const locale = values.locale?.[0];
     if ((values.locale?.length ?? 0) > 1 || locale === "" || locale?.startsWith("-")) {
       throw new Error("--locale accepts one language tag.");
     }
-    const { discoverHelper, launchPermissionSetup, setComputerUseOptIn } = await import(
-      "@rome-os/node-core/host"
+    const command = parseComputerUse(positionals, locale);
+    const host = await import("@rome-os/node-core/host");
+    await withShutdown((signal) =>
+      runComputerUse(command, {
+        host,
+        version: version() ?? "unknown",
+        signal,
+        out: (text) => process.stdout.write(text),
+      }),
     );
-    await withShutdown(async (signal) => {
-      try {
-        const appPath = await discoverHelper();
-        try {
-          setComputerUseOptIn(true, { source: "setup" });
-        } catch {
-          // Allow opening the permission guide even if the preference file cannot be written.
-        }
-        await launchPermissionSetup({ appPath, pane, locale, signal });
-      } catch (error) {
-        const code = error instanceof Error && "code" in error ? error.code : undefined;
-        switch (code) {
-          case "computer_use_unsupported_platform":
-            throw new Error("Computer Use permission setup is available on macOS.");
-          case "computer_use_helper_missing":
-            throw new Error(
-              "Rome Computer Use.app is missing. Install the latest Rome Node with optional dependencies or set ROME_NODE_COMPUTER_USE_HELPER to the signed helper app.",
-            );
-          case "invalid_helper_bundle":
-            throw new Error(
-              "Could not verify Rome Computer Use.app. Install the latest signed helper or check ROME_NODE_COMPUTER_USE_HELPER.",
-            );
-          case "invalid_request":
-            throw new Error(
-              "This Rome Computer Use.app does not support guided permission setup. Install the latest Rome Node or Rome Desktop.",
-            );
-          case "startup_timeout":
-            throw new Error(
-              "Rome Computer Use did not finish opening in time. If the guide appeared, continue there; otherwise run setup again from a signed-in macOS desktop session.",
-            );
-          default:
-            throw new Error(
-              "Could not open the permission guide. Run setup from a signed-in macOS desktop session.",
-              { cause: error },
-            );
-        }
-      }
-      process.stdout.write(
-        "Follow the Rome Computer Use guide in System Settings to grant permissions.\n",
-      );
-    });
     return;
   }
-  if (values.pane || values.locale) {
-    throw new Error("--pane and --locale are only supported by rome-node computer-use setup.");
+  if (values.locale) {
+    throw new Error("--locale is only supported by rome-node computer-use setup.");
   }
   const config = nodeConfigFromEnvironment(process.env);
   if (values.server && !(positionals[0] === "auth" && positionals.length === 1))
@@ -365,6 +316,7 @@ async function main(): Promise<void> {
     return;
   }
   if (positionals[0] === "connect" && positionals.length === 1) {
+    const host = await import("@rome-os/node-core/host");
     const {
       AuditStore,
       connectHost,
@@ -373,7 +325,7 @@ async function main(): Promise<void> {
       loginDevice,
       loginDeviceCode,
       createFileCredentialStore,
-    } = await import("@rome-os/node-core/host");
+    } = host;
     const { readHostExecutionEnabled } = await import("./host-config.js");
     const executionEnabled = await readHostExecutionEnabled(config.directory);
     const name = values.name ?? defaultDeviceName();
@@ -443,7 +395,13 @@ async function main(): Promise<void> {
         },
       };
       return executionEnabled
-        ? connectHost({ ...hostOptions, audit })
+        ? connectHost({
+            ...hostOptions,
+            audit,
+            computerUse: hostComputerUse(host, version() ?? "unknown", (message) =>
+              process.stderr.write(`${message}\n`),
+            ),
+          })
         : connectLimitedHost(hostOptions);
     }).finally(() => {
       ui?.stop();

@@ -1,5 +1,12 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isUuid } from "../frame.js";
+import {
+  COMPUTER_USE_PROTOCOL,
+  isLease,
+  isLeaseEndReason,
+  isStopMark,
+  type Lease,
+  type LeaseEndReason,
+} from "./contract.js";
 
 export const JSON_LIMIT = 256 * 1024;
 export const PNG_LIMIT = 8 * 1024 * 1024;
@@ -8,32 +15,28 @@ const PIXEL_LIMIT = 2048 * 1536;
 const VALUE_LIMIT = 16_384;
 const PNG_IHDR = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
+/** The codes the helper answers with. */
 const wireErrorCodes = [
   "invalid_frame",
   "frame_limit",
   "invalid_request",
-  "unsupported_version",
+  "upgrade_required",
   "method_unavailable",
-  "authentication_failed",
-  "auth_required",
-  "auth_failed",
-  "invalid_certificate",
-  "consent_denied",
-  "consent_expired",
-  "cancelled",
+  "not_admitted",
+  "rate_limited",
+  "switch_off",
+  "stopped",
+  "restarted",
   "needs_system_permission",
-  "permissions_expired",
+  "blocked_app",
+  "capped",
+  "busy",
+  "lease_ended",
   "key_store_unavailable",
-  "trusted_key_limit",
-  "key_revoked",
-  "connection_closed",
   "desktop_disabled",
   "console_unavailable",
   "accessibility_permission_required",
   "screen_recording_permission_required",
-  "session_stopped",
-  "cancel_requested",
-  "busy",
   "window_unavailable",
   "window_already_bound",
   "window_coordinate_out_of_bounds",
@@ -54,18 +57,14 @@ const wireErrorCodes = [
 ] as const;
 
 type WireErrorCode = (typeof wireErrorCodes)[number];
-type ErrorCode =
-  | "upgrade_required"
-  | "consent_required"
-  | "pending_consent"
+export type ErrorCode =
   | WireErrorCode
   | "computer_use_unsupported_platform"
   | "computer_use_helper_missing"
   | "invalid_helper_bundle"
-  | "socket_path_limit"
-  | "unsafe_state_directory"
-  | "socket_unavailable"
-  | "startup_timeout"
+  | "unsafe_socket"
+  | "helper_unavailable"
+  | "connection_closed"
   | "request_timeout"
   | "request_aborted";
 
@@ -80,25 +79,33 @@ export interface WindowOccluder {
   bounds: [number, number, number, number];
 }
 
-export class ComputerUseError extends Error {
-  readonly occluder?: WindowOccluder;
+export type MissingPermission = "accessibility" | "screen_recording";
 
+/** Which program a version mismatch asks the person to update. */
+export type UpdateTarget = "caller" | "helper";
+
+/** The fields a helper failure carries besides its code. */
+export interface ErrorDetails {
+  missing?: MissingPermission[];
+  guideOpened?: boolean;
+  reason?: LeaseEndReason;
+  retryAfterMs?: number;
+  helperProtocol?: number;
+  update?: UpdateTarget;
+  occluder?: WindowOccluder;
+}
+
+export class ComputerUseError extends Error {
   constructor(
     readonly code: ErrorCode,
-    options?: ErrorOptions & { occluder?: WindowOccluder },
+    options?: ErrorOptions & { details?: ErrorDetails },
   ) {
     super(code, options);
     this.name = "ComputerUseError";
-    this.occluder = options?.occluder;
+    this.details = options?.details ?? {};
   }
 
-  get retryable(): boolean {
-    return this.code === "busy" || this.code === "request_timeout";
-  }
-
-  get actionOutcomeUnknown(): boolean {
-    return this.code === "action_outcome_unknown";
-  }
+  readonly details: ErrorDetails;
 }
 
 const actions = ["press", "set_value", "increment", "decrement"] as const;
@@ -126,87 +133,6 @@ type InputAction =
 
 export type ActParams = { binding: string } & (AXAction | InputAction);
 
-export type ConsentMode = "session_only" | "persistent_only" | "session_or_persistent";
-type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
-
-export interface ControllerClaim {
-  publicKey: string;
-  label: string;
-  scope: "remote" | "local";
-  certificateChain?: string[];
-  nodeId?: string;
-  peerId?: string;
-}
-
-export interface ConsentScope {
-  scopeId: string;
-  chatName?: string;
-  instanceId?: string;
-  instanceName?: string;
-}
-
-export function isConsentScope(value: unknown): value is ConsentScope {
-  return (
-    isObject(value) &&
-    hasOnlyKeys(value, "scopeId", "chatName", "instanceId", "instanceName") &&
-    typeof value.scopeId === "string" &&
-    value.scopeId.trim().length > 0 &&
-    Object.values(value).every((field) => isString(field) && Buffer.byteLength(field) <= 256)
-  );
-}
-
-interface HelperIdentity {
-  instance: string;
-  helperPid: number;
-  helperProof: string;
-}
-
-export type VerifiedOrigin = "rome_cloud";
-
-type AuthVersion =
-  | {
-      authVersion?: 1;
-      verifiedOrigin?: never;
-      certificateDigest?: never;
-      nodeId?: never;
-      peerId?: never;
-    }
-  | {
-      authVersion: 2;
-      verifiedOrigin: VerifiedOrigin;
-      certificateDigest: string;
-      nodeId: string;
-      peerId: string;
-    };
-
-export type AuthorizationChallenge = Pick<HelperIdentity, "instance" | "helperPid"> & {
-  challenge: string;
-} & AuthVersion;
-
-type ConsentChallenge = AuthVersion & {
-  status: "challenge_required";
-  challenge: string;
-  fingerprint: string;
-  locale: Locale;
-};
-
-interface SessionGrant {
-  access?: HelperAccess;
-  auth: "session";
-  locale: Locale;
-}
-
-interface ControllerGrant {
-  verifiedOrigin?: VerifiedOrigin;
-  access?: HelperAccess;
-  auth: "session" | "persistent";
-  locale: Locale;
-  fingerprint: string;
-  enrolled: boolean;
-  label: string;
-  scope: ControllerClaim["scope"];
-}
-
 export interface ScreenshotDescriptor {
   mimeType: "image/png";
   width: number;
@@ -214,7 +140,7 @@ export interface ScreenshotDescriptor {
   bytes: number;
 }
 
-interface WindowRecord {
+export interface WindowRecord {
   window: number;
   appName: string;
   bundleName: string;
@@ -234,47 +160,47 @@ interface TreeNode {
   valueTruncated?: true;
 }
 
-type StopResult = { stop: "cancel_requested" | "stop_confirmed"; reason: WireErrorCode };
-type StopStatus = { stop: "running"; reason?: never } | StopResult;
+export type CallerKind = "rome_app" | "cli" | "other";
+export interface Caller {
+  kind: CallerKind;
+  version: string;
+}
 
-export type MissingPermission = "accessibility" | "screen_recording";
-export type HelperAccess = { revision: number } & (
-  | { status: "authorized" }
-  | { status: "needs_system_permission"; missing: MissingPermission[]; guideOpened: boolean }
-);
+export interface HelperState {
+  switch: boolean;
+  allowAnyCaller: boolean;
+  permissions: { accessibility: boolean; screenRecording: boolean };
+  lease: "idle" | "active";
+  stopMark: string;
+}
 
 export interface RequestParams {
-  scope_info: { nonce: string; proof: string };
-  hello: {
-    nonce: string;
-    proof: string;
-    locale?: string;
-    consentMode?: ConsentMode;
-    scope?: ConsentScope;
-    consentTimeoutMs?: number;
-    includeAccess?: boolean;
-    controller?: ControllerClaim;
-  };
-  authorize: { signature: string };
-  access_status: { afterRevision: number } | undefined;
+  hello: { protocol: number; caller: Caller; locale?: string };
+  state: undefined;
+  set_switch: { on: boolean };
+  allow_any_caller: { on: boolean };
   open_permission_guide: undefined;
-  status: undefined;
-  windows: { application?: string } | undefined;
-  bind: { window: number };
-  unbind: { binding: string };
-  observe: { binding: string; element?: string; screenshot?: boolean };
-  act: ActParams;
-  cancel: undefined;
-  stop: undefined;
+  windows: { lease: Lease; application?: string };
+  bind: { lease: Lease; window: number };
+  unbind: { lease: Lease; binding: string };
+  observe: { lease: Lease; binding: string; element?: string; screenshot?: boolean };
+  act: { lease: Lease } & ActParams;
+  release: { lease: Lease };
 }
 
 export interface Results {
-  scope_info: HelperIdentity & { scopedConsent?: boolean };
-  hello: HelperIdentity & (SessionGrant | ConsentChallenge);
-  authorize: ControllerGrant;
-  access_status: HelperAccess;
-  open_permission_guide: HelperAccess;
-  status: { instance: string } & StopStatus;
+  hello: {
+    protocol: number;
+    helperVersion: string;
+    helperBuild: number;
+    admitted: true;
+    via: "rome_app" | "any_caller";
+    stopMark: string;
+  };
+  state: HelperState;
+  set_switch: HelperState | { switch: false };
+  allow_any_caller: HelperState | { allowAnyCaller: false };
+  open_permission_guide: { opened: boolean; missing: MissingPermission[] };
   windows: { windows: WindowRecord[] };
   bind: { binding: string; window: WindowRecord };
   unbind: { binding: string; released: true };
@@ -286,20 +212,20 @@ export interface Results {
     screenshot?: ScreenshotDescriptor;
   };
   act: { binding: string; dispatched: true };
-  cancel: StopResult;
-  stop: StopResult;
+  release: { released: boolean };
 }
 
 export type Method = keyof RequestParams;
-type Request<M extends Method> = { v: 1; id: string; method: M; params?: RequestParams[M] };
-type Response<M extends Method> =
-  | { v: 1; id: string; ok: true; result: Results[M] }
-  | {
-      v: 1;
-      id: string | null;
-      ok: false;
-      error: { code: WireErrorCode; occluder?: WindowOccluder };
-    };
+type Request<M extends Method> = {
+  v: typeof COMPUTER_USE_PROTOCOL;
+  id: string;
+  method: M;
+  params?: RequestParams[M];
+};
+
+export type HelperEvent =
+  | { event: "stop_mark"; mark: string }
+  | { event: "lease_ended"; chat: string; reason: LeaseEndReason };
 
 export type JsonObject = Record<string, unknown>;
 
@@ -347,78 +273,12 @@ function hasOnlyKeys(value: JsonObject, ...keys: string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
-function decodeBase64(value: unknown, size = 32): Buffer | undefined {
-  if (!isString(value) || value.length !== Math.ceil(size / 3) * 4) return;
-  const bytes = Buffer.from(value, "base64");
-  if (bytes.length === size && bytes.toString("base64") === value) return bytes;
-}
-
-const locales = new Set<unknown>(["en", "ja", "zh-Hans", "zh-Hant"]);
-const consentModes = new Set<unknown>(["session_only", "persistent_only", "session_or_persistent"]);
-
-function isScope(value: unknown): boolean {
-  return value === "remote" || value === "local";
-}
-
-function isFingerprint(value: unknown): boolean {
-  return isString(value) && /^[A-F0-9]{4}(?:-[A-F0-9]{4}){7}$/.test(value);
-}
-
-// Match the helper's canonical Ed25519 encoding and small-order checks.
-const smallOrderY = new Set([
-  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-  "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-  "JuiVj8KyJ7BFw/SJ8u+Y8NXfrAXTxjM5sTgCiG1T/AU=",
-  "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=",
-]);
-const fieldModulusMinusOne = Buffer.from(
-  "7P///////////////////////////////////////38=",
-  "base64",
-).reverse();
-
-function isControllerKey(value: unknown): boolean {
-  const y = decodeBase64(value);
-  if (!y) return false;
-  y[31] &= 0x7f;
-  return !smallOrderY.has(y.toString("base64")) && y.reverse().compare(fieldModulusMinusOne) < 0;
-}
-
-export function isCertificateChain(value: unknown): value is string[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 4) return false;
-  for (const cert of value) {
-    if (typeof cert !== "string" || !cert.length || cert.length > 21_848) return false;
-    const bytes = Buffer.from(cert, "base64");
-    if (bytes.length > 16_384 || bytes.toString("base64") !== cert) return false;
-  }
-  return true;
-}
-
-function isRecipientId(value: unknown): value is string {
+function isMissing(value: unknown): value is MissingPermission[] {
   return (
-    typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^!-~]/.test(value)
-  );
-}
-
-export function isController(value: unknown): value is ControllerClaim {
-  return (
-    isObject(value) &&
-    hasOnlyKeys(value, "publicKey", "label", "scope", "certificateChain", "nodeId", "peerId") &&
-    (value.certificateChain === undefined
-      ? value.nodeId === undefined && value.peerId === undefined
-      : isCertificateChain(value.certificateChain) &&
-        value.scope === "remote" &&
-        isRecipientId(value.nodeId) &&
-        isRecipientId(value.peerId)) &&
-    isControllerKey(value.publicKey) &&
-    isLabel(value.label) &&
-    isScope(value.scope)
-  );
-}
-
-function isLabel(value: unknown): boolean {
-  return (
-    isString(value) &&
-    /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{M}]/u.test(value)
+    Array.isArray(value) &&
+    value.length <= 2 &&
+    new Set(value).size === value.length &&
+    value.every((pane) => pane === "accessibility" || pane === "screen_recording")
   );
 }
 
@@ -556,13 +416,6 @@ function isTree(value: unknown): boolean {
   return true;
 }
 
-function isStopped(result: JsonObject): boolean {
-  return (
-    (result.stop === "cancel_requested" || result.stop === "stop_confirmed") &&
-    wireErrors.has(result.reason)
-  );
-}
-
 function isScreenshot(value: unknown): value is ScreenshotDescriptor {
   if (!isObject(value)) return false;
   const { mimeType, width, height, bytes } = value;
@@ -576,101 +429,33 @@ function isScreenshot(value: unknown): value is ScreenshotDescriptor {
   );
 }
 
-function isHelperAccess(result: unknown): result is HelperAccess {
-  if (!isObject(result)) return false;
-  if (!isPositiveInteger(result.revision)) return false;
-  if (result.status === "authorized") return hasOnlyKeys(result, "revision", "status");
-  const { missing } = result;
+function isState(result: JsonObject): boolean {
+  const { permissions } = result;
   return (
-    result.status === "needs_system_permission" &&
-    hasOnlyKeys(result, "revision", "status", "missing", "guideOpened") &&
-    typeof result.guideOpened === "boolean" &&
-    Array.isArray(missing) &&
-    missing.length > 0 &&
-    missing.length <= 2 &&
-    new Set(missing).size === missing.length &&
-    missing.every((pane) => pane === "accessibility" || pane === "screen_recording")
+    typeof result.switch === "boolean" &&
+    typeof result.allowAnyCaller === "boolean" &&
+    isObject(permissions) &&
+    typeof permissions.accessibility === "boolean" &&
+    typeof permissions.screenRecording === "boolean" &&
+    (result.lease === "idle" || result.lease === "active") &&
+    isStopMark(result.stopMark)
   );
 }
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
-  scope_info: (result) =>
-    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "scopedConsent") &&
-    isUuid(result.instance) &&
-    isPid(result.helperPid) &&
-    !!decodeBase64(result.helperProof) &&
-    (result.scopedConsent === undefined || typeof result.scopedConsent === "boolean"),
-  hello: (result) => {
-    const { instance, helperPid, helperProof, locale, auth, status, challenge, fingerprint } =
-      result;
-    if (
-      !isUuid(instance) ||
-      !isPid(helperPid) ||
-      !decodeBase64(helperProof) ||
-      !locales.has(locale)
-    )
-      return false;
-    const keys = ["instance", "helperPid", "helperProof", "locale"];
-    return status === "challenge_required"
-      ? hasOnlyKeys(
-          result,
-          ...keys,
-          "status",
-          "challenge",
-          "fingerprint",
-          "authVersion",
-          "verifiedOrigin",
-          "certificateDigest",
-          "nodeId",
-          "peerId",
-        ) &&
-          ((result.authVersion === 2 &&
-            result.verifiedOrigin === "rome_cloud" &&
-            isRecipientId(result.nodeId) &&
-            isRecipientId(result.peerId) &&
-            typeof result.certificateDigest === "string" &&
-            /^[0-9a-f]{64}$/.test(result.certificateDigest)) ||
-            ((result.authVersion === undefined || result.authVersion === 1) &&
-              result.verifiedOrigin === undefined &&
-              result.certificateDigest === undefined &&
-              result.nodeId === undefined &&
-              result.peerId === undefined)) &&
-          !!decodeBase64(challenge) &&
-          isFingerprint(fingerprint)
-      : hasOnlyKeys(result, ...keys, "auth", "access") &&
-          auth === "session" &&
-          (result.access === undefined || isHelperAccess(result.access));
-  },
-  authorize: (result) => {
-    const { auth, locale, fingerprint, enrolled, label, scope } = result;
-    return (
-      hasOnlyKeys(
-        result,
-        "auth",
-        "locale",
-        "fingerprint",
-        "enrolled",
-        "verifiedOrigin",
-        "label",
-        "scope",
-        "access",
-      ) &&
-      (result.access === undefined || isHelperAccess(result.access)) &&
-      (result.verifiedOrigin === undefined || result.verifiedOrigin === "rome_cloud") &&
-      (auth === "session" || auth === "persistent") &&
-      locales.has(locale) &&
-      isFingerprint(fingerprint) &&
-      typeof enrolled === "boolean" &&
-      (auth === "persistent" || !enrolled) &&
-      isLabel(label) &&
-      isScope(scope)
-    );
-  },
-  access_status: isHelperAccess,
-  open_permission_guide: isHelperAccess,
-  status: (result) =>
-    isUuid(result.instance) &&
-    (result.stop === "running" ? result.reason === undefined : isStopped(result)),
+  hello: (result) =>
+    Number.isInteger(result.protocol) &&
+    isString(result.helperVersion) &&
+    Number.isInteger(result.helperBuild) &&
+    result.admitted === true &&
+    (result.via === "rome_app" || result.via === "any_caller") &&
+    isStopMark(result.stopMark),
+  state: isState,
+  set_switch: (result) => isState(result) || (hasOnlyKeys(result, "switch") && !result.switch),
+  allow_any_caller: (result) =>
+    isState(result) || (hasOnlyKeys(result, "allowAnyCaller") && result.allowAnyCaller === false),
+  open_permission_guide: (result) =>
+    typeof result.opened === "boolean" && isMissing(result.missing),
   windows: ({ windows }) => Array.isArray(windows) && windows.every(isWindow),
   bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
@@ -681,67 +466,61 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     isPositiveInteger(refTTLms) &&
     (screenshot === undefined || isScreenshot(screenshot)),
   act: ({ binding, dispatched }) => isUuid(binding) && dispatched === true,
-  cancel: isStopped,
-  stop: isStopped,
+  release: ({ released }) => typeof released === "boolean",
 };
 
+function isCaller(value: unknown): value is Caller {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "kind", "version") &&
+    (value.kind === "rome_app" || value.kind === "cli" || value.kind === "other") &&
+    isNonemptyString(value.version) &&
+    value.version.length <= 64
+  );
+}
+
+function leased(params: unknown, rest: (others: JsonObject) => boolean): boolean {
+  if (!isObject(params) || !isLease(params.lease)) return false;
+  const { lease: _lease, ...others } = params;
+  return rest(others);
+}
+
+const switchParams = (params: unknown) =>
+  isObject(params) && hasOnlyKeys(params, "on") && typeof params.on === "boolean";
+
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
-  scope_info: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "nonce", "proof") &&
-    !!decodeBase64(params.nonce) &&
-    !!decodeBase64(params.proof),
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(
-      params,
-      "nonce",
-      "proof",
-      "locale",
-      "consentMode",
-      "scope",
-      "controller",
-      "consentTimeoutMs",
-      "includeAccess",
-    ) &&
-    !!decodeBase64(params.nonce) &&
-    !!decodeBase64(params.proof) &&
-    (params.locale === undefined || isString(params.locale)) &&
-    (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
-    (params.consentTimeoutMs === undefined ||
-      isPositiveInteger(params.consentTimeoutMs, 180_000)) &&
-    (params.scope === undefined ||
-      (isConsentScope(params.scope) &&
-        (params.consentMode ?? "session_only") === "session_only")) &&
-    (params.consentMode === undefined || consentModes.has(params.consentMode)) &&
-    (params.controller === undefined
-      ? params.consentMode === undefined || params.consentMode === "session_only"
-      : isController(params.controller)),
-  authorize: (params) =>
-    isObject(params) && hasOnlyKeys(params, "signature") && !!decodeBase64(params.signature, 64),
-  access_status: (params) =>
-    params === undefined ||
-    (isObject(params) &&
-      hasOnlyKeys(params, "afterRevision") &&
-      isPositiveInteger(params.afterRevision)),
+    hasOnlyKeys(params, "protocol", "caller", "locale") &&
+    params.protocol === COMPUTER_USE_PROTOCOL &&
+    isCaller(params.caller) &&
+    (params.locale === undefined || isNonemptyString(params.locale)),
+  state: (params) => params === undefined,
+  set_switch: switchParams,
+  allow_any_caller: switchParams,
   open_permission_guide: (params) => params === undefined,
-  status: (params) => params === undefined,
   windows: (params) =>
-    params === undefined ||
-    (isObject(params) &&
-      hasOnlyKeys(params, "application") &&
-      (params.application === undefined || isString(params.application))),
-  bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
-  unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding") && isUuid(params.binding),
+    leased(
+      params,
+      (rest) =>
+        hasOnlyKeys(rest, "application") &&
+        (rest.application === undefined || isString(rest.application)),
+    ),
+  bind: (params) =>
+    leased(params, (rest) => hasOnlyKeys(rest, "window") && isWindowId(rest.window)),
+  unbind: (params) =>
+    leased(params, (rest) => hasOnlyKeys(rest, "binding") && isUuid(rest.binding)),
   observe: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "binding", "element", "screenshot") &&
-    isUuid(params.binding) &&
-    (params.element === undefined || isNonemptyString(params.element)) &&
-    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
-  act: isAct,
-  cancel: (params) => params === undefined,
-  stop: (params) => params === undefined,
+    leased(
+      params,
+      (rest) =>
+        hasOnlyKeys(rest, "binding", "element", "screenshot") &&
+        isUuid(rest.binding) &&
+        (rest.element === undefined || isNonemptyString(rest.element)) &&
+        (rest.screenshot === undefined || typeof rest.screenshot === "boolean"),
+    ),
+  act: (params) => leased(params, isAct),
+  release: (params) => leased(params, (rest) => Object.keys(rest).length === 0),
 };
 
 export function requestParams<M extends Method>(method: M, params: unknown): RequestParams[M] {
@@ -756,30 +535,99 @@ export function makeRequest<M extends Method>(
   method: M,
   params: RequestParams[M],
 ): Request<M> {
-  if (!isId(id)) {
-    throw new ComputerUseError("invalid_request");
-  }
+  if (!isId(id)) throw new ComputerUseError("invalid_request");
   requestParams(method, params);
-  return params === undefined ? { v: 1, id, method } : { v: 1, id, method, params };
+  const v = COMPUTER_USE_PROTOCOL;
+  return params === undefined ? { v, id, method } : { v, id, method, params };
 }
 
-export function parseResponse<M extends Method>(message: JsonObject, method?: M): Response<M> {
-  const { v, id, ok, result, error } = message;
+function errorDetails(error: JsonObject, method?: Method): ErrorDetails | undefined {
+  const { code: _code, missing, guideOpened, reason, retryAfterMs, helperProtocol, update } = error;
+  const { occluder } = error;
   if (
-    v === 1 &&
+    !hasOnlyKeys(
+      error,
+      "code",
+      "missing",
+      "guideOpened",
+      "reason",
+      "retryAfterMs",
+      "helperProtocol",
+      "update",
+      "occluder",
+    ) ||
+    (missing !== undefined && !isMissing(missing)) ||
+    (guideOpened !== undefined && typeof guideOpened !== "boolean") ||
+    (reason !== undefined && !isLeaseEndReason(reason)) ||
+    (retryAfterMs !== undefined && !(isNumber(retryAfterMs) && retryAfterMs >= 0)) ||
+    (helperProtocol !== undefined && !Number.isInteger(helperProtocol)) ||
+    (update !== undefined && update !== "caller" && update !== "helper") ||
+    (occluder !== undefined &&
+      !(method === "act" && error.code === "window_occluded" && isWindowOccluder(occluder)))
+  )
+    return;
+  return Object.fromEntries(
+    Object.entries(error).filter(([key]) => key !== "code"),
+  ) as ErrorDetails;
+}
+
+export type Message =
+  | { kind: "reply"; id: string; result: JsonObject }
+  | { kind: "failure"; id: string | null; error: ComputerUseError }
+  | { kind: "event"; event: HelperEvent };
+
+/**
+ * Reads one message from the helper. A message of another protocol becomes `upgrade_required`, and
+ * so does a helper failure that says the versions differ. `method` names the request an id answers.
+ */
+export function parseMessage(message: JsonObject, method?: Method): Message {
+  const { v, id, ok, result, error } = message;
+  if (v !== COMPUTER_USE_PROTOCOL) {
+    if (!Number.isInteger(v)) throw new ComputerUseError("invalid_frame");
+    return {
+      kind: "failure",
+      id: isId(id) ? id : null,
+      error: new ComputerUseError("upgrade_required", {
+        details: { update: (v as number) < COMPUTER_USE_PROTOCOL ? "helper" : "caller" },
+      }),
+    };
+  }
+  if (typeof message.event === "string") {
+    if (message.event === "stop_mark" && hasOnlyKeys(message, "v", "event", "mark")) {
+      if (isStopMark(message.mark))
+        return { kind: "event", event: { event: "stop_mark", mark: message.mark } };
+    } else if (
+      message.event === "lease_ended" &&
+      hasOnlyKeys(message, "v", "event", "chat", "reason") &&
+      isString(message.chat) &&
+      isLeaseEndReason(message.reason)
+    ) {
+      return {
+        kind: "event",
+        event: { event: "lease_ended", chat: message.chat, reason: message.reason },
+      };
+    }
+    throw new ComputerUseError("invalid_frame");
+  }
+  if (
     ok === false &&
     (isId(id) || id === null) &&
     hasOnlyKeys(message, "v", "id", "ok", "error") &&
     isObject(error) &&
-    hasOnlyKeys(error, "code", "occluder") &&
-    wireErrors.has(error.code) &&
-    (error.occluder === undefined ||
-      (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
+    wireErrors.has(error.code)
   ) {
-    return message as Response<M>;
+    const details = errorDetails(error, method);
+    if (details) {
+      if (error.code === "upgrade_required" && details.update === undefined)
+        details.update = "caller";
+      return {
+        kind: "failure",
+        id: id as string | null,
+        error: new ComputerUseError(error.code as WireErrorCode, { details }),
+      };
+    }
   }
   if (
-    v === 1 &&
     ok === true &&
     isId(id) &&
     method &&
@@ -788,7 +636,7 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     (method === "observe" || !Object.hasOwn(result, "screenshot")) &&
     resultValidators[method](result)
   ) {
-    return message as Response<M>;
+    return { kind: "reply", id, result };
   }
   throw new ComputerUseError("invalid_frame");
 }
@@ -804,7 +652,7 @@ export function screenshotFor(
   ) {
     const screenshot = message.result.screenshot;
     if (
-      message.v === 1 &&
+      message.v === COMPUTER_USE_PROTOCOL &&
       isId(message.id) &&
       hasOnlyKeys(message, "v", "id", "ok", "result") &&
       isScreenshot(screenshot) &&
@@ -824,103 +672,4 @@ export function checkPng(bytes: Buffer, { width, height }: ScreenshotDescriptor)
   ) {
     throw new ComputerUseError("invalid_frame");
   }
-}
-
-interface HandshakeContext {
-  secret: Buffer;
-  nonce: Buffer;
-  hostPid: number;
-}
-
-type ProofRole = ["host"] | ["helper", helperPid: number, instance: string];
-
-export function createProof(context: HandshakeContext, ...role: ProofRole): string {
-  const { secret, nonce, hostPid } = context;
-  const [name, helperPid, instance] = role;
-  if (
-    secret.length !== 32 ||
-    nonce.length !== 32 ||
-    !isPid(hostPid) ||
-    (name === "helper" && (!isPid(helperPid) || !isUuid(instance)))
-  ) {
-    throw new ComputerUseError("authentication_failed");
-  }
-  const fields = ["rome-computer-use-v1", name, hostPid];
-  const encodedNonce = nonce.toString("base64");
-  if (name === "host") fields.push(encodedNonce);
-  else fields.push(helperPid, encodedNonce, instance);
-  return createHmac("sha256", secret).update(fields.join("\n")).digest("base64");
-}
-
-export function verifyProof(proof: string, context: HandshakeContext, ...role: ProofRole): boolean {
-  const actual = decodeBase64(proof);
-  return (
-    actual !== undefined &&
-    timingSafeEqual(actual, Buffer.from(createProof(context, ...role), "base64"))
-  );
-}
-
-export function controllerFingerprint(publicKey: string): string {
-  const hex = createHash("sha256").update(Buffer.from(publicKey, "base64")).digest("hex");
-  return hex.slice(0, 32).toUpperCase().match(/.{4}/g)!.join("-");
-}
-
-/** For v2, supply the addressed device and the signer's own peer ID from the request context. */
-export function authorizationPayload(
-  hello: AuthorizationChallenge,
-  hostPid: number,
-  controller: Omit<ControllerClaim, "label">,
-  mode: ConsentMode = "session_only",
-): Buffer {
-  if (hello.authVersion !== undefined && hello.authVersion !== 1 && hello.authVersion !== 2)
-    throw new ComputerUseError("unsupported_version");
-  if (
-    !isUuid(hello.instance) ||
-    !isPid(hello.helperPid) ||
-    !isPid(hostPid) ||
-    !decodeBase64(hello.challenge) ||
-    !isControllerKey(controller.publicKey) ||
-    !isScope(controller.scope) ||
-    !consentModes.has(mode)
-  )
-    throw new ComputerUseError("invalid_request");
-  const leaf = controller.certificateChain?.[0];
-  if (hello.authVersion === 2) {
-    if (
-      !leaf ||
-      hello.verifiedOrigin !== "rome_cloud" ||
-      createHash("sha256").update(Buffer.from(leaf, "base64")).digest("hex") !==
-        hello.certificateDigest
-    )
-      throw new ComputerUseError("invalid_certificate");
-    if (
-      controller.scope !== "remote" ||
-      !isRecipientId(hello.nodeId) ||
-      !isRecipientId(hello.peerId)
-    )
-      throw new ComputerUseError("invalid_request");
-    if (hello.nodeId !== controller.nodeId || hello.peerId !== controller.peerId)
-      throw new ComputerUseError("auth_failed");
-  } else if (
-    controller.certificateChain !== undefined ||
-    hello.verifiedOrigin !== undefined ||
-    hello.certificateDigest !== undefined
-  ) {
-    throw new ComputerUseError("invalid_certificate");
-  }
-  return Buffer.from(
-    [
-      hello.authVersion === 2 ? "rome-computer-use-auth-v2" : "rome-computer-use-auth-v1",
-      hello.instance,
-      hello.helperPid,
-      hostPid,
-      hello.challenge,
-      controller.publicKey,
-      controller.scope,
-      mode,
-      ...(hello.authVersion === 2
-        ? [hello.verifiedOrigin, hello.certificateDigest, hello.nodeId, hello.peerId]
-        : []),
-    ].join("\n"),
-  );
 }
