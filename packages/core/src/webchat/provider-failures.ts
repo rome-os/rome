@@ -234,9 +234,13 @@ export interface ProviderFailures {
    * An option that no longer works writes a fresh card with the options that
    * work now, and runs nothing: `refreshed`.
    */
-  switchCard(messageId: string, change: ProviderSwitch): Promise<"refreshed" | undefined>;
+  switchCard(
+    messageId: string,
+    change: ProviderSwitch,
+    clicked?: CardClick,
+  ): Promise<"refreshed" | undefined>;
   /** A card's [Continue] or [Retry]: its stopped turn runs again at once, where it ran. */
-  continueCard(messageId: string): Promise<void>;
+  continueCard(messageId: string, clicked?: CardClick): Promise<void>;
   /**
    * The message `cardFor` named is written now: a card that settled before it
    * existed takes its settled form.
@@ -247,6 +251,15 @@ export interface ProviderFailures {
   cards(): Promise<OpenProviderCard[]>;
   outages(): Promise<ProviderOutage[]>;
   stop(): void;
+}
+
+/** Who clicked a card, as the request that carried the click proves it. */
+export interface CardClick {
+  /**
+   * The guardian clicked it at their signed-in browser: the turn may check a
+   * usage limit Rome cannot confirm. A loopback caller is Rome's own work.
+   */
+  askedByGuardian?: true;
 }
 
 /** A card's option that no longer works: the card is written again with those that do. */
@@ -467,6 +480,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     decided?: (runs: boolean) => Promise<unknown>,
     /** The card a click runs it for: once that card settled or moved on, nothing runs. */
     forCard?: string,
+    clicked?: CardClick,
   ): Promise<void> => {
     const asked = now().getTime();
     const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
@@ -487,9 +501,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       {
         inputLabel: "Provider recovery",
         ...(actor ? { actor } : {}),
-        // A click on the card asks for the turn: it may check a usage limit
-        // Rome cannot confirm. Rome's own resume does not.
-        ...(forCard ? { askedByGuardian: true as const } : {}),
+        ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
         shouldRun: () => {
           // A restart cuts it: the card stays as it is, for a click or a message.
           // The usage-limit continuation runs the turn already: its outcome settles the card.
@@ -528,8 +540,9 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     provider: string,
     decided?: (runs: boolean) => Promise<unknown>,
     forCard?: string,
+    clicked?: CardClick,
   ) => {
-    const running = run(chatId, agentName, provider, decided, forCard)
+    const running = run(chatId, agentName, provider, decided, forCard, clicked)
       .catch((error: unknown) =>
         log.warn("provider recovery turn failed", { chatId, error: String(error) }),
       )
@@ -877,6 +890,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     messageId: string,
     before: (card: OpenProviderCard) => Promise<void>,
     resolution: (continued: boolean) => ProviderFailureResolution,
+    clicked?: CardClick,
   ): Promise<"refreshed" | undefined> => {
     const card = (await readCards()).find((candidate) => candidate.messageId === messageId);
     if (!card) throw new Error("This card is already settled");
@@ -903,6 +917,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
           () => resolution(runs),
         ),
       messageId,
+      clicked,
     );
     return undefined;
   };
@@ -1128,7 +1143,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     continuing(chatId) {
       if (cardedChats.has(chatId)) resuming.add(chatId);
     },
-    switchCard: (messageId, change) => {
+    switchCard: (messageId, change, clicked) => {
       if (change.kind === "model") {
         const id = canonicalModelSelection(change.selection);
         if (!id) return Promise.reject(new Error("Unknown model"));
@@ -1138,13 +1153,15 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         messageId,
         (card) => moveChat(card, card.chatId, card.agentName, change),
         (continued) => switchResolution(change, continued),
+        clicked,
       );
     },
-    continueCard: async (messageId) => {
+    continueCard: async (messageId, clicked) => {
       await runFromCard(
         messageId,
         async () => {},
         (continued) => ({ at: now().toISOString(), by: "recovered", continued }),
+        clicked,
       );
     },
     async written(messageId) {

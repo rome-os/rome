@@ -837,13 +837,23 @@ describe("a card's button", () => {
     const h = harness({ chat: {} }, { anthropic: reportOf("available") });
     await h.fail("chat", quota);
     const [card] = await h.failures.cards();
-    await h.failures.continueCard(card!.messageId);
+    await h.failures.continueCard(card!.messageId, { askedByGuardian: true });
     await flush();
     expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
-    // The click asks for the turn: it may check a limit Rome cannot confirm.
+    // The guardian's click asks for the turn: it may check a limit Rome cannot confirm.
     expect(h.runs[0]).toMatchObject({ askedByGuardian: true });
     expect(h.kept).toEqual([]);
     expect(h.cardIn("chat")?.resolved).toMatchObject({ by: "recovered", continued: true });
+  });
+
+  it("does not let a click the guardian did not make check a usage limit", async () => {
+    const h = harness({ chat: {} }, { anthropic: reportOf("available") });
+    await h.fail("chat", quota);
+    const [card] = await h.failures.cards();
+    await h.failures.continueCard(card!.messageId);
+    await flush();
+    expect(h.runs.map((run) => run.threadId)).toEqual(["chat"]);
+    expect(h.runs[0]).not.toHaveProperty("askedByGuardian");
   });
 
   it("runs the turn once when clicked twice", async () => {

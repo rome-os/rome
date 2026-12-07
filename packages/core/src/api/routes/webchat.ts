@@ -132,6 +132,7 @@ import {
   currentChatOwner,
   currentSessionActor,
   guardianActor,
+  guardianSignedIn,
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
@@ -5469,11 +5470,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const options = {
       initiatedBy:
         said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
-      // The guardian's own message may check a usage limit Rome cannot
-      // confirm. A loopback caller is Rome's own work, not the guardian asking.
-      ...(actor?.kind === "guardian" && actor.via !== "loopback" && !saidBy && !said.taskInput
-        ? { askedByGuardian: true as const }
-        : {}),
+      ...(guardianAsks(actor, saidBy) && !said.taskInput ? { askedByGuardian: true as const } : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }
         : {}),
@@ -6097,6 +6094,18 @@ export function turnActor(
  * source) and a loopback caller acting as the guardian are not a person
  * writing.
  */
+/**
+ * Whether the guardian wrote a sent message themself, signed in, so its turn
+ * may check a usage limit Rome cannot confirm. A loopback caller is Rome's own
+ * work, and a message said as someone else is not the guardian asking.
+ */
+export function guardianAsks(
+  actor: SessionActor | undefined,
+  saidBy: Account | undefined,
+): boolean {
+  return saidBy === undefined && guardianSignedIn(actor);
+}
+
 export function replyPushes(actor: SessionActor | undefined, saidBy: Account | undefined): boolean {
   if (saidBy !== undefined) return false;
   return actor?.kind === "visitor" || (actor?.kind === "guardian" && actor.via === "cookie");

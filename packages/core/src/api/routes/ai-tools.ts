@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import type { ProviderSwitch } from "../../webchat/provider-failures.js";
+import type { CardClick, ProviderSwitch } from "../../webchat/provider-failures.js";
+import { currentSessionActor, guardianSignedIn } from "../../access/session-actor.js";
 import { isDefaultProvider } from "../../agent/index.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
@@ -178,6 +179,10 @@ export function aiToolsRoutes(
     return null;
   };
 
+  /** Who clicked a card, read from the request: Rome's loopback work is not the guardian asking. */
+  const cardClick = async (): Promise<CardClick> =>
+    guardianSignedIn(await currentSessionActor()) ? { askedByGuardian: true } : {};
+
   // A card's switch: this chat moves (and with `makeDefault`, the default
   // too; Rome credits always are), and the stopped turn runs again at once.
   app.post("/ai-tools/provider-failures/:messageId/switch", async (c) => {
@@ -186,7 +191,7 @@ export function aiToolsRoutes(
     if (!change) return c.json({ error: "A provider or a model is required" }, 400);
     const messageId = c.req.param("messageId");
     try {
-      const outcome = await deps.providerFailures.switchCard(messageId, change);
+      const outcome = await deps.providerFailures.switchCard(messageId, change, await cardClick());
       // An option that no longer works wrote a fresh card with those that do.
       return c.json({ ok: true, ...(outcome === "refreshed" ? { refreshed: true } : {}) });
     } catch (err) {
@@ -199,7 +204,7 @@ export function aiToolsRoutes(
     if (!deps.providerFailures) return c.json({ error: "Not available" }, 404);
     const messageId = c.req.param("messageId");
     try {
-      await deps.providerFailures.continueCard(messageId);
+      await deps.providerFailures.continueCard(messageId, await cardClick());
       return c.json({ ok: true });
     } catch (err) {
       return c.json({ error: getErrorMessage(err) }, 409);

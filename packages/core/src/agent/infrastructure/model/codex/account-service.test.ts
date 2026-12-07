@@ -331,6 +331,20 @@ describe("SharedCodexAccountService", () => {
     await expect(service.report()).resolves.toMatchObject({ state: "available" });
   });
 
+  it("holds a refused turn through an unreadable usage read as a confirmed limit", async () => {
+    const rpc = new FakeAccountRpc();
+    rpc.queue("account/read", { account: { type: "chatgpt", planType: "pro" } });
+    rpc.queue("account/rateLimits/read", new Error("app-server restarting"));
+    const service = createService(rpc);
+    service.refusedTurn({ kind: "usage" });
+    // Only the Claude account ends a limit when a turn runs, so only its
+    // limit may be checked by a turn the guardian asks for.
+    const report = await service.report();
+    expect(report).toMatchObject({ state: "usage_limit_reached" });
+    expect(report).not.toHaveProperty("usageLimitUnconfirmed");
+    service.close();
+  });
+
   it("drops a refusal when an authorization completes, since it may name another account", async () => {
     const rpc = new FakeAccountRpc();
     rpc.queue("account/login/start", {

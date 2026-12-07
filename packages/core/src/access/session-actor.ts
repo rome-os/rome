@@ -149,6 +149,11 @@ export function canControlComputer(actor: { kind: string } | undefined): boolean
   return actor?.kind === "guardian";
 }
 
+/** Whether `actor` is the guardian at their own signed-in browser, not Rome's loopback work. */
+export function guardianSignedIn(actor: SessionActor | undefined): boolean {
+  return actor?.kind === "guardian" && actor.via === "cookie";
+}
+
 /** Whether `actor` is a signed-in person: the guardian or a member. */
 export function isPerson(
   actor: SessionActor | undefined,

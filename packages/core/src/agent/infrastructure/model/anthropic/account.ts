@@ -123,7 +123,10 @@ export class ClaudeAccount implements ModelAccount, ClaudeLogins, LearnsRefusedT
     if (usage && usageShowsCapacity(usage) && this.refusal) {
       if (usageReadClearsRefusal(this.refusal, readAt)) this.refusal = undefined;
     }
-    this.last = accountReport(status, usage, this.heldRefusal(), this.now(), this.last);
+    // Its served turn ends a limit (servedTurn), so a limit it cannot read may be checked.
+    this.last = accountReport(status, usage, this.heldRefusal(), this.now(), this.last, {
+      unconfirmable: true,
+    });
     this.refusal = refusalAfterReport(this.refusal, this.last);
     return this.last;
   }

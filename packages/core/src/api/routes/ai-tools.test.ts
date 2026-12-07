@@ -814,7 +814,55 @@ describe("a card's switch and Continue, and the notices", () => {
         app.request("/ai-tools/provider-outages"),
       );
       expect((await listed.json()).outages).toMatchObject([{ id: "o1", chatIds: ["task"] }]);
-      expect(continueCard).toHaveBeenCalledWith("m1");
+      expect(continueCard).toHaveBeenCalledWith("m1", {});
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("lets only the guardian's own click check a usage limit, not a loopback caller", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = await buildTestDeps(testDb.db);
+      const switchCard = rs.fn(async () => {});
+      const continueCard = rs.fn(async () => {});
+      const app = new Hono().route(
+        "/",
+        aiToolsRoutes({
+          ...deps,
+          providerFailures: { switchCard, continueCard } as never,
+        }),
+      );
+      const post = (via: "cookie" | "loopback", path: string, body: unknown) =>
+        runWithSessionActor({ kind: "guardian", userId: "guardian-1", via }, () =>
+          app.request(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        );
+      const change = { kind: "provider", provider: "openai" };
+
+      expect((await post("cookie", "/ai-tools/provider-failures/m1/continue", {})).status).toBe(
+        200,
+      );
+      expect((await post("cookie", "/ai-tools/provider-failures/m1/switch", change)).status).toBe(
+        200,
+      );
+      expect(continueCard).toHaveBeenLastCalledWith("m1", { askedByGuardian: true });
+      expect(switchCard).toHaveBeenLastCalledWith("m1", expect.objectContaining(change), {
+        askedByGuardian: true,
+      });
+
+      // Rome's own loopback work clicks for no one: its turn stays refused.
+      expect((await post("loopback", "/ai-tools/provider-failures/m1/continue", {})).status).toBe(
+        200,
+      );
+      expect((await post("loopback", "/ai-tools/provider-failures/m1/switch", change)).status).toBe(
+        200,
+      );
+      expect(continueCard).toHaveBeenLastCalledWith("m1", {});
+      expect(switchCard).toHaveBeenLastCalledWith("m1", expect.objectContaining(change), {});
     } finally {
       testDb.close();
     }

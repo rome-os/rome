@@ -686,6 +686,17 @@ describe("ModelResolver", () => {
       const resolved = await resolver().resolve({ ...exact, unconfirmedLimit: "check" });
       expect(resolved.endLimitCheck).toBeUndefined();
     });
+
+    it("sends a guardian's turn to a provider that runs before one still to be checked", async () => {
+      // Without a default, Codex comes first in the order, but its limit is
+      // unconfirmed while Claude plainly runs.
+      const r = resolver({
+        openai: { ...reportOf("usage_limit_reached"), usageLimitUnconfirmed: true as const },
+      });
+      const resolved = await r.resolve({ kind: "tier", tier: "large", unconfirmedLimit: "check" });
+      expect(resolved).toMatchObject({ modelProvider: claude });
+      expect(resolved.endLimitCheck).toBeUndefined();
+    });
   });
 
   it("lets a guardian's turn past a limit an expired token hides, and its success frees the rest", async () => {
