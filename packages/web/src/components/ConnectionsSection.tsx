@@ -36,10 +36,10 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** One card in either grid: Connected and Add read as the same anatomy. */
-const CARD = "h-auto w-full bg-surface py-2 text-left hover:bg-accent";
+const CARD = "h-auto w-full bg-surface p-3 text-left hover:bg-accent";
 /** A tile under Add: not itself a button, since it holds its Connect. */
 const ADD_TILE =
-  "flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface px-[var(--control-px-center-md)] py-2";
+  "flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3";
 /** How long the first load waits for the Composio services before showing
  *  the lists without them. */
 export const COMPOSIO_WAIT_MS = 3_000;
