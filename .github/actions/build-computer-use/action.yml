@@ -85,8 +85,11 @@ runs:
           profile_path="$RUNNER_TEMP/computer-use.provisionprofile"
           printf '%s' "$PROVISIONING_PROFILE" | base64 --decode > "$profile_path"
           profile_args=(--provisioning-profile "$profile_path")
+        elif [ "$NOTARIZE" = true ]; then
+          echo "::error::A published helper needs MAC_COMPUTER_USE_PROVISIONING_PROFILE. Without it the helper cannot store Allow any caller, so rome-node can never use Computer Use."
+          exit 1
         else
-          echo "::warning::No MAC_COMPUTER_USE_PROVISIONING_PROFILE. The helper cannot store the Computer Use switch or Allow any caller, so both stay off."
+          echo "::warning::No MAC_COMPUTER_USE_PROVISIONING_PROFILE. This helper cannot store Allow any caller, so it stays off."
         fi
         (umask 022; swift "$script" build --app "$helper" --identity "$signing_identity" "${profile_args[@]}")
         if [ "$NOTARIZE" = true ]; then
