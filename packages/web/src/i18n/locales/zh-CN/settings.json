@@ -383,7 +383,7 @@
     },
     "connectService": "连接 {{name}}",
     "connectedTo": "已连接 {{name}}。",
-    "openPlatform": "打开 {{name}}",
+    "openPlatform": "前往 {{name}} 继续",
     "sections": {
       "attention": "需要处理",
       "connected": "已连接 · {{count}}",
