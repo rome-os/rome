@@ -79,9 +79,8 @@ const REGENERABLE_FILE = /(?:\.pyc|\.pyo|\.tsbuildinfo|\.DS_Store|\.coverage)$|\
 
 /** Directories the walk never enters: dependency trees hold no checkouts worth listing. */
 const SKIP_WALK = new Set(["node_modules", ".venv", "venv", "__pycache__", ".git"]);
-/** The most ignored data one assessment compares against other checkouts before it keeps the checkout. */
+/** The most ignored files one assessment looks for in other checkouts before it keeps the checkout. */
 const MAX_COPY_FILES = 20_000;
-const MAX_COPY_BYTES = 1024 ** 3;
 const MAX_WALK_DEPTH = 8;
 const MAX_WALK_DIRS = 200_000;
 
@@ -115,6 +114,8 @@ export interface CheckoutOptions {
   processCwds?: () => Promise<string[]>;
   /** Object directories that repositories under `root` borrow. Defaults to `findBorrowedObjects(root)`. */
   borrowed?: string[] | null;
+  /** The most bytes one assessment compares against copies in other checkouts before it keeps the checkout. Defaults to 1 GiB. */
+  maxCopyBytes?: number;
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -293,32 +294,38 @@ async function unsavedTips(
 
 /** Whether the files at `a` and `b`, each `size` bytes long, hold the same bytes. */
 async function sameBytes(a: string, b: string, size: number): Promise<boolean> {
-  const [fileA, fileB] = await Promise.all([open(a, "r"), open(b, "r")]);
+  const fileA = await open(a, "r");
   try {
-    const chunk = 64 * 1024;
-    const bufA = Buffer.alloc(chunk);
-    const bufB = Buffer.alloc(chunk);
-    for (let position = 0; position < size; position += chunk) {
-      const want = Math.min(chunk, size - position);
-      const [readA, readB] = await Promise.all([
-        fileA.read(bufA, 0, want, position),
-        fileB.read(bufB, 0, want, position),
-      ]);
-      if (readA.bytesRead !== want || readB.bytesRead !== want) return false;
-      if (!bufA.subarray(0, want).equals(bufB.subarray(0, want))) return false;
+    const fileB = await open(b, "r");
+    try {
+      const chunk = 64 * 1024;
+      const bufA = Buffer.alloc(chunk);
+      const bufB = Buffer.alloc(chunk);
+      for (let position = 0; position < size; position += chunk) {
+        const want = Math.min(chunk, size - position);
+        const [readA, readB] = await Promise.all([
+          fileA.read(bufA, 0, want, position),
+          fileB.read(bufB, 0, want, position),
+        ]);
+        if (readA.bytesRead !== want || readB.bytesRead !== want) return false;
+        if (!bufA.subarray(0, want).equals(bufB.subarray(0, want))) return false;
+      }
+      return true;
+    } finally {
+      await fileB.close();
     }
-    return true;
   } finally {
-    await Promise.all([fileA.close(), fileB.close()]);
+    await fileA.close();
   }
 }
 
 /**
  * Whether every file under the ignored entry `rel` of the checkout at `path`,
  * a file or a folder, has a byte-identical copy at the same path in one of
- * `others`. Only plain files and folders count, and a copy must sit inside
- * its own checkout, so a link back into `path` is no copy. False once
- * `budget` runs out.
+ * `others`. Only plain files and folders count, and a copy reached through a
+ * link is no copy: the link could lead back into `path`, or to a folder the
+ * other checkout may lose. Each comparison spends the file's size from
+ * `budget`. False once `budget` runs out.
  */
 async function copiedElsewhere(
   path: string,
@@ -338,14 +345,16 @@ async function copiedElsewhere(
   }
   if (!info?.isFile()) return false;
   budget.files -= 1;
-  budget.bytes -= info.size;
-  if (budget.files < 0 || budget.bytes < 0) return false;
+  if (budget.files < 0) return false;
   for (const other of others) {
     const there = join(other.path, rel);
     const copy = await lstat(there).catch(() => null);
     if (!copy?.isFile() || copy.size !== info.size) continue;
-    const real = await realpath(there).catch(() => null);
-    if (real === null || !inside(other.path, real) || inside(path, real)) continue;
+    // Checkout paths are real paths, so this holds only when no folder on the way is a link.
+    // A checkout nested in `other` would find its own files there.
+    if ((await realpath(there).catch(() => null)) !== there || inside(path, there)) continue;
+    budget.bytes -= info.size;
+    if (budget.bytes < 0) return false;
     if (await sameBytes(here, there, info.size).catch(() => false)) return true;
   }
   return false;
@@ -478,7 +487,7 @@ export async function assessCheckout(
   // checkouts still on disk, so the last copy always stays. Comparing reads
   // the files, so only a checkout that passed the checks above pays for it.
   const compare = reasons.length === 0;
-  const budget = { files: MAX_COPY_FILES, bytes: MAX_COPY_BYTES };
+  const budget = { files: MAX_COPY_FILES, bytes: options.maxCopyBytes ?? 1024 ** 3 };
   const kept: string[] = [];
   for (const entry of ignored.filter((entry) => !isRegenerable(entry))) {
     const rel = entry.replace(/\/$/, "");
