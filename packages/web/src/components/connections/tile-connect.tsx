@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ConnectionCard } from "@/lib/connection-cards";
 import { isElectronShell } from "@/lib/electron-shell";
-import type { SetupState } from "@/lib/setup-api";
+import { cancelSetup, type SetupState } from "@/lib/setup-api";
 
 /**
  * Connect, from a tile in Settings › Connections.
@@ -116,9 +116,10 @@ export function TileConnect({
     setStarted(true);
     setup.start();
   };
-  // Closes the tile at once, even when the setup is already gone.
+  // Closes the tile at once, even when the setup is already gone. The cancel
+  // goes around the runner, so its late answer cannot land on a next Connect.
   const cancel = () => {
-    setup.cancel();
+    if (setup.cid) void cancelSetup(setup.cid);
     close();
   };
 
