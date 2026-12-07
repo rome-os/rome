@@ -8,7 +8,7 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ConnectionCard } from "@/lib/connection-cards";
+import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
 import { isElectronShell } from "@/lib/electron-shell";
 import type { SetupState } from "@/lib/setup-api";
 
@@ -25,15 +25,21 @@ import type { SetupState } from "@/lib/setup-api";
  */
 export function TileConnect({
   card,
+  slot = card.slots[0],
+  again = false,
   onRefresh,
   onFlash,
 }: {
   card: ConnectionCard;
+  /** The account to connect: the card's first unless named. */
+  slot?: ConnectionSlot;
+  /** Gives a connected account's access again: Reconnect, in place of
+   *  Connect. */
+  again?: boolean;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const slot = card.slots[0];
   const config = CHANNEL_CONFIGS[card.service];
   // A page to open once connecting is done (Discord's page that adds Rome's
   // bot to a server), reserved in the click so the browser allows it.
@@ -125,7 +131,7 @@ export function TileConnect({
     opened.current = null;
     setOther(false);
     setStarted(true);
-    setup.start();
+    setup.start(again);
   };
   const cancel = () => {
     if (setup.cid) setup.cancel();
@@ -160,9 +166,13 @@ export function TileConnect({
           variant="outline"
           className="shrink-0"
           onClick={connect}
-          aria-label={t("connections.connectService", { name: card.label })}
+          aria-label={
+            again
+              ? t("connections.reconnectService", { name: card.label })
+              : t("connections.connectService", { name: card.label })
+          }
         >
-          {t("common.connect")}
+          {again ? t("channels.reconnect") : t("common.connect")}
         </Button>
       )}
       <Dialog open={dialog} onClose={cancel} size="sm">

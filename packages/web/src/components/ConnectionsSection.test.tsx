@@ -329,6 +329,38 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(within(whatsapp).getByText("Personal account")).toBeTruthy();
   });
 
+  it("gives a broken connection's access again from its tile", async () => {
+    const setup = { cid: "cid-1", state: { status: "awaiting-redirect", url: "https://broker" } };
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify(setup), { status: 200 }));
+    rs.spyOn(window, "open").mockReturnValue({} as Window);
+    renderSection(mixed());
+
+    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Slack" }));
+
+    await within(attentionList()).findByRole("button", { name: "Cancel" });
+    const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
+    expect(String(start?.[0])).toBe("/api/connections/conn-slack/grants/workspace/setup");
+    expect(JSON.parse(String(start?.[1]?.body))).toEqual({ force: true });
+  });
+
+  it("offers no Reconnect where the connection still works", () => {
+    renderSection([
+      connection({
+        connectionKind: "linkedin",
+        grants: { session: "authorized" },
+        capabilities: {
+          chat: { state: "unlocked", degradation: { reason: "LinkedIn is slow.", retryAt: null } },
+          act: { state: "unsupported" },
+          watch: { state: "unsupported" },
+        },
+      }),
+    ]);
+    expect(within(attentionList()).getByRole("button", { name: "Open LinkedIn" })).toBeTruthy();
+    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+  });
+
   it("leaves Needs attention out while everything works", () => {
     renderSection([telegramBot("authorized", "rome_bot")]);
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
