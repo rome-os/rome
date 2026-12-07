@@ -73,7 +73,7 @@ export function OverlayScroll({
   const drag = (event: React.PointerEvent<HTMLDivElement>) => {
     const pane = scroller.current;
     const bar = thumb.current;
-    if (!pane || !bar) return;
+    if (!pane || !bar || event.button !== 0) return;
     event.preventDefault();
     bar.setPointerCapture(event.pointerId);
     bar.dataset.dragging = "";
@@ -95,6 +95,18 @@ export function OverlayScroll({
     bar.addEventListener("pointercancel", end);
   };
 
+  // The thumb sits beside the pane, not inside it, so a wheel over it would
+  // scroll nothing. It passes the wheel on.
+  const wheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const unit =
+      event.deltaMode === 1
+        ? 16
+        : event.deltaMode === 2
+          ? (scroller.current?.clientHeight ?? 0)
+          : 1;
+    scroller.current?.scrollBy({ top: event.deltaY * unit });
+  };
+
   return (
     <div className={cn("group/overlay-scroll relative flex min-h-0 flex-col", className)}>
       <div
@@ -113,8 +125,9 @@ export function OverlayScroll({
         aria-hidden
         data-slot="overlay-scroll-thumb"
         onPointerDown={drag}
+        onWheel={wheel}
         className={cn(
-          "absolute top-0 right-1 w-1.5 rounded-full bg-foreground/20 opacity-0",
+          "absolute top-0 right-1 w-1.5 touch-none rounded-full bg-foreground/20 opacity-0 forced-colors:bg-[CanvasText]",
           "transition-[opacity,width,background-color] duration-200 ease-out",
           "group-hover/overlay-scroll:opacity-100 data-[active]:opacity-100 data-[dragging]:opacity-100",
           "hover:w-2 hover:bg-foreground/35 data-[dragging]:w-2 data-[dragging]:bg-foreground/45",
