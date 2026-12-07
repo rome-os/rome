@@ -84,6 +84,7 @@ describe.skipIf(process.platform !== "darwin")("rome-node computer-use on macOS"
   it.each([
     [{ code: "not_admitted" }, "allow-any-caller on"],
     [{ code: "rate_limited", details: { retryAfterMs: 540_000 } }, "9 minutes"],
+    [{ code: "key_store_unavailable" }, "could not save Allow any caller"],
     [{ code: "helper_unavailable" }, "computer-use setup"],
     [{ code: "unsafe_socket" }, "not private"],
     [{ code: "upgrade_required", details: { update: "caller" } }, "Update Rome Node"],

@@ -81,6 +81,10 @@ function explain(error: unknown): Error {
       return new Error(
         "Rome Computer Use does not admit rome-node. Turn on Allow any caller with rome-node computer-use allow-any-caller on, or in the Rome app's settings.",
       );
+    case "key_store_unavailable":
+      return new Error(
+        "Rome Computer Use could not save Allow any caller in the Keychain, so it stays off. Reinstall the Rome app or Rome Node and try again.",
+      );
     case "rate_limited":
       return new Error(
         `Rome Computer Use asked recently. Try again in ${Math.ceil((details.retryAfterMs ?? 0) / 60_000)} minutes, or turn it on in the Rome app's settings.`,
