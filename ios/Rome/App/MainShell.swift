@@ -284,6 +284,9 @@ struct MainShell: View {
                 .frame(width: geometry.size.width - column, height: geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom)
             }
         }
+        // The keyboard moves only the page, which makes room for it itself:
+        // a pinned drawer beside the chat stays where it is, its bottom row too.
+        .ignoresSafeArea(.keyboard)
         .fullScreenCover(item: $agentPage, onDismiss: {
             // Settings is a sheet of this view, so it waits for the cover to be gone.
             guard openUsageAfterCover else { return }
