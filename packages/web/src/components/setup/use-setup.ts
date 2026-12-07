@@ -159,6 +159,8 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         if (generation !== generationRef.current) return;
         setBusy(false);
         if (!result.ok) {
+          // The setup still on screen stays live and keeps being polled.
+          cidGenerationRef.current = generation;
           setError(result.error);
           return;
         }
