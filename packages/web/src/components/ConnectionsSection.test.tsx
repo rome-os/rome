@@ -264,7 +264,7 @@ describe("ConnectionsSection — cards", () => {
     expect(row.querySelector("svg.lucide-triangle-alert")).toBeTruthy();
   });
 
-  it("a stale LinkedIn runtime reads Working with an attention dot while its grant remains authorized", () => {
+  it("keeps a stale LinkedIn runtime under Connected, Working with an attention dot, since it retries by itself", () => {
     renderSection([
       ...minimalConnections(),
       connection({
@@ -284,7 +284,8 @@ describe("ConnectionsSection — cards", () => {
       }),
     ]);
 
-    const row = within(attentionList()).getByRole("button", { name: "Open LinkedIn" });
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+    const row = within(connectedList()).getByRole("button", { name: "Open LinkedIn" });
     expect(within(row).getByText("Working")).toBeTruthy();
     expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-warning");
   });
