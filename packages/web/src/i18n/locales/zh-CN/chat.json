@@ -228,7 +228,6 @@
     "label": "置顶消息",
     "position": "{{index}}/{{count}}",
     "next": "下一条置顶",
-    "collapse": "收起",
     "jump": "回到原消息"
   },
   "comment": {

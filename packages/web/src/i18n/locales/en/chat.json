@@ -228,7 +228,6 @@
     "label": "Pinned messages",
     "position": "{{index}}/{{count}}",
     "next": "Next pinned message",
-    "collapse": "Collapse",
     "jump": "Go to message"
   },
   "comment": {
