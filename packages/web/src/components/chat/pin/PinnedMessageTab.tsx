@@ -1,10 +1,11 @@
-import { ChevronRight, ChevronUp, CornerUpLeft, Pin, X } from "lucide-react";
+import { ChevronRight, ChevronUp, Pin, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import { quoteLine } from "@/components/chat/reply/reply-source";
 import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/utils";
+import { MessageLocateIcon } from "./MessageLocateIcon";
 import type { PinnedMessages } from "./pinned-messages";
 
 const SURFACE =
@@ -102,7 +103,7 @@ export function PinnedMessageTab({
           <IconButton
             size="xs"
             label={t("pin.jump")}
-            icon={<CornerUpLeft />}
+            icon={<MessageLocateIcon />}
             onClick={() => {
               setExpanded(false);
               void onJump(pin.messageId);
