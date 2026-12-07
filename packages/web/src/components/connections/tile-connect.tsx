@@ -60,7 +60,11 @@ export function TileConnect({
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
   const announce = () => {
-    toast.success(t("connections.connectedTo", { name: card.label }));
+    // One toast per service, though a re-attached tile and a follower both
+    // hear the same setup finish.
+    toast.success(t("connections.connectedTo", { name: card.label }), {
+      id: `connected:${card.service}`,
+    });
     const tab = pageAfter.current;
     pageAfter.current = undefined;
     if (tab !== undefined && config?.pageAfterConnect) {

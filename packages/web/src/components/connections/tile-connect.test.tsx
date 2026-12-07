@@ -110,7 +110,7 @@ describe("TileConnect", () => {
 
     server.connect();
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
-    expect(toast.success).toHaveBeenCalledWith("Connected to Google.");
+    expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything());
   });
 
   it("still says it connected when a refresh moved the card before the setup answered", async () => {
@@ -122,7 +122,10 @@ describe("TileConnect", () => {
     unmount();
     server.connect();
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Connected to Google."), POLL);
+    await waitFor(
+      () => expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything()),
+      POLL,
+    );
   });
 
   it("cancels a sign-in from the tile and offers Connect again", async () => {
@@ -171,7 +174,7 @@ describe("TileConnect", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onRefresh).toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.");
+    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.", expect.anything());
   });
 
   it("keeps a refused answer in the dialog, and closing it still works once the setup is gone", async () => {
