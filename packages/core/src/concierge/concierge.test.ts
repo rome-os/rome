@@ -5800,7 +5800,7 @@ describe("Concierge chat", () => {
     } as unknown as ConciergeDeps);
     const chat = { id: "topic-1", name: "Rain", main: false, appId: "weather" };
     const appLines = async (page?: string) =>
-      (await service.turnHeader(chat, page)).split("\n").slice(2).join("\n");
+      (await service.turnHeader(chat, page)).match(/<app_context>[\s\S]*?<\/app_context>/)?.[0];
     // No page known yet: the app's home page.
     expect(await appLines()).toContain("Page: /apps/weather\n</app_context>");
     expect(await appLines("/apps/weather/week")).toBe(
