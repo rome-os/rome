@@ -153,7 +153,9 @@ export function TileConnect({
   }, [setup.error, started, dialog, onFlash, close]);
 
   const connect = () => {
-    if (config?.pageAfterConnect) pageAfter.current = config.pageAfterConnect.reserve();
+    // The page after connecting is for a first connect only (Discord's add to
+    // a server); Reconnect skips it, as the detail page does.
+    if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
     setOther(false);
     setStarted(true);
@@ -206,7 +208,11 @@ export function TileConnect({
         <DialogHeader onClose={cancel} closeLabel={t("common.close")}>
           <div className="flex items-center gap-3">
             <ConnectionBrandBadge connection={card.service} />
-            <DialogTitle>{t("connections.connectService", { name: card.label })}</DialogTitle>
+            <DialogTitle>
+              {again
+                ? t("connections.reconnectService", { name: card.label })
+                : t("connections.connectService", { name: card.label })}
+            </DialogTitle>
           </div>
         </DialogHeader>
         <DialogBody>
