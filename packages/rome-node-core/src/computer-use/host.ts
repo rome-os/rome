@@ -1,5 +1,6 @@
+import { classifyComputerResponse, computerRefusal } from "./refusal.js";
 import { randomBytes } from "node:crypto";
-import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
+import { isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
@@ -38,14 +39,13 @@ const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
 const STARTUP_TIMEOUT_MS = 8000;
 const empty = new Uint8Array();
-const permissionAlertBundleId = "com.apple.accessibility.universalAccessAuthWarn";
 
 function success(result: unknown, body: Uint8Array = empty): BinaryActionResult {
   return { response: { type: "response", ok: true, result }, body };
 }
 
-function failure(code: string, detail = code, details?: Record<string, unknown>) {
-  return { response: actionError(code, detail, details), body: empty };
+function failure(code: string, details?: Record<string, unknown>, interrupted = false) {
+  return { response: computerRefusal(code, details, interrupted), body: empty };
 }
 
 function errorCode(cause: unknown): ComputerUseError["code"] {
@@ -58,25 +58,6 @@ class Refused extends Error {
     super(result.response.ok ? "refused" : result.response.error.code);
   }
 }
-
-const windowOccludedRecovery =
-  "Once the blocker is gone, observe the target and determine what the action already did. " +
-  "Do only the remaining work. If you cannot tell what already happened, ask the user.";
-
-const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
-  computer_use_unsupported_platform: "The Computer Use Helper requires macOS.",
-  computer_use_helper_missing: "The Computer Use Helper is missing from this Mac.",
-  unsupported_version: "Update the Mac helper and the device host to use window sessions.",
-  window_in_use:
-    "Another chat holds this window. Choose a free window or wait for its session to end.",
-  session_expired: "This session ended. Bind the window again with computer.bind.",
-  too_many_sessions: `${MAX_SESSIONS} windows are bound on this Mac. Unbind one you no longer use.`,
-  action_outcome_unknown:
-    "The Mac did not confirm the outcome. Observe again before deciding what to do next.",
-  window_occluded: windowOccludedRecovery,
-  window_focus_unavailable:
-    "Keyboard input requires the bound window to have focus within its app. Focus that window before sending keys, or use an element action such as click or set_value.",
-};
 
 /** Helper codes that mean the helper no longer holds the session's window. */
 const endedBinding = new Set<unknown>(["binding_not_found", "binding_unavailable"]);
@@ -286,11 +267,7 @@ export class ComputerUseHost {
         "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
       run: async (input, binary, owner, _deadline, onTimeout) => {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
-        if (screenshot && !binary)
-          return failure(
-            "screenshot_requires_binary",
-            "Use binary output for screenshots: add --output FILE to rome-node device run.",
-          );
+        if (screenshot && !binary) return failure("screenshot_requires_binary");
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
             const {
@@ -322,12 +299,11 @@ export class ComputerUseHost {
       run: async (input, binary, owner, deadline, onTimeout) => {
         const { binding: id, ...action } = sessionParams("act", input);
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
-          return failure("screenshot_requires_binary", "Save the screenshot with --output FILE.");
+          return failure("screenshot_requires_binary");
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
             const remaining = Math.floor(deadline - this.deps.now());
-            if (remaining <= 500)
-              return failure("request_timeout", "The batch expired before the first step.");
+            if (remaining <= 500) return failure("request_timeout");
             const {
               binding: _,
               screenshot,
@@ -439,9 +415,8 @@ export class ComputerUseHost {
     if (!endChat) this.waiting.add(pending);
     return {
       run: async (refusal) => {
-        if (refusal) return { response: refusal, body: empty };
-        if (body?.byteLength)
-          return failure("invalid_request", "Computer Use takes no binary input.");
+        if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
+        if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");
         // Once the stop is audited, skip earlier requests still waiting for audit or FIFO access.
@@ -455,17 +430,7 @@ export class ComputerUseHost {
             if (!endChat && this.interrupted) {
               const code = this.interrupted;
               this.interrupted = undefined;
-              return {
-                response: actionError(
-                  code,
-                  code === "capture_ended"
-                    ? "Screen sharing ended all window sessions. Use the conversation to decide whether to bind a new window."
-                    : "The Mac helper stopped responding and all window sessions ended. Decide whether to bind a new window.",
-                  { code },
-                  "interrupted",
-                ),
-                body: empty,
-              };
+              return failure(code, undefined, true);
             }
             return endChat
               ? this.endChat(owner, onTimeout)
@@ -479,7 +444,7 @@ export class ComputerUseHost {
             action === "computer.act" && Array.isArray(input.steps)
               ? input.steps.length
               : undefined;
-          return this.refusal(cause, stepCount);
+          return this.refusal(cause, connection, stepCount);
         }
       },
       release: () => {
@@ -550,15 +515,13 @@ export class ComputerUseHost {
     this.closeHelper();
   }
 
-  private refusal(cause: unknown, stepCount?: number): BinaryActionResult {
+  private async refusal(
+    cause: unknown,
+    connection: number,
+    stepCount?: number,
+  ): Promise<BinaryActionResult> {
     if (cause instanceof Refused) return cause.result;
     const code = errorCode(cause);
-    if (
-      this.helper &&
-      (code === "accessibility_permission_required" ||
-        code === "screen_recording_permission_required")
-    )
-      this.permissionCache.invalidate(this.helper.appPath);
     const progress =
       cause instanceof ComputerUseError && cause.completedSteps !== undefined
         ? {
@@ -569,35 +532,31 @@ export class ComputerUseHost {
           }
         : undefined;
     if (code === "window_occluded" && cause instanceof ComputerUseError && cause.occluder) {
-      const { occluder } = cause;
-      const { app, pid, layer } = occluder;
-      // The owner name is only trusted when the helper could not read a bundle ID.
-      const permissionAlert = occluder.bundleId
-        ? occluder.bundleId === permissionAlertBundleId
-        : app === "universalAccessAuthWarn";
-      // macOS leaves these alerts up after the grant, and Deny does not revoke it.
-      const advice = permissionAlert
-        ? "It is a macOS permission alert. If it asks to let Rome Computer Use control this computer using accessibility features, it is left over from the grant: ask the user to click Deny on it; Computer Use stays allowed. Otherwise ask the user to answer it."
-        : "If it is a system prompt or alert, ask the user to answer it.";
-      const message =
-        `window_occluded: ${JSON.stringify(app)} (pid ${pid}, layer ${layer}) covers the target window. ` +
-        `${advice} ${windowOccludedRecovery}`;
-      return { response: actionError(code, message, { occluder, ...progress }), body: empty };
+      return failure(code, { occluder: cause.occluder, ...progress });
     }
-    if (code === "session_expired" || code === "window_in_use") {
-      return {
-        response: actionError(
-          code,
-          errorMessages[code]!,
-          { code, ...progress },
-          code === "session_expired" ? "stale" : "unavailable",
-        ),
-        body: empty,
-      };
+    const helper = this.helper;
+    if (
+      helper &&
+      connection === this.connection &&
+      (code === "needs_system_permission" ||
+        code === "accessibility_permission_required" ||
+        code === "screen_recording_permission_required")
+    ) {
+      this.permissionCache.invalidate(helper.appPath);
+      const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      if (this.helper === helper && access) {
+        this.updateAccess(helper, access);
+        if (access.status === "needs_system_permission")
+          return failure(code, {
+            missing: access.missing,
+            guideOpened: access.guideOpened,
+            ...progress,
+          });
+      }
     }
     return code === "capture_limit"
-      ? failure("output_too_large", "output_too_large", progress)
-      : failure(code, errorMessages[code], progress);
+      ? failure("output_too_large", { ...progress, code })
+      : failure(code, progress);
   }
 
   private async call(
@@ -624,8 +583,8 @@ export class ComputerUseHost {
     }
     const helper = this.helper;
     if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
-    if (helper.access.status !== "authorized" && start) {
-      // Bring the permission guide back for a call that would start work.
+    if (helper.access.status !== "authorized") {
+      // Bring the guide back when a window operation needs the missing grant.
       const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
       this.check(helper);
       if (access) this.updateAccess(helper, access);
@@ -633,16 +592,7 @@ export class ComputerUseHost {
     if (helper.access.status !== "authorized") {
       this.idleHelper();
       const { missing, guideOpened } = helper.access;
-      const names = missing
-        .map((name) => (name === "accessibility" ? "Accessibility" : "Screen Recording"))
-        .join(" and ");
-      throw new Refused(
-        failure(
-          "needs_system_permission",
-          `${names} ${missing.length > 1 ? "are" : "is"} off for Rome Computer Use on this Mac. Ask the person to turn ${missing.length > 1 ? "them" : "it"} on in System Settings.${guideOpened ? " The setup guide is open on the Mac." : " They can run rome-node computer-use setup there for the guide."}`,
-          { missing, guideOpened },
-        ),
-      );
+      throw new Refused(failure("needs_system_permission", { missing, guideOpened }));
     }
     return helper;
   }

@@ -23,7 +23,7 @@ export function actionError(
   message: string,
   details?: Record<string, unknown>,
   kind?: string,
-): ActionResponse {
+): Extract<ActionResponse, { ok: false }> {
   return {
     type: "response",
     ok: false,

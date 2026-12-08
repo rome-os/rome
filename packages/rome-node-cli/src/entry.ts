@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { isRecord, cloudOrigin, validId, type ActionResponse } from "@rome-os/node-core";
+import {
+  isRecord,
+  cloudOrigin,
+  validId,
+  computerRefusal,
+  type ActionResponse,
+} from "@rome-os/node-core";
 import { authorizeServer, configureCaller, configureSignerCaller } from "@rome-os/node-core/auth";
 import {
   createNodeClient,
@@ -476,21 +482,33 @@ async function main(): Promise<void> {
     !(["run", "rename"].includes(command) && positionals.length === 4)
   )
     throw new Error("Invalid device command. Run rome-node --help.");
-  if (!listing && !validId(deviceId)) throw new Error("Invalid device ID.");
-  if (command === "run" && process.platform === "darwin" && action.startsWith("computer.")) {
-    throw new Error("Run window actions from the Rome instance.");
+  const computer = command === "run" && action.startsWith("computer.");
+  function refuse(code: string, message?: string, output: NodeJS.WriteStream = process.stderr) {
+    const response = computerRefusal(code);
+    if (message) response.error.message = message;
+    output.write(JSON.stringify(response) + "\n");
+    process.exitCode = 1;
   }
+  if (!listing && !validId(deviceId)) {
+    if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
+    throw new Error("Invalid device ID.");
+  }
+  if (computer && process.platform === "darwin") return refuse("computer_use_local_caller");
   let args: unknown = {};
   if (values.args) {
     try {
       args = JSON.parse(values.args);
     } catch {
+      if (computer) return refuse("invalid_request", "Pass a JSON object to --args.");
       throw new Error("--args must contain valid JSON.");
     }
   }
-  if (command === "run" && action.startsWith("computer.")) {
+  if (computer) {
     if (!isRecord(args) || Object.hasOwn(args, "chat"))
-      throw new Error("Computer Use takes an argument object. The chat comes from ROME_CHAT_ID.");
+      return refuse(
+        "invalid_request",
+        "Pass an argument object and let ROME_CHAT_ID supply the chat.",
+      );
     const capture =
       action === "computer.observe" ? args : action === "computer.act" ? args.observe : undefined;
     if (
@@ -498,18 +516,7 @@ async function main(): Promise<void> {
       capture.screenshot === true &&
       (!values.output || values.output === "-")
     ) {
-      process.stdout.write(
-        JSON.stringify({
-          type: "response",
-          ok: false,
-          error: {
-            code: "screenshot_requires_binary",
-            message: "Save the screenshot with --output FILE.",
-          },
-        }) + "\n",
-      );
-      process.exitCode = 1;
-      return;
+      return refuse("screenshot_requires_binary", undefined, process.stdout);
     }
     const chat = process.env.ROME_CHAT_ID;
     if (chat) args = { ...args, chat };

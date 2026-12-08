@@ -1,3 +1,4 @@
+import { classifyComputerResponse } from "./computer-use/refusal.js";
 import { platform } from "node:os";
 import { actionError, isRecord, type ActionResponse } from "./actions.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "./frame.js";
@@ -38,7 +39,7 @@ export function createLimitedResponder(
     },
   });
   const answer = (action: string): ActionResponse =>
-    action === "system.info" ? info() : COMPUTER_USE_OFF;
+    action === "system.info" ? info() : classifyComputerResponse(action, COMPUTER_USE_OFF);
   return {
     receive(message: InboundEnvelope): void {
       const request = message.payload;

@@ -1,3 +1,4 @@
+import { classifyComputerResponse } from "./computer-use/refusal.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
@@ -447,11 +448,12 @@ export async function serveDaemon(config: NodeConfig, signal: AbortSignal): Prom
             {
               const { deviceId, action } = params;
               const args = params.args ?? {};
-              result = await observed(
+              const response = await observed(
                 actionStart(deviceId, action, args, "json"),
                 () => connector.run(deviceId, action, args),
                 (response) => actionEnd(response),
               );
+              result = classifyComputerResponse(action, response);
             }
             break;
           case "devices.runBinary": {
@@ -465,7 +467,7 @@ export async function serveDaemon(config: NodeConfig, signal: AbortSignal): Prom
               () => connector.runBinary(deviceId, action, args, stdin),
               ({ response, body }) => actionEnd(response, body.byteLength),
             );
-            result = reply.response;
+            result = classifyComputerResponse(action, reply.response);
             body = reply.body;
             break;
           }

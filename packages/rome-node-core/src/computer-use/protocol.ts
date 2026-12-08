@@ -1,3 +1,5 @@
+import { isBounds, isWindowOccluder, type WindowOccluder } from "./occluder.js";
+export type { WindowOccluder } from "./occluder.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isUuid } from "../frame.js";
 
@@ -64,15 +66,6 @@ type ErrorCode =
   | "too_many_sessions";
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
-
-export interface WindowOccluder {
-  pid: number;
-  bundleId?: string;
-  app: string;
-  layer: number;
-  window: number;
-  bounds: [number, number, number, number];
-}
 
 export class ComputerUseError extends Error {
   readonly completedSteps?: number;
@@ -391,33 +384,6 @@ function isWindow(value: unknown): boolean {
     (value.focused === undefined || value.focused === true) &&
     isWindowId(window) &&
     [appName, bundleName, bundleId, title].every(isString) &&
-    isBounds(bounds)
-  );
-}
-
-function isBounds(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 4 &&
-    value.every(isNumber) &&
-    value[2] > 0 &&
-    value[3] > 0
-  );
-}
-
-function isWindowOccluder(value: unknown): value is WindowOccluder {
-  if (!isObject(value)) return false;
-  const { pid, bundleId, app, layer, window, bounds } = value;
-  return (
-    hasOnlyKeys(value, "pid", "bundleId", "app", "layer", "window", "bounds") &&
-    isPid(pid) &&
-    (bundleId === undefined || isNonemptyString(bundleId)) &&
-    isNonemptyString(app) &&
-    isNumber(layer) &&
-    Number.isInteger(layer) &&
-    layer >= -0x80000000 &&
-    layer <= 0x7fffffff &&
-    isWindowId(window) &&
     isBounds(bounds)
   );
 }

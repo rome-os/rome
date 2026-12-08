@@ -114,6 +114,10 @@ it("omits window actions from Mac caller help and refuses them before connecting
   expect(help.stdout).toContain("exec");
   const result = run(["device", "run", "device-id", "computer.windows"], undefined, "darwin");
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain("Rome instance");
+  expect(JSON.parse(result.stderr).error).toMatchObject({
+    kind: "unavailable",
+    details: { code: "computer_use_local_caller" },
+    message: expect.stringContaining("Rome instance"),
+  });
   expect(run(["help", "device", "run"], undefined, "linux").stdout).toContain("computer.windows");
 });

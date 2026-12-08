@@ -412,6 +412,18 @@ it.skipIf(process.platform === "win32")(
       "computer.request_access",
     );
     await expect(access(optInPath)).rejects.toMatchObject({ code: "ENOENT" });
+    const offline = randomUUID();
+    for (const flags of [[], ["--output", "offline.png"]]) {
+      const result = await f.cli(["device", "run", offline, "computer.windows", ...flags]);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout.toString()).error).toMatchObject({
+        kind: "unavailable",
+        code: "target_unavailable",
+        details: { code: "target_unavailable" },
+        message: expect.stringContaining("reconnect"),
+      });
+    }
+    await expect(access(join(f.root, "offline.png"))).rejects.toMatchObject({ code: "ENOENT" });
     const run = async (
       action: string,
       args: unknown = {},

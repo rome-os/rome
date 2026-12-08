@@ -508,6 +508,36 @@ it("discards calls prepared before disconnect even when their audit starts late"
   expect(helper.closed).toBe(false);
 });
 
+it("opens the setup guide when a grant disappears during an action and preserves its progress", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  helper.act.mockRejectedValueOnce(
+    new ComputerUseError("screen_recording_permission_required", { completedSteps: 0 }),
+  );
+  helper.openPermissionGuide.mockResolvedValueOnce({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["screen_recording"],
+    guideOpened: true,
+  });
+  const reply = await f.json("computer.act", input(session));
+  expect(reply?.error).toMatchObject({
+    code: "screen_recording_permission_required",
+    kind: "unavailable",
+    message: expect.stringMatching(/Screen Recording.*continue in chat/),
+    details: {
+      code: "screen_recording_permission_required",
+      completedSteps: 0,
+      failedStep: 0,
+      missing: ["screen_recording"],
+      guideOpened: true,
+    },
+  });
+  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
+});
+
 it("names missing permissions and brings the guide back for a call that starts work", async () => {
   const helper = fakeHelper();
   const missing: Results["access_status"] = {
@@ -525,7 +555,12 @@ it("names missing permissions and brings the guide back for a call that starts w
     error: {
       code: "needs_system_permission",
       message: expect.stringContaining("Screen Recording"),
-      details: { missing: ["screen_recording"], guideOpened: true },
+      kind: "unavailable",
+      details: {
+        code: "needs_system_permission",
+        missing: ["screen_recording"],
+        guideOpened: true,
+      },
     },
   });
   expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
@@ -780,9 +815,7 @@ it("names the occluding app in the device response and carries its metadata", as
   const f = executor();
   const session = await f.bind();
   const code = "window_occluded";
-  const recovery =
-    "Once the blocker is gone, observe the target and determine what the action already did. " +
-    "Do only the remaining work. If you cannot tell what already happened, ask the user.";
+  const recovery = "Ask the person to clear the covering window, then observe the target again.";
   const occluder = {
     pid: 123,
     bundleId: "com.apple.accessibility.universalAccessAuthWarn",
@@ -797,13 +830,12 @@ it("names the occluding app in the device response and carries its metadata", as
     ok: false,
     error: {
       code,
-      message: expect.stringContaining(
-        '"universalAccessAuthWarn" (pid 123, layer 3) covers the target window. It is a macOS permission alert. If it asks to let Rome Computer Use control this computer using accessibility features',
-      ),
-      details: { occluder },
+      kind: "blocked",
+      message: expect.stringContaining("resolve the macOS permission alert"),
+      details: { code, occluder },
     },
   });
-  const alert = /It is a macOS permission alert/;
+  const alert = /macOS permission alert/;
   const noBundle = {
     pid: 124,
     app: "universalAccessAuthWarn",
@@ -825,16 +857,15 @@ it("names the occluding app in the device response and carries its metadata", as
   expect(await f.json("computer.act", input(session))).toMatchObject({
     error: {
       message:
-        'window_occluded: "TextEdit" (pid 123, layer 0) covers the target window. ' +
-        "If it is a system prompt or alert, ask the user to answer it. " +
-        recovery,
+        'Ask the person to move the covering window from "TextEdit", then observe the target again.',
+      details: { code, occluder: other },
     },
   });
   helper.act.mockRejectedValueOnce(new ComputerUseError(code));
   expect(await f.json("computer.act", input(session))).toEqual({
     type: "response",
     ok: false,
-    error: { code, message: recovery },
+    error: { code, kind: "blocked", message: recovery, details: { code } },
   });
 });
 
@@ -1249,6 +1280,7 @@ it("expires an audited batch before dispatch and preserves the index of a failin
       helper.act.mockRejectedValueOnce(new ComputerUseError(code, { completedSteps: 2 }));
       const result = await runHost(host, "computer.act", { ...args, observe: true });
       expect(result.ok ? undefined : result.error.details).toEqual({
+        code,
         completedSteps: 2,
         failedPhase: "observe",
       });

@@ -144,7 +144,11 @@ async function fixture(
     const linuxCaller =
       "data:text/javascript," +
       encodeURIComponent('Object.defineProperty(process, "platform", { value: "linux" })');
-    return run(["--import", linuxCaller, resolve("bin/rome-node.js"), ...args]);
+    const platform =
+      args[0] === "device" && args[1] === "run" && args[3]?.startsWith("computer.")
+        ? ["--import", linuxCaller]
+        : [];
+    return run([...platform, resolve("bin/rome-node.js"), ...args]);
   };
   const api = (body: string) =>
     run([
@@ -201,6 +205,12 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     const f = await fixture(false, (action) => {
       if (action === "computer.windows") return windows;
       if (action === "computer.bind") return refusal;
+      if (action === "computer.observe")
+        return {
+          type: "response",
+          ok: false,
+          error: { code: "unsupported_version", message: "legacy" },
+        };
     });
     const listed = await f.cli("device", "run", "target", "computer.windows");
     expect(listed.code).toBe(0);
@@ -213,8 +223,25 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       "--args",
       JSON.stringify({ window: 1 }),
     );
+    const older = await f.cli("device", "run", "target", "computer.observe");
+    expect(older.code).toBe(1);
+    expect(JSON.parse(older.stdout).error).toMatchObject({
+      code: "unsupported_version",
+      kind: "unavailable",
+      details: { code: "unsupported_version" },
+      message: expect.stringContaining("Update"),
+    });
     expect(bound.code).toBe(1);
-    expect(JSON.parse(bound.stdout)).toEqual(refusal);
+    expect(JSON.parse(bound.stdout)).toEqual({
+      type: "response",
+      ok: false,
+      error: {
+        code: refusal.error.code,
+        kind: "unavailable",
+        details: { ...details, code: refusal.error.code },
+        message: expect.stringMatching(/Screen Recording.*continue in chat/),
+      },
+    });
   }, 30000);
 
   it("starts from the JS API without a CLI entrypoint, shares one Gateway connection, and survives client exit", async () => {

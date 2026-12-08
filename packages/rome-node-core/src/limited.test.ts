@@ -62,13 +62,27 @@ describe("limited responder", () => {
     "transfer.open",
     "anything.else",
   ])("refuses %s with computer_use_off as a normal reply", (action) => {
-    const { responder, sent } = setup();
+    const { responder, sent, frames: responderFrames } = setup();
     responder.receive({
       id: "b",
       from: "caller",
       payload: request(action, { command: "touch", args: ["/tmp/x"] }),
     });
-    expect(sent).toEqual([{ id: "b", to: "caller", payload: COMPUTER_USE_OFF }]);
+    const payload = action.startsWith("computer.")
+      ? {
+          type: "response",
+          ok: false,
+          error: {
+            kind: "unavailable",
+            code: "computer_use_off",
+            details: { code: "computer_use_off" },
+            message: expect.stringContaining("turn on Computer Use"),
+          },
+        }
+      : COMPUTER_USE_OFF;
+    expect(sent).toEqual([{ id: "b", to: "caller", payload }]);
+    responder.receiveFrame(requestFrame(request(action)));
+    expect(decodeMeta(responderFrames[0].meta)).toEqual(payload);
     expect(COMPUTER_USE_OFF).toMatchObject({
       ok: false,
       error: { code: "computer_use_off" },

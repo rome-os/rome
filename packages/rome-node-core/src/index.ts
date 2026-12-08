@@ -36,3 +36,5 @@ export {
   type Frame,
   type FrameType,
 } from "./frame.js";
+
+export { computerRefusal } from "./computer-use/refusal.js";
