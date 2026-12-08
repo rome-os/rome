@@ -199,8 +199,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onSend: () => void runSendRef.current(),
     });
     const runSendRef = useRef<() => Promise<void>>(async () => {});
-    // A voice conversation with the Concierge, in this chat. Its capsule sits
-    // above the box, and its mute and end take the place of send.
+    // The page's voice conversation with the Concierge, as this chat sees it.
+    // While it talks here, its capsule sits above the box, and its mute and
+    // end take the place of send. Leaving the chat does not end it.
     const conversation = useVoiceConversation({
       chatId,
       onTurn: onVoiceTurn,
@@ -384,15 +385,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             });
         },
         getMetadataSnapshot: () => ({ reasoningEffort }),
-        // A hidden composer hides the conversation's controls too, so it ends.
-        stopVoiceInput: () => {
-          voice.stop();
-          conversation.end();
-        },
+        // A hidden composer stops listening. A voice conversation goes on, as
+        // under any other page, and its controls are back with the composer.
+        stopVoiceInput: voice.stop,
       }),
       [
         voice.stop,
-        conversation.end,
         addPendingFiles,
         removeSentUploads,
         pendingUploads,
@@ -666,7 +664,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             ) : voice.active ? (
               <div aria-hidden className="flex-1" />
             ) : null}
-            {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
+            {/* Hidden while a conversation runs in any chat: both would use the microphone. */}
+            {voice.available && !conversation.running && (voice.active || !uploadInFlight) ? (
               <VoiceInputButton
                 state={voice.state}
                 // Send's place empties as a send clears the field, which can

@@ -1,0 +1,79 @@
+import { AudioLines, MicOff, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+import { loadedConciergeChatId } from "@/hooks/use-concierge";
+import { chatPath } from "@/lib/chat-session";
+import { cn } from "@/lib/utils";
+import { endCall, useVoiceCall } from "@/lib/voice-conversation/call";
+
+/**
+ * While a voice conversation runs and no field of its chat is on the page,
+ * as on another chat, Apps or Memory: a capsule that says so, floating under
+ * the page's header, or, `inline`, as a row of the phone's header. A tap on it goes back to its chat; its × ends it, the
+ * only End away from that chat (another chat's field stays a plain one).
+ * While a new topic chat's conversation is still making its chat, there is
+ * no chat to go back to yet: it offers only the ×.
+ */
+export function VoiceConversationReturnBar({
+  className,
+  inline = false,
+}: {
+  className?: string;
+  inline?: boolean;
+}) {
+  const { t } = useTranslation("chat");
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const call = useVoiceCall();
+  if (!useVoiceConversationReturnShown()) return null;
+  const chatId = call.chatId;
+  return (
+    <div
+      data-voice-conversation-return
+      className={cn(
+        inline
+          ? "flex justify-center"
+          : "pointer-events-none fixed inset-x-0 z-30 flex justify-center px-3 md:left-[var(--rome-chat-left,0px)]",
+        className,
+      )}
+    >
+      <div className="pointer-events-auto flex min-w-0 items-center gap-1 rounded-full border border-border/60 bg-surface/95 py-1 pr-1 pl-1 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80">
+        <button
+          type="button"
+          disabled={!chatId}
+          aria-label={t("voiceConversation.returnTo")}
+          onClick={() => chatId && navigate(chatPath(chatId, loadedConciergeChatId(queryClient)))}
+          className="flex min-h-[var(--control-min-h)] min-w-0 items-center gap-2 rounded-full pl-2 text-ui text-foreground"
+        >
+          {call.muted ? (
+            <MicOff aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
+          ) : (
+            <AudioLines aria-hidden className="size-4 shrink-0 text-primary" />
+          )}
+          <span className="truncate">{t("voiceConversation.inProgress")}</span>
+          {chatId ? (
+            <span className="shrink-0 rounded-full bg-primary px-3 py-1 text-primary-foreground text-ui">
+              {t("voiceConversation.back")}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          aria-label={t("voiceConversation.end")}
+          title={t("voiceConversation.end")}
+          onClick={endCall}
+          className="touch-target flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X aria-hidden className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Whether the line shows: a conversation runs and no field of its chat is on the page. */
+export function useVoiceConversationReturnShown(): boolean {
+  const call = useVoiceCall();
+  return call.active && !call.attached;
+}
