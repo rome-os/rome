@@ -92,7 +92,7 @@ describe("trust in the saved Rome", () => {
     await subject.runtime.ensureReady();
     expect(computerUseTrusts(subject, "https://evil.example/")).toBe(false);
     expect(subject.runtime.getDashboardUrl()).toBe("https://ray.romeos.cc");
-    expect(probed.some((url) => url.startsWith("https://evil.example"))).toBe(false);
+    expect(probed.some((url) => new URL(url).origin === "https://evil.example")).toBe(false);
   });
 
   it("trusts nothing when Rome Cloud no longer lists the saved instance", async () => {
