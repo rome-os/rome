@@ -39,8 +39,6 @@ interface BridgeOptions extends LaunchOptions {
   includeAccess?: boolean;
   requestTimeoutMs?: number;
   locale?: string;
-  /** Starts the helper stopped: it shows Resume and refuses every window call. */
-  paused?: boolean;
 }
 
 interface Reply<M extends Method> {
@@ -80,8 +78,6 @@ export class ComputerUseBridge {
   #lastId = 0n;
   #requests = new Map<string, PendingRequest>();
   #listeners = new Set<(error: ComputerUseError) => void>();
-  #notices = new Set<"stopped" | "resumed">();
-  #onNotice?: (notice: "stopped" | "resumed") => void;
 
   private constructor(
     private readonly socket: Socket,
@@ -140,7 +136,6 @@ export class ComputerUseBridge {
           proof: createProof(context, "host"),
           locale: options.locale,
           includeAccess: options.includeAccess,
-          paused: options.paused,
         },
         { timeoutMs: handshakeTimeout },
         ({ instance, helperPid, helperProof }) => {
@@ -263,12 +258,6 @@ export class ComputerUseBridge {
     };
   }
 
-  /** The person pressed Stop (`stopped`) or, on a helper started paused, Resume (`resumed`). */
-  onNotice(listener: (notice: "stopped" | "resumed") => void): void {
-    for (const notice of this.#notices) listener(notice);
-    this.#onNotice = listener;
-  }
-
   #disconnect(error: ComputerUseError): void {
     if (this.#failure) return;
     this.#failure = error;
@@ -289,13 +278,6 @@ export class ComputerUseBridge {
     if (this.#failure) throw this.#failure;
     if (message.id === null) {
       const error = parseResponse(message);
-      if (!error.ok && (error.error.code === "stopped" || error.error.code === "resumed")) {
-        const notice = error.error.code;
-        return () => {
-          this.#notices.add(notice);
-          this.#onNotice?.(notice);
-        };
-      }
       if (!error.ok) throw new ComputerUseError(error.error.code);
     }
     const pending = typeof message.id === "string" ? this.#requests.get(message.id) : undefined;

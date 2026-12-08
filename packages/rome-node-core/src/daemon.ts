@@ -77,7 +77,7 @@ function actionStart(
   let text: string | null = null;
   if (action.startsWith("computer.")) {
     const metadata = computerUseAuditFields(action, args);
-    if (metadata.actionId) text = JSON.stringify(metadata);
+    if (metadata.operation) text = JSON.stringify(metadata);
   } else if (!exec)
     try {
       text = JSON.stringify(args ?? {});

@@ -512,14 +512,14 @@ describe("caller daemon observation", () => {
     expect(result.result.rows.map((row: { action: string }) => row.action)).toEqual(["exec"]);
   });
 
-  it("records computer operations by action id and kind, never their input", async () => {
+  it("records computer operations by kind, never their input", async () => {
     const f = await fixture();
     const raw = await observer(f);
     await f.client.run(device, "computer.windows", {});
     await f.client.runBinary(
       device,
       "computer.act",
-      { actionId: caller, binding: device, action: "type_text", text: "private words" },
+      { session: caller, action: "type_text", text: "private words" },
       new Uint8Array(),
     );
     const log = await raw.call({

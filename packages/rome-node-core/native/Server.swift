@@ -72,7 +72,7 @@ final class Admission: @unchecked Sendable {
     /** Why admission ended, or nil while it runs. */
     var stopReason: String? { lock.withLock { reason } }
     var locallyStopped: Bool {
-        lock.withLock { reason == "local_stop" || reason == "console_unavailable" || reason == "resumed" }
+        lock.withLock { reason == "local_stop" || reason == "console_unavailable" }
     }
 
     func status() -> [String: Any] {
@@ -355,10 +355,10 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     var result = identification
     result["locale"] = hello.locale.rawValue
     // The host connected through its own launch secret, and the macOS permissions are the
-    // person's opt-in, so nobody approves the session. Stop pauses Computer Use: the host
-    // then starts a paused helper, which shows Resume until the person presses it.
+    // person's opt-in, so nobody approves the session. The person stops an agent by stopping
+    // its conversation, and the host ends the helper when no window stays bound.
     if let desktop {
-        guard DispatchQueue.main.sync(execute: { hello.paused ? desktop.showPaused(hello.locale) : desktop.showStatus(hello.locale) }) else {
+        guard DispatchQueue.main.sync(execute: { desktop.consoleAvailable() }) else {
             _ = admission.stop("console_unavailable")
             try? sendBytes(fd, Wire.failure(first.id, "console_unavailable"))
             return
@@ -366,45 +366,17 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     }
     let watchdog = watch { try? connection.verify() }
     defer { watchdog.cancel() }
-    if hello.paused {
-        admission.whenStopped { [weak connection] in
-            if admission.stopReason == "resumed" { connection?.notifyLocalStop("resumed") }
-            connection?.end()
-        }
-        defer {
-            _ = admission.stop()
-            if admission.locallyStopped {
-                connection.flush()
-                shutdown(fd, SHUT_WR)
-            }
-        }
-        try connection.sendNow(Wire.reply(first.id, result: result))
-        while true {
-            let request: Request
-            do { request = try connection.next() }
-            catch let failure as Failure {
-                if failure.code == "invalid_request" {
-                    try connection.send(Wire.failure(nil, failure.code))
-                    continue
-                }
-                return
-            }
-            try connection.send(Wire.failure(request.id, "stopped"))
-        }
-    }
     let access = DesktopAccess()
     let windows = Windows(worker: worker, access: access, live: {
         try connection.verify()
         try admission.check()
     }, onRevocation: { count in
         admission.updateBindings(count != 0)
-        if let desktop { DispatchQueue.main.async { desktop.updateBinding(count) } }
     })
     let clearBindings: @Sendable () -> Void = { [weak windows] in
         worker.async { [weak windows] in
             windows?.stopAll()
             admission.updateBindings(false)
-            if let desktop { DispatchQueue.main.async { desktop.updateBinding(0) } }
         }
     }
     let permissions = hello.includeAccess ? SessionPermissions(checks: permissionChecks ?? (desktop == nil ? .headless : .system),
@@ -436,11 +408,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     defer { accessWatchdog?.cancel() }
 
     admission.whenStopped { [weak permissions, weak connection] in
-        if admission.locallyStopped {
-            // The person pressed Stop: the host pauses Computer Use until they press Resume.
-            if admission.stopReason == "local_stop" { connection?.notifyLocalStop("stopped") }
-            connection?.end()
-        }
+        if admission.locallyStopped { connection?.end() }
         permissions?.stopExecution()
         clearBindings()
     }
@@ -493,13 +461,12 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                 try connection.send(Wire.reply(request.id, result: state))
             case "windows", "bind", "unbind", "observe", "act":
                 let execution = try permissions?.execution(for: request.method)
-                guard let desktop else { throw Failure("desktop_disabled") }
+                guard desktop != nil else { throw Failure("desktop_disabled") }
                 try connection.verify()
                 try admission.begin()
                 worker.async {
-                    let previousCount = windows.bindingCount
                     let response: Data?
-                    var count = previousCount
+                    var count = windows.bindingCount
                     do {
                         if let executor = execution?.child {
                             try execution?.whileCurrent {}
@@ -513,9 +480,6 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                         let reason = permissions?.windowFailure(failure, from: execution) ?? failure
                         response = try? Wire.failure(request, reason)
                         if execution?.child == nil { count = windows.bindingCount }
-                    }
-                    if execution?.child != nil || count != previousCount {
-                        DispatchQueue.main.async { [count] in desktop.updateBinding(count) }
                     }
                     admission.finish(hasBinding: count != 0)
                     if let response { try? connection.send(response) }

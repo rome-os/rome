@@ -91,8 +91,6 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
-    /** Starts the helper stopped: it shows Resume and refuses every window call. */
-    let paused: Bool
 
     private struct Envelope: Decodable {
         let params: Options
@@ -101,7 +99,6 @@ struct Hello {
     private struct Options: Decodable {
         let locale: String?
         let includeAccess: Bool?
-        let paused: Bool?
     }
 
     init(_ data: Data, preferred: [String]) throws {
@@ -110,7 +107,6 @@ struct Hello {
         catch { throw Failure("invalid_request") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
-        paused = options.paused ?? false
     }
 }
 

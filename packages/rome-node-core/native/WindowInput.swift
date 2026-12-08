@@ -26,7 +26,6 @@ struct WindowInput {
 
     enum Operation {
         case click(CGPoint, Button, Int)
-        case move(CGPoint)
         case drag(CGPoint, CGPoint, Button, Int)
         case scroll(CGPoint, Int32, Int32)
         case key(String)
@@ -78,8 +77,6 @@ struct WindowInput {
             let count = args.clickCount ?? 1
             guard (1...3).contains(count) else { throw Failure("invalid_value") }
             operation = .click(try point(args.x, args.y), try button(), count)
-        case "move":
-            operation = .move(try point(args.x, args.y))
         case "drag":
             let steps = args.steps ?? 12
             guard (1...60).contains(steps) else { throw Failure("invalid_value") }
@@ -424,11 +421,6 @@ struct WindowInput {
                 onPointer(.click(point, button, index))
                 eventNumber += 1
             }
-        case .move(let local):
-            let point = try locate(local)
-            try approach(point)
-            try send(point, [mouse(.mouseMoved, at: point)])
-            onPointer(.move(point))
         case .drag(let from, let to, let button, let steps):
             let start = try locate(from), end = try locate(to)
             try approach(start)

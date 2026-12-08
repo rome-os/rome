@@ -121,21 +121,18 @@ A Node 24 client verifies the wire contract using the helper PID from the respon
 
 ### Session
 
-`hello` accepts optional `locale`, `includeAccess` and `paused` fields and
-ignores any other. The host proved itself with the launch secret, and the
-macOS permissions are the person's opt-in, so the helper asks nobody: its
+`hello` accepts optional `locale` and `includeAccess` fields and ignores any
+other. The host proved itself with the launch secret, and the macOS
+permissions are the person's opt-in, so the helper asks nobody: its
 successful reply carries the helper proof, the resolved `locale`, and, with
-`includeAccess`, the permission snapshot in `access`. The menu bar then shows
-**Rome Computer Use** with the bound windows and **Stop Computer Use**.
+`includeAccess`, the permission snapshot in `access`. The helper shows no menu
+bar item. macOS shows its screen recording indicator while a binding's
+capture runs.
 
-**Stop Computer Use** pauses Computer Use. The helper sends a `stopped` error
-with a null ID, then `session_stopped` once cleanup is confirmed, and exits.
-The host then starts a paused helper with `paused: true`. Its menu bar item
-shows that Computer Use is stopped and offers **Resume Computer Use**. A paused
-helper answers every request with `stopped`. Resume sends a `resumed` error
-with a null ID and exits, and the host starts a new session on its next call.
-Locking the Mac, sleep and session switching end a session without a
-`stopped` notice, so they never pause Computer Use.
+The host closes the connection when no binding stays open, and the helper
+exits. Locking the Mac, sleep and session switching end the session too: the
+helper sends `session_stopped` with a null ID once cleanup is confirmed, and
+exits. The helper never pauses: the next host connection starts a new one.
 
 ### System permissions
 
@@ -169,7 +166,7 @@ helper closes the private socket or exits.
 
 ### Language
 
-The helper uses built-in text for the menu bar and the permission guide. It
+The helper uses built-in text for the permission guide. It
 accepts English (`en`), Japanese (`ja`), simplified Chinese (`zh-Hans`),
 and traditional Chinese (`zh-Hant`). It matches language tags without
 regard to case. It maps `zh`, `zh-CN`, `zh-SG`, and `zh-Hans` tags to
@@ -215,9 +212,8 @@ A host can list eligible open windows and their titles.
 The authenticated host can hold bindings to several distinct windows at once.
 Each binding limits observation and actions to its own window. The helper
 checks the Accessibility root and element membership before dispatch.
-The **Rome Computer Use** menu shows the number of bound windows.
-**Stop Computer Use** clears every binding, ends the session and pauses
-Computer Use until the person presses Resume.
+The host ends a binding when its Rome session runs idle for 3 minutes, and
+closes the connection when no binding stays open.
 
 ## Frames
 
@@ -252,13 +248,13 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `nonce`, `proof`, optional `locale`, `includeAccess`, `paused` | `instance`, `helperPid`, `helperProof`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `nonce`, `proof`, optional `locale`, `includeAccess` | `instance`, `helperPid`, `helperProof`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
-| `observe` | `binding`, optional element ref `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, `refTTLms`, optional `screenshot` |
-| `act` (Accessibility) | `binding`, `element` ref, `action`, optional `value` | `binding`, `dispatched:true` |
+| `observe` | `binding`, optional element ref `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
+| `act` (element) | `binding`, `element` ref, `action` (`click` or `set_value`), and `value` for `set_value` | `binding`, `dispatched:true` |
 | `act` (input) | `binding`, `action`, and the fields in the input table | `binding`, `dispatched:true` |
 | `stop`, `cancel` | | `stop` and `reason` |
 
@@ -279,18 +275,19 @@ A later bind of that window returns a fresh UUID.
 
 Tree nodes have `ref`, `role`, `actions`, `children` and optional `title`,
 `description` and `value`. A ref stays stable while a node remains present
-across successive observations within the 15-second TTL. If the tree is
+across successive observations, for 15 seconds after the latest one. If the tree is
 truncated, pass a current ref from that binding as `element` to observe
 its subtree. A shortened string value includes `valueTruncated: true`.
 A scoped observation expands its root's string value up to 16384 UTF-8 bytes
 when the response fits the frame limit. The screenshot still covers the whole window. Read `actions` to
-choose between `press`, `set_value`, `increment` and `decrement`.
+choose between `click` and `set_value`. `click` with an `element` performs the
+element's Accessibility press action.
 `set_value` takes a string of up to 16384 UTF-8 bytes for text input, a Boolean
-for a checkbox, or a number within the slider's range. Increment and decrement
-operate on AX scroll bars. The helper checks membership and capabilities again
-before dispatch. Secure text fields withhold values and value actions.
+for a checkbox, or a number within the slider's range. The helper checks
+membership and capabilities again before dispatch. Secure text fields withhold
+values and value actions.
 
-For `press`, `set_value`, `increment` and `decrement`, the virtual cursor
+For `click` on an element and `set_value`, the virtual cursor
 approaches the center of the element's frame clipped to the bound window.
 Successful dispatch shows a click ripple there unless the window moved during
 the approach. If the frame is unavailable or has no area inside the window, the
@@ -308,7 +305,6 @@ For example, click 40 points from the left and 20 points from the top.
 | Action | Required fields | Optional fields |
 | --- | --- | --- |
 | `click` | `x`, `y` | `button` (default `left`), `clickCount` (1–3, default 1), `modifiers` |
-| `move` | `x`, `y` | `modifiers` |
 | `drag` | `x`, `y`, `toX`, `toY` | `button` (default `left`), `steps` (1–60, default 12), `modifiers` |
 | `scroll` | `x`, `y`, `deltaX`, `deltaY` | `modifiers` |
 | `key_press` | `key` | `modifiers` |
@@ -338,7 +334,7 @@ window. Before the first key batch, the helper can set the main window
 inside a background app and check that its focused window now matches
 the binding. If the app keeps focus elsewhere, focus the bound window
 before sending keys, or use an Accessibility action such as `set_value`
-or `press`.
+or `click` on an element.
 
 Normal windows can overlap the bound window during input. Higher layers
 can still block dispatch, including menus at pointer coordinates.
@@ -403,8 +399,8 @@ One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
 `act`. An overlapping request for that slot gets `busy` even when the
 requests target different windows. `status`, `stop` and `cancel` use the
 socket reader and can reply out of order while a window operation is busy.
-`kill -USR1 HELPER_PID` acts as **Stop Computer Use**: it seals admission,
-sends `stopped` and exits. `SIGTERM` seals admission and exits. Locking the
+`kill -USR1 HELPER_PID` seals admission, sends `session_stopped` once cleanup
+is confirmed and exits. `SIGTERM` seals admission and exits. Locking the
 screen, session switching, sleep and the console guard seal admission. The
 console guard checks public session fields, display state, and the executable
 owners of high-layer system windows. For overlapping high-layer third-party
@@ -426,7 +422,6 @@ batch that crossed the final check can still reach its destination.
 | `invalid_request`, `unsupported_version`, `method_unavailable` | Invalid request shape, version or method |
 | `authentication_failed`, `connection_closed` | Failed handshake or a connection that lost its authority |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
-| `stopped`, `resumed` | The person pressed Stop, or Resume on a paused helper. Sent with a null ID, and `stopped` also answers every request to a paused helper. |
 | `desktop_disabled` | Compile-only helper |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
@@ -492,5 +487,4 @@ background, retains the last definite grant across probe timeouts, and keeps
 the cache across host disconnects. Session starts, stops, and permission errors
 invalidate the result. The host reports `on` when both are granted and
 `needs_permission` when either grant is missing. If the probe is unavailable,
-the host can report `on` from a live session with both grants. While Computer
-Use is paused, it reports `stopped`.
+the host can report `on` from a running helper with both grants.

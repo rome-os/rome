@@ -664,11 +664,7 @@ final class Windows: @unchecked Sendable {
         let names = result == .success ? (rawNames as? [String] ?? []) : []
         var actions: [String] = []
         if [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role), names.contains(kAXPressAction) {
-            actions.append("press")
-        }
-        if role == kAXScrollBarRole {
-            if names.contains(kAXIncrementAction) { actions.append("increment") }
-            if names.contains(kAXDecrementAction) { actions.append("decrement") }
+            actions.append("click")
         }
         let textInput = [kAXTextFieldRole, kAXTextAreaRole].contains(role)
         let subrole = attribute(node, kAXSubroleAttribute) as? String
@@ -758,7 +754,7 @@ final class Windows: @unchecked Sendable {
         value.context.refs = refs
         value.context.expires = ProcessInfo.processInfo.systemUptime + 15
         bindings.update(value)
-        return (["binding": id, "tree": tree, "truncated": truncated, "refTTLms": 15_000], image)
+        return (["binding": id, "tree": tree, "truncated": truncated], image)
     }
 
     func act(_ id: String, element ref: String, action: String, input: Request.Value?) throws -> [String: Any] {
@@ -778,7 +774,7 @@ final class Windows: @unchecked Sendable {
         case ("set_value", kAXSliderRole, .number(let number)):
             guard sliderRange(node)?.contains(number) == true else { throw Failure("invalid_value") }
             property = NSNumber(value: number)
-        case ("press", _, nil), ("increment", _, nil), ("decrement", _, nil):
+        case ("click", _, nil):
             property = nil
         default:
             throw Failure("invalid_value")
@@ -801,15 +797,14 @@ final class Windows: @unchecked Sendable {
                 if let property {
                     return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
                 }
-                let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
-                return AXUIElementPerformAction(node, name as CFString)
+                return AXUIElementPerformAction(node, kAXPressAction as CFString)
             }
         }
     }
 
     static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,
                                              windowBounds: CGRect) -> WindowInput.PointerFeedback? {
-        guard ["press", "set_value", "increment", "decrement"].contains(action),
+        guard ["click", "set_value"].contains(action),
               let elementBounds, validBounds(elementBounds), validBounds(windowBounds) else { return nil }
         let visible = elementBounds.intersection(windowBounds)
         guard validBounds(visible) else { return nil }

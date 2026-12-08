@@ -1,19 +1,16 @@
 import { isRecord } from "../actions.js";
-import { isUuid } from "../frame.js";
 import { requestParams, type ActParams } from "./protocol.js";
 
-/** What the audit log keeps of a `computer.act` call: its action id and kind, never its input. */
+/** What the audit log keeps of a `computer.act` call: its kind, never its input. */
 export function computerUseAuditFields(
   action: string,
   args: unknown,
-): { actionId?: string; operation?: ActParams["action"] } {
+): { operation?: ActParams["action"] } {
   if (action !== "computer.act" || !isRecord(args)) return {};
-  const { actionId, ...input } = args;
-  if (!isUuid(actionId)) return {};
-  const id = actionId.toLowerCase();
+  const { session, ...input } = args;
   try {
-    return { actionId: id, operation: requestParams("act", input).action };
+    return { operation: requestParams("act", { ...input, binding: session }).action };
   } catch {
-    return { actionId: id };
+    return {};
   }
 }

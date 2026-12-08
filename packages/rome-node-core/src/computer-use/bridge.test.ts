@@ -25,9 +25,9 @@ import { createProof, type JsonObject, type RequestParams, verifyProof } from ".
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
-const tree = { ref: "ref", role: "AXButton", actions: ["press"], children: [] };
-const observation = { binding, tree, truncated: false, refTTLms: 15_000 };
-const action = { binding, element: "ref", action: "press" } as const;
+const tree = { ref: "ref", role: "AXButton", actions: ["click"], children: [] };
+const observation = { binding, tree, truncated: false };
+const action = { binding, element: "ref", action: "click" } as const;
 const access = { status: "authorized", revision: 1 } as const;
 const tempRoot = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const cleanups: (() => void)[] = [];
@@ -284,7 +284,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(existsSync(stateDir)).toBe(false);
   });
 
-  it("delivers the Stop notice before the connection ends on a busy connection", async () => {
+  it("ends the connection on the helper's stop notice and reports an act in flight as unknown", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const started = helper.next("act");
@@ -292,26 +292,21 @@ describe("Computer Use Unix socket bridge", () => {
       code: "action_outcome_unknown",
     });
     await started;
-    const stopping = new Promise<string>((resolve) => bridge.onNotice(resolve));
     const stopped = new Promise((resolve) => bridge.onDisconnect(resolve));
-    const notice = (code: string) =>
-      helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
-    notice("stopped");
-    expect(await stopping).toBe("stopped");
-    expect(bridge.closed).toBe(false);
-    notice("session_stopped");
+    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code: "session_stopped" } }));
     expect(await stopped).toMatchObject({ code: "session_stopped" });
+    expect(bridge.closed).toBe(true);
     await input;
   });
 
-  it("asks for a paused helper and delivers its Resume notice", async () => {
-    const helper = mockHelper();
-    const bridge = await helper.start({ paused: true });
-    expect(helper.received[0]).toMatchObject({ method: "hello", params: { paused: true } });
-    const resumed = new Promise<string>((resolve) => bridge.onNotice(resolve));
-    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code: "resumed" } }));
-    expect(await resumed).toBe("resumed");
-    expect(bridge.closed).toBe(false);
+  it("treats a stopped or resumed notice as an unknown frame", async () => {
+    for (const code of ["stopped", "resumed"]) {
+      const helper = mockHelper();
+      const bridge = await helper.start();
+      const ended = new Promise((resolve) => bridge.onDisconnect(resolve));
+      helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
+      expect(await ended).toMatchObject({ code: "invalid_frame" });
+    }
   });
 
   it("requests occluder metadata and retains it on an action failure", async () => {
@@ -597,12 +592,6 @@ it.skipIf(!canBuildNative)(
     });
     bridge.close();
     expect(existsSync(stateDir)).toBe(false);
-    expect(await helperExit).toEqual([0, null]);
-
-    const paused = await launch({ includeAccess: false, paused: true });
-    cleanups.push(() => paused.close());
-    await expect(paused.windows()).rejects.toMatchObject({ code: "stopped" });
-    paused.close();
     expect(await helperExit).toEqual([0, null]);
 
     rs.stubEnv("HOME", root);

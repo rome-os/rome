@@ -264,12 +264,13 @@ describe("the prompts and device connections", () => {
       "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
     );
     for (const term of [
-      "`stopped`",
-      "Resume",
       "needs_system_permission",
       "guideOpened",
       "rome-node computer-use setup",
-      "`busy`",
+      "`session_expired`",
+      "Call `computer.unbind` with the session when you are done.",
+      "After `action_outcome_unknown`, observe again before deciding what to do.",
+      "prefer `click` or `set_value` on an observed `element`",
     ])
       expect(prompt).toContain(term);
     for (const term of [
@@ -278,11 +279,13 @@ describe("the prompts and device connections", () => {
       "computer.consent.changed",
       "pending_consent",
       "requestId",
+      "actionId",
+      "`stopped`",
+      "Resume",
+      "`busy`",
+      "`press`",
     ])
       expect(prompt).not.toContain(term);
-    expect(prompt).toContain(
-      "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
-    );
     expect(prompt).toContain(
       "Do not show a `connect_service` card or ask for an external `computer_use`",
     );

@@ -108,9 +108,6 @@ enum TerminationPolicy {
 @MainActor
 final class DesktopSession: NSObject, NSApplicationDelegate {
     private let admission: Admission
-    private var statusItem: NSStatusItem?
-    private var windowItem: NSMenuItem?
-    private var locale: HelperLocale = .en
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lockObserver: NSObjectProtocol?
 
@@ -142,55 +139,12 @@ final class DesktopSession: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The menu bar item while Rome uses this Mac: the bound windows and Stop.
-    func showStatus(_ locale: HelperLocale) -> Bool {
-        show(locale, title: locale[.menuTitle]) { menu in
-            windowItem = menu.addItem(withTitle: locale[.noWindows], action: nil, keyEquivalent: "")
-            menu.addItem(.separator())
-            menu.addItem(withTitle: locale[.stop], action: #selector(stopSession), keyEquivalent: "").target = self
-        }
-    }
-
-    /// The menu bar item while Computer Use is paused: Resume turns it back on.
-    func showPaused(_ locale: HelperLocale) -> Bool {
-        show(locale, title: locale[.pausedTitle]) { menu in
-            menu.addItem(withTitle: locale[.pausedNote], action: nil, keyEquivalent: "")
-            menu.addItem(.separator())
-            menu.addItem(withTitle: locale[.resume], action: #selector(resume), keyEquivalent: "").target = self
-        }
-    }
-
-    private func show(_ locale: HelperLocale, title: String, items: (NSMenu) -> Void) -> Bool {
-        guard DesktopAccess.consoleAvailable(Windows.onScreen()) else { return false }
-        self.locale = locale
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem = item
-        guard let button = item.button else { return false }
-        button.title = title
-        let menu = NSMenu()
-        items(menu)
-        item.menu = menu
-        return true
-    }
-
-    func updateBinding(_ count: Int) {
-        switch count {
-        case 0: windowItem?.title = locale[.noWindows]
-        case 1: windowItem?.title = locale[.oneWindow]
-        default: windowItem?.title = String(format: locale[.multipleWindows], Int32(count))
-        }
-    }
-
-    @objc private func stopSession() {
-        admission.terminate("local_stop")
-    }
-
-    @objc private func resume() {
-        admission.terminate("resumed")
+    /// The helper shows nothing of its own: macOS shows its capture indicator while a window is bound.
+    func consoleAvailable() -> Bool {
+        DesktopAccess.consoleAvailable(Windows.onScreen())
     }
 
     func finish(_ code: Int32) {
-        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         if let lockObserver { DistributedNotificationCenter.default().removeObserver(lockObserver) }
         exit(code)

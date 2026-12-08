@@ -4,8 +4,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
     case en, zhHans = "zh-Hans", zhHant = "zh-Hant", ja
 
     enum Text: Int, CaseIterable {
-        case menuTitle, noWindows, oneWindow, multipleWindows, stop
-        case pausedTitle, pausedNote, resume
         case setupTitle, setupAccessibility, setupDeviceControl, setupSystemProtectionOverride
         case setupScreenRecording, setupScreenAndAudioRecording
         case setupGranted, setupPending
@@ -19,8 +17,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
 
     private static let strings: [Self: [String]] = [
         .en: [
-            "Rome Computer Use", "No window bound", "1 active window", "%d active windows", "Stop Computer Use",
-            "Rome Computer Use Stopped", "Rome does not use this Mac until you resume.", "Resume Computer Use",
             "Set Up Computer Use", "Accessibility", "Device Control and Data Access", "System & App Protection Override",
             "Screen Recording", "Screen & System Audio Recording",
             "Allowed", "Needs permission",
@@ -30,8 +26,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "Open System Settings", "Show in Finder", "Done", "Close",
         ],
         .zhHans: [
-            "Rome 电脑控制", "未绑定窗口", "1 个活动窗口", "%d 个活动窗口", "停止电脑控制",
-            "Rome 电脑控制已停止", "继续之前，Rome 不会使用这台 Mac。", "继续电脑控制",
             "设置电脑控制权限", "辅助功能", "设备控制和数据访问", "系统与 App 保护覆盖",
             "屏幕录制", "录屏与系统录音",
             "已允许", "待授权",
@@ -41,8 +35,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "打开系统设置", "在访达中显示", "完成", "关闭",
         ],
         .zhHant: [
-            "Rome 電腦控制", "未綁定視窗", "1 個使用中的視窗", "%d 個使用中的視窗", "停止電腦控制",
-            "Rome 電腦控制已停止", "繼續之前，Rome 不會使用這台 Mac。", "繼續電腦控制",
             "設定電腦控制權限", "輔助使用", "裝置控制和資料取用", "系統與 App 保護覆寫",
             "螢幕錄製", "螢幕與系統錄音",
             "已允許", "待授權",
@@ -52,8 +44,6 @@ enum HelperLocale: String, CaseIterable, Sendable {
             "打開系統設定", "在 Finder 中顯示", "完成", "關閉",
         ],
         .ja: [
-            "Rome コンピュータ操作", "接続中のウインドウなし", "1 個のウインドウが接続中", "%d 個のウインドウが接続中", "コンピュータの操作を停止",
-            "Rome コンピュータ操作は停止中", "再開するまで Rome はこの Mac を操作しません。", "コンピュータ操作を再開",
             "コンピュータ操作の権限設定", "アクセシビリティ", "デバイスの制御とデータへのアクセス", "システムとアプリ保護の上書き",
             "画面収録", "画面収録とシステムオーディオ録音",
             "許可済み", "許可が必要",

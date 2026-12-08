@@ -222,17 +222,19 @@ Computer actions:
 
 On a Mac with Window Control (no approval; the first call starts the helper):
   computer.windows   List windows. Optional {application}.
-  computer.bind      Bind a window: {window}. Returns {binding}.
-  computer.observe   Read a bound window: {binding, element?, screenshot?}. For a
-                     screenshot add --output FILE: the PNG goes to FILE, at most
-                     1568 pixels on its longest edge.
-  computer.act       Act on a bound window: {binding, actionId, action, ...}. Use a
-                     new UUID actionId per action. device describe lists the fields.
-  computer.unbind    Release a binding: {binding}.
-  Every call answers at once. stopped: the person pressed Stop on the Mac, and
-  nothing runs until they press Resume in its menu bar. needs_system_permission:
-  error.details.missing names the macOS permissions to grant. busy: another Rome
-  is using the Mac. A session ends after 30 minutes without a window call.
+  computer.bind      Open a session on a window: {window}. Returns {session}.
+  computer.observe   Read the session's window: {session, element?, screenshot?}.
+                     For a screenshot add --output FILE: the PNG goes to FILE, at
+                     most 1568 pixels on its longest edge.
+  computer.act       Act on the window: {session, action, ...}. action is click,
+                     set_value, type_text, key_press, scroll, or drag. device
+                     describe lists the fields.
+  computer.unbind    Close the session: {session}. Call it when you are done.
+  Calls run one at a time on the Mac. A session ends 3 minutes after its last
+  call, and later calls with it return session_expired: bind again. After
+  action_outcome_unknown, observe again before deciding what to do.
+  needs_system_permission: error.details.missing names the macOS permissions to
+  grant.
 
 exec arguments:
   command      Required nonempty executable name or path.
@@ -260,7 +262,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
-  rome-node device run <device-id> computer.observe --args '{"binding":"<binding>","screenshot":true}' --output window.png
+  rome-node device run <device-id> computer.observe --args '{"session":"<session>","screenshot":true}' --output window.png
   rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:

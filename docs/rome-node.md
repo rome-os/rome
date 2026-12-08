@@ -421,7 +421,7 @@ Devices can show why a device refuses requests. The `end` record is written afte
 the action and before the reply. A failed `end` stays in memory and is written
 first by the next request's transaction. If that fails too, the request is refused.
 For `computer.*` actions the host records the action
-name, action ID when present, outcome, and duration. It omits arguments, input
+name, the kind of a `computer.act`, outcome, and duration. It omits arguments, input
 bytes, window and AX content, and screenshot bytes. The caller activity log also
 omits those arguments and payloads.
 
@@ -1098,25 +1098,26 @@ Rome Node.
 1. Run `rome-node device` to find the Mac, then `rome-node device describe <id>`
    to check that it answers and read the advertised `computer.*` actions and usage.
 2. Run `rome-node device run <id> computer.windows` to find the target, then
-   `computer.bind` with its window ID. The first call starts the helper.
-3. Run `computer.observe` with the binding to read its Accessibility tree. For a
+   `computer.bind` with its window ID. It returns a `session`. The first call
+   starts the helper.
+3. Run `computer.observe` with the session to read its Accessibility tree. For a
    screenshot, pass `screenshot: true` in the arguments and add `--output <path>`
    to `rome-node device run`. Read the file, then delete it.
-4. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
-   `increment` or `decrement` when the element offers that action. Use keyboard
-   or pointer input when the tree has no suitable action.
-5. Run `computer.unbind` when finished.
+4. In `computer.act`, prefer `click` or `set_value` on an observed `element`
+   when the element offers that action. Use keyboard or pointer input when the
+   tree has no suitable action.
+5. Run `computer.unbind` with the session when finished.
 
-Every call answers at once. A call that cannot run is refused with its reason:
+A call that cannot run is refused with its reason:
 
 | Code | Meaning |
 | --- | --- |
-| `stopped` | The person pressed Stop in the menu bar. Computer Use stays paused until they press Resume there. |
 | `needs_system_permission` | `details.missing` names the missing permissions. `details.guideOpened` is true when the helper opened the setup guide. Otherwise run `rome-node computer-use setup` on that Mac. |
-| `busy` | Another Rome instance holds the session. |
-| `binding_not_found` | The binding ended with its session. List the windows and bind again. |
+| `session_expired` | The session ended. Bind the window again. |
+| `action_outcome_unknown` | The Mac did not confirm the outcome. Observe again before deciding what to do. |
+| `too_many_sessions` | Eight windows are bound. Unbind one. |
 | `screenshot_requires_binary` | Add `--output <path>` for a screenshot. |
-| `computer_use_off` | The device switch is off, or the person turned Computer Use off on the Mac. |
+| `computer_use_off` | The device switch is off. |
 
 Rome Desktop bundles `Rome Computer Use.app` in its macOS arm64 build. On
 macOS arm64, npm installs the helper through `@rome-os/node-core-darwin-arm64`,
@@ -1154,11 +1155,10 @@ drag it from the guide into System Settings.
 capability reports `not_set_up` until the Mac opts in through local setup or its
 first session. When the Mac has no saved choice, a successful window-control
 action in the audit log can restore opt-in. The host skips background permission
-checks before opt-in. After an explicit opt-out, calls return `computer_use_off`
-until the Mac opts in locally. The `optedIn` field reports the Mac's choice.
+checks before opt-in. The `optedIn` field reports the Mac's choice.
 After opt-in, the host reports `on` when the latest definite check shows both
-grants, or a session runs with both. It reports `needs_permission` when grants are
-missing, and `stopped` while Computer Use is paused. It reports `off` on other
+grants, or the helper runs with both. It reports `needs_permission` when grants are
+missing. It reports `off` on other
 platforms and when the helper is unavailable. Request errors such as
 `computer_use_unsupported_platform`, `computer_use_helper_missing` and
 `invalid_helper_bundle` give the reason.
@@ -1168,25 +1168,20 @@ platforms and when the helper is unavailable. Request errors such as
 | Action | Arguments and result |
 | --- | --- |
 | `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
-| `computer.bind` | `{window}` returns a binding ID. |
-| `computer.observe` | `{binding, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive the PNG, at most 1568 pixels on its longest edge. |
-| `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId` and the same ID when checking a timed-out action. |
-| `computer.unbind` | `{binding}` releases the window. |
+| `computer.bind` | `{window}` returns `{session, window}`. Binding a bound window again returns its session. |
+| `computer.observe` | `{session, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive the PNG, at most 1568 pixels on its longest edge. |
+| `computer.act` | `{session, action, ...}` sends one action to the window: `click {element}` or `{x, y, button?, clickCount?, modifiers?}`, `set_value {element, value}`, `type_text {text}`, `key_press {key, modifiers?}`, `scroll {x, y, deltaX, deltaY}`, or `drag {x, y, toX, toY, button?, steps?}`. |
+| `computer.unbind` | `{session}` closes the session. |
 
-The first window call starts a session: the host launches the helper with a
-one-time secret, and the menu bar shows **Stop**. One Rome instance holds the
-session at a time. The session ends after 30 minutes without a window call, on
-Stop, when the Mac sleeps or locks, when the instance's connection ends, and
-when a permission stays missing for 5 minutes. Bindings end with it. The host
-remembers each action ID for its binding's lifetime. A duplicate returns the
-recorded dispatch outcome without sending input again. After an uncertain
-outcome, observe again before deciding whether to send a different action.
-
-Stop pauses Computer Use. The helper sends `stopped` to the host and exits. The
-host refuses every call with `stopped` and starts the helper in its paused form,
-whose menu bar item offers **Resume**. Resume sends `resumed`, and the next call
-starts a new session. The host keeps the pause in memory, so restarting the
-Rome Mac app or `rome-node connect` ends it.
+The first window call starts the helper, which the host launches with a
+one-time secret. A session is one bound window. It ends on `computer.unbind`, 3
+minutes after its last `bind`, `observe` or `act`, when the Mac sleeps or locks,
+when the instance's connection ends, and when a permission goes away. When no
+session is open, the host closes the helper, and macOS removes its screen
+recording indicator. A helper that `computer.windows` started exits 3 minutes
+later if no bind follows. The host runs calls one at a time in arrival order,
+from any Rome instance. To stop an agent, stop its conversation, or turn the
+device switch off.
 
 The native helper's `access_status` can report `authorized` after macOS revokes
 permission, until its watchdog observes the change.
