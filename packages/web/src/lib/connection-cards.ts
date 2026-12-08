@@ -117,6 +117,7 @@ export interface ConnectionCard {
  *  the Composio broker card always closes the list. */
 const SERVICE_ORDER = [
   "telegram",
+  "line",
   "whatsapp",
   "linkedin",
   "discord_app",
@@ -149,6 +150,7 @@ interface GrantPresentation {
 const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
   telegram: { bot: { slot: "bot", accountType: "bot" } },
   telegram_user: { session: { accountType: "personal" } },
+  line: { bot: { slot: "bot", accountType: "bot" } },
   whatsapp: { session: { slot: "bot", accountType: "personal" } },
   linkedin: { session: { slot: "bot", accountType: "personal" } },
   discord: { bot: { slot: "bot", accountType: "bot" } },

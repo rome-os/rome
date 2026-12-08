@@ -135,6 +135,10 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
     identityFallbackKey: "channels.telegramUser.fallbackName",
     disconnectFailedKey: "channels.telegramUser.disconnectFailedFallback",
   },
+  line: {
+    service: "line",
+    defaultGrant: "bot",
+  },
   whatsapp: {
     service: "whatsapp",
     defaultGrant: "session",

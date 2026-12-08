@@ -271,6 +271,20 @@
           "privacyNote": "已加密，只存储在你的实例上，可在 Telegram 的活动会话中看到。随时可断开。"
         }
       },
+      "line": {
+        "bot": {
+          "titleFallback": "智能体的 LINE 账号",
+          "subtitle": "创建 LINE 官方账号并启用 Messaging API。",
+          "bullets": {
+            "reply": "有人给 {{identity}} 发消息时自动回复",
+            "start": "收到新消息时启动任务"
+          },
+          "bulletsFallback": {
+            "reply": "有人给这个账号发消息时自动回复",
+            "start": "收到新消息时启动任务"
+          }
+        }
+      },
       "whatsapp": {
         "bot": {
           "title": "你的 WhatsApp",
