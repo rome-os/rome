@@ -31,7 +31,7 @@ Each had its own expiry, revoke and restart rules. Two acceptance runs and two c
 
 The approval also asked the person at the Mac to judge a chat they could not see from there.
 
-Checking which program calls the helper cannot stop another program of the same macOS user. Such a program can read any key the caller holds and run any interpreter the caller runs. Codex Computer Use, the usual reference, shows the cost of the common design. In December 2026 a plain script started Codex's signed REPL, received Codex's per-app approval question, answered it itself, and operated Calculator. Codex asks the caller to show that question, and the caller can answer it.
+Checking which program calls the helper cannot stop another program of the same macOS user. Such a program can read any key the caller holds and run any interpreter the caller runs. When the caller shows the approval question, such a program can start the caller with its own script and answer the question itself.
 
 ## Decision
 
@@ -40,10 +40,10 @@ macOS owns its permissions, and the device owns the Computer Use switch. One lon
 ## Alternatives
 
 - **Approve each chat on the Mac.** This was the shipped design. Rejected because the approval needed a copy in every layer, and those copies disagreed. It also asked for a judgment the person at the Mac could not make well.
-- **Approve each app, as Codex does.** Rejected because in practice it is answered with "always" once, or approved automatically by a permissive setting. Codex also lets the caller answer it. A fixed list of blocked apps keeps the dangerous apps out without a prompt.
+- **Approve each app.** Rejected because in practice it is answered with "always" once, or approved automatically by a permissive setting. When the caller shows the question, the caller can also answer it. A fixed list of blocked apps keeps the dangerous apps out without a prompt.
 - **Core decides, and the helper only executes.** This is the common design for remote agents. Rejected because Core cannot see a permission being deleted, the person pressing Stop, or the Mac sleeping. It would act on stale facts.
 - **Admit callers by a key pair each caller keeps.** Rejected because a program of the same macOS user can read whatever key the caller can read, so the key proves an installation, not a program.
-- **Ship a signed Node for the command line and admit it by signature.** Rejected because a signed interpreter runs any script it is given, as Codex's signed REPL shows.
+- **Ship a signed Node for the command line and admit it by signature.** Rejected because a signed interpreter runs any script it is given.
 - **An approval window drawn by Rome for Allow any caller.** Rejected because any program with Accessibility can click a window Rome draws, while it cannot answer Touch ID or the password prompt.
 - **Core signs every call end to end, and the helper trusts calls from instances it knows.** Not chosen now. It would make the program on the Mac irrelevant, but it needs key management in Core and a pairing step on the Mac. It stays open as a later hardening.
 
