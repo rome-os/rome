@@ -443,7 +443,7 @@ describe("caller daemon observation", () => {
     return raw;
   }
 
-  it("records sent actions and skips system.info and JSON and binary computer.status polls, scoped or not", async () => {
+  it("records sent actions and skips system.info", async () => {
     const f = await fixture();
     const raw = await observer(f);
     expect(
@@ -466,14 +466,6 @@ describe("caller daemon observation", () => {
       result: { subscribed: true },
     });
     expect((await f.client.describe(device)).ok).toBe(true);
-    for (let index = 0; index < 2; index++) {
-      const args = { requestId: "pending" };
-      const json = await f.client.run(device, "computer.status", args);
-      const binary = await f.client.runBinary(device, "computer.status", args, new Uint8Array());
-      expect(json).toMatchObject({ ok: true, result: { status: "not_found" } });
-      expect(binary.response).toEqual(json);
-      await f.client.run(device, "computer.scoped.status", args);
-    }
     // Events and the query reply share an ordered socket. An action broadcast would arrive first.
     let message = await raw.call({
       jsonrpc: "2.0",
@@ -520,20 +512,14 @@ describe("caller daemon observation", () => {
     expect(result.result.rows.map((row: { action: string }) => row.action)).toEqual(["exec"]);
   });
 
-  it.each([
-    "computer",
-    "computer.scoped",
-  ])("records %s operations under plain action names without credentials", async (prefix) => {
+  it("records computer operations by action id and kind, never their input", async () => {
     const f = await fixture();
     const raw = await observer(f);
-    const requestToken = randomBytes(32).toString("base64url");
-    const grantToken = randomBytes(32).toString("base64url");
-    const scope = { scopeId: "private-chat" };
-    await f.client.run(device, `${prefix}.cancel`, { scope, requestToken, requestId: caller });
+    await f.client.run(device, "computer.windows", {});
     await f.client.runBinary(
       device,
-      `${prefix}.act`,
-      { scope, grantToken, actionId: caller, binding: device, action: "press", element: "button" },
+      "computer.act",
+      { actionId: caller, binding: device, action: "type_text", text: "private words" },
       new Uint8Array(),
     );
     const log = await raw.call({
@@ -544,12 +530,11 @@ describe("caller daemon observation", () => {
     });
     expect(log.result.rows.map((row: { action: string }) => row.action).sort()).toEqual([
       "computer.act",
-      "computer.cancel",
+      "computer.windows",
     ]);
     const rows = JSON.stringify(log.result.rows);
-    for (const secret of [requestToken, grantToken, scope.scopeId])
-      expect(rows).not.toContain(secret);
-    expect(rows).toContain("press");
+    expect(rows).not.toContain("private words");
+    expect(rows).toContain("type_text");
   });
 
   it("records unknown outcomes and copies", async () => {

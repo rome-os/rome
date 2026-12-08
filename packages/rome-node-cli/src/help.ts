@@ -220,11 +220,19 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-On a Mac with Window Control:
-  computer.request_access  Request local approval or reopen the approved permission guide.
-  computer.status          Read the current state. Pass {requestId} to follow one request.
-  computer.windows         List windows after the request reaches authorized.
-  computer.bind            Bind a window by its numeric ID after authorization.
+On a Mac with Window Control (no approval; the first call starts the helper):
+  computer.windows   List windows. Optional {application}.
+  computer.bind      Bind a window: {window}. Returns {binding}.
+  computer.observe   Read a bound window: {binding, element?, screenshot?}. For a
+                     screenshot add --output FILE: the PNG goes to FILE, at most
+                     1568 pixels on its longest edge.
+  computer.act       Act on a bound window: {binding, actionId, action, ...}. Use a
+                     new UUID actionId per action. device describe lists the fields.
+  computer.unbind    Release a binding: {binding}.
+  Every call answers at once. stopped: the person pressed Stop on the Mac, and
+  nothing runs until they press Resume in its menu bar. needs_system_permission:
+  error.details.missing names the macOS permissions to grant. busy: another Rome
+  is using the Mac. A session ends after 30 minutes without a window call.
 
 exec arguments:
   command      Required nonempty executable name or path.
@@ -252,6 +260,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
+  rome-node device run <device-id> computer.observe --args '{"binding":"<binding>","screenshot":true}' --output window.png
   rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:

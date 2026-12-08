@@ -116,12 +116,6 @@ export {
 export type { Skill, SkillCatalog } from "./domain/skill.js";
 export type { AgentAction, AgentActions } from "./domain/agent-action.js";
 export type { AgentLog } from "./domain/agent-log.js";
-export {
-  COMPUTER_CONSENT_EVENT,
-  COMPUTER_CONSENT_SOURCE,
-  type ConsentWatchParams,
-  validateConsentWatch,
-} from "./domain/consent-watch.js";
 export type { WakeUp } from "./domain/defer.js";
 export {
   projectSummary,
@@ -233,7 +227,7 @@ export {
   type Subagent,
   type Subagents,
 } from "./domain/subagent.js";
-export { inlinePng, NO_ROME_TOOLS, ROME_TOOL_GROUPS } from "./domain/rome-tools.js";
+export { NO_ROME_TOOLS, ROME_TOOL_GROUPS } from "./domain/rome-tools.js";
 export {
   forkSessionTools,
   ROUTINE_PROPOSAL_TOOL,

@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-07
+- **Superseded in part by**: [Agents drive Computer Use through rome-node](agents-drive-computer-use-through-rome-node.md), for Core's stop mark, the lease's chat and turn, and how Stop ends
 - **Design**: [Computer Use](../design/computer-use.md)
 
 ## Context

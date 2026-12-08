@@ -5,25 +5,16 @@ import { encodeFrame, FrameDecoder } from "./frames.js";
 import { type LaunchOptions, launchHelper, untilAbort } from "./launch.js";
 import {
   type ActParams,
-  type AuthorizationChallenge,
-  authorizationPayload,
   ComputerUseError,
-  type ConsentMode,
-  type ConsentScope,
-  type ControllerClaim,
-  controllerFingerprint,
   createProof,
   type JsonObject,
   type HelperAccess,
-  isCertificateChain,
-  isController,
   makeRequest,
   type Method,
   parseResponse,
   type RequestParams,
   type Results,
   type ScreenshotDescriptor,
-  type VerifiedOrigin,
   verifyProof,
 } from "./protocol.js";
 
@@ -45,21 +36,11 @@ type ObserveResult = Omit<Results["observe"], "screenshot"> & {
 
 interface BridgeOptions extends LaunchOptions {
   handshakeTimeoutMs?: number;
-  consentTimeoutMs?: number;
-  consentDialogTimeoutMs?: number;
   includeAccess?: boolean;
   requestTimeoutMs?: number;
   locale?: string;
-  consentMode?: ConsentMode;
-  scope?: ConsentScope;
-  onScopedConsent?: () => void;
-  controller?: ControllerClaim & {
-    sign(
-      payload: Buffer,
-      signal: AbortSignal,
-      challenge: AuthorizationChallenge,
-    ): Uint8Array | Promise<Uint8Array>;
-  };
+  /** Starts the helper stopped: it shows Resume and refuses every window call. */
+  paused?: boolean;
 }
 
 interface Reply<M extends Method> {
@@ -87,26 +68,20 @@ function closesConnection(error: ComputerUseError): boolean {
     error.code === "invalid_frame" ||
     error.code === "frame_limit" ||
     error.code === "connection_closed" ||
-    error.code === "authentication_failed" ||
-    error.code === "auth_failed" ||
-    error.code === "consent_denied" ||
-    error.code === "key_revoked"
+    error.code === "authentication_failed"
   );
 }
 
 export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
-  #scopedConsent = false;
-  #authorization?: "session" | "persistent";
-  #verifiedOrigin?: VerifiedOrigin;
   #helperPid = 0;
   #failure?: ComputerUseError;
   #lastId = 0n;
   #requests = new Map<string, PendingRequest>();
   #listeners = new Set<(error: ComputerUseError) => void>();
-  #cancelRequested = false;
-  #onCancelRequested?: () => void;
+  #notices = new Set<"stopped" | "resumed">();
+  #onNotice?: (notice: "stopped" | "resumed") => void;
 
   private constructor(
     private readonly socket: Socket,
@@ -138,38 +113,15 @@ export class ComputerUseBridge {
   }
 
   static async launch(options: BridgeOptions): Promise<ComputerUseBridge> {
-    const start = performance.now();
     const requestTimeout = options.requestTimeoutMs ?? 10_000;
     const handshakeTimeout = options.handshakeTimeoutMs ?? 4_000;
-    // A session-only hello waits for consent before the helper sends its proof.
-    const consentTimeout = options.consentTimeoutMs ?? 195_000;
-    const { controller, locale, consentMode } = options;
     if (
       !validTimeout(requestTimeout) ||
       !validTimeout(handshakeTimeout) ||
-      !validTimeout(consentTimeout) ||
-      (options.consentDialogTimeoutMs !== undefined &&
-        (!validTimeout(options.consentDialogTimeoutMs) ||
-          options.consentDialogTimeoutMs > 180_000)) ||
-      (controller !== undefined && typeof controller?.sign !== "function") ||
       (options.startupTimeoutMs !== undefined && !validTimeout(options.startupTimeoutMs))
     ) {
       throw new ComputerUseError("invalid_request");
     }
-
-    if (
-      controller?.certificateChain !== undefined &&
-      !isCertificateChain(controller.certificateChain)
-    )
-      throw new ComputerUseError("invalid_certificate");
-    const claim = controller && {
-      publicKey: controller.publicKey,
-      label: controller.label,
-      scope: controller.scope,
-      certificateChain: controller.certificateChain?.slice(),
-      ...(controller.certificateChain && { nodeId: controller.nodeId, peerId: controller.peerId }),
-    };
-    if (claim && !isController(claim)) throw new ComputerUseError("invalid_request");
     const { socket, secret, cleanup } = await launchHelper(options);
     const bridge = new ComputerUseBridge(socket, cleanup, requestTimeout);
     const abort =
@@ -181,115 +133,23 @@ export class ComputerUseBridge {
     const context = { secret, nonce, hostPid: process.pid };
     try {
       if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
-      const proof = { nonce: nonce.toString("base64"), proof: createProof(context, "host") };
-      if (options.scope) {
-        const { result: info } = await bridge
-          .#request("scope_info", proof, { timeoutMs: handshakeTimeout })
-          .catch((error) => {
-            // Older helpers reject every initial method except hello before opening consent.
-            if (
-              error instanceof ComputerUseError &&
-              ["authentication_failed", "method_unavailable", "unsupported_version"].includes(
-                error.code,
-              )
-            )
-              throw new ComputerUseError("upgrade_required");
-            throw error;
-          });
-        if (!verifyProof(info.helperProof, context, "helper", info.helperPid, info.instance))
-          throw new ComputerUseError("authentication_failed");
-        if (info.scopedConsent !== true) throw new ComputerUseError("upgrade_required");
-        bridge.#scopedConsent = true;
-        bridge.#instanceId = info.instance;
-        options.onScopedConsent?.();
-      }
       const { result } = await bridge.#request(
         "hello",
         {
-          ...proof,
-          scope: options.scope,
-          locale,
-          consentMode,
+          nonce: nonce.toString("base64"),
+          proof: createProof(context, "host"),
+          locale: options.locale,
           includeAccess: options.includeAccess,
-          consentTimeoutMs:
-            options.consentDialogTimeoutMs === undefined
-              ? undefined
-              : Math.max(1, Math.ceil(start + options.consentDialogTimeoutMs - performance.now())),
-          controller: claim,
+          paused: options.paused,
         },
-        { timeoutMs: controller ? handshakeTimeout : consentTimeout },
+        { timeoutMs: handshakeTimeout },
         ({ instance, helperPid, helperProof }) => {
-          if (
-            (options.scope && instance !== bridge.#instanceId) ||
-            !verifyProof(helperProof, context, "helper", helperPid, instance)
-          ) {
+          if (!verifyProof(helperProof, context, "helper", helperPid, instance))
             throw new ComputerUseError("authentication_failed");
-          }
         },
       );
       secret.fill(0);
-      if ("challenge" in result) {
-        if (
-          !claim ||
-          !controller ||
-          result.fingerprint !== controllerFingerprint(claim.publicKey)
-        ) {
-          throw new ComputerUseError("auth_failed");
-        }
-        const payload = authorizationPayload(result, context.hostPid, claim, consentMode);
-        const disconnected = new AbortController();
-        const unsubscribe = bridge.onDisconnect((error) => disconnected.abort(error));
-        let signature: Uint8Array;
-        try {
-          const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(60_000)]);
-          const challenge: AuthorizationChallenge = {
-            instance: result.instance,
-            helperPid: result.helperPid,
-            challenge: result.challenge,
-            ...(result.authVersion === 2
-              ? {
-                  authVersion: 2,
-                  verifiedOrigin: result.verifiedOrigin,
-                  certificateDigest: result.certificateDigest,
-                  nodeId: result.nodeId,
-                  peerId: result.peerId,
-                }
-              : { authVersion: 1 }),
-          };
-          signature = await untilAbort(() => controller.sign(payload, signal, challenge), signal);
-          if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) {
-            throw new ComputerUseError("auth_failed");
-          }
-        } finally {
-          unsubscribe();
-        }
-        await bridge.#request(
-          "authorize",
-          { signature: Buffer.from(signature).toString("base64") },
-          { timeoutMs: consentTimeout },
-          (grant) => {
-            bridge.#initialAccess = grant.access;
-            bridge.#authorization = grant.auth;
-            bridge.#verifiedOrigin = grant.verifiedOrigin;
-            if (
-              (options.scope !== undefined && grant.auth !== "session") ||
-              grant.verifiedOrigin !== result.verifiedOrigin ||
-              grant.fingerprint !== result.fingerprint ||
-              grant.scope !== claim.scope ||
-              grant.locale !== result.locale ||
-              (consentMode === "persistent_only" && grant.auth !== "persistent") ||
-              ((consentMode ?? "session_only") === "session_only" && grant.enrolled)
-            ) {
-              throw new ComputerUseError("auth_failed");
-            }
-          },
-        );
-      } else if (claim) {
-        throw new ComputerUseError("auth_failed");
-      } else {
-        bridge.#initialAccess = result.access;
-        bridge.#authorization = "session";
-      }
+      bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
       if (bridge.#failure) throw bridge.#failure;
@@ -305,20 +165,8 @@ export class ComputerUseBridge {
     }
   }
 
-  get scopedConsent(): boolean {
-    return this.#scopedConsent;
-  }
-
-  get verifiedOrigin(): VerifiedOrigin | undefined {
-    return this.#verifiedOrigin;
-  }
-
   get initialAccess(): HelperAccess | undefined {
     return this.#initialAccess;
-  }
-
-  get authorization(): "session" | "persistent" | undefined {
-    return this.#authorization;
   }
 
   get instanceId(): string {
@@ -331,13 +179,6 @@ export class ComputerUseBridge {
 
   get closed(): boolean {
     return this.#failure !== undefined;
-  }
-
-  async status(options?: RequestOptions): Promise<Results["status"]> {
-    const { result } = await this.#request("status", undefined, options, ({ instance }) => {
-      if (instance !== this.instanceId) throw new ComputerUseError("invalid_frame");
-    });
-    return result;
   }
 
   async accessStatus(
@@ -410,16 +251,6 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async cancel(options?: RequestOptions): Promise<Results["cancel"]> {
-    const { result } = await this.#request("cancel", undefined, options);
-    return result;
-  }
-
-  async stop(options?: RequestOptions): Promise<Results["stop"]> {
-    const { result } = await this.#request("stop", undefined, options);
-    return result;
-  }
-
   close(): void {
     this.#disconnect(new ComputerUseError("connection_closed"));
   }
@@ -432,9 +263,10 @@ export class ComputerUseBridge {
     };
   }
 
-  onCancelRequested(listener: () => void): void {
-    if (this.#cancelRequested) listener();
-    else this.#onCancelRequested = listener;
+  /** The person pressed Stop (`stopped`) or, on a helper started paused, Resume (`resumed`). */
+  onNotice(listener: (notice: "stopped" | "resumed") => void): void {
+    for (const notice of this.#notices) listener(notice);
+    this.#onNotice = listener;
   }
 
   #disconnect(error: ComputerUseError): void {
@@ -457,11 +289,11 @@ export class ComputerUseBridge {
     if (this.#failure) throw this.#failure;
     if (message.id === null) {
       const error = parseResponse(message);
-      if (!error.ok && error.error.code === "cancel_requested") {
+      if (!error.ok && (error.error.code === "stopped" || error.error.code === "resumed")) {
+        const notice = error.error.code;
         return () => {
-          this.#cancelRequested = true;
-          this.#onCancelRequested?.();
-          this.#onCancelRequested = undefined;
+          this.#notices.add(notice);
+          this.#onNotice?.(notice);
         };
       }
       if (!error.ok) throw new ComputerUseError(error.error.code);

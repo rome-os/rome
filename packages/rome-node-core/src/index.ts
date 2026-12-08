@@ -36,8 +36,3 @@ export {
   type Frame,
   type FrameType,
 } from "./frame.js";
-export {
-  authorizationPayload,
-  type AuthorizationChallenge,
-  type VerifiedOrigin,
-} from "./computer-use/protocol.js";

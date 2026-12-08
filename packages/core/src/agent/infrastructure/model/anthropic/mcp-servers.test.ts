@@ -1,4 +1,3 @@
-import { inlinePng } from "../../../domain/rome-tools.js";
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { z } from "zod";
 import { buildAnthropicMcpServers } from "./mcp-servers.js";
@@ -172,16 +171,6 @@ function getSubagentServerTools() {
 describe("buildAnthropicMcpServers", () => {
   beforeEach(() => {
     rs.clearAllMocks();
-  });
-
-  it("returns an action's inline image as MCP content", async () => {
-    const image = { type: "image", mimeType: "image/png", data: "AA==" };
-    build({ executeAction: async () => ({ binding: "bound", ...inlinePng(Uint8Array.of(0)) }) });
-    const tool = getActionsServerTools().find((tool) => tool.name === "execute_action")!;
-    expect((await tool.handler({ action_name: "demo_action", json_args: {} })).content).toEqual([
-      { type: "text", text: '{"binding":"bound"}' },
-      image,
-    ]);
   });
 
   it("registers only the fixed four tools on the actions MCP server", () => {

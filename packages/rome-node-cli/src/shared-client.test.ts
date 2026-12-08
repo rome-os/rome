@@ -185,40 +185,31 @@ async function until(predicate: () => boolean) {
 }
 
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
-  it("runs access and status through the CLI and preserves structured window errors", async () => {
-    const requestId = "92b47a6e-0980-4363-8cd9-268bc45a7799";
-    const details = { requestId, revision: 1, expiresInMs: 180000 };
-    const pending = {
-      type: "response",
-      ok: true,
-      result: { status: "pending_consent", ...details },
-    };
+  it("runs window calls through the CLI and preserves structured refusals", async () => {
+    const details = { missing: ["screen_recording"], guideOpened: true };
+    const windows = { type: "response", ok: true, result: { windows: [] } };
     const refusal = {
       type: "response",
       ok: false,
-      error: { code: "pending_consent", message: "pending_consent", details },
+      error: { code: "needs_system_permission", message: "needs_system_permission", details },
     };
-    const f = await fixture(false, (action, args) => {
-      if (action === "computer.request_access" && Object.keys(args).length === 0) return pending;
-      if (action === "computer.status" && args.requestId === requestId) return pending;
-      if (action === "computer.windows") return refusal;
+    const f = await fixture(false, (action) => {
+      if (action === "computer.windows") return windows;
+      if (action === "computer.bind") return refusal;
     });
-    const request = await f.cli("device", "run", "target", "computer.request_access");
-    expect(request.code).toBe(0);
-    expect(JSON.parse(request.stdout)).toEqual(pending);
-    const status = await f.cli(
+    const listed = await f.cli("device", "run", "target", "computer.windows");
+    expect(listed.code).toBe(0);
+    expect(JSON.parse(listed.stdout)).toEqual(windows);
+    const bound = await f.cli(
       "device",
       "run",
       "target",
-      "computer.status",
+      "computer.bind",
       "--args",
-      JSON.stringify({ requestId }),
+      JSON.stringify({ window: 1 }),
     );
-    expect(status.code).toBe(0);
-    expect(JSON.parse(status.stdout)).toEqual(pending);
-    const windows = await f.cli("device", "run", "target", "computer.windows");
-    expect(windows.code).toBe(1);
-    expect(JSON.parse(windows.stdout)).toEqual(refusal);
+    expect(bound.code).toBe(1);
+    expect(JSON.parse(bound.stdout)).toEqual(refusal);
   }, 30000);
 
   it("starts from the JS API without a CLI entrypoint, shares one Gateway connection, and survives client exit", async () => {

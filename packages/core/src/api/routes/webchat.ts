@@ -3718,23 +3718,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   });
 
-  app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
-    const { sessionId, messageId } = c.req.param();
-    const lookup = await getStoredWebchatSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-    const status = await deps.computerAccessCards?.cancel(sessionId, messageId);
-    switch (status) {
-      case 204:
-        return c.body(null, 204);
-      case 409:
-        return c.json({ error: "This request is no longer pending" }, 409);
-      case 502:
-        return c.json({ error: "Could not cancel the request on this Mac" }, 502);
-      default:
-        return c.json({ error: "Computer Use request not found" }, 404);
-    }
-  });
-
   app.get("/chat/messages/:id/content", async (c) => {
     const messageId = c.req.param("id");
     const sessionActivityCutoff = sessionTraceCutoff();

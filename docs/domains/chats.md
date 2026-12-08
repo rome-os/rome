@@ -26,8 +26,6 @@ A chat inside a chat, usually started from one of its messages. A thread is not 
 - The chat's reply rule applies in its threads. A thread has no reply rule of its own.
 - A thread goes with its chat.
 
-Any dashboard chat can request [Mac Computer Use](../rome-node.md#chat-scoped-computer-use). Each chat holds its own approval.
-
 ## Chat thread
 
 A reply chain in a [Concierge chat](#concierge-chat). Unlike a [thread](#thread), it is not a place: its messages stay in the chat, in the order they were said, and no client folds a chain away. It is the reply feature of any messenger.

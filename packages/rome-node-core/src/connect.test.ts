@@ -75,7 +75,6 @@ describe("executor credential lifecycle", () => {
     expect(mocks.login).not.toHaveBeenCalled();
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.connect.mock.calls[0][0].getToken()).toBe(saved.token);
-    expect(rs.mocked(createExecutor).mock.calls[0][6]?.deviceId?.()).toBe(saved.deviceId);
   });
   it("forwards the locale getter to the executor without resolving it at connect time", async () => {
     const computerUseLocale = rs.fn(() => "ja");
@@ -115,7 +114,6 @@ describe("executor credential lifecycle", () => {
     await expect(runHost(new AbortController().signal)).rejects.toThrow("replaced");
     expect(mocks.login).toHaveBeenCalledTimes(1);
     expect(mocks.write).toHaveBeenCalledTimes(1);
-    expect(rs.mocked(createExecutor).mock.calls[0][6]?.deviceId?.()).toBe("new-device");
   });
   it("reauthorizes only confirmed-invalid credentials on explicit startup", async () => {
     mocks.config.mockRejectedValueOnce(new CloudError("invalid_device_session"));

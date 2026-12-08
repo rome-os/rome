@@ -24,6 +24,19 @@ describe("parseEntries", () => {
     ]);
   });
 
+  it("drops a Computer Use card an old message holds, and keeps the rest of it", () => {
+    const card = {
+      type: "computer_access",
+      deviceId: "mac",
+      requestId: "r1",
+      status: "authorized",
+    };
+    expect(parseEntries(JSON.stringify([card]))).toEqual([]);
+    expect(parseEntries(JSON.stringify([{ type: "text", content: "done" }, card]))).toEqual([
+      { type: "text", content: "done" },
+    ]);
+  });
+
   it("keeps a connect card and drops one missing its entry", () => {
     const card = {
       type: "connect_card",

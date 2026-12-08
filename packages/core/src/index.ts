@@ -191,8 +191,6 @@ import {
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
-import { ComputerUseBroker } from "./connections/device/computer-use-broker.js";
-import { createComputerAccessCards } from "./webchat/computer-access-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -212,7 +210,6 @@ import {
   createSubagentCalls,
   requireAgent,
   rootSession,
-  inlinePng,
   TurnListeners,
 } from "./agent/index.js";
 import { AgentLoader } from "./app-host/agent-loader.js";
@@ -349,7 +346,6 @@ import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
-import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
 import { startApi, type ApiHandle, type ApiDeps } from "./api/index.js";
@@ -1290,57 +1286,14 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Core can watch a consent request before any Mac has emitted its first change.
+  // Registry of event types producer apps can emit; empty until a producer
+  // registers, read by routine creation.
   const eventCatalog = new EventCatalog();
-  eventCatalog.register(computerConsentCatalogEntry);
 
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
-  let computerUseIdentity:
-    | { instanceId: string; hostedSlug?: string; credential: string | null }
-    | undefined;
-  const computerUseBroker = new ComputerUseBroker({
-    inlinePng,
-    bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
-    identity: async () => {
-      const credential = instanceCredentialId();
-      if (computerUseIdentity && computerUseIdentity.credential === credential)
-        return computerUseIdentity;
-      const who = await proveIdentity();
-      if (who.status !== "ok") return undefined;
-      computerUseIdentity = {
-        instanceId: who.identity.instanceId,
-        hostedSlug: who.identity.hostedSlug,
-        credential,
-      };
-      return computerUseIdentity;
-    },
-    devices: nodeDevices,
-  });
-  const computerAccessCards = createComputerAccessCards(webchatRepo, computerUseBroker);
-  routineEngine.registerProvider(
-    "event-bus",
-    new EventBusTriggerProvider(
-      eventBus,
-      routinesRepo,
-      new ComputerConsentWatcher(computerUseBroker),
-      async (routine, watch, payload, isActive) => {
-        const { channel, threadId } = routine.args;
-        if (
-          routine.actionName === RESUME_SESSION_ACTION &&
-          channel === "webchat" &&
-          typeof threadId === "string"
-        ) {
-          await computerAccessCards.observe(threadId, routine.id, watch, payload, isActive);
-        }
-      },
-      (routine, watch) =>
-        routine.actionName === RESUME_SESSION_ACTION &&
-        routine.args.channel === "webchat" &&
-        computerUseBroker.ownsWait(routine.args.threadId, watch),
-    ),
-  );
+  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -2029,7 +1982,6 @@ async function main() {
     },
     // The service the Devices page calls, and what each device reported.
     devices: {
-      computerUse: computerUseBroker,
       devices: nodeDevices,
       connections: deviceConnectionsRepo,
       run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
@@ -3060,7 +3012,6 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
-      computerAccessCards,
       channelsService,
       chatSettings,
       actionEngine,

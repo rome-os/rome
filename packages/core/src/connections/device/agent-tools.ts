@@ -14,14 +14,7 @@ import type { DeviceManageResult, createNodeDevicesService } from "../../desktop
 import { type DeviceActionDeps, describeDevices, deviceRunTurnOf, runOnDevice } from "./actions.js";
 import { askingDeviceOf, READ_DEVICES_TOOL, RUN_ON_DEVICE_TOOL } from "./live-route.js";
 
-import {
-  computerOperations,
-  computerUseTurn,
-  type ComputerUseBroker,
-} from "./computer-use-broker.js";
-
 export interface DeviceToolDeps {
-  computerUse?: ComputerUseBroker;
   /** The device service the Devices page calls, with a removal applied to the
    *  device's connections (lifecycle.ts). */
   devices: Pick<
@@ -42,7 +35,7 @@ const deviceId = z.string().describe("The device's id, from system:read_devices.
 export const readDevices = agentTool({
   name: READ_DEVICES_TOOL,
   description:
-    "See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health or the phone's status, with the operations system:run_on_device runs. Use it when someone asks which devices there are, whether a device is online, or what device connections Rome can reach, and before calling system:run_on_device. Turn on a device connection with connect_service. capabilities only covers device connections reported by the Rome app, not direct computer access exposed through rome-node (such as running commands or reading files); an empty capabilities list on an online computer does not mean it has no rome-node capabilities. For Mac windows use system:use_computer in the requesting chat",
+    "See Rome's devices, such as a phone and computers, whether each is online, and each device's reported device connections (capabilities), such as Apple Health or the phone's status, with the operations system:run_on_device runs. Use it when someone asks which devices there are, whether a device is online, or what device connections Rome can reach, and before calling system:run_on_device. Turn on a device connection with connect_service. capabilities only covers device connections reported by the Rome app, not direct computer access exposed through rome-node (such as running commands or reading files); an empty capabilities list on an online computer does not mean it has no rome-node capabilities. For Mac windows, run `rome-node device run <deviceId> computer.windows` and the other computer actions in a shell",
   sideEffects: "read-only",
   input: z.object({}),
   run: async (_input, { deps, turn }) => {
@@ -128,34 +121,6 @@ export const runOnDeviceTool = agentTool({
     });
     return "error" in outcome ? toolError(outcome.error) : outcome.data;
   },
-});
-
-export const useComputer = agentTool({
-  name: "system:use_computer",
-  description:
-    "Use a Mac window from a dashboard chat. Start with request_access. Pass its requestId on every following call, including request_access to reopen the permission guide. Observe with screenshot:true to see the PNG inline.",
-  sideEffects: "write",
-  input: z.strictObject({
-    deviceId,
-    operation: z.enum(computerOperations),
-    requestId: z.string().min(1).optional(),
-    arguments: z
-      .record(z.string(), z.unknown())
-      .optional()
-      .describe(
-        "Window operation arguments: windows {application?}, bind {window}, observe {binding,element?,screenshot?}, act {binding,actionId,action,...}, unbind {binding}. Other operations take none.",
-      ),
-  }),
-  run: async (input, { deps }) =>
-    deps.computerUse
-      ? deps.computerUse.execute(
-          computerUseTurn.getStore(),
-          input.deviceId,
-          input.operation,
-          input.requestId,
-          input.arguments,
-        )
-      : toolError("Computer Use is unavailable."),
 });
 
 export const renameDevice = agentTool({
@@ -246,7 +211,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /** The Devices page's agent tools. */
-export const deviceTools = [readDevices, runOnDeviceTool, useComputer, renameDevice, removeDevice];
+export const deviceTools = [readDevices, runOnDeviceTool, renameDevice, removeDevice];
 
 /** What the agent tells the guardian when the device service is not up, as
  *  the Devices page says it. Absent for a service that works. */

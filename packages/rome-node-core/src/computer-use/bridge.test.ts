@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -22,21 +21,14 @@ import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import {
-  authorizationPayload,
-  type AuthorizationChallenge,
-  controllerFingerprint,
-  createProof,
-  type JsonObject,
-  type RequestParams,
-  verifyProof,
-} from "./protocol.js";
+import { createProof, type JsonObject, type RequestParams, verifyProof } from "./protocol.js";
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
 const tree = { ref: "ref", role: "AXButton", actions: ["press"], children: [] };
 const observation = { binding, tree, truncated: false, refTTLms: 15_000 };
 const action = { binding, element: "ref", action: "press" } as const;
+const access = { status: "authorized", revision: 1 } as const;
 const tempRoot = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const cleanups: (() => void)[] = [];
 
@@ -50,38 +42,15 @@ type HandshakeMode =
   | "wrong_proof"
   | "wrong_instance"
   | "wrong_pid"
-  | "wrong_fingerprint"
-  | "denied"
   | "stall";
 type LaunchOptions = Parameters<typeof ComputerUseBridge.launch>[0];
 
-function testController() {
-  const keys = generateKeyPairSync("ed25519");
-  return {
-    label: "Rome Node CLI",
-    scope: "remote" as const,
-    publicKey: keys.publicKey
-      .export({ format: "der", type: "spki" })
-      .subarray(-32)
-      .toString("base64"),
-    sign: (payload: Buffer) => sign(null, payload, keys.privateKey),
-  };
-}
-
 function mockHelper(
-  options: {
-    handshake?: HandshakeMode;
-    socketMode?: number;
-    autoStatus?: boolean;
-    scopeSupport?: "legacy" | "missing" | "supported";
-    recipient?: { nodeId: string; peerId: string };
-    helloGrant?: { auth?: "session" | "persistent" };
-  } = {},
+  options: { handshake?: HandshakeMode; socketMode?: number; autoStatus?: boolean } = {},
 ) {
   const events = new EventEmitter();
   const stalled = new Set<unknown>();
   const received: JsonObject[] = [];
-  let stopped = false;
   let client: Socket | undefined;
   let stateDir = "";
   let bootstrap: { secret: string; hostPid: number; hostExecutable: string };
@@ -92,30 +61,13 @@ function mockHelper(
     client?.write(encodeFrame({ v: 1, id: request.id, ok: true, result }, png));
   }
 
-  const stopState = () => ({
-    stop: stalled.size ? "cancel_requested" : "stop_confirmed",
-    reason: "session_stopped",
-  });
-
   const server = createServer((socket) => {
     client = socket;
     socket.on("error", () => {});
     const decoder = new FrameDecoder((request) => () => {
       received.push(request);
       switch (request.method) {
-        case "scope_info":
         case "hello": {
-          if (request.method === "scope_info" && options.scopeSupport === "legacy") {
-            socket.write(
-              encodeFrame({
-                v: 1,
-                id: request.id,
-                ok: false,
-                error: { code: "authentication_failed" },
-              }),
-            );
-            break;
-          }
           if (options.handshake === "stall") break;
           const params = request.params as RequestParams["hello"];
           const context = {
@@ -137,60 +89,20 @@ function mockHelper(
             );
             break;
           }
-          if (options.handshake === "denied") {
-            socket.write(
-              encodeFrame({ v: 1, id: request.id, ok: false, error: { code: "consent_denied" } }),
-            );
-            break;
-          }
           const helperProof =
             options.handshake === "wrong_proof"
               ? Buffer.alloc(32).toString("base64")
               : createProof(context, "helper", process.pid, instance);
-          if (request.method === "scope_info") {
-            reply(request, {
-              instance,
-              helperProof,
-              helperPid: process.pid,
-              ...(options.scopeSupport === "supported" && { scopedConsent: true }),
-            });
-            break;
-          }
           reply(request, {
             helperProof,
             instance: options.handshake === "wrong_instance" ? binding : instance,
             helperPid: options.handshake === "wrong_pid" ? process.pid + 1 : process.pid,
             locale: "en",
-            ...(params.controller
-              ? {
-                  status: "challenge_required",
-                  ...(options.recipient &&
-                    params.controller.certificateChain && {
-                      authVersion: 2,
-                      verifiedOrigin: "rome_cloud",
-                      certificateDigest: createHash("sha256")
-                        .update(Buffer.from(params.controller.certificateChain[0], "base64"))
-                        .digest("hex"),
-                      ...options.recipient,
-                    }),
-                  challenge: Buffer.alloc(32, 1).toString("base64"),
-                  fingerprint:
-                    options.handshake === "wrong_fingerprint"
-                      ? "0000-0000-0000-0000-0000-0000-0000-0000"
-                      : controllerFingerprint(params.controller.publicKey),
-                }
-              : (options.helloGrant ?? { auth: "session" })),
           });
           break;
         }
-        case "status":
-          if (options.autoStatus !== false)
-            reply(request, { instance, ...(stopped ? stopState() : { stop: "running" }) });
-          break;
-        case "cancel":
-        case "stop":
-          stopped = true;
-          reply(request, stopState());
+        case "access_status":
+          if (options.autoStatus !== false) reply(request, access);
           break;
         default:
           stalled.add(request.id);
@@ -245,28 +157,6 @@ function mockHelper(
 }
 
 describe("Computer Use Unix socket bridge", () => {
-  it.each([
-    "legacy",
-    "missing",
-  ] as const)("refuses a %s scope capability before sending hello", async (scopeSupport) => {
-    const helper = mockHelper({ scopeSupport });
-    await expect(helper.start({ scope: { scopeId: "chat-a" } })).rejects.toMatchObject({
-      code: "upgrade_required",
-    });
-    expect(helper.received.map(({ method }) => method)).toEqual(["scope_info"]);
-  });
-
-  it("negotiates scoped consent on the same socket before sending the requester claims", async () => {
-    const helper = mockHelper({ scopeSupport: "supported" });
-    const scope = { scopeId: "chat-a", chatName: "Private" };
-    const bridge = await helper.start({ scope });
-    expect(bridge.scopedConsent).toBe(true);
-    expect(helper.received).toMatchObject([
-      { method: "scope_info" },
-      { method: "hello", params: { scope } },
-    ]);
-  });
-
   it("creates a private one-use bootstrap and closes idempotently", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
@@ -281,7 +171,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
     expect(bridge.closed).toBe(false);
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
     const next = helper.next("windows");
     const pending = expect(bridge.windows()).rejects.toMatchObject({ code: "connection_closed" });
@@ -294,7 +184,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ code: "connection_closed" });
     expect(bridge.closed).toBe(true);
-    await expect(bridge.status()).rejects.toMatchObject({ code: "connection_closed" });
+    await expect(bridge.accessStatus()).rejects.toMatchObject({ code: "connection_closed" });
     expect(existsSync(helper.stateDir)).toBe(false);
   });
 
@@ -307,121 +197,6 @@ describe("Computer Use Unix socket bridge", () => {
     const helper = mockHelper({ handshake });
     await expect(helper.start()).rejects.toMatchObject({ code: "authentication_failed" });
     expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it("passes through consent denial and never signs an unauthenticated challenge", async () => {
-    const denied = mockHelper({ handshake: "denied" });
-    await expect(denied.start()).rejects.toMatchObject({
-      code: "consent_denied",
-      retryable: false,
-    });
-    expect(existsSync(denied.stateDir)).toBe(false);
-
-    const controller = testController();
-    for (const handshake of ["wrong_proof", "wrong_fingerprint"] as const) {
-      const helper = mockHelper({ handshake });
-      let signed = false;
-      await expect(
-        helper.start({
-          controller: {
-            ...controller,
-            sign: (payload) => {
-              signed = true;
-              return controller.sign(payload);
-            },
-          },
-        }),
-      ).rejects.toMatchObject({
-        code: handshake === "wrong_proof" ? "authentication_failed" : "auth_failed",
-      });
-      expect(signed).toBe(false);
-      expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    }
-  });
-
-  it("refuses a legacy helper challenge when the controller presented a certificate", async () => {
-    const helper = mockHelper();
-    const controller = {
-      ...testController(),
-      certificateChain: ["AAAA"],
-      nodeId: "node",
-      peerId: "peer",
-    };
-    await expect(helper.start({ controller })).rejects.toMatchObject({
-      code: "invalid_certificate",
-    });
-    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it.each([
-    "nodeId",
-    "peerId",
-  ] as const)("rejects a different %s before asking the controller to sign", async (field) => {
-    const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
-    const helper = mockHelper({ recipient: { ...recipient, [field]: "unexpected" } });
-    let signed = false;
-    const controller = {
-      ...testController(),
-      ...recipient,
-      certificateChain: ["AAAA"],
-      sign: () => {
-        signed = true;
-        return Buffer.alloc(64);
-      },
-    };
-    await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
-    expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
-    expect(signed).toBe(false);
-  });
-
-  it("exposes session authorization from hello", async () => {
-    const bridge = await mockHelper().start();
-    expect(bridge.authorization).toBe("session");
-  });
-
-  it.each([
-    "persistent",
-    undefined,
-  ] as const)("rejects %s authorization from hello", async (auth) => {
-    const helper = mockHelper({ helloGrant: auth === undefined ? {} : { auth } });
-    await expect(helper.start()).rejects.toMatchObject({ code: "invalid_frame" });
-  });
-
-  it("exposes a persistent authorization from the controller grant", async () => {
-    const helper = mockHelper();
-    const controller = testController();
-    const next = helper.next("authorize");
-    const started = helper.start({ controller });
-    helper.reply(await next, {
-      auth: "persistent",
-      fingerprint: controllerFingerprint(controller.publicKey),
-      enrolled: false,
-      label: controller.label,
-      scope: controller.scope,
-      locale: "en",
-    });
-    expect((await started).authorization).toBe("persistent");
-  });
-
-  it("rejects a controller grant whose scope differs from the signed challenge", async () => {
-    const helper = mockHelper();
-    const controller = testController();
-    const next = helper.next("authorize");
-    const launch = expect(helper.start({ controller })).rejects.toMatchObject({
-      code: "auth_failed",
-    });
-    const request = await next;
-    helper.reply(request, {
-      auth: "session",
-      fingerprint: controllerFingerprint(controller.publicKey),
-      enrolled: false,
-      label: controller.label,
-      scope: "local",
-      locale: "en",
-    });
-    await launch;
     expect(existsSync(helper.stateDir)).toBe(false);
   });
 
@@ -439,7 +214,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(existsSync(stateDir)).toBe(false);
 
     const helper = mockHelper({ handshake: "stall" });
-    await expect(helper.start({ consentTimeoutMs: 150 })).rejects.toMatchObject({
+    await expect(helper.start({ handshakeTimeoutMs: 150 })).rejects.toMatchObject({
       code: "request_timeout",
     });
     expect(helper.received).toHaveLength(1);
@@ -481,7 +256,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(readdirSync(stateRoot)).toEqual([]);
   });
 
-  it("closes the socket and removes bootstrap state when consent is aborted", async () => {
+  it("closes the socket and removes bootstrap state when the handshake is aborted", async () => {
     const helper = mockHelper({ handshake: "stall" });
     const abort = new AbortController();
     const hello = helper.next("hello");
@@ -509,30 +284,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(existsSync(stateDir)).toBe(false);
   });
 
-  it.each([
-    "observe",
-    "act",
-  ] as const)("multiplexes cancel and status around a stalled %s reply", async (method) => {
-    const helper = mockHelper();
-    const bridge = await helper.start();
-    const next = helper.next(method);
-    const operation = method === "observe" ? bridge.observe(binding) : bridge.act(action);
-    const request = await next;
-    const [cancel, status] = await Promise.all([bridge.cancel(), bridge.status()]);
-    expect(cancel).toEqual({ stop: "cancel_requested", reason: "session_stopped" });
-    expect(status).toEqual({ instance, ...cancel });
-    const result = method === "observe" ? observation : { binding, dispatched: true };
-    helper.reply(request, result);
-    expect(await operation).toEqual(result);
-    expect(await bridge.status()).toEqual({
-      instance,
-      stop: "stop_confirmed",
-      reason: "session_stopped",
-    });
-    expect(helper.received.find(({ method }) => method === "cancel")).not.toHaveProperty("params");
-  });
-
-  it("delivers local revocation before the terminal notice on a busy connection", async () => {
+  it("delivers the Stop notice before the connection ends on a busy connection", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const started = helper.next("act");
@@ -540,16 +292,26 @@ describe("Computer Use Unix socket bridge", () => {
       code: "action_outcome_unknown",
     });
     await started;
-    const stopping = new Promise<void>((resolve) => bridge.onCancelRequested(resolve));
+    const stopping = new Promise<string>((resolve) => bridge.onNotice(resolve));
     const stopped = new Promise((resolve) => bridge.onDisconnect(resolve));
     const notice = (code: string) =>
       helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
-    notice("cancel_requested");
-    await stopping;
+    notice("stopped");
+    expect(await stopping).toBe("stopped");
     expect(bridge.closed).toBe(false);
     notice("session_stopped");
     expect(await stopped).toMatchObject({ code: "session_stopped" });
     await input;
+  });
+
+  it("asks for a paused helper and delivers its Resume notice", async () => {
+    const helper = mockHelper();
+    const bridge = await helper.start({ paused: true });
+    expect(helper.received[0]).toMatchObject({ method: "hello", params: { paused: true } });
+    const resumed = new Promise<string>((resolve) => bridge.onNotice(resolve));
+    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code: "resumed" } }));
+    expect(await resumed).toBe("resumed");
+    expect(bridge.closed).toBe(false);
   });
 
   it("requests occluder metadata and retains it on an action failure", async () => {
@@ -612,7 +374,6 @@ describe("Computer Use Unix socket bridge", () => {
     expect(request.params).toEqual({ binding });
     helper.reply(request, { binding, released: true });
     expect(await unbind).toEqual({ binding, released: true });
-    expect(await bridge.stop()).toEqual({ stop: "stop_confirmed", reason: "session_stopped" });
   });
 
   it("disconnects when a frozen helper exhausts the unanswered request slots", async () => {
@@ -620,7 +381,7 @@ describe("Computer Use Unix socket bridge", () => {
     const bridge = await helper.start();
     const expired = await Promise.all(
       Array.from({ length: 255 }, () =>
-        bridge.status({ timeoutMs: 15 }).catch((error: unknown) => error),
+        bridge.accessStatus(undefined, { timeoutMs: 15 }).catch((error: unknown) => error),
       ),
     );
     expect(
@@ -633,12 +394,12 @@ describe("Computer Use Unix socket bridge", () => {
       retryable: false,
       cause: expect.objectContaining({ code: "request_timeout" }),
     };
-    const pending = expect(bridge.status()).rejects.toMatchObject(terminal);
+    const pending = expect(bridge.accessStatus()).rejects.toMatchObject(terminal);
     const disconnected = new Promise((resolve) => bridge.onDisconnect(resolve));
-    await expect(bridge.status()).rejects.toMatchObject(terminal);
+    await expect(bridge.accessStatus()).rejects.toMatchObject(terminal);
     await pending;
     expect(await disconnected).toMatchObject(terminal);
-    await expect(bridge.cancel()).rejects.toMatchObject(terminal);
+    await expect(bridge.windows()).rejects.toMatchObject(terminal);
     expect(bridge.closed).toBe(true);
     expect(existsSync(helper.stateDir)).toBe(false);
   });
@@ -652,8 +413,10 @@ describe("Computer Use Unix socket bridge", () => {
     });
     const helper = mockHelper({ autoStatus: false });
     const bridge = await helper.start({ stateRoot });
-    const next = helper.next("status");
-    const pending = expect(bridge.status()).rejects.toMatchObject({ code: "connection_closed" });
+    const next = helper.next("access_status");
+    const pending = expect(bridge.accessStatus()).rejects.toMatchObject({
+      code: "connection_closed",
+    });
     await next;
     renameSync(stateRoot, moved);
     writeFileSync(stateRoot, "");
@@ -691,12 +454,12 @@ describe("Computer Use Unix socket bridge", () => {
     await observeRejected;
     helper.reply(observeRequest, observation);
 
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received.map(({ method }) => method)).toEqual([
       "hello",
       "act",
       "observe",
-      "status",
+      "access_status",
     ]);
   });
 
@@ -717,7 +480,7 @@ describe("Computer Use Unix socket bridge", () => {
     controller.abort();
     await rejected;
     helper.reply(request, { binding, dispatched: true });
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received.filter(({ method }) => method === "act")).toHaveLength(1);
   });
 
@@ -743,14 +506,14 @@ describe("Computer Use Unix socket bridge", () => {
     await Promise.all([observe, act]);
     expect(await disconnected).toBe("connection_closed");
     expect(bridge.closed).toBe(true);
-    await expect(bridge.cancel()).rejects.toMatchObject({ code: "connection_closed" });
+    await expect(bridge.windows()).rejects.toMatchObject({ code: "connection_closed" });
   });
 
-  it("fails closed on a binary announcement for a status reply before reading its body", async () => {
+  it("fails closed on a binary announcement for an access reply before reading its body", async () => {
     const helper = mockHelper({ autoStatus: false });
     const bridge = await helper.start();
-    const next = helper.next("status");
-    const status = expect(bridge.status()).rejects.toMatchObject({ code: "invalid_frame" });
+    const next = helper.next("access_status");
+    const status = expect(bridge.accessStatus()).rejects.toMatchObject({ code: "invalid_frame" });
     const request = await next;
     const json = Buffer.from(
       JSON.stringify({
@@ -758,8 +521,7 @@ describe("Computer Use Unix socket bridge", () => {
         id: request.id,
         ok: true,
         result: {
-          instance,
-          stop: "running",
+          ...access,
           screenshot: { mimeType: "image/png", width: 1, height: 1, bytes: 33 },
         },
       }),
@@ -780,7 +542,7 @@ const canBuildNative =
   spawnSync("/usr/bin/xcrun", ["--find", "swiftc"], { stdio: "ignore" }).status === 0;
 
 it.skipIf(!canBuildNative)(
-  "authenticates the macOS helper with session consent and an Ed25519 controller",
+  "starts the macOS helper with no prompt and runs window calls through the host",
   async () => {
     const root = mkdtempSync(join(tempRoot, "rcu-swift-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -794,40 +556,14 @@ it.skipIf(!canBuildNative)(
       code: "invalid_helper_bundle",
     });
 
-    const certificates: Record<string, string> = JSON.parse(
-      readFileSync(
-        new URL("../../native/fixtures/cloud-certificates.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    // RFC 8032 test vector 1 is the controller key named in the fixture certificates.
-    const privateKey = createPrivateKey({
-      key: Buffer.from(
-        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
-        "hex",
-      ),
-      format: "der",
-      type: "pkcs8",
-    });
-    const cloud = {
-      nodeId: "target-node",
-      peerId: instance.toLowerCase(),
-      scope: "remote" as const,
-      label: "Requester claim",
-      publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
-      certificateChain: [certificates.chained, certificates.intermediate],
-      sign: (payload: Buffer) => sign(null, payload, privateKey),
-    };
     let stateDir = "";
     let helperExit: Promise<unknown[]> | undefined;
-    let trustFixtureRoots = false;
-    const launch = (controller?: LaunchOptions["controller"], options?: LaunchOptions) =>
+    const launch = (options?: Partial<LaunchOptions>) =>
       ComputerUseBridge.launch({
         appPath,
-        ...options,
-        controller,
         includeAccess: true,
         locale: "ja-JP",
+        ...options,
         verifyBundle: () => {},
         launcher: (launch) => {
           stateDir = launch.stateDir;
@@ -840,8 +576,6 @@ it.skipIf(!canBuildNative)(
               join(appPath, "Contents/MacOS/RomeComputerUse"),
               "--self-test-server",
               stateDir,
-              "allow",
-              ...(trustFixtureRoots ? ["--trust-fixture-roots"] : []),
             ],
             { stdio: ["ignore", "ignore", "pipe"] },
           );
@@ -849,155 +583,45 @@ it.skipIf(!canBuildNative)(
           child.stderr?.on("data", (data) => process.stderr.write(data));
         },
       });
-    await expect(launch(cloud)).rejects.toMatchObject({ code: "invalid_certificate" });
+
+    const bridge = await launch();
+    cleanups.push(() => bridge.close());
+    expect(bridge.helperPid).toBeGreaterThan(0);
+    expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
+    expect(await bridge.accessStatus()).toEqual(bridge.initialAccess);
+    expect(await bridge.openPermissionGuide()).toEqual({ status: "authorized", revision: 1 });
+    expect(existsSync(join(stateDir, "bootstrap.json"))).toBe(false);
+    await expect(bridge.windows()).rejects.toMatchObject({
+      code: "desktop_disabled",
+      retryable: false,
+    });
+    bridge.close();
     expect(existsSync(stateDir)).toBe(false);
-    await helperExit;
-    trustFixtureRoots = true;
-    for (const controller of [undefined, testController(), cloud]) {
-      const bridge = await launch(controller);
-      expect(bridge.verifiedOrigin).toBe(controller === cloud ? "rome_cloud" : undefined);
-      cleanups.push(() => bridge.close());
-      expect(bridge.helperPid).toBeGreaterThan(0);
-      expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
-      expect(await bridge.accessStatus()).toEqual(bridge.initialAccess);
-      expect(await bridge.openPermissionGuide()).toEqual({ status: "authorized", revision: 1 });
-      expect(existsSync(join(stateDir, "bootstrap.json"))).toBe(false);
-      expect(await bridge.status()).toEqual({ instance: bridge.instanceId, stop: "running" });
-      await expect(bridge.windows()).rejects.toMatchObject({
-        code: "desktop_disabled",
-        retryable: false,
-      });
-      expect(await bridge.cancel()).toEqual({ stop: "stop_confirmed", reason: "session_stopped" });
-      bridge.close();
-      expect(existsSync(stateDir)).toBe(false);
-      expect(await helperExit).toEqual([0, null]);
-    }
-    for (const certificateChain of [
-      ["AAAA"],
-      [certificates.expired],
-      [certificates.longLived],
-      [certificates.foreignLeaf, certificates.foreignRoot],
-    ]) {
-      await expect(launch({ ...cloud, certificateChain })).rejects.toMatchObject({
-        code: "invalid_certificate",
-      });
-      expect(existsSync(stateDir)).toBe(false);
-      await helperExit;
-    }
-    await expect(
-      launch({
-        ...testController(),
-        nodeId: cloud.nodeId,
-        peerId: cloud.peerId,
-        certificateChain: cloud.certificateChain,
-      }),
-    ).rejects.toMatchObject({ code: "invalid_certificate" });
-    await helperExit;
-    await expect(
-      launch({
-        ...cloud,
-        sign: (payload) =>
-          cloud.sign(
-            Buffer.from(
-              payload.toString().split("\n").slice(0, 8).join("\n").replace("-v2", "-v1"),
-            ),
-          ),
-      }),
-    ).rejects.toMatchObject({ code: "auth_failed" });
-    await helperExit;
+    expect(await helperExit).toEqual([0, null]);
+
+    const paused = await launch({ includeAccess: false, paused: true });
+    cleanups.push(() => paused.close());
+    await expect(paused.windows()).rejects.toMatchObject({ code: "stopped" });
+    paused.close();
+    expect(await helperExit).toEqual([0, null]);
 
     rs.stubEnv("HOME", root);
     cleanups.push(() => rs.unstubAllEnvs());
     const host = new ComputerUseHost({
-      deviceId: () => cloud.nodeId,
       isOptedIn: () => true,
       setOptedIn: () => {},
       discover: async () => appPath,
-      launch: (options) => launch(options.controller, options),
+      launch: (options) => launch(options),
     });
     cleanups.push(() => host.disconnect());
-    async function call(action: string, args: unknown) {
-      const operation = host.prepare(action, instance, args)!;
-      try {
-        return (await operation.run()).response;
-      } finally {
-        operation.release();
-      }
-    }
-    const chat = { scope: { scopeId: "chat:design", chatName: "Design" } };
-    for (const [certificateChain, context] of [
-      [undefined, {}],
-      [cloud.certificateChain, {}],
-      [cloud.certificateChain, chat],
-    ] as const) {
-      const controller = { publicKey: cloud.publicKey, certificateChain };
-      const first = await call("computer.request_access", { controller, ...context });
-      if (!first.ok) throw new Error(first.error.code);
-      const challenge = first.result as AuthorizationChallenge & {
-        challengeId: string;
-        hostPid: number;
-        requestId: string;
-        requestToken?: string;
-      };
-      expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
-      if (certificateChain)
-        expect(challenge).toMatchObject({ nodeId: cloud.nodeId, peerId: cloud.peerId });
-      const payload = authorizationPayload(challenge, challenge.hostPid, {
-        ...controller,
-        scope: "remote",
-        ...(certificateChain && { nodeId: cloud.nodeId, peerId: cloud.peerId }),
-      });
-      const credentials =
-        "scope" in context
-          ? { ...context, requestId: challenge.requestId, requestToken: challenge.requestToken }
-          : {};
-      if ("scope" in context) {
-        expect(challenge.requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-        expect(
-          await call("computer.request_access", {
-            ...context,
-            challengeId: challenge.challengeId,
-            signature: "wrong",
-          }),
-        ).toMatchObject({ error: { code: "not_found" } });
-      }
-      const second = await call("computer.request_access", {
-        ...credentials,
-        challengeId: challenge.challengeId,
-        signature: cloud.sign(payload).toString("base64"),
-      });
-      expect(second).toMatchObject({ result: { status: "pending_consent" } });
-      if (second.ok) expect(second.result).not.toHaveProperty("requestToken");
-      await expect
-        .poll(() => call("computer.status", credentials))
-        .toMatchObject({
-          result: {
-            status: "authorized",
-            ...(certificateChain && { verifiedOrigin: "rome_cloud" }),
-            ...("scope" in context && { grantToken: expect.any(String) }),
-          },
-        });
-      host.disconnect();
-      await helperExit;
-    }
-    const unsigned = await call("computer.request_access", chat);
-    if (!unsigned.ok) throw new Error(unsigned.error.code);
-    const { requestId, requestToken } = unsigned.result as {
-      requestId: string;
-      requestToken: string;
-    };
-    expect(requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    await expect
-      .poll(() => call("computer.status", { ...chat, requestId, requestToken }))
-      .toMatchObject({
-        result: {
-          status: "authorized",
-          grantToken: expect.any(String),
-          expiresAt: expect.any(Number),
-        },
-      });
+    const operation = host.prepare("computer.windows", instance, {})!;
+    expect((await operation.run()).response).toMatchObject({
+      ok: false,
+      error: { code: "desktop_disabled" },
+    });
+    operation.release();
     host.disconnect();
-    await helperExit;
+    expect(await helperExit).toEqual([0, null]);
   },
   270_000,
 );
