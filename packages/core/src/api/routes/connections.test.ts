@@ -14,6 +14,7 @@ import { ConnectionRegistry } from "../../connections/registry.js";
 import { tokenPaste } from "../../connections/schemes.js";
 import {
   makeBotAll,
+  makeCustodyGrant,
   makeGatedWatch,
   makePasteTalk,
   makeRenewableAct,
@@ -883,6 +884,27 @@ describe("DELETE /connections/:id", () => {
     expect(await ledger.all()).toEqual([]);
     // The live talk epoch was torn down with the connection.
     expect(fixture.talkerFactory.instances[0].state.stopCount).toBe(1);
+  });
+
+  it("clears the access kept outside the connection, as the page's Disconnect does", async () => {
+    // A GitHub token file and `gh` login are such access: a kind with nothing
+    // to take back at the platform still clears them.
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const { descriptor, custody, userCredential } = makeCustodyGrant();
+    registry.register(descriptor);
+    const conn = await registry.connect("fake-oauth-provider");
+    await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+    expect(custody.syncs).toHaveLength(1);
+
+    const res = await makeApp(registry).request(`/connections/${conn.id}`, {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(custody.clears).toBe(1);
+    expect(registry.all()).toEqual([]);
   });
 
   it("takes back a kind's access at the platform, and warns when that failed", async () => {
