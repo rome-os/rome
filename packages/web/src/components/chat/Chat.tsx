@@ -3376,6 +3376,10 @@ export function Chat({
                         // The conversation talks in the chat itself, so a reply chain in focus closes first.
                         onVoiceStart={startVoiceInChat}
                         startChat={startSession ? startConversationChat : undefined}
+                        // Out of sight, a voice conversation here shows as the shell's line.
+                        voiceControlsHidden={
+                          composerHidden || taskList.sheetOpen || outputsPane.sheetOpen
+                        }
                         boxClassName="rounded-16 border border-border bg-surface/95 p-2 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
                         placeholder={chain.focus ? t("composer.placeholderInThread") : undefined}
                         onSend={handleComposerSend}

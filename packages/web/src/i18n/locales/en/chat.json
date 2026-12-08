@@ -799,6 +799,9 @@
       "speaking": "Speaking",
       "muted": "Muted"
     },
+    "inProgress": "Voice conversation in progress",
+    "back": "Back",
+    "returnTo": "Back to the voice conversation",
     "asking": "Allow the microphone to talk with Rome",
     "stopped": {
       "unavailable": "Voice conversation is not available right now",

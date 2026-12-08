@@ -38,9 +38,25 @@ rs.mock("@/hooks/use-settings", () => ({
   useInvalidateSettings: () => () => Promise.resolve(),
 }));
 rs.mock("@/hooks/use-desktop", () => ({ useDesktop: () => false }));
+const call = rs.hoisted(() => ({ ended: 0 }));
+rs.mock("@/lib/voice-conversation/conversation", () => ({
+  startVoiceConversation: (
+    _chat: unknown,
+    handlers: { onEnded(reason: string | null, unsent: string): void },
+  ) => ({
+    end: () => {
+      call.ended += 1;
+      handlers.onEnded(null, "");
+    },
+    setMuted: () => {},
+    micLevel: () => 0,
+    replyLevel: () => 0,
+  }),
+}));
 
 import { SlotProvider } from "../components/slot";
 import { RomeShellLayout } from "./RomeShellLayout";
+import { resetVoiceCallForTests, startCall } from "@/lib/voice-conversation/call";
 
 const CONCIERGE_AGENT = "core:concierge";
 // What the server answers for each chat id, as `GET /api/chat/sessions/:id`.
@@ -409,5 +425,21 @@ describe("desktop locale sync", () => {
     rs.stubGlobal("rome", { setAppLocale });
     openShell("/chat");
     expect(setAppLocale).not.toHaveBeenCalled();
+  });
+});
+
+describe("a voice conversation and the shell", () => {
+  afterEach(() => {
+    resetVoiceCallForTests();
+    call.ended = 0;
+  });
+
+  it("ends when the shell goes away, as for a full-page app or the sign-in page", () => {
+    openShell("/apps");
+    act(() => startCall({}, "topic"));
+    expect(document.querySelector("[data-voice-conversation-return]")).toBeTruthy();
+    expect(call.ended).toBe(0);
+    cleanup();
+    expect(call.ended).toBe(1);
   });
 });

@@ -1,17 +1,27 @@
-import type { VoiceConversationState } from "@rome/api-types/voice-conversation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVoiceConversationInfo } from "@/hooks/use-voice-conversation-info";
 import { shellAllowsMicrophone } from "@/lib/electron-shell";
 import {
-  type ConversationStopReason,
-  startVoiceConversation,
-  type VoiceConversation,
-} from "@/lib/voice-conversation/conversation";
+  attachCallField,
+  callLevel,
+  dismissCallStopped,
+  endCall,
+  holdsCall,
+  setCallMuted,
+  startCall,
+  useVoiceCall,
+} from "@/lib/voice-conversation/call";
+import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 
 /**
- * A voice conversation in `chatId`, run from the composer. The composer offers
- * it only where `available` holds; Rome checks the chat again when it starts.
- * A draft with `startChat` offers it too: starting creates the chat.
+ * The page's voice conversation (`lib/voice-conversation/call.ts`) as the
+ * message field of `chatId` sees it. The conversation belongs to the page:
+ * leaving this chat or unmounting this field does not end it. While it talks
+ * in this chat, this field shows its controls and gets its words; while it
+ * talks in another, `running` holds and this field stays a plain one.
+ * The field offers a conversation only where `available` holds; Rome checks
+ * the chat again when it starts. A draft with `startChat` offers it too:
+ * starting creates the chat.
  * `onTurn` hears of each turn Rome sends to the chat, and the message it is.
  * `onUnsent` gets the guardian's words a conversation ended before sending.
  * `onStopped` hears why a conversation ended on its own.
@@ -22,102 +32,78 @@ export function useVoiceConversation({
   onTurn,
   onUnsent,
   onStopped,
+  hidden = false,
 }: {
   chatId: string | null | undefined;
+  /** The field is on the page but out of sight: the shell's line shows the conversation instead. */
+  hidden?: boolean;
   startChat?: () => Promise<string>;
   onTurn?: (text: string, inputId: string) => void;
   onUnsent?: (text: string) => void;
   onStopped?: (reason: ConversationStopReason) => void;
 }) {
-  const onStoppedRef = useRef(onStopped);
-  onStoppedRef.current = onStopped;
-  const onTurnRef = useRef(onTurn);
-  onTurnRef.current = onTurn;
-  const onUnsentRef = useRef(onUnsent);
-  onUnsentRef.current = onUnsent;
+  const handlers = useRef({ onTurn, onUnsent, onStopped });
+  handlers.current = { onTurn, onUnsent, onStopped };
   const info = useVoiceConversationInfo();
-  const conversationRef = useRef<VoiceConversation | null>(null);
-  const [active, setActive] = useState(false);
-  const [state, setState] = useState<VoiceConversationState>("listening");
-  const [muted, setMuted] = useState(false);
-  const mutedRef = useRef(false);
-  const [asking, setAsking] = useState(false);
-  const [stopped, setStopped] = useState<ConversationStopReason | null>(null);
-  const [heard, setHeard] = useState("");
-  const [caption, setCaption] = useState("");
+  // This field, which owns a conversation it starts in a draft.
+  const [token] = useState(() => ({}));
+  const call = useVoiceCall();
+  const field = { token, chatId: chatId ?? null };
+  const here = holdsCall(call, field);
 
-  const start = useCallback(() => {
-    const chat = chatId || startChat;
-    if (!chat || conversationRef.current) return;
-    setStopped(null);
-    setState("listening");
-    setMuted(false);
-    mutedRef.current = false;
-    setHeard("");
-    setCaption("");
-    setActive(true);
-    conversationRef.current = startVoiceConversation(chat, {
-      onState: setState,
-      onAsking: setAsking,
-      onHeard: setHeard,
-      onCaption: setCaption,
-      onTurn: (text, inputId) => onTurnRef.current?.(text, inputId),
-      onEnded: (reason, unsent) => {
-        conversationRef.current = null;
-        setActive(false);
-        setAsking(false);
-        setMuted(false);
-        mutedRef.current = false;
-        setStopped(reason);
-        if (unsent) onUnsentRef.current?.(unsent);
-        if (reason) onStoppedRef.current?.(reason);
-      },
-    });
-  }, [chatId, startChat]);
+  // On the page, this field shows a conversation in its chat; the shell's line shows it otherwise.
+  useEffect(
+    () =>
+      attachCallField({
+        token,
+        chatId: chatId ?? null,
+        hidden,
+        onTurn: (text, inputId) => handlers.current.onTurn?.(text, inputId),
+        onUnsent: (text) => handlers.current.onUnsent?.(text),
+        onStopped: (reason) => handlers.current.onStopped?.(reason),
+      }),
+    [token, chatId, hidden],
+  );
 
-  const end = useCallback(() => conversationRef.current?.end(), []);
+  const start = useCallback(() => startCall(token, chatId, startChat), [token, chatId, startChat]);
+  const toggleMute = useCallback(() => setCallMuted(!call.muted), [call.muted]);
+  const level = useCallback(() => callLevel(), []);
 
-  const toggleMute = useCallback(() => {
-    const next = !mutedRef.current;
-    mutedRef.current = next;
-    conversationRef.current?.setMuted(next);
-    setMuted(next);
-  }, []);
-
-  // Leaving the chat, or the page, ends its conversation. A draft turning
-  // into the chat its conversation created stays in it.
-  const chatIdRef = useRef(chatId);
-  useEffect(() => {
-    if (chatIdRef.current && chatIdRef.current !== chatId) conversationRef.current?.end();
-    chatIdRef.current = chatId;
-  }, [chatId]);
-  useEffect(() => () => conversationRef.current?.end(), []);
-
-  // The bars follow whoever is talking: Rome while it speaks, the guardian otherwise.
-  const level = useCallback(() => {
-    const conversation = conversationRef.current;
-    if (!conversation) return 0;
-    return state === "speaking" ? conversation.replyLevel() : conversation.micLevel();
-  }, [state]);
-
+  const active = call.active && here;
+  const stoppedHere =
+    !call.active && (call.stoppedIn === token || (Boolean(chatId) && call.stoppedIn === chatId));
+  // Only the field that says why clears it: a send in another chat leaves it.
+  const dismissStopped = useCallback(() => {
+    if (stoppedHere) dismissCallStopped();
+  }, [stoppedHere]);
   return {
-    /** False hides the voice conversation button: the account is off the voice input list, or this is no chat yet and cannot start one. */
+    /**
+     * False hides the voice conversation button: the account is off the voice
+     * input list, this is no chat yet and cannot start one, or a conversation
+     * already runs, here or in another chat.
+     */
     available:
-      Boolean(info.data?.available) && Boolean(chatId || startChat) && shellAllowsMicrophone(),
+      Boolean(info.data?.available) &&
+      Boolean(chatId || startChat) &&
+      shellAllowsMicrophone() &&
+      !call.active,
+    /** A conversation talks in this chat. */
     active,
-    state,
-    muted,
+    /** A conversation talks somewhere on the page, here or in another chat. */
+    running: call.active,
+    state: call.state,
+    muted: call.muted,
     /** True while the browser asks the guardian for the microphone. */
-    asking,
+    asking: active && call.asking,
     /** What Rome has heard of the guardian's turn, not sent yet. */
-    heard,
+    heard: active ? call.heard : "",
     /** The reply's sentence playing now. */
-    caption,
-    /** Why the last conversation ended on its own, or null. */
-    stopped,
-    dismissStopped: useCallback(() => setStopped(null), []),
+    caption: active ? call.caption : "",
+    /** Why the last conversation in this chat ended on its own, or null. */
+    stopped: stoppedHere ? call.stopped : null,
+    dismissStopped,
     start,
-    end,
+    end: endCall,
     toggleMute,
     level,
   };
