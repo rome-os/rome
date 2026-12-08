@@ -9,6 +9,7 @@ import Darwin.libproc
 import Darwin.sys.proc_info
 import Foundation
 import os
+import ScreenCaptureKit
 import Security
 
 final class SelfTest {
@@ -321,16 +322,22 @@ final class SelfTest {
             return active
         }
         let starts: Bool
+        let onEnd: @Sendable () -> Void
+        var startError: SCStreamError.Code = .failedToStart
 
         init(starts: Bool, onEnd: @escaping @Sendable () -> Void) {
             self.starts = starts
+            self.onEnd = onEnd
             output = ScreenControlCapture.Output(onEnd: onEnd)
         }
 
         func start(check: () throws -> Void) throws {
             startCount += 1
             try check()
-            guard starts else { throw Failure("capture_failed") }
+            guard starts else {
+                output.failed(NSError(domain: SCStreamErrorDomain, code: startError.rawValue))
+                throw Failure("capture_failed")
+            }
             active = output.didStart()
         }
 
@@ -345,12 +352,12 @@ final class SelfTest {
         func stop() {
             stopCount += 1
             active = false
-            _ = output.end(notify: false)
+            _ = output.end(.release)
         }
 
         func systemStop() {
             active = false
-            _ = output.end(notify: true)
+            _ = output.end(.systemStop)
         }
     }
 
@@ -547,9 +554,9 @@ final class SelfTest {
 
         let ended = EndedBindings()
         let early = ScreenControlCapture.Output { ended.record("early") }
-        try expect(!early.end(notify: true) && early.hasEnded, "stream can end before start completes")
+        try expect(!early.end(.systemStop) && early.hasEnded, "stream can end before start completes")
         try expect(!early.didStart() && early.latestFrame == nil, "late start cannot restore an ended stream")
-        _ = early.end(notify: true)
+        _ = early.end(.systemStop)
         try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
         try expect(ended.drain() == ["early"], "a stream notifies revocation once")
 
@@ -590,39 +597,76 @@ final class SelfTest {
 
         let rebound = try bind(1)
         try expect(rebound != first, "released window receives a fresh binding")
+        captures[1].onEnd()
+        try expect(try registry.current(rebound).capture.isActive && ended.drain().isEmpty,
+                   "the released stream's late callback leaves its replacement running")
         captures[2].systemStop()
         captures[2].systemStop()
-        try rejects("binding_unavailable") { _ = try registry.current(second) }
-        let revoked = ended.drain()
-        try expect(revoked == [second], "system stop posts revocation for only its binding")
-        revoked.forEach { registry.remove($0) }
-        try expect(pointer.hides == [first, second], "an ended binding hides its pointer only once")
-        try expect(try registry.current(rebound).capture.isActive, "system stop leaves other streams active")
-        let other = try bind(2)
-        captures[4].systemStop()
-        for id in ended.drain() { registry.remove(id) }
-        try expect(pointer.hides == [first, second, other], "a capture-end callback hides its pointer without an RPC")
-        try rejects("binding_not_found") { try registry.unbind(other) }
-        try expect(registry.count == 1, "callback removes binding without an RPC")
-
-        _ = try bind(2)
+        try rejects("capture_ended") { _ = try registry.current(second) }
+        var inputCount = 0, imageCount = 0
+        try rejects("capture_ended") { try registry.captures.whileRunning { inputCount += 1 } }
+        try rejects("capture_ended") { try registry.captures.whileRunning { imageCount += 1 } }
+        try rejects("capture_ended") { _ = try registry.current(rebound) }
+        try expect(inputCount == 0 && imageCount == 0, "revocation seals input and observation before worker cleanup")
+        try expect(ended.drain() == [second], "the delegate signals all-window revocation once")
         registry.stopAll()
-        try expect(pointer.hides == [first, second, other, "all"], "stop hides every pointer")
-        try expect(registry.count == 0, "stop clears all binding state")
-        try expect(captures[3].stopCount == 1 && captures[5].stopCount == 1, "stop ends every active stream once")
-        try rejects("binding_unavailable") { _ = try registry.current(rebound) }
+        try expect(pointer.hides == [first, "all"] && registry.count == 0, "system stop clears every binding and pointer")
+        try expect(captures[2].stopCount == 1 && captures[3].stopCount == 1, "both streams stop once")
+
+        registry = WindowBindings<Int>(pointer: pointer)
         let fresh = try bind(1)
-        registry.remove(rebound)
+        captures[3].onEnd()
         let active = try registry.current(fresh).capture
-        try expect(active.isActive, "stale callback cannot revoke a newer binding")
+        try expect(active.isActive && ended.drain().isEmpty, "stale callback cannot revoke a newer binding")
         try registry.requireAvailable(1, stillMatches: { $0 == 2 })
         try rejects("binding_unavailable") { _ = try registry.current(fresh) }
         try expect(!active.isActive, "a replacement AX root releases an active capture")
-        try expect(pointer.hides == [first, second, other, "all", fresh], "replacement hides the stale binding's pointer")
+        try expect(pointer.hides == [first, "all", fresh], "replacement hides the stale binding's pointer")
         let replacement = try bind(1)
         try expect(replacement != fresh && (try registry.current(replacement).capture.isActive),
                    "a reused CG window ID can bind without an action on the stale binding")
+        try rejects("capture_failed") { _ = try bind(2, starts: false) }
+        try expect(try registry.current(replacement).capture.isActive && ended.drain().isEmpty,
+                   "an ordinary start failure leaves the running stream active")
+        try rejects("capture_ended") {
+            _ = try registry.bind(window: 2, context: 2, makeCapture: { callback in
+                let starting = TestCapture(starts: false, onEnd: callback)
+                starting.startError = .userStopped
+                return starting
+            }, onEnd: { ended.record($0) }, check: {})
+        }
+        try rejects("capture_ended") { _ = try registry.current(replacement) }
+        try expect(ended.drain().count == 1, "Stop Sharing before the first frame interrupts every session")
         registry.stopAll()
+        try concurrentCaptureEnd()
+    }
+
+    private func concurrentCaptureEnd() throws {
+        let group = CaptureGroup()
+        try group.register("first")
+        try group.register("second")
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let drained = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { drained.signal() }
+            try? group.whileRunning {
+                entered.signal()
+                _ = release.wait(timeout: .now() + .seconds(3))
+            }
+        }
+        defer { release.signal() }
+        try expect(entered.wait(timeout: .now() + .seconds(1)) == .success, "one dispatch holds the group")
+        let stopped = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            if group.interrupt("second") { stopped.signal() }
+        }
+        let deadline = DispatchTime.now() + .seconds(1)
+        while (try? group.check()) != nil && DispatchTime.now() < deadline { usleep(1000) }
+        try rejects("capture_ended") { try group.check() }
+        try expect(drained.wait(timeout: .now()) == .timedOut, "revocation is visible while dispatch still holds the gate")
+        release.signal()
+        try rejects("capture_ended") { try group.whileRunning { throw Failure("unexpected dispatch") } }
+        try expect(stopped.wait(timeout: .now() + .seconds(1)) == .success, "the current dispatch drains on stop")
     }
 
     private func dockIdentity() throws {
@@ -2408,7 +2452,8 @@ final class SelfTest {
         try expect(poll(&ready, 1, 0) == 0, "the execution helper waits for both grants before signalling ready")
         try greet(trusted: true, recording: true)
         try expect(try readBytes(client, count: 1) == Data([1]), "the execution helper acknowledged both grants")
-        let execution = ExecutionHandoff(channel: channel, listener: listener, onExit: {})
+        let captureNotice = DispatchSemaphore(value: 0)
+        let execution = ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: { captureNotice.signal() }, onExit: {})
         let starts = EndedBindings()
         let checks = PermissionChecks(missing: { ["screen_recording"] },
                                       freshGrants: { PermissionGrants(accessibility: true, screenRecording: true) },
@@ -2434,6 +2479,9 @@ final class SelfTest {
         try sendBytes(client, Data(repeating: 0xff, count: 4) + denied)
         try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8))) }
         _ = try readBytes(client, count: request.count)
+        var endNotice = (UInt32.max - 1).bigEndian
+        try sendBytes(client, withUnsafeBytes(of: &endNotice) { Data($0) })
+        try expect(captureNotice.wait(timeout: .now() + .seconds(1)) == .success, "idle execution forwards a capture end")
         admission.whenStopped { [weak permissions] in permissions?.stopExecution() }
         do {
             let child = Admission()

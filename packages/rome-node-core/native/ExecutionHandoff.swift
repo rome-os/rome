@@ -67,7 +67,9 @@ extension Windows {
             }
         default: throw Failure("method_unavailable")
         }
-        return try Wire.reply(request.id, result: result, image: image)
+        let frame = try Wire.reply(request.id, result: result, image: image)
+        try checkCaptureGroup()
+        return frame
     }
 }
 
@@ -101,8 +103,52 @@ private final class ExitSignal: @unchecked Sendable {
     }
 }
 
+// Only the window worker requests a reply. The reader also receives capture notices
+// while that worker is idle, so Stop Sharing reaches the host without another RPC.
+private final class ExecutionReplies: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var frame: (Data, Int)?
+    private var closed = false
+
+    func read(_ channel: Connection, interrupted: @escaping @Sendable () -> Void) {
+        defer {
+            condition.lock()
+            closed = true
+            condition.broadcast()
+            condition.unlock()
+        }
+        do {
+            while true {
+                let count = Wire.integer(try readBytes(channel.fd, count: 4))
+                if count == Int(UInt32.max - 1) {
+                    interrupted()
+                    return
+                }
+                let header = try readBytes(channel.fd, count: 8)
+                let (metadata, binary) = try Wire.lengths(header, request: false)
+                let payload = try readBytes(channel.fd, count: metadata + binary)
+                condition.lock()
+                guard frame == nil else { condition.unlock(); return }
+                frame = (header + payload, count)
+                condition.signal()
+                condition.unlock()
+            }
+        } catch {}
+    }
+
+    func next() throws -> (Data, Int) {
+        condition.lock()
+        defer { condition.unlock() }
+        while frame == nil && !closed { condition.wait() }
+        guard let result = frame else { throw Failure("connection_closed") }
+        frame = nil
+        return result
+    }
+}
+
 final class ExecutionHandoff: Sendable {
     static let greeting = Data("Rome approved execution v1\n".utf8)
+    private let replies = ExecutionReplies()
     private let channel: Connection
     private let listener: Listener
     private let childIdentity: ProcessIdentity
@@ -111,7 +157,7 @@ final class ExecutionHandoff: Sendable {
     var hasExited: Bool { exitSignal.hasExited }
 
     init(channel: Connection, listener: Listener, childIdentity: ProcessIdentity? = nil,
-         onExit: @escaping @Sendable () -> Void) {
+         onCaptureEnd: @escaping @Sendable () -> Void = {}, onExit: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.listener = listener
         let identity = childIdentity ?? channel.peer.identity
@@ -123,6 +169,7 @@ final class ExecutionHandoff: Sendable {
             exitSignal.runOnce(onExit)
         }
         exited.resume()
+        DispatchQueue.global(qos: .userInitiated).async { [replies] in replies.read(channel, interrupted: onCaptureEnd) }
     }
 
     deinit {
@@ -169,7 +216,9 @@ final class ExecutionHandoff: Sendable {
                 else { throw Failure("socket_unavailable") }
                 // Closing the proxy seals input immediately. Stop confirmation also waits for the child to exit.
                 admission.setExecutionHelperRunning(true)
-                return ExecutionHandoff(channel: channel, listener: listener) {
+                return ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: {
+                    try? connection.send(Wire.failure(nil, "capture_ended"))
+                }) {
                     admission.setExecutionHelperRunning(false)
                 }
             } catch {
@@ -200,18 +249,15 @@ final class ExecutionHandoff: Sendable {
         // Losing the private peer must leave the host admission available for permission recovery.
         do { try channel.checkLive() } catch { throw Failure("connection_closed") }
         try sendBytes(channel.fd, withUnsafeBytes(of: &length) { Data($0) } + Data(count: 4) + body)
-        let count = Wire.integer(try readBytes(channel.fd, count: 4))
-        let header = try readBytes(channel.fd, count: 8)
-        let (metadata, binary) = try Wire.lengths(header, request: false)
-        let payload = try readBytes(channel.fd, count: metadata + binary)
+        let (frame, count) = try replies.next()
         if count == Int(UInt32.max) {
             struct Reply: Decodable { let error: [String: String] }
-            guard let code = try JSONDecoder().decode(Reply.self, from: payload).error["code"] else {
+            guard let code = try JSONDecoder().decode(Reply.self, from: frame.dropFirst(8)).error["code"] else {
                 throw Failure("invalid_frame")
             }
             throw Failure(code)
         }
-        return (header + payload, count)
+        return (frame, count)
     }
 
     static func watchParent(_ channel: Connection, until finished: DispatchGroup) -> DispatchSourceTimer {
@@ -286,7 +332,11 @@ final class ExecutionHandoff: Sendable {
         let windows = Windows(worker: worker, access: access, live: {
             try admission.check()
             try channel.verify()
-        }, onRevocation: { count in admission.updateBindings(count != 0) })
+        }, onRevocation: { _ in
+            admission.updateBindings(false)
+            var notice = (UInt32.max - 1).bigEndian
+            try? channel.sendNow(withUnsafeBytes(of: &notice) { Data($0) })
+        })
         defer { worker.sync { windows.stopAll() } }
         while true {
             let request = try channel.next()

@@ -324,7 +324,7 @@ func validBounds(_ bounds: CGRect) -> Bool {
 
 // The window worker owns both indexes. Capture delegates invalidate their stream
 // before they enqueue removal, so a queued operation cannot use an ended stream.
-struct WindowBindings<Context> {
+final class WindowBindings<Context> {
     struct Binding {
         let id: String
         let window: CGWindowID
@@ -339,33 +339,38 @@ struct WindowBindings<Context> {
 
     init(pointer: any PointerOverlayControlling = VirtualPointer()) { self.pointer = pointer }
 
+    let captures = CaptureGroup()
     var count: Int { bindings.count }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
 
-    mutating func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
+    func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
         guard let id = owners[window] else { return nil }
         if let binding = bindings[id], binding.capture.isActive, stillMatches(binding.context) { return binding }
         remove(id)
         return nil
     }
 
-    mutating func requireAvailable(_ window: CGWindowID, stillMatches: (Context) -> Bool = { _ in true }) throws {
+    func requireAvailable(_ window: CGWindowID, stillMatches: (Context) -> Bool = { _ in true }) throws {
         if bound(window, stillMatches: stillMatches) != nil { throw Failure("window_already_bound") }
     }
 
-    mutating func bind(window: CGWindowID, context: Context, owner: String? = nil,
+    func bind(window: CGWindowID, context: Context, owner: String? = nil,
                        makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
                        onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> String {
         try requireAvailable(window)
         try check()
         let id = UUID().uuidString
-        let capture = try makeCapture { onEnd(id) }
+        let group = captures
+        let capture = try makeCapture { if group.interrupt(id) { onEnd(id) } }
+        try group.register(id)
         do {
             try capture.start(check: check)
             try check()
-            guard capture.isActive else { throw Failure("capture_failed") }
+            try capture.whileActive { try group.check() }
         } catch {
+            group.release(id)
             capture.stop()
+            try group.check()
             throw error
         }
         bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture, context: context)
@@ -373,7 +378,8 @@ struct WindowBindings<Context> {
         return id
     }
 
-    mutating func current(_ id: String) throws -> Binding {
+    func current(_ id: String) throws -> Binding {
+        try captures.whileRunning {}
         guard let value = bindings[id], value.capture.isActive else {
             remove(id)
             throw Failure("binding_unavailable")
@@ -381,9 +387,10 @@ struct WindowBindings<Context> {
         return value
     }
 
-    mutating func update(_ value: Binding) { bindings[value.id] = value }
+    func update(_ value: Binding) { bindings[value.id] = value }
 
-    mutating func unbind(_ id: String) throws {
+    func unbind(_ id: String) throws {
+        try captures.whileRunning {}
         guard let value = bindings[id], value.capture.isActive else {
             remove(id)
             throw Failure("binding_not_found")
@@ -391,18 +398,20 @@ struct WindowBindings<Context> {
         remove(id)
     }
 
-    mutating func remove(_ id: String) {
+    func remove(_ id: String) {
         guard let value = bindings.removeValue(forKey: id) else { return }
         owners.removeValue(forKey: value.window)
+        captures.release(id)
         pointer.hide(binding: id)
         value.capture.stop()
     }
 
-    mutating func stopAll() {
+    func stopAll() {
         let previous = bindings
         bindings.removeAll()
         owners.removeAll()
         pointer.hideAll()
+        for value in previous.values { captures.release(value.id) }
         for value in previous.values { value.capture.stop() }
     }
 }
@@ -445,6 +454,7 @@ final class Windows: @unchecked Sendable {
     }
 
     func stopAll() { bindings.stopAll() }
+    func checkCaptureGroup() throws { try bindings.captures.whileRunning {} }
 
     // Only the serial window worker installs an execution, for the duration of one request.
     func withExecution<T>(_ execution: SessionPermissions.Execution?, _ operation: () throws -> T) throws -> T {
@@ -455,19 +465,19 @@ final class Windows: @unchecked Sendable {
     }
 
     private func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
-        if let execution { return try execution.whileCurrent(dispatch) }
-        return try dispatch()
+        try bindings.captures.whileRunning {
+            if let execution { return try execution.whileCurrent(dispatch) }
+            return try dispatch()
+        }
     }
 
     private func live() throws {
+        try bindings.captures.whileRunning {}
         try verifySession()
         try execution?.whileCurrent {}
     }
 
-    private func captureEnded(_ id: String) {
-        bindings.remove(id)
-        onRevocation(bindingCount)
-    }
+
 
     func unbind(_ id: String) throws -> [String: Any] {
         try live()
@@ -608,9 +618,9 @@ final class Windows: @unchecked Sendable {
         let filter = try captureFilter(for: match, check: live)
         let binding = try bindings.bind(window: id, context: Context(match: match), owner: owner, makeCapture: {
             try ScreenControlCapture(filter: filter, onEnd: $0)
-        }, onEnd: { [weak self, worker] id in
-            guard let self else { return }
-            worker.async { self.captureEnded(id) }
+        }, onEnd: { [weak self, worker, onRevocation] _ in
+            onRevocation(0)
+            worker.async { [weak self] in self?.stopAll() }
         }, check: { [self] in
             try checkCaptureAccess(match)
         })
@@ -945,7 +955,7 @@ final class Windows: @unchecked Sendable {
             }
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
-            try releaseDrag(event, identity: match.identity)
+            try bindings.captures.whileRunning { try releaseDrag(event, identity: match.identity) }
         }, approach: { point in
             try bindings.pointer.approachAndWait(point, binding: id, window: row) { try checkLive(value) }
         }, onPointer: { feedback in

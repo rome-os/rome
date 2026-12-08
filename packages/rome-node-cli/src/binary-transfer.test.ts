@@ -305,7 +305,13 @@ ComputerUseBridge.launch = (options) => launch({
             result = { sessionApi: 3, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
-          case "windows": result = {windows: [9, 10, 11].map(id => {
+          case "windows": if (params?.application === "simulate-stop") {
+            socket.write(encodeFrame({v:1,id,ok:true,result:{windows:[]}}));
+            bindings.clear();
+            socket.write(encodeFrame({v:1,id:null,ok:false,error:{code:"capture_ended"}}));
+            return;
+          }
+          result = {windows: [9, 10, 11].map(id => {
             const held = bindings.get(id);
             return {...window, window: id, ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
               ...(held && held.owner === owner && {binding: held.binding})};
@@ -487,6 +493,24 @@ it.skipIf(process.platform === "win32")(
     });
     expect(await run("observe", { session: otherChat }, [], 0, "B")).toMatchObject({ ok: true });
     expect(await run("end_chat", {}, [], 0, "B")).toMatchObject({ result: { ended: 1 } });
+
+    const interrupted = (await run("bind", { window: 9 })).result.session;
+    const sibling = (await run("bind", { window: 10 }, [], 0, "B")).result.session;
+    // The terminal notice can share a socket read with the response already in flight.
+    await f.cli([
+      "device",
+      "run",
+      f.deviceA,
+      "computer.windows",
+      "--args",
+      JSON.stringify({ application: "simulate-stop" }),
+    ]);
+    expect(await run("observe", { session: interrupted }, [], 1)).toMatchObject({
+      error: { kind: "interrupted" },
+    });
+    expect(await run("observe", { session: sibling }, [], 1, "B")).toMatchObject({
+      error: { kind: "stale" },
+    });
 
     const unavailable = await f.cli(["device", "run", f.deviceB, "computer.windows"]);
     expect(unavailable.code).toBe(1);

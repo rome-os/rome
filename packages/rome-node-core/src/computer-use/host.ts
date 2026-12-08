@@ -152,6 +152,7 @@ interface PreparedOperation {
 
 export class ComputerUseHost {
   private helper?: Helper;
+  private interrupted = false;
   private readonly waiting = new Set<{ owner: string; cancel(): void }>();
   private readonly windowSessions = new Map<number, string>();
   private readonly sessions = new Map<string, Session>();
@@ -423,6 +424,18 @@ export class ComputerUseHost {
             this.waiting.delete(pending);
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
             if (cancelled) throw new ComputerUseError("session_expired");
+            if (!endChat && this.interrupted) {
+              this.interrupted = false;
+              return {
+                response: actionError(
+                  "capture_ended",
+                  "Screen sharing ended. Decide with the person whether to bind a new window.",
+                  { code: "capture_ended" },
+                  "interrupted",
+                ),
+                body: empty,
+              };
+            }
             return endChat ? this.endChat(owner) : operation.run(input, body !== undefined, owner);
           });
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
@@ -602,8 +615,10 @@ export class ComputerUseHost {
     if (bridge.closed) throw new ComputerUseError("connection_closed");
     this.helper = helper;
     this.recordOptIn();
-    bridge.onDisconnect(() => {
-      if (this.helper === helper) this.closeHelper();
+    bridge.onDisconnect((error) => {
+      if (this.helper !== helper) return;
+      if (error.code === "capture_ended") this.interrupted = true;
+      this.closeHelper();
     });
     void this.watchAccess(helper);
     return helper;

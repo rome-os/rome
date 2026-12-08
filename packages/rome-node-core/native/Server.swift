@@ -371,8 +371,9 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     let windows = Windows(worker: worker, access: access, live: {
         try connection.verify()
         try admission.check()
-    }, onRevocation: { count in
-        admission.updateBindings(count != 0)
+    }, onRevocation: { _ in
+        admission.updateBindings(false)
+        try? connection.send(Wire.failure(nil, "capture_ended"))
     })
     let clearBindings: @Sendable () -> Void = { [weak windows] in
         worker.async { [weak windows] in

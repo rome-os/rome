@@ -1104,3 +1104,24 @@ it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform)
     Object.defineProperty(process, "platform", original);
   }
 });
+
+it("reports capture revocation once and drops every owner's window without restarting", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const first = await f.bind();
+  const second = await f.bind(peer, 2);
+  helper.close(new ComputerUseError("capture_ended"));
+  expect(await f.json("computer.end_chat", { chat: "A" })).toMatchObject({ result: { ended: 0 } });
+  expect(await f.binary("computer.observe", { session: second, screenshot: true })).toMatchObject({
+    response: { error: { kind: "interrupted" } },
+    body: Buffer.alloc(0),
+  });
+  expect(await f.json("computer.act", input(first))).toMatchObject({ error: { kind: "stale" } });
+  expect(await f.json("computer.observe", { session: second })).toMatchObject({
+    error: { kind: "stale" },
+  });
+  expect(helper.observe).not.toHaveBeenCalled();
+  expect(helper.act).not.toHaveBeenCalled();
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});

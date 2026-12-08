@@ -292,7 +292,10 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
   });
 
-  it("ends the connection on the helper's stop notice and reports an act in flight as unknown", async () => {
+  it.each([
+    "session_stopped",
+    "capture_ended",
+  ])("ends the connection on %s and reports an act in flight as unknown", async (code) => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const started = helper.next("act");
@@ -301,8 +304,8 @@ describe("Computer Use Unix socket bridge", () => {
     });
     await started;
     const stopped = new Promise((resolve) => bridge.onDisconnect(resolve));
-    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code: "session_stopped" } }));
-    expect(await stopped).toMatchObject({ code: "session_stopped" });
+    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
+    expect(await stopped).toMatchObject({ code });
     expect(bridge.closed).toBe(true);
     await input;
   });
