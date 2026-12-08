@@ -421,7 +421,7 @@ Devices can show why a device refuses requests. The `end` record is written afte
 the action and before the reply. A failed `end` stays in memory and is written
 first by the next request's transaction. If that fails too, the request is refused.
 For `computer.*` actions the host records the action
-name, action ID when present, outcome, and duration. It omits arguments, input
+name, outcome, and duration. It omits arguments, input
 bytes, window and AX content, and screenshot bytes. The caller activity log also
 omits those arguments and payloads.
 
@@ -617,7 +617,8 @@ starts a second authorization: a rejected credential signs it out instead.
 After the first successful sign-in from the welcome window, **Set up this Mac**
 offers notifications, the microphone, and Accessibility for sending selected text
 to Rome. **Enable now** for Computer Use opens the helper's own permission guide.
-It asks for Accessibility and Screen Recording, and each session still asks for
+The guide asks for Accessibility and Screen Recording. With Computer Use enabled
+and both macOS grants in place, the first bind proceeds without a separate
 approval. **Skip** and **Open Rome** both continue to Rome.
 
 In the Mac app, **Settings → This Mac** shows these four permissions. The page
@@ -1086,59 +1087,73 @@ replacement connection.
 
 ## Screen control on macOS
 
-Full Rome Node hosts register the `computer.*` actions for window control.
-A limited host refuses remote actions with `computer_use_off`. An agent calls
-them like any other action, with `rome-node device run` in its shell, and nobody
-approves a call. [Computer Use](design/computer-use.md) gives the design.
+Run window commands from the Rome instance. On the Mac, the local CLI omits
+window commands from its help and refuses them. The [Computer Use design](design/computer-use.md)
+describes window ownership, capture and access. The browser extension's
+`computer_use` connection serves browser profiles separately.
 
-The browser extension's `computer_use` connection serves browser profiles. A
-`connect_service` card cannot set up Window Control on a Mac connected through
-Rome Node.
+1. Run `rome-node device` to find the Mac.
+2. Run `rome-node device describe <id>` to check its Window Control capability and read the arguments it accepts.
+3. List the windows and bind the one you need. Use the window ID from the list and the session ID from the bind reply.
+4. Observe the window. Use the latest tree's integer element numbers in the next act.
+5. Unbind the session when done. A session also ends after three minutes idle.
 
-1. Run `rome-node device` to find the Mac, then `rome-node device describe <id>`
-   to check that it answers and read the advertised `computer.*` actions and usage.
-2. Run `rome-node device run <id> computer.windows` to find the target, then
-   `computer.bind` with its window ID. The first call starts the helper.
-3. Run `computer.observe` with the binding to read its Accessibility tree. For a
-   screenshot, pass `screenshot: true` in the arguments and add `--output <path>`
-   to `rome-node device run`. Read the file, then delete it.
-4. In `computer.act`, prefer an observed `element` with `press`, `set_value`,
-   `increment` or `decrement` when the element offers that action. Use keyboard
-   or pointer input when the tree has no suitable action.
-5. Run `computer.unbind` when finished.
+For example, if the chosen window is 9, bind returns session `s1`, and the tree lists button 3:
 
-Every call answers at once. A call that cannot run is refused with its reason:
+```sh
+rome-node device run <id> computer.windows
+rome-node device run <id> computer.bind --args '{"window":9}'
+rome-node device run <id> computer.observe --args '{"session":"s1"}'
+rome-node device run <id> computer.act --args '{"session":"s1","steps":[{"type":"click","element":3},{"type":"key_press","key":"cmd+s"}],"observe":true}'
+rome-node device run <id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
+rome-node device run <id> computer.unbind --args '{"session":"s1"}'
+```
 
-| Code | Meaning |
+| Operation | Arguments and reply |
 | --- | --- |
-| `stopped` | The person pressed Stop in the menu bar. Computer Use stays paused until they press Resume there. |
-| `needs_system_permission` | `details.missing` names the missing permissions. `details.guideOpened` is true when the helper opened the setup guide. Otherwise run `rome-node computer-use setup` on that Mac. |
-| `busy` | Another Rome instance holds the session. |
-| `binding_not_found` | The binding ended with its session. List the windows and bind again. |
-| `screenshot_requires_binary` | Add `--output <path>` for a screenshot. |
-| `computer_use_off` | The device switch is off, or the person turned Computer Use off on the Mac. |
+| `computer.windows` | An optional `application` filters the list. Each window has an ownership value of `free`, `mine` or `other`. |
+| `computer.bind` | `{window}` returns the session ID and window. Binding a window this chat holds returns the same session. |
+| `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
+| `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the five-second limit. |
+| `computer.unbind` | `{session}` releases the window and returns `released: true`. |
 
-Rome Desktop bundles `Rome Computer Use.app` in its macOS arm64 build. On
-macOS arm64, npm installs the helper through `@rome-os/node-core-darwin-arm64`,
-an optional dependency of `@rome-os/node-core`. The host never downloads the
-helper at runtime.
+Each step has a `type` and the fields for that type.
 
-Packaged Rome Desktop uses only `~/.rome-computer-use/Rome Computer Use.app`.
-If the copy is missing, Desktop stages it again from its signed template.
+| Type | Fields |
+| --- | --- |
+| `click` | `element` or a point `x, y` |
+| `set_value` | `element, value` |
+| `type_text` | `text` |
+| `key_press` | One `key` string such as `cmd+s` |
+| `scroll` | `direction, pages` and either `element` or a point `x, y` |
+| `drag` | Start point `x, y` and end point `toX, toY` |
+| `perform` | `element, action`, using an action the tree lists for that element |
 
-On macOS, the CLI and unpackaged Desktop check `ROME_NODE_COMPUTER_USE_HELPER`
-first when set. A missing override returns `computer_use_helper_missing`.
-Otherwise, they check the Desktop resource (if supplied), then the optional
-platform package, `~/.rome-computer-use/Rome Computer Use.app`, `/Applications`,
-and `~/Applications`. A host running under Rosetta can use a helper installed in
-either Applications directory.
+Core sets `ROME_CHAT_ID` for a chat's agent. The CLI sends it with each call.
+Calls without the variable share one caller per instance. Stopping a turn
+releases that chat's windows. A normal turn end leaves the sessions open.
 
-The host verifies the helper's signature at launch. Set up Accessibility and
-Screen Recording on the Mac that runs the helper.
+A refusal carries `error.kind`, a message and a specific code in `error.details.code`.
+
+| Kind | What to do |
+| --- | --- |
+| `interrupted` | A capture ended, for example through Stop Sharing, and all sessions ended. The agent decides whether to bind again or go on another way. The turn continues. |
+| `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
+| `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
+| `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |
+
+For `needs_system_permission`, `details.missing` lists the permissions and
+`details.guideOpened` says whether the guide opened. If it did not open,
+ask the person at the Mac to run:
 
 ```sh
 rome-node computer-use setup
 ```
+
+Rome Desktop bundles the signed helper on macOS arm64. The CLI package gets
+it from the optional platform package. Both hosts stage the shared copy at
+`~/.rome-computer-use/Rome Computer Use.app`. The first window call starts
+the per-user helper on demand. It exits when idle.
 
 In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
 tray menu to open the same guide. Use **Accessibility Settings…** or **Screen
@@ -1154,39 +1169,9 @@ drag it from the guide into System Settings.
 capability reports `not_set_up` until the Mac opts in through local setup or its
 first session. When the Mac has no saved choice, a successful window-control
 action in the audit log can restore opt-in. The host skips background permission
-checks before opt-in. After an explicit opt-out, calls return `computer_use_off`
-until the Mac opts in locally. The `optedIn` field reports the Mac's choice.
-After opt-in, the host reports `on` when the latest definite check shows both
-grants, or a session runs with both. It reports `needs_permission` when grants are
-missing, and `stopped` while Computer Use is paused. It reports `off` on other
-platforms and when the helper is unavailable. Request errors such as
-`computer_use_unsupported_platform`, `computer_use_helper_missing` and
-`invalid_helper_bundle` give the reason.
-
-`system.info.usage` maps each advertised `computer.*` action to its arguments.
-
-| Action | Arguments and result |
-| --- | --- |
-| `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
-| `computer.bind` | `{window}` returns a binding ID. |
-| `computer.observe` | `{binding, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive the PNG, at most 1568 pixels on its longest edge. |
-| `computer.act` | `{binding, actionId, action, ...}` sends an input to the bound window. Use a UUID for `actionId` and the same ID when checking a timed-out action. |
-| `computer.unbind` | `{binding}` releases the window. |
-
-The first window call starts a session: the host launches the helper with a
-one-time secret, and the menu bar shows **Stop**. One Rome instance holds the
-session at a time. The session ends after 30 minutes without a window call, on
-Stop, when the Mac sleeps or locks, when the instance's connection ends, and
-when a permission stays missing for 5 minutes. Bindings end with it. The host
-remembers each action ID for its binding's lifetime. A duplicate returns the
-recorded dispatch outcome without sending input again. After an uncertain
-outcome, observe again before deciding whether to send a different action.
-
-Stop pauses Computer Use. The helper sends `stopped` to the host and exits. The
-host refuses every call with `stopped` and starts the helper in its paused form,
-whose menu bar item offers **Resume**. Resume sends `resumed`, and the next call
-starts a new session. The host keeps the pause in memory, so restarting the
-Rome Mac app or `rome-node connect` ends it.
+checks before opt-in. After opt-in, the host reports `on` when it has both grants and
+`needs_permission` when permissions are missing. It reports `off` when
+the helper is unavailable.
 
 The native helper's `access_status` can report `authorized` after macOS revokes
 permission, until its watchdog observes the change.
@@ -1203,7 +1188,7 @@ The CLI daemon waits up to 60 seconds for an action response. Timeout and connec
 return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
 an unknown outcome. The protocol has no offline queue or automatic replay.
-Stop in the Mac's menu bar is the emergency stop for Computer Use.
+To keep remote execution and window control off, turn off the device switch on the Mac.
 
 The executor attempts to terminate its direct child processes on connection loss,
 revocation, supersession, or shutdown. It escalates to forced termination after
