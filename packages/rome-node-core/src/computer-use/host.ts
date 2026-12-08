@@ -152,10 +152,13 @@ interface PreparedOperation {
 
 export class ComputerUseHost {
   private helper?: Helper;
+  private readonly waiting = new Set<{ owner: string; cancel(): void }>();
   private readonly windowSessions = new Map<number, string>();
   private readonly sessions = new Map<string, Session>();
   /** Window calls run one at a time, in arrival order, whichever Rome instance sends them. */
   private queue: Promise<void> = Promise.resolve();
+  /** Native cleanup can run while an incoming call waits for its audit write. */
+  private helperQueue: Promise<void> = Promise.resolve();
   /** Counts ended connections. Work that began on an earlier one stops at its next wait. */
   private connection = 0;
   private readonly deps: HostDeps;
@@ -260,12 +263,7 @@ export class ComputerUseHost {
         const { binding: id } = sessionParams("unbind", input);
         return this.call(false, async (helper) => {
           const session = this.session(id, owner);
-          this.forget(id, session);
-          await helper.bridge.unbind(session.binding, { owner: session.owner }).catch((cause) => {
-            if (!endedBinding.has(errorCode(cause))) throw cause;
-          });
-          this.check(helper);
-          if (this.sessions.size === 0) this.closeHelper();
+          await this.releaseSession(helper, id, session);
           return success({ session: id, released: true });
         });
       },
@@ -379,33 +377,54 @@ export class ComputerUseHost {
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
-    if (!Object.hasOwn(this.operations, action)) return;
+    const endChat = action === "computer.end_chat";
+    if (!endChat && !Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     const connection = this.connection;
+    const { chat, ...input } = isRecord(args) ? args : {};
+    const validChat =
+      typeof chat === "string" && chat.length > 0 && Buffer.byteLength(chat) <= 1024;
+    const valid =
+      (isRecord(args) || (args === undefined && action === "computer.windows")) &&
+      (endChat ? validChat && !Object.keys(input).length : chat === undefined || validChat);
+    const owner = JSON.stringify([
+      isUuid(peer) ? peer.toLowerCase() : peer,
+      validChat ? chat : null,
+    ]);
     const previous = this.queue;
-    let release!: () => void;
+    let finish!: () => void;
     const slot = new Promise<void>((resolve) => {
-      release = resolve;
+      finish = resolve;
     });
-    // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
+    // Reserve before the audit write. Even a skipped slot waits for its predecessor.
     this.queue = previous.then(() => slot);
+    let cancelled = false;
+    const pending = {
+      owner,
+      cancel: () => {
+        cancelled = true;
+        finish();
+      },
+    };
+    const earlier = endChat ? [...this.waiting].filter((item) => item.owner === owner) : [];
+    if (!endChat) this.waiting.add(pending);
     return {
       run: async (refusal) => {
-        await previous;
-        if (connection !== this.connection) return failure("connection_closed");
         if (refusal) return { response: refusal, body: empty };
         if (body?.byteLength)
           return failure("invalid_request", "Computer Use takes no binary input.");
+        if (!valid) return failure("invalid_request");
+        if (connection !== this.connection) return failure("connection_closed");
+        // Once the stop is audited, skip earlier requests still waiting for audit or FIFO access.
+        for (const item of earlier) if (this.waiting.delete(item)) item.cancel();
+        await previous;
         try {
-          if (!isRecord(args)) throw new ComputerUseError("invalid_request");
-          const { chat, ...input } = args;
-          if (
-            chat !== undefined &&
-            (typeof chat !== "string" || !chat.length || Buffer.byteLength(chat) > 1024)
-          )
-            throw new ComputerUseError("invalid_request");
-          const owner = JSON.stringify([isUuid(peer) ? peer.toLowerCase() : peer, chat ?? null]);
-          const result = await operation.run(input, body !== undefined, owner);
+          const result = await this.onHelper(async () => {
+            this.waiting.delete(pending);
+            if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+            if (cancelled) throw new ComputerUseError("session_expired");
+            return endChat ? this.endChat(owner) : operation.run(input, body !== undefined, owner);
+          });
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
           return result;
@@ -413,14 +432,61 @@ export class ComputerUseHost {
           return this.refusal(cause);
         }
       },
-      release,
+      release: () => {
+        this.waiting.delete(pending);
+        finish();
+      },
     };
+  }
+
+  private onHelper<T>(run: () => Promise<T>): Promise<T> {
+    const work = this.helperQueue.then(run);
+    this.helperQueue = work.then(
+      () => {},
+      () => {},
+    );
+    return work;
+  }
+
+  private async releaseSession(helper: Helper, id: string, session: Session): Promise<void> {
+    try {
+      await helper.bridge.unbind(session.binding, { owner: session.owner });
+    } catch (cause) {
+      if (!endedBinding.has(errorCode(cause))) throw cause;
+    }
+    this.check(helper);
+    this.forget(id, session);
+    if (!this.sessions.size) this.closeHelper();
+  }
+
+  private async endChat(owner: string): Promise<BinaryActionResult> {
+    const helper = this.helper;
+    let ended = 0;
+    let failure: ComputerUseError | undefined;
+    if (helper) {
+      for (const [id, session] of this.sessions) {
+        if (session.owner !== owner) continue;
+        try {
+          await this.releaseSession(helper, id, session);
+          ended++;
+        } catch (cause) {
+          this.check(helper);
+          failure = new ComputerUseError(errorCode(cause), { cause });
+        }
+      }
+    }
+    if (failure) throw failure;
+    return success({ ended });
   }
 
   /** The connection to Rome ended: every session ends, and the helper with them. */
   disconnect(): void {
     this.connection += 1;
+    for (const item of this.waiting) item.cancel();
+    this.waiting.clear();
     this.queue = Promise.resolve();
+    this.helperQueue = Promise.resolve();
+    this.discovering = undefined;
     this.refreshing = undefined;
     this.closeHelper();
   }
@@ -606,7 +672,7 @@ export class ComputerUseHost {
     session.deadline = this.deps.now() + this.deps.idleMs;
     const expire = () => {
       // Release native state in the same FIFO as window calls.
-      this.queue = this.queue.then(async () => {
+      void this.onHelper(async () => {
         if (this.sessions.get(id) !== session || session.deadline === undefined) return;
         const remaining = session.deadline - this.deps.now();
         if (remaining > 0) {
@@ -700,15 +766,17 @@ export class ComputerUseHost {
   }
 
   private findHelper(forProbe = false): Promise<string> {
-    this.discovering ??= this.resolveHelper(forProbe)
+    if (this.discovering) return this.discovering;
+    const pending = this.resolveHelper(forProbe)
       .then((path) => {
-        this.discoveryRetryAt = -Infinity;
+        if (this.discovering === pending) this.discoveryRetryAt = -Infinity;
         return path;
       })
       .finally(() => {
-        this.discovering = undefined;
+        if (this.discovering === pending) this.discovering = undefined;
       });
-    return this.discovering;
+    this.discovering = pending;
+    return pending;
   }
 
   private ensureReady(ensureHelper: EnsureComputerUseHelper, force = false) {

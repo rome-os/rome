@@ -996,6 +996,9 @@ describe("Webchat API", () => {
       expect((await app.request("/chat/turns/stop-2/interrupt", { method: "POST" })).status).toBe(
         202,
       );
+      const stale = await app.request("/chat/turns/old-turn/interrupt", { method: "POST" });
+      expect(stale.status).toBe(404);
+      expect(await stale.json()).toEqual({ error: "Not found" });
       expect(stops.get("stop-2")).toHaveBeenCalledWith("user-stop");
       expect(stops.get("stop-1")).not.toHaveBeenCalled();
       expect((await app.request("/chat/turns/stop-1/interrupt", { method: "POST" })).status).toBe(

@@ -17,6 +17,7 @@ import {
   type DeviceManageErrorCode,
   type DevicesStatus,
 } from "@rome/api-types/devices";
+import { createLogger } from "../logger.js";
 import { withTracingSuppressed } from "../telemetry.js";
 
 export type DeviceManageResult = { ok: true } | { ok: false; code: DeviceManageErrorCode };
@@ -219,4 +220,31 @@ export function createNodeDevicesService(
       client = undefined;
     },
   };
+}
+
+/** Releases the stopped chat's windows wherever the instance can reach a Mac. */
+export async function endComputerSessionsForChat(
+  devices: Pick<ReturnType<typeof createNodeDevicesService>, "listDevices" | "runAction">,
+  chat: string,
+): Promise<void> {
+  const log = createLogger("node-devices");
+  // A delayed discovery should not start releasing windows in a later turn.
+  const deadline = AbortSignal.timeout(3000);
+  const listed = await devices.listDevices().catch(() => null);
+  if (!listed || deadline.aborted) {
+    log.warn("could not list devices for a stopped chat turn");
+    return;
+  }
+  const macs = new Set(
+    listed.devices.filter(({ platform }) => platform === "macos").map(({ id }) => id),
+  );
+  await Promise.all(
+    [...macs].map(async (id) => {
+      const response = await devices.runAction(id, "computer.end_chat", { chat }).catch(() => null);
+      if (!response?.ok)
+        log.debug("device could not end a chat's window sessions", {
+          code: response?.code ?? "gateway_unavailable",
+        });
+    }),
+  );
 }

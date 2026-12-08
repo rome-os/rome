@@ -334,6 +334,76 @@ it("isolates sessions by instance and chat while allowing several windows", asyn
   expect(await f.json("computer.observe", { session: b, chat: "B" })).toMatchObject({ ok: true });
 });
 
+it("ends only the named chat's sessions and never launches a helper for cleanup", async () => {
+  const f = executor();
+  const end = (chat: string, from = peer) => f.json("computer.end_chat", { chat }, from);
+  expect(await end("A")).toMatchObject({ result: { ended: 0 } });
+  expect(mock.launch).not.toHaveBeenCalled();
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const bind = async (window: number, chat: string) =>
+    (await f.json("computer.bind", { window, chat }))!.result.session;
+  const first = await bind(1, "A");
+  const second = await bind(2, "A");
+  const third = await bind(3, "B");
+  expect(await end("A", other)).toMatchObject({ result: { ended: 0 } });
+  expect(await end("A")).toMatchObject({ result: { ended: 2 } });
+  expect(await end("A")).toMatchObject({ result: { ended: 0 } });
+  for (const session of [first, second])
+    expect(await f.json("computer.observe", { session, chat: "A" })).toMatchObject(
+      error("session_expired"),
+    );
+  expect(await f.json("computer.observe", { session: third, chat: "B" })).toMatchObject({
+    ok: true,
+  });
+  expect(await end("B")).toMatchObject({ result: { ended: 1 } });
+  expect(helper.closed).toBe(true);
+  expect(await end("B")).toMatchObject({ result: { ended: 0 } });
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("skips a stopped chat's queued bind even if its audit finishes after end_chat", async () => {
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const pending = host.prepare("computer.bind", peer, { window: 1, chat: "A" })!;
+  const other = runHost(host, "computer.bind", { window: 2, chat: "B" });
+  const stop = runHost(host, "computer.end_chat", { chat: "A" });
+  expect(await other).toMatchObject({ ok: true });
+  expect(await stop).toMatchObject({ result: { ended: 0 } });
+  expect((await pending.run()).response).toMatchObject(error("session_expired"));
+  pending.release();
+  expect(helper.bind).toHaveBeenCalledTimes(1);
+  expect(await runHost(host, "computer.bind", { window: 1, chat: "A" })).toMatchObject({
+    ok: true,
+  });
+});
+
+it("cleans up a bind already at the helper before reporting that the chat ended", async () => {
+  const helper = fakeHelper();
+  let complete!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  helper.bind.mockImplementationOnce(async (id) => {
+    await gate;
+    return { binding: nativeId, window: { ...window, window: id, bounds: [...window.bounds] } };
+  });
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const bind = f.json("computer.bind", { window: 1, chat: "A" });
+  await expect.poll(() => helper.bind.mock.calls.length).toBe(1);
+  const stop = f.json("computer.end_chat", { chat: "A" });
+  complete();
+  const session = (await bind)!.result.session;
+  expect(await stop).toMatchObject({ result: { ended: 1 } });
+  expect(await f.json("computer.observe", { session, chat: "A" })).toMatchObject(
+    error("session_expired"),
+  );
+  expect(helper.closed).toBe(true);
+});
+
 it("ends a session whose window the helper no longer holds", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
@@ -792,6 +862,29 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
     expect(await runHost(host, "computer.observe", { session: second })).toMatchObject(
       error("session_expired"),
     );
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("expires an idle session even while the next call is held at its audit write", async () => {
+  rs.useFakeTimers();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const host = new ComputerUseHost();
+    cleanups.push(() => host.disconnect());
+    const bound = await runHost(host, "computer.bind", { window: 1 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const pending = host.prepare("computer.observe", peer, {
+      session: (bound.result as { session: string }).session,
+    })!;
+    await rs.advanceTimersByTimeAsync(179_999);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.closed).toBe(true);
+    expect((await pending.run()).response).toMatchObject(error("session_expired"));
+    pending.release();
   } finally {
     rs.useRealTimers();
   }

@@ -477,6 +477,17 @@ it.skipIf(process.platform === "win32")(
       error: { code: "session_expired", message: expect.stringContaining("computer.bind") },
     });
 
+    const reopened = (await run("bind", { window: 9 })).result.session;
+    await run("bind", { window: 10 });
+    const otherChat = (await run("bind", { window: 11 }, [], 0, "B")).result.session;
+    expect(await run("end_chat")).toMatchObject({ result: { ended: 2 } });
+    expect(await run("end_chat")).toMatchObject({ result: { ended: 0 } });
+    expect(await run("observe", { session: reopened }, [], 1)).toMatchObject({
+      error: { kind: "stale" },
+    });
+    expect(await run("observe", { session: otherChat }, [], 0, "B")).toMatchObject({ ok: true });
+    expect(await run("end_chat", {}, [], 0, "B")).toMatchObject({ result: { ended: 1 } });
+
     const unavailable = await f.cli(["device", "run", f.deviceB, "computer.windows"]);
     expect(unavailable.code).toBe(1);
     expect(JSON.parse(unavailable.stdout.toString())).toMatchObject({
