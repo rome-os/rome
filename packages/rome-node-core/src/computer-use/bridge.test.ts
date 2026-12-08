@@ -1,3 +1,4 @@
+import { computerRefusal } from "./refusal.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
@@ -7,27 +8,18 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
   renameSync,
   rmSync,
-  unlinkSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import {
-  createProof,
-  type ComputerUseError,
-  type JsonObject,
-  type RequestParams,
-  verifyProof,
-} from "./protocol.js";
+import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
@@ -42,143 +34,172 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-type HandshakeMode =
-  | "normal"
-  | "legacy"
-  | "wrong_secret"
-  | "wrong_proof"
-  | "wrong_instance"
-  | "wrong_pid"
-  | "stall";
+type HandshakeMode = "normal" | "legacy" | "stall" | "outdated" | "retiring" | "drop";
 type LaunchOptions = Parameters<typeof ComputerUseBridge.launch>[0];
 
+/** A private run folder like the one the helper keeps for its socket. */
+function runDirectory(): string {
+  const directory = mkdtempSync(join(tempRoot, "rcu-run-"));
+  chmodSync(directory, 0o700);
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+/** A fake bundle that verifyHelperBundle accepts with an injected signature check. */
+function fakeBundle(build: number): string {
+  const app = join(runDirectory(), "Rome Computer Use.app");
+  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+  writeFileSync(join(app, "Contents", "MacOS", "RomeComputerUse"), "", { mode: 0o755 });
+  writeFileSync(
+    join(app, "Contents", "Info.plist"),
+    `<plist><dict><key>CFBundleVersion</key>\n  <string>${build}</string></dict></plist>`,
+  );
+  return app;
+}
+
 function mockHelper(
-  options: { handshake?: HandshakeMode; socketMode?: number; autoStatus?: boolean } = {},
+  options: {
+    handshake?: HandshakeMode;
+    socketMode?: number;
+    autoStatus?: boolean;
+    autoStart?: boolean;
+  } = {},
 ) {
   const events = new EventEmitter();
+  const sockets = new WeakMap<JsonObject, Socket>();
   const stalled = new Set<unknown>();
   const received: JsonObject[] = [];
+  const stateDir = runDirectory();
+  const socketPath = join(stateDir, "helper.sock");
   let client: Socket | undefined;
-  let stateDir = "";
-  let bootstrap: { secret: string; hostPid: number; hostExecutable: string };
-  let permissions: number[];
+  let server: Server | undefined;
+  let connections = 0;
 
   function reply(request: JsonObject, result: JsonObject, png?: Buffer) {
     stalled.delete(request.id);
-    client?.write(encodeFrame({ v: 1, id: request.id, ok: true, result }, png));
+    sockets.get(request)?.write(encodeFrame({ v: 1, id: request.id, ok: true, result }, png));
   }
 
-  const server = createServer((socket) => {
-    client = socket;
-    socket.on("error", () => {});
-    const decoder = new FrameDecoder((request) => () => {
-      received.push(request);
-      switch (request.method) {
-        case "hello": {
-          if (options.handshake === "stall") break;
-          const params = request.params as RequestParams["hello"];
-          const context = {
-            secret:
-              options.handshake === "wrong_secret"
-                ? Buffer.alloc(32)
-                : Buffer.from(bootstrap.secret, "hex"),
-            nonce: Buffer.from(params.nonce, "base64"),
-            hostPid: bootstrap.hostPid,
-          };
-          if (!verifyProof(params.proof, context, "host")) {
-            socket.write(
-              encodeFrame({
-                v: 1,
-                id: request.id,
-                ok: false,
-                error: { code: "authentication_failed" },
-              }),
-            );
+  async function listen() {
+    server = createServer((socket) => {
+      client = socket;
+      connections++;
+      socket.on("error", () => {});
+      socket.once("close", () => events.emit("closed"));
+      const decoder = new FrameDecoder((request) => () => {
+        sockets.set(request, socket);
+        received.push(request);
+        switch (request.method) {
+          case "hello": {
+            if (options.handshake === "stall") break;
+            if (options.handshake === "drop") {
+              socket.destroy();
+              server?.close();
+              server = undefined;
+              break;
+            }
+            if (options.handshake === "outdated" || options.handshake === "retiring") {
+              socket.end(
+                encodeFrame({
+                  v: 1,
+                  id: request.id,
+                  ok: false,
+                  error: { code: "helper_outdated" },
+                }),
+              );
+              // With no window bound, a retiring helper exits right after refusing.
+              if (options.handshake === "retiring") {
+                server?.close();
+                server = undefined;
+                rmSync(socketPath, { force: true });
+              }
+              break;
+            }
+            const params = request.params as RequestParams["hello"];
+            reply(request, {
+              ...(options.handshake === "legacy" ? {} : { sessionApi: 5 }),
+              instance,
+              helperPid: process.pid,
+              locale: "en",
+              build: Math.max(6, params.build ?? 0),
+              ...(params.includeAccess && { access }),
+            });
             break;
           }
-          const helperProof =
-            options.handshake === "wrong_proof"
-              ? Buffer.alloc(32).toString("base64")
-              : createProof(context, "helper", process.pid, instance);
-          reply(request, {
-            ...(options.handshake === "legacy" ? {} : { sessionApi: 5 }),
-            helperProof,
-            instance: options.handshake === "wrong_instance" ? binding : instance,
-            helperPid: options.handshake === "wrong_pid" ? process.pid + 1 : process.pid,
-            locale: "en",
-            ...(params.includeAccess && { access }),
-          });
-          break;
+          case "access_status":
+            if (options.autoStatus !== false) reply(request, access);
+            break;
+          default:
+            if (request.queueWaitMs && options.autoStart !== false)
+              socket.write(encodeFrame({ v: 1, id: request.id, event: "started" }));
+            stalled.add(request.id);
         }
-        case "access_status":
-          if (options.autoStatus !== false) reply(request, access);
-          break;
-        default:
-          stalled.add(request.id);
-      }
-      events.emit(String(request.method), request);
+        events.emit(String(request.method), request);
+      });
+      socket.on("data", (data: Buffer) => decoder.push(data));
     });
-    socket.on("data", (data: Buffer) => decoder.push(data));
+    server.listen(socketPath);
+    await once(server, "listening");
+    chmodSync(socketPath, options.socketMode ?? 0o600);
+  }
+
+  const launcher = rs.fn(async () => {
+    if (!server) await listen();
   });
   cleanups.push(() => {
     client?.destroy();
-    server.close();
-    if (stateDir && existsSync(stateDir)) rmSync(stateDir, { recursive: true, force: true });
+    server?.close();
   });
 
   async function start(launchOptions: Partial<LaunchOptions> = {}) {
-    const bridge = await ComputerUseBridge.launch({
-      launcher: async ({ stateDir: directory }) => {
-        stateDir = directory;
-        const bootstrapPath = join(directory, "bootstrap.json");
-        bootstrap = JSON.parse(readFileSync(bootstrapPath, "utf8"));
-        const info = lstatSync(bootstrapPath);
-        permissions = [lstatSync(directory).mode & 0o7777, info.mode & 0o7777, info.nlink];
-        unlinkSync(bootstrapPath);
-        const socketPath = join(directory, "helper.sock");
-        server.listen(socketPath);
-        await once(server, "listening");
-        chmodSync(socketPath, options.socketMode ?? 0o600);
-      },
-      ...launchOptions,
-    });
+    const bridge = await ComputerUseBridge.launch({ socketPath, launcher, ...launchOptions });
     cleanups.push(() => bridge.close());
     return bridge;
   }
 
   return {
     start,
+    listen,
+    launcher,
     received,
     reply,
+    socketPath,
+    stateDir,
     write: (bytes: Buffer) => client?.write(bytes),
     disconnect: () => client?.destroy(),
+    started: (request: JsonObject) =>
+      sockets.get(request)?.write(encodeFrame({ v: 1, id: request.id, event: "started" })),
+    stop: () => {
+      client?.destroy();
+      server?.close();
+      server = undefined;
+    },
+    get open() {
+      return Boolean(client && !client.destroyed && !client.closed);
+    },
+    /** Resolves once the helper side of the latest connection closes. */
+    closed: () => (client?.closed ? Promise.resolve() : once(events, "closed").then(() => {})),
     next: async (method: string) => (await once(events, method))[0] as JsonObject,
-    get stateDir() {
-      return stateDir;
-    },
-    get bootstrap() {
-      return bootstrap;
-    },
-    get permissions() {
-      return permissions;
+    get connections() {
+      return connections;
     },
   };
 }
 
 describe("Computer Use Unix socket bridge", () => {
-  it("creates a private one-use bootstrap and closes idempotently", async () => {
+  it("joins the user's helper with no launch secret and closes idempotently", async () => {
     const helper = mockHelper();
-    const bridge = await helper.start();
-    expect(helper.permissions).toEqual([0o700, 0o600, 1]);
-    expect(helper.bootstrap).toEqual({
-      secret: expect.stringMatching(/^[a-f0-9]{64}$/),
-      hostPid: process.pid,
-      hostExecutable: realpathSync(process.execPath),
+    const bridge = await helper.start({ blockedPages: ["https://rome.example.org"] });
+    expect(helper.launcher).toHaveBeenCalledTimes(1);
+    expect(helper.received[0]).toMatchObject({
+      method: "hello",
+      params: { sessionApi: 5, blockedPages: ["https://rome.example.org"] },
     });
-    expect(helper.stateDir).toBe(realpathSync(helper.stateDir));
-    expect(Buffer.byteLength(join(helper.stateDir, "helper.sock"))).toBeLessThanOrEqual(103);
+    expect(helper.received[0].params).not.toHaveProperty("nonce");
+    expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
+    expect(bridge.build).toBe(6);
     expect(bridge.closed).toBe(false);
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
@@ -194,78 +215,152 @@ describe("Computer Use Unix socket bridge", () => {
     expect(errors[0]).toMatchObject({ code: "connection_closed" });
     expect(bridge.closed).toBe(true);
     await expect(bridge.accessStatus()).rejects.toMatchObject({ code: "connection_closed" });
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
+    // The run folder and the helper stay for the user's other hosts.
+    expect(existsSync(helper.socketPath)).toBe(true);
   });
 
-  it.each([
-    "wrong_secret",
-    "wrong_proof",
-    "wrong_instance",
-    "wrong_pid",
-  ] as const)("rejects a handshake with %s and removes its state", async (handshake) => {
-    const helper = mockHelper({ handshake });
-    await expect(helper.start()).rejects.toMatchObject({ code: "authentication_failed" });
-    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    expect(existsSync(helper.stateDir)).toBe(false);
+  it("joins a running helper without starting it, and each host gets its own connection", async () => {
+    const helper = mockHelper();
+    await helper.listen();
+    const first = await helper.start();
+    const second = await helper.start();
+    expect(helper.launcher).not.toHaveBeenCalled();
+    expect(helper.connections).toBe(2);
+    first.close();
+    expect(second.closed).toBe(false);
+    expect(await second.accessStatus()).toEqual(access);
   });
 
-  it("cleans up after the connection and handshake deadlines", async () => {
-    let stateDir = "";
+  it("sends the staged build so an older helper can retire", async () => {
+    const helper = mockHelper();
+    await helper.start({ appPath: fakeBundle(9), verifyBundle: () => {} });
+    expect(helper.received[0]).toMatchObject({ method: "hello", params: { build: 9 } });
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "reads the staged build from a binary Info.plist",
+    async () => {
+      const appPath = fakeBundle(9);
+      execFileSync("/usr/bin/plutil", [
+        "-convert",
+        "binary1",
+        join(appPath, "Contents/Info.plist"),
+      ]);
+      const helper = mockHelper();
+      await helper.start({ appPath, verifyBundle: () => {} });
+      expect(helper.received[0]).toMatchObject({ params: { build: 9 } });
+    },
+  );
+
+  it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
+    const helper = mockHelper();
+    const verifyBundle = rs.fn();
+    for (const build of [3, 5]) {
+      await expect(
+        helper.start({ appPath: fakeBundle(build), verifyBundle }),
+      ).rejects.toMatchObject({ code: "unsupported_version" });
+    }
+    expect(verifyBundle).toHaveBeenCalledTimes(2);
+    expect(helper.launcher).not.toHaveBeenCalled();
+    expect(computerRefusal("unsupported_version")).toMatchObject({
+      error: { kind: "unavailable", message: expect.stringMatching(/update/i) },
+    });
+  });
+
+  it("kickstarts and retries the whole handshake when an idle helper drops hello", async () => {
+    const old = mockHelper({ handshake: "drop" });
+    const fresh = mockHelper();
+    await old.listen();
+    const launcher = rs.fn(async () => {
+      await fresh.listen();
+      renameSync(fresh.socketPath, old.socketPath);
+    });
+    const bridge = await ComputerUseBridge.launch({ socketPath: old.socketPath, launcher });
+    cleanups.push(() => bridge.close());
+    expect(old.received).toHaveLength(1);
+    expect(fresh.received).toHaveLength(1);
+    expect(launcher).toHaveBeenCalledTimes(1);
+    expect(await bridge.accessStatus()).toEqual(access);
+  });
+
+  it("waits for a retiring helper to exit and joins the upgrade it starts", async () => {
+    const old = mockHelper({ handshake: "retiring" });
+    const upgrade = mockHelper();
+    let starts = 0;
+    const launcher = rs.fn(async () => {
+      starts++;
+      if (starts === 1) await old.listen();
+      else {
+        // The next start runs the staged build at the same socket.
+        await upgrade.listen();
+        renameSync(upgrade.socketPath, old.socketPath);
+      }
+    });
+    const bridge = await ComputerUseBridge.launch({ socketPath: old.socketPath, launcher });
+    cleanups.push(() => bridge.close());
+    expect(old.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(upgrade.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(launcher).toHaveBeenCalledTimes(2);
+    expect(bridge.closed).toBe(false);
+  });
+
+  it("refuses with helper_outdated while the old helper still holds another host's window", async () => {
+    const helper = mockHelper({ handshake: "outdated" });
+    await expect(helper.start({ startupTimeoutMs: 600 })).rejects.toMatchObject({
+      code: "helper_outdated",
+    });
+    expect(helper.received.length).toBeGreaterThan(1);
+    expect(helper.received.every(({ method }) => method === "hello")).toBe(true);
+  });
+
+  it("times out a start that never brings up the socket and a stalled hello", async () => {
+    const socketPath = join(runDirectory(), "helper.sock");
+    const launcher = rs.fn(() => {});
     await expect(
-      ComputerUseBridge.launch({
-        startupTimeoutMs: 150,
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-        },
-      }),
+      ComputerUseBridge.launch({ socketPath, startupTimeoutMs: 1_300, launcher }),
     ).rejects.toMatchObject({ code: "startup_timeout" });
-    expect(stateDir).not.toBe("");
-    expect(existsSync(stateDir)).toBe(false);
+    // A helper that is still coming up gets one start per second, not one per poll.
+    expect(launcher.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(launcher.mock.calls.length).toBeLessThanOrEqual(3);
 
     const helper = mockHelper({ handshake: "stall" });
     await expect(helper.start({ handshakeTimeoutMs: 150 })).rejects.toMatchObject({
       code: "request_timeout",
     });
     expect(helper.received).toHaveLength(1);
-    expect(existsSync(helper.stateDir)).toBe(false);
   });
 
   it("bounds an asynchronous launcher and aborts it when startup expires", async () => {
-    let stateDir = "";
     let signal: AbortSignal | undefined;
     await expect(
       ComputerUseBridge.launch({
+        socketPath: join(runDirectory(), "helper.sock"),
         startupTimeoutMs: 150,
         launcher: (launch) => {
-          stateDir = launch.stateDir;
           signal = launch.signal;
           return new Promise(() => {});
         },
       }),
     ).rejects.toMatchObject({ code: "startup_timeout" });
     expect(signal?.aborted).toBe(true);
-    expect(existsSync(stateDir)).toBe(false);
   });
 
   it("rejects an overlong canonical socket path before launch", async () => {
-    const root = mkdtempSync(join(tempRoot, "rcu-path-"));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const stateRoot = join(root, "界".repeat(30));
-    mkdirSync(stateRoot);
+    const root = runDirectory();
     let launched = false;
     await expect(
       ComputerUseBridge.launch({
-        stateRoot,
+        socketPath: join(root, "界".repeat(30), "helper.sock"),
         launcher: () => {
           launched = true;
         },
       }),
     ).rejects.toMatchObject({ code: "socket_path_limit" });
     expect(launched).toBe(false);
-    expect(readdirSync(stateRoot)).toEqual([]);
   });
 
-  it("closes the socket and removes bootstrap state when the handshake is aborted", async () => {
+  it("closes the socket when the handshake is aborted", async () => {
     const helper = mockHelper({ handshake: "stall" });
     const abort = new AbortController();
     const hello = helper.next("hello");
@@ -273,24 +368,36 @@ describe("Computer Use Unix socket bridge", () => {
     await hello;
     abort.abort();
     await expect(pending).rejects.toMatchObject({ code: "request_aborted" });
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
   });
 
   it("rejects an incorrectly permissioned socket and a non-socket at the same path", async () => {
     const helper = mockHelper({ socketMode: 0o660 });
     await expect(helper.start()).rejects.toMatchObject({ code: "socket_unavailable" });
-    expect(existsSync(helper.stateDir)).toBe(false);
 
-    let stateDir = "";
+    const socketPath = join(runDirectory(), "helper.sock");
+    writeFileSync(socketPath, "", { mode: 0o600 });
     await expect(
-      ComputerUseBridge.launch({
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-          writeFileSync(join(stateDir, "helper.sock"), "", { mode: 0o600 });
-        },
-      }),
+      ComputerUseBridge.launch({ socketPath, launcher: () => {} }),
     ).rejects.toMatchObject({ code: "socket_unavailable" });
-    expect(existsSync(stateDir)).toBe(false);
+  });
+
+  it("refuses a run folder that another user could enter or that was replaced", async () => {
+    const open = runDirectory();
+    chmodSync(open, 0o755);
+    const launcher = rs.fn();
+    await expect(
+      ComputerUseBridge.launch({ socketPath: join(open, "helper.sock"), launcher }),
+    ).rejects.toMatchObject({ code: "unsafe_state_directory" });
+
+    const target = runDirectory();
+    const link = `${target}-link`;
+    symlinkSync(target, link);
+    cleanups.push(() => rmSync(link, { force: true }));
+    await expect(
+      ComputerUseBridge.launch({ socketPath: join(link, "helper.sock"), launcher }),
+    ).rejects.toMatchObject({ code: "unsafe_state_directory" });
+    expect(launcher).not.toHaveBeenCalled();
   });
 
   it("refuses a helper without the window session protocol before using a window", async () => {
@@ -434,26 +541,22 @@ describe("Computer Use Unix socket bridge", () => {
     expect(await disconnected).toMatchObject(terminal);
     await expect(bridge.windows()).rejects.toMatchObject(terminal);
     expect(bridge.closed).toBe(true);
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
   });
 
-  it("reports a socket disconnect even when the state path cannot be inspected", async () => {
-    const stateRoot = mkdtempSync(join(tempRoot, "rcu-cleanup-"));
-    const moved = `${stateRoot}-moved`;
-    cleanups.push(() => {
-      rmSync(stateRoot, { recursive: true, force: true });
-      rmSync(moved, { recursive: true, force: true });
-    });
+  it("reports a socket disconnect even when the run folder cannot be inspected", async () => {
     const helper = mockHelper({ autoStatus: false });
-    const bridge = await helper.start({ stateRoot });
+    const bridge = await helper.start();
+    const moved = `${helper.stateDir}-moved`;
+    cleanups.push(() => rmSync(moved, { recursive: true, force: true }));
     const next = helper.next("access_status");
     const pending = expect(bridge.accessStatus()).rejects.toMatchObject({
       code: "connection_closed",
     });
     await next;
-    renameSync(stateRoot, moved);
-    writeFileSync(stateRoot, "");
-    expect(() => lstatSync(helper.stateDir, { throwIfNoEntry: false })).toThrow(/ENOTDIR/);
+    renameSync(helper.stateDir, moved);
+    writeFileSync(helper.stateDir, "");
+    expect(() => lstatSync(helper.socketPath, { throwIfNoEntry: false })).toThrow(/ENOTDIR/);
     const disconnected = new Promise((resolve) => bridge.onDisconnect(resolve));
     helper.disconnect();
     await pending;
@@ -524,13 +627,60 @@ describe("Computer Use Unix socket bridge", () => {
     expect(finished).toBe(true);
   });
 
+  it("starts reply deadlines only when the shared worker takes the request", async () => {
+    const helper = mockHelper({ autoStart: false });
+    const first = await helper.start();
+    const bridge = await helper.start();
+    const timeout = rs.fn();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const nextAct = helper.next("act");
+      const longAct = first.act(action, { timeoutMs: 45_000, onTimeout: timeout });
+      const running = await nextAct;
+      helper.started(running);
+      await first.accessStatus();
+      const next = helper.next("windows");
+      const waiting = bridge.windows(undefined, { timeoutMs: 10, onTimeout: timeout });
+      const frame = await next;
+      await rs.advanceTimersByTimeAsync(20_000);
+      expect(bridge.closed).toBe(false);
+      expect(timeout).not.toHaveBeenCalled();
+      helper.reply(running, { binding, dispatched: true, completedSteps: 1 });
+      await expect(longAct).resolves.toMatchObject({ completedSteps: 1 });
+      helper.started(frame);
+      helper.reply(frame, { windows: [] });
+      await expect(waiting).resolves.toEqual({ windows: [] });
+
+      const queuedAct = helper.next("act");
+      const expired = expect(bridge.act(action, { onTimeout: timeout })).rejects.toMatchObject({
+        code: "queue_timeout",
+      });
+      helper.write(
+        encodeFrame({
+          v: 1,
+          id: (await queuedAct).id,
+          ok: false,
+          error: { code: "queue_timeout" },
+        }),
+      );
+      await expired;
+      expect(computerRefusal("queue_timeout")).toMatchObject({ error: { kind: "unavailable" } });
+      expect(await bridge.accessStatus()).toEqual(access);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("disconnects a silent helper and interrupts the queued window call without dispatch", async () => {
     const helper = mockHelper({ autoStatus: false });
-    const launch = rs.fn((options: LaunchOptions) =>
-      helper.start({ includeAccess: options.includeAccess }),
-    );
+    let bridge: ComputerUseBridge;
+    const launch = rs.fn(async (options: LaunchOptions) => {
+      bridge = await helper.start({ includeAccess: options.includeAccess });
+      return bridge;
+    });
     const host = new ComputerUseHost({
       discover: async () => "/mock.app",
+      isOptedIn: () => true,
       setOptedIn: () => {},
       now: () => 0,
       launch,
@@ -562,15 +712,21 @@ describe("Computer Use Unix socket bridge", () => {
       const nextAct = helper.next("act");
       const act = run("computer.act", { session, steps: action.steps });
       await nextAct;
+      // A round trip drains the execution notice before the test advances the host's clock.
+      const status = helper.next("access_status");
+      const snapshot = bridge!.accessStatus();
+      helper.reply(await status, access);
+      await snapshot;
       const observe = run("computer.observe", { session });
       await rs.advanceTimersByTimeAsync(45_000);
       expect(await act).toMatchObject({ error: { code: "action_outcome_unknown" } });
-      expect(existsSync(helper.stateDir)).toBe(true);
+      expect(helper.open).toBe(true);
       await rs.advanceTimersByTimeAsync(2_000);
       expect(await observe).toMatchObject({
         error: { kind: "interrupted", code: "request_timeout" },
       });
-      expect(existsSync(helper.stateDir)).toBe(false);
+      // Only this host's connection closes. The shared helper ends its sessions, not itself.
+      await helper.closed();
       expect(await run("computer.observe", { session })).toMatchObject({
         error: { kind: "stale" },
       });
@@ -605,12 +761,12 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received.filter(({ method }) => method === "act")).toHaveLength(1);
   });
 
-  it("rejects every pending request on EOF and cleans up before notifying listeners", async () => {
+  it("rejects every pending request on EOF and closes before notifying listeners", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const disconnected = new Promise<string>((resolve) =>
       bridge.onDisconnect((error) => {
-        expect(existsSync(helper.stateDir)).toBe(false);
+        expect(bridge.closed).toBe(true);
         resolve(error.code);
       }),
     );
@@ -653,7 +809,7 @@ describe("Computer Use Unix socket bridge", () => {
     helper.write(Buffer.concat([header, json]));
     await status;
     expect(bridge.closed).toBe(true);
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
   });
 });
 
@@ -673,36 +829,46 @@ it.skipIf(!canBuildNative)(
       timeout: 240_000,
     });
 
-    await expect(ComputerUseBridge.launch({ appPath })).rejects.toMatchObject({
+    const stateDir = runDirectory();
+    const socketPath = join(stateDir, "helper.sock");
+    await expect(
+      ComputerUseBridge.launch({
+        appPath,
+        socketPath,
+        launcher: () => {
+          throw new Error("unexpected launch");
+        },
+      }),
+    ).rejects.toMatchObject({
       code: "invalid_helper_bundle",
     });
 
-    let stateDir = "";
     let helperExit: Promise<unknown[]> | undefined;
+    const launcher = rs.fn(() => {
+      const child = spawn(
+        "/bin/sh",
+        [
+          "-c",
+          '"$@" & server=$!; wait "$server"',
+          "rome-native-test",
+          join(appPath, "Contents/MacOS/RomeComputerUse"),
+          "--self-test-server",
+          stateDir,
+        ],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      helperExit = once(child, "exit");
+      child.stderr?.on("data", (data) => process.stderr.write(data));
+    });
     const launch = (options?: Partial<LaunchOptions>) =>
       ComputerUseBridge.launch({
         appPath,
         includeAccess: true,
         locale: "ja-JP",
         ...options,
+        socketPath,
         verifyBundle: () => {},
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-          const child = spawn(
-            "/bin/sh",
-            [
-              "-c",
-              '"$@" & server=$!; wait "$server"',
-              "rome-native-test",
-              join(appPath, "Contents/MacOS/RomeComputerUse"),
-              "--self-test-server",
-              stateDir,
-            ],
-            { stdio: ["ignore", "ignore", "pipe"] },
-          );
-          helperExit = once(child, "exit");
-          child.stderr?.on("data", (data) => process.stderr.write(data));
-        },
+        launcher,
       });
 
     const bridge = await launch();
@@ -711,14 +877,23 @@ it.skipIf(!canBuildNative)(
     expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
     expect(await bridge.accessStatus()).toEqual(bridge.initialAccess);
     expect(await bridge.openPermissionGuide()).toEqual({ status: "authorized", revision: 1 });
-    expect(existsSync(join(stateDir, "bootstrap.json"))).toBe(false);
     await expect(bridge.windows()).rejects.toMatchObject({
       code: "desktop_disabled",
       retryable: false,
     });
+    // A second host joins the same helper process without starting another.
+    const second = await launch();
+    cleanups.push(() => second.close());
+    expect(launcher).toHaveBeenCalledTimes(1);
+    expect(second.helperPid).toBe(bridge.helperPid);
+    expect(second.instanceId).toBe(bridge.instanceId);
     bridge.close();
-    expect(existsSync(stateDir)).toBe(false);
+    expect(await second.accessStatus()).toEqual(second.initialAccess);
+    second.close();
+    // With no host and no window left, the helper exits and removes its socket.
     expect(await helperExit).toEqual([0, null]);
+    expect(existsSync(socketPath)).toBe(false);
+    expect(existsSync(stateDir)).toBe(true);
 
     rs.stubEnv("HOME", root);
     cleanups.push(() => rs.unstubAllEnvs());
@@ -735,6 +910,7 @@ it.skipIf(!canBuildNative)(
       error: { code: "desktop_disabled" },
     });
     operation.release();
+    expect(launcher).toHaveBeenCalledTimes(2);
     host.disconnect();
     expect(await helperExit).toEqual([0, null]);
   },

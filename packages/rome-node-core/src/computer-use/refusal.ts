@@ -28,6 +28,10 @@ const unavailable: Record<string, string> = {
   gateway_unavailable: "Check the device connection and continue in chat while it is offline.",
   connection_closed: "Reconnect the Mac and observe its current window state before continuing.",
   console_unavailable: "Ask the person to unlock the Mac and return to their desktop.",
+  queue_timeout:
+    "The Mac could not start this request in time. Try again when the other window calls finish.",
+  helper_outdated:
+    "The Mac is updating Computer Use while another chat still holds a window. Continue in chat and try again in a few minutes.",
   too_many_sessions: "Unbind a window you no longer need before opening another session.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
   output_too_large: "Observe a smaller part of the window or omit the screenshot.",

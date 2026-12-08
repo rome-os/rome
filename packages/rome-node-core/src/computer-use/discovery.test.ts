@@ -65,3 +65,18 @@ it("falls through to the platform package when the non-strict bundled and staged
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it("reports a missing explicit source before resolving the shared destination", async () => {
+  const home = await mkdtemp(join(tmpdir(), "rome-cu-missing-"));
+  try {
+    const stage = rs.fn();
+    await expect(
+      discoverHelper({ platform: "darwin", envPath: join(home, "missing.app"), stage }),
+    ).rejects.toMatchObject({
+      code: "computer_use_helper_missing",
+    });
+    expect(stage).not.toHaveBeenCalled();
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

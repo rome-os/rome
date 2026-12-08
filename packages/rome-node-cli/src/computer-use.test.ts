@@ -53,7 +53,7 @@ function run(args: string[], discoveryError?: string, platform = process.platfor
         "bin/rome-node.js",
         ...args,
       ],
-      { encoding: "utf8", timeout: 5000 },
+      { encoding: "utf8", timeout: 5000, env: { ...process.env, HOME: home } },
     );
     return {
       ...result,

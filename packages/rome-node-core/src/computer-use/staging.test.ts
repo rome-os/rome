@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "@rstest/core";
@@ -10,7 +10,7 @@ import { APP_NAME, stagedHelperPath } from "./launch.js";
 // Each child loads its own copy of the module, as Desktop and rome-node do.
 const runChild = `
 import * as fs from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 const [modulePath, homeDir, templatePath, mode] = process.argv.slice(1);
@@ -25,7 +25,7 @@ if (native) {
     process.exit(43);
   })();
 }
-const ok = await stageComputerUseHelper({
+const options = {
   platform: "darwin", homeDir, templatePath, log: console,
   async execFile(tool, args) {
     const path = args.at(-1);
@@ -46,8 +46,20 @@ const ok = await stageComputerUseHelper({
     await fs.rename(source, destination);
     await fs.appendFile(join(homeDir, "published"), templatePath + "\\n");
   },
-});
-process.exitCode = ok ? 0 : 1;
+};
+if (mode === "explicit" || mode === "applications") {
+  const { discoverHelper } = await import(new URL("./discovery.js", pathToFileURL(modulePath)));
+  const stagedAppPath = join(homeDir, ".rome-computer-use", "Rome Computer Use.app");
+  const selected = await discoverHelper({
+    platform: "darwin", stagedAppPath, platformApp: () => undefined,
+    envPath: mode === "explicit" ? templatePath : undefined,
+    applications: [dirname(templatePath)],
+    stage: source => stageComputerUseHelper({ ...options, ...source }),
+  });
+  process.exitCode = selected === stagedAppPath ? 0 : 1;
+} else {
+  process.exitCode = await stageComputerUseHelper(options) ? 0 : 1;
+}
 `;
 
 function fixture(home: string) {
@@ -90,7 +102,10 @@ it("serializes independent stagers, refuses downgrades and retains the signed co
     await Promise.all([run(template), run(template)]);
     const inode = (await fs.stat(staged)).ino;
     await run(await candidate("same", 19, "b".repeat(40)));
-    await run(await candidate("older", 9, "b".repeat(40)));
+    const older = await candidate("older", 9, "b".repeat(40));
+    await run(older);
+    await run(older, "explicit");
+    await run(older, "applications");
     const failure = await run(await candidate("upgrade", 20, "c".repeat(40)), "fail");
     expect(failure.stderr).toContain("Injected swap failure");
     const invalid = await run(await candidate("unsigned", 21, "invalid"));
@@ -134,3 +149,21 @@ done
     }
   },
 );
+
+it("resolves the service bundle from the account home even when HOME points to a different profile", async () => {
+  const home = await fs.mkdtemp(join(tmpdir(), "rome-stage-home-"));
+  try {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'import { stagedHelperPath } from "./dist/computer-use/launch.js"; console.log(stagedHelperPath())',
+      ],
+      { env: { ...process.env, HOME: home, NODE_ENV: "production" } },
+    );
+    expect(stdout.trim()).toBe(stagedHelperPath(await fs.realpath(userInfo().homedir)));
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

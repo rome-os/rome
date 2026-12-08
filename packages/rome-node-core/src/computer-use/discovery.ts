@@ -76,7 +76,7 @@ function helperSource({
   envPath = process.env.ROME_NODE_COMPUTER_USE_HELPER,
   bundledAppPath,
   strictBundledAppPath = false,
-  stagedAppPath = stagedHelperPath(),
+  stagedAppPath,
   platformApp = resolvePlatformApp,
 }: Partial<DiscoveryOptions>): { path: string; template?: string } {
   if (platform !== "darwin") throw new ComputerUseError("computer_use_unsupported_platform");
@@ -98,26 +98,34 @@ function helperSource({
     throw new ComputerUseError("invalid_helper_bundle");
   }
 
+  const stagePath = () => (stagedAppPath === undefined ? stagedHelperPath() : stagedAppPath);
+  function source(app: string) {
+    const destination = stagePath();
+    return destination && destination !== app
+      ? { path: destination, template: app }
+      : { path: app };
+  }
+
   if (envPath !== undefined) {
     const app = installed(envPath);
-    if (app) return { path: app };
+    if (app) return source(app);
     throw new ComputerUseError("computer_use_helper_missing");
   }
   if (bundledAppPath !== undefined) {
     const app = installed(bundledAppPath);
-    if (app) return { path: app };
+    if (app) return source(app);
   }
   const optionalApp = platformApp();
   if (optionalApp !== undefined) {
     const app = installed(optionalApp);
-    if (app) return stagedAppPath ? { path: stagedAppPath, template: app } : { path: app };
+    if (app) return source(app);
   }
-  if (stagedAppPath !== null && hasUsableStagedHelper(stagedAppPath))
-    return { path: stagedAppPath };
   for (const directory of applications) {
     const app = installed(join(directory, APP_NAME));
-    if (app) return { path: app };
+    if (app) return source(app);
   }
+  const staged = stagePath();
+  if (staged && hasUsableStagedHelper(staged)) return { path: staged };
   throw new ComputerUseError("computer_use_helper_missing");
 }
 

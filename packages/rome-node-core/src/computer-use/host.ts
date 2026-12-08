@@ -33,7 +33,7 @@ import {
 // the macOS permissions are the opt-in, and the device switch turns every remote
 // action off. The person stops an agent by stopping its conversation.
 
-/** A session with no call for this long ends. A helper with no session exits after it too. */
+/** A session with no call for this long ends. A host with no session leaves the shared helper after it too. */
 const IDLE_MS = 3 * 60_000;
 const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
@@ -103,7 +103,10 @@ interface HostDeps extends HelperOptions {
   now: () => number;
 }
 
-/** The running helper. It lives while a session is open, or briefly before the first bind. */
+/**
+ * This host's connection to the Mac user's one helper. It stays open while a session is open,
+ * or briefly before the first bind. The helper exits once no host stays connected.
+ */
 interface Helper {
   idleSince?: number;
   bridge: Bridge;
@@ -503,7 +506,7 @@ export class ComputerUseHost {
     return success({ ended });
   }
 
-  /** The connection to Rome ended: every session ends, and the helper with them. */
+  /** The connection to Rome ended: this host's sessions end. Other hosts keep theirs. */
   disconnect(): void {
     this.connection += 1;
     for (const item of this.waiting) item.cancel();
@@ -597,7 +600,10 @@ export class ComputerUseHost {
     return helper;
   }
 
-  /** Starts the helper. A connection that ended during a wait closes it and installs nothing. */
+  /**
+   * Joins the shared helper, starting it when none runs. A Rome connection that ended during a
+   * wait closes only this late helper connection and publishes nothing.
+   */
   private async launch(connection: number): Promise<Helper> {
     const appPath = await this.findHelper();
     if (connection !== this.connection) throw new ComputerUseError("connection_closed");
@@ -754,7 +760,10 @@ export class ComputerUseHost {
     ).unref();
   }
 
-  /** Ends every session and the helper. The last permission check stays, so status reads need no new probe. */
+  /**
+   * Ends this host's sessions by leaving the shared helper. The last permission check stays, so
+   * status reads need no new probe.
+   */
   private closeHelper(): void {
     for (const [id, session] of this.sessions) this.forget(id, session);
     const helper = this.helper;

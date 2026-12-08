@@ -36,6 +36,7 @@ extension Peer {
 extension Windows {
     func response(to request: Request) throws -> Data {
         try request.validateWindowFields()
+        if let pages = request.blockedPages { protect(pages) }
         let args = request.params
         let result: [String: Any]
         var image: Wire.Image?
@@ -102,10 +103,9 @@ private final class ExecutionReplies: @unchecked Sendable {
     private var terminalReason: String?
 
     func read(_ channel: Connection, interrupted: @escaping @Sendable () -> Void) {
-        var reason = "connection_closed"
         defer {
             condition.lock()
-            terminalReason = reason
+            terminalReason = "connection_closed"
             condition.broadcast()
             condition.unlock()
         }
@@ -116,8 +116,7 @@ private final class ExecutionReplies: @unchecked Sendable {
                     // The waiting act may lead to teardown. Write the host notice
                     // before waking it, and keep this distinct from a lost child.
                     interrupted()
-                    reason = "capture_ended"
-                    return
+                    continue
                 }
                 let header = try readBytes(channel.fd, count: 8)
                 let (metadata, binary) = try Wire.lengths(header, request: false)
@@ -175,7 +174,9 @@ final class ExecutionHandoff: Sendable {
         if listener.state.intact { rmdir(listener.state.path) }
     }
 
-    static func start(admission: Admission, connection: Connection, blockedPages: BlockedPages) throws -> ExecutionHandoff {
+    // Each forwarded request carries the connected hosts' protected pages, so the child starts with none.
+    static func start(admission: Admission, live: @escaping @Sendable () throws -> Void,
+                      onCaptureEnd: @escaping @Sendable () -> Void) throws -> ExecutionHandoff {
         let path = "/private/tmp/rome-execution-" + UUID().uuidString
         guard mkdir(path, 0o700) == 0 else { throw Failure("socket_unavailable") }
         do {
@@ -186,11 +187,11 @@ final class ExecutionHandoff: Sendable {
                 configuration.activates = false
                 configuration.addsToRecentItems = false
                 configuration.promptsUserIfNeeded = false
-                configuration.arguments = ["--execute-approved", path, String(getpid())] + blockedPages.arguments
+                configuration.arguments = ["--execute-approved", path, String(getpid())]
                 let launched = DispatchSemaphore(value: 0)
                 var childPID: pid_t?
                 try admission.check()
-                try connection.verify()
+                try live()
                 NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, _ in
                     childPID = app?.processIdentifier
                     launched.signal()
@@ -202,7 +203,7 @@ final class ExecutionHandoff: Sendable {
                 let channel = try Connection(fd: fd, listener: listener, peer: peer, admission: admission)
                 try peer.requireSameHelper()
                 try admission.check()
-                try connection.verify()
+                try live()
                 try channel.sendNow(greeting)
                 var timeout = timeval(tv_sec: 3, tv_usec: 0)
                 guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
@@ -212,9 +213,7 @@ final class ExecutionHandoff: Sendable {
                 else { throw Failure("socket_unavailable") }
                 // Closing the proxy seals input immediately. Stop confirmation also waits for the child to exit.
                 admission.setExecutionHelperRunning(true)
-                return ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: {
-                    connection.notifyCaptureEnd()
-                }) {
+                return ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: onCaptureEnd) {
                     admission.setExecutionHelperRunning(false)
                 }
             } catch {
@@ -359,8 +358,9 @@ final class ExecutionHandoff: Sendable {
                 let message = withUnsafeBytes(of: &count) { Data($0) } + frame
                 do { try windows.whileCaptureRunning { try channel.send(message) } }
                 catch let failure as Failure where failure.code == "capture_ended" {
-                    // The delegate writes the terminal notice. Keep the child alive
-                    // until its parent receives it and closes the private socket.
+                    // The notice ends sessions. The per-request failure completes this call on the reusable channel.
+                    let rejected = try Wire.failure(request, failure)
+                    try channel.send(Data(repeating: 0xff, count: 4) + rejected)
                 }
             }
         }

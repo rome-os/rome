@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import * as files from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { setTimeout as delay } from "node:timers/promises";
+import { withHelperLock } from "./shared-helper.js";
 import { APP_NAME, RELEASE_SIGNING_REQUIREMENT, stagedHelperPath } from "./launch.js";
 
 const lsregister =
@@ -12,7 +12,6 @@ const lsregister =
 const stagingPrefix = ".Rome Computer Use.staging-";
 const backupPrefix = ".Rome Computer Use.old-";
 const executable = "Contents/MacOS/RomeComputerUse";
-const DARWIN_O_EXLOCK = 0x20;
 const defaultStaleCleanupMs = 5 * 60_000;
 
 const execFileAsync = promisify(nodeExecFile);
@@ -227,46 +226,7 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
   const parentInfo = await ownedDirectory(parent);
   if ((parentInfo.mode & 0o7777) !== 0o755) await fs.chmod(parent, 0o755);
 
-  const lockPath = join(parent, ".staging.lock");
-  const deadline = Date.now() + 120_000;
-  // Darwin's O_EXLOCK attaches the flock to the open file description, shared across spawn.
-  const darwin = process.platform === "darwin";
-  const flags = constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW;
-  async function acquire() {
-    for (;;) {
-      try {
-        return await files.open(
-          lockPath,
-          flags | (darwin ? DARWIN_O_EXLOCK | constants.O_NONBLOCK : 0),
-          0o600,
-        );
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EAGAIN" || Date.now() >= deadline)
-          throw error;
-        await delay(50);
-      }
-    }
-  }
-  const handle = await acquire();
-  let lock: import("node:sqlite").DatabaseSync | undefined;
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.uid !== uid || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600) {
-      throw new Error("Unsafe staging lock");
-    }
-    if (!darwin) {
-      const { DatabaseSync } = await import("node:sqlite");
-      lock = new DatabaseSync(lockPath);
-      for (;;) {
-        try {
-          lock.exec("BEGIN IMMEDIATE");
-          break;
-        } catch (error) {
-          if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw error;
-          await delay(50);
-        }
-      }
-    }
+  return withHelperLock(parent, async (lockFd) => {
     const existing = await fs.lstat(stagedPath).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
       throw error;
@@ -276,7 +236,7 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     }
 
     try {
-      await syncBundle(Boolean(existing), handle.fd);
+      await syncBundle(Boolean(existing), lockFd);
     } catch (error) {
       if (!existing) throw error;
       try {
@@ -311,8 +271,5 @@ async function syncHelper(options: StagingOptions, stagedPath: string): Promise<
     }
     await execFile(lsregister, ["-f", stagedPath]);
     return true;
-  } finally {
-    lock?.close();
-    await handle.close();
-  }
+  });
 }

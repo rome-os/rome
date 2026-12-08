@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, rstest } from "@rstest/core";
+import { afterAll, afterEach, beforeAll, describe, expect, it, rstest } from "@rstest/core";
 import * as crypto from "node:crypto" with { rstest: "importActual" };
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -31,6 +31,17 @@ rstest.mock("node:crypto", () => ({
     onScryptStarted?.();
   },
 }));
+
+let helperHome: string;
+beforeAll(async () => {
+  helperHome = await mkdtemp(join(tmpdir(), "rome-web-host-home-"));
+  rstest.stubEnv("HOME", helperHome);
+  rstest.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", join(helperHome, "missing.app"));
+});
+afterAll(async () => {
+  rstest.unstubAllEnvs();
+  await rm(helperHome, { recursive: true, force: true });
+});
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {

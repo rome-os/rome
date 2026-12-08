@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@rstest/core";
-import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
 import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
@@ -7,14 +6,12 @@ import {
   type Step,
   type ActParams,
   ComputerUseError,
-  createProof,
   makeRequest,
   type Method,
   parseResponse,
   type RequestParams,
   requestParams,
   type Results,
-  verifyProof,
 } from "./protocol.js";
 
 const binding = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -38,7 +35,13 @@ const tree = {
 };
 
 const params: RequestParams = {
-  hello: { nonce: mac, proof: mac, locale: "ja-JP", includeAccess: true },
+  hello: {
+    locale: "ja-JP",
+    includeAccess: true,
+    sessionApi: 5,
+    blockedPages: ["https://rome.example.org", "--block-browsers"],
+    build: 4,
+  },
   access_status: { afterRevision: 1 },
   open_permission_guide: undefined,
   windows: { application: "Notes" },
@@ -49,7 +52,7 @@ const params: RequestParams = {
 };
 
 const results = {
-  hello: { instance, helperPid: 123, helperProof: mac, locale: "ja" },
+  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 5, build: 4 },
   access_status: { revision: 2, status: "authorized" },
   open_permission_guide: {
     revision: 1,
@@ -70,14 +73,16 @@ const results = {
 
 const invalidParams = {
   hello: [
-    { nonce: mac.replace("/", "_"), proof: mac },
-    { nonce: mac.slice(0, -1), proof: mac },
-    { nonce: mac, proof: mac, source: "Unverified" },
-    { nonce: mac, proof: mac, locale: 123 },
-    { nonce: mac, proof: mac, includeAccess: "true" },
-    { nonce: mac, proof: mac, paused: 1 },
-    { nonce: mac, proof: mac, consentMode: "session_only" },
-    { nonce: mac, proof: mac, scope: { scopeId: "chat" } },
+    { nonce: mac, proof: mac },
+    { source: "Unverified" },
+    { locale: 123 },
+    { includeAccess: "true" },
+    { paused: 1 },
+    { consentMode: "session_only" },
+    { scope: { scopeId: "chat" } },
+    { build: 0 },
+    { blockedPages: "https://rome.example.org" },
+    { blockedPages: [""] },
   ],
   access_status: [{}, { afterRevision: 0 }],
   open_permission_guide: [{}, null],
@@ -104,7 +109,8 @@ const invalidResults = {
     { ...results.hello, helperPid: -1 },
     { ...results.hello, access: { status: "authorized" } },
     { ...results.hello, instance: 123 },
-    { ...results.hello, helperProof: "short" },
+    { ...results.hello, helperProof: mac },
+    { ...results.hello, build: 0 },
     { ...results.hello, auth: "session" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
@@ -283,27 +289,6 @@ describe("Computer Use v1 protocol", () => {
       actionOutcomeUnknown: true,
     });
   });
-});
-
-it("authenticates both roles with the exact v1 HMAC transcript", () => {
-  const secret = Buffer.alloc(32, 0xa1);
-  const nonce = Buffer.alloc(32, 0xb2);
-  const context = { secret, nonce, hostPid: 12 };
-  const b64 = nonce.toString("base64");
-  const expected = (transcript: string) =>
-    createHmac("sha256", secret).update(transcript).digest("base64");
-  const host = createProof(context, "host");
-  const helper = createProof(context, "helper", 34, instance);
-  expect(host).toBe(expected(`rome-computer-use-v1\nhost\n12\n${b64}`));
-  expect(helper).toBe(expected(`rome-computer-use-v1\nhelper\n12\n34\n${b64}\n${instance}`));
-  expect(verifyProof(host, context, "host")).toBe(true);
-  expect(verifyProof(helper, context, "helper", 34, instance)).toBe(true);
-  expect(verifyProof(host, context, "helper", 34, instance)).toBe(false);
-  expect(verifyProof(helper, context, "helper", 34, binding)).toBe(false);
-  expect(verifyProof(helper, context, "helper", 35, instance)).toBe(false);
-  expect(verifyProof(host, { ...context, hostPid: 13 }, "host")).toBe(false);
-  expect(verifyProof(host, { ...context, secret: Buffer.alloc(32) }, "host")).toBe(false);
-  expect(verifyProof("not-base64", context, "host")).toBe(false);
 });
 
 it("serializes hello", () => {

@@ -1,5 +1,4 @@
 import CoreGraphics
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -30,12 +29,15 @@ struct Request: Decodable {
     let id: String
     let method: String
     let params: Parameters?
+    let queueWaitMs: Int?
     let budgetMs: Int?
+    /// Set by the serving helper: the connection-scoped owner and every host's protected pages.
     let owner: String?
+    let blockedPages: [String]?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, budgetMs
+        case v, id, method, params, includeOccluder, owner, budgetMs, blockedPages, queueWaitMs
     }
 
     struct Field: CodingKey {
@@ -66,8 +68,11 @@ struct Request: Decodable {
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        queueWaitMs = try fields.decodeIfPresent(Int.self, forKey: .queueWaitMs)
+        if let queueWaitMs, !(1...60_000).contains(queueWaitMs) { throw Failure("invalid_request") }
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
+        blockedPages = try fields.decodeIfPresent([String].self, forKey: .blockedPages)
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
@@ -82,8 +87,6 @@ struct Request: Decodable {
 
     struct Parameters: Decodable {
         let afterRevision: Int?
-        let nonce: String?
-        let proof: String?
         let application: String?
         let window: UInt32?
         let binding: String?
@@ -134,6 +137,9 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
+    let blockedPages: [String]
+    /** The lowest helper build the host's staged copy holds, if it read one. */
+    let build: Int?
 
     private struct Envelope: Decodable {
         let params: Options
@@ -143,6 +149,8 @@ struct Hello {
         let sessionApi: Int?
         let locale: String?
         let includeAccess: Bool?
+        let blockedPages: [String]?
+        let build: Int?
     }
 
     init(_ data: Data, preferred: [String]) throws {
@@ -152,6 +160,11 @@ struct Hello {
         guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
+        let pages = options.blockedPages ?? []
+        guard pages.count <= 256, pages.allSatisfy({ (1...2048).contains($0.utf8.count) }),
+              (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
+        blockedPages = pages
+        build = options.build
     }
 }
 
@@ -241,24 +254,5 @@ enum Wire {
             self.width = width
             self.height = height
         }
-    }
-}
-
-struct Handshake {
-    let key: SymmetricKey
-    let host: pid_t
-
-    private func message(_ fields: [String]) -> Data {
-        Data((["rome-computer-use-v1"] + fields).joined(separator: "\n").utf8)
-    }
-
-    func verifyHost(_ proof: Data, nonce: Data) -> Bool {
-        nonce.count == 32 && proof.count == 32 && HMAC<SHA256>.isValidAuthenticationCode(
-            proof, authenticating: message(["host", String(host), nonce.base64EncodedString()]), using: key)
-    }
-
-    func helperProof(helper: pid_t, nonce: Data, instance: String) -> Data {
-        let payload = message(["helper", String(host), String(helper), nonce.base64EncodedString(), instance])
-        return Data(HMAC<SHA256>.authenticationCode(for: payload, using: key))
     }
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -54,6 +54,8 @@ async function listen(server: ReturnType<typeof createServer>) {
 /** `prepare` runs on the configuration directory before the daemon starts. */
 async function fixture(prepare?: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "rome-node-daemon-"));
+  rs.stubEnv("HOME", directory);
+  cleanup.push(async () => rs.unstubAllEnvs());
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const token = `romedev_${"a".repeat(43)}`;
   const gateway = createServer();
@@ -86,6 +88,9 @@ async function fixture(prepare?: (directory: string) => Promise<void>) {
       }
       return true;
     },
+    undefined,
+    // Never discover the Mac's installed helper: starting it would reach the user's launchd domain.
+    { strictBundledAppPath: true },
   );
   cleanup.push(async () => executor.disconnect());
   sockets.on("connection", (socket) =>

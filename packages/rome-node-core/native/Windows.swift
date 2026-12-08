@@ -419,7 +419,7 @@ final class WindowBindings<Context> {
 
     init(pointer: any PointerOverlayControlling = VirtualPointer()) { self.pointer = pointer }
 
-    let captures = CaptureGroup()
+    private(set) var captures = CaptureGroup()
     var count: Int { bindings.count }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
 
@@ -441,7 +441,7 @@ final class WindowBindings<Context> {
         try check()
         let id = UUID().uuidString
         let group = captures
-        let capture = try makeCapture { if group.interrupt(id) { onEnd(id) } }
+        let capture = try makeCapture { _ = group.interrupt(id) { onEnd(id) } }
         try group.register(id)
         do {
             try capture.start(check: check)
@@ -493,6 +493,7 @@ final class WindowBindings<Context> {
         pointer.hideAll()
         for value in previous.values { captures.release(value.id) }
         for value in previous.values { value.capture.stop() }
+        captures = CaptureGroup()
     }
 }
 
@@ -519,11 +520,13 @@ final class Windows: @unchecked Sendable {
     var bindingCount: Int { bindings.count }
     let access: DesktopAccess
     private let verifySession: () throws -> Void
+    // The caller of the current request. A closed connection stops its work at the next check.
+    private var verifyCaller: (() throws -> Void)?
     private var actionDeadline = TimeInterval.infinity
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let onRevocation: @Sendable (Int) -> Void
-    private let blockedPages: BlockedPages
+    private var blockedPages: BlockedPages
     private let accessibilityGranted: () -> Bool
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
@@ -541,14 +544,32 @@ final class Windows: @unchecked Sendable {
     }
 
     func stopAll() { bindings.stopAll() }
-    func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T { try bindings.captures.whileRunning(body) }
+    func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T {
+        let group = bindings.captures
+        do { return try group.whileRunning(body) }
+        catch let failure as Failure where failure.code == "capture_ended" {
+            group.waitForNotification()
+            throw failure
+        }
+    }
 
-    // Only the serial window worker installs an execution, for the duration of one request.
-    func withExecution<T>(_ execution: SessionPermissions.Execution?, _ operation: () throws -> T) throws -> T {
+    // Only the serial window worker installs an execution and a caller, for the duration of one request.
+    func withExecution<T>(_ execution: SessionPermissions.Execution?, caller: (() throws -> Void)? = nil,
+                          _ operation: () throws -> T) throws -> T {
         self.execution = execution
-        defer { self.execution = nil }
+        verifyCaller = caller
+        defer {
+            self.execution = nil
+            verifyCaller = nil
+        }
+        try caller?()
         try execution?.whileCurrent {}
         return try operation()
+    }
+
+    /// Every connected host's pages stay protected from any window session.
+    func protect(_ pages: [String]) {
+        if pages != blockedPages.arguments { blockedPages = BlockedPages(pages) }
     }
 
     private func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
@@ -566,6 +587,7 @@ final class Windows: @unchecked Sendable {
         try bindings.captures.whileRunning {}
         guard ProcessInfo.processInfo.systemUptime < actionDeadline else { throw Failure("action_outcome_unknown") }
         try verifySession()
+        try verifyCaller?()
         try execution?.whileCurrent {}
     }
 
@@ -733,11 +755,17 @@ final class Windows: @unchecked Sendable {
         try requireAllowed(match)
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
+        let group = bindings.captures
         let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner, makeCapture: {
             try ScreenControlCapture(filter: filter, onEnd: $0)
         }, onEnd: { [weak self, worker, onRevocation] _ in
+            // Queue cleanup before notifying hosts so a bind sent after the notice sees a fresh group.
+            worker.async { [weak self] in
+                group.waitForNotification()
+                guard let self, self.bindings.captures === group else { return }
+                self.stopAll()
+            }
             onRevocation(0)
-            worker.async { [weak self] in self?.stopAll() }
         }, check: { [self] in
             try checkCaptureAccess(match)
         })

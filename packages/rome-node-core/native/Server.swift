@@ -3,18 +3,18 @@ import Foundation
 
 final class Admission: @unchecked Sendable {
     private let lock = NSLock()
-    private var active = false
+    private var active = 0
     private var hasBinding = false
     private var executionHelperRunning = false
     private var reason: String?
     private var exiting = false
     private var onStop: (@Sendable () -> Void)?
 
+    /// Window calls from every connection wait their turn on the window worker, so none is refused as busy.
     func begin() throws {
         try lock.withLock {
             if let reason { throw Failure(reason) }
-            guard !active else { throw Failure("busy") }
-            active = true
+            active += 1
         }
     }
 
@@ -24,14 +24,16 @@ final class Admission: @unchecked Sendable {
         }
     }
 
-    func finish(hasBinding: Bool) {
+    func finish(hasBinding: Bool? = nil) {
         lock.withLock {
-            self.hasBinding = hasBinding
-            active = false
+            if let hasBinding { self.hasBinding = hasBinding }
+            active = max(0, active - 1)
         }
     }
 
-    var needsAccessCheck: Bool { lock.withLock { reason == nil && (active || hasBinding) } }
+    var needsAccessCheck: Bool { lock.withLock { reason == nil && (active > 0 || hasBinding) } }
+    /** No window call runs or waits and no window is bound. */
+    var idle: Bool { lock.withLock { active == 0 && !hasBinding } }
 
     func setExecutionHelperRunning(_ running: Bool) {
         lock.withLock { executionHelperRunning = running }
@@ -80,7 +82,7 @@ final class Admission: @unchecked Sendable {
     }
 
     private func statusLocked() -> [String: Any] {
-        var status: [String: Any] = ["stop": reason == nil ? "running" : (active || hasBinding || executionHelperRunning) ? "cancel_requested" : "stop_confirmed"]
+        var status: [String: Any] = ["stop": reason == nil ? "running" : (active > 0 || hasBinding || executionHelperRunning) ? "cancel_requested" : "stop_confirmed"]
         status["reason"] = reason
         return status
     }
@@ -137,7 +139,7 @@ final class Listener: Sendable {
     let socket: FileIdentity
     let fd: Int32
 
-    init(state: StateDirectory) throws {
+    init(state: StateDirectory, backlog: Int32 = 1) throws {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure("socket_unavailable") }
         do {
@@ -147,7 +149,7 @@ final class Listener: Sendable {
                 throw Failure("socket_unavailable")
             }
             guard let socket = state.socketIdentity() else { throw Failure("unsafe_state_directory") }
-            guard listen(fd, 1) == 0 else {
+            guard listen(fd, backlog) == 0 else {
                 if state.socketIdentity() == socket { unlinkat(state.fd, "helper.sock", 0) }
                 throw Failure("socket_unavailable")
             }
@@ -167,6 +169,22 @@ final class Listener: Sendable {
     }
 
     var intact: Bool { state.socketIdentity() == socket }
+
+    /// Waits up to the interval for one connection of any peer. The caller checks who it is.
+    func next(waiting milliseconds: Int32) -> Int32? {
+        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&event, 1, milliseconds) > 0, event.revents & Int16(POLLIN) != 0 else { return nil }
+        let peer = Darwin.accept(fd, nil, nil)
+        return peer >= 0 ? peer : nil
+    }
+
+    /// Drain a connection already waiting at the idle cutoff, or withdraw the socket before committing to exit.
+    func lastConnectionOrClose() -> Int32? {
+        if let peer = next(waiting: 0) { return peer }
+        removeSocket()
+        shutdown(fd, SHUT_RDWR)
+        return nil
+    }
 
     func acceptHost(_ host: ProcessIdentity, admission: Admission, signed: Bool) throws -> (Int32, Peer) {
         let deadline = DispatchTime.now() + .seconds(10)
@@ -294,212 +312,6 @@ final class Connection: @unchecked Sendable {
             guard (try? self.verify()) != nil else { return }
             do { try sendBytes(self.fd, frame) }
             catch { self.end(); shutdown(self.fd, SHUT_RDWR) }
-        }
-    }
-}
-
-func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
-           admission: Admission, desktop: DesktopSession?,
-           blockedPages: BlockedPages = BlockedPages(),
-           permissionChecks: PermissionChecks? = nil,
-           accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
-           worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
-    defer { listener.removeSocket() }
-    let (fd, peer) = try listener.acceptHost(host, admission: admission, signed: desktop != nil)
-    let connection = try Connection(fd: fd, listener: listener, peer: peer, admission: admission)
-    defer { connection.end() }
-
-    let watchdogQueue = DispatchQueue(label: "rome.computer-use.watchdog", qos: .userInitiated)
-    func watch(on queue: DispatchQueue = watchdogQueue, every interval: DispatchTimeInterval = .milliseconds(100),
-               leeway: DispatchTimeInterval = .milliseconds(10), _ check: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.setEventHandler(handler: check)
-        timer.schedule(deadline: .now(), repeating: interval, leeway: leeway)
-        timer.resume()
-        return timer
-    }
-
-    let handshakeDeadline = DispatchTime.now() + .seconds(5)
-    let instance = UUID().uuidString
-    let helper = getpid()
-    func identity(_ request: Request) -> [String: Any]? {
-        guard request.v == 1, let rawNonce = request.params?.nonce, let nonce = Data(base64Encoded: rawNonce),
-              let rawProof = request.params?.proof, let proof = Data(base64Encoded: rawProof),
-              handshake.verifyHost(proof, nonce: nonce) else { return nil }
-        return ["instance": instance, "helperPid": helper,
-                "helperProof": handshake.helperProof(helper: helper, nonce: nonce, instance: instance).base64EncodedString()]
-    }
-
-    func readHello() throws -> (Request, Data, [String: Any])? {
-        let timer = watch {
-            if DispatchTime.now() >= handshakeDeadline { connection.end() }
-            else { try? connection.verify() }
-        }
-        defer {
-            timer.cancel()
-            watchdogQueue.sync {}
-        }
-        let data = try connection.nextBody()
-        guard DispatchTime.now() < handshakeDeadline else { throw Failure("connection_closed") }
-        guard let request = try? Wire.request(data) else {
-            try connection.sendNow(Wire.failure(nil, "invalid_request"))
-            return nil
-        }
-        guard let identification = identity(request), request.method == "hello" else {
-            try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
-            return nil
-        }
-        return (request, data, identification)
-    }
-    guard let (first, data, identification) = try readHello() else { return }
-    let hello: Hello
-    do { hello = try Hello(data, preferred: Locale.preferredLanguages) }
-    catch {
-        try connection.sendNow(Wire.failure(first.id, (error as? Failure)?.code ?? "invalid_request"))
-        return
-    }
-    var result = identification
-    result["locale"] = hello.locale.rawValue
-    result["sessionApi"] = 5
-    // The host connected through its own launch secret, and the macOS permissions are the
-    // person's opt-in, so nobody approves the session. The person stops an agent by stopping
-    // its conversation, and the host ends the helper when no window stays bound.
-    if let desktop {
-        guard DispatchQueue.main.sync(execute: { desktop.consoleAvailable() }) else {
-            _ = admission.stop("console_unavailable")
-            try? sendBytes(fd, Wire.failure(first.id, "console_unavailable"))
-            return
-        }
-    }
-    let watchdog = watch { try? connection.verify() }
-    defer { watchdog.cancel() }
-    let access = DesktopAccess()
-    let windows = Windows(worker: worker, access: access, live: {
-        try connection.verify()
-        try admission.check()
-    }, blockedPages: blockedPages, onRevocation: { _ in
-        admission.updateBindings(false)
-        connection.notifyCaptureEnd()
-    })
-    let clearBindings: @Sendable () -> Void = { [weak windows] in
-        worker.async { [weak windows] in
-            windows?.stopAll()
-            admission.updateBindings(false)
-        }
-    }
-    let permissions = hello.includeAccess ? SessionPermissions(checks: permissionChecks ?? (desktop == nil ? .headless : .system),
-        locale: hello.locale, mayOpenGuide: true, live: {
-            try connection.verify()
-            try admission.check()
-        }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection, blockedPages: blockedPages) },
-        clearBindings: clearBindings, end: { reason in
-            if reason == "permissions_expired" { try? connection.send(Wire.failure(nil, reason)); connection.flush() }
-            connection.end(reason)
-        }) : nil
-    if let permissions { result["access"] = try permissions.start() }
-    defer { permissions?.close() }
-
-    // A console scan can block without delaying the transport watchdog.
-    let accessWatchdog = desktop != nil || permissions != nil ? DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated)) : nil
-    accessWatchdog?.setEventHandler {
-        guard (try? admission.check()) != nil else { return }
-        do {
-            if let permissions, try !permissions.checkLocalAccess() { return }
-            if desktop != nil, admission.needsAccessCheck { try access.check() }
-        } catch let failure as Failure where permissions != nil && failure.missingPermission != nil {
-            _ = permissions?.windowFailure(failure, from: nil)
-        }
-        catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }
-    }
-    accessWatchdog?.schedule(deadline: .now() + accessWatchdogInterval, repeating: accessWatchdogInterval, leeway: .milliseconds(100))
-    accessWatchdog?.resume()
-    defer { accessWatchdog?.cancel() }
-
-    admission.whenStopped { [weak permissions, weak connection] in
-        if admission.locallyStopped { connection?.end() }
-        permissions?.stopExecution()
-        clearBindings()
-    }
-    defer {
-        _ = admission.stop()
-        worker.sync { windows.stopAll(); admission.updateBindings(false) }
-        permissions?.waitForExecutionExit()
-        if admission.locallyStopped {
-            if admission.status()["stop"] as? String == "stop_confirmed" {
-                connection.notifyLocalStop()
-            }
-            connection.flush()
-            shutdown(fd, SHUT_WR)
-        }
-    }
-    try connection.sendNow(Wire.reply(first.id, result: result))
-    permissions?.monitor()
-
-    while true {
-        let request: Request
-        let body: Data
-        do { body = try connection.nextBody(); request = try Wire.request(body) }
-        catch let failure as Failure {
-            if failure.code == "invalid_request" {
-                try connection.send(Wire.failure(nil, failure.code))
-                continue
-            }
-            if failure.code != "connection_closed" {
-                _ = admission.stop()
-                try connection.send(Wire.failure(nil, failure.code))
-                connection.flush()
-            }
-            return
-        }
-
-        do {
-            guard request.v == 1 else { throw Failure("unsupported_version") }
-            switch request.method {
-            case "access_status", "open_permission_guide":
-                guard let permissions else { throw Failure("method_unavailable") }
-                try connection.verify()
-                try admission.check()
-                try permissions.respond(request, on: connection)
-            case "status":
-                var status = admission.status()
-                status["instance"] = instance
-                try connection.send(Wire.reply(request.id, result: status))
-            case "cancel", "stop":
-                let state = admission.stop()
-                try connection.send(Wire.reply(request.id, result: state))
-            case "windows", "bind", "unbind", "observe", "act":
-                let execution = try permissions?.execution(for: request.method)
-                guard desktop != nil else { throw Failure("desktop_disabled") }
-                try connection.verify()
-                try admission.begin()
-                worker.async {
-                    let response: Data?
-                    var count = windows.bindingCount
-                    do {
-                        if let executor = execution?.child {
-                            try execution?.whileCurrent {}
-                            (response, count) = try executor.execute(body)
-                        } else {
-                            response = try windows.withExecution(execution) { try windows.response(to: request) }
-                            count = windows.bindingCount
-                        }
-                    } catch {
-                        let failure = error as? Failure ?? Failure("internal_error")
-                        let reason = permissions?.windowFailure(failure, from: execution) ?? failure
-                        response = try? Wire.failure(request, reason)
-                        if execution?.child == nil { count = windows.bindingCount }
-                    }
-                    admission.finish(hasBinding: count != 0)
-                    if let response {
-                        try? windows.whileCaptureRunning { try connection.send(response) }
-                    }
-                }
-            default:
-                throw Failure("method_unavailable")
-            }
-        } catch let failure as Failure {
-            if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
-            try connection.send(Wire.failure(request.id, failure.code))
         }
     }
 }

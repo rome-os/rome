@@ -15,6 +15,7 @@ final class CaptureGroup: @unchecked Sendable {
     private let state = NSLock()
     private let dispatch = NSLock()
     private var members = Set<String>()
+    private let notification = DispatchGroup()
     private var interrupted = false
 
     func check() throws {
@@ -39,15 +40,22 @@ final class CaptureGroup: @unchecked Sendable {
 
     func release(_ id: String) { _ = state.withLock { members.remove(id) } }
 
-    func interrupt(_ id: String) -> Bool {
+    func waitForNotification() { notification.wait() }
+
+    func interrupt(_ id: String, notify: () -> Void = {}) -> Bool {
         let first = state.withLock {
             guard !interrupted, members.contains(id) else { return false }
+            notification.enter()
             interrupted = true
             return true
         }
         // Close admission before waiting for the dispatch already inside. Even a worker
         // that wins the dispatch lock ahead of the delegate now sees the interruption.
-        if first { dispatch.withLock {} }
+        if first {
+            dispatch.withLock {}
+            notify()
+            notification.leave()
+        }
         return first
     }
 }

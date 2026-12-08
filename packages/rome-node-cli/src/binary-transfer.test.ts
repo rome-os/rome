@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import { existsSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -157,6 +158,8 @@ async function fixture(computerUse = false) {
       cwd,
       env: {
         ...process.env,
+        HOME: directory,
+        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
         ROME_NODE_CONFIG_DIR: directory,
         ROME_NODE_DAEMON_PORT: String(port),
         ...(preload ? { NODE_OPTIONS: `--import=${preload}` } : {}),
@@ -201,7 +204,6 @@ async function fixture(computerUse = false) {
       undefined,
       testHelper?.preload,
       {
-        HOME: directory,
         ROME_NODE_COMPUTER_USE_HELPER: testHelper?.appPath ?? join(root, "missing.app"),
       },
     );
@@ -255,21 +257,31 @@ async function headlessHelper(root: string) {
   const executable = join(appPath, "Contents", "MacOS", "RomeComputerUse");
   await mkdir(join(appPath, "Contents", "MacOS"), { recursive: true });
   await writeFile(executable, "");
+  await writeFile(
+    join(appPath, "Contents/Info.plist"),
+    "<plist><dict><key>CFBundleVersion</key><string>6</string></dict></plist>",
+  );
   await chmod(executable, 0o700);
   const preload = join(root, "headless-helper.mjs");
+  // The run folder of the user's one helper. A short real path keeps the socket within its limit.
+  const runDirectory = await mkdtemp(
+    join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "rnh-"),
+  );
+  await chmod(runDirectory, 0o700);
+  cleanup.push(() => rm(runDirectory, { recursive: true, force: true }));
+  const socketPath = join(runDirectory, "helper.sock");
   const bridgeModule = pathToFileURL(resolve("../rome-node-core/dist/computer-use/bridge.js")).href;
   await writeFile(
     preload,
     `
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { ComputerUseBridge } from ${JSON.stringify(bridgeModule)};
 import { FrameDecoder, encodeFrame } from ${JSON.stringify(new URL("frames.js", bridgeModule).href)};
-import { ComputerUseError, createProof, verifyProof } from ${JSON.stringify(new URL("protocol.js", bridgeModule).href)};
 const discovery = new URL("discovery.js", ${JSON.stringify(bridgeModule)}).href;
 registerHooks({ load(url, context, next) {
   if (url !== discovery) return next(url, context);
@@ -286,10 +298,9 @@ registerHooks({ load(url, context, next) {
 }});
 const launch = ComputerUseBridge.launch.bind(ComputerUseBridge);
 ComputerUseBridge.launch = (options) => launch({
-  ...options, verifyBundle() {},
-  async launcher({ stateDir }) {
-    writeFileSync(${JSON.stringify(join(root, "helper-state-path"))}, stateDir);
-    const bootstrap = JSON.parse(readFileSync(join(stateDir, "bootstrap.json"), "utf8"));
+  ...options, verifyBundle() {}, socketPath: ${JSON.stringify(socketPath)},
+  async launcher({ socketPath }) {
+    writeFileSync(${JSON.stringify(join(root, "helper-socket-path"))}, socketPath);
     const instance = randomUUID();
     const bindings = new Map();
     const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
@@ -297,15 +308,15 @@ ComputerUseBridge.launch = (options) => launch({
     const tree = ['window', '1 AXWindow {"title":"private-ax-text"}', 'menuBar','2 AXMenuBarItem {"actions":["AXPress"]}', 'popups','3 AXSheet {}','  4 AXButton {"actions":["AXPress"]}'].join("\\n");
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
-      const decoder = new FrameDecoder(({ id, method, params, owner }) => () => {
+      const decoder = new FrameDecoder(({ id, method, params, owner, queueWaitMs }) => () => {
+        if (queueWaitMs) socket.write(encodeFrame({v:1,id,event:"started"}));
         let result;
         let body;
         const binding = params?.binding;
         switch (method) {
           case "hello": {
-            const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
-            if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { sessionApi: 5, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            if (params.nonce !== undefined || params.proof !== undefined) throw new Error("hello carries no launch secret");
+            result = { sessionApi: 5, build: 6, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
           case "windows": if (params?.application === "simulate-stop") {
@@ -363,7 +374,7 @@ ComputerUseBridge.launch = (options) => launch({
       });
       socket.on("data", (data) => decoder.push(data));
     });
-    const socketPath = join(stateDir, "helper.sock");
+    rmSync(socketPath, { force: true });
     server.listen(socketPath);
     await once(server, "listening");
     chmodSync(socketPath, 0o600);
@@ -650,11 +661,12 @@ it.skipIf(process.platform === "win32")(
     });
     const rebound = await run("bind", { window: 9 });
     expect(rebound.result.session).not.toBe(before);
-    const stateDir = await readFile(join(f.root, "helper-state-path"), "utf8");
-    await expect(access(stateDir)).resolves.toBeUndefined();
+    // The fake helper, like the real one, stops serving once its last host leaves.
+    const socketPath = await readFile(join(f.root, "helper-socket-path"), "utf8");
+    await expect(access(socketPath)).resolves.toBeUndefined();
     f.revoke();
     expect(await f.firstHost.exited).toBe(1);
-    await expect(access(stateDir)).rejects.toMatchObject({ code: "ENOENT" });
+    await until(() => !existsSync(socketPath));
   },
   30_000,
 );

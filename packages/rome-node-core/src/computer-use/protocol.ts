@@ -1,6 +1,5 @@
 import { isBounds, isWindowOccluder, type WindowOccluder } from "./occluder.js";
 export type { WindowOccluder } from "./occluder.js";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { isUuid } from "../frame.js";
 
 export const JSON_LIMIT = 256 * 1024;
@@ -47,6 +46,8 @@ const wireErrorCodes = [
   "capture_ended",
   "capture_failed",
   "capture_limit",
+  "helper_outdated",
+  "queue_timeout",
   "internal_error",
 ] as const;
 
@@ -121,7 +122,8 @@ type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 interface HelperIdentity {
   instance: string;
   helperPid: number;
-  helperProof: string;
+  /** The running helper's CFBundleVersion. */
+  build?: number;
 }
 
 interface SessionGrant {
@@ -156,10 +158,12 @@ export type HelperAccess = { revision: number } & (
 export interface RequestParams {
   hello: {
     sessionApi?: number;
-    nonce: string;
-    proof: string;
     locale?: string;
     includeAccess?: boolean;
+    /** This host's instance pages. The helper protects every connected host's pages. */
+    blockedPages?: string[];
+    /** The staged helper build. A running helper with a lower build retires. */
+    build?: number;
   };
   access_status: { afterRevision: number } | undefined;
   open_permission_guide: undefined;
@@ -251,12 +255,6 @@ function isValue(value: unknown): value is Value {
 
 function hasOnlyKeys(value: JsonObject, ...keys: string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
-}
-
-function decodeBase64(value: unknown, size = 32): Buffer | undefined {
-  if (!isString(value) || value.length !== Math.ceil(size / 3) * 4) return;
-  const bytes = Buffer.from(value, "base64");
-  if (bytes.length === size && bytes.toString("base64") === value) return bytes;
 }
 
 const locales = new Set<unknown>(["en", "ja", "zh-Hans", "zh-Hant"]);
@@ -440,11 +438,11 @@ function isHelperAccess(result: unknown): result is HelperAccess {
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
-    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "locale", "access", "sessionApi") &&
+    hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi", "build") &&
     (result.sessionApi === undefined || isPositiveInteger(result.sessionApi)) &&
+    (result.build === undefined || isPositiveInteger(result.build)) &&
     isUuid(result.instance) &&
     isPid(result.helperPid) &&
-    !!decodeBase64(result.helperProof) &&
     locales.has(result.locale) &&
     (result.access === undefined || isHelperAccess(result.access)),
   access_status: isHelperAccess,
@@ -502,10 +500,15 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "nonce", "proof", "locale", "includeAccess", "sessionApi") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "blockedPages", "build") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
-    !!decodeBase64(params.nonce) &&
-    !!decodeBase64(params.proof) &&
+    (params.build === undefined || isPositiveInteger(params.build)) &&
+    (params.blockedPages === undefined ||
+      (Array.isArray(params.blockedPages) &&
+        params.blockedPages.length <= 256 &&
+        params.blockedPages.every(
+          (page) => isString(page) && page.length > 0 && Buffer.byteLength(page) <= 2048,
+        ))) &&
     (params.locale === undefined || isString(params.locale)) &&
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
   access_status: (params) =>
@@ -611,38 +614,4 @@ export function checkPng(bytes: Buffer, { width, height }: ScreenshotDescriptor)
   ) {
     throw new ComputerUseError("invalid_frame");
   }
-}
-
-interface HandshakeContext {
-  secret: Buffer;
-  nonce: Buffer;
-  hostPid: number;
-}
-
-type ProofRole = ["host"] | ["helper", helperPid: number, instance: string];
-
-export function createProof(context: HandshakeContext, ...role: ProofRole): string {
-  const { secret, nonce, hostPid } = context;
-  const [name, helperPid, instance] = role;
-  if (
-    secret.length !== 32 ||
-    nonce.length !== 32 ||
-    !isPid(hostPid) ||
-    (name === "helper" && (!isPid(helperPid) || !isUuid(instance)))
-  ) {
-    throw new ComputerUseError("authentication_failed");
-  }
-  const fields = ["rome-computer-use-v1", name, hostPid];
-  const encodedNonce = nonce.toString("base64");
-  if (name === "host") fields.push(encodedNonce);
-  else fields.push(helperPid, encodedNonce, instance);
-  return createHmac("sha256", secret).update(fields.join("\n")).digest("base64");
-}
-
-export function verifyProof(proof: string, context: HandshakeContext, ...role: ProofRole): boolean {
-  const actual = decodeBase64(proof);
-  return (
-    actual !== undefined &&
-    timingSafeEqual(actual, Buffer.from(createProof(context, ...role), "base64"))
-  );
 }

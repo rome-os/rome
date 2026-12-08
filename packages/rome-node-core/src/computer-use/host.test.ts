@@ -362,6 +362,24 @@ it("ends only the named chat's sessions and never launches a helper for cleanup"
   expect(mock.launch).toHaveBeenCalledTimes(1);
 });
 
+it("answers status and a cold end_chat without starting the shared helper", async () => {
+  const probePermissions = rs.fn(async () => true);
+  const host = new ComputerUseHost({
+    isOptedIn: () => true,
+    setOptedIn: () => {},
+    probePermissions,
+    coldProbeWaitMs: 1_000,
+  });
+  cleanups.push(() => host.disconnect());
+  expect((await host.info(peer)).capability.state).toBe("on");
+  expect(probePermissions).toHaveBeenCalledTimes(1);
+  expect(await runHost(host, "computer.end_chat", { chat: "A" })).toMatchObject({
+    ok: true,
+    result: { ended: 0 },
+  });
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
 it("skips a stopped chat's queued bind even if its audit finishes after end_chat", async () => {
   const host = new ComputerUseHost();
   cleanups.push(() => host.disconnect());
@@ -648,7 +666,7 @@ it("discovers paths without signature verification and stops at an invalid expli
   await expect(discovery.discoverHelper({ ...env, envPath: undefined })).resolves.toBe(preferred);
 });
 
-it("prefers the override, caller, platform package, staged helper, then Applications", async () => {
+it("stages the override, caller, platform package or Applications helper in source order", async () => {
   const home = await mkdtemp(join(tmpdir(), "rome-cu-discovery-"));
   cleanups.push(() => rm(home, { recursive: true, force: true }));
   const app = "Rome Computer Use.app";
@@ -670,10 +688,16 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
     applications: [join(home, "Applications")],
   };
   await expect(discovery.discoverHelper({ ...options, envPath, bundledAppPath })).resolves.toBe(
-    envPath,
+    stagedAppPath,
+  );
+  expect(options.stage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ templatePath: envPath, stagedPath: stagedAppPath }),
   );
   await expect(discovery.discoverHelper({ ...options, bundledAppPath })).resolves.toBe(
-    bundledAppPath,
+    stagedAppPath,
+  );
+  expect(options.stage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ templatePath: bundledAppPath, stagedPath: stagedAppPath }),
   );
   await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
   expect(options.stage).toHaveBeenCalledWith(
@@ -681,13 +705,25 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
   );
   await rm(platformPath, { recursive: true });
   await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
+  expect(options.stage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
+  );
+  const stagedOnly = { ...options, applications: [], stage: rs.fn() };
+  await expect(discovery.discoverHelper(stagedOnly)).resolves.toBe(stagedAppPath);
+  expect(stagedOnly.stage).not.toHaveBeenCalled();
   await expect(discovery.discoverHelper({ ...options, stagedAppPath: null })).resolves.toBe(
     application,
   );
   await rm(stagedBinary);
-  await expect(discovery.discoverHelper(options)).resolves.toBe(application);
+  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
+  expect(options.stage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
+  );
   await rm(stagedAppPath, { recursive: true });
-  await expect(discovery.discoverHelper(options)).resolves.toBe(application);
+  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
+  expect(options.stage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
+  );
   const pinned = { ...options, bundledAppPath: stagedAppPath, strictBundledAppPath: true };
   await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({
     code: "computer_use_helper_missing",
@@ -696,7 +732,7 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
   await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({
     code: "computer_use_helper_missing",
   });
-  await expect(discovery.discoverHelper(options)).resolves.toBe(application);
+  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
   await rm(stagedAppPath);
   await mkdir(stagedAppPath);
   await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({

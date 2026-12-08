@@ -113,7 +113,13 @@ async function fixture(
     return new Promise<{ code: number | null; stdout: string; stderr: string }>(
       (resolve, reject) => {
         const child = spawn(process.execPath, args, {
-          env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ROME_NODE_DAEMON_PORT: String(port) },
+          env: {
+            ...process.env,
+            HOME: root,
+            ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
+            ROME_NODE_CONFIG_DIR: root,
+            ROME_NODE_DAEMON_PORT: String(port),
+          },
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
@@ -164,7 +170,13 @@ async function fixture(
   function watch() {
     const events: ConnectionEvent[] = [];
     const child = spawn(process.execPath, [resolve("bin/rome-node.js"), "watch"], {
-      env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ROME_NODE_DAEMON_PORT: String(port) },
+      env: {
+        ...process.env,
+        HOME: root,
+        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
+        ROME_NODE_CONFIG_DIR: root,
+        ROME_NODE_DAEMON_PORT: String(port),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
