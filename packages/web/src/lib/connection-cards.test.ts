@@ -602,7 +602,7 @@ describe("buildConnectionCards — one GitHub card", () => {
       label: "GitHub",
       githubMethod: "app",
     });
-    expect(github[0].advanced?.service).toBe("github");
+    expect(github[0].advanced?.map((card) => card.service)).toEqual(["github"]);
     expect(isConnectedCard(github[0])).toBe(false);
   });
 
@@ -652,5 +652,99 @@ describe("buildConnectionCards — one GitHub card", () => {
     const folded = buildConnectionCards([oauthPlaceholder, appPlaceholder]);
     expect(cardRoute(folded, "github_app")).toBe("github");
     expect(cardRoute(folded, "google")).toBe("google");
+  });
+});
+
+describe("buildConnectionCards — one Discord card", () => {
+  const appPlaceholder = conn({
+    connectionKind: "discord_app",
+    id: null,
+    channel: null,
+    grants: { bot: "unauthorized" },
+  });
+  const botPlaceholder = conn({
+    connectionKind: "discord",
+    id: null,
+    channel: null,
+    grants: { bot: "unauthorized" },
+  });
+  const app = (grant: "authorized" | "degraded" = "authorized") =>
+    conn({
+      connectionKind: "discord_app",
+      id: "app",
+      channel: "discord_app",
+      grants: { bot: grant },
+    });
+  const bot = (
+    id: string,
+    channel: string,
+    name: string,
+    grant: "authorized" | "degraded" = "authorized",
+  ) =>
+    conn({
+      connectionKind: "discord",
+      id,
+      channel,
+      grants: { bot: grant },
+      display: { bot: display({ displayName: name }) },
+    });
+
+  it("leads with Rome's bot and folds the own bot under it while neither is connected", () => {
+    const cards = buildConnectionCards([botPlaceholder, appPlaceholder]);
+    const discord = cards.filter((card) => card.service.startsWith("discord"));
+    expect(discord).toHaveLength(1);
+    expect(discord[0]).toMatchObject({
+      route: "discord_app",
+      service: "discord_app",
+      label: "Discord",
+    });
+    expect(discord[0].advanced?.map((card) => card.route)).toEqual(["discord"]);
+    expect(isConnectedCard(discord[0])).toBe(false);
+  });
+
+  it("keeps the own bots under it whichever is connected, and reads connected from either", () => {
+    for (const [connections, connected] of [
+      [[app(), botPlaceholder], true],
+      [[appPlaceholder, bot("b1", "discord", "Mochi")], true],
+      [[app(), bot("b1", "discord", "Mochi")], true],
+    ] as const) {
+      const cards = buildConnectionCards([...connections]);
+      const discord = cards.filter((card) => card.service.startsWith("discord"));
+      expect(discord).toHaveLength(1);
+      expect(discord[0].advanced?.map((card) => card.service)).toEqual(["discord"]);
+      expect(isConnectedCard(discord[0])).toBe(connected);
+    }
+  });
+
+  it("folds every own bot, the first one first, each named by its bot", () => {
+    const cards = buildConnectionCards([
+      app(),
+      bot("b2", "ch-2", "Scout"),
+      bot("b1", "discord", "Mochi"),
+    ]);
+    const discord = cards.filter((card) => card.service.startsWith("discord"));
+    expect(discord).toHaveLength(1);
+    expect(discord[0].advanced?.map((card) => [card.route, card.label])).toEqual([
+      ["discord", "Discord bot · Mochi"],
+      ["ch-2", "Discord bot · Scout"],
+    ]);
+  });
+
+  it("opens an own bot's route and account at the one Discord card", () => {
+    const cards = buildConnectionCards([
+      app(),
+      bot("b1", "discord", "Mochi"),
+      bot("b2", "ch-2", "Scout"),
+    ]);
+    expect(cardRoute(cards, "discord")).toBe("discord_app");
+    expect(cardRoute(cards, "ch-2")).toBe("discord_app");
+    expect(accountRoute(cards, "b2")).toBe("discord_app");
+    expect(accountRoute(cards, "app")).toBe("discord_app");
+  });
+
+  it("leaves the own bot's card as it was when Rome's bot is not listed", () => {
+    const cards = buildConnectionCards([bot("b1", "discord", "Mochi")]);
+    expect(cards.map((card) => [card.route, card.label])).toEqual([["discord", "Discord bot"]]);
+    expect(cards[0].advanced).toBeUndefined();
   });
 });
