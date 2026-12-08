@@ -469,6 +469,40 @@ final class WindowBindings<Context> {
 
     func update(_ value: Binding) { bindings[value.id] = value }
 
+    /// Reads may retry while AX and WindowServer catch up. Dispatch belongs after this returns.
+    func validate<T>(_ value: Binding, windowGone: () -> Bool,
+                     now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                     sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
+                     read: () throws -> T) throws -> T {
+        var deadline: TimeInterval?
+        while true {
+            _ = try current(value.id)
+            do { return try read() }
+            catch let failure as Failure {
+                switch failure.code {
+                case "window_unavailable", "window_focus_unavailable":
+                    let time = now()
+                    let end = deadline ?? time + 0.75
+                    deadline = end
+                    let remaining = end - time
+                    if remaining > 0 {
+                        sleep(min(0.05, remaining))
+                        continue
+                    }
+                    if failure.code == "window_unavailable", windowGone() {
+                        remove(value.id)
+                        throw Failure("binding_unavailable")
+                    }
+                case "process_identity_changed", "app_blocked", "binding_unavailable",
+                     "accessibility_permission_required", "screen_recording_permission_required":
+                    remove(value.id)
+                default: break
+                }
+                throw failure
+            }
+        }
+    }
+
     func unbind(_ id: String) throws {
         try captures.whileRunning {}
         guard let value = bindings[id], value.capture.isActive else {
@@ -722,9 +756,10 @@ final class Windows: @unchecked Sendable {
                 if blocked(match) { continue }
                 var item = metadata(match)
                 let bound = bindings.bound(match.row.id) { context in
-                    context.match.identity == match.identity && CFEqual(context.match.root, match.root)
+                    context.match.identity == match.identity
                 }
                 if let bound {
+                    guard CFEqual(bound.context.match.root, match.root) else { continue }
                     item["ownership"] = bound.owner == owner ? "mine" : "other"
                     if bound.owner == owner { item["binding"] = bound.id }
                 } else { item["ownership"] = "free" }
@@ -741,7 +776,7 @@ final class Windows: @unchecked Sendable {
 
     func bind(_ id: CGWindowID, owner: String? = nil) throws -> [String: Any] {
         try live()
-        if let bound = bindings.bound(id, stillMatches: { (try? sameWindow($0.match)) != nil }) {
+        if let bound = bindings.bound(id, stillMatches: { !windowGone($0.match) }) {
             guard bound.owner == owner else { throw Failure("window_in_use") }
             return ["binding": bound.id, "window": metadata(try revalidate(bound))]
         }
@@ -808,17 +843,39 @@ final class Windows: @unchecked Sendable {
         guard binding.capture.isActive else { throw Failure("binding_unavailable") }
     }
 
-    private func revalidate(_ value: Binding) throws -> Match {
-        do {
-            try checkLive(value)
-            let match = try sameWindow(value.context.match)
-            try requireAllowed(match)
-            try checkLive(value)
-            return match
-        } catch {
-            if (error as? Failure)?.code != "action_outcome_unknown" { bindings.remove(value.id) }
-            throw error
+    private func windowGone(_ match: Match) -> Bool {
+        // A minimized window or a menu tracking loop can disappear from the on-screen or AX list.
+        // Ask WindowServer about the original ID, including off-screen windows, before releasing it.
+        if match.app.isTerminated { return true }
+        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, match.row.id) as? [[String: Any]]
+        return Self.windowGone(match.row, descriptions: rows)
+    }
+
+    static func windowGone(_ original: WindowRow, descriptions: [[String: Any]]?) -> Bool {
+        guard let descriptions else { return false }
+        if descriptions.isEmpty { return true }
+        guard descriptions.count == 1, let row = descriptions.first,
+              (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value == original.id,
+              let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { return false }
+        return pid != original.pid
+    }
+
+    private func validate<T>(_ binding: Binding, read: () throws -> T) throws -> T {
+        try bindings.validate(binding, windowGone: { windowGone(binding.context.match) }) {
+            try checkLive(binding)
+            return try read()
         }
+    }
+
+    private func checkedMatch(_ value: Binding) throws -> Match {
+        let match = try sameWindow(value.context.match)
+        try requireAllowed(match)
+        try checkLive(value)
+        return match
+    }
+
+    private func revalidate(_ value: Binding) throws -> Match {
+        try validate(value) { try checkedMatch(value) }
     }
 
     private func surfaces(_ match: Match, near hit: AXUIElement? = nil) -> WindowSurfaces<AXUIElement> {
@@ -896,8 +953,13 @@ final class Windows: @unchecked Sendable {
     }
 
     func observe(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
-        var value = try bindings.current(id)
-        let match = try revalidate(value)
+        let binding = try bindings.current(id)
+        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
+    }
+
+    private func readObservation(_ binding: Binding, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
+        var value = binding
+        let match = try checkedMatch(value)
         let now = ProcessInfo.processInfo.systemUptime
         let scope = try whileObserving(value.capture) { surfaces(match) }
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
@@ -979,12 +1041,12 @@ final class Windows: @unchecked Sendable {
             for popup in popupRoots { try visit(popup, depth: 0) }
         }
         let image = screenshot ? try capture(value) : nil
-        _ = try revalidate(value)
+        _ = try checkedMatch(value)
         value.context.refs = refs
         value.context.listed = listed
         value.context.expires = ProcessInfo.processInfo.systemUptime + 15
         bindings.update(value)
-        return (["binding": id, "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
+        return (["binding": value.id, "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
     }
 
     static func treeLine(index: Int, role: String, fields: [String: Any], depth: Int) throws -> String {
@@ -1175,13 +1237,7 @@ final class Windows: @unchecked Sendable {
             guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
             target = try pointerTarget(at: global(start), match: match, rows: rows)
         }
-        try action.execute(window: target, locate: { local in
-            let point = global(local)
-            guard target.bounds.contains(point) else { throw Failure("window_coordinate_out_of_bounds") }
-            return point
-        }, lookupKey: { name, flags in
-            DispatchQueue.main.sync { WindowInput.physicalKey(name, flags: flags) }
-        }, send: { point, events in
+        func validateBatch(at point: CGPoint?, target: WindowRow, events: [CGEvent]) throws {
             try match.identity.verify()
             try requireRecording()
             try checkLive(value)
@@ -1207,15 +1263,16 @@ final class Windows: @unchecked Sendable {
                 let keyRoot = focused.flatMap { surfaces(match, near: $0).popups.contains($0) ? $0 : nil } ?? match.root
                 try Self.verifyKeyboardTarget(keyRoot, focused: focused) {
                     guard firstKeyboardBatch, let focused, eligibleRoot(focused, pid: row.pid) != nil,
-                          eligibleRoot(match.root, pid: row.pid) == row.bounds else { return nil }
+                          eligibleRoot(match.root, pid: row.pid) == target.bounds else { return nil }
                     try match.identity.verify()
                     try requireRecording()
                     return try value.capture.whileActive {
                         try live()
                         // Switching a foreground sibling would move the user's keyboard focus.
                         guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != row.pid,
-                              !match.app.isActive,
-                              try whileCurrent({ AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue) })
+                              !match.app.isActive else { return nil }
+                        firstKeyboardBatch = false
+                        guard try whileCurrent({ AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue) })
                                 == .success else { return nil }
                         let recovered = focusedRoot(app)
                         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier
@@ -1241,6 +1298,24 @@ final class Windows: @unchecked Sendable {
                 else { throw Failure("window_occluded") }
             }
             try requireAllowed(match)
+        }
+        try action.execute(window: target, locate: { local in
+            let point = global(local)
+            guard target.bounds.contains(point) else { throw Failure("window_coordinate_out_of_bounds") }
+            return point
+        }, lookupKey: { name, flags in
+            DispatchQueue.main.sync { WindowInput.physicalKey(name, flags: flags) }
+        }, send: { point, events in
+            if let point {
+                try validateBatch(at: point, target: target, events: events)
+            } else {
+                var retrying = false
+                try validate(value) {
+                    if retrying { target = try checkedMatch(value).row }
+                    retrying = true
+                    try validateBatch(at: nil, target: target, events: events)
+                }
+            }
             try value.capture.whileActive {
                 try live()
                 try post(events, to: row.pid)

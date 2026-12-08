@@ -75,8 +75,12 @@ function guidance(
     case "binding_unavailable":
     case "process_identity_changed":
     case "session_expired":
-    case "window_unavailable":
       return ["stale", "List the available windows and bind the target again with computer.bind."];
+    case "window_unavailable":
+      return [
+        "stale",
+        "Observe the window again if you have a session. If the window closed, list the available windows and bind the target.",
+      ];
     case "blocked_app":
     case "app_blocked":
       return [

@@ -24,6 +24,7 @@ final class SelfTest {
         try test.blockedApps()
         try test.windows()
         try test.windowFocus()
+        try test.transientWindowChecks()
         try test.popupSurfaces()
         try test.bindings()
         try test.dockIdentity()
@@ -296,6 +297,90 @@ final class SelfTest {
             try Windows.verifyKeyboardTarget(bound, focused: sibling) { sibling }
         }
         try rejects("window_focus_unavailable") { try Windows.verifyKeyboardTarget(bound, focused: nil) }
+    }
+
+    private func transientWindowChecks() throws {
+        let windows = WindowBindings<WindowRow>(pointer: PointerRecorder())
+        let row = WindowRow(id: 46, pid: 42, bounds: CGRect(x: 25, y: 60, width: 570, height: 590))
+        let id = try windows.bind(window: row.id, context: row, makeCapture: { TestCapture(starts: true, onEnd: $0) },
+                                  onEnd: { _ in }, check: {})
+        let binding = try windows.current(id)
+        var time = 0.0
+        var descriptions: [[String: Any]]? = [stackRow(row.id, row.pid, row.bounds)]
+        func validate<T>(_ read: () throws -> T) throws -> T {
+            try windows.validate(binding, windowGone: { Windows.windowGone(row, descriptions: descriptions) },
+                                 now: { time }, sleep: { time += $0 }, read: read)
+        }
+        let menu = WindowRow(id: 80, pid: row.pid, bounds: CGRect(x: 100, y: 0, width: 240, height: 450), layer: 8)
+        let foreign = WindowRow(id: 90, pid: 43, bounds: row.bounds)
+        var presses = 0
+        _ = try Windows.dispatchAccessibilityAction("perform", binding: id, window: row, capture: binding.capture,
+                                                    pointer: windows.pointer, elementBounds: nil, live: {}, revalidate: { row }) {
+            presses += 1
+            return .success
+        }
+        let quiet = waitForWindow(now: { time }, sleep: { time += $0 }, sample: { _ in presses })
+        var reads = 0
+        let scope = try validate {
+            reads += 1
+            let rows = reads == 1 ? [menu, foreign] : [menu, foreign, row]
+            let axBounds: CGRect? = reads == 2 ? nil : row.bounds
+            guard let axBounds, pinnedWindow(binding.context, rows: rows, rootBounds: axBounds) != nil else {
+                throw Failure("window_unavailable")
+            }
+            return WindowSurfaces(window: row.id, menuBar: 18, candidates: [menu.id, foreign.id], main: row.id,
+                                  focused: menu.id, owns: { $0 != foreign.id }, parent: { $0 == menu.id ? 18 : nil },
+                                  windowOf: { _ in nil }, role: { $0 == menu.id ? "AXMenu" : "AXWindow" },
+                                  modal: { _ in false }, attached: [], lists: [])
+        }
+        try expect(quiet && presses == 1 && reads == 3 && scope.menuBar == 18 && scope.popups == [menu.id] &&
+                   scope.contains(row.id) && !scope.contains(foreign.id), "the trailing read keeps the window and its open menu")
+
+        let target = AXUIElementCreateApplication(row.pid), sibling = AXUIElementCreateApplication(43)
+        let steps = try JSONDecoder().decode([ActionStep].self, from: Data(
+            #"[{"type":"key_press","key":"cmd+a"},{"type":"type_text","text":"12345678901234567"}]"#.utf8))
+        var sent = [Int](), focusReads = 0, lastBatchReads = 0
+        try ActionStep.run(steps) { step in
+            guard case .input(let input) = step else { throw Failure("unexpected step") }
+            try input.execute(window: row, locate: { $0 }, lookupKey: { _, flags in (0, flags) }, send: { _, events in
+                try validate {
+                    if sent.count == 1 { focusReads += 1 }
+                    if sent.count == 2 { lastBatchReads += 1 }
+                    let rows = focusReads == 1 ? [foreign] : [foreign, row]
+                    guard pinnedWindow(binding.context, rows: rows, rootBounds: row.bounds) != nil
+                    else { throw Failure("window_unavailable") }
+                    try Windows.verifyKeyboardTarget(target, focused: focusReads == 2 || lastBatchReads == 1 ? sibling : target)
+                }
+                try binding.capture.whileActive { sent.append(events.count) }
+            }, release: { _ in throw Failure("unexpected pointer input") })
+        }
+        try expect(sent == [2, 32, 2] && focusReads == 3 && lastBatchReads == 2, "the select-all and both text batches dispatch once")
+        try rejects("window_focus_unavailable") { try validate { try Windows.verifyKeyboardTarget(target, focused: sibling) } }
+        try rejects("window_unavailable") { try validate { throw Failure("window_unavailable") } }
+        try expect(try windows.current(id).capture.isActive, "an inconclusive window or focus check retains the same capture")
+        descriptions = nil
+        try rejects("window_unavailable") { try validate { throw Failure("window_unavailable") } }
+        try expect(try windows.current(id).capture.isActive, "a failed WindowServer query cannot prove closure")
+        try expect(Windows.windowGone(row, descriptions: [stackRow(row.id, foreign.pid, row.bounds)]),
+                   "a window ID reassigned to another process ends the old binding")
+        descriptions = []
+        try rejects("binding_unavailable") { try validate { throw Failure("window_unavailable") } }
+        try expect(windows.count == 0 && !binding.capture.isActive, "confirmed window loss releases its capture")
+
+        let fresh = try windows.bind(window: row.id, context: row, makeCapture: { TestCapture(starts: true, onEnd: $0) },
+                                     onEnd: { _ in }, check: {})
+        let rebound = try windows.current(fresh)
+        var attempts = 0
+        try rejects("capture_ended") {
+            try windows.validate(rebound, windowGone: { false }, now: { time }, sleep: { delay in
+                time += delay
+                (rebound.capture as? TestCapture)?.systemStop()
+            }) {
+                attempts += 1
+                throw Failure("window_focus_unavailable")
+            }
+        }
+        try expect(attempts == 1, "stopping sharing during the retry delay prevents another read or dispatch")
     }
 
     private final class EndedBindings: @unchecked Sendable {

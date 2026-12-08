@@ -433,6 +433,45 @@ it("ends a session whose window the helper no longer holds", async () => {
   expect(await f.json("computer.observe", { session })).toMatchObject(error("session_expired"));
 });
 
+it.each([
+  {
+    steps: [{ type: "perform", element: 17, action: "AXPress" }],
+    progress: { failedPhase: "observe" },
+  },
+  {
+    steps: [
+      { type: "key_press", key: "cmd+a" },
+      { type: "type_text", text: "Verified Alpha." },
+    ],
+    progress: { failedStep: 1 },
+  },
+])("keeps the same binding after a transient window check at $progress", async ({
+  steps,
+  progress,
+}) => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  helper.act.mockRejectedValueOnce(
+    new ComputerUseError("window_unavailable", { completedSteps: 1 }),
+  );
+  expect(await f.json("computer.act", { session, steps, observe: true })).toMatchObject({
+    error: {
+      code: "window_unavailable",
+      kind: "stale",
+      details: { completedSteps: 1, ...progress },
+    },
+  });
+  expect(await f.json("computer.observe", { session })).toMatchObject({
+    result: { session, tree },
+  });
+  expect(helper.observe.mock.calls[0][0]).toBe(nativeId);
+  expect(helper.act).toHaveBeenCalledTimes(1);
+  expect(helper.bind).toHaveBeenCalledTimes(1);
+  expect(helper.unbind).not.toHaveBeenCalled();
+});
+
 it("advertises only the window operations", async () => {
   expect((await new ComputerUseHost().info(peer)).actions.sort()).toEqual(
     [
