@@ -40,6 +40,18 @@ export function isRomeManagedToolkit(toolkit: string): boolean {
 }
 
 /**
+ * Rome-managed toolkits that guardians once connected through Composio. Nothing
+ * connects or runs them there any more, and core bridges no account for them,
+ * so an earlier Composio account is the guardian's own leftover grant: Settings
+ * lists it and its disconnect goes through.
+ */
+export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook"]);
+
+export function isRetiredComposioToolkit(toolkit: string): boolean {
+  return RETIRED_COMPOSIO_TOOLKITS.has(toolkit.toLowerCase());
+}
+
+/**
  * The toolkits Rome exposes and can broker an OAuth connection for — the
  * server-side twin of the curated web catalog's slugs (`web/lib/connections.ts`).
  * Composio's tool search ranks across its *entire* catalog, including toolkits

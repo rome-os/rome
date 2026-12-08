@@ -45,6 +45,7 @@ import { resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
 import {
+  isRetiredComposioToolkit,
   isRomeManagedToolkit,
   isSupportedToolkit,
   romeManagedConnectHint,
@@ -228,6 +229,8 @@ class ComposioApiHandler implements RomeAppApiHandler {
       glyph,
       // The same set the connect and disconnect routes guard on.
       romeManaged: isRomeManagedToolkit(slug),
+      // A leftover Composio account Settings lists so it can be disconnected.
+      ...(isRetiredComposioToolkit(slug) ? { retired: true } : {}),
     }));
     return Response.json({ items });
   }
@@ -761,7 +764,7 @@ class ComposioApiHandler implements RomeAppApiHandler {
     // A Rome-managed toolkit's Composio account is the one core bridges from
     // Rome's own connection. Refuse it like the connect route does, so a stale
     // client or direct request can't delete what that bridge relies on.
-    if (isRomeManagedToolkit(provider)) {
+    if (isRomeManagedToolkit(provider) && !isRetiredComposioToolkit(provider)) {
       return jsonError(
         409,
         "rome_managed_toolkit",

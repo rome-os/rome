@@ -13,9 +13,13 @@ export interface ComposioCatalogEntry {
   /** What the service lets Rome do, in one line. */
   scope: string;
   glyph: string;
-  /** Rome connects this service itself (GitHub, Slack, Shopify). Settings
-   *  lists it as Rome's own connection, never as a Composio one. */
+  /** Rome connects this service itself (GitHub, Slack, Shopify, Outlook).
+   *  Settings lists it as Rome's own connection, never as a Composio one. */
   romeManaged?: boolean;
+  /** Rome connects it now, but guardians once connected it through Composio
+   *  (Outlook). A leftover Composio account is listed so it can be
+   *  disconnected, never connected again. */
+  retired?: boolean;
 }
 
 /** One connected Composio account. Several can share a toolkit. */
@@ -145,17 +149,18 @@ export function composioServiceRows(
   fullCatalog: ComposioCatalogEntry[],
   accounts: ComposioAccount[],
 ): { connected: ComposioServiceRow[]; available: ComposioServiceRow[] } {
-  const romeManaged = new Set(
-    fullCatalog.filter((entry) => entry.romeManaged).map((entry) => entry.slug),
+  const bridged = new Set(
+    fullCatalog.filter((entry) => entry.romeManaged && !entry.retired).map((entry) => entry.slug),
   );
   const catalog = fullCatalog.filter((entry) => !entry.romeManaged);
+  const retired = fullCatalog.filter((entry) => entry.retired);
   const active = new Map<string, boolean>();
   for (const account of accounts) {
     const slug = account.toolkitSlug.toLowerCase();
-    if (romeManaged.has(slug)) continue;
+    if (bridged.has(slug)) continue;
     active.set(slug, (active.get(slug) ?? false) || account.status.toUpperCase() === "ACTIVE");
   }
-  const known = new Set(catalog.map((entry) => entry.slug));
+  const known = new Set([...catalog, ...retired].map((entry) => entry.slug));
   const unknown: ComposioServiceRow[] = [...active.keys()]
     .filter((slug) => !known.has(slug))
     .map((slug) => ({ slug, name: slug, scope: "", glyph: "", needsAttention: !active.get(slug) }));
@@ -164,6 +169,10 @@ export function composioServiceRows(
       ...catalog
         .filter((entry) => active.has(entry.slug))
         .map((entry) => ({ ...entry, needsAttention: !active.get(entry.slug) })),
+      // Disconnect only: a retired service is never reconnected through Composio.
+      ...retired
+        .filter((entry) => active.has(entry.slug))
+        .map((entry) => ({ ...entry, needsAttention: false })),
       ...unknown,
     ],
     available: catalog
