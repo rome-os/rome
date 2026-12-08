@@ -63,10 +63,9 @@ The host runs calls one at a time, in the order they arrive, whichever Rome inst
 ## Behavior at the edges
 
 1. **Any agent with a shell that reaches the Mac can use Computer Use, as it can use `exec`.** That includes a task chat, a routine and a woken `defer`. The device switch decides for all of them at once.
-2. **`system:run_on_device` and `core:device_run` refuse `computer.*`** and point to `rome-node device run`, so every call takes the one path.
-3. **A screenshot needs binary output.** Without `--output`, observe with a screenshot is refused with `screenshot_requires_binary`.
-4. **A session id works from any chat or Rome instance that has it.** Sessions are not tied to a chat. An agent uses the ids it got from its own `bind`.
-5. **A helper launch that finishes after the connection ended installs nothing.** The host closes that helper, and the call that started it is refused.
+2. **A screenshot needs binary output.** Without `--output`, observe with a screenshot is refused with `screenshot_requires_binary`.
+3. **A session id works from any chat or Rome instance that has it.** Sessions are not tied to a chat. An agent uses the ids it got from its own `bind`.
+4. **A helper launch that finishes after the connection ended installs nothing.** The host closes that helper, and the call that started it is refused.
 
 ## What it uses
 

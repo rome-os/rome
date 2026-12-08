@@ -91,14 +91,6 @@ describe("device actions", () => {
       ...context,
     });
 
-  it("directs Computer Use to rome-node in a shell", async () => {
-    expect(await run(DEVICE_RUN_ACTION, { operation: "computer.windows" })).toMatchObject({
-      status: "error",
-      error: expect.stringContaining("rome-node device run"),
-    });
-    expect(calls).toEqual([]);
-  });
-
   it("answers by either name whoever the turn is for", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
     const member = { actor: { kind: "visitor", accountId: "a", email: "a@example.test" } } as const;
