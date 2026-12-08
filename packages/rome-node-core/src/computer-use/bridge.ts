@@ -5,6 +5,7 @@ import { encodeFrame, FrameDecoder } from "./frames.js";
 import { type LaunchOptions, launchHelper, untilAbort } from "./launch.js";
 import {
   type ActParams,
+  type Observation,
   ComputerUseError,
   createProof,
   type JsonObject,
@@ -19,17 +20,18 @@ import {
 } from "./protocol.js";
 
 const MAX_UNANSWERED_REQUESTS = 256;
+const HELPER_REPLY_GRACE_MS = 2_000;
 
 export interface RequestOptions {
   owner?: string;
   timeoutMs?: number;
+  /** Reports the caller's deadline while the request still waits for its reply or disconnect. */
+  onTimeout?: (error: ComputerUseError) => void;
   signal?: AbortSignal;
+  budgetMs?: number;
 }
 
-interface ObserveOptions extends RequestOptions {
-  element?: string;
-  screenshot?: boolean;
-}
+type ObserveOptions = RequestOptions & Observation;
 
 type ObserveResult = Omit<Results["observe"], "screenshot"> & {
   screenshot?: ScreenshotDescriptor & { png: Buffer };
@@ -137,7 +139,7 @@ export class ComputerUseBridge {
           proof: createProof(context, "host"),
           locale: options.locale,
           includeAccess: options.includeAccess,
-          sessionApi: 3,
+          sessionApi: 4,
         },
         { timeoutMs: handshakeTimeout },
         ({ instance, helperPid, helperProof }) => {
@@ -146,7 +148,7 @@ export class ComputerUseBridge {
         },
       );
       secret.fill(0);
-      if (result.sessionApi !== 3) throw new ComputerUseError("unsupported_version");
+      if (result.sessionApi !== 4) throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
@@ -228,7 +230,7 @@ export class ComputerUseBridge {
       (observed) => {
         if (
           observed.binding !== binding ||
-          (element !== undefined && observed.tree.ref !== element) ||
+          (element !== undefined && !observed.tree.startsWith(`${element} `)) ||
           Boolean(observed.screenshot) !== (screenshot === true)
         ) {
           throw new ComputerUseError("invalid_frame");
@@ -241,12 +243,29 @@ export class ComputerUseBridge {
       : observation;
   }
 
-  async act(params: ActParams, options?: RequestOptions): Promise<Results["act"]> {
-    const binding = params?.binding;
-    const { result } = await this.#request("act", params, options, (acted) => {
-      if (acted.binding !== binding) throw new ComputerUseError("invalid_frame");
+  async act(
+    params: ActParams,
+    options?: RequestOptions,
+  ): Promise<
+    Omit<Results["act"], "screenshot"> & { screenshot?: ScreenshotDescriptor & { png: Buffer } }
+  > {
+    const { result, binary } = await this.#request("act", params, options, (acted) => {
+      const observe = params.observe;
+      if (
+        acted.binding !== params.binding ||
+        acted.completedSteps !== params.steps.length ||
+        Boolean(acted.tree) !== Boolean(observe) ||
+        Boolean(acted.screenshot) !==
+          (typeof observe === "object" && observe.screenshot === true) ||
+        (typeof observe === "object" &&
+          observe.element !== undefined &&
+          !acted.tree?.startsWith(`${observe.element} `))
+      ) {
+        throw new ComputerUseError("invalid_frame");
+      }
     });
-    return result;
+    const { screenshot, ...action } = result;
+    return screenshot ? { ...action, screenshot: { ...screenshot, png: binary } } : action;
   }
 
   close(): void {
@@ -310,9 +329,14 @@ export class ComputerUseBridge {
     const request = makeRequest(id, method, params);
     const frame = encodeFrame({
       ...request,
-      ...(method === "act" && { includeOccluder: true }),
+      ...(method === "act" && {
+        includeOccluder: true,
+        budgetMs: options?.budgetMs ?? Math.max(1, timeoutMs - 500),
+      }),
       ...(options?.owner && { owner: options.owner }),
     });
+    const unanswered = (error: ComputerUseError) =>
+      method === "act" ? new ComputerUseError("action_outcome_unknown", { cause: error }) : error;
     return new Promise((resolve, reject) => {
       const pending: PendingRequest & { finish?: (reply: Reply<M> | ComputerUseError) => void } = {
         receiveMetadata: (message) => {
@@ -326,6 +350,7 @@ export class ComputerUseBridge {
           }
           const error = new ComputerUseError(response.error.code, {
             occluder: response.error.occluder,
+            completedSteps: response.error.completedSteps,
           });
           if (closesConnection(error)) throw error;
           return () => {
@@ -333,24 +358,29 @@ export class ComputerUseBridge {
             pending.finish?.(error);
           };
         },
-        fail: (error) =>
-          pending.finish?.(
-            method === "act"
-              ? new ComputerUseError("action_outcome_unknown", { cause: error })
-              : error,
-          ),
+        fail: (error) => pending.finish?.(unanswered(error)),
       };
 
       // A timed-out ID still owns its reply schema until the helper replies.
-      const timer = setTimeout(
-        () => pending.fail?.(new ComputerUseError("request_timeout")),
-        timeoutMs,
-      );
+      const timer = setTimeout(() => {
+        const error = unanswered(new ComputerUseError("request_timeout"));
+        if (options?.onTimeout) options.onTimeout(error);
+        else pending.finish?.(error);
+      }, timeoutMs);
+      // A host window request holds the native FIFO after the caller's timeout.
+      // Disconnect a silent helper before allowing the next request to take its place.
+      const hardDeadline = options?.onTimeout
+        ? setTimeout(
+            () => this.#disconnect(new ComputerUseError("request_timeout")),
+            Math.min(timeoutMs + HELPER_REPLY_GRACE_MS, 0x7fffffff),
+          )
+        : undefined;
       const abort =
         signal &&
         addAbortListener(signal, () => pending.fail?.(new ComputerUseError("request_aborted")));
       pending.finish = (reply) => {
         clearTimeout(timer);
+        clearTimeout(hardDeadline);
         abort?.[Symbol.dispose]();
         pending.finish = undefined;
         pending.fail = undefined;

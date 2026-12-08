@@ -200,13 +200,13 @@ final class SelfTest {
                                 rootBounds: first.bounds) == nil, "CG owner changes revoke the binding")
         try expect(pinnedWindow(first, rows: [WindowRow(id: first.id, pid: first.pid, bounds: first.bounds, visible: false)],
                                 rootBounds: first.bounds) == nil, "offscreen CG windows revoke the binding")
-        let refs = ["subtree": 1]
-        try expect(try observedElement("subtree", in: refs, expires: 15, at: 14, belongs: { $0 == 1 }) == 1, "an observation can use a current subtree")
-        try rejects("element_unavailable") { _ = try observedElement("subtree", in: refs, expires: 15, at: 15, belongs: { _ in true }) }
-        try rejects("element_unavailable") { _ = try observedElement("another binding", in: refs, expires: 15, at: 14, belongs: { _ in true }) }
+        let refs = [7: 1]
+        try expect(try observedElement(7, in: refs, expires: 15, at: 14, belongs: { $0 == 1 }) == 1, "an observation can use a current subtree")
+        try rejects("element_unavailable") { _ = try observedElement(7, in: refs, expires: 15, at: 15, belongs: { _ in true }) }
+        try rejects("element_unavailable") { _ = try observedElement(8, in: refs, expires: 15, at: 14, belongs: { _ in true }) }
         let currentOwner = [1: "other-window"]
         try rejects("element_unavailable") {
-            _ = try observedElement("subtree", in: refs, expires: 15, at: 14) { currentOwner[$0] == "bound-window" }
+            _ = try observedElement(7, in: refs, expires: 15, at: 14) { currentOwner[$0] == "bound-window" }
         }
         let longText = String(repeating: "中文Rome\n\t🚀", count: 40)
         let preview = observedTextValue(longText, expanded: false)
@@ -560,6 +560,63 @@ final class SelfTest {
         try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
         try expect(ended.drain() == ["early"], "a stream notifies revocation once")
 
+        let sampler = Windows(worker: DispatchQueue(label: "capture-test"), access: DesktopAccess(), live: {}, onRevocation: { _ in })
+        let sampling = TestCapture(starts: true, onEnd: {})
+        try sampling.start(check: {})
+        var submissions = 0
+        try rejects("binding_unavailable") {
+            let _: Int = try sampler.captureCall(capture: sampling, check: {
+                guard sampling.isActive else { throw Failure("unexpected inactive capture") }
+                sampling.systemStop()
+            }) { complete in
+                submissions += 1
+                complete(1, nil)
+            }
+        }
+        try expect(submissions == 0, "a stop after preflight prevents ScreenCaptureKit submission")
+
+        func steps(_ json: String) throws -> [ActionStep] {
+            let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"steps\":" + json + "}}").utf8)
+            let request = try Wire.request(data)
+            try request.validateWindowFields()
+            return request.params!.steps!
+        }
+        let batch = try steps(#"[{"type":"key_press","key":"cmd+s"},{"type":"key_press","key":"shift+cmd+z"},{"type":"perform","element":4,"action":"AXShowMenu"},{"type":"scroll","direction":"up","pages":2,"element":4},{"type":"scroll","direction":"left","pages":1,"x":0,"y":3}]"#)
+        var dispatched: [String] = []
+        do {
+            try ActionStep.run(batch) { step in
+                if case .input(let key) = step, case .key(let name) = key.operation {
+                    dispatched.append(name)
+                } else { throw Failure("action_unavailable") }
+            }
+            throw Failure("self-test: expected partial failure")
+        } catch let failure as Failure where failure.code == "action_unavailable" {
+            try expect(failure.completedSteps == 2 && dispatched == ["s", "z"], "batch stops at the failing step in order")
+        }
+        for (shortcut, flags): (String, CGEventFlags) in [("+", []), ("cmd++", .maskCommand), ("shift+cmd++", [.maskShift, .maskCommand])] {
+            guard case .input(let input) = try steps(#"[{"type":"key_press","key":"\#(shortcut)"}]"#).first,
+                  case .key("+") = input.operation else { throw Failure("expected plus key") }
+            try expect(input.flags == flags, "the plus key preserves its modifiers")
+        }
+        for invalid in ["[]", #"[{"type":"key_press","key":"cmd+"}]"#, #"[{"type":"key_press","key":"ctrl+control+s"}]"#,
+                        #"[{"type":"key_press","key":"++"}]"#, #"[{"type":"key_press","key":"cmd+++"}]"#,
+                        #"[{"type":"click","element":1},{"type":"scroll","direction":"up","pages":11,"element":4}]"#,
+                        #"[{"type":"click","x":0,"y":1,"element":4}]"#] {
+            try rejects("invalid_request") { _ = try steps(invalid) }
+        }
+        try expect(Windows.permits("AXShowMenu", listed: ["AXShowMenu"], current: ["AXShowMenu"]) &&
+                   !Windows.permits("AXPress", listed: [], current: ["AXPress"]) &&
+                   !Windows.permits("AXPress", listed: ["AXPress"], current: []), "perform requires the listed and current action")
+        let line = try Windows.treeLine(index: 17, role: "AXButton", fields: ["title": "hello\n2 AXWindow\u{2028}"], depth: 1)
+        try expect(line.hasPrefix("  17 AXButton ") && line.components(separatedBy: .newlines).count == 1, "user text occupies one element line")
+        func settle(_ sample: (Double) -> Int?) -> (Bool, Double) {
+            var t = 0.0
+            let settled = waitForWindow(now: { t }, sleep: { t += $0 }, sample: { _ in sample(t) })
+            return (settled, t)
+        }
+        let quiet = settle { _ in 1 }, changed = settle { $0 < 0.2 ? 1 : 2 }
+        try expect(quiet.0 && quiet.1 >= 0.3 && quiet.1 < 0.41 && changed.0 && changed.1 >= 0.5, "settling requires 300ms since the last change")
+        try expect(settle { _ in nil } == (false, 5) && settle { Int(($0 * 100).rounded()) } == (false, 5), "missing or moving frames stop at five seconds")
         let pointer = PointerRecorder()
         var registry = WindowBindings<Int>(pointer: pointer)
         var captures: [TestCapture] = []
@@ -1672,12 +1729,9 @@ final class SelfTest {
         try rejects("window_unavailable") { try verify([helper], at: point, target: WindowRow(id: 8, pid: getpid(), bounds: bounds)) }
 
         func action(_ name: String, _ args: [String: Any]) throws -> WindowInput {
-            var args = args
-            args["action"] = name
-            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "test", "method": "act", "params": args])
-            guard let params = try Wire.request(data).params, let input = try WindowInput(action: name, args: params) else {
-                throw Failure("self-test: input request")
-            }
+            let data = try JSONSerialization.data(withJSONObject: args)
+            let params = try JSONDecoder().decode(ActionStep.Fields.self, from: data)
+            guard let input = try WindowInput(action: name, args: params) else { throw Failure("invalid_value") }
             return input
         }
 
@@ -1852,25 +1906,28 @@ final class SelfTest {
             try run(action("drag", ["x": 10, "y": 20, "toX": 120, "toY": 40]))
         }
         try expect(events.isEmpty && checks.isEmpty, "invalid drag destination fails before sending")
-        try run(action("scroll", ["x": 10, "y": 20, "deltaX": -5, "deltaY": 12]))
+        let downPage = try WindowInput(scrollAt: local, direction: .down, viewport: CGSize(width: 5, height: 12))
+        try run(downPage)
         try expect(events.count == 1 && events[0].type == .scrollWheel && checks == [point] && events[0].location == local &&
                    NSEvent(cgEvent: events[0])?.windowNumber == Int(target.id) &&
                    events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -12 &&
-                   events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 5, "scroll direction uses pixel units")
-        try expect(feedback == [.scroll(point, -5, 12)] && eventsAtFeedback == [1], "scroll feedback uses the request's direction")
+                   events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 0, "a page scroll uses the viewport height in pixels")
+        try expect(feedback == [.scroll(point, 0, 12)] && eventsAtFeedback == [1], "scroll feedback uses the request's direction")
         try expect(order == [approach, "post", "show"], "scroll approaches before posting and reports afterwards")
-        try rejects("session_stopped") { try run(action("scroll", ["x": 10, "y": 20, "deltaX": 0, "deltaY": 12]), limit: 0) }
+        try rejects("session_stopped") { try run(downPage, limit: 0) }
         try expect(feedback.isEmpty, "rejected scroll gives no feedback")
 
-        try run(action("key_press", ["key": "f12", "modifiers": ["control", "option"]]))
+        try run(WindowInput(scrollAt: local, direction: .left, viewport: CGSize(width: 5, height: 12)))
+        try expect(events[0].getIntegerValueField(.scrollWheelEventPointDeltaAxis2) == 5, "left uses the viewport width")
+        try run(action("key_press", ["key": "ctrl+opt+f12"]))
         try expect(events.map(\.type) == [.keyDown, .keyUp] && checks == [nil] && events.allSatisfy {
             $0.getIntegerValueField(.keyboardEventKeycode) == 111 && $0.flags.contains([.maskControl, .maskAlternate])
         }, "named key emits a pair with modifiers")
         try expect(feedback.isEmpty, "keyboard input gives no pointer feedback")
         lookup = { name, flags in name == "q" ? (12, flags) : nil }
-        try run(action("key_press", ["key": "q", "modifiers": ["command"]]))
+        try run(action("key_press", ["key": "cmd+q"]))
         try expect(events.first?.getIntegerValueField(.keyboardEventKeycode) == 12, "character shortcut uses layout key code")
-        try rejects("key_unavailable") { try run(action("key_press", ["key": "🪴", "modifiers": ["command"]])) }
+        try rejects("key_unavailable") { try run(action("key_press", ["key": "cmd+🪴"])) }
         try run(action("key_press", ["key": "🪴"]))
         try expect(events.map(\.type) == [.keyDown, .keyUp], "unmapped unmodified character uses Unicode")
         try run(action("key_press", ["key": "Escape"]))
@@ -1922,7 +1979,7 @@ final class SelfTest {
             let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "test", "method": "act",
                                                                    "params": ["action": name, "x": 1, "y": 2]])
             try rejects("invalid_request") { try Wire.request(data).validateWindowFields() }
-            let params = try require(Wire.request(data).params, "\(name) parameters")
+            let params = try JSONDecoder().decode(ActionStep.Fields.self, from: Data("{}".utf8))
             try expect(try WindowInput(action: name, args: params) == nil, "\(name) is not an input action")
         }
     }
@@ -2336,8 +2393,8 @@ final class SelfTest {
         try rejects("capture_limit") { try Wire.Image.checkSize(1569, 1) }
         try rejects("capture_limit") { try Wire.Image.checkSize(1, 1569) }
         try rejects("capture_limit") { try Wire.Image.checkSize(0, 1) }
-        let request = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","params":{"value":true}}"#.utf8))
-        if case .checked(true) = request.params?.value { assertions += 1 }
+        let fields = try JSONDecoder().decode(ActionStep.Fields.self, from: Data(#"{"value":true}"#.utf8))
+        if case .checked(true) = fields.value { assertions += 1 }
         else { throw Failure("self-test: request boolean") }
     }
 
@@ -2427,6 +2484,36 @@ final class SelfTest {
         try runServer(path, socket: socket, mode: .terminate)
         try execConnection(path, executable: me.executable)
         try sessionTransport(path)
+        try stopDuringHandoff(path + "-capture-end")
+    }
+
+    private func stopDuringHandoff(_ path: String) throws {
+        try expect(mkdir(path, 0o700) == 0, "create the handoff stop fixture")
+        let listener = try Listener(state: StateDirectory(path))
+        func pair() throws -> (Connection, Int32) {
+            var fds: [Int32] = [-1, -1]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw Failure("socket_unavailable") }
+            let peer = try Peer.authenticate(fds[0], expecting: ProcessIdentity.read(getpid()), signed: false)
+            return (try Connection(fd: fds[0], listener: listener, peer: peer, admission: Admission()), fds[1])
+        }
+        let (host, receiver) = try pair(), (child, executor) = try pair()
+        defer { close(receiver); close(executor) }
+        let handoff = ExecutionHandoff(channel: child, listener: listener, onCaptureEnd: { host.notifyCaptureEnd() }, onExit: {})
+        let act = try Wire.frame(["v": 1, "id": "1", "method": "act", "params": [
+            "binding": "b", "steps": [["type": "key_press", "key": "cmd+s"]]]])
+        let notice = try Wire.failure(nil, "capture_ended")
+        DispatchQueue.global().async {
+            guard (try? readBytes(executor, count: act.count)) == act else { shutdown(executor, SHUT_RDWR); return }
+            var stop = (UInt32.max - 1).bigEndian
+            try? sendBytes(executor, withUnsafeBytes(of: &stop) { Data($0) })
+        }
+        try rejects("capture_ended") { _ = try handoff.execute(Data(act.dropFirst(8))) }
+        host.end()
+        let delivered = try readBytes(receiver, count: notice.count)
+        try expect(try Wire.lengths(Data(delivered.prefix(8)), request: false).1 == 0 &&
+                   (try JSONSerialization.jsonObject(with: delivered.dropFirst(8)) as? NSDictionary) ==
+                   (try JSONSerialization.jsonObject(with: notice.dropFirst(8)) as? NSDictionary),
+                   "the host receives the terminal capture notice before the interrupted act can close its socket")
     }
 
     func cachedScreenHandoff(_ path: String) throws {
@@ -2493,9 +2580,8 @@ final class SelfTest {
             finished.enter()
             let watchdog = ExecutionHandoff.watchParent(childChannel, until: finished)
             defer { watchdog.cancel(); finished.leave() }
-            let dragRequest = try Wire.frame(["v": 1, "id": "drag", "method": "act",
-                "params": ["action": "drag", "x": 1, "y": 1, "toX": 2, "toY": 2]])
-            let drag = try require(WindowInput(action: "drag", args: Wire.request(Data(dragRequest.dropFirst(8))).params!), "drag fixture")
+            let fields = try JSONDecoder().decode(ActionStep.Fields.self, from: Data(#"{"x":1,"y":1,"toX":2,"toY":2}"#.utf8))
+            let drag = try require(WindowInput(action: "drag", args: fields), "drag fixture")
             let target = WindowRow(id: 1, pid: getpid(), bounds: CGRect(x: 0, y: 0, width: 10, height: 10))
             try rejects("connection_closed") {
                 try drag.execute(window: target, locate: { $0 }, lookupKey: { _, _ in nil }, send: { _, events in
@@ -2904,7 +2990,7 @@ final class SelfTest {
             let host = String(getpid())
             let hostMessage = Data(["rome-computer-use-v1", "host", host, nonce].joined(separator: "\n").utf8)
             let mac = Data(HMAC<SHA256>.authenticationCode(for: hostMessage, using: key)).base64EncodedString()
-            let params = options.merging(["sessionApi": 3, "nonce": nonce, "proof": mac]) { _, proven in proven }
+            let params = options.merging(["sessionApi": 4, "nonce": nonce, "proof": mac]) { _, proven in proven }
             let reply = try rpc(fd, method, params)
             if let result = reply["result"] as? [String: Any] {
                 let pid = try require(result["helperPid"] as? pid_t, "helper PID")
@@ -3289,7 +3375,7 @@ final class SelfTest {
         let nonceText = nonce.base64EncodedString()
         let proof = mode == .wrongProof ? Data(count: 32) : mac(["host", String(host.pid), nonceText])
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": [
-            "sessionApi": 3, "nonce": nonceText, "proof": proof.base64EncodedString(),
+            "sessionApi": 4, "nonce": nonceText, "proof": proof.base64EncodedString(),
         ]]))
         let reply = try response("hello")
         if mode == .wrongProof {

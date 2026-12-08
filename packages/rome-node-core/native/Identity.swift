@@ -9,6 +9,8 @@ struct Failure: Error {
     let code: String
     let occluder: WindowOccluder?
 
+    var completedSteps: Int?
+
     init(_ code: String, occluder: WindowOccluder? = nil) {
         self.code = code
         self.occluder = occluder

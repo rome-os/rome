@@ -74,15 +74,17 @@ export interface WindowOccluder {
 }
 
 export class ComputerUseError extends Error {
+  readonly completedSteps?: number;
   readonly occluder?: WindowOccluder;
 
   constructor(
     readonly code: ErrorCode,
-    options?: ErrorOptions & { occluder?: WindowOccluder },
+    options?: ErrorOptions & { occluder?: WindowOccluder; completedSteps?: number },
   ) {
     super(code, options);
     this.name = "ComputerUseError";
     this.occluder = options?.occluder;
+    this.completedSteps = options?.completedSteps;
   }
 
   get retryable(): boolean {
@@ -94,30 +96,31 @@ export class ComputerUseError extends Error {
   }
 }
 
-/** What an element in an observed tree offers: `click` presses it, `set_value` sets its value. */
-const elementActions = ["click", "set_value"] as const;
-type ElementAction = (typeof elementActions)[number];
 type Value = string | boolean | number;
-const elementActionNames = new Set<unknown>(elementActions);
-
-type AXAction = { element: string } & (
-  | { action: "set_value"; value: Value }
-  | { action: "click"; value?: never }
-);
-
 type Point = { x: number; y: number };
 type Button = "left" | "right" | "middle";
 type Modifiers = ("command" | "control" | "option" | "shift")[];
-type InputAction =
-  | ({ modifiers?: Modifiers } & (
-      | ({ action: "click"; button?: Button; clickCount?: number } & Point)
-      | ({ action: "drag"; toX: number; toY: number; button?: Button; steps?: number } & Point)
-      | ({ action: "scroll"; deltaX: number; deltaY: number } & Point)
-      | { action: "key_press"; key: string }
-    ))
-  | { action: "type_text"; text: string };
-
-export type ActParams = { binding: string } & (AXAction | InputAction);
+export type Step =
+  | { type: "click"; element: number }
+  | ({ type: "click"; button?: Button; clickCount?: number; modifiers?: Modifiers } & Point)
+  | ({
+      type: "drag";
+      toX: number;
+      toY: number;
+      button?: Button;
+      steps?: number;
+      modifiers?: Modifiers;
+    } & Point)
+  | { type: "set_value"; element: number; value: Value }
+  | { type: "perform"; element: number; action: string }
+  | { type: "type_text"; text: string }
+  | { type: "key_press"; key: string }
+  | ({ type: "scroll"; direction: "up" | "down" | "left" | "right"; pages: number } & (
+      | Point
+      | { element: number }
+    ));
+export type Observation = { element?: number; screenshot?: boolean };
+export type ActParams = { binding: string; steps: Step[]; observe?: true | Observation };
 
 type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 
@@ -149,17 +152,6 @@ interface WindowRecord {
   bounds: [number, number, number, number];
 }
 
-interface TreeNode {
-  ref: string;
-  role: string;
-  actions: ElementAction[];
-  children: TreeNode[];
-  title?: string;
-  description?: string;
-  value?: Value;
-  valueTruncated?: true;
-}
-
 export type MissingPermission = "accessibility" | "screen_recording";
 export type HelperAccess = { revision: number } & (
   | { status: "authorized" }
@@ -179,7 +171,7 @@ export interface RequestParams {
   windows: { application?: string } | undefined;
   bind: { window: number };
   unbind: { binding: string };
-  observe: { binding: string; element?: string; screenshot?: boolean };
+  observe: { binding: string; element?: number; screenshot?: boolean };
   act: ActParams;
 }
 
@@ -194,11 +186,19 @@ export interface Results {
   unbind: { binding: string; released: true };
   observe: {
     binding: string;
-    tree: TreeNode;
+    tree: string;
     truncated: boolean;
     screenshot?: ScreenshotDescriptor;
   };
-  act: { binding: string; dispatched: true };
+  act: {
+    binding: string;
+    dispatched: true;
+    completedSteps: number;
+    tree?: string;
+    truncated?: boolean;
+    settled?: boolean;
+    screenshot?: ScreenshotDescriptor;
+  };
 }
 
 export type Method = keyof RequestParams;
@@ -209,7 +209,7 @@ type Response<M extends Method> =
       v: 1;
       id: string | null;
       ok: false;
-      error: { code: WireErrorCode; occluder?: WindowOccluder };
+      error: { code: WireErrorCode; occluder?: WindowOccluder; completedSteps?: number };
     };
 
 export type JsonObject = Record<string, unknown>;
@@ -279,69 +279,107 @@ function isKey(value: unknown): boolean {
   );
 }
 
-function isDelta(value: unknown): value is number {
-  return isNumber(value) && Math.abs(value) <= 2000;
+function isShortcut(value: unknown): boolean {
+  if (!isNonemptyString(value)) return false;
+  if (value === "+") return true;
+  const parts = value.endsWith("++") ? [...value.slice(0, -2).split("+"), "+"] : value.split("+");
+  const key = parts.pop();
+  const canonical = parts.map(
+    (part) =>
+      ({ cmd: "command", ctrl: "control", opt: "option" })[part.toLowerCase()] ??
+      part.toLowerCase(),
+  );
+  return (
+    isKey(key) &&
+    canonical.every((name) => modifiers.has(name)) &&
+    new Set(canonical).size === canonical.length
+  );
 }
 
-function isAct(value: unknown): boolean {
+function isStep(value: unknown): boolean {
   if (!isObject(value)) return false;
-  const { action, element, x, y, button, clickCount, toX, toY, steps, deltaX, deltaY, key, text } =
+  const { type, element, x, y, button, clickCount, toX, toY, steps, direction, pages, key, text } =
     value;
-  if (action === "set_value") {
-    return (
-      hasOnlyKeys(value, "binding", "action", "element", "value") &&
-      isNonemptyString(element) &&
-      isValue(value.value)
-    );
-  }
-  if (action === "click" && element !== undefined) {
-    return hasOnlyKeys(value, "binding", "action", "element") && isNonemptyString(element);
-  }
-  if (action === "type_text") {
-    return (
-      hasOnlyKeys(value, "binding", "action", "text") &&
-      isNonemptyString(text) &&
-      Buffer.byteLength(text) <= VALUE_LIMIT
-    );
+  switch (type) {
+    case "perform":
+      return (
+        hasOnlyKeys(value, "type", "element", "action") &&
+        isPositiveInteger(element) &&
+        isNonemptyString(value.action) &&
+        Buffer.byteLength(value.action) <= 256
+      );
+    case "set_value":
+      return (
+        hasOnlyKeys(value, "type", "element", "value") &&
+        isPositiveInteger(element) &&
+        isValue(value.value)
+      );
+    case "type_text":
+      return (
+        hasOnlyKeys(value, "type", "text") &&
+        isNonemptyString(text) &&
+        Buffer.byteLength(text) <= VALUE_LIMIT
+      );
+    case "key_press":
+      return hasOnlyKeys(value, "type", "key") && isShortcut(key);
+    case "scroll":
+      return (
+        isPositiveInteger(pages, 10) &&
+        ["up", "down", "left", "right"].some((d) => d === direction) &&
+        (element !== undefined
+          ? hasOnlyKeys(value, "type", "element", "direction", "pages") &&
+            isPositiveInteger(element)
+          : hasOnlyKeys(value, "type", "x", "y", "direction", "pages") &&
+            isNumber(x) &&
+            isNumber(y))
+      );
+    case "click":
+      if (element !== undefined)
+        return hasOnlyKeys(value, "type", "element") && isPositiveInteger(element);
+      break;
+    case "drag":
+      break;
+    default:
+      return false;
   }
   const names = value.modifiers;
   if (
     names !== undefined &&
     (!Array.isArray(names) ||
-      names.length > 4 ||
-      !names.every((name) => modifiers.has(name)) ||
+      !names.every((n) => modifiers.has(n)) ||
       new Set(names).size !== names.length)
   )
     return false;
-  const keys = ["binding", "action", "modifiers"];
-  if (action === "key_press") return hasOnlyKeys(value, ...keys, "key") && isKey(key);
-  if (!isNumber(x) || !isNumber(y)) return false;
-  keys.push("x", "y");
-  switch (action) {
-    case "click":
-      return (
-        hasOnlyKeys(value, ...keys, "button", "clickCount") &&
-        (button === undefined || buttons.has(button)) &&
+  if (!isNumber(x) || !isNumber(y) || (button !== undefined && !buttons.has(button))) return false;
+  const keys = ["type", "x", "y", "button", "modifiers"];
+  return type === "click"
+    ? hasOnlyKeys(value, ...keys, "clickCount") &&
         (clickCount === undefined || isPositiveInteger(clickCount, 3))
-      );
-    case "drag":
-      return (
-        hasOnlyKeys(value, ...keys, "toX", "toY", "button", "steps") &&
+    : hasOnlyKeys(value, ...keys, "toX", "toY", "steps") &&
         isNumber(toX) &&
         isNumber(toY) &&
-        (button === undefined || buttons.has(button)) &&
-        (steps === undefined || isPositiveInteger(steps, 60))
-      );
-    case "scroll":
-      return (
-        hasOnlyKeys(value, ...keys, "deltaX", "deltaY") &&
-        isDelta(deltaX) &&
-        isDelta(deltaY) &&
-        (Math.abs(deltaX) >= 0.5 || Math.abs(deltaY) >= 0.5)
-      );
-    default:
-      return false;
-  }
+        (steps === undefined || isPositiveInteger(steps, 60));
+}
+
+function isObservation(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "element", "screenshot") &&
+    (value.element === undefined || isPositiveInteger(value.element)) &&
+    (value.screenshot === undefined || typeof value.screenshot === "boolean")
+  );
+}
+
+function isAct(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "binding", "steps", "observe") &&
+    Array.isArray(value.steps) &&
+    value.steps.length > 0 &&
+    value.steps.length <= 32 &&
+    value.steps.every(isStep) &&
+    (value.observe === undefined || value.observe === true || isObservation(value.observe))
+  );
 }
 
 function isWindow(value: unknown): boolean {
@@ -380,25 +418,16 @@ function isWindowOccluder(value: unknown): value is WindowOccluder {
 }
 
 function isTree(value: unknown): boolean {
-  const nodes = [value];
-  while (nodes.length) {
-    const node = nodes.pop();
-    if (
-      !isObject(node) ||
-      !isNonemptyString(node.ref) ||
-      !isNonemptyString(node.role) ||
-      !Array.isArray(node.actions) ||
-      !node.actions.every((action) => elementActionNames.has(action)) ||
-      !Array.isArray(node.children) ||
-      (node.title !== undefined && !isString(node.title)) ||
-      (node.description !== undefined && !isString(node.description)) ||
-      (node.value !== undefined && !isValue(node.value)) ||
-      (node.valueTruncated !== undefined && (node.valueTruncated !== true || !isString(node.value)))
-    )
-      return false;
-    for (const child of node.children) nodes.push(child);
+  if (!isNonemptyString(value)) return false;
+  const ids = new Set<number>();
+  for (const line of value.split("\n")) {
+    const match = /^ *(\d+) (\S+)/u.exec(line);
+    if (!match) return false;
+    const id = Number(match[1]);
+    if (!isPositiveInteger(id) || ids.has(id)) return false;
+    ids.add(id);
   }
-  return true;
+  return ids.size > 0 && ids.size <= 96;
 }
 
 function isScreenshot(value: unknown): value is ScreenshotDescriptor {
@@ -460,7 +489,16 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     isTree(tree) &&
     typeof truncated === "boolean" &&
     (screenshot === undefined || isScreenshot(screenshot)),
-  act: ({ binding, dispatched }) => isUuid(binding) && dispatched === true,
+  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot }) =>
+    isUuid(binding) &&
+    dispatched === true &&
+    isPositiveInteger(completedSteps, 32) &&
+    (tree === undefined
+      ? truncated === undefined && settled === undefined && screenshot === undefined
+      : isTree(tree) &&
+        typeof truncated === "boolean" &&
+        typeof settled === "boolean" &&
+        (screenshot === undefined || isScreenshot(screenshot))),
 };
 
 type WindowMethod = "unbind" | "observe" | "act";
@@ -469,7 +507,7 @@ const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
   observe: (params) =>
     isObject(params) &&
     hasOnlyKeys(params, "binding", "element", "screenshot") &&
-    (params.element === undefined || isNonemptyString(params.element)) &&
+    (params.element === undefined || isPositiveInteger(params.element)) &&
     (params.screenshot === undefined || typeof params.screenshot === "boolean"),
   act: isAct,
 };
@@ -536,7 +574,13 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     (isId(id) || id === null) &&
     hasOnlyKeys(message, "v", "id", "ok", "error") &&
     isObject(error) &&
-    hasOnlyKeys(error, "code", "occluder") &&
+    hasOnlyKeys(error, "code", "occluder", "completedSteps") &&
+    (error.completedSteps === undefined ||
+      (method === "act" &&
+        Number.isInteger(error.completedSteps) &&
+        isNumber(error.completedSteps) &&
+        error.completedSteps >= 0 &&
+        error.completedSteps <= 32)) &&
     wireErrors.has(error.code) &&
     (error.occluder === undefined ||
       (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
@@ -550,7 +594,7 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     method &&
     hasOnlyKeys(message, "v", "id", "ok", "result") &&
     isObject(result) &&
-    (method === "observe" || !Object.hasOwn(result, "screenshot")) &&
+    (method === "observe" || method === "act" || !Object.hasOwn(result, "screenshot")) &&
     resultValidators[method](result)
   ) {
     return message as Response<M>;

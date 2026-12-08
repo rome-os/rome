@@ -30,14 +30,15 @@ struct Request: Decodable {
     let id: String
     let method: String
     let params: Parameters?
+    let budgetMs: Int?
     let owner: String?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner
+        case v, id, method, params, includeOccluder, owner, budgetMs
     }
 
-    private struct Field: CodingKey {
+    struct Field: CodingKey {
         var stringValue: String
         init?(stringValue: String) { self.stringValue = stringValue }
         var intValue: Int? { nil }
@@ -51,20 +52,13 @@ struct Request: Decodable {
         case "windows": fields = ["application"]
         case "bind": fields = ["window"]
         case "unbind": fields = ["binding"]
-        case "observe": fields = ["binding", "element", "screenshot"]
+        case "observe":
+            fields = ["binding", "element", "screenshot"]
+            if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
         case "act":
-            let actionFields: Set<String>
-            switch params?.action {
-            case "click" where parameterKeys.contains("element"): actionFields = ["element"]
-            case "click": actionFields = ["x", "y", "button", "clickCount", "modifiers"]
-            case "set_value": actionFields = ["element", "value"]
-            case "type_text": actionFields = ["text"]
-            case "key_press": actionFields = ["key", "modifiers"]
-            case "scroll": actionFields = ["x", "y", "deltaX", "deltaY", "modifiers"]
-            case "drag": actionFields = ["x", "y", "toX", "toY", "steps", "button", "modifiers"]
-            default: throw Failure("invalid_request")
-            }
-            fields = actionFields.union(["binding", "action"])
+            fields = ["binding", "steps", "observe"]
+            guard let steps = params?.steps, (1...32).contains(steps.count),
+                  (1...60_000).contains(budgetMs ?? 9_500) else { throw Failure("invalid_request") }
         default: return
         }
         guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
@@ -72,13 +66,18 @@ struct Request: Decodable {
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
         includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
         params = try fields.decodeIfPresent(Parameters.self, forKey: .params)
-        parameterKeys = try params == nil ? [] : Set(fields.nestedContainer(keyedBy: Field.self, forKey: .params).allKeys.map(\.stringValue))
+        if params != nil {
+            let keys = try fields.nestedContainer(keyedBy: Field.self, forKey: .params)
+            guard try !keys.allKeys.contains(where: { try keys.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
+            parameterKeys = Set(keys.allKeys.map(\.stringValue))
+        } else { parameterKeys = [] }
     }
 
     struct Parameters: Decodable {
@@ -89,21 +88,29 @@ struct Request: Decodable {
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
-        let element: String?
-        let action: String?
-        let value: Value?
-        let x: Double?
-        let y: Double?
-        let toX: Double?
-        let toY: Double?
-        let button: String?
-        let clickCount: Int?
-        let steps: Int?
-        let deltaX: Double?
-        let deltaY: Double?
-        let modifiers: [String]?
-        let key: String?
-        let text: String?
+        let element: Int?
+        let steps: [ActionStep]?
+        let observe: ObserveOptions?
+    }
+
+    struct ObserveOptions: Decodable {
+        let element: Int?
+        let screenshot: Bool
+
+        init(from decoder: Decoder) throws {
+            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
+                guard flag else { throw Failure("invalid_request") }
+                element = nil
+                screenshot = false
+                return
+            }
+            let fields = try decoder.container(keyedBy: Field.self)
+            guard fields.allKeys.allSatisfy({ ["element", "screenshot"].contains($0.stringValue) }) else { throw Failure("invalid_request") }
+            guard try !fields.allKeys.contains(where: { try fields.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
+            element = try fields.decodeIfPresent(Int.self, forKey: Field(stringValue: "element")!)
+            screenshot = try fields.decodeIfPresent(Bool.self, forKey: Field(stringValue: "screenshot")!) ?? false
+            if let element, element < 1 { throw Failure("invalid_request") }
+        }
     }
 
     enum Value: Decodable {
@@ -142,7 +149,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 3 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 4 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
     }
@@ -201,15 +208,16 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil) throws -> Data {
+    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
         var error: [String: Any] = ["code": code]
+        error["completedSteps"] = completedSteps
         error["occluder"] = occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
     }
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil)
+        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
     }
 
     struct Image {

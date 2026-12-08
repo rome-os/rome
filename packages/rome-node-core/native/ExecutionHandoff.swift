@@ -53,18 +53,9 @@ extension Windows {
             try requireOwner(request.owner, binding: id)
             (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
         case "act":
-            guard let args, let id = args.binding, let action = args.action else { throw Failure("invalid_request") }
+            guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
             try requireOwner(request.owner, binding: id)
-            // An element ref picks the Accessibility action; without one, the action is pointer or keyboard input.
-            if let ref = args.element {
-                guard ["click", "set_value"].contains(action), args.x == nil, args.y == nil, args.button == nil,
-                      args.clickCount == nil, args.modifiers == nil else { throw Failure("invalid_request") }
-                result = try act(id, element: ref, action: action, input: args.value)
-            } else if let input = try WindowInput(action: action, args: args) {
-                result = try self.input(id, input)
-            } else {
-                throw Failure("invalid_request")
-            }
+            (result, image) = try batch(id, steps: steps, observe: args.observe, budgetMs: request.budgetMs ?? 9_500)
         default: throw Failure("method_unavailable")
         }
         let frame = try Wire.reply(request.id, result: result, image: image)
@@ -108,12 +99,13 @@ private final class ExitSignal: @unchecked Sendable {
 private final class ExecutionReplies: @unchecked Sendable {
     private let condition = NSCondition()
     private var frame: (Data, Int)?
-    private var closed = false
+    private var terminalReason: String?
 
     func read(_ channel: Connection, interrupted: @escaping @Sendable () -> Void) {
+        var reason = "connection_closed"
         defer {
             condition.lock()
-            closed = true
+            terminalReason = reason
             condition.broadcast()
             condition.unlock()
         }
@@ -121,7 +113,10 @@ private final class ExecutionReplies: @unchecked Sendable {
             while true {
                 let count = Wire.integer(try readBytes(channel.fd, count: 4))
                 if count == Int(UInt32.max - 1) {
+                    // The waiting act may lead to teardown. Write the host notice
+                    // before waking it, and keep this distinct from a lost child.
                     interrupted()
+                    reason = "capture_ended"
                     return
                 }
                 let header = try readBytes(channel.fd, count: 8)
@@ -139,7 +134,8 @@ private final class ExecutionReplies: @unchecked Sendable {
     func next() throws -> (Data, Int) {
         condition.lock()
         defer { condition.unlock() }
-        while frame == nil && !closed { condition.wait() }
+        while frame == nil && terminalReason == nil { condition.wait() }
+        if let terminalReason { throw Failure(terminalReason) }
         guard let result = frame else { throw Failure("connection_closed") }
         frame = nil
         return result
@@ -217,7 +213,7 @@ final class ExecutionHandoff: Sendable {
                 // Closing the proxy seals input immediately. Stop confirmation also waits for the child to exit.
                 admission.setExecutionHelperRunning(true)
                 return ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: {
-                    try? connection.send(Wire.failure(nil, "capture_ended"))
+                    connection.notifyCaptureEnd()
                 }) {
                     admission.setExecutionHelperRunning(false)
                 }
@@ -251,11 +247,12 @@ final class ExecutionHandoff: Sendable {
         try sendBytes(channel.fd, withUnsafeBytes(of: &length) { Data($0) } + Data(count: 4) + body)
         let (frame, count) = try replies.next()
         if count == Int(UInt32.max) {
-            struct Reply: Decodable { let error: [String: String] }
-            guard let code = try JSONDecoder().decode(Reply.self, from: frame.dropFirst(8)).error["code"] else {
-                throw Failure("invalid_frame")
-            }
-            throw Failure(code)
+            struct Reason: Decodable { let code: String; let completedSteps: Int? }
+            struct Reply: Decodable { let error: Reason }
+            let reason = try JSONDecoder().decode(Reply.self, from: frame.dropFirst(8)).error
+            var error = Failure(reason.code)
+            error.completedSteps = reason.completedSteps
+            throw error
         }
         return (frame, count)
     }

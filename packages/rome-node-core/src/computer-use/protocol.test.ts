@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
 import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
 import {
+  type Step,
   type ActParams,
   ComputerUseError,
   createProof,
@@ -43,8 +44,8 @@ const params: RequestParams = {
   windows: { application: "Notes" },
   bind: { window: 7 },
   unbind: { binding },
-  observe: { binding, element: "r", screenshot: false },
-  act: { binding, element: "r", action: "click" },
+  observe: { binding, element: 1, screenshot: false },
+  act: { binding, steps: [{ type: "click", element: 1 }] },
 };
 
 const results = {
@@ -61,10 +62,10 @@ const results = {
   unbind: { binding, released: true },
   observe: {
     binding,
-    tree: { ...tree, value: "long text", valueTruncated: true },
+    tree: '1 AXButton {"value":"long text","valueTruncated":true}',
     truncated: true,
   },
-  act: { binding, dispatched: true },
+  act: { binding, dispatched: true, completedSteps: 1 },
 };
 
 const invalidParams = {
@@ -211,14 +212,16 @@ describe("Computer Use v1 protocol", () => {
     expect(() => makeRequest("\ud800", "windows", undefined)).toThrow("invalid_request");
     expect(makeRequest("1", "observe", { binding }).params).toEqual({ binding });
     for (const action of ["click"] as const) {
-      expect(makeRequest("1", "act", { binding, element: "ref", action }).params?.action).toBe(
-        action,
-      );
+      expect(
+        makeRequest("1", "act", { binding, steps: [{ element: 1, type: action }] }).params?.steps[0]
+          .type,
+      ).toBe(action);
     }
     for (const value of ["", "🌱".repeat(4096), false, -1.25]) {
       expect(
-        makeRequest("1", "act", { binding, element: "ref", action: "set_value", value }).params,
-      ).toMatchObject({ value });
+        makeRequest("1", "act", { binding, steps: [{ element: 1, type: "set_value", value }] })
+          .params,
+      ).toMatchObject({ steps: [{ value }] });
     }
   });
 
@@ -316,19 +319,26 @@ it("serializes hello", () => {
 });
 
 it("serializes every input action and rejects invalid fields before dispatch", () => {
-  const point = { binding, x: 10, y: 20 };
-  const inputs: ActParams[] = [
-    { ...point, action: "click", button: "middle", clickCount: 3, modifiers: ["command"] },
-    { ...point, action: "click" },
-    { ...point, action: "drag", toX: 0, toY: 1, steps: 60 },
-    { ...point, action: "scroll", deltaX: -0.5, deltaY: 2000 },
-    { binding, action: "key_press", key: "F12", modifiers: ["shift", "option"] },
-    { binding, action: "key_press", key: "👩‍💻" },
-    { binding, action: "type_text", text: "🌱".repeat(4096) },
+  const point = { x: 10, y: 20 };
+  const inputs: Step[] = [
+    { ...point, type: "click", button: "middle", clickCount: 3, modifiers: ["command"] },
+    { ...point, type: "click" },
+    { ...point, type: "drag", toX: 0, toY: 1, steps: 60 },
+    { ...point, type: "scroll", direction: "left", pages: 2 },
+    { type: "key_press", key: "shift+option+F12" },
+    { type: "key_press", key: "👩‍💻" },
+    { type: "type_text", text: "🌱".repeat(4096) },
+    { type: "perform", element: 4, action: "AXShowMenu" },
+    { type: "scroll", element: 4, direction: "down", pages: 10 },
+    { type: "key_press", key: "cmd+s" },
+    { type: "key_press", key: "shift+cmd+z" },
+    { type: "key_press", key: "+" },
+    { type: "key_press", key: "cmd++" },
+    { type: "key_press", key: "shift+cmd++" },
   ];
   for (const input of inputs) {
-    const frame = encodeFrame(makeRequest("1", "act", input));
-    expect(JSON.parse(frame.subarray(8).toString()).params).toEqual(input);
+    const frame = encodeFrame(makeRequest("1", "act", { binding, steps: [input] }));
+    expect(JSON.parse(frame.subarray(8).toString()).params).toEqual({ binding, steps: [input] });
   }
   for (const invalid of [
     { ...inputs[0], clickCount: 4 },
@@ -337,15 +347,17 @@ it("serializes every input action and rejects invalid fields before dispatch", (
     { ...inputs[1], x: Infinity },
     { ...inputs[2], steps: 0 },
     { ...inputs[2], toY: undefined },
-    { ...inputs[3], deltaX: 0, deltaY: -0.499 },
-    { ...inputs[3], deltaY: 2000.1 },
-    { ...inputs[4], modifiers: ["shift", "shift"] },
-    { ...inputs[4], modifiers: ["alt"] },
+    { ...inputs[3], pages: 0 },
+    { ...inputs[3], pages: 11 },
+    { ...inputs[4], key: "shift+shift+z" },
+    { ...inputs[4], key: "alt+s" },
     { ...inputs[4], key: "f13" },
     { ...inputs[6], text: "" },
     { ...inputs[6], text: "🌱".repeat(4097) },
   ]) {
-    expect(() => makeRequest("1", "act", invalid as ActParams)).toThrow("invalid_request");
+    expect(() => makeRequest("1", "act", { binding, steps: [invalid] } as ActParams)).toThrow(
+      "invalid_request",
+    );
   }
 });
 
@@ -375,9 +387,47 @@ it("refuses actionId and the removed actions, and accepts click on an element", 
     { binding, action: "click", element: "r", button: "right" },
   ])
     expect(() => requestParams("act", params)).toThrow("invalid_request");
-  expect(requestParams("act", { binding, action: "click", element: "r" })).toEqual({
-    binding,
-    action: "click",
-    element: "r",
-  });
+  const batch = { binding, steps: [{ type: "click", element: 1 }] };
+  expect(requestParams("act", batch)).toEqual(batch);
+  for (const steps of [
+    [],
+    Array(33).fill(batch.steps[0]),
+    [...batch.steps, { type: "key_press", key: "cmd+" }],
+  ])
+    expect(() => requestParams("act", { binding, steps })).toThrow("invalid_request");
+});
+
+it("validates every step before accepting a batch and pairs observation fields", () => {
+  const good = { type: "click", element: 2 };
+  for (const bad of [
+    { type: "set_value", element: 2 },
+    { type: "set_value", element: 2, value: "🌱".repeat(4097) },
+    { type: "set_value", element: 2, value: Infinity },
+    { type: "perform", element: 2, action: "" },
+    { type: "click", element: 2, button: "right" },
+    { type: "scroll", element: 1, x: 0, y: 1, direction: "up", pages: 1 },
+    { type: "press", element: 2 },
+    { type: "key_press", key: "ctrl+control+s" },
+    { type: "key_press", key: "cmd++s" },
+    { type: "key_press", key: "cmd+++" },
+    { type: "key_press", key: "++" },
+  ])
+    expect(() => requestParams("act", { binding, steps: [good, bad] })).toThrow("invalid_request");
+  for (const tree of [
+    "0 AXWindow",
+    "1 AXWindow\n  1 AXButton",
+    "AXWindow",
+    "1 AXWindow\ninjected",
+  ]) {
+    expect(() =>
+      parseResponse(
+        { v: 1, id: "1", ok: true, result: { binding, tree, truncated: false } },
+        "observe",
+      ),
+    ).toThrow("invalid_frame");
+  }
+  for (const observe of [false, { element: "1" }, { screenshot: 1 }, { bad: true }])
+    expect(() => requestParams("act", { binding, steps: [good], observe })).toThrow(
+      "invalid_request",
+    );
 });

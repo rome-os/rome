@@ -9,7 +9,7 @@ import { setImmediate as settle, setTimeout as delay } from "node:timers/promise
 import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
 import type { OutboundEnvelope } from "../protocol.js";
-import type { ComputerUseBridge } from "./bridge.js";
+import type { ComputerUseBridge, RequestOptions } from "./bridge.js";
 import { discoverHelper } from "./discovery.js";
 import * as discovery from "./discovery.js" with { rstest: "importActual" };
 import { ComputerUseHost } from "./host.js";
@@ -49,13 +49,7 @@ const png = Buffer.from("private-screenshot-bytes");
 const shellToken = `romedev_${"t".repeat(43)}`;
 const text = "private-input-text";
 const title = "private-window-title";
-const tree = {
-  ref: "ax-ref",
-  title: "private-ax-text",
-  role: "AXWindow",
-  actions: [],
-  children: [],
-};
+const tree = '1 AXWindow {"title":"private-ax-text","actions":[]}';
 const window = {
   window: 1,
   title,
@@ -132,7 +126,13 @@ function fakeHelper() {
           }
         : {}),
     })),
-    act: rs.fn(async (): Promise<Results["act"]> => ({ binding: nativeId, dispatched: true })),
+    act: rs.fn(
+      async (): Promise<Results["act"]> => ({
+        binding: nativeId,
+        dispatched: true,
+        completedSteps: 1,
+      }),
+    ),
   };
   return helper;
 }
@@ -216,7 +216,7 @@ async function runHost(
 }
 
 function input(session: string) {
-  return { session, action: "type_text", text };
+  return { session, steps: [{ type: "type_text", text }] };
 }
 
 it("starts the helper on the first window call with no approval and records the opt-in", async () => {
@@ -240,7 +240,7 @@ it("starts the helper on the first window call with no approval and records the 
   const session = await f.bind();
   expect(await f.json("computer.observe", { session })).toMatchObject({
     ok: true,
-    result: { session, tree: { title: "private-ax-text" } },
+    result: { session, tree },
   });
   expect(await f.json("computer.act", input(session))).toMatchObject({
     result: { session, dispatched: true },
@@ -756,16 +756,17 @@ it("refuses actionId and the removed actions as invalid_request", async () => {
     { binding: session, action: "type_text", text },
   ])
     expect(await f.json("computer.act", args)).toMatchObject(error("invalid_request"));
-  expect(await f.json("computer.act", { session, action: "click", element: "e1" })).toMatchObject({
+  expect(
+    await f.json("computer.act", { session, steps: [{ type: "click", element: 1 }] }),
+  ).toMatchObject({
     ok: true,
   });
   expect(helper.act).toHaveBeenLastCalledWith(
     {
       binding: nativeId,
-      action: "click",
-      element: "e1",
+      steps: [{ type: "click", element: 1 }],
     },
-    { owner: JSON.stringify([peer, null]) },
+    expect.objectContaining({ owner: JSON.stringify([peer, null]) }),
   );
 });
 
@@ -863,6 +864,89 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
       error("session_expired"),
     );
   } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("holds observe, end_chat and idle cleanup behind the native reply to a timed-out act", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const bind = async (chat: string, window: number) => {
+      const result = await runHost(host, "computer.bind", { chat, window });
+      if (!result.ok) throw new Error(result.error.code);
+      return (result.result as { session: string }).session;
+    };
+    const expired = await bind("idle", 1);
+    await rs.advanceTimersByTimeAsync(500);
+    const active = await bind("active", 2);
+    await bind("stopping", 3);
+    let reply!: () => void;
+    helper.act.mockImplementationOnce(async (_params?: unknown, options?: RequestOptions) => {
+      options!.onTimeout!(new ComputerUseError("action_outcome_unknown"));
+      await new Promise<void>((resolve) => {
+        reply = resolve;
+      });
+      return { binding: nativeId, dispatched: true, completedSteps: 1 };
+    });
+    expect(await runHost(host, "computer.act", { ...input(active), chat: "active" })).toMatchObject(
+      error("action_outcome_unknown"),
+    );
+    await rs.advanceTimersByTimeAsync(500);
+    const observe = runHost(host, "computer.observe", { session: active, chat: "active" });
+    const end = runHost(host, "computer.end_chat", { chat: "stopping" });
+    await rs.advanceTimersByTimeAsync(0);
+    expect(helper.unbind).not.toHaveBeenCalled();
+    expect(helper.observe).not.toHaveBeenCalled();
+    expect(helper.closed).toBe(false);
+
+    reply();
+    expect(await observe).toMatchObject({ ok: true });
+    expect(await end).toMatchObject({ result: { ended: 1 } });
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    expect(
+      await runHost(host, "computer.observe", { session: expired, chat: "idle" }),
+    ).toMatchObject(error("session_expired"));
+    expect(
+      await runHost(host, "computer.observe", { session: active, chat: "active" }),
+    ).toMatchObject({ ok: true });
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("retries an expired window's failed unbind without ending another chat's session", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const first = await runHost(host, "computer.bind", { window: 1, chat: "A" });
+    await rs.advanceTimersByTimeAsync(500);
+    const second = await runHost(host, "computer.bind", { window: 2, chat: "B" });
+    if (!first.ok || !second.ok) throw new Error("bind failed");
+    const a = (first.result as { session: string }).session;
+    const b = (second.result as { session: string }).session;
+    helper.unbind.mockRejectedValueOnce(new ComputerUseError("internal_error"));
+    await rs.advanceTimersByTimeAsync(500);
+    expect(await runHost(host, "computer.observe", { session: a, chat: "A" })).toMatchObject(
+      error("session_expired"),
+    );
+    expect(await runHost(host, "computer.bind", { window: 1, chat: "B" })).toMatchObject(
+      error("window_in_use"),
+    );
+    await rs.advanceTimersByTimeAsync(250);
+    expect(await runHost(host, "computer.observe", { session: b, chat: "B" })).toMatchObject({
+      ok: true,
+    });
+    await rs.advanceTimersByTimeAsync(750);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    expect(helper.closed).toBe(false);
+  } finally {
+    host.disconnect();
     rs.useRealTimers();
   }
 });
@@ -1124,4 +1208,48 @@ it("reports capture revocation once and drops every owner's window without resta
   expect(helper.observe).not.toHaveBeenCalled();
   expect(helper.act).not.toHaveBeenCalled();
   expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("expires an audited batch before dispatch and preserves the index of a failing step", async () => {
+  const helper = fakeHelper();
+  let now = 1000;
+  const host = new ComputerUseHost({
+    now: () => now,
+    discover: async () => "/fake/Rome Computer Use.app",
+    launch: async () => helper as unknown as ComputerUseBridge,
+  });
+  try {
+    const bound = await runHost(host, "computer.bind", { window: 1 });
+    if (!bound.ok) throw new Error("bind failed");
+    const { session } = bound.result as { session: string };
+    const args = {
+      session,
+      steps: [
+        { type: "key_press", key: "cmd+s" },
+        { type: "perform", element: 2, action: "AXShowMenu" },
+      ],
+    };
+    const late = host.prepare("computer.act", peer, args)!;
+    now += 46_000;
+    expect((await late.run()).response).toMatchObject(error("request_timeout"));
+    late.release();
+    expect(helper.act).not.toHaveBeenCalled();
+    helper.act.mockRejectedValueOnce(
+      new ComputerUseError("action_unavailable", { completedSteps: 1 }),
+    );
+    expect(await runHost(host, "computer.act", args)).toMatchObject({
+      error: { details: { completedSteps: 1, failedStep: 1 } },
+    });
+    expect(helper.act).toHaveBeenCalledTimes(1);
+    for (const code of ["element_unavailable", "capture_limit"] as const) {
+      helper.act.mockRejectedValueOnce(new ComputerUseError(code, { completedSteps: 2 }));
+      const result = await runHost(host, "computer.act", { ...args, observe: true });
+      expect(result.ok ? undefined : result.error.details).toEqual({
+        completedSteps: 2,
+        failedPhase: "observe",
+      });
+    }
+  } finally {
+    host.disconnect();
+  }
 });

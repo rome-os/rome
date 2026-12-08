@@ -266,6 +266,11 @@ final class Connection: @unchecked Sendable {
         }
     }
 
+    func notifyCaptureEnd() {
+        do { try sendNow(Wire.failure(nil, "capture_ended")) }
+        catch { end() }
+    }
+
     func flush() { writer.sync {} }
 
     func send(_ frame: Data) throws {
@@ -354,7 +359,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     }
     var result = identification
     result["locale"] = hello.locale.rawValue
-    result["sessionApi"] = 3
+    result["sessionApi"] = 4
     // The host connected through its own launch secret, and the macOS permissions are the
     // person's opt-in, so nobody approves the session. The person stops an agent by stopping
     // its conversation, and the host ends the helper when no window stays bound.
@@ -373,7 +378,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         try admission.check()
     }, onRevocation: { _ in
         admission.updateBindings(false)
-        try? connection.send(Wire.failure(nil, "capture_ended"))
+        connection.notifyCaptureEnd()
     })
     let clearBindings: @Sendable () -> Void = { [weak windows] in
         worker.async { [weak windows] in

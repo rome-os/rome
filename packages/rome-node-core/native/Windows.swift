@@ -93,7 +93,7 @@ func pinnedWindow(_ previous: WindowRow, rows: [WindowRow], rootBounds: CGRect) 
     return window
 }
 
-func observedElement<Element>(_ ref: String, in refs: [String: Element], expires: TimeInterval,
+func observedElement<Element>(_ ref: Int, in refs: [Int: Element], expires: TimeInterval,
                               at uptime: TimeInterval, belongs: (Element) -> Bool) throws -> Element {
     guard uptime < expires, let element = refs[ref], belongs(element) else { throw Failure("element_unavailable") }
     return element
@@ -427,7 +427,10 @@ final class Windows: @unchecked Sendable {
 
     private struct Context {
         let match: Match
-        var refs: [String: AXUIElement] = [:]
+        let filter: SCContentFilter
+        var nextIndex = 1
+        var refs: [Int: AXUIElement] = [:]
+        var listed: [Int: [String]] = [:]
         var expires: TimeInterval = 0
     }
 
@@ -436,6 +439,7 @@ final class Windows: @unchecked Sendable {
     var bindingCount: Int { bindings.count }
     let access: DesktopAccess
     private let verifySession: () throws -> Void
+    private var actionDeadline = TimeInterval.infinity
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let onRevocation: @Sendable (Int) -> Void
@@ -473,6 +477,7 @@ final class Windows: @unchecked Sendable {
 
     private func live() throws {
         try bindings.captures.whileRunning {}
+        guard ProcessInfo.processInfo.systemUptime < actionDeadline else { throw Failure("action_outcome_unknown") }
         try verifySession()
         try execution?.whileCurrent {}
     }
@@ -616,7 +621,7 @@ final class Windows: @unchecked Sendable {
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
-        let binding = try bindings.bind(window: id, context: Context(match: match), owner: owner, makeCapture: {
+        let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner, makeCapture: {
             try ScreenControlCapture(filter: filter, onEnd: $0)
         }, onEnd: { [weak self, worker, onRevocation] _ in
             onRevocation(0)
@@ -669,7 +674,7 @@ final class Windows: @unchecked Sendable {
             try checkLive(value)
             return match
         } catch {
-            bindings.remove(value.id)
+            if (error as? Failure)?.code != "action_outcome_unknown" { bindings.remove(value.id) }
             throw error
         }
     }
@@ -685,26 +690,25 @@ final class Windows: @unchecked Sendable {
         (attribute(node, key) as? String).map { String($0.unicodeScalars.prefix(160)) }
     }
 
-    private func actions(_ node: AXUIElement, role: String) -> [String] {
-        let enabled = attribute(node, kAXEnabledAttribute) as? Bool == true
-        guard enabled else { return [] }
-        var rawNames: CFArray?
-        let result = AXUIElementCopyActionNames(node, &rawNames)
-        let names = result == .success ? (rawNames as? [String] ?? []) : []
-        var actions: [String] = []
-        if [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role), names.contains(kAXPressAction) {
-            actions.append("click")
-        }
+    private func nativeActions(_ node: AXUIElement) -> [String] {
+        guard attribute(node, kAXEnabledAttribute) as? Bool != false else { return [] }
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(node, &names) == .success else { return [] }
+        return Array((names as? [String] ?? []).filter { (1...256).contains($0.utf8.count) }.prefix(64))
+    }
+
+    private func canSetValue(_ node: AXUIElement, role: String) -> Bool {
+        guard attribute(node, kAXEnabledAttribute) as? Bool != false else { return false }
         let textInput = [kAXTextFieldRole, kAXTextAreaRole].contains(role)
         let subrole = attribute(node, kAXSubroleAttribute) as? String
         if textInput && subrole != kAXSecureTextFieldSubrole || role == kAXCheckBoxRole ||
             role == kAXSliderRole && sliderRange(node) != nil {
             var settable = DarwinBoolean(false)
             if AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue {
-                actions.append("set_value")
+                return true
             }
         }
-        return actions
+        return false
     }
 
     private func sliderRange(_ node: AXUIElement) -> ClosedRange<Double>? {
@@ -715,7 +719,7 @@ final class Windows: @unchecked Sendable {
         return minimum.doubleValue...maximum.doubleValue
     }
 
-    func observe(_ id: String, element: String?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
+    func observe(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         var value = try bindings.current(id)
         let match = try revalidate(value)
         let now = ProcessInfo.processInfo.systemUptime
@@ -724,78 +728,87 @@ final class Windows: @unchecked Sendable {
         let root = try element.map { ref in
             try observedElement(ref, in: previous, expires: value.context.expires, at: now) { belongs($0, to: match) }
         } ?? match.root
-        var refs: [String: AXUIElement] = [:]
-        var truncated = false
-        var expandedValue: (value: String, truncated: Bool)?
+        var refs: [Int: AXUIElement] = [:], listed: [Int: [String]] = [:]
+        var lines: [String] = []
+        var byteCount = 0, truncated = false
 
-        func visit(_ node: AXUIElement, depth: Int) throws -> [String: Any]? {
+        func visit(_ node: AXUIElement, depth: Int) throws {
             try checkLive(value)
             guard depth <= 12, refs.count < 96, ProcessInfo.processInfo.systemUptime < deadline else {
                 truncated = true
-                return nil
+                return
             }
             AXUIElementSetMessagingTimeout(node, 0.04)
             guard belongs(node, to: match), !refs.values.contains(where: { CFEqual($0, node) }),
-                  let role = text(node, kAXRoleAttribute) else { return nil }
-            let ref = previous.first(where: { CFEqual($0.value, node) })?.key ?? UUID().uuidString
-            refs[ref] = node
-            var tree: [String: Any] = ["ref": ref, "role": role, "actions": actions(node, role: role)]
-            tree["title"] = text(node, kAXTitleAttribute)
-            tree["description"] = text(node, kAXDescriptionAttribute)
+                  let role = text(node, kAXRoleAttribute), !role.isEmpty,
+                  role.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return }
+            let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? value.context.nextIndex
+            let actions = nativeActions(node)
+            var fields: [String: Any] = ["actions": actions]
+            if canSetValue(node, role: role) { fields["settable"] = true }
+            fields["title"] = text(node, kAXTitleAttribute)
+            fields["description"] = text(node, kAXDescriptionAttribute)
             if attribute(node, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole {
                 let raw = attribute(node, kAXValueAttribute)
                 if let string = raw as? String {
-                    let preview = observedTextValue(string, expanded: false)
-                    tree["value"] = preview.value
-                    if preview.truncated {
-                        tree["valueTruncated"] = true
-                        if depth > 0 { truncated = true }
-                        if depth == 0, element != nil {
-                            expandedValue = observedTextValue(string, expanded: true)
-                        }
-                    }
-                } else if let number = raw as? NSNumber, number.doubleValue.isFinite {
-                    tree["value"] = number
-                }
+                    let preview = observedTextValue(string, expanded: depth == 0 && element != nil)
+                    fields["value"] = preview.value
+                    if preview.truncated { fields["valueTruncated"] = true; truncated = true }
+                } else if let number = raw as? NSNumber, number.doubleValue.isFinite { fields["value"] = number }
             }
+            let line = try Self.treeLine(index: index, role: role, fields: fields, depth: depth)
+            // The tree itself is a JSON string in the reply. Count its escaped size before publishing refs.
+            let size = try JSONEncoder().encode(line).count + 2
+            guard byteCount + size <= Wire.metadataLimit - 2048 else { truncated = true; return }
+            byteCount += size
+            if index == value.context.nextIndex { value.context.nextIndex += 1 }
+            refs[index] = node
+            listed[index] = actions
+            lines.append(line)
             let children = elements(node, kAXChildrenAttribute, limit: 97) ?? []
             if children.count > 96 { truncated = true }
-            tree["children"] = try children.prefix(96).compactMap { try visit($0, depth: depth + 1) }
-            return tree
+            for child in children.prefix(96) { try visit(child, depth: depth + 1) }
         }
 
-        guard var tree = try visit(root, depth: 0) else {
-            throw Failure(element == nil ? "window_unavailable" : "element_unavailable")
-        }
-        if let expandedValue {
-            var expanded = tree
-            expanded["value"] = expandedValue.value
-            expanded["valueTruncated"] = expandedValue.truncated ? true : nil
-            // Leave space for the RPC envelope and optional screenshot metadata.
-            if let encoded = try? JSONSerialization.data(withJSONObject: expanded),
-               encoded.count <= Wire.metadataLimit - 2_048 {
-                tree = expanded
-            }
-        }
-        if tree["valueTruncated"] as? Bool == true { truncated = true }
+        try visit(root, depth: 0)
+        guard !refs.isEmpty else { throw Failure(element == nil ? "window_unavailable" : "element_unavailable") }
         let image = screenshot ? try capture(value) : nil
         _ = try revalidate(value)
         value.context.refs = refs
+        value.context.listed = listed
         value.context.expires = ProcessInfo.processInfo.systemUptime + 15
         bindings.update(value)
-        return (["binding": id, "tree": tree, "truncated": truncated], image)
+        return (["binding": id, "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
     }
 
-    func act(_ id: String, element ref: String, action: String, input: Request.Value?) throws -> [String: Any] {
+    static func treeLine(index: Int, role: String, fields: [String: Any], depth: Int) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+        let json = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{0085}", with: "\\u0085")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return String(repeating: "  ", count: depth) + "\(index) \(role) \(json)"
+    }
+
+    static func permits(_ action: String, listed: [String], current: [String]) -> Bool {
+        listed.contains(action) && current.contains(action)
+    }
+
+    private func act(_ id: String, element ref: Int, action: String, input: Request.Value?, native: Bool) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
         let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
                                        at: ProcessInfo.processInfo.systemUptime) { belongs($0, to: match) }
         guard let role = text(node, kAXRoleAttribute) else { throw Failure("element_unavailable") }
-        guard actions(node, role: role).contains(action) else { throw Failure("action_unavailable") }
+        let axAction = native ? action : kAXPressAction
+        func available() -> Bool {
+            if !native && action == "set_value" { return canSetValue(node, role: role) }
+            return Self.permits(axAction, listed: value.context.listed[ref] ?? [], current: nativeActions(node))
+        }
+        guard available() else { throw Failure("action_unavailable") }
 
         let property: CFTypeRef?
-        switch (action, role, input) {
+        switch (native ? "perform" : action, role, input) {
         case ("set_value", kAXTextFieldRole, .text(let value)), ("set_value", kAXTextAreaRole, .text(let value)):
             property = value as CFString
         case ("set_value", kAXCheckBoxRole, .checked(let checked)):
@@ -803,7 +816,7 @@ final class Windows: @unchecked Sendable {
         case ("set_value", kAXSliderRole, .number(let number)):
             guard sliderRange(node)?.contains(number) == true else { throw Failure("invalid_value") }
             property = NSNumber(value: number)
-        case ("click", _, nil):
+        case ("click", _, nil), ("perform", _, nil):
             property = nil
         default:
             throw Failure("invalid_value")
@@ -817,7 +830,7 @@ final class Windows: @unchecked Sendable {
                                                     revalidate: {
             let latest = try revalidate(value)
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
-                  belongs(node, to: latest), actions(node, role: role).contains(action),
+                  belongs(node, to: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
             try access.check()
             return latest.row
@@ -826,7 +839,7 @@ final class Windows: @unchecked Sendable {
                 if let property {
                     return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
                 }
-                return AXUIElementPerformAction(node, kAXPressAction as CFString)
+                return AXUIElementPerformAction(node, axAction as CFString)
             }
         }
     }
@@ -964,9 +977,67 @@ final class Windows: @unchecked Sendable {
         return ["binding": id, "dispatched": true]
     }
 
-    private func captureFilter(for previous: Match, check: () throws -> Void) throws -> SCContentFilter {
+    func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, budgetMs: Int) throws -> ([String: Any], Wire.Image?) {
+        actionDeadline = ProcessInfo.processInfo.systemUptime + Double(budgetMs) / 1000
+        defer { actionDeadline = .infinity }
+        try ActionStep.run(steps) { step in
+            try live()
+            switch step {
+            case .element(let ref, let action, let value, let native):
+                _ = try act(id, element: ref, action: action, input: value, native: native)
+            case .input(let action): _ = try input(id, action)
+            case .scroll(let direction, let pages, let ref, let point):
+                for _ in 0..<pages {
+                    let value = try bindings.current(id)
+                    let match = try revalidate(value)
+                    var viewport = match.row.bounds
+                    var local = point
+                    if let ref {
+                        let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
+                                                       at: ProcessInfo.processInfo.systemUptime) { belongs($0, to: match) }
+                        guard let bounds = boundsOfElement(node) else { throw Failure("element_unavailable") }
+                        viewport = viewport.intersection(bounds)
+                        guard validBounds(viewport) else { throw Failure("element_unavailable") }
+                        local = CGPoint(x: viewport.midX - match.row.bounds.minX, y: viewport.midY - match.row.bounds.minY)
+                    }
+                    guard let local else { throw Failure("invalid_request") }
+                    _ = try input(id, WindowInput(scrollAt: local, direction: direction, viewport: viewport.size))
+                }
+            }
+        }
+        var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": steps.count]
+        guard let options else { return (result, nil) }
+        do {
+            let value = try bindings.current(id)
+            let settled = try waitForWindow(now: { ProcessInfo.processInfo.systemUptime }, sleep: Thread.sleep(forTimeInterval:)) { deadline -> Data? in
+                try checkLive(value)
+                let config = SCStreamConfiguration()
+                config.width = 48
+                config.height = 32
+                config.showsCursor = false
+                config.ignoreShadowsSingleWindow = true
+                let image: CGImage
+                do {
+                    image = try captureCall(capture: value.capture, check: { try checkLive(value) }, until: deadline) {
+                        SCScreenshotManager.captureImage(contentFilter: value.context.filter, configuration: config, completionHandler: $0)
+                    }
+                } catch let failure as Failure where failure.code == "capture_failed" { return nil }
+                try checkLive(value)
+                return image.dataProvider?.data as Data?
+            }
+            let (observation, image) = try observe(id, element: options.element, screenshot: options.screenshot)
+            result.merge(observation) { _, observed in observed }
+            result["settled"] = settled
+            return (result, image)
+        } catch var failure as Failure {
+            failure.completedSteps = steps.count
+            throw failure
+        }
+    }
+
+    private func captureFilter(for previous: Match, capture: (any ControlCapture)? = nil, check: () throws -> Void) throws -> SCContentFilter {
         try check()
-        let content: SCShareableContent = try captureCall(check: check) {
+        let content: SCShareableContent = try captureCall(capture: capture, check: check) {
             SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true, completionHandler: $0)
         }
         let match = try sameWindow(previous)
@@ -981,7 +1052,7 @@ final class Windows: @unchecked Sendable {
 
     private func capture(_ value: Binding) throws -> Wire.Image {
         try requireRecording()
-        let filter = try captureFilter(for: value.context.match) { try checkLive(value) }
+        let filter = try captureFilter(for: value.context.match, capture: value.capture) { try checkLive(value) }
         try checkLive(value)
         let config = SCStreamConfiguration()
         let rect = filter.contentRect
@@ -996,7 +1067,7 @@ final class Windows: @unchecked Sendable {
         config.ignoreShadowsSingleWindow = true
         if #available(macOS 14.2, *) { config.includeChildWindows = false }
         try requireRecording()
-        let image: CGImage = try captureCall(check: { try checkLive(value) }) {
+        let image: CGImage = try captureCall(capture: value.capture, check: { try checkLive(value) }) {
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config, completionHandler: $0)
         }
         try checkLive(value)
@@ -1010,13 +1081,21 @@ final class Windows: @unchecked Sendable {
         return try Wire.Image(png: png as Data, width: image.width, height: image.height)
     }
 
-    private func captureCall<T>(check: () throws -> Void, _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
+    func captureCall<T>(capture: (any ControlCapture)? = nil, check: () throws -> Void, until limit: TimeInterval = .infinity,
+                        _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
         let result = CaptureResult<T>()
-        start { value, _ in result.complete(value) }
-        let deadline = DispatchTime.now() + .seconds(3)
-        while result.ready.wait(timeout: .now() + .milliseconds(50)) == .timedOut {
+        try check()
+        func begin() throws {
+            try whileCurrent { start { value, _ in result.complete(value) } }
+        }
+        // Only bind's initial filter lookup precedes a stream. Hold the gates
+        // through the ScreenCaptureKit submission, then wait with both released.
+        if let capture { try capture.whileActive(begin) }
+        else { try begin() }
+        let deadline = min(limit, ProcessInfo.processInfo.systemUptime + 3)
+        while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
             try check()
-            guard DispatchTime.now() < deadline else { throw Failure("capture_failed") }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("capture_failed") }
         }
         guard let value = result.value else { throw Failure("capture_failed") }
         return value

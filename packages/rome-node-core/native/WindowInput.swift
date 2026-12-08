@@ -55,7 +55,7 @@ struct WindowInput {
     let operation: Operation
     let flags: CGEventFlags
 
-    init?(action: String, args: Request.Parameters) throws {
+    init?(action: String, args: ActionStep.Fields) throws {
         let modifiers: [String: CGEventFlags] = [
             "command": .maskCommand, "control": .maskControl, "option": .maskAlternate, "shift": .maskShift,
         ]
@@ -67,10 +67,7 @@ struct WindowInput {
             guard let button = Button(rawValue: args.button ?? "left") else { throw Failure("invalid_value") }
             return button
         }
-        func delta(_ value: Double?) throws -> Int32 {
-            guard let value, value.isFinite, abs(value) <= 2000 else { throw Failure("invalid_value") }
-            return Int32(value.rounded())
-        }
+        var names = args.modifiers ?? []
 
         switch action {
         case "click":
@@ -81,15 +78,22 @@ struct WindowInput {
             let steps = args.steps ?? 12
             guard (1...60).contains(steps) else { throw Failure("invalid_value") }
             operation = .drag(try point(args.x, args.y), try point(args.toX, args.toY), try button(), steps)
-        case "scroll":
-            let x = try delta(args.deltaX), y = try delta(args.deltaY)
-            guard x != 0 || y != 0 else { throw Failure("invalid_value") }
-            operation = .scroll(try point(args.x, args.y), x, y)
         case "key_press":
-            guard let key = args.key,
+            guard let shortcut = args.key else { throw Failure("invalid_value") }
+            var parts = shortcut.components(separatedBy: "+")
+            if shortcut == "+" { parts = ["+"] }
+            else if shortcut.hasSuffix("++") {
+                parts = String(shortcut.dropLast(2)).components(separatedBy: "+") + ["+"]
+            }
+            guard let key = parts.popLast(), !key.isEmpty,
                   Self.keys[key.lowercased()] != nil || (key.count == 1 && key.utf16.count <= 16) else {
                 throw Failure("invalid_value")
             }
+            names = parts.map {
+                let part = $0.lowercased()
+                return ["cmd": "command", "ctrl": "control", "opt": "option"][part] ?? part
+            }
+            guard args.modifiers == nil else { throw Failure("invalid_value") }
             operation = .key(key)
         case "type_text":
             guard let text = args.text, (1...16_384).contains(text.utf8.count) else { throw Failure("invalid_value") }
@@ -98,12 +102,20 @@ struct WindowInput {
             return nil
         }
 
-        let names = args.modifiers ?? []
         guard args.element == nil, args.value == nil, names.count <= 4, Set(names).count == names.count,
               !names.contains(where: { modifiers[$0] == nil }), action != "type_text" || names.isEmpty else {
             throw Failure("invalid_value")
         }
         flags = names.reduce(into: CGEventFlags()) { $0.formUnion(modifiers[$1] ?? []) }
+    }
+
+    init(scrollAt point: CGPoint, direction: ScrollDirection, viewport: CGSize) throws {
+        let horizontal = direction == .left || direction == .right
+        let extent = (horizontal ? viewport.width : viewport.height).rounded()
+        guard let pixels = Int32(exactly: extent), pixels > 0 else { throw Failure("invalid_value") }
+        let delta = direction == .up || direction == .left ? -pixels : pixels
+        operation = .scroll(point, horizontal ? delta : 0, horizontal ? 0 : delta)
+        flags = []
     }
 
     private static let keys: [String: CGKeyCode] = [

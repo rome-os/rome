@@ -5,10 +5,13 @@ const session = "6f9619ff-8b86-d011-b42d-00c04fc964fe";
 
 it("audits an act by its kind, never its input", () => {
   expect(
-    computerUseAuditFields("computer.act", { session, action: "click", element: "e1" }),
+    computerUseAuditFields("computer.act", { session, steps: [{ type: "click", element: 1 }] }),
   ).toEqual({ operation: "click" });
   expect(
-    computerUseAuditFields("computer.act", { session, action: "type_text", text: "secret words" }),
+    computerUseAuditFields("computer.act", {
+      session,
+      steps: [{ type: "type_text", text: "secret words" }],
+    }),
   ).toEqual({ operation: "type_text" });
   expect(
     computerUseAuditFields("computer.act", { session, action: "press", element: "e1" }),

@@ -21,13 +21,19 @@ import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import { createProof, type JsonObject, type RequestParams, verifyProof } from "./protocol.js";
+import {
+  createProof,
+  type ComputerUseError,
+  type JsonObject,
+  type RequestParams,
+  verifyProof,
+} from "./protocol.js";
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
-const tree = { ref: "ref", role: "AXButton", actions: ["click"], children: [] };
+const tree = '1 AXButton {"actions":["AXPress"]}';
 const observation = { binding, tree, truncated: false };
-const action = { binding, element: "ref", action: "click" } as const;
+const action = { binding, steps: [{ type: "click" as const, element: 1 }] };
 const access = { status: "authorized", revision: 1 } as const;
 const tempRoot = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const cleanups: (() => void)[] = [];
@@ -95,11 +101,12 @@ function mockHelper(
               ? Buffer.alloc(32).toString("base64")
               : createProof(context, "helper", process.pid, instance);
           reply(request, {
-            ...(options.handshake === "legacy" ? {} : { sessionApi: 3 }),
+            ...(options.handshake === "legacy" ? {} : { sessionApi: 4 }),
             helperProof,
             instance: options.handshake === "wrong_instance" ? binding : instance,
             helperPid: options.handshake === "wrong_pid" ? process.pid + 1 : process.pid,
             locale: "en",
+            ...(params.includeAccess && { access }),
           });
           break;
         }
@@ -363,9 +370,9 @@ describe("Computer Use Unix socket bridge", () => {
     expect(await windows).toEqual({ windows: [window] });
 
     const nextObserve = helper.next("observe");
-    const observe = bridge.observe(binding, { element: tree.ref, screenshot: true });
+    const observe = bridge.observe(binding, { element: 1, screenshot: true });
     const observeRequest = await nextObserve;
-    expect(observeRequest.params).toEqual({ binding, element: tree.ref, screenshot: true });
+    expect(observeRequest.params).toEqual({ binding, element: 1, screenshot: true });
     const png = Buffer.alloc(33);
     Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
     png.writeUInt32BE(1, 16);
@@ -380,6 +387,26 @@ describe("Computer Use Unix socket bridge", () => {
     expect(request.params).toEqual({ binding });
     helper.reply(request, { binding, released: true });
     expect(await unbind).toEqual({ binding, released: true });
+  });
+
+  it("preserves the completed prefix when the final observation fails", async () => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("act");
+    const failure = expect(bridge.act({ ...action, observe: true })).rejects.toMatchObject({
+      code: "capture_failed",
+      completedSteps: 1,
+    });
+    helper.write(
+      encodeFrame({
+        v: 1,
+        id: (await next).id,
+        ok: false,
+        error: { code: "capture_failed", completedSteps: 1 },
+      }),
+    );
+    await failure;
+    expect(bridge.closed).toBe(false);
   });
 
   it("disconnects when a frozen helper exhausts the unanswered request slots", async () => {
@@ -448,7 +475,7 @@ describe("Computer Use Unix socket bridge", () => {
     });
     const actRequest = await nextAct;
     await actRejected;
-    helper.reply(actRequest, { binding, dispatched: true });
+    helper.reply(actRequest, { binding, dispatched: true, completedSteps: 1 });
 
     const nextObserve = helper.next("observe");
     const observe = bridge.observe(binding, { timeoutMs: 150 });
@@ -469,6 +496,94 @@ describe("Computer Use Unix socket bridge", () => {
     ]);
   });
 
+  it.each(["reply", "disconnect"])("keeps a timed-out host act pending until %s", async (end) => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const request = helper.next("act");
+    let timeout!: (error: ComputerUseError) => void;
+    const timedOut = new Promise<ComputerUseError>((resolve) => {
+      timeout = resolve;
+    });
+    let finished = false;
+    const act = bridge.act(action, { timeoutMs: 15, onTimeout: timeout }).finally(() => {
+      finished = true;
+    });
+    const frame = await request;
+    expect(await timedOut).toMatchObject({
+      code: "action_outcome_unknown",
+      cause: { code: "request_timeout" },
+    });
+    expect(finished).toBe(false);
+    if (end === "reply") {
+      helper.reply(frame, { binding, dispatched: true, completedSteps: 1 });
+      await expect(act).resolves.toMatchObject({ binding, dispatched: true });
+    } else {
+      helper.disconnect();
+      await expect(act).rejects.toMatchObject({ code: "action_outcome_unknown" });
+    }
+    expect(finished).toBe(true);
+  });
+
+  it("disconnects a silent helper and interrupts the queued window call without dispatch", async () => {
+    const helper = mockHelper({ autoStatus: false });
+    const launch = rs.fn((options: LaunchOptions) =>
+      helper.start({ includeAccess: options.includeAccess }),
+    );
+    const host = new ComputerUseHost({
+      discover: async () => "/mock.app",
+      setOptedIn: () => {},
+      now: () => 0,
+      launch,
+    });
+    async function run(method: string, params: JsonObject) {
+      const slot = host.prepare(method, instance, params)!;
+      try {
+        return (await slot.run()).response;
+      } finally {
+        slot.release();
+      }
+    }
+    try {
+      const nextBind = helper.next("bind");
+      const bound = run("computer.bind", { window: 1 });
+      helper.reply(await nextBind, {
+        binding,
+        window: {
+          window: 1,
+          appName: "Notes",
+          bundleName: "Notes",
+          bundleId: "com.apple.Notes",
+          title: "Notes",
+          bounds: [0, 0, 10, 10],
+        },
+      });
+      const session = ((await bound) as { result: { session: string } }).result.session;
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const nextAct = helper.next("act");
+      const act = run("computer.act", { session, steps: action.steps });
+      await nextAct;
+      const observe = run("computer.observe", { session });
+      await rs.advanceTimersByTimeAsync(45_000);
+      expect(await act).toMatchObject({ error: { code: "action_outcome_unknown" } });
+      expect(existsSync(helper.stateDir)).toBe(true);
+      await rs.advanceTimersByTimeAsync(2_000);
+      expect(await observe).toMatchObject({
+        error: { kind: "interrupted", code: "request_timeout" },
+      });
+      expect(existsSync(helper.stateDir)).toBe(false);
+      expect(await run("computer.observe", { session })).toMatchObject({
+        error: { kind: "stale" },
+      });
+      expect(
+        helper.received.filter(({ method }) => method === "act" || method === "observe"),
+      ).toHaveLength(1);
+      expect(launch).toHaveBeenCalledTimes(1);
+    } finally {
+      rs.useRealTimers();
+      host.disconnect();
+    }
+  });
+
   it("aborts independently before or after writing without replaying the action", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
@@ -485,7 +600,7 @@ describe("Computer Use Unix socket bridge", () => {
     const request = await next;
     controller.abort();
     await rejected;
-    helper.reply(request, { binding, dispatched: true });
+    helper.reply(request, { binding, dispatched: true, completedSteps: 1 });
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received.filter(({ method }) => method === "act")).toHaveLength(1);
   });

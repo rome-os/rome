@@ -291,7 +291,7 @@ ComputerUseBridge.launch = (options) => launch({
     const bindings = new Map();
     const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
     const window = { window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] };
-    const tree = { ref: "ref", title: "private-ax-text", role: "AXWindow", actions: [], children: [] };
+    const tree = '1 AXWindow {"title":"private-ax-text"}';
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
       const decoder = new FrameDecoder(({ id, method, params, owner }) => () => {
@@ -302,7 +302,7 @@ ComputerUseBridge.launch = (options) => launch({
           case "hello": {
             const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
             if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { sessionApi: 3, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 4, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
           case "windows": if (params?.application === "simulate-stop") {
@@ -339,7 +339,15 @@ ComputerUseBridge.launch = (options) => launch({
             }
             break;
           }
-          case "act": result = { binding, dispatched: true }; break;
+          case "act": {
+            result = { binding, dispatched: true, completedSteps: params.steps.length };
+            if (params.observe) Object.assign(result, {tree, truncated:false, settled:true});
+            if (params.observe?.screenshot) {
+              result.screenshot = { mimeType:"image/png", width:1, height:1, bytes:png.length };
+              body = png;
+            }
+            break;
+          }
           default: throw new Error(method);
         }
         socket.write(encodeFrame({ v: 1, id, ok: true, result }, body));
@@ -460,7 +468,7 @@ it.skipIf(process.platform === "win32")(
       result: { capabilities: [{ id: "computer_use", state: "on", optedIn: true }] },
     });
     expect(await run("observe", { session })).toMatchObject({
-      result: { session, tree: { title: "private-ax-text" } },
+      result: { session, tree: expect.stringContaining("private-ax-text") },
     });
     expect(await run("observe", { session, screenshot: true }, [], 1)).toMatchObject({
       error: { code: "screenshot_requires_binary" },
@@ -476,8 +484,22 @@ it.skipIf(process.platform === "win32")(
       { ROME_TURN_AUDIENCE: "shared", ROME_CHAT_ID: "A" },
     );
     expect(shared.code).toBe(0);
-    const act = { session, action: "type_text", text: "private-input-text" };
+    const act = {
+      session,
+      steps: [
+        { type: "type_text", text: "private-input-text" },
+        { type: "key_press", key: "cmd+s" },
+      ],
+    };
     expect(await run("act", act)).toMatchObject({ result: { session, dispatched: true } });
+    const withCapture = { ...act, observe: { screenshot: true } };
+    expect(await run("act", withCapture, ["--output", "-"], 1)).toMatchObject({
+      error: { code: "screenshot_requires_binary" },
+    });
+    expect(await run("act", withCapture, ["--output", "after.png"])).toMatchObject({
+      result: { completedSteps: 2, tree: expect.stringContaining("AXWindow"), settled: true },
+    });
+    expect(await readFile(join(f.root, "after.png"))).toEqual(png);
     expect(await run("unbind", { session })).toMatchObject({ result: { session, released: true } });
     expect(await run("observe", { session }, [], 1)).toMatchObject({
       error: { code: "session_expired", message: expect.stringContaining("computer.bind") },

@@ -472,6 +472,26 @@ async function main(): Promise<void> {
   if (command === "run" && action.startsWith("computer.")) {
     if (!isRecord(args) || Object.hasOwn(args, "chat"))
       throw new Error("Computer Use takes an argument object. The chat comes from ROME_CHAT_ID.");
+    const capture =
+      action === "computer.observe" ? args : action === "computer.act" ? args.observe : undefined;
+    if (
+      isRecord(capture) &&
+      capture.screenshot === true &&
+      (!values.output || values.output === "-")
+    ) {
+      process.stdout.write(
+        JSON.stringify({
+          type: "response",
+          ok: false,
+          error: {
+            code: "screenshot_requires_binary",
+            message: "Save the screenshot with --output FILE.",
+          },
+        }) + "\n",
+      );
+      process.exitCode = 1;
+      return;
+    }
     const chat = process.env.ROME_CHAT_ID;
     if (chat) args = { ...args, chat };
   }
