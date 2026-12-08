@@ -102,6 +102,16 @@ The key registers bundle ids, devices (with `-allowProvisioningDeviceRegistratio
 
 To check a Release build without signing: `xcodebuild -project Rome.xcodeproj -scheme Rome -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/rome-release CODE_SIGNING_ALLOWED=NO build`.
 
+### App Store screenshots
+
+The store posters put a headline over a raw screenshot in a plain device frame. Their copy lives at the top of `Tools/app-store-posters.swift`, and they come out at the raw shots' sizes, without an alpha channel, which App Store Connect refuses:
+
+```bash
+swift Tools/app-store-posters.swift <shots dir>
+```
+
+It reads `<shots dir>/<name>.png`, for the names listed in the script, and writes `<shots dir>/posters/<name>.png`. The raw shots are iPhone 17 Pro Max (1320x2868) and iPad Pro 13-inch (2064x2752) screens in light mode, running the demo with `ROME_DEMO_STORE=1` and `-AppleLanguages "(en)"`, after `xcrun simctl status_bar <udid> override --time 9:41` with full bars and battery. Take them with `xcrun simctl io <udid> screenshot`, not from a snapshot run: snapshot images have no status bar, and they draw sheets over a black stand-in. Set the iPad's Multitasking to Full Screen Apps first, so no window-resize mark shows.
+
 ## Push notifications
 
 The Push Notifications capability is on for both builds: `Config/Rome.entitlements` sets `aps-environment` from `ROME_APS_ENVIRONMENT` in `Config/Base.xcconfig`, `development` for Debug and `production` for Release. The same value tells Rome Cloud whether the token is for the APNs sandbox or production. Mac Catalyst builds sign without it, so the ad-hoc signed test and snapshot runs still launch.
