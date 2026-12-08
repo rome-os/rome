@@ -144,11 +144,6 @@ export function sessionOwnerKey(actor: SessionActor | undefined): string | null 
   return null;
 }
 
-/** The Mac consent prompt and its stop card belong to the guardian's seat. */
-export function canControlComputer(actor: { kind: string } | undefined): boolean {
-  return actor?.kind === "guardian";
-}
-
 /** Whether `actor` is the guardian at their own signed-in browser, not Rome's loopback work. */
 export function guardianSignedIn(actor: SessionActor | undefined): boolean {
   return actor?.kind === "guardian" && actor.via === "cookie";

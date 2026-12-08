@@ -12,7 +12,6 @@ import { ComputerUseBroker } from "../../connections/device/computer-use-broker.
 import { createTestDb } from "../../test/db.js";
 import { buildTestDeps } from "../../test/helpers.js";
 import { runWithSessionActor } from "../../access/session-actor.js";
-import { asGuardian } from "../../test/signed-in.js";
 import { ChatsWebChatRepository } from "../../webchat/chats-webchat-repository.js";
 import { createComputerAccessCards } from "../../webchat/computer-access-cards.js";
 
@@ -113,11 +112,8 @@ describe("Computer Use cards", () => {
       await chats.createSession("topic", "Topic");
       const t = {
         sessionId: "runtime",
-        isSubagent: false,
         turnId: () => "turn",
-        actor: () => ({ kind: "guardian" }),
         live: () => true,
-        source: () => ({ kind: "user" as const }),
         threadContext: () => ({ channel: "webchat", threadId: "common" }),
       };
       const now = new Date();
@@ -155,15 +151,10 @@ describe("Computer Use cards", () => {
         devices: { runAction, observeScreenshot: rs.fn() },
         inlinePng: rs.fn(),
         identity: async () => ({ instanceId: "instance" }),
-        exclusiveDashboard: () => true,
-        canControl: () => true,
-        ownsChat: () => true,
         bindingOfSession: (id) => chats.sessionChatBinding(id),
       });
       const ref = { deviceId, requestId, scopeId: "chat:1" };
       expect(await broker.execute(t, deviceId, "request_access")).toMatchObject(ref);
-      const bind = await broker.prepareWait(t, ref);
-      bind("wait");
       if (when === "before the card write") {
         const write = chats.writeComputerAccessCard.bind(chats);
         let rebound: Promise<string | null> | undefined;
@@ -190,7 +181,7 @@ describe("Computer Use cards", () => {
       });
       expect(await broker.status(ref)).toMatchObject({ result: { status: "not_found" } });
       expect(runAction).not.toHaveBeenCalled();
-      expect(broker.ownsWait("wait", "common", ref)).toBe(false);
+      expect(broker.ownsWait("common", ref)).toBe(false);
     } finally {
       close();
     }
@@ -501,22 +492,14 @@ describe("Computer Use cards", () => {
     });
     const request = (chat = "chat-1") =>
       routes.request(`/chat/sessions/${chat}/computer-access/${id}/cancel`, { method: "POST" });
-    expect((await request()).status).toBe(403);
-    asGuardian(routes);
-    expect(
-      (
-        await runWithSessionActor(
-          { kind: "visitor", accountId: "member", email: "member@example.com" },
-          () => request(),
-        )
-      ).status,
-    ).toBe(403);
     await messages.createSession("other-chat", "Other chat");
     expect((await request("other-chat")).status).toBe(404);
     setStatus({ ...pending, status: hostStatus, revision: 2 });
     devices.runAction.mockClear();
     const stale = hostStatus === "authorized";
-    expect((await request()).status).toBe(stale ? 409 : 204);
+    // Anyone on the dashboard may stop a request, a member as well as the guardian.
+    const member = { kind: "visitor", accountId: "member", email: "member@example.com" } as const;
+    expect((await runWithSessionActor(member, () => request())).status).toBe(stale ? 409 : 204);
     expect(await card()).toMatchObject({
       id,
       part: { status: stale ? "authorized" : "cancelled" },

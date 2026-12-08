@@ -23,7 +23,6 @@ export interface BackendTurnOptions {
   pushLevel?: NotifyLevel;
   /** Who the turn acts for: the person whose routine or action woke it. Absent, no one. */
   actor?: SessionActor;
-  resumeRoutineId?: string;
   /** The reasoning effort of this turn alone (RunParams.reasoningEffort). Absent, the session's. */
   reasoningEffort?: ReasoningEffort;
   /** The guardian asked for this turn just now, as with a card's Retry (RunParams.askedByGuardian). */

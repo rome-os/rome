@@ -1258,14 +1258,16 @@ cannot revive the request. A confirmed stop can be retried only in its own
 namespace.
 
 Agents call `system:use_computer` through `execute_action`. Core derives
-`chat:<chats.id>` from the live guardian turn's stored dashboard chat. If a
-dashboard member can open the chat by ID, Core refuses the call. A promoted
-fork, topic or task has its own chat ID and needs its own Mac approval.
+`chat:<chats.id>` from the running turn's stored dashboard chat. Core does not
+check who sent the turn's message or what started the turn: the guardian, a
+member, a task chat and a woken `defer` all call the same way. The Mac's
+approval and Stop decide. A promoted fork, topic or task has its own chat ID
+and needs its own Mac approval.
 
 Core keeps both tokens in memory. Tools, chat cards and consent waits use
-the device ID, scope ID and request ID. A deferred turn can continue only
-the request its routine registered. After a Core restart, request access again.
-Editing the routine revokes its binding. Screenshots return to the model inline.
+the device ID, scope ID and request ID. Any turn of the chat that holds a
+request can continue it. After a Core restart, request access again.
+Screenshots return to the model inline.
 Core reads the `computer_use` capability's `connectionId` when requesting access.
 A version 1 host without this ID needs an update.
 Core sends `computer.scoped.<operation>` with that ID so a replacement host refuses

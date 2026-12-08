@@ -96,10 +96,7 @@ type Binding = { chat: Chat; version: number };
 type Scope = { scopeId: string; chatName?: string; instanceId?: string; instanceName?: string };
 interface Turn {
   readonly sessionId: string;
-  readonly isSubagent: boolean;
   turnId(): string | undefined;
-  actor(): { kind: string } | undefined;
-  source?(): { kind: "user" } | { kind: "system"; routineId?: string } | undefined;
   live?(): boolean;
   threadContext(): { channel?: string; threadId?: string } | undefined;
 }
@@ -115,17 +112,35 @@ interface Held {
   scope: Scope;
   requestToken: string;
   grantToken?: string;
-  routines: Set<string>;
   reading?: { result: Promise<Result>; readers: Set<Reader> };
   expiry: NodeJS.Timeout;
 }
 
+type Refusal = { status: string; reason: string };
+type Admitted = {
+  chat: Chat & { chatId: number };
+  bindingVersion: number;
+  sessionId: string;
+  scopeId: string;
+  live: () => boolean;
+};
+
+const turnEnded: Refusal = {
+  status: "turn_ended",
+  reason: "This turn has ended. Computer Use runs only while the turn that calls it is running.",
+};
+const notDashboardChat: Refusal = {
+  status: "not_dashboard_chat",
+  reason: "Computer Use runs only in a dashboard chat, which holds its Mac approval.",
+};
+const chatChanged: Refusal = {
+  status: "chat_changed",
+  reason: "This chat changed while access was requested. Request access again.",
+};
+
 interface BrokerDeps {
   inlinePng(png: Uint8Array): object;
   bindingOfSession(sessionId: string): Binding | null;
-  exclusiveDashboard(): boolean;
-  ownsChat(chat: Chat): boolean;
-  canControl(actor: ReturnType<Turn["actor"]>): boolean;
   identity(): Promise<Pick<InstanceIdentity, "instanceId" | "hostedSlug"> | undefined>;
   devices: Pick<ReturnType<typeof createNodeDevicesService>, "runAction" | "observeScreenshot">;
 }
@@ -167,7 +182,7 @@ function ended(requestId?: string) {
   return {
     status: "not_found",
     requestId,
-    reason: "This request has ended. Ask the guardian to request access again in this chat.",
+    reason: "This request has ended. Request access again in this chat.",
   };
 }
 
@@ -234,40 +249,22 @@ export class ComputerUseBroker {
   private readonly requests = new Map<string, Held>();
   constructor(private readonly deps: BrokerDeps) {}
 
-  private exclusive(chat: Chat | null): chat is Chat & { chatId: number } {
-    // Dashboard reads by id also reach a Concierge chat hidden from a member's list.
+  // A request is scoped to a dashboard chat, whose cards show it.
+  private dashboardChat(chat: Chat | null): chat is Chat & { chatId: number } {
     return (
       !!chat &&
       chat.type === "webchat" &&
       chat.chatId !== null &&
       Number.isSafeInteger(chat.chatId) &&
-      chat.chatId > 0 &&
-      this.deps.ownsChat(chat) &&
-      this.deps.exclusiveDashboard()
+      chat.chatId > 0
     );
   }
 
-  private admit(turn?: Turn) {
+  // Who started the turn does not matter: the Mac's approval and Stop decide.
+  private admit(turn?: Turn): Admitted | Refusal {
     const turnId = turn?.turnId();
-    const source = turn?.source?.();
-    const live = () => {
-      const current = turn?.source?.();
-      return (
-        !!turnId &&
-        turn?.turnId() === turnId &&
-        turn.live?.() === true &&
-        !turn.isSubagent &&
-        this.deps.canControl(turn.actor()) &&
-        !!source &&
-        current?.kind === source.kind &&
-        (source.kind === "user" ||
-          (current.kind === "system" &&
-            !!source.routineId &&
-            current.routineId === source.routineId)) &&
-        this.deps.exclusiveDashboard()
-      );
-    };
-    if (!turn || !live()) return;
+    const live = () => !!turnId && turn?.turnId() === turnId && turn.live?.() === true;
+    if (!turn || !live()) return turnEnded;
     const binding = this.deps.bindingOfSession(turn.sessionId);
     const chat = binding?.chat ?? null;
     for (const [id, held] of this.requests) {
@@ -278,21 +275,20 @@ export class ComputerUseBroker {
         this.forget(id, held);
     }
     const thread = turn.threadContext();
+    if (!live()) return turnEnded;
     if (
-      !live() ||
       !binding ||
-      !this.exclusive(chat) ||
+      !this.dashboardChat(chat) ||
       thread?.channel !== "webchat" ||
       thread.threadId !== chat.id
     )
-      return;
+      return notDashboardChat;
     return {
       chat,
       bindingVersion: binding.version,
       sessionId: turn.sessionId,
       scopeId: `chat:${chat.chatId}`,
       live,
-      routine: source?.kind === "system" ? source.routineId : undefined,
     };
   }
 
@@ -304,12 +300,8 @@ export class ComputerUseBroker {
     args: Fields = {},
   ): Promise<Result> {
     const admitted = this.admit(turn);
-    if (!admitted)
-      return {
-        status: "forbidden",
-        reason: "Computer Use requires the guardian in a live, guardian-exclusive dashboard chat.",
-      };
-    const { chat, bindingVersion, sessionId, scopeId, live, routine } = admitted;
+    if ("status" in admitted) return admitted;
+    const { chat, bindingVersion, sessionId, scopeId, live } = admitted;
     if (!isUuid(deviceId) || (requestId !== undefined && !isUuid(requestId)))
       return { status: "invalid_request", reason: "The device and request IDs must be UUIDs." };
     if (
@@ -325,11 +317,6 @@ export class ComputerUseBroker {
     if (["request_access", "status", "cancel"].includes(operation) && Object.keys(args).length)
       return { status: "invalid_request", reason: "This operation takes no window arguments." };
     if (!requestId && operation === "request_access") {
-      if (routine)
-        return {
-          status: "forbidden",
-          reason: "A deferred turn can only continue its original request.",
-        };
       const info = await this.deps.devices.runAction(deviceId, "system.info", {});
       if (!info.ok) return publicResult(info, []);
       const connectionId = scopedConnection(info);
@@ -352,14 +339,9 @@ export class ComputerUseBroker {
       };
       const stillBound = () => {
         const current = this.deps.bindingOfSession(sessionId);
-        return (
-          matchesBinding(current, chat.id, scopeId, bindingVersion) &&
-          this.exclusive(current.chat) &&
-          live()
-        );
+        return matchesBinding(current, chat.id, scopeId, bindingVersion) && live();
       };
-      if (!stillBound())
-        return { status: "forbidden", reason: "This turn can no longer request access." };
+      if (!stillBound()) return chatChanged;
       const response = await this.deps.devices.runAction(
         deviceId,
         "computer.scoped.request_access",
@@ -368,8 +350,7 @@ export class ComputerUseBroker {
           connectionId,
         },
       );
-      if (!stillBound())
-        return { status: "forbidden", reason: "This turn can no longer request access." };
+      if (!stillBound()) return chatChanged;
       const raw = response.ok ? (response.result as Fields) : undefined;
       if (raw?.status === "busy")
         return {
@@ -397,7 +378,6 @@ export class ComputerUseBroker {
           sessionId,
           bindingVersion,
           requestToken: token,
-          routines: new Set(),
           expiry,
         });
         return { ...publicResult(response, [token]), ...ref };
@@ -411,17 +391,8 @@ export class ComputerUseBroker {
       };
     const ref = { deviceId, scopeId, requestId };
     const held = this.requests.get(key(ref));
-    if (
-      !held ||
-      held.chat !== chat.id ||
-      (routine && !held.routines.has(routine)) ||
-      !this.bound(ref, held)
-    )
-      return ended(requestId);
-    const reader = {
-      session: { id: sessionId, version: bindingVersion },
-      live: () => live() && (!routine || held.routines.has(routine)),
-    };
+    if (!held || held.chat !== chat.id || !this.bound(ref, held)) return ended(requestId);
+    const reader = { session: { id: sessionId, version: bindingVersion }, live };
     if (operation === "status") return this.read(ref, held, reader);
     if (operation === "cancel" || operation === "request_access")
       return this.call(ref, held, operation, {}, [reader]);
@@ -542,43 +513,14 @@ export class ComputerUseBroker {
     return this.eligible(ref, held, [reader]) ? result : ended(ref.requestId);
   }
 
-  async prepareWait(turn: Turn, ref: Ref) {
-    const admitted = this.admit(turn);
+  /** Whether a wait in `chatId` watches a request this chat holds. */
+  ownsWait(chatId: unknown, ref: Ref) {
+    return typeof chatId === "string" && this.cardEligible(chatId, ref);
+  }
+
+  cardEligible(chatId: string, ref: Ref): boolean {
     const held = this.requests.get(key(ref));
-    if (
-      !held ||
-      !admitted ||
-      held.chat !== admitted.chat.id ||
-      admitted.scopeId !== ref.scopeId ||
-      (admitted.routine && !held.routines.has(admitted.routine))
-    )
-      throw new Error("Only this chat's live Computer Use request can be deferred.");
-    return (routineId: string) => {
-      if (
-        admitted.live() &&
-        this.bound(ref, held) &&
-        (!admitted.routine || held.routines.has(admitted.routine))
-      )
-        held.routines.add(routineId);
-    };
-  }
-
-  revokeWait(routineId: string): void {
-    for (const held of this.requests.values()) held.routines.delete(routineId);
-  }
-
-  ownsWait(routineId: string, chatId: unknown, ref: Ref) {
-    return typeof chatId === "string" && this.cardEligible(chatId, ref, routineId);
-  }
-
-  cardEligible(chatId: string, ref: Ref, routineId?: string): boolean {
-    const held = this.requests.get(key(ref));
-    return (
-      !!held &&
-      held.chat === chatId &&
-      (routineId === undefined || held.routines.has(routineId)) &&
-      this.bound(ref, held)
-    );
+    return !!held && held.chat === chatId && this.bound(ref, held);
   }
 
   private bound(ref: Ref, held: Held, sessionId = held.sessionId, version = held.bindingVersion) {
@@ -589,7 +531,7 @@ export class ComputerUseBroker {
       this.forget(id, held);
       return false;
     }
-    return this.exclusive(binding.chat);
+    return this.dashboardChat(binding.chat);
   }
 
   private eligible(ref: Ref, held: Held, readers: Iterable<Reader>) {
@@ -630,7 +572,7 @@ export class ComputerUseBroker {
 
   async cancel(chatId: string, ref: Ref): Promise<DeviceRunResult> {
     const held = this.requests.get(key(ref));
-    const readers = [{ live: () => this.deps.exclusiveDashboard() }];
+    const readers = [{ live: () => true }];
     if (!held || held.chat !== chatId || !this.eligible(ref, held, readers))
       return { ok: true, result: ended(ref.requestId) };
     const result = await this.call(ref, held, "cancel", {}, readers);

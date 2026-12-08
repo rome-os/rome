@@ -52,7 +52,7 @@ export function createComputerAccessCards(
     "findComputerAccessCard" | "getReplyTarget" | "getSession" | "writeComputerAccessCard"
   >,
   broker: {
-    cardEligible(chatId: string, ref: ConsentWatchParams, routineId?: string): boolean;
+    cardEligible(chatId: string, ref: ConsentWatchParams): boolean;
     status(ref: ConsentWatchParams, allowed?: () => boolean): Promise<BrokerReply>;
     cancel(chatId: string, ref: ConsentWatchParams): Promise<BrokerReply>;
   },
@@ -169,7 +169,7 @@ export function createComputerAccessCards(
           if (!oldest.done) latestWaits.delete(oldest.value);
         }
       }
-      const eligible = () => broker.cardEligible(chatId, watch, waitId);
+      const eligible = () => broker.cardEligible(chatId, watch);
       const part: ComputerAccessPart | undefined =
         payload?.deadlinePassed === true
           ? { ...partPrefix, ...request, status: "deadline_passed" }
