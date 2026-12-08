@@ -866,9 +866,9 @@
     touch-action: manipulation;
   }
 
-  /* Keep actionable chrome discoverable on hover. This lives in the base layer
-     so deliberate component utilities such as `cursor-default` on menu items or
-     `cursor-grab` on drag handles can still override it. */
+  /* Everything clickable shows the hand, menu items and tiles included. This
+     lives in the base layer so a component utility such as `cursor-grab` on a
+     drag handle can still override it. */
   :where(
     button:not(:disabled),
     a[href],
@@ -884,6 +884,8 @@
     [role="link"]:not([aria-disabled="true"]):not([data-disabled]),
     [role="tab"]:not([aria-disabled="true"]):not([data-disabled]),
     [role="menuitem"]:not([aria-disabled="true"]):not([data-disabled]),
+    [role="menuitemcheckbox"]:not([aria-disabled="true"]):not([data-disabled]),
+    [role="menuitemradio"]:not([aria-disabled="true"]):not([data-disabled]),
     [role="option"]:not([aria-disabled="true"]):not([data-disabled]),
     [role="treeitem"]:not([aria-disabled="true"]):not([data-disabled]),
     [role="checkbox"]:not([aria-disabled="true"]):not([data-disabled]),
