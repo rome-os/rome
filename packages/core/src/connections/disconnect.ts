@@ -11,23 +11,20 @@ export type DisconnectOutcome =
   | { status: "disconnected"; connection: Connection; warning?: string };
 
 /**
- * Ends the connection with `connectionId`. A kind that takes back its access
- * at the platform ends as a disconnect does, so the access is never left
- * behind unannounced: when taking it back fails, the outcome carries a
- * warning to tell the guardian.
+ * Ends the connection with `connectionId` as the Connections page's
+ * Disconnect does, whatever its kind: the access Rome keeps outside the
+ * connection (a token file, `gh`'s login) is cleared with it, and a kind that
+ * takes back its access at the platform does so first. When taking it back
+ * fails, the outcome carries a warning to tell the guardian.
  */
 export async function disconnectConnection(
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect" | "remove">,
+  registry: Pick<ConnectionRegistry, "all" | "disconnect">,
   connectionId: string,
 ): Promise<DisconnectOutcome> {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return { status: "not-found" };
-  if (registry.getDescriptor(connection.connectionKind)?.onDisconnect) {
-    const ended = await registry.disconnect(connection.id);
-    return { status: "disconnected", connection, ...accessKept(ended) };
-  }
-  await registry.remove(connection.id);
-  return { status: "disconnected", connection };
+  const ended = await registry.disconnect(connection.id);
+  return { status: "disconnected", connection, ...accessKept(ended) };
 }
 
 /** The warning a disconnect answers with when the platform may still hold

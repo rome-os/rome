@@ -32,7 +32,7 @@ export interface ListedConnection {
 export interface ConnectionToolDeps {
   /** The connections, as `GET /api/connections` lists them. */
   connections: () => Promise<ListedConnection[]>;
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect" | "remove">;
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect">;
 }
 
 const agentTool = agentToolsOf<ConnectionToolDeps>();
