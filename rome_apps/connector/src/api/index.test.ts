@@ -209,8 +209,8 @@ describe("connector API catalog", () => {
         .filter((item) => item.romeManaged)
         .map((item) => item.slug)
         .sort(),
-    ).toEqual(["github", "shopify", "slack"]);
-    expect(items.filter((item) => !item.romeManaged)).toHaveLength(20);
+    ).toEqual(["github", "outlook", "shopify", "slack"]);
+    expect(items.filter((item) => !item.romeManaged)).toHaveLength(19);
   });
 
   it.each([
