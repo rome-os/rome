@@ -12,7 +12,7 @@ struct LoginView: View {
     /// The sign-in running is Apple's, so no browser button shows progress.
     @State private var signingInWithApple = false
     /// The browser sign-in running: its button shows progress.
-    @State private var signingInWith: CloudLoginProvider?
+    @State private var signingInWith: CloudSignInEntry?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -138,10 +138,10 @@ struct LoginView: View {
                         ForEach(CloudLoginProvider.allCases, id: \.self) { provider in
                             ProviderButton(
                                 provider: provider,
-                                loading: model.phase == .signingIn && signingInWith == provider,
-                                disabled: model.phase == .signingIn && signingInWith != provider
+                                loading: model.phase == .signingIn && signingInWith == .provider(provider),
+                                disabled: model.phase == .signingIn && signingInWith != .provider(provider)
                             ) {
-                                signIn(with: provider)
+                                signIn(with: .provider(provider))
                             }
                         }
                         // App Store Review Guideline 4.8: Apple is offered as
@@ -159,6 +159,7 @@ struct LoginView: View {
                         .overlay { ProviderButton.outline(colorScheme) }
                         .disabled(model.phase == .signingIn)
                         .opacity(model.phase == .signingIn ? (signingInWithApple ? 0.85 : 0.4) : 1)
+                        reviewSignInLink
                     case .openInBrowser:
                         PrimaryButton(title: "Open in browser") { if let site = model.browserSignIn { openURL(site) } }
                     case .tryAgain:
@@ -210,6 +211,23 @@ struct LoginView: View {
             .accessibilityHint("Opens your Rome Cloud account page")
     }
 
+    /// The App Review account's way in: an email and password on Rome Cloud,
+    /// since a provider's risk check can ask a reviewer for a code they never
+    /// get. Small and quiet, so it never reads as a fourth choice.
+    private var reviewSignInLink: some View {
+        Button { signIn(with: .review) } label: {
+            Text("App Review sign-in")
+                .romeFont(13)
+                .foregroundStyle(Palette.sub)
+                .frame(minHeight: 44)
+                .padding(.horizontal, 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.phase == .signingIn)
+        .opacity(model.phase == .signingIn && signingInWith != .review ? 0.4 : 1)
+    }
+
     private var signOutButton: some View {
         Button("Sign out") { Task { await model.signOut() } }
             .romeFont(17)
@@ -217,13 +235,14 @@ struct LoginView: View {
             .frame(minHeight: 44)
     }
 
-    /// The shared browser session, so the Google or Microsoft account the
+    /// The shared browser session, so a Google or Microsoft account the
     /// guardian already has in Safari is offered instead of an empty form.
     /// The provider asks which account each time, and Rome Cloud's authorize
-    /// page names the one signing in.
-    private func signIn(with provider: CloudLoginProvider) {
-        let start = model.beginSignIn(with: provider)
-        signingInWith = provider
+    /// page names the one signing in. The App Review entry opens Rome Cloud's
+    /// review sign-in instead of a provider, and ends the same way.
+    private func signIn(with entry: CloudSignInEntry) {
+        let start = model.beginSignIn(with: entry)
+        signingInWith = entry
         Task {
             defer { signingInWith = nil }
             await authenticate(start.request, at: start.url)
