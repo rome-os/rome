@@ -722,6 +722,7 @@
     "discordApp": {
       "link": "链接 Discord",
       "blurb": "在 Discord 里找 Rome",
+      "blurbDetail": "添加到服务器后，即可 @Rome。",
       "add": "添加到服务器",
       "remove": "移除",
       "removing": "正在移除…",
