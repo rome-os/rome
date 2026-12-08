@@ -44,7 +44,6 @@ rs.mock("./discovery.js", () => ({
 
 const peer = randomUUID();
 const other = randomUUID();
-const actionId = randomUUID();
 const nativeId = randomUUID();
 const png = Buffer.from("private-screenshot-bytes");
 const shellToken = `romedev_${"t".repeat(43)}`;
@@ -85,18 +84,11 @@ afterEach(async () => {
 
 function fakeHelper() {
   type Disconnect = Parameters<ComputerUseBridge["onDisconnect"]>[0];
-  type Notice = Parameters<ComputerUseBridge["onNotice"]>[0];
   let disconnect: Disconnect | undefined;
-  let notice: Notice | undefined;
   const helper = {
     instanceId: randomUUID(),
     helperPid: process.pid,
     closed: false,
-    onNotice: (listener: Notice) => {
-      notice = listener;
-    },
-    /** The person presses Stop, or Resume on a paused helper. */
-    notify: (value: "stopped" | "resumed") => notice?.(value),
     onDisconnect: (listener: Disconnect) => {
       disconnect = listener;
       return () => {
@@ -128,7 +120,6 @@ function fakeHelper() {
       binding: nativeId,
       tree,
       truncated: false,
-      refTTLms: 15_000,
       ...(options?.screenshot
         ? {
             screenshot: {
@@ -183,7 +174,7 @@ function executor(
     await exec.receive({ id, from, payload: { type: "request", action, args } });
     return replies.get(id)?.payload as
       | {
-          result: { binding: string; [field: string]: unknown };
+          result: { session: string; [field: string]: unknown };
           error?: { code: string; message: string; details?: unknown };
           ok: boolean;
         }
@@ -206,7 +197,7 @@ function executor(
     expect(await json("computer.windows", {}, from)).toMatchObject({ ok: true });
   };
   const bind = async (from = peer, windowId = 1) =>
-    (await json("computer.bind", { window: windowId }, from))!.result.binding;
+    (await json("computer.bind", { window: windowId }, from))!.result.session;
   return { exec, json, binary, bind, start };
 }
 
@@ -224,8 +215,8 @@ async function runHost(
   }
 }
 
-function input(binding: string) {
-  return { binding, actionId, action: "type_text", text };
+function input(session: string) {
+  return { session, action: "type_text", text };
 }
 
 it("starts the helper on the first window call with no approval and records the opt-in", async () => {
@@ -246,19 +237,64 @@ it("starts the helper on the first window call with no approval and records the 
     optedIn: true,
     source: "request_access",
   });
-  const binding = await f.bind();
-  expect(await f.json("computer.observe", { binding })).toMatchObject({
+  const session = await f.bind();
+  expect(await f.json("computer.observe", { session })).toMatchObject({
     ok: true,
-    result: { binding, tree: { title: "private-ax-text" } },
+    result: { session, tree: { title: "private-ax-text" } },
   });
-  expect(await f.json("computer.act", input(binding))).toMatchObject({
-    result: { binding, actionId, dispatched: true },
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    result: { session, dispatched: true },
   });
-  expect(await f.json("computer.unbind", { binding })).toMatchObject({
-    result: { binding, released: true },
+  expect(await f.json("computer.unbind", { session })).toMatchObject({
+    result: { session, released: true },
   });
-  expect(await f.json("computer.observe", { binding })).toMatchObject(error("binding_not_found"));
+  for (const [action, args] of [
+    ["computer.observe", { session }],
+    ["computer.act", input(session)],
+    ["computer.unbind", { session }],
+  ] as const)
+    expect(await f.json(action, args)).toMatchObject({
+      ok: false,
+      error: { code: "session_expired", message: expect.stringContaining("computer.bind") },
+    });
   expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("closes the helper as soon as the last session is unbound", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const first = await f.bind(peer, 1);
+  const second = await f.bind(peer, 2);
+  expect(first).not.toBe(second);
+  expect(await f.json("computer.unbind", { session: first })).toMatchObject({ ok: true });
+  expect(helper.closed).toBe(false);
+  expect(await f.json("computer.unbind", { session: second })).toMatchObject({ ok: true });
+  expect(helper.unbind).toHaveBeenCalledTimes(2);
+  expect(helper.closed).toBe(true);
+});
+
+it("returns the open session when a bound window is bound again", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  expect(await f.json("computer.bind", { window: 1 }, other)).toMatchObject({
+    ok: true,
+    result: { session, window: { window: 1 } },
+  });
+  expect(helper.bind).toHaveBeenCalledTimes(1);
+});
+
+it("ends a session whose window the helper no longer holds", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  helper.observe.mockRejectedValueOnce(new ComputerUseError("binding_unavailable"));
+  expect(await f.json("computer.observe", { session })).toMatchObject(error("session_expired"));
+  expect(helper.closed).toBe(true);
+  expect(await f.json("computer.observe", { session })).toMatchObject(error("session_expired"));
 });
 
 it("advertises only the window operations", async () => {
@@ -273,23 +309,85 @@ it("advertises only the window operations", async () => {
   );
 });
 
-it("answers another Rome with busy while a session runs, and serves it once that ends", async () => {
-  const first = fakeHelper();
-  mock.launch.mockResolvedValueOnce(first).mockResolvedValueOnce(fakeHelper());
+it("runs calls from two Rome instances one after the other, with no busy", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const order: string[] = [];
+  helper.windows.mockImplementation(async () => {
+    order.push("windows:start");
+    await delay(5);
+    order.push("windows:end");
+    return { windows: [{ ...window, bounds: [...window.bounds] }] };
+  });
+  helper.bind.mockImplementation(async (id: number) => {
+    order.push("bind:start");
+    await delay(5);
+    order.push("bind:end");
+    return { binding: nativeId, window: { ...window, window: id, bounds: [...window.bounds] } };
+  });
   const f = executor();
-  await f.start();
-  expect(await f.json("computer.windows", {}, other)).toMatchObject(error("busy"));
-  first.close();
-  await f.start(other);
-  expect(await f.json("computer.windows")).toMatchObject(error("busy"));
+  const [listed, bound] = await Promise.all([
+    f.json("computer.windows", {}, peer),
+    f.json("computer.bind", { window: 1 }, other),
+  ]);
+  expect(listed).toMatchObject({ ok: true });
+  expect(bound).toMatchObject({ ok: true, result: { session: expect.any(String) } });
+  expect(order).toEqual(["windows:start", "windows:end", "bind:start", "bind:end"]);
+  expect(mock.launch).toHaveBeenCalledTimes(1);
+  const session = bound!.result.session;
+  expect(await f.json("computer.act", input(session), peer)).toMatchObject({ ok: true });
 });
 
-it("refuses a window call before the helper started with binding_not_found", async () => {
+it("refuses a session call before the helper started with session_expired", async () => {
   const f = executor();
-  expect(await f.json("computer.observe", { binding: nativeId })).toMatchObject(
-    error("binding_not_found"),
+  expect(await f.json("computer.observe", { session: nativeId })).toMatchObject(
+    error("session_expired"),
   );
   expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("closes a helper whose launch ends after the connection did, and runs nothing", async () => {
+  const stale = fakeHelper();
+  const fresh = fakeHelper();
+  let finish!: (helper: ReturnType<typeof fakeHelper>) => void;
+  mock.launch
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(fresh);
+  const host = new ComputerUseHost({ discover: discoverHelper });
+  cleanups.push(() => host.disconnect());
+  const pending = runHost(host, "computer.windows");
+  await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
+  host.disconnect();
+  const next = runHost(host, "computer.bind", { window: 1 });
+  expect(await next).toMatchObject({ ok: true });
+  finish(stale);
+  expect(await pending).toMatchObject(error("connection_closed"));
+  expect(stale.close).toHaveBeenCalled();
+  expect(stale.windows).not.toHaveBeenCalled();
+  expect(fresh.bind).toHaveBeenCalledTimes(1);
+  expect(fresh.closed).toBe(false);
+});
+
+it("discards calls prepared before disconnect even when their audit starts late", async () => {
+  let release!: (seq: number) => void;
+  const stale = new Promise<number>((resolve) => {
+    release = resolve;
+  });
+  const audit = { ...noAudit, start: rs.fn(noAudit.start).mockReturnValueOnce(stale) };
+  const f = executor(audit);
+  const pending = f.json("computer.windows");
+  f.exec.disconnect();
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  await f.bind();
+  release(1);
+  expect(await pending).toBeUndefined();
+  expect(helper.windows).not.toHaveBeenCalled();
+  expect(helper.closed).toBe(false);
 });
 
 it("names missing permissions and brings the guide back for a call that starts work", async () => {
@@ -318,64 +416,6 @@ it("names missing permissions and brings the guide back for a call that starts w
   expect(helper.windows).toHaveBeenCalledTimes(1);
 });
 
-it("pauses on Stop until the person presses Resume, across reconnections", async () => {
-  const session = fakeHelper();
-  const paused = fakeHelper();
-  const next = fakeHelper();
-  mock.launch
-    .mockResolvedValueOnce(session)
-    .mockResolvedValueOnce(paused)
-    .mockResolvedValueOnce(next);
-  const f = executor();
-  const binding = await f.bind();
-  session.notify("stopped");
-  expect(session.closed).toBe(true);
-  await settle();
-  expect(mock.launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ paused: true }));
-  expect(mock.launch.mock.calls[1][0]).not.toHaveProperty("includeAccess");
-  for (const [action, args] of [
-    ["computer.windows", {}],
-    ["computer.act", input(binding)],
-  ] as const)
-    expect(await f.json(action, args)).toMatchObject({
-      ok: false,
-      error: { code: "stopped", message: expect.stringContaining("Resume") },
-    });
-  f.exec.disconnect();
-  expect(await f.json("computer.windows")).toMatchObject(error("stopped"));
-  expect(mock.launch).toHaveBeenCalledTimes(2);
-  paused.notify("resumed");
-  expect(paused.closed).toBe(true);
-  expect(await f.json("computer.windows")).toMatchObject({ ok: true });
-  expect(mock.launch).toHaveBeenCalledTimes(3);
-  expect(mock.launch.mock.calls[2][0]).not.toHaveProperty("paused");
-});
-
-it("reports stopped in system.info and shows Resume again when its helper went away", async () => {
-  const session = fakeHelper();
-  const paused = fakeHelper();
-  mock.launch.mockResolvedValueOnce(session).mockResolvedValueOnce(paused);
-  const host = new ComputerUseHost({ discover: discoverHelper });
-  cleanups.push(() => host.disconnect());
-  await runHost(host, "computer.windows");
-  session.notify("stopped");
-  await settle();
-  expect((await host.info(peer)).capability.state).toBe("stopped");
-  paused.close();
-  mock.launch.mockResolvedValueOnce(fakeHelper());
-  expect(await runHost(host, "computer.windows")).toMatchObject(error("stopped"));
-  await settle();
-  expect(mock.launch).toHaveBeenCalledTimes(3);
-  expect(mock.launch.mock.calls[2][0]).toMatchObject({ paused: true });
-});
-
-it("refuses every call while the person turned Computer Use off on this Mac", async () => {
-  optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
-  const f = executor();
-  expect(await f.json("computer.windows")).toMatchObject(error("computer_use_off"));
-  expect(mock.launch).not.toHaveBeenCalled();
-});
-
 it("sends a screenshot only as a binary frame and audits only metadata", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
@@ -391,21 +431,21 @@ it("sends a screenshot only as a binary frame and audits only metadata", async (
     },
   };
   const f = executor(audit);
-  const binding = await f.bind();
-  expect(await f.json("computer.observe", { binding, screenshot: true })).toMatchObject(
+  const session = await f.bind();
+  expect(await f.json("computer.observe", { session, screenshot: true })).toMatchObject(
     error("screenshot_requires_binary"),
   );
-  const observed = await f.binary("computer.observe", { binding, screenshot: true });
+  const observed = await f.binary("computer.observe", { session, screenshot: true });
   expect(observed.response).toMatchObject({
     ok: true,
-    result: { binding, screenshot: { mimeType: "image/png", bytes: png.length } },
+    result: { session, screenshot: { mimeType: "image/png", bytes: png.length } },
   });
   expect(observed.body).toEqual(png);
-  expect(await f.json("computer.act", input(binding))).toMatchObject({ ok: true });
+  expect(await f.json("computer.act", input(session))).toMatchObject({ ok: true });
   const log = JSON.stringify(calls, (_key, value) =>
     value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value,
   );
-  expect(log).toContain(actionId.toLowerCase());
+  expect(log).toContain("type_text");
   for (const secret of [text, title, "private-ax-text", png.toString("base64")])
     expect(log).not.toContain(secret);
 });
@@ -544,27 +584,26 @@ it("offers focus and Accessibility alternatives when keyboard dispatch is unavai
   mock.launch.mockResolvedValue(helper);
   helper.act.mockRejectedValueOnce(new ComputerUseError("window_focus_unavailable"));
   const f = executor();
-  const binding = await f.bind();
-  expect(await f.json("computer.act", input(binding))).toMatchObject({
+  const session = await f.bind();
+  expect(await f.json("computer.act", input(session))).toMatchObject({
     ok: false,
     error: {
       code: "window_focus_unavailable",
-      message: expect.stringMatching(/Focus that window.*set_value or press/),
+      message: expect.stringMatching(/Focus that window.*click or set_value/),
     },
   });
 });
 
-it("discards oversized screenshots and keeps uncertain input outcomes without replay", async () => {
+it("discards oversized screenshots and tells the agent to observe after an unknown outcome", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
-  const binding = await f.bind();
+  const session = await f.bind();
   const oversize = Buffer.alloc(PNG_LIMIT + 1);
   helper.observe.mockResolvedValueOnce({
     binding: nativeId,
     tree,
     truncated: false,
-    refTTLms: 1,
     screenshot: {
       mimeType: "image/png",
       bytes: oversize.length,
@@ -573,25 +612,47 @@ it("discards oversized screenshots and keeps uncertain input outcomes without re
       png: oversize,
     },
   });
-  expect(await f.binary("computer.observe", { binding, screenshot: true })).toMatchObject({
+  expect(await f.binary("computer.observe", { session, screenshot: true })).toMatchObject({
     response: error("output_too_large"),
     body: Buffer.alloc(0),
   });
   helper.act.mockRejectedValueOnce(new ComputerUseError("action_outcome_unknown"));
-  expect(await f.json("computer.act", input(binding))).toMatchObject(
-    error("action_outcome_unknown"),
-  );
-  expect(await f.json("computer.act", input(binding))).toMatchObject(
-    error("action_outcome_unknown"),
-  );
-  expect(helper.act).toHaveBeenCalledTimes(1);
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    ok: false,
+    error: { code: "action_outcome_unknown", message: expect.stringContaining("Observe again") },
+  });
+  expect(await f.json("computer.act", input(session))).toMatchObject({ ok: true });
+  expect(helper.act).toHaveBeenCalledTimes(2);
+});
+
+it("refuses actionId and the removed actions as invalid_request", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  for (const args of [
+    { ...input(session), actionId: randomUUID() },
+    { session, action: "press", element: "e1" },
+    { session, action: "increment", element: "e1" },
+    { session, action: "move", x: 1, y: 1 },
+    { binding: session, action: "type_text", text },
+  ])
+    expect(await f.json("computer.act", args)).toMatchObject(error("invalid_request"));
+  expect(await f.json("computer.act", { session, action: "click", element: "e1" })).toMatchObject({
+    ok: true,
+  });
+  expect(helper.act).toHaveBeenLastCalledWith({
+    binding: nativeId,
+    action: "click",
+    element: "e1",
+  });
 });
 
 it("names the occluding app in the device response and carries its metadata", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
-  const binding = await f.bind();
+  const session = await f.bind();
   const code = "window_occluded";
   const recovery =
     "Once the blocker is gone, observe the target and determine what the action already did. " +
@@ -605,7 +666,7 @@ it("names the occluding app in the device response and carries its metadata", as
     bounds: [-200, 50, 120, 100],
   } satisfies NonNullable<ComputerUseError["occluder"]>;
   helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder }));
-  expect(await f.json("computer.act", input(binding))).toEqual({
+  expect(await f.json("computer.act", input(session))).toEqual({
     type: "response",
     ok: false,
     error: {
@@ -625,50 +686,81 @@ it("names the occluding app in the device response and carries its metadata", as
     bounds: [0, 0, 461, 181],
   } satisfies NonNullable<ComputerUseError["occluder"]>;
   helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: noBundle }));
-  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
-    { error: { message: expect.stringMatching(alert) } },
-  );
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    error: { message: expect.stringMatching(alert) },
+  });
   const sameName = { ...occluder, bundleId: "com.example.universalAccessAuthWarn" };
   helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: sameName }));
-  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
-    { error: { message: expect.not.stringMatching(alert) } },
-  );
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    error: { message: expect.not.stringMatching(alert) },
+  });
   const other = { ...occluder, bundleId: "com.apple.TextEdit", app: "TextEdit", layer: 0 };
   helper.act.mockRejectedValueOnce(new ComputerUseError(code, { occluder: other }));
-  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toMatchObject(
-    {
-      error: {
-        message:
-          'window_occluded: "TextEdit" (pid 123, layer 0) covers the target window. ' +
-          "If it is a system prompt or alert, ask the user to answer it. " +
-          recovery,
-      },
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    error: {
+      message:
+        'window_occluded: "TextEdit" (pid 123, layer 0) covers the target window. ' +
+        "If it is a system prompt or alert, ask the user to answer it. " +
+        recovery,
     },
-  );
+  });
   helper.act.mockRejectedValueOnce(new ComputerUseError(code));
-  expect(await f.json("computer.act", { ...input(binding), actionId: randomUUID() })).toEqual({
+  expect(await f.json("computer.act", input(session))).toEqual({
     type: "response",
     ok: false,
     error: { code, message: recovery },
   });
 });
 
-it("ends an idle session and closes its helper", async () => {
-  const helper = fakeHelper();
-  mock.launch.mockResolvedValue(helper);
-  const host = new ComputerUseHost({ discover: discoverHelper, idleMs: 20 });
-  cleanups.push(() => host.disconnect());
-  await runHost(host, "computer.windows");
-  const bind = host.prepare("computer.bind", peer, { window: 1 })!;
-  const bound = await bind.run();
-  bind.release();
-  expect(bound.response).toMatchObject({ ok: true });
-  const binding = (bound.response as { result: { binding: string } }).result.binding;
-  await delay(30);
-  expect(helper.closed).toBe(true);
-  const act = host.prepare("computer.act", peer, input(binding))!;
-  expect((await act.run()).response).toMatchObject(error("binding_not_found"));
-  act.release();
+it("ends a session after 3 idle minutes and closes the helper with the last one", async () => {
+  rs.useFakeTimers();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const host = new ComputerUseHost({ discover: discoverHelper });
+    cleanups.push(() => host.disconnect());
+    const bound = async (window: number) =>
+      ((await runHost(host, "computer.bind", { window })) as { result: { session: string } }).result
+        .session;
+    const first = await bound(1);
+    const second = await bound(2);
+    await rs.advanceTimersByTimeAsync(2 * 60_000);
+    expect(await runHost(host, "computer.observe", { session: second })).toMatchObject({
+      ok: true,
+    });
+    await rs.advanceTimersByTimeAsync(60_000);
+    expect(await runHost(host, "computer.act", input(first))).toMatchObject(
+      error("session_expired"),
+    );
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(2 * 60_000 - 1);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.closed).toBe(true);
+    expect(await runHost(host, "computer.observe", { session: second })).toMatchObject(
+      error("session_expired"),
+    );
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("closes a helper that no bind followed within 3 minutes", async () => {
+  rs.useFakeTimers();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const host = new ComputerUseHost({ discover: discoverHelper });
+    cleanups.push(() => host.disconnect());
+    expect(await runHost(host, "computer.windows")).toMatchObject({ ok: true });
+    await rs.advanceTimersByTimeAsync(3 * 60_000 - 1);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.closed).toBe(true);
+  } finally {
+    rs.useRealTimers();
+  }
 });
 
 it("reports an unstaged bundled helper before opt-in without discovering or probing it", async () => {

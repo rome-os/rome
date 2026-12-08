@@ -36,6 +36,39 @@ struct Request: Decodable {
         case v, id, method, params, includeOccluder
     }
 
+    private struct Field: CodingKey {
+        var stringValue: String
+        init?(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { return nil }
+    }
+    let parameterKeys: Set<String>
+
+    func validateWindowFields() throws {
+        let fields: Set<String>
+        switch method {
+        case "windows": fields = ["application"]
+        case "bind": fields = ["window"]
+        case "unbind": fields = ["binding"]
+        case "observe": fields = ["binding", "element", "screenshot"]
+        case "act":
+            let actionFields: Set<String>
+            switch params?.action {
+            case "click" where parameterKeys.contains("element"): actionFields = ["element"]
+            case "click": actionFields = ["x", "y", "button", "clickCount", "modifiers"]
+            case "set_value": actionFields = ["element", "value"]
+            case "type_text": actionFields = ["text"]
+            case "key_press": actionFields = ["key", "modifiers"]
+            case "scroll": actionFields = ["x", "y", "deltaX", "deltaY", "modifiers"]
+            case "drag": actionFields = ["x", "y", "toX", "toY", "steps", "button", "modifiers"]
+            default: throw Failure("invalid_request")
+            }
+            fields = actionFields.union(["binding", "action"])
+        default: return
+        }
+        guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
+    }
+
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         v = try fields.decode(Int.self, forKey: .v)
@@ -43,6 +76,7 @@ struct Request: Decodable {
         method = try fields.decode(String.self, forKey: .method)
         includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
         params = try fields.decodeIfPresent(Parameters.self, forKey: .params)
+        parameterKeys = try params == nil ? [] : Set(fields.nestedContainer(keyedBy: Field.self, forKey: .params).allKeys.map(\.stringValue))
     }
 
     struct Parameters: Decodable {
@@ -91,26 +125,24 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
-    /** Starts the helper stopped: it shows Resume and refuses every window call. */
-    let paused: Bool
 
     private struct Envelope: Decodable {
         let params: Options
     }
 
     private struct Options: Decodable {
+        let sessionApi: Int?
         let locale: String?
         let includeAccess: Bool?
-        let paused: Bool?
     }
 
     init(_ data: Data, preferred: [String]) throws {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
+        guard options.sessionApi == 2 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
-        paused = options.paused ?? false
     }
 }
 

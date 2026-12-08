@@ -11,6 +11,7 @@ import {
   type Method,
   parseResponse,
   type RequestParams,
+  requestParams,
   type Results,
   verifyProof,
 } from "./protocol.js";
@@ -29,21 +30,21 @@ const window: Results["bind"]["window"] = {
 const tree = {
   ref: "r",
   role: "AXButton",
-  actions: ["press"],
+  actions: ["click"],
   children: [],
   title: "Next",
   value: false,
 };
 
 const params: RequestParams = {
-  hello: { nonce: mac, proof: mac, locale: "ja-JP", includeAccess: true, paused: false },
+  hello: { nonce: mac, proof: mac, locale: "ja-JP", includeAccess: true },
   access_status: { afterRevision: 1 },
   open_permission_guide: undefined,
   windows: { application: "Notes" },
   bind: { window: 7 },
   unbind: { binding },
   observe: { binding, element: "r", screenshot: false },
-  act: { binding, element: "r", action: "press" },
+  act: { binding, element: "r", action: "click" },
 };
 
 const results = {
@@ -62,7 +63,6 @@ const results = {
     binding,
     tree: { ...tree, value: "long text", valueTruncated: true },
     truncated: true,
-    refTTLms: 15_000,
   },
   act: { binding, dispatched: true },
 };
@@ -86,7 +86,11 @@ const invalidParams = {
   observe: [{ binding: "root" }, { binding, screenshot: 1 }, { binding, element: "" }],
   act: [
     { ...params.act, element: "" },
-    { ...params.act, action: "click" },
+    { ...params.act, action: "press" },
+    { ...params.act, action: "increment" },
+    { ...params.act, action: "decrement" },
+    { binding, action: "move", x: 1, y: 2 },
+    { ...params.act, actionId: instance },
     { ...params.act, value: null },
     { ...params.act, action: "set_value" },
     { ...params.act, action: "set_value", value: "🌱".repeat(4097) },
@@ -123,9 +127,9 @@ const invalidResults = {
   ],
   unbind: [{ binding, released: false }],
   observe: [
-    { ...results.observe, refTTLms: 0 },
     { ...results.observe, truncated: 0 },
-    { ...results.observe, tree: { ...tree, children: [{ ...tree, actions: ["click"] }] } },
+    { ...results.observe, tree: { ...tree, children: [{ ...tree, actions: ["press"] }] } },
+    { ...results.observe, tree: { ...tree, actions: ["increment"] } },
     { ...results.observe, tree: { ...tree, value: {} } },
     { ...results.observe, tree: { ...tree, valueTruncated: true } },
     { ...results.observe, tree: { ...tree, value: "abc", valueTruncated: false } },
@@ -206,7 +210,7 @@ describe("Computer Use v1 protocol", () => {
     expect(() => makeRequest("", "windows", undefined)).toThrow("invalid_request");
     expect(() => makeRequest("\ud800", "windows", undefined)).toThrow("invalid_request");
     expect(makeRequest("1", "observe", { binding }).params).toEqual({ binding });
-    for (const action of ["press", "increment", "decrement"] as const) {
+    for (const action of ["click"] as const) {
       expect(makeRequest("1", "act", { binding, element: "ref", action }).params?.action).toBe(
         action,
       );
@@ -232,8 +236,6 @@ describe("Computer Use v1 protocol", () => {
       "accessibility_permission_required",
       "screen_recording_permission_required",
       "session_stopped",
-      "stopped",
-      "resumed",
       "busy",
       "window_unavailable",
       "window_already_bound",
@@ -317,7 +319,7 @@ it("serializes every input action and rejects invalid fields before dispatch", (
   const point = { binding, x: 10, y: 20 };
   const inputs: ActParams[] = [
     { ...point, action: "click", button: "middle", clickCount: 3, modifiers: ["command"] },
-    { ...point, action: "move" },
+    { ...point, action: "click" },
     { ...point, action: "drag", toX: 0, toY: 1, steps: 60 },
     { ...point, action: "scroll", deltaX: -0.5, deltaY: 2000 },
     { binding, action: "key_press", key: "F12", modifiers: ["shift", "option"] },
@@ -360,4 +362,22 @@ it("pins the same Rome Developer ID requirement as the native release gate", () 
   ])
     expect(RELEASE_SIGNING_REQUIREMENT).toContain(pin);
   expect(script).toContain("let expression = release ? releaseSigningRequirement");
+});
+
+it("refuses actionId and the removed actions, and accepts click on an element", () => {
+  for (const params of [
+    { binding, action: "type_text", text: "a", actionId: instance },
+    { binding, action: "press", element: "r" },
+    { binding, action: "increment", element: "r" },
+    { binding, action: "decrement", element: "r" },
+    { binding, action: "move", x: 1, y: 2 },
+    { binding, action: "click", element: "r", x: 1, y: 2 },
+    { binding, action: "click", element: "r", button: "right" },
+  ])
+    expect(() => requestParams("act", params)).toThrow("invalid_request");
+  expect(requestParams("act", { binding, action: "click", element: "r" })).toEqual({
+    binding,
+    action: "click",
+    element: "r",
+  });
 });

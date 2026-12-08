@@ -35,6 +35,7 @@ extension Peer {
 
 extension Windows {
     func response(to request: Request) throws -> Data {
+        try request.validateWindowFields()
         let args = request.params
         let result: [String: Any]
         var image: Wire.Image?
@@ -51,10 +52,15 @@ extension Windows {
             (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
         case "act":
             guard let args, let id = args.binding, let action = args.action else { throw Failure("invalid_request") }
-            if let input = try WindowInput(action: action, args: args) { result = try self.input(id, input) }
-            else {
-                guard let ref = args.element else { throw Failure("invalid_request") }
+            // An element ref picks the Accessibility action; without one, the action is pointer or keyboard input.
+            if let ref = args.element {
+                guard ["click", "set_value"].contains(action), args.x == nil, args.y == nil, args.button == nil,
+                      args.clickCount == nil, args.modifiers == nil else { throw Failure("invalid_request") }
                 result = try act(id, element: ref, action: action, input: args.value)
+            } else if let input = try WindowInput(action: action, args: args) {
+                result = try self.input(id, input)
+            } else {
+                throw Failure("invalid_request")
             }
         default: throw Failure("method_unavailable")
         }

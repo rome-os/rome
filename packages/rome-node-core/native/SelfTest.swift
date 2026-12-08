@@ -37,6 +37,7 @@ final class SelfTest {
         try MainActor.assumeIsolated {
             try test.pointerAppearance()
             try test.pointerTimerLifetime()
+            try test.noStatusItem()
         }
         try test.input()
         try test.dockInput()
@@ -390,7 +391,7 @@ final class SelfTest {
     private func accessibilityPointerFrames() throws {
         let window = CGRect(x: -50, y: 80, width: 100, height: 100)
         let inside = CGRect(x: -30, y: 100, width: 20, height: 10)
-        func feedback(_ frame: CGRect?, action: String = "press") -> WindowInput.PointerFeedback? {
+        func feedback(_ frame: CGRect?, action: String = "click") -> WindowInput.PointerFeedback? {
             Windows.accessibilityPointerFeedback(action: action, elementBounds: frame, windowBounds: window)
         }
         try expect(feedback(inside) == .click(CGPoint(x: -20, y: 105), .left, 1), "AX frame uses the global center")
@@ -398,10 +399,12 @@ final class SelfTest {
         try expect(feedback(clipped) == .click(CGPoint(x: -45, y: 85), .left, 1), "AX frame uses the clipped center")
         let sliverWindow = CGRect(x: -100, y: 0, width: 100, height: 100)
         let sliver = CGRect(x: -1e-15, y: 10, width: 1e-15, height: 10)
-        try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: sliver, windowBounds: sliverWindow) ==
+        try expect(Windows.accessibilityPointerFeedback(action: "click", elementBounds: sliver, windowBounds: sliverWindow) ==
                    .click(CGPoint(x: -5e-16, y: 15), .left, 1), "AX feedback keeps a center just inside the window edge")
         try expect(feedback(nil) == nil, "a missing AX frame has no pointer feedback")
-        try expect(feedback(inside, action: "click") == nil, "an unsupported AX action has no pointer feedback")
+        for removed in ["press", "increment", "decrement"] {
+            try expect(feedback(inside, action: removed) == nil, "the removed AX action \(removed) has no pointer feedback")
+        }
 
         let invalid: [CGRect] = [
             .null, .zero, .infinite,
@@ -414,7 +417,7 @@ final class SelfTest {
         ]
         for frame in invalid {
             try expect(feedback(frame) == nil, "invalid AX element frame: \(frame)")
-            try expect(Windows.accessibilityPointerFeedback(action: "press", elementBounds: inside, windowBounds: frame) == nil,
+            try expect(Windows.accessibilityPointerFeedback(action: "click", elementBounds: inside, windowBounds: frame) == nil,
                        "invalid AX window bounds: \(frame)")
         }
         for (dx, dy): (CGFloat, CGFloat) in [(-100, 0), (100, 0), (0, -100), (0, 100)] {
@@ -430,7 +433,7 @@ final class SelfTest {
         let expected = PointerRecorder.Show(feedback: .click(CGPoint(x: 140, y: 105), .left, 1),
                                             binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
 
-        for action in ["press", "set_value", "increment", "decrement"] {
+        for action in ["click", "set_value"] {
             let capture = TestCapture(starts: true, onEnd: {})
             try capture.start(check: {})
             let successPointer = PointerRecorder(arrival: 0)
@@ -489,7 +492,7 @@ final class SelfTest {
         try capture.start(check: {})
         let pointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
         try rejects("session_stopped") {
-            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+            _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
                                                          pointer: pointer, elementBounds: frame, live: {
                 throw Failure("session_stopped")
             }, revalidate: { throw Failure("unexpected revalidation") }) { throw Failure("unexpected dispatch") }
@@ -500,7 +503,7 @@ final class SelfTest {
         try lost.start(check: {})
         let lostPointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
         try rejects("binding_unavailable") {
-            _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: lost,
+            _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: lost,
                                                          pointer: lostPointer, elementBounds: frame, live: { lost.stop() },
                                                          revalidate: { throw Failure("unexpected revalidation") }) {
                 throw Failure("unexpected dispatch")
@@ -509,14 +512,14 @@ final class SelfTest {
         try expect(lostPointer.events == ["approach \(expected.feedback.point)"], "AX capture loss during the wait skips dispatch")
         let checked = TestCapture(starts: true, onEnd: {})
         try checked.start(check: {})
-        _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: checked,
+        _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: checked,
                                                     pointer: PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 0.05),
                                                     elementBounds: frame, live: {}, revalidate: { window }) { .success }
         try expect(!checked.reentered, "AX dispatch never reads capture state inside its capture lock")
 
         let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
         let movedPointer = PointerRecorder(arrival: 0)
-        let movedResult = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+        let movedResult = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
                                                                   pointer: movedPointer, elementBounds: frame, live: {},
                                                                   revalidate: { moved }) { .success }
         try expect(movedResult["dispatched"] as? Bool == true && movedPointer.shows.isEmpty,
@@ -524,7 +527,7 @@ final class SelfTest {
 
         let start = ProcessInfo.processInfo.systemUptime
         let lateArrival = PointerRecorder(arrival: start + 10)
-        _ = try Windows.dispatchAccessibilityAction("press", binding: binding, window: window, capture: capture,
+        _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
                                                     pointer: lateArrival, elementBounds: frame, approachUntil: start,
                                                     live: {}, revalidate: { window }) { .success }
         try expect(ProcessInfo.processInfo.systemUptime - start < 0.1 && lateArrival.shows == [expected],
@@ -1701,14 +1704,10 @@ final class SelfTest {
             try run(action("click", ["x": 10, "y": 20, "button": "right", "clickCount": 2]), limit: 1)
         }
         try expect(feedback == [.click(point, .right, 1)], "a rejected second click leaves only the first pair's feedback")
-        try run(action("move", ["x": 10, "y": 20]))
-        try expect(events.map(\.type) == [.mouseMoved] && checks == [point], "move validates and posts one event")
-        try expect(feedback == [.move(point)] && eventsAtFeedback == [1], "move reports the dispatched global point")
-        try expect(order == [approach, "post", "show"], "move approaches before posting and reports afterwards")
-        try rejects("session_stopped") { try run(action("move", ["x": 10, "y": 20]), limit: 0) }
-        try expect(order == [approach] && feedback.isEmpty, "rejected move gives no feedback after approaching")
+        try rejects("session_stopped") { try run(action("click", ["x": 10, "y": 20]), limit: 0) }
+        try expect(order == [approach] && feedback.isEmpty, "rejected click gives no feedback after approaching")
         try rejects("binding_unavailable") {
-            try run(action("move", ["x": 10, "y": 20]), wait: {
+            try run(action("click", ["x": 10, "y": 20]), wait: {
                 var now: TimeInterval = 1
                 try waitForPointerArrival(1.2, live: { throw Failure("binding_unavailable") },
                                           now: { now }, sleep: { now += $0 })
@@ -1865,12 +1864,22 @@ final class SelfTest {
             ("click", ["x": 1, "y": 2, "button": "unknown"]),
             ("drag", ["x": 1, "y": 2, "toX": 3, "toY": 4, "steps": 61]),
             ("scroll", ["x": 1, "y": 2, "deltaX": 2001, "deltaY": 0]),
-            ("move", ["x": 1, "y": 2, "modifiers": ["shift", "shift"]]),
+            ("click", ["x": 1, "y": 2, "modifiers": ["shift", "shift"]]),
             ("key_press", ["key": "unknown"]),
             ("type_text", ["text": ""]),
             ("type_text", ["text": String(repeating: "a", count: 16_385)]),
         ] {
             try rejects("invalid_value") { _ = try action(name, args) }
+        }
+        try rejects("invalid_request") {
+            try Wire.request(Data(#"{"v":1,"id":"test","method":"act","params":{"binding":"id","action":"click","element":"ref","actionId":"old"}}"#.utf8)).validateWindowFields()
+        }
+        for name in ["move", "press", "increment", "decrement"] {
+            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "test", "method": "act",
+                                                                   "params": ["action": name, "x": 1, "y": 2]])
+            try rejects("invalid_request") { try Wire.request(data).validateWindowFields() }
+            let params = try require(Wire.request(data).params, "\(name) parameters")
+            try expect(try WindowInput(action: name, args: params) == nil, "\(name) is not an input action")
         }
     }
 
@@ -2197,6 +2206,15 @@ final class SelfTest {
                    "macOS 14+ uses Screen & System Audio Recording label")
     }
 
+    /// Computer Use has no local Stop: the person stops the conversation, and macOS shows its capture indicator.
+    @MainActor
+    private func noStatusItem() throws {
+        let session = DesktopSession(admission: Admission())
+        let fields = Mirror(reflecting: session).children.map { String(describing: type(of: $0.value)) }
+        try expect(!fields.contains { $0.contains("NSStatusItem") || $0.contains("NSMenu") },
+                   "the helper keeps no menu bar item")
+    }
+
     private func locales() throws {
         for (tag, locale) in [
             ("zh-CN", HelperLocale.zhHans), ("zh-SG", .zhHans), ("zh-Hans-CN", .zhHans), ("zh", .zhHans),
@@ -2363,7 +2381,6 @@ final class SelfTest {
         try runServer(path, socket: socket, mode: .replaceSocket)
         try runServer(path, socket: socket, mode: .disconnect)
         try runServer(path, socket: socket, mode: .terminate)
-        try runServer(path, socket: socket, mode: .paused)
         try execConnection(path, executable: me.executable)
         try sessionTransport(path)
     }
@@ -2839,7 +2856,7 @@ final class SelfTest {
             let host = String(getpid())
             let hostMessage = Data(["rome-computer-use-v1", "host", host, nonce].joined(separator: "\n").utf8)
             let mac = Data(HMAC<SHA256>.authenticationCode(for: hostMessage, using: key)).base64EncodedString()
-            let params = options.merging(["nonce": nonce, "proof": mac]) { _, proven in proven }
+            let params = options.merging(["sessionApi": 2, "nonce": nonce, "proof": mac]) { _, proven in proven }
             let reply = try rpc(fd, method, params)
             if let result = reply["result"] as? [String: Any] {
                 let pid = try require(result["helperPid"] as? pid_t, "helper PID")
@@ -2991,7 +3008,6 @@ final class SelfTest {
             worker.async { release.wait(); admission.finish(hasBinding: false) }
             defer { release.signal() }
             admission.terminate("local_stop")
-            try notice(fd, "stopped")
             try expect(admission.status()["stop"] as? String == "cancel_requested", "host sees revocation while cleanup is blocked")
             release.signal()
             try notice(fd, "session_stopped")
@@ -3002,18 +3018,8 @@ final class SelfTest {
             try expect(grant["locale"] as? String == "ja" && grant["auth"] == nil && grant["challenge"] == nil,
                        "hello starts a session at once and ignores fields of the old approval")
             admission.terminate("local_stop")
-            try notice(fd, "stopped")
+            // A local stop ends the session with no pause: the helper never sends stopped or resumed.
             try notice(fd, "session_stopped")
-            try closed(fd)
-        }
-        try withSessionSocket(path) { fd, admission, key in
-            let grant = try result(hello(fd, key, ["paused": true]))
-            try expect(grant["access"] == nil, "a paused helper reports no access")
-            for method in ["windows", "bind", "observe", "act", "unbind", "access_status", "open_permission_guide"] {
-                try failed(rpc(fd, method), "stopped")
-            }
-            admission.terminate("resumed")
-            try notice(fd, "resumed")
             try closed(fd)
         }
         try withSessionSocket(path) { fd, _, key in
@@ -3151,7 +3157,7 @@ final class SelfTest {
     }
 
     private enum Mode {
-        case wrongProof, localStop, replaceSocket, disconnect, terminate, paused
+        case wrongProof, localStop, replaceSocket, disconnect, terminate
     }
 
     private func runServer(_ path: String, socket: String, mode: Mode) throws {
@@ -3235,7 +3241,7 @@ final class SelfTest {
         let nonceText = nonce.base64EncodedString()
         let proof = mode == .wrongProof ? Data(count: 32) : mac(["host", String(host.pid), nonceText])
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": [
-            "nonce": nonceText, "proof": proof.base64EncodedString(), "paused": mode == .paused,
+            "sessionApi": 2, "nonce": nonceText, "proof": proof.base64EncodedString(),
         ]]))
         let reply = try response("hello")
         if mode == .wrongProof {
@@ -3249,18 +3255,18 @@ final class SelfTest {
             try expect(proof != mac(["host", String(host.pid), nonceText]), "proofs are role separated")
             for method in ["windows", "bind", "unbind", "observe", "act"] {
                 let refused = try rpc(method)
-                try expect((refused["error"] as? [String: String])?["code"] == (mode == .paused ? "stopped" : "desktop_disabled"),
+                try expect((refused["error"] as? [String: String])?["code"] == "desktop_disabled",
                            "test helper refuses \(method) (\(mode))")
             }
             if mode == .localStop {
                 try expect(kill(pid, SIGUSR1) == 0, "send local stop signal")
-                for code in ["stopped", "session_stopped"] {
-                    let header = try readBytes(fd, count: 8)
-                    let (length, _) = try Wire.lengths(header, request: false)
-                    let (notice, _) = try decode(header + readBytes(fd, count: length))
-                    try expect(notice["id"] is NSNull && (notice["error"] as? [String: String])?["code"] == code,
-                               "local stop sends \(code) without a status request")
-                }
+                let header = try readBytes(fd, count: 8)
+                let (length, _) = try Wire.lengths(header, request: false)
+                let (notice, _) = try decode(header + readBytes(fd, count: length))
+                try expect(notice["id"] is NSNull && (notice["error"] as? [String: String])?["code"] == "session_stopped",
+                           "SIGUSR1 ends the session with session_stopped, never stopped")
+                var byte: UInt8 = 0
+                try expect(recv(fd, &byte, 1, 0) == 0, "nothing follows the end of the session")
             } else if mode == .terminate {
                 try expect(kill(pid, SIGTERM) == 0, "send terminate signal")
                 var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)

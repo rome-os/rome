@@ -25,8 +25,6 @@ const wireErrorCodes = [
   "accessibility_permission_required",
   "screen_recording_permission_required",
   "session_stopped",
-  "stopped",
-  "resumed",
   "busy",
   "window_unavailable",
   "window_already_bound",
@@ -58,7 +56,9 @@ type ErrorCode =
   | "socket_unavailable"
   | "startup_timeout"
   | "request_timeout"
-  | "request_aborted";
+  | "request_aborted"
+  | "session_expired"
+  | "too_many_sessions";
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 
@@ -92,14 +92,15 @@ export class ComputerUseError extends Error {
   }
 }
 
-const actions = ["press", "set_value", "increment", "decrement"] as const;
-type Action = (typeof actions)[number];
+/** What an element in an observed tree offers: `click` presses it, `set_value` sets its value. */
+const elementActions = ["click", "set_value"] as const;
+type ElementAction = (typeof elementActions)[number];
 type Value = string | boolean | number;
-const actionNames = new Set<unknown>(actions);
+const elementActionNames = new Set<unknown>(elementActions);
 
 type AXAction = { element: string } & (
   | { action: "set_value"; value: Value }
-  | { action: Exclude<Action, "set_value">; value?: never }
+  | { action: "click"; value?: never }
 );
 
 type Point = { x: number; y: number };
@@ -108,7 +109,6 @@ type Modifiers = ("command" | "control" | "option" | "shift")[];
 type InputAction =
   | ({ modifiers?: Modifiers } & (
       | ({ action: "click"; button?: Button; clickCount?: number } & Point)
-      | ({ action: "move" } & Point)
       | ({ action: "drag"; toX: number; toY: number; button?: Button; steps?: number } & Point)
       | ({ action: "scroll"; deltaX: number; deltaY: number } & Point)
       | { action: "key_press"; key: string }
@@ -126,6 +126,7 @@ interface HelperIdentity {
 }
 
 interface SessionGrant {
+  sessionApi?: number;
   access?: HelperAccess;
   locale: Locale;
 }
@@ -149,7 +150,7 @@ interface WindowRecord {
 interface TreeNode {
   ref: string;
   role: string;
-  actions: Action[];
+  actions: ElementAction[];
   children: TreeNode[];
   title?: string;
   description?: string;
@@ -165,12 +166,11 @@ export type HelperAccess = { revision: number } & (
 
 export interface RequestParams {
   hello: {
+    sessionApi?: number;
     nonce: string;
     proof: string;
     locale?: string;
     includeAccess?: boolean;
-    /** Starts the helper stopped: it shows Resume and refuses every window call. */
-    paused?: boolean;
   };
   access_status: { afterRevision: number } | undefined;
   open_permission_guide: undefined;
@@ -192,7 +192,6 @@ export interface Results {
     binding: string;
     tree: TreeNode;
     truncated: boolean;
-    refTTLms: number;
     screenshot?: ScreenshotDescriptor;
   };
   act: { binding: string; dispatched: true };
@@ -281,15 +280,18 @@ function isDelta(value: unknown): value is number {
 }
 
 function isAct(value: unknown): boolean {
-  if (!isObject(value) || !isUuid(value.binding)) return false;
+  if (!isObject(value)) return false;
   const { action, element, x, y, button, clickCount, toX, toY, steps, deltaX, deltaY, key, text } =
     value;
-  if (actionNames.has(action)) {
+  if (action === "set_value") {
     return (
       hasOnlyKeys(value, "binding", "action", "element", "value") &&
       isNonemptyString(element) &&
-      (action === "set_value" ? isValue(value.value) : value.value === undefined)
+      isValue(value.value)
     );
+  }
+  if (action === "click" && element !== undefined) {
+    return hasOnlyKeys(value, "binding", "action", "element") && isNonemptyString(element);
   }
   if (action === "type_text") {
     return (
@@ -312,8 +314,6 @@ function isAct(value: unknown): boolean {
   if (!isNumber(x) || !isNumber(y)) return false;
   keys.push("x", "y");
   switch (action) {
-    case "move":
-      return hasOnlyKeys(value, ...keys);
     case "click":
       return (
         hasOnlyKeys(value, ...keys, "button", "clickCount") &&
@@ -384,7 +384,7 @@ function isTree(value: unknown): boolean {
       !isNonemptyString(node.ref) ||
       !isNonemptyString(node.role) ||
       !Array.isArray(node.actions) ||
-      !node.actions.every((action) => actionNames.has(action)) ||
+      !node.actions.every((action) => elementActionNames.has(action)) ||
       !Array.isArray(node.children) ||
       (node.title !== undefined && !isString(node.title)) ||
       (node.description !== undefined && !isString(node.description)) ||
@@ -429,7 +429,8 @@ function isHelperAccess(result: unknown): result is HelperAccess {
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
-    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "locale", "access") &&
+    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "locale", "access", "sessionApi") &&
+    (result.sessionApi === undefined || isPositiveInteger(result.sessionApi)) &&
     isUuid(result.instance) &&
     isPid(result.helperPid) &&
     !!decodeBase64(result.helperProof) &&
@@ -440,24 +441,43 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   windows: ({ windows }) => Array.isArray(windows) && windows.every(isWindow),
   bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
-  observe: ({ binding, tree, truncated, refTTLms, screenshot }) =>
+  observe: ({ binding, tree, truncated, screenshot }) =>
     isUuid(binding) &&
     isTree(tree) &&
     typeof truncated === "boolean" &&
-    isPositiveInteger(refTTLms) &&
     (screenshot === undefined || isScreenshot(screenshot)),
   act: ({ binding, dispatched }) => isUuid(binding) && dispatched === true,
 };
 
+type WindowMethod = "unbind" | "observe" | "act";
+const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
+  unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding"),
+  observe: (params) =>
+    isObject(params) &&
+    hasOnlyKeys(params, "binding", "element", "screenshot") &&
+    (params.element === undefined || isNonemptyString(params.element)) &&
+    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
+  act: isAct,
+};
+
+export function sessionParams<M extends WindowMethod>(method: M, input: unknown): RequestParams[M] {
+  if (!isObject(input) || !isId(input.session) || Object.hasOwn(input, "binding"))
+    throw new ComputerUseError("invalid_request");
+  const { session, ...fields } = input;
+  const params = { ...fields, binding: session };
+  if (!windowShapes[method](params)) throw new ComputerUseError("invalid_request");
+  return params as RequestParams[M];
+}
+
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "nonce", "proof", "locale", "includeAccess", "paused") &&
+    hasOnlyKeys(params, "nonce", "proof", "locale", "includeAccess", "sessionApi") &&
+    (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     !!decodeBase64(params.nonce) &&
     !!decodeBase64(params.proof) &&
     (params.locale === undefined || isString(params.locale)) &&
-    (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
-    (params.paused === undefined || typeof params.paused === "boolean"),
+    (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&
@@ -470,14 +490,9 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
       hasOnlyKeys(params, "application") &&
       (params.application === undefined || isString(params.application))),
   bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
-  unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding") && isUuid(params.binding),
-  observe: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "binding", "element", "screenshot") &&
-    isUuid(params.binding) &&
-    (params.element === undefined || isNonemptyString(params.element)) &&
-    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
-  act: isAct,
+  unbind: (p) => isObject(p) && isUuid(p.binding) && windowShapes.unbind(p),
+  observe: (p) => isObject(p) && isUuid(p.binding) && windowShapes.observe(p),
+  act: (p) => isObject(p) && isUuid(p.binding) && windowShapes.act(p),
 };
 
 export function requestParams<M extends Method>(method: M, params: unknown): RequestParams[M] {

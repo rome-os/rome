@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
-import { isUuid } from "../frame.js";
+import { randomBytes } from "node:crypto";
+import { actionError, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
 import {
@@ -14,7 +13,6 @@ import {
 import {
   isComputerUseOptedIn,
   migrateComputerUseOptIn,
-  readComputerUseOptIn,
   setComputerUseOptIn,
   type ComputerUseOptInSource,
 } from "./opt-in.js";
@@ -23,19 +21,19 @@ import {
   JSON_LIMIT,
   PNG_LIMIT,
   requestParams,
+  sessionParams,
   type HelperAccess,
   type Results,
 } from "./protocol.js";
 
 // Design: docs/design/computer-use.md. Rome calls these actions with
 // `rome-node device run <device> computer.<operation>`. Nobody approves a call:
-// the macOS permissions are the opt-in, and Stop on the Mac pauses Computer Use
-// until the person presses Resume.
+// the macOS permissions are the opt-in, and the device switch turns every remote
+// action off. The person stops an agent by stopping its conversation.
 
-/** A session with no window call for this long ends, and the menu bar item goes away. */
-const IDLE_MS = 30 * 60_000;
-const MAX_BINDINGS = 8;
-const MAX_ACTION_IDS = 1024;
+/** A session with no call for this long ends. A helper with no session exits after it too. */
+const IDLE_MS = 3 * 60_000;
+const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
 const STARTUP_TIMEOUT_MS = 8000;
 const empty = new Uint8Array();
@@ -64,21 +62,21 @@ const windowOccludedRecovery =
   "Once the blocker is gone, observe the target and determine what the action already did. " +
   "Do only the remaining work. If you cannot tell what already happened, ask the user.";
 
-const stoppedMessage =
-  "The person pressed Stop on this Mac. Computer Use stays paused until they press Resume in the Mac's menu bar. Stop and tell them.";
-
 const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
   computer_use_unsupported_platform: "The Computer Use Helper requires macOS.",
   computer_use_helper_missing: "The Computer Use Helper is missing from this Mac.",
-  stopped: stoppedMessage,
-  busy: "Another Rome is using Computer Use on this Mac.",
-  binding_not_found: "This binding has ended. List the windows and bind one again.",
+  unsupported_version: "Update the Mac helper and the device host to use window sessions.",
+  session_expired: "This session ended. Bind the window again with computer.bind.",
+  too_many_sessions: `${MAX_SESSIONS} windows are bound on this Mac. Unbind one you no longer use.`,
   action_outcome_unknown:
-    "The Helper did not confirm the input outcome. Do not retry with a new action ID.",
+    "The Mac did not confirm the outcome. Observe again before deciding what to do next.",
   window_occluded: windowOccludedRecovery,
   window_focus_unavailable:
-    "Keyboard input requires the bound window to have focus within its app. Focus that window before sending keys, or use an Accessibility action such as set_value or press.",
+    "Keyboard input requires the bound window to have focus within its app. Focus that window before sending keys, or use an element action such as click or set_value.",
 };
+
+/** Helper codes that mean the helper no longer holds the session's window. */
+const endedBinding = new Set<unknown>(["binding_not_found", "binding_unavailable"]);
 
 type Bridge = Pick<
   ComputerUseBridge,
@@ -94,7 +92,6 @@ type Bridge = Pick<
   | "act"
   | "close"
   | "onDisconnect"
-  | "onNotice"
 >;
 
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
@@ -121,26 +118,26 @@ interface HostDeps extends HelperOptions {
   now: () => number;
 }
 
-interface Binding {
-  nativeId: string;
-  window: number;
-  actions: Map<string, Promise<Results["act"]>>;
-}
-
-/** The helper serving one Rome instance's calls, from its first window call until it ends. */
-interface Session {
-  peer: string;
+/** The running helper. It lives while a session is open, or briefly before the first bind. */
+interface Helper {
   bridge: Bridge;
   appPath: string;
   access: HelperAccess;
-  bindings: Map<string, Binding>;
-  working: boolean;
+  /** Set while no session is open: the helper exits when it fires. */
+  timer?: NodeJS.Timeout;
+}
+
+/** One bound window. */
+interface Session {
+  deadline?: number;
+  binding: string;
+  window: Results["bind"]["window"];
   timer?: NodeJS.Timeout;
 }
 
 interface Operation {
   usage: string;
-  run: (peer: string, args: unknown, binary: boolean) => Promise<BinaryActionResult>;
+  run: (args: unknown, binary: boolean) => Promise<BinaryActionResult>;
 }
 
 interface PreparedOperation {
@@ -149,12 +146,12 @@ interface PreparedOperation {
 }
 
 export class ComputerUseHost {
-  private session?: Session;
-  private starting?: { peer: string; session: Promise<Session> };
-  /** Set by Stop on the Mac, cleared by Resume there. */
-  private paused = false;
-  /** The helper that shows Resume while Computer Use is paused. */
-  private pausedHelper?: Promise<Bridge | undefined>;
+  private helper?: Helper;
+  private readonly sessions = new Map<string, Session>();
+  /** Window calls run one at a time, in arrival order, whichever Rome instance sends them. */
+  private queue: Promise<void> = Promise.resolve();
+  /** Counts ended connections. Work that began on an earlier one stops at its next wait. */
+  private connection = 0;
   private readonly deps: HostDeps;
   private readonly permissionCache: HelperPermissionCache;
   private discovering?: Promise<string>;
@@ -189,12 +186,6 @@ export class ComputerUseHost {
     return (this.deps.isOptedIn ?? isComputerUseOptedIn)();
   }
 
-  /** The person turned Computer Use off on this Mac. */
-  private optedOut() {
-    const state = readComputerUseOptIn();
-    return state.version === 1 && !state.optedIn;
-  }
-
   private recordOptIn() {
     try {
       if (this.deps.setOptedIn) this.deps.setOptedIn(true, "request_access");
@@ -207,99 +198,98 @@ export class ComputerUseHost {
   private readonly operations = {
     "computer.windows": {
       usage: "{application?}. List windows, optionally filtered by application.",
-      run: async (peer, input) => {
+      run: async (input) => {
         const args = requestParams("windows", input);
-        return this.work(peer, true, async (session) =>
-          success(await session.bridge.windows(args?.application)),
+        return this.call(true, async (helper) =>
+          success(await helper.bridge.windows(args?.application)),
         );
       },
     },
     "computer.bind": {
-      usage: "{window}. Bind a window by its numeric ID.",
-      run: async (peer, input) => {
+      usage:
+        "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
+      run: async (input) => {
         const { window } = requestParams("bind", input);
-        return this.work(peer, true, async (session) => {
-          if ([...session.bindings.values()].some((binding) => binding.window === window))
-            throw new ComputerUseError("window_already_bound");
-          if (session.bindings.size >= MAX_BINDINGS) throw new ComputerUseError("busy");
-          const result = await session.bridge.bind(window);
-          this.check(session);
-          const id = randomUUID();
-          session.bindings.set(id, { nativeId: result.binding, window, actions: new Map() });
-          return success({ binding: id, window: result.window });
+        return this.call(true, async (helper) => {
+          for (const [id, session] of this.sessions) {
+            if (session.window.window !== window) continue;
+            this.touch(id, session);
+            return success({ session: id, window: session.window });
+          }
+          if (this.sessions.size >= MAX_SESSIONS) throw new ComputerUseError("too_many_sessions");
+          const bound = await helper.bridge.bind(window);
+          this.check(helper);
+          const id = "s" + randomBytes(12).toString("base64url");
+          const session: Session = { binding: bound.binding, window: bound.window };
+          this.sessions.set(id, session);
+          this.touch(id, session);
+          return success({ session: id, window: bound.window });
         });
       },
     },
     "computer.unbind": {
-      usage: "{binding}. Release the binding.",
-      run: async (peer, input) => {
-        const { binding: id } = requestParams("unbind", input);
-        return this.work(peer, false, async (session) => {
-          const binding = this.binding(session, id);
-          await session.bridge.unbind(binding.nativeId);
-          session.bindings.delete(id);
-          return success({ binding: id, released: true });
+      usage: "{session}. Close the session when you are done with its window.",
+      run: async (input) => {
+        const { binding: id } = sessionParams("unbind", input);
+        return this.call(false, async (helper) => {
+          const session = this.session(id);
+          this.forget(id, session);
+          await helper.bridge.unbind(session.binding).catch((cause) => {
+            if (!endedBinding.has(errorCode(cause))) throw cause;
+          });
+          this.check(helper);
+          if (this.sessions.size === 0) this.closeHelper();
+          return success({ session: id, released: true });
         });
       },
     },
     "computer.observe": {
       usage:
-        "{binding, element?, screenshot?}. Read the AX tree, optionally rooted at an element ref. " +
+        "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
+        "Act on the refs of the latest observe. " +
         "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
-      run: async (peer, input, binary) => {
-        const { binding: id, element, screenshot } = requestParams("observe", input);
+      run: async (input, binary) => {
+        const { binding: id, element, screenshot } = sessionParams("observe", input);
         if (screenshot && !binary)
           return failure(
             "screenshot_requires_binary",
             "Use binary output for screenshots: add --output FILE to rome-node device run.",
           );
-        return this.work(peer, false, async (session) => {
-          const binding = this.binding(session, id);
-          const { screenshot: capture, ...observation } = await session.bridge.observe(
-            binding.nativeId,
-            { element, screenshot },
-          );
-          this.check(session);
-          if (!capture) return success({ ...observation, binding: id });
-          const { png, ...descriptor } = capture;
-          if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
-          return success({ ...observation, binding: id, screenshot: descriptor }, png);
-        });
+        return this.call(false, async (helper) =>
+          this.withSession(id, async (session) => {
+            const {
+              screenshot: capture,
+              binding: _,
+              ...observation
+            } = await helper.bridge.observe(session.binding, { element, screenshot });
+            this.check(helper);
+            if (!capture) return success({ session: id, ...observation });
+            const { png, ...descriptor } = capture;
+            if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
+            return success({ session: id, ...observation, screenshot: descriptor }, png);
+          }),
+        );
       },
     },
     "computer.act": {
       usage:
-        "{binding, actionId, action, ...}. Use a new UUID actionId per intended action. " +
-        "For AX, use {element, action: press|increment|decrement} or {element, action: set_value, value}. " +
-        "Use an element ref from observe. value is a string, number, or boolean. " +
-        "Input fields by action are click {x, y, button?, clickCount?}, move {x, y}, " +
-        "drag {x, y, toX, toY, button?, steps?}, scroll {x, y, deltaX, deltaY}, key_press {key}, " +
-        "and type_text {text}. Pointer coordinates use points from the window's top-left corner. " +
+        "{session, action, ...}. action and its fields: click {element} or {x, y, button?, clickCount?, modifiers?}, " +
+        "set_value {element, value}, type_text {text}, key_press {key, modifiers?}, scroll {x, y, deltaX, deltaY}, " +
+        "drag {x, y, toX, toY, button?, steps?}. Prefer click or set_value on an element ref from observe. " +
+        "value is a string, number, or boolean. Pointer coordinates use points from the window's top-left corner. " +
         "button is left, right, or middle. clickCount is 1 to 3 and steps is 1 to 60. " +
-        "key is a named key such as Enter or a single grapheme. Each input action except type_text " +
-        "accepts an optional modifiers array of distinct names (command, control, option, shift). " +
+        "key is a named key such as Enter or a single grapheme. modifiers is an array of distinct names " +
+        "(command, control, option, shift). On action_outcome_unknown, observe again before deciding what to do. " +
         "On window_occluded, follow error.message. When present, error.details.occluder identifies the window in the way.",
-      run: async (peer, input) => {
-        if (!isRecord(input)) throw new ComputerUseError("invalid_request");
-        const { actionId, ...args } = input;
-        if (!isUuid(actionId)) throw new ComputerUseError("invalid_request");
-        const { binding: id, ...action } = requestParams("act", args);
-        const key = actionId.toLowerCase();
-        const session = await this.ready(peer, false);
-        const binding = this.binding(session, id);
-        let pending = binding.actions.get(key);
-        if (!pending) {
-          if (session.working || binding.actions.size >= MAX_ACTION_IDS)
-            throw new ComputerUseError("busy");
-          // Keep the outcome for the binding's lifetime, including an unconfirmed dispatch.
-          pending = this.run(session, () =>
-            session.bridge.act({ binding: binding.nativeId, ...action }),
-          );
-          binding.actions.set(key, pending);
-        }
-        await pending;
-        this.check(session);
-        return success({ binding: id, actionId: key, dispatched: true });
+      run: async (input) => {
+        const { binding: id, ...action } = sessionParams("act", input);
+        return this.call(false, async (helper) =>
+          this.withSession(id, async (session) => {
+            await helper.bridge.act({ ...action, binding: session.binding });
+            this.check(helper);
+            return success({ session: id, dispatched: true });
+          }),
+        );
       },
     },
   } satisfies Record<string, Operation>;
@@ -309,7 +299,6 @@ export class ComputerUseHost {
     let presentPath = this.installedHelperPath();
     if (
       optedIn &&
-      !this.paused &&
       !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
     ) {
       const pending = this.refreshPermissions(presentPath);
@@ -329,23 +318,22 @@ export class ComputerUseHost {
         presentPath = this.installedHelperPath();
       }
     }
-    const live = this.session?.access.status === "authorized" && !this.session.bridge.closed;
+    const live = this.helper?.access.status === "authorized" && !this.helper.bridge.closed;
     const installed =
       Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live);
     const permitted = presentPath ? this.permissionCache.peek(presentPath)?.result : undefined;
     const state = !installed
       ? "off"
-      : this.paused
-        ? "stopped"
-        : !optedIn
-          ? "not_set_up"
-          : (permitted ?? live)
-            ? "on"
-            : "needs_permission";
+      : !optedIn
+        ? "not_set_up"
+        : (permitted ?? live)
+          ? "on"
+          : "needs_permission";
     const operations = installed ? Object.entries<Operation>(this.operations) : [];
     return {
       capability: {
         id: "computer_use",
+        sessionApi: 2,
         prefix: "computer",
         title: "Window Control",
         state,
@@ -360,20 +348,29 @@ export class ComputerUseHost {
 
   prepare(
     action: string,
-    peer: string,
+    _peer: string,
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
     if (!Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
-    if (isUuid(peer)) peer = peer.toLowerCase();
+    const connection = this.connection;
+    const previous = this.queue;
+    let release!: () => void;
+    const slot = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
+    this.queue = previous.then(() => slot);
     return {
       run: async (refusal) => {
+        await previous;
+        if (connection !== this.connection) return failure("connection_closed");
         if (refusal) return { response: refusal, body: empty };
         if (body?.byteLength)
           return failure("invalid_request", "Computer Use takes no binary input.");
         try {
-          const result = await operation.run(peer, args, body !== undefined);
+          const result = await operation.run(args, body !== undefined);
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
           return result;
@@ -381,26 +378,27 @@ export class ComputerUseHost {
           return this.refusal(cause);
         }
       },
-      release() {},
+      release,
     };
   }
 
-  /** The Rome instances' connection ended: every session ends with it. A Stop still holds. */
+  /** The connection to Rome ended: every session ends, and the helper with them. */
   disconnect(): void {
+    this.connection += 1;
+    this.queue = Promise.resolve();
     this.refreshing = undefined;
-    if (this.session) this.end(this.session);
-    this.starting = undefined;
+    this.closeHelper();
   }
 
   private refusal(cause: unknown): BinaryActionResult {
     if (cause instanceof Refused) return cause.result;
     const code = errorCode(cause);
     if (
-      this.session &&
+      this.helper &&
       (code === "accessibility_permission_required" ||
         code === "screen_recording_permission_required")
     )
-      this.permissionCache.invalidate(this.session.appPath);
+      this.permissionCache.invalidate(this.helper.appPath);
     if (code === "window_occluded" && cause instanceof ComputerUseError && cause.occluder) {
       const { occluder } = cause;
       const { app, pid, layer } = occluder;
@@ -422,64 +420,42 @@ export class ComputerUseHost {
       : failure(code, errorMessages[code]);
   }
 
-  /** Runs a window call in this peer's session, starting the helper when `start` allows it. */
-  private async work(
-    peer: string,
+  private async call(
     start: boolean,
-    run: (session: Session) => Promise<BinaryActionResult>,
+    run: (helper: Helper) => Promise<BinaryActionResult>,
   ): Promise<BinaryActionResult> {
-    const session = await this.ready(peer, start);
-    return this.run(session, () => run(session));
-  }
-
-  private async run<T>(session: Session, run: () => Promise<T>): Promise<T> {
-    if (session.working) throw new ComputerUseError("busy");
-    session.working = true;
-    this.touch(session);
+    const connection = this.connection;
+    const helper = await this.ready(start, connection);
+    this.check(helper);
+    clearTimeout(helper.timer);
     try {
-      return await run();
+      return await run(helper);
     } catch (cause) {
-      // A late bind or unbind can leave native state that the host cannot address.
-      if (errorCode(cause) === "request_timeout") this.end(session);
+      if (this.helper === helper && errorCode(cause) === "request_timeout") this.closeHelper();
       throw cause;
     } finally {
-      session.working = false;
+      if (this.helper === helper) this.idleHelper();
     }
   }
 
-  /** The peer's session, ready for a window call, or a refusal saying why it is not. */
-  private async ready(peer: string, start: boolean): Promise<Session> {
-    if (this.optedOut())
-      throw new Refused(failure("computer_use_off", "Computer Use is turned off on this Mac."));
-    if (this.paused) {
-      this.showPaused();
-      throw new ComputerUseError("stopped");
+  /** The running helper, ready for a window call, or a refusal saying why it is not. */
+  private async ready(start: boolean, connection: number): Promise<Helper> {
+    if (this.helper?.bridge.closed) this.closeHelper();
+    if (!this.helper) {
+      if (!start) throw new ComputerUseError("session_expired");
+      await this.launch(connection);
     }
-    let session = this.session;
-    if (!session && this.starting) {
-      if (this.starting.peer !== peer) throw new ComputerUseError("busy");
-      session = await this.starting.session;
-    }
-    if (session && session.peer !== peer) throw new ComputerUseError("busy");
-    if (!session) {
-      if (!start) throw new ComputerUseError("binding_not_found");
-      const starting = { peer, session: this.start(peer) };
-      this.starting = starting;
-      try {
-        session = await starting.session;
-      } finally {
-        if (this.starting === starting) this.starting = undefined;
-      }
-    }
-    if (this.paused) throw new ComputerUseError("stopped");
-    this.check(session);
-    if (session.access.status !== "authorized" && start) {
+    const helper = this.helper;
+    if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
+    if (helper.access.status !== "authorized" && start) {
       // Bring the permission guide back for a call that would start work.
-      const access = await session.bridge.openPermissionGuide().catch(() => undefined);
-      if (access) this.updateAccess(session, access);
+      const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      this.check(helper);
+      if (access) this.updateAccess(helper, access);
     }
-    if (session.access.status !== "authorized") {
-      const { missing, guideOpened } = session.access;
+    if (helper.access.status !== "authorized") {
+      this.idleHelper();
+      const { missing, guideOpened } = helper.access;
       const names = missing
         .map((name) => (name === "accessibility" ? "Accessibility" : "Screen Recording"))
         .join(" and ");
@@ -491,23 +467,13 @@ export class ComputerUseHost {
         ),
       );
     }
-    return session;
+    return helper;
   }
 
-  private check(session: Session): void {
-    if (this.paused) throw new ComputerUseError("stopped");
-    if (this.session !== session || session.bridge.closed)
-      throw new ComputerUseError("binding_not_found");
-  }
-
-  private binding(session: Session, id: string): Binding {
-    const binding = session.bindings.get(id);
-    if (!binding) throw new ComputerUseError("binding_not_found");
-    return binding;
-  }
-
-  private async start(peer: string): Promise<Session> {
+  /** Starts the helper. A connection that ended during a wait closes it and installs nothing. */
+  private async launch(connection: number): Promise<Helper> {
     const appPath = await this.findHelper();
+    if (connection !== this.connection) throw new ComputerUseError("connection_closed");
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
       appPath,
@@ -516,98 +482,128 @@ export class ComputerUseHost {
       includeAccess: true,
     });
     const access = bridge.initialAccess;
-    if (!access || this.paused) {
+    if (connection !== this.connection || !access) {
       bridge.close();
-      throw new ComputerUseError(this.paused ? "stopped" : "method_unavailable");
+      throw new ComputerUseError(access ? "connection_closed" : "method_unavailable");
     }
-    const session: Session = {
-      peer,
-      bridge,
-      appPath,
-      access,
-      bindings: new Map(),
-      working: false,
-    };
-    this.session = session;
-    this.touch(session);
+    const helper: Helper = { bridge, appPath, access };
+    if (bridge.closed) throw new ComputerUseError("connection_closed");
+    this.helper = helper;
     this.recordOptIn();
-    bridge.onNotice((notice) => {
-      if (notice === "stopped") this.pause();
-    });
     bridge.onDisconnect(() => {
-      if (this.session === session) this.end(session);
+      if (this.helper === helper) this.closeHelper();
     });
-    void this.watchAccess(session);
+    void this.watchAccess(helper);
+    return helper;
+  }
+
+  private check(helper: Helper): void {
+    if (this.helper !== helper || helper.bridge.closed)
+      throw new ComputerUseError("session_expired");
+  }
+
+  private session(id: string): Session {
+    const session = this.sessions.get(id);
+    if (!session) throw new ComputerUseError("session_expired");
     return session;
   }
 
-  /** Follows the helper's permission state for as long as the session lasts. */
-  private async watchAccess(session: Session): Promise<void> {
-    while (this.session === session && !session.bridge.closed) {
+  /** Runs a call on an open session. A helper that lost the window ends the session. */
+  private async withSession<T>(id: string, run: (session: Session) => Promise<T>): Promise<T> {
+    const session = this.session(id);
+    clearTimeout(session.timer);
+    session.deadline = undefined;
+    try {
+      return await run(session);
+    } catch (cause) {
+      if (!endedBinding.has(errorCode(cause))) throw cause;
+      if (this.sessions.get(id) !== session) throw cause;
+      this.forget(id, session);
+      if (this.sessions.size === 0) this.closeHelper();
+      throw new ComputerUseError("session_expired", { cause });
+    } finally {
+      if (this.sessions.get(id) === session) this.touch(id, session);
+    }
+  }
+
+  /** Follows the helper's permission state for as long as it runs. */
+  private async watchAccess(helper: Helper): Promise<void> {
+    while (this.helper === helper && !helper.bridge.closed) {
       try {
-        const next = await session.bridge.accessStatus(session.access.revision, {
+        const next = await helper.bridge.accessStatus(helper.access.revision, {
           timeoutMs: this.deps.idleMs + 15_000,
         });
-        this.updateAccess(session, next);
+        this.updateAccess(helper, next);
       } catch (cause) {
         if (errorCode(cause) !== "request_timeout") return;
       }
     }
   }
 
-  private updateAccess(session: Session, access: HelperAccess): void {
-    if (this.session !== session || access.revision <= session.access.revision) return;
+  private updateAccess(helper: Helper, access: HelperAccess): void {
+    if (this.helper !== helper || access.revision <= helper.access.revision) return;
     // The helper revokes its bindings when a permission goes away.
-    if (access.status !== "authorized") session.bindings.clear();
-    session.access = access;
-    this.permissionCache.invalidate(session.appPath);
+    if (access.status !== "authorized")
+      for (const [id, session] of this.sessions) this.forget(id, session);
+    helper.access = access;
+    if (access.status !== "authorized") this.idleHelper();
+    this.permissionCache.invalidate(helper.appPath);
   }
 
-  private touch(session: Session): void {
+  /** Restarts a session's idle clock. */
+  private touch(id: string, session: Session): void {
     clearTimeout(session.timer);
-    session.timer = setTimeout(() => this.end(session), this.deps.idleMs).unref();
+    session.deadline = this.deps.now() + this.deps.idleMs;
+    const expire = () => {
+      // Release native state in the same FIFO as window calls.
+      this.queue = this.queue.then(async () => {
+        if (this.sessions.get(id) !== session || session.deadline === undefined) return;
+        const remaining = session.deadline - this.deps.now();
+        if (remaining > 0) {
+          clearTimeout(session.timer);
+          session.timer = setTimeout(expire, Math.ceil(remaining)).unref();
+          return;
+        }
+        const helper = this.helper;
+        this.forget(id, session);
+        if (this.sessions.size === 0) this.closeHelper();
+        else if (helper) {
+          try {
+            await helper.bridge.unbind(session.binding);
+          } catch (cause) {
+            if (this.helper === helper && !endedBinding.has(errorCode(cause))) this.closeHelper();
+          }
+        }
+      });
+    };
+    session.timer = setTimeout(expire, this.deps.idleMs).unref();
   }
 
-  /** Ends a session. The last permission check stays, so status reads need no new probe. */
-  private end(session: Session): void {
+  private forget(id: string, session: Session): void {
     clearTimeout(session.timer);
-    session.bindings.clear();
-    if (this.session === session) this.session = undefined;
-    session.bridge.close();
+    if (this.sessions.get(id) === session) this.sessions.delete(id);
   }
 
-  /** Stop on the Mac: every session ends, and nothing runs until the person presses Resume. */
-  private pause(): void {
-    this.paused = true;
-    if (this.session) this.end(this.session);
-    this.showPaused();
+  /** With no session open, the helper exits once it has gone a full idle period without a call. */
+  private idleHelper(): void {
+    const helper = this.helper;
+    if (!helper) return;
+    clearTimeout(helper.timer);
+    helper.timer = undefined;
+    if (this.sessions.size > 0) return;
+    helper.timer = setTimeout(() => {
+      if (this.helper === helper && this.sessions.size === 0) this.closeHelper();
+    }, this.deps.idleMs).unref();
   }
 
-  /** Starts the helper that shows Resume, unless it already runs. */
-  private showPaused(): void {
-    if (this.pausedHelper) return;
-    const shown = (async () => {
-      const bridge = await this.deps.launch({
-        appPath: await this.findHelper(),
-        startupTimeoutMs: STARTUP_TIMEOUT_MS,
-        locale: this.deps.computerUseLocale?.(),
-        paused: true,
-      });
-      bridge.onNotice((notice) => {
-        if (notice !== "resumed") return;
-        this.paused = false;
-        bridge.close();
-      });
-      bridge.onDisconnect(() => {
-        if (this.pausedHelper === shown) this.pausedHelper = undefined;
-      });
-      return bridge;
-    })().catch(() => {
-      // Without a desktop session the helper cannot show Resume. The next call tries again.
-      if (this.pausedHelper === shown) this.pausedHelper = undefined;
-      return undefined;
-    });
-    this.pausedHelper = shown;
+  /** Ends every session and the helper. The last permission check stays, so status reads need no new probe. */
+  private closeHelper(): void {
+    for (const [id, session] of this.sessions) this.forget(id, session);
+    const helper = this.helper;
+    this.helper = undefined;
+    if (!helper) return;
+    clearTimeout(helper.timer);
+    helper.bridge.close();
   }
 
   private installedHelperPath(): string | undefined {
