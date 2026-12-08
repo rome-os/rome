@@ -47,7 +47,7 @@ async function measure(page: Page) {
     // transcript, whose last child is the newest row whoever wrote it.
     const transcript = document.querySelector("[data-timeline-anchor]")!.parentElement!;
     const newest = transcript.lastElementChild!.getBoundingClientRect();
-    const scroller = transcript.closest(".overflow-y-auto")!;
+    const scroller = transcript.closest("[data-chat-scroller]")!;
     return {
       composerTop: composer.top,
       composerBottom: composer.bottom,

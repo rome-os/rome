@@ -6,6 +6,8 @@
  * custom components override rendering only; they never need extra data.
  */
 
+import { isElectronShell } from "@/lib/electron-shell";
+
 // ── Content schema (mirror of packages/core/.../setup/types.ts) ──────────
 
 export type SetupFormFieldOption = string | { value: string; label: string };
@@ -108,6 +110,12 @@ export async function startSetup(
       body: JSON.stringify({
         force: opts.force ?? false,
         ...(opts.another ? { another: true } : {}),
+        // Where an OAuth return that lands on another origin (the instance's
+        // public one) brings the guardian back. The Mac app hands sign-in to
+        // the system browser, which has no session here, so it names none.
+        ...(isElectronShell() || !globalThis.location
+          ? {}
+          : { returnOrigin: globalThis.location.origin }),
       }),
     },
   );
@@ -180,6 +188,8 @@ export interface SetupReturnResult {
   /** The connection kind of the matched setup — where the guardian returns to
    *  watch it settle. Absent when nothing matched. */
   connectionKind?: string;
+  /** The dashboard origin the setup was started on, when it named one. */
+  returnOrigin?: string;
   state?: SetupState;
 }
 
@@ -212,6 +222,7 @@ export async function submitSetupReturn(params: {
       ...(typeof payload.connectionKind === "string"
         ? { connectionKind: payload.connectionKind }
         : {}),
+      ...(typeof payload.returnOrigin === "string" ? { returnOrigin: payload.returnOrigin } : {}),
       state: payload.state,
     };
   }

@@ -55,6 +55,7 @@ import { usePresentationMode } from "@/lib/presentation-mode";
 import { extractFilesFromDataTransfer } from "@/lib/clipboard-files";
 import { useFileDropArea } from "@/hooks/use-file-drop-area";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { TraceDrawer, type TraceDrawerTarget } from "@/components/agent-trace/TraceDrawer";
 import { modelDisplayName } from "@/lib/model-display";
 import { senderFromIdentity } from "@/components/chat/SenderAvatar";
@@ -161,6 +162,9 @@ import {
   type HeaderMenu,
   type HeaderMenuItem,
 } from "@/components/concierge/ChatHeaderActions";
+import { useAppsList } from "@/hooks/use-apps";
+import { appDisplayName } from "@/lib/app-display-name";
+import { newAppChatTarget } from "@/lib/app-chat";
 import { RomeInputDialog } from "@/components/rome-input-dialog";
 import { WorkspaceStoreContext } from "@/pages/free/workspace-store";
 import { useChatTaskList } from "@/components/concierge/TaskList";
@@ -226,6 +230,7 @@ import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/l
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import {
   snapshotWorkspaceForSend,
+  type WorkspaceContextSnapshot,
   useWorkspaceContextRegistry,
 } from "@/pages/free/workspace-context";
 import { applyAgentPlacement } from "@/pages/free/use-free-cells";
@@ -489,6 +494,21 @@ export interface ChatProps {
   conciergeMainChatId?: string;
   /** The Concierge's name, which every Concierge chat's header shows in place of the chat's own name. */
   conciergeName?: string;
+  /**
+   * The app this Concierge chat is with, when it is an app chat
+   * (docs/domains/chats.md#app-chat): its messages name the app's page beside
+   * it, and its header starts another chat with the app.
+   */
+  appChatId?: string;
+}
+
+/** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
+function appTabOnly(
+  snapshot: WorkspaceContextSnapshot | null,
+  appId: string,
+): WorkspaceContextSnapshot | null {
+  const apps = snapshot?.apps.filter((app) => app.appId === appId) ?? [];
+  return apps.length > 0 ? { builtins: [], apps } : null;
 }
 
 // The summary persisted for a turn's trace, once the turn has one.
@@ -526,10 +546,13 @@ export function Chat({
   variant = "default",
   conciergeMainChatId = CONCIERGE_CHAT_ID,
   conciergeName,
+  appChatId,
 }: ChatProps) {
   const concierge = variant === "concierge";
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
   const { t } = useTranslation("chat");
+  const { apps: installedApps } = useAppsList({ enabled: appChatId !== undefined });
+  const appChatName = appDisplayName(appChatId, installedApps, appChatId ?? "");
   const navigate = useNavigate();
   const presentationMode = usePresentationMode();
   // `null` outside the workspace shell; sends simply skip injection.
@@ -2334,7 +2357,15 @@ export function Chat({
             formData.append("files", upload.file);
           }
           // Concierge hands work to task chats, which see their own workspace.
-          const ws = concierge ? null : snapshotWorkspaceForSend(workspaceContextRegistry);
+          // An app chat sends only its app's tab, whose page its header links,
+          // or the page a message handed over from the app's page names.
+          const ws = concierge
+            ? appChatId
+              ? snapshot.appPage
+                ? { builtins: [], apps: [{ appId: appChatId, url: snapshot.appPage }] }
+                : appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+              : null
+            : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
           // POST returns JSON `{ turnId }`. SSE lives on a
           // separate GET keyed by turnId.
@@ -2908,6 +2939,17 @@ export function Chat({
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
               : undefined
           }
+          newAppChat={
+            concierge && appChatId
+              ? {
+                  label: t("appChat.newChat", { name: appChatName }),
+                  open: () => {
+                    const target = newAppChatTarget(appChatId);
+                    navigate(target.to, { state: target.state });
+                  },
+                }
+              : undefined
+          }
           menu={headerMenu}
         />
       )}
@@ -3101,11 +3143,15 @@ export function Chat({
                     on the bubbles. Padding sits inside the scroller's border box,
                     so the scrollbar does not move — only the content shifts. The
                     query MUST match ChatTimelineRail's visibility gate. */}
-                    <div
-                      ref={attachScroller}
-                      data-chat-scroller
-                      className={cn(
-                        "scrollbar-hover-shown relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+                    <ScrollArea
+                      className="min-h-0 flex-1"
+                      viewportRef={attachScroller}
+                      viewportProps={{ "data-chat-scroller": "" }}
+                      viewportClassName={cn(
+                        // The list grows to fill the pane and keeps the
+                        // composer's spacer at the bottom, so the content block
+                        // stays a full-height column.
+                        "relative overscroll-contain [&>div]:!flex [&>div]:min-h-full [&>div]:flex-col",
                         // Concierge has no timeline rail, so no lane for it. Its
                         // header floats over the messages, so the first one starts
                         // below it, and a jump to a message stops below it too.
@@ -3179,7 +3225,7 @@ export function Chat({
                         className="shrink-0"
                         style={{ height: floorHeight }}
                       />
-                    </div>
+                    </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
                     <AskRomeSelection root={chain.focus ? null : scrollerEl} />
                     {chain.focus ? (

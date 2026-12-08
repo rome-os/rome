@@ -324,7 +324,11 @@ export async function readClaudeOAuthUsage(
       };
       if (typeof parsed.claudeAiOauth?.accessToken === "string") {
         if (claudeTokenExpired(parsed.claudeAiOauth.expiresAt, Date.now())) {
-          log.debug("Claude usage check skipped because the CLI token has expired");
+          // Info, not debug: while a usage limit is held no turn renews the
+          // token, so this is why the limit cannot be confirmed.
+          log.info("Claude usage check skipped because the CLI token has expired", {
+            expiresAt: parsed.claudeAiOauth.expiresAt,
+          });
           return null;
         }
         accessToken = parsed.claudeAiOauth.accessToken;

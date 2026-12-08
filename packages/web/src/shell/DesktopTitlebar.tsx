@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SlotOutlet } from "../components/slot";
 import { CONCIERGE_TITLEBAR_SLOT } from "../components/concierge/ConciergeHeaderStatus";
@@ -44,6 +44,11 @@ export function DesktopTitlebar({
   const backShortcut = apple ? "⌘[" : "Alt ←";
   const forwardShortcut = apple ? "⌘]" : "Alt →";
 
+  // Read through a ref: the page shows where history went a moment before the
+  // listener below is swapped, and a key pressed then must not be dropped.
+  const canGoRef = useRef({ canGoBack, canGoForward });
+  canGoRef.current = { canGoBack, canGoForward };
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -56,12 +61,12 @@ export function DesktopTitlebar({
           : undefined;
       if (step === undefined) return;
       event.preventDefault();
-      if (step < 0 && canGoBack) back();
-      if (step > 0 && canGoForward) forward();
+      if (step < 0 && canGoRef.current.canGoBack) back();
+      if (step > 0 && canGoRef.current.canGoForward) forward();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [apple, back, canGoBack, canGoForward, forward]);
+  }, [apple, back, forward]);
 
   return (
     <div data-app-titlebar="bar" className="relative z-30 flex h-12 shrink-0 items-center">

@@ -36,9 +36,29 @@ describe("connectionsRefreshInterval", () => {
     };
   }
 
-  it("reads again in 3 seconds while a working GitHub App's installations are unknown", () => {
+  it("reads again in half a second while a working GitHub App's installations are unknown", () => {
     const { interval } = clocked();
-    expect(interval([githubApp("working", null)])).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
+    expect(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS).toBe(500);
+    expect(interval([githubApp("working", null)])).toBe(500);
+  });
+
+  it("keeps the half-second reads to 30 seconds, then reads every 30 seconds", () => {
+    const { interval, tick } = clocked();
+    const unknown = [githubApp("working", null)];
+    const waits: number[] = [];
+    for (let elapsed = 0; elapsed < 2 * 60_000; ) {
+      const wait = interval(unknown);
+      waits.push(wait);
+      tick(wait);
+      elapsed += wait;
+    }
+    const quick = waits.filter((wait) => wait === INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
+    expect(quick).toHaveLength(
+      INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS / INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS,
+    );
+    expect(
+      waits.slice(quick.length).every((wait) => wait === CONNECTIONS_REFRESH_INTERVAL_MS),
+    ).toBe(true);
   });
 
   it("goes back to 30 seconds once GitHub answers, with none or some", () => {
@@ -52,9 +72,9 @@ describe("connectionsRefreshInterval", () => {
     const { interval, tick } = clocked();
     const unknown = [githubApp("working", null)];
     expect(interval(unknown)).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
-    tick(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS - 3_000);
+    tick(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS - INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
     expect(interval(unknown)).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
-    tick(3_000);
+    tick(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
     expect(interval(unknown)).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
     tick(10 * 60_000);
     expect(interval(unknown)).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);

@@ -102,6 +102,22 @@ describe("accountReport", () => {
     });
   });
 
+  it("marks a limit carried through unreadable usage as unconfirmed only for an account that asks", () => {
+    const refusal = usageRefusalAt({ until: hourLater }, readAt);
+    const carried = accountReport(signedIn, null, refusal, readAt);
+    expect(carried).toMatchObject({ state: "usage_limit_reached", usageLimitUntil: hourLater });
+    expect(carried).not.toHaveProperty("usageLimitUnconfirmed");
+    expect(
+      accountReport(signedIn, null, refusal, readAt, undefined, { unconfirmable: true }),
+    ).toMatchObject({ state: "usage_limit_reached", usageLimitUnconfirmed: true });
+    // A limit the usage read shows is confirmed either way.
+    expect(
+      accountReport(signedIn, usage(hourLater), refusal, readAt, undefined, {
+        unconfirmable: true,
+      }),
+    ).not.toHaveProperty("usageLimitUnconfirmed");
+  });
+
   it("reads unreadable usage as no evidence, and keeps the reports as read", () => {
     const failed = { checkedAt: new Date(readAt).toISOString(), source: "test", error: "boom" };
     const status = { loggedIn: true, email: "g@example.com", modelsDenied: ["gpt-6-luna"] };

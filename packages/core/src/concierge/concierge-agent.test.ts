@@ -270,14 +270,14 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("writes a task's brief as the guardian's own request, and splits only independent parts", () => {
+  it("writes a task's brief as a faithful handoff of the request, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "Write the brief the way the guardian would ask someone who has not seen it: in their voice and language, so it stands on its own",
-      "Keep their numbers and their must and never words as they said them",
-      "resolve what they point to",
-      "add only what this conversation settled",
-      "The task reads memory and the chat's instructions itself",
+      "it reads memory, the chat's instructions and the Charter itself",
+      "Write a faithful, self-contained handoff of the guardian's request, in their language",
+      "Include context the agent needs but does not already have, such as the paths of files they attached, preserving the guardian's scope, constraints and decisions",
+      "Leave implementation choices to the agent unless a method or sequence is required",
+      "Distinguish material assumptions from established facts; clarify only when getting one wrong would materially change the work",
     ])
       expect(start).toContain(text);
     expect(start).not.toContain("with every detail it needs");
@@ -502,6 +502,17 @@ describe("the Concierge agent", () => {
       "Never save a follow before their answer",
       "Ask for the target first when it names something the guardian has not, such as which repositories",
       "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
+    ])
+      expect(following).toContain(text);
+  });
+
+  it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
+    const following = section("# Connectors and following");
+    for (const text of [
+      "When GitHub answers a repository as not found",
+      "the list shows `github_app` (GitHub (by repository)) `working`",
+      "Rome's GitHub App is most likely not installed on that repository: don't retry",
+      '[Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub"',
     ])
       expect(following).toContain(text);
   });

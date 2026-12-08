@@ -40,6 +40,7 @@ import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { deleteSession, getSession, renameSession, type SessionScope } from "@/lib/chat-api";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import type { ChatSession } from "@/lib/chat-types";
@@ -1159,9 +1160,10 @@ export function RecentChats({
           </div>
         </div>
         <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-2 scrollbar-idle-hidden"
-            onClickCapture={markOpening}
+          <ScrollArea
+            className="min-h-0 flex-1"
+            viewportClassName="px-2 pb-3 pt-2"
+            viewportProps={{ onClickCapture: markOpening }}
           >
             <NewChatRow
               kind={mode === "concierge" ? "topic" : "chat"}
@@ -1217,7 +1219,7 @@ export function RecentChats({
                 )}
               </section>
             )}
-          </div>
+          </ScrollArea>
         </div>
         <RomeConfirmDialog
           open={pendingDeleteId !== null}

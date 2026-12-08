@@ -13,11 +13,16 @@ function Avatar({
   size?: "default" | "sm" | "lg";
 }) {
   return (
+    // `isolate` keeps the ring's blend inside the avatar. Without it, an avatar
+    // in a scrolled list blends with the list's whole layer, so Chromium
+    // composites each ring and gives everything painted after it a layer of
+    // its own. A table of 50 avatars then needs about 60 window-sized layers,
+    // runs out of GPU memory and draws only the rings.
     <AvatarPrimitive.Root
       data-slot="avatar"
       data-size={size}
       className={cn(
-        "group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten",
+        "group/avatar relative isolate flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten",
         className,
       )}
       {...props}

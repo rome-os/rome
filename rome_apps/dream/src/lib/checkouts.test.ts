@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "@rstest/core";
@@ -164,6 +172,90 @@ describe("checkouts", () => {
 
     writeFileSync(join(b, "notes.md"), "draft");
     expect((await assess(b)).reasons).toEqual(["uncommitted changes (1 paths)"]);
+  });
+
+  it("removes a clone whose ignored data another checkout holds, and keeps the last copy", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    for (const dir of [b, c]) {
+      writeFileSync(join(dir, ".git/info/exclude"), "data\n");
+      mkdirSync(join(dir, "data/raw/3a"), { recursive: true });
+      writeFileSync(join(dir, "data/raw/3a/page.html"), "<p>");
+    }
+    expect((await assess(b)).reasons).toEqual([]);
+
+    // Different bytes, or a file only one checkout has, are not copies.
+    writeFileSync(join(c, "data/raw/3a/page.html"), "<b>");
+    expect((await assess(b)).reasons).toEqual(["ignored files a build does not recreate: data/"]);
+    writeFileSync(join(c, "data/raw/3a/page.html"), "<p>");
+    writeFileSync(join(b, "data/raw/extra.json"), "{}");
+    expect((await assess(b)).removable).toBe(false);
+    rmSync(join(b, "data/raw/extra.json"));
+
+    expect((await removeCheckout(b, options)).removed).toBe(true);
+    expect(await removeCheckout(c, options)).toEqual({
+      removed: false,
+      reasons: ["ignored files a build does not recreate: data/"],
+    });
+  });
+
+  it("does not count a link back into the checkout as a copy of its data", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    writeFileSync(join(b, ".git/info/exclude"), "data\n");
+    writeFileSync(join(c, ".git/info/exclude"), "data\n");
+    mkdirSync(join(b, "data"));
+    writeFileSync(join(b, "data/page.html"), "<p>");
+    symlinkSync(join(b, "data"), join(c, "data"));
+
+    expect((await assess(b)).reasons).toEqual(["ignored files a build does not recreate: data/"]);
+  });
+
+  it("does not count a copy reached through a linked folder in the other checkout", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const c = clone("proj/c");
+    writeFileSync(join(b, ".git/info/exclude"), "data\n");
+    mkdirSync(join(b, "data"));
+    writeFileSync(join(b, "data/valuable.txt"), "only copy");
+    // c tracks `data` as a link to its ignored `.cache/`, which a sweep may
+    // delete, so c's `data/valuable.txt` is no copy that stays.
+    git(c, "switch", "-q", "-c", "link");
+    symlinkSync(".cache", join(c, "data"));
+    git(c, "add", "data");
+    git(c, "commit", "-q", "-m", "link data");
+    git(c, "push", "-q", "origin", "link");
+    writeFileSync(join(c, ".git/info/exclude"), ".cache\n");
+    mkdirSync(join(c, ".cache"));
+    writeFileSync(join(c, ".cache/valuable.txt"), "only copy");
+
+    expect(await removeCheckout(b, options)).toEqual({
+      removed: false,
+      reasons: ["ignored files a build does not recreate: data/"],
+    });
+  });
+
+  it("stops comparing ignored data once the comparison budget is spent", async () => {
+    clone("proj/a");
+    const b = clone("proj/b");
+    const near = ["proj/c", "proj/d", "proj/e"].map(clone);
+    const same = clone("proj/z");
+    for (const dir of [b, ...near, same]) {
+      writeFileSync(join(dir, ".git/info/exclude"), "data\n");
+      mkdirSync(join(dir, "data"));
+      writeFileSync(
+        join(dir, "data/page.bin"),
+        `${"x".repeat(999)}${dir === b || dir === same ? "b" : "n"}`,
+      );
+    }
+    expect((await assess(b)).removable).toBe(true);
+    // Three same-size siblings that differ in the last byte spend the budget
+    // before the identical copy in z is read.
+    expect((await assess(b, { maxCopyBytes: 2500 })).reasons).toEqual([
+      "ignored files a build does not recreate: data/",
+    ]);
   });
 
   it("keeps a clone with a stash", async () => {

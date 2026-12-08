@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { takeLoginReturn } from "@/lib/login-return";
 import { isTerminalSetup, submitSetupReturn } from "@/lib/setup-api";
 import { followSetupForEnded } from "@/components/setup/use-setup";
+import { installPageAfterConnect } from "@/lib/github-app-install-after-connect";
 
 interface OAuthRedeemPayload {
   nextPath?: string;
@@ -43,8 +44,14 @@ type ReturnOutcome =
   /** `ended` when the setup's fix reached another account, so it ended the
    *  connection it fixed and started one to that account. */
   | { redirect: string; ended?: boolean; follow?: string }
+  /** A connect of Rome's GitHub App that reaches no installation: GitHub's
+   *  page that installs it. `redirect` is the connection's page, where Back
+   *  from GitHub returns. */
+  | { install: string; redirect: string }
   | { error: string }
-  | { delivered: true }
+  /** `returnTo` is the connection's page on the origin the connect started
+   *  from, when that is not this one. */
+  | { delivered: true; returnTo?: string }
   | { cancelled: true }
   /** A setup this browser owns came back failed, and the browser has no
    *  dashboard session — the desktop shell's system browser. The generic error
@@ -139,7 +146,12 @@ function handleOAuthReturnOnce(
       // Only a MATCHED setup asks. The sign-in leg below must not probe
       // identity: it runs before its own session exists, so the answer would be
       // both wrong and useless there.
-      if (!(await hasDashboardSession())) return { delivered: true };
+      if (!(await hasDashboardSession())) {
+        const origin = returned.returnOrigin;
+        return origin && origin !== window.location.origin
+          ? { delivered: true, returnTo: `${origin}${connectionPath(returned.connectionKind)}` }
+          : { delivered: true };
+      }
       // The setup consumed the leg and is finishing the redeem; the connection's
       // detail page re-attaches and settles it.
       const ended = returned.state?.status === "done" && Boolean(returned.state.grant?.ended);
@@ -149,8 +161,19 @@ function handleOAuthReturnOnce(
         returned.cid && returned.state && !isTerminalSetup(returned.state)
           ? returned.cid
           : undefined;
+      const redirect = connectionPath(returned.connectionKind);
+      // Rome's GitHub App reaches only the repositories it is installed on. A
+      // connect that reaches none goes on to install it from this page, so the
+      // connection's card does not show and then leave.
+      if (returned.connectionKind === "github_app" && !ended) {
+        const next = await installPageAfterConnect(returned.cid, returned.state);
+        if (next && "install" in next) return { install: next.install, redirect };
+        // The card lists only setups still running, so a redeem that failed
+        // while this page waited is shown here, like one that failed at once.
+        if (next && "failed" in next) return { error: next.failed || fallbackError };
+      }
       return {
-        redirect: connectionPath(returned.connectionKind),
+        redirect,
         ...(ended ? { ended } : {}),
         ...(follow ? { follow } : {}),
       };
@@ -257,6 +280,16 @@ export default function CallbackPage() {
           return;
         }
         if ("delivered" in outcome) {
+          // The connect started on another origin (127.0.0.1, a LAN address):
+          // load the connection's page there, which re-attaches to the setup
+          // and shows it connected, as a dashboard session here would.
+          // Navigating rather than closing: this may be the guardian's own Rome
+          // tab, sent away by the connection page's Connect.
+          if (outcome.returnTo) {
+            window.location.replace(outcome.returnTo);
+            return;
+          }
+          // Nowhere to go: the Mac app's system-browser tab.
           setDelivered(true);
           return;
         }
@@ -266,6 +299,22 @@ export default function CallbackPage() {
         }
         if ("connectionFailed" in outcome) {
           setConnectionFailed(outcome.connectionFailed);
+          return;
+        }
+        if ("install" in outcome) {
+          // Back from GitHub lands on the connection's page, not on this
+          // callback, whose single-use return leg is spent.
+          window.history.replaceState(window.history.state, "", outcome.redirect);
+          // A browser can restore this page from its back/forward cache, still
+          // showing the callback at the card's address; load the card instead.
+          window.addEventListener(
+            "pageshow",
+            (event) => {
+              if (event.persisted) window.location.reload();
+            },
+            { once: true },
+          );
+          window.location.assign(outcome.install);
           return;
         }
         // The detail page cannot re-attach to a finished setup, so the

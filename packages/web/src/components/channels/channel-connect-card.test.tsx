@@ -332,6 +332,33 @@ describe("ChannelConnectCard — config variations", () => {
     }
   });
 
+  it("shows the blurb detail line instead of a raw i18n key", () => {
+    stubFetch();
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={unconnected("bot")}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+    expect(screen.getByText("Talk to Rome on Discord")).toBeTruthy();
+    expect(screen.getByText("Add it to a server, then @mention it.")).toBeTruthy();
+    expect(screen.queryByText(/blurbDetail/)).toBeNull();
+  });
+
+  it("has a Detail string in every language for each blurb it renders", () => {
+    // The card reads `${blurbKey}Detail`, so a grep for the key finds no user.
+    for (const lang of ["en", "zh-CN"]) {
+      for (const cfg of Object.values(CHANNEL_CONFIGS)) {
+        if (!cfg.blurbKey) continue;
+        expect(
+          i18n.exists(`${cfg.blurbKey}Detail`, { lng: lang, ns: "settings", fallbackLng: false }),
+        ).toBe(true);
+      }
+    }
+  });
+
   it("disconnects an account of a kind that takes no agent without asking", async () => {
     const fetchMock = stubFetch();
     renderCard(
@@ -477,7 +504,7 @@ describe("ChannelConnectCard — custom components", () => {
 
     const img = (await screen.findByAltText("二维码")) as HTMLImageElement;
     expect(img.src).toBe("data:image/png;base64,QQ==");
-    expect(screen.getByText("扫码创建应用")).toBeTruthy();
+    expect(screen.getByText("用飞书或 Lark 扫码")).toBeTruthy();
     expect(screen.getByText(/使用飞书或 Lark 手机客户端扫描此二维码/)).toBeTruthy();
     expect(screen.getByText(`二维码将于 ${expectedTime} 过期。`)).toBeTruthy();
     expect(screen.queryByText(new RegExp(expiresAt))).toBeNull();

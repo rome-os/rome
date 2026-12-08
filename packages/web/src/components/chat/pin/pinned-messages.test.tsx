@@ -259,7 +259,7 @@ describe("the pinned tab", () => {
     expect(bar.textContent).toContain("Step new");
   });
 
-  it("opens the whole message in place, and goes to it from there", () => {
+  it("opens the whole message in place, and goes to it from the line", () => {
     window.localStorage.setItem(
       pinnedMessagesKey("chat-1"),
       JSON.stringify([
@@ -274,10 +274,14 @@ describe("the pinned tab", () => {
     const { onJump } = renderBar();
     const line = screen.getByRole("button", { expanded: false });
     expect(screen.queryByText("Turn on voice")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to message" })).toBeNull();
     fireEvent.click(line);
     expect(line.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Turn on voice")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Go to message/ }));
+    fireEvent.click(line);
+    expect(screen.queryByText("Turn on voice")).toBeNull();
+    fireEvent.click(line);
+    fireEvent.click(screen.getByRole("button", { name: "Go to message" }));
     expect(onJump).toHaveBeenCalledWith("m-1");
     expect(screen.queryByText("Turn on voice")).toBeNull();
   });

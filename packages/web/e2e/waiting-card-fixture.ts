@@ -233,4 +233,11 @@ export async function openWaitingCard(
     { messages, sessionId },
   );
   await page.goto(`/chat/${sessionId}`, { waitUntil: "commit" });
+  // The cold load (app boot, the chat's read, the card's own chunks) took
+  // over 5 s on a shared runner, past each spec's first default wait. Every
+  // scenario holds a waiting card, so its mark says the chat is in.
+  await page
+    .locator("[data-chat-pending-card]")
+    .first()
+    .waitFor({ state: "attached", timeout: 30_000 });
 }

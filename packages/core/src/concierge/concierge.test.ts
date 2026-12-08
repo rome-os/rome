@@ -3446,6 +3446,8 @@ describe("Concierge tools", () => {
       { ownerKey: "guardian" },
       null,
       "auto",
+      // Not an app chat.
+      null,
     );
   });
 
@@ -3480,16 +3482,16 @@ describe("Concierge tools", () => {
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
   });
 
-  it("chat_start asks for a brief written the way the guardian would ask it", async () => {
+  it("chat_start asks for a faithful, self-contained handoff of the request", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
     const start = tools.find((candidate) => candidate.name === "chat_start")!;
     const brief = (start.inputSchema as { properties: { brief: { description: string } } })
       .properties.brief.description;
+    expect(brief).toContain("A faithful, self-contained handoff of the guardian's request");
     expect(brief).toContain(
-      "written the way the guardian would ask it, in their voice and language",
+      "The agent reads memory, the chat's instructions and the Charter itself",
     );
-    expect(brief).toContain("The agent reads memory and the chat's instructions itself");
     expect(brief).not.toContain("delivery form");
   });
 
@@ -5778,6 +5780,49 @@ describe("Concierge chat", () => {
     }
   });
 
+  it("opens an app chat's turns with its app, at the page its person's message names", async () => {
+    const service = new ConciergeService({
+      settingsRepo: { get: async () => null },
+      webchatRepo: {
+        getSession: async (id: string) => ({ id, agentName: CONCIERGE_AGENT_ID, ownerKey: null }),
+      },
+      describeApp: async (appId: string) =>
+        appId === "weather"
+          ? {
+              name: "Weather",
+              description: "Shows the forecast.",
+              agents: [],
+              skills: [],
+              actions: [],
+              sourceFolder: null,
+            }
+          : null,
+    } as unknown as ConciergeDeps);
+    const chat = { id: "topic-1", name: "Rain", main: false, appId: "weather" };
+    const appLines = async (page?: string) =>
+      (await service.turnHeader(chat, page)).match(/<app_context>[\s\S]*?<\/app_context>/)?.[0];
+    // No page known yet: the app's home page.
+    expect(await appLines()).toContain("Page: /apps/weather\n</app_context>");
+    expect(await appLines("/apps/weather/week")).toBe(
+      [
+        "<app_context>",
+        "This chat is about the app Weather (id weather), open beside the chat.",
+        "Description: Shows the forecast.",
+        "Agents: none",
+        "Skills: none",
+        "Actions: none",
+        "Page: /apps/weather/week",
+        "</app_context>",
+      ].join("\n"),
+    );
+    // A turn with no page, such as a task's report, keeps the last one.
+    expect(await appLines()).toContain("Page: /apps/weather/week\n</app_context>");
+    // A topic chat with no app has no such block.
+    expect(await service.turnHeader({ id: "topic-2", name: "Trips", main: false })).not.toContain(
+      "app_context",
+    );
+  });
+
   it("leaves an existing chat and its model alone", async () => {
     const { service, createSession, update } = serviceWith(
       codexOnly,
@@ -6912,6 +6957,51 @@ describe("Concierge connect_card", () => {
     expect(cards(s)).toEqual([
       [{ type: "connect_card", service: "code", label: "Code host", icon: "brand:code", connect }],
     ]);
+  });
+
+  it("connects GitHub through the GitHub App, unless GitHub's OAuth app is already connected", async () => {
+    const appConnect = { kind: "dashboard" } as const;
+    const github = (state: string | null) => ({
+      service: "github",
+      label: "GitHub",
+      state,
+      connect: { kind: "dashboard" },
+    });
+    const app = {
+      service: "github_app",
+      label: "GitHub (by repository)",
+      state: null,
+      connect: appConnect,
+    };
+
+    const s = setup();
+    withServices(s, [github(null), app]);
+    await s.tool("connect_card", { service: "github" });
+    // Shown as Settings shows it, under the service the list names it by.
+    expect(cards(s)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
+
+    const asApp = setup();
+    withServices(asApp, [github(null), app]);
+    await asApp.tool("connect_card", { service: "github_app" });
+    expect(cards(asApp)[0][0]).toMatchObject({ service: "github_app", label: "GitHub" });
+
+    const noCard = setup();
+    noCard.drawWidgets("plain_text");
+    withServices(noCard, [github(null), app]);
+    const answer = await noCard.tool("connect_card", { service: "github" });
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0].text).toContain("connect GitHub in Settings → Connections");
+    expect(answer.content[0].text).not.toContain("by repository");
+
+    const broken = setup();
+    withServices(broken, [github("broken"), app]);
+    await broken.tool("connect_card", { service: "github" });
+    expect(cards(broken)[0][0]).toMatchObject({ service: "github" });
+
+    const notOffered = setup();
+    withServices(notOffered, [github(null)]);
+    await notOffered.tool("connect_card", { service: "github" });
+    expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
   it("falls back to Settings for a service that is not connected and lists no entry", async () => {

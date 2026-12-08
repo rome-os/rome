@@ -101,6 +101,13 @@ export interface ConnectionCard {
   /** Rome's GitHub App only: where to install it, and how many installations
    *  the connection reaches. */
   install?: GithubAppInstall;
+  /** The one GitHub card only: which of GitHub's two connections it shows,
+   *  Rome's GitHub App (`app`) or Rome's OAuth app (`oauth`). */
+  githubMethod?: "app" | "oauth";
+  /** Another way in, folded under the card's own connection: Rome's OAuth
+   *  app on the one GitHub card while neither is connected, or the
+   *  guardian's own Discord bots on the one Discord card. */
+  advanced?: ConnectionCard[];
 }
 
 /** Fixed dashboard ordering: Talk channels, then OAuth services; services
@@ -246,8 +253,11 @@ export function connectionRoute(connection: ApiConnection): string {
  *  card lists it. */
 export function accountRoute(cards: ConnectionCard[], connectionId: string): string | null {
   return (
-    cards.find((card) => card.slots.some((slot) => slot.connectionId === connectionId))?.route ??
-    null
+    cards.find((card) =>
+      cardAccounts(card).some((account) =>
+        account.slots.some((slot) => slot.connectionId === connectionId),
+      ),
+    )?.route ?? null
   );
 }
 
@@ -373,6 +383,9 @@ export function buildConnectionCards(
     }
   }
 
+  foldGithub(cards);
+  foldDiscord(cards);
+
   if (composio?.installed) {
     cards.set("composio", composioCard(composio));
   }
@@ -392,6 +405,61 @@ export function buildConnectionCards(
   });
   labelAccounts(sorted);
   return sorted;
+}
+
+/**
+ * GitHub's two connections show as one "GitHub" card, routed as `github`, once
+ * Rome's GitHub App (`github_app`) is listed. The app leads, with Rome's OAuth
+ * app (`github`) under "Advanced". Only one of the two can be connected, so a
+ * connected one is the card and Advanced is gone: a guardian connected through
+ * the OAuth app keeps the card they had.
+ */
+function foldGithub(cards: Map<string, ConnectionCard>): void {
+  const app = cards.get("github_app");
+  const oauth = cards.get("github");
+  if (!app || !oauth) return;
+  cards.delete("github_app");
+  if (isConnectedCard(oauth)) {
+    cards.set("github", { ...oauth, githubMethod: "oauth" });
+    return;
+  }
+  cards.set("github", {
+    ...app,
+    route: "github",
+    label: serviceLabel("github"),
+    githubMethod: "app",
+    ...(isConnectedCard(app) ? {} : { advanced: [oauth] }),
+  });
+}
+
+/**
+ * Discord shows as one "Discord" card: Rome's own bot (`discord_app`) leads,
+ * and the guardian's own bots (`discord`, one card per bot) go under it, in
+ * "Connect your own Discord bot". Both can be connected at once, so the own
+ * bots stay there whatever is connected.
+ */
+function foldDiscord(cards: Map<string, ConnectionCard>): void {
+  const all = [...cards.values()];
+  const app = all.find((card) => card.service === "discord_app");
+  const bots = all.filter((card) => card.service === "discord").sort(compareAccounts);
+  if (!app || bots.length === 0) return;
+  for (const bot of bots) cards.delete(bot.route);
+  labelAccounts(bots);
+  cards.set(app.route, { ...app, advanced: bots });
+}
+
+/** The card's own accounts, then those folded under it. */
+export function cardAccounts(card: ConnectionCard): ConnectionCard[] {
+  return [card, ...(card.advanced ?? [])];
+}
+
+/** The route a card opens at for `route`: `github_app`'s own route, where
+ *  connecting it returns, opens the one GitHub card. */
+export function cardRoute(cards: ConnectionCard[], route: string): string {
+  if (cards.some((card) => card.route === route)) return route;
+  if (route === "github_app") return "github";
+  // An own Discord bot's route opens the one Discord card that holds it.
+  return cards.find((card) => card.advanced?.some((bot) => bot.route === route))?.route ?? route;
 }
 
 /** Within one service the first account leads. Later accounts keep the order
@@ -419,5 +487,5 @@ function labelAccounts(cards: ConnectionCard[]): void {
  *  broken. A broken one stays connected so it is fixed where it is listed,
  *  instead of reading as something new to add. */
 export function isConnectedCard(card: ConnectionCard): boolean {
-  return card.slots.some((slot) => slot.state !== null);
+  return cardAccounts(card).some((account) => account.slots.some((slot) => slot.state !== null));
 }

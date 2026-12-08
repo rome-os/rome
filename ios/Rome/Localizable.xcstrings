@@ -21,6 +21,16 @@
         }
       }
     },
+    "App Review sign-in" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Review 登录"
+          }
+        }
+      }
+    },
     "Approve on the web" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9509,6 +9519,96 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在聊天或任务需要时读取，并发送到你的 Rome 使用的 AI 模型（来自 Anthropic 的 Claude 或 OpenAI 的 ChatGPT），适用其条款 · [隐私政策](https://romeos.cc/privacy)"
+          }
+        }
+      }
+    },
+    "General" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通用"
+          }
+        }
+      }
+    },
+    "Data & privacy" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "数据与隐私"
+          }
+        }
+      }
+    },
+    "About" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于"
+          }
+        }
+      }
+    },
+    "Voice" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音"
+          }
+        }
+      }
+    },
+    "Input" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入"
+          }
+        }
+      }
+    },
+    "Tap a voice to hear a sample." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻点一个声音即可试听。"
+          }
+        }
+      }
+    },
+    "Play a sample of %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试听 %@"
+          }
+        }
+      }
+    },
+    "On the web" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在网页上"
+          }
+        }
+      }
+    },
+    "Could not load this page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载此页面"
           }
         }
       }

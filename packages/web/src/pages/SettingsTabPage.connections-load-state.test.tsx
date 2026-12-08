@@ -98,7 +98,7 @@ describe("Settings connections request states", () => {
 
     await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByRole("button", { name: "Open Email" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Connect Email" })).toBeTruthy();
     expect(connectionLoads).toBe(2);
   });
 
@@ -120,13 +120,13 @@ describe("Settings connections request states", () => {
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const first = renderConnectionsSettings(queryClient);
-    await screen.findByRole("button", { name: "Open Email" });
+    await screen.findByRole("button", { name: "Connect Email" });
     first.unmount();
 
     renderConnectionsSettings(queryClient);
 
     // Without the cache, the tab went back to its loading skeleton.
-    expect(screen.getByRole("button", { name: "Open Email" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Email" })).toBeTruthy();
     expect(screen.queryByLabelText("Loading connections")).toBeNull();
     await waitFor(() => expect(connectionLoads).toBe(2));
   });

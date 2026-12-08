@@ -17,10 +17,11 @@ import { fetchJson } from "@/lib/fetch-json";
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 
 /** How soon the feed is read again while a working GitHub App connection's
- *  installations are unknown, as right after connecting. */
-export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 3_000;
-/** How long the sooner reads last: about ten tries. A count still unknown by
- *  then, as while GitHub is down, goes back to the usual 30 seconds. */
+ *  installations are unknown, as right after connecting: soon enough that the
+ *  card goes on to GitHub's install page about as soon as the count arrives. */
+export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 500;
+/** How long the sooner reads last. A count still unknown by then, as while
+ *  GitHub is down, goes back to the usual 30 seconds. */
 export const INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS = 30_000;
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -67,6 +68,22 @@ export interface GithubAppInstall {
   /** How many installations the connected account reaches, or null when
    *  unknown: not connected, or GitHub did not answer. */
   installations: number | null;
+  /** Each installation's account and the repositories it reaches; null when
+   *  unknown. Absent from a core that predates it. */
+  accounts?: GithubAppInstallAccount[] | null;
+}
+
+/** One installation of Rome's GitHub App: on which account, and which of its
+ *  repositories the guardian picked. */
+export interface GithubAppInstallAccount {
+  login: string;
+  /** Every repository of the account. */
+  allRepositories: boolean;
+  /** The first picked repositories' names, or null for all repositories or
+   *  when GitHub did not list them. */
+  repositories: string[] | null;
+  /** How many repositories are picked, or null when `repositories` is. */
+  repositoryCount: number | null;
 }
 
 export interface ApiConnection extends ConnectionAccountFields {

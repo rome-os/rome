@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { ConciergeTranscript } from "@/components/chat/ConciergeTranscript";
 import type { BlockActions } from "@/components/chat/MessageList";
 import { type AgentIdentity, buildRows } from "@/components/chat/chat-view";
@@ -131,14 +132,18 @@ export function ChainFocusLayer({
 
   return (
     <div data-chain-layer className="absolute inset-0 z-5">
-      <div
-        ref={layerRef}
-        onScroll={check}
-        onClick={(event) => {
-          if (window.getSelection()?.isCollapsed === false) return;
-          if (!(event.target as Element).closest(KEEP)) onClose();
+      <ScrollArea
+        className="h-full bg-chat-canvas"
+        viewportRef={layerRef}
+        viewportProps={{
+          "data-chain-scroller": "",
+          onScroll: check,
+          onClick: (event) => {
+            if (window.getSelection()?.isCollapsed === false) return;
+            if (!(event.target as Element).closest(KEEP)) onClose();
+          },
         }}
-        className="scrollbar-hover-shown concierge-header-clear flex h-full flex-col overflow-y-auto overscroll-contain bg-chat-canvas"
+        viewportClassName="concierge-header-clear overscroll-contain [&>div]:!flex [&>div]:flex-col"
       >
         <div data-chain-top aria-hidden className="shrink-0" />
         <div ref={content} data-chain-content className="flex shrink-0 flex-col">
@@ -148,7 +153,7 @@ export function ChainFocusLayer({
           <div aria-hidden className="shrink-0" style={{ height: floorHeight }} />
         </div>
         <div data-chain-bottom aria-hidden className="shrink-0" />
-      </div>
+      </ScrollArea>
       {focus.initial ? (
         <div
           data-chain-load={focus.initial}

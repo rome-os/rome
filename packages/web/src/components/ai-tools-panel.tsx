@@ -106,6 +106,13 @@ export interface AIToolStatus {
    * re-login" rather than a plain "not connected".
    */
   needsReauth?: boolean;
+  /** The account is at its usage limit. */
+  quotaExhausted?: boolean;
+  /**
+   * The limit is held, but the usage could not be read to confirm it: a
+   * Retry or a new message in a chat checks whether it is over.
+   */
+  quotaUnconfirmed?: boolean;
 }
 
 interface UsageWindowStatus {
@@ -1243,7 +1250,17 @@ export function AiToolsPanel({
             const shouldShowUsage =
               !usesApiKey && shouldShowAiToolUsage(showUsage, status, provider.available);
             const connected = isLoggedIn || usesApiKey;
-            const statusPill = loadingStatus ? null : isLoggedIn ? (
+            // A connected account at its usage limit says so, and whether the
+            // limit could be confirmed, instead of reading as merely connected.
+            const quotaHeld = isLoggedIn && !usesApiKey && status?.quotaExhausted === true;
+            const quotaUnconfirmed = quotaHeld && status?.quotaUnconfirmed === true;
+            const statusPill = loadingStatus ? null : quotaHeld ? (
+              <StatusPill tone="warning">
+                {quotaUnconfirmed
+                  ? t("aiTools.status.quotaUnknown")
+                  : t("aiTools.status.quotaUsedUp")}
+              </StatusPill>
+            ) : isLoggedIn ? (
               <StatusPill tone="success">
                 {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
               </StatusPill>
@@ -1445,6 +1462,11 @@ export function AiToolsPanel({
                   </div>
                 </div>
 
+                {quotaUnconfirmed && (
+                  <p className="border-t border-border p-4 text-ui text-muted-foreground">
+                    {t("aiTools.quotaUnknownNote", { provider: providerName })}
+                  </p>
+                )}
                 {shouldShowUsage && (
                   <div className="border-t border-border p-4">
                     {status.usage?.error ? (

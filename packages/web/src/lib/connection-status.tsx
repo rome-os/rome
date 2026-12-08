@@ -19,18 +19,18 @@
  * Working label with an amber dot and the reason as a tooltip, since the
  * platform still accepts its grant and recovery may happen automatically.
  *
- * Mapping over the card's slot states:
+ * Mapping over the slot states of the card and the accounts folded under it:
  *   any slot broken                        → amber dot, "Broken"
  *   working, but no account known          → amber dot, "Broken"
- *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
  *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
+ *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
  *   any slot working                       → green dot, "Working"
  *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
  *   everything else                        → muted dot, "Not connected"
  */
 
 import { cn } from "@/lib/utils";
-import type { ConnectionCard } from "@/lib/connection-cards";
+import { cardAccounts, type ConnectionCard } from "@/lib/connection-cards";
 import { AlertTriangle } from "lucide-react";
 
 type DotTone = "success" | "attention" | "muted";
@@ -40,11 +40,15 @@ export interface ConnectionStatus {
   tone: DotTone;
   /** Optional detail surfaced as a hover tooltip. */
   title?: string;
+  /** The amber dot clears by itself, with nothing for the guardian to do. */
+  selfRetrying?: boolean;
 }
 
 /** Maps a card's slot states onto the dot+text status vocabulary. */
 export function connectionStatus(card: ConnectionCard): ConnectionStatus {
-  const states = new Set(card.slots.map((slot) => slot.state));
+  // A card speaks for the accounts folded under it too (Discord's own bots).
+  const accounts = cardAccounts(card);
+  const states = new Set(accounts.flatMap((account) => account.slots.map((slot) => slot.state)));
   // A broken connection surfaces even when a sibling slot still works, since
   // it needs the guardian's attention more than "1 of 2 works".
   if (states.has("broken")) {
@@ -56,22 +60,12 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
   }
   // Access works, but the channel never learned which account it is, so it
   // is not active: nothing reaches it and nothing goes out.
-  if (card.accountUnknown) {
+  if (accounts.some((account) => account.accountUnknown)) {
     return {
       label: "Broken",
       tone: "attention",
       title:
         "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
-    };
-  }
-  if (card.degradation) {
-    const retry = card.degradation.retryAt
-      ? ` Automatic retry at ${card.degradation.retryAt}.`
-      : "";
-    return {
-      label: "Working",
-      tone: "attention",
-      title: `${card.degradation.reason}${retry}`,
     };
   }
   // Signed in to Rome's GitHub App, which is installed nowhere: it reaches
@@ -81,6 +75,16 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
       label: "Working",
       tone: "attention",
       title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
+    };
+  }
+  const degradation = accounts.find((account) => account.degradation)?.degradation;
+  if (degradation) {
+    const retry = degradation.retryAt ? ` Automatic retry at ${degradation.retryAt}.` : "";
+    return {
+      label: "Working",
+      tone: "attention",
+      title: `${degradation.reason}${retry}`,
+      selfRetrying: true,
     };
   }
   if (states.has("working")) {

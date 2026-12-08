@@ -9,9 +9,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { useSettingsBack } from "@/hooks/use-settings-back";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { StatusIndicator } from "@/lib/connection-status";
+import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { accountRoute, buildConnectionCards } from "@/lib/connection-cards";
+import { accountRoute, buildConnectionCards, cardRoute } from "@/lib/connection-cards";
 import { connectionsRefreshInterval, fetchConnections } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
@@ -136,6 +136,18 @@ export default function ConnectionDetailPage() {
       />
     );
   }
+  // Connecting GitHub by repository returns to its own route, which the one
+  // GitHub card now holds.
+  const route = serviceId ? cardRoute(cards, serviceId) : serviceId;
+  if (route !== serviceId) {
+    const query = searchParams.toString();
+    return (
+      <Navigate
+        to={`${BACK_TO_LIST}/${encodeURIComponent(route ?? "")}${query ? `?${query}` : ""}`}
+        replace
+      />
+    );
+  }
   const card = cards.find((entry) => entry.route === serviceId);
 
   // Unknown / unmatched route — back to the list.
@@ -156,7 +168,7 @@ export default function ConnectionDetailPage() {
         backLabel="Connections"
         onClose={backToList}
         mark={<ConnectionBrandBadge connection={card.service} />}
-        status={<StatusIndicator card={card} />}
+        status={<ConnectionHeaderStatus card={card} />}
       >
         {shopToConnect ? (
           <Alert>

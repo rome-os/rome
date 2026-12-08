@@ -349,6 +349,165 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
   });
 });
 
+describe("ConnectionDetailBody — the one GitHub card", () => {
+  function githubCard(grants: { github?: GrantState; github_app?: GrantState }) {
+    const card = buildConnectionCards([
+      connection({
+        connectionKind: "github",
+        ...(grants.github
+          ? { grants: { user: grants.github } }
+          : { id: null, grants: { user: "unauthorized" } }),
+        display: { user: grantDisplay({ displayName: "Ada Lovelace" }) },
+        connect: oauthConnect("github"),
+      }),
+      connection({
+        connectionKind: "github_app",
+        ...(grants.github_app
+          ? { grants: { user: grants.github_app } }
+          : { id: null, grants: { user: "unauthorized" } }),
+        display: { user: grantDisplay({ displayName: "Ada Lovelace" }) },
+        connect: oauthConnect("github_app"),
+      }),
+    ]).find((entry) => entry.route === "github");
+    if (!card) throw new Error("no GitHub card");
+    return card;
+  }
+
+  it("leads with the GitHub App, and keeps the OAuth app folded under Advanced until opened", async () => {
+    renderBody(githubCard({}));
+
+    expect(
+      screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(1);
+    const advanced = screen.getByRole("button", { name: "Advanced" });
+    expect(advanced.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/Connect your whole account with OAuth/)).toBeNull();
+
+    await userEvent.click(advanced);
+
+    expect(advanced.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/Connect your whole account with OAuth/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Work with your repositories, issues, pull requests, and project boards as you",
+      ),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
+  });
+
+  it("keeps the GitHub App's section mounted when connecting it takes Advanced away", () => {
+    const view = renderBody(githubCard({}));
+    const bullet = screen.getByText(
+      "Work with the repositories where you install Rome's GitHub App, as you",
+    );
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ConnectionDetailBody
+            card={githubCard({ github_app: "authorized" })}
+            composio={null}
+            onRefresh={() => {}}
+            onFlash={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+    expect(
+      screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
+    ).toBe(bullet);
+  });
+
+  it("says which way a connected guardian connected, with no Advanced", () => {
+    renderBody(githubCard({ github: "authorized" }));
+    expect(screen.getByText("Connected with OAuth (whole account)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+    cleanup();
+
+    renderBody(githubCard({ github_app: "authorized" }));
+    expect(screen.getByText("Connected with Rome's GitHub App (by repository)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
+  });
+});
+
+describe("ConnectionDetailBody — the one Discord card", () => {
+  const app = (grant: GrantState | null) =>
+    connection({
+      connectionKind: "discord_app",
+      ...(grant
+        ? { channel: "discord_app", grants: { bot: grant } }
+        : { id: null, grants: { bot: "unauthorized" } }),
+    });
+  const bot = (id: string | null, channel: string | null, name: string | null = null) =>
+    connection({
+      connectionKind: "discord",
+      id,
+      channel,
+      grants: { bot: id ? "authorized" : "unauthorized" },
+      display: { bot: name ? grantDisplay({ displayName: name }) : null },
+      severalAccounts: true,
+    });
+  const discordCard = (connections: ApiConnection[]) => cardFor(connections, "discord_app");
+  const toggle = () => screen.getByRole("button", { name: "Connect your own Discord bot" });
+
+  beforeEach(() => {
+    mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
+  });
+
+  it("keeps the own bot folded under Rome's bot while it is not connected", async () => {
+    renderBody(discordCard([app(null), bot(null, null)]));
+
+    expect(screen.getByRole("button", { name: "Link Discord" })).toBeTruthy();
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+
+    await userEvent.click(toggle());
+
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Reply when people message this account in your servers")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  });
+
+  it("opens by itself while an own bot is connected, beside Rome's bot", async () => {
+    renderBody(discordCard([app("authorized"), bot("b1", "discord", "Mochi")]));
+
+    expect(await screen.findByText("Servers")).toBeTruthy();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Mochi")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+  });
+
+  it("lists each own bot, with Add another account only under the last", () => {
+    const card = discordCard([
+      app(null),
+      bot("b1", "discord", "Mochi"),
+      bot("b2", "ch-2", "Scout"),
+    ]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ConnectionDetailBody
+            card={card}
+            composio={null}
+            onRefresh={() => {}}
+            onFlash={() => {}}
+            onOpenAccount={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Mochi")).toBeTruthy();
+    expect(screen.getByText("Scout")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Disconnect" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Add another account" })).toHaveLength(1);
+  });
+});
+
 describe("ConnectionDetailBody — remaining channels", () => {
   const officialDiscord = (state: "authorized" | "degraded") =>
     cardFor(
@@ -585,7 +744,7 @@ describe("ConnectionDetailBody — accounts", () => {
       {
         url: "/api/connections/feishu/grants/app/setup",
         method: "POST",
-        body: { force: false, another: true },
+        body: { force: false, another: true, returnOrigin: window.location.origin },
       },
     ]);
   });

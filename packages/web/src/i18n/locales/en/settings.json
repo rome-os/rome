@@ -126,7 +126,7 @@
     "warningBody": "Send it only from your own account, and share it with nobody. Whoever sends it gets your access to Rome.",
     "errorTitle": "Could not get a code",
     "noPerson": "This sign-in belongs to no one on this Rome. Ask the guardian for an invite link.",
-    "discordNote": "For Rome's own Discord bot, connect your account with Connect Discord under your name in Settings → Team. It needs no code."
+    "discordNote": "For Rome's own Discord bot and Slack app, connect your account with Connect Discord or Connect Slack under your name in Settings → Team. It needs no code."
   },
   "connections": {
     "loading": "Loading connections",
@@ -182,6 +182,10 @@
       "noAgentTitle": "No agent",
       "agentNone": "Rome does not listen to this account"
     },
+    "advanced": {
+      "github_app": "Advanced",
+      "discord_app": "Connect your own Discord bot"
+    },
     "headings": {
       "connected": "This connection lets your agent",
       "primary": "This connection will let your agent",
@@ -195,9 +199,23 @@
       "reconnect": "Reconnect",
       "reconnecting": "Reconnecting account…",
       "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
+      "advanced": {
+        "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
+      },
+      "githubMethod": {
+        "app": "Connected with Rome's GitHub App (by repository)",
+        "oauth": "Connected with OAuth (whole account)"
+      },
       "githubApp": {
         "install": "Pick repositories on GitHub",
-        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use."
+        "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
+        "repositories": {
+          "all": "{{login}}: all repositories",
+          "picked": "{{login}}: {{names}}",
+          "pickedMore": "{{login}}: {{names}}, and {{more}} more",
+          "unlisted": "{{login}}: picked repositories",
+          "separator": ", "
+        }
       },
       "shopify": {
         "connect": "Connect in Shopify",
@@ -333,7 +351,7 @@
           "bullets": {
             "work": "Work with the repositories where you install Rome's GitHub App, as you",
             "watch": "React when something happens there, without being a repository admin",
-            "install": "Pick those repositories when you install the app on GitHub; access renews by itself every 8 hours"
+            "install": "Pick those repositories on GitHub right after connecting; access renews by itself every 8 hours"
           },
           "privacyNote": "You approve access on GitHub; you can disconnect here anytime."
         }
@@ -374,7 +392,12 @@
         }
       }
     },
+    "connectService": "Connect {{name}}",
+    "connectedTo": "Connected to {{name}}.",
+    "reconnectService": "Reconnect {{name}}",
+    "openPlatform": "Continue in {{name}}",
     "sections": {
+      "attention": "Needs attention",
       "connected": "Connected · {{count}}",
       "add": "Add a connection"
     },
@@ -443,7 +466,7 @@
             }
           },
           "qr": {
-            "title": "Scan to create the agent app",
+            "title": "Scan with Feishu or Lark",
             "body": {
               "scan": "Scan this QR code in the Feishu/Lark mobile app to create Rome's agent app in your tenant.",
               "expires": "The QR code expires at {{expiresAt}}."
@@ -702,6 +725,7 @@
     "discordApp": {
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
+      "blurbDetail": "Add it to a server, then @mention it.",
       "add": "Add to server",
       "remove": "Remove",
       "removing": "Removing…",
@@ -760,7 +784,8 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian."
+      "guardianLinked": "Your Feishu account is linked as guardian.",
+      "existingApp": "Use an existing app"
     }
   },
   "favors": {
@@ -827,6 +852,16 @@
       "guardian": "Guardian",
       "morePlatforms": "Connect more platforms",
       "comingSoonAll": "More platforms are coming soon."
+    },
+    "slack": {
+      "connect": "Connect Slack",
+      "connectIn": "Connect Slack in {{workspace}}",
+      "disconnect": "Disconnect your account",
+      "disconnectIn": "Disconnect your account in {{workspace}}",
+      "connectFailed": "Couldn't open Slack. Try again.",
+      "disconnectFailed": "Couldn't disconnect Slack. Try again.",
+      "notConnected": "Not connected",
+      "notConnectedIn": "Not connected · {{workspace}}"
     }
   },
   "aiTools": {
@@ -876,12 +911,15 @@
       "connected": "Connected",
       "notConnected": "Not connected",
       "needsReauth": "Needs re-login",
+      "quotaUsedUp": "Quota used up",
+      "quotaUnknown": "Quota status unknown",
       "apiKeyActive": "API key active",
       "apiKeyNeedsUpdate": "API key needs update",
       "signedInWith": "Signed in with <1>{{method}}</1>",
       "signedIn": "Signed in",
       "justNow": "just now"
     },
+    "quotaUnknownNote": "{{provider}} reached its usage limit, and its usage can't be read right now to tell whether the limit is over. Retry in a chat, or send a message, to check.",
     "authSource": {
       "environmentApiKey": "Environment API key"
     },

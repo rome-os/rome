@@ -1,11 +1,11 @@
-import { ChevronRight, ChevronUp, CornerUpLeft, Pin, X } from "lucide-react";
+import { ChevronRight, ChevronUp, Pin, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import { quoteLine } from "@/components/chat/reply/reply-source";
-import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/utils";
+import { MessageLocateIcon } from "./MessageLocateIcon";
 import type { PinnedMessages } from "./pinned-messages";
 
 const SURFACE =
@@ -16,9 +16,9 @@ const SURFACE =
  * where the person types and clear of the messages. Closed, it is a small pill
  * with one pin's first line; with several pins, it says which one, and Next
  * goes round them. Pressing the line opens the whole message right above the
- * box, so the steps stay in view while the chat stays where it is; from there
- * Go to message scrolls the chat to it. × unpins the one shown. It renders
- * nothing without pins.
+ * box, so the steps stay in view while the chat stays where it is. Open, the
+ * line gains Go to message, which scrolls the chat to it; pressing the line
+ * again closes it. × unpins the one shown. It renders nothing without pins.
  */
 export function PinnedMessageTab({
   pinned,
@@ -99,6 +99,18 @@ export function PinnedMessageTab({
             )}
           />
         </button>
+        {expanded ? (
+          <IconButton
+            size="xs"
+            label={t("pin.jump")}
+            icon={<MessageLocateIcon />}
+            onClick={() => {
+              setExpanded(false);
+              void onJump(pin.messageId);
+            }}
+            className="text-muted-foreground hover:text-foreground"
+          />
+        ) : null}
         {several ? (
           <IconButton
             size="xs"
@@ -122,23 +134,6 @@ export function PinnedMessageTab({
             <ChatMarkdown className="min-w-0 text-foreground" compact={false}>
               {pin.text}
             </ChatMarkdown>
-          </div>
-          <div className="flex items-center justify-end gap-2 border-t border-border p-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded(false)}>
-              {t("pin.collapse")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setExpanded(false);
-                void onJump(pin.messageId);
-              }}
-            >
-              <CornerUpLeft data-icon="inline-start" />
-              {t("pin.jump")}
-            </Button>
           </div>
         </div>
       ) : null}

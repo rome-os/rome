@@ -11,6 +11,7 @@ import {
   type ProviderAvailabilityState,
   providerAuthorized,
   providerUsable,
+  withUnconfirmedLimitsLifted,
 } from "./model-account-report.js";
 import { stripLegacyReasoningSuffix } from "./model-alias.js";
 import type { CodexLogin } from "./model-login.js";
@@ -55,6 +56,15 @@ export type ModelResolutionRequest = (
    * while they are the default: the session is held on a provider.
    */
   ownAccount?: true;
+  /**
+   * The ask may run on a provider whose usage limit the account holds but
+   * could not confirm with a usage read. "check" is a turn the guardian asked
+   * for just now, which finds out whether the limit still holds; it is read
+   * so only when no provider runs on the reports as they are. "pass" opens
+   * a session and runs no turn itself, so each of its turns asks again.
+   * Absent, such a limit refuses the ask as any limit does.
+   */
+  unconfirmedLimit?: "check" | "pass";
 };
 
 /** The guardian's choice of model for each tier and provider. */
@@ -188,7 +198,19 @@ export function resolveModel(
   request: ModelResolutionRequest,
   facts: ModelResolutionFacts,
 ): ModelResolutionOutcome {
-  const { reports } = facts;
+  const confirmed = resolveOn(request, facts, facts.reports);
+  if (confirmed.ok || !request.unconfirmedLimit) return confirmed;
+  // Only when nothing runs on the reports as read does an unconfirmed limit
+  // read as available: a provider that plainly runs never gives way to one
+  // whose limit is still to be checked.
+  return resolveOn(request, facts, withUnconfirmedLimitsLifted(facts.reports));
+}
+
+function resolveOn(
+  request: ModelResolutionRequest,
+  facts: ModelResolutionFacts,
+  reports: ModelResolutionFacts["reports"],
+): ModelResolutionOutcome {
   // A Rome credits login serves Codex only while credits are the default, or,
   // with no default set, while no AI account is logged in. Any other ask reads
   // the guardian's own ChatGPT account, which shows its card.

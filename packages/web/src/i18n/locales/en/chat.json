@@ -228,7 +228,6 @@
     "label": "Pinned messages",
     "position": "{{index}}/{{count}}",
     "next": "Next pinned message",
-    "collapse": "Collapse",
     "jump": "Go to message"
   },
   "comment": {
@@ -1005,5 +1004,8 @@
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”"
+  },
+  "appChat": {
+    "newChat": "New chat with {{name}}"
   }
 }

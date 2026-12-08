@@ -228,8 +228,7 @@
     "label": "置顶消息",
     "position": "{{index}}/{{count}}",
     "next": "下一条置顶",
-    "collapse": "收起",
-    "jump": "回到原消息"
+    "jump": "定位到原消息"
   },
   "comment": {
     "askRome": "Ask Rome",
@@ -1005,5 +1004,8 @@
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”"
+  },
+  "appChat": {
+    "newChat": "与 {{name}} 新建对话"
   }
 }

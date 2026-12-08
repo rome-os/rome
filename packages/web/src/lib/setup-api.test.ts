@@ -38,6 +38,19 @@ describe("startSetup", () => {
     expect(result).toEqual({ ok: true, start: body });
   });
 
+  it("names the dashboard origin it starts from, for the OAuth return", async () => {
+    rs.stubGlobal("location", { origin: "http://127.0.0.1:4141" });
+    const fetchMock = stubFetch(
+      () => new Response(JSON.stringify({ cid: "c1", state: {}, reattached: false })),
+    );
+    await startSetup("microsoft", "user");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      force: false,
+      returnOrigin: "http://127.0.0.1:4141",
+    });
+    rs.unstubAllGlobals();
+  });
+
   it("returns a non-throwing error when the route 404s", async () => {
     stubFetch(
       () =>

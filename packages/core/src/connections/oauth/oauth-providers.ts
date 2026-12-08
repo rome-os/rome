@@ -96,6 +96,24 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
  */
 export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 
+/**
+ * The GitHub connection a request to connect GitHub starts, as Settings shows
+ * it: Rome's GitHub App when it is offered, unless Rome's OAuth app is already
+ * connected (working or broken), which keeps its own connection.
+ */
+export function githubConnectKind(input: {
+  oauthConnected: boolean;
+  appOffered: boolean;
+}): "github" | "github_app" {
+  return input.appOffered && !input.oauthConnected ? "github_app" : "github";
+}
+
+/** The name a connect card shows for `kind`. Settings shows GitHub's two
+ *  connections as one "GitHub" card, so a card for either is GitHub too. */
+export function connectCardLabel(kind: OAuthProvider): string {
+  return OAUTH_PROVIDER_DESCRIPTORS[GITHUB_PROVIDERS.has(kind) ? "github" : kind].label;
+}
+
 export function isOAuthProvider(value: string): value is OAuthProvider {
   return OAUTH_PROVIDERS.includes(value as OAuthProvider);
 }
@@ -113,10 +131,11 @@ export function showMicrosoftOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_MICROSOFT_OAUTH);
 }
 
-/** Opt-in until a real install, connect, renewal and follow through Rome's
- *  GitHub App have been verified. */
+/** Offered unless turned off, for a Rome Cloud that has no GitHub App set up:
+ *  Rome can't tell from here, and a Connect there could only fail. */
 export function showGithubAppOAuth(): boolean {
-  return envFlagEnabled(process.env.SHOW_GITHUB_APP_OAUTH);
+  const value = process.env.SHOW_GITHUB_APP_OAUTH?.trim().toLowerCase() ?? "";
+  return !["0", "false", "no", "off"].includes(value);
 }
 
 export function getEnabledOAuthProviders(): OAuthProvider[] {

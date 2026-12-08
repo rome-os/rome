@@ -112,6 +112,7 @@ import type {
 } from "@rome-os/app-runtime";
 import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
+import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
 import { CONCIERGE_AGENT_ID, isConciergeChat } from "./webchat/privacy.js";
@@ -422,6 +423,7 @@ import { ConnectionMessages } from "./chats/answering/listener.js";
 import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
+  createRomeCreditsImageProvider,
 } from "./capabilities/image-generation/index.js";
 import {
   buildRuntimeStatusEntries,
@@ -1426,6 +1428,7 @@ async function main() {
     const origin = getRomeCloudOrigin();
     return credentialId && origin ? { credentialId, bearer: cloudBearer, origin } : null;
   };
+  const romeCreditsImages = createRomeCreditsImageProvider({ caller: romeCloudAccess });
   const usageAttribution = new UsageAttributionResolver(
     {
       getSession: (id) => webchatRepo.getSession(id),
@@ -1509,6 +1512,8 @@ async function main() {
     settingsRepo,
     // Checks a device folder a topic chat's Settings add as a working folder.
     devices: nodeDevices,
+    // What an app chat tells the Concierge about its app.
+    describeApp: (appId) => describeApp(appCatalog, appId),
     reactInChat: async (chat, messageId, emoji) => {
       const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
         talker.reactions?.add(chat.threadId as ChatId, messageId, emoji),
@@ -1687,6 +1692,8 @@ async function main() {
           return typeof stored === "string" ? stored : null;
         },
         deviceState: (kind, turn) => deviceKindState(deviceLiveRoutes.forKind(kind, turn), turn),
+        connected: (kind) =>
+          connectionRegistry.find(kind).some((connection) => connection.state() !== null),
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),
@@ -2211,14 +2218,16 @@ async function main() {
     // worker gets a NotifyServiceProxy.
     notify: callerNotifyService(notifyClient, privateOwnerOfChat),
     // Image generation capability: provider-neutral registry the generate_image
-    // action consumes. Codex is the only provider today; its report reads
-    // the same model accounts the model resolver gates on.
+    // action consumes. The guardian's ChatGPT login comes first, and its report
+    // reads the same model accounts the model resolver gates on. Rome credits
+    // pay when that login cannot.
     imageGeneration: createImageGenerationService({
       providers: [
         createCodexImageGenerationProvider({
           agentRunner,
           getCodexReport: () => modelAccounts.read().openai,
         }),
+        romeCreditsImages,
       ],
     }),
   };
@@ -2944,6 +2953,7 @@ async function main() {
         systemUpgrade: systemUpgradeService,
         feedback: feedbackClient,
         cloudProfile: cloudProfileClient,
+        romeCreditsImages,
       }),
     },
   );

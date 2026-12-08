@@ -48,6 +48,21 @@ final class ReplyMenuTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)), withVelocity: 250, thenHoldForDuration: 0.3)
     }
 
+    /// Presses and holds `element` until its menu shows `item`. A busy CI
+    /// runner stops the app for seconds at a time (7 s seen). A press that
+    /// falls in such a stop reaches the app as a touch down and up together,
+    /// a tap, and no menu opens; so it presses again, as `DrawerSwipeTests` does.
+    @MainActor @discardableResult
+    private func openMenu(_ app: XCUIApplication, on element: XCUIElement, showing item: String) -> XCUIElement {
+        let button = app.buttons[item]
+        for _ in 0..<3 {
+            element.press(forDuration: 1.2)
+            if button.waitForExistence(timeout: 10) { return button }
+        }
+        XCTFail("no \(item) in the menu")
+        return button
+    }
+
     /// The replied message is on screen between the header and the keyboard.
     @MainActor
     private func assertInView(_ app: XCUIApplication, _ element: XCUIElement, label: String) {
@@ -79,10 +94,7 @@ final class ReplyMenuTests: XCTestCase {
         let app = launch()
         let message = bubble(app, "个问题")
         let label = message.label
-        message.press(forDuration: 1.2)
-        let reply = app.buttons["Reply"]
-        XCTAssertTrue(reply.waitForExistence(timeout: 5), "no Reply in the menu")
-        reply.tap()
+        openMenu(app, on: message, showing: "Reply").tap()
         XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "no reply bar")
         assertInView(app, message, label: label)
     }
@@ -93,15 +105,11 @@ final class ReplyMenuTests: XCTestCase {
     func testReportInTheMenuSendsTheReply() {
         let app = launch()
         let question = bubble(app, "个问题")
-        question.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5), "no menu")
+        openMenu(app, on: question, showing: "Copy")
         XCTAssertFalse(app.buttons["Report"].exists, "Report on the guardian's own message")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
         let answer = bubble(app, "个回答")
-        answer.press(forDuration: 1.2)
-        let report = app.buttons["Report"]
-        XCTAssertTrue(report.waitForExistence(timeout: 5), "no Report in the menu")
-        report.tap()
+        openMenu(app, on: answer, showing: "Report").tap()
         let note = app.textFields["report-note"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), "no Report sheet")
         note.tap()

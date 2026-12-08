@@ -6,7 +6,11 @@ import {
   type ListedConnection,
   readConnections,
 } from "./agent-tools.js";
+import { ConnectionRegistry } from "./registry.js";
+import { DrizzleConnectionsRepository } from "./repository-db.js";
+import { makeCustodyGrant } from "./test-fixtures.js";
 import type { Connection } from "./types.js";
+import { createTestDb } from "../test/db.js";
 
 const unlocked = { state: "unlocked" } as const;
 const unsupported = { state: "unsupported" } as const;
@@ -49,7 +53,6 @@ function operations(overrides: Partial<ConnectionToolDeps> = {}) {
     all: rs.fn(() => [connection]),
     getDescriptor: rs.fn(() => ({ label: "Slack", onDisconnect: async () => {} }) as never),
     disconnect: rs.fn(async () => ({})),
-    remove: rs.fn(async () => {}),
   };
   const deps: ConnectionToolDeps = {
     connections: async () => [slack, github],
@@ -106,6 +109,28 @@ describe("disconnecting a connection", () => {
       data: { connectionId: "conn-slack", kind: "slack", name: "Slack", disconnected: true },
     });
     expect(registry.disconnect).toHaveBeenCalledWith("conn-slack");
+  });
+
+  it("clears the access kept outside the connection, as the page's Disconnect does", async () => {
+    // A GitHub token file and `gh` login are such access: ending only the
+    // connection would leave them working.
+    const { db, close } = createTestDb();
+    try {
+      const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      registry.register(descriptor);
+      const conn = await registry.connect("fake-oauth-provider");
+      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      const deps: ConnectionToolDeps = { connections: async () => [], registry };
+
+      const result = await callTool(disconnectService, deps, { connectionId: conn.id });
+
+      expect(result).toMatchObject({ status: "ok", data: { disconnected: true } });
+      expect(custody.clears).toBe(1);
+      expect(registry.all()).toEqual([]);
+    } finally {
+      close();
+    }
   });
 
   it("passes on the warning when the service may still hold Rome's access", async () => {

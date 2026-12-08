@@ -14,20 +14,46 @@ import {
   syncGithubShellIntegrationForProvider,
 } from "./github-shell-integration.js";
 
+type Stream = EventEmitter & { setEncoding: ReturnType<typeof rs.fn> };
+
+function stream(): Stream {
+  const s = new EventEmitter() as Stream;
+  s.setEncoding = rs.fn();
+  return s;
+}
+
+/** Global git config as the mocked `git config --global` sees it. */
+let gitConfig: Map<string, string>;
+
 function mockGhSuccess() {
-  childProcess.spawn.mockImplementation(() => {
+  childProcess.spawn.mockImplementation((command: string, args: string[]) => {
     const child = new EventEmitter() as EventEmitter & {
-      stderr: EventEmitter & { setEncoding: ReturnType<typeof rs.fn> };
+      stdout: Stream;
+      stderr: Stream;
       stdin: { end: ReturnType<typeof rs.fn> };
       kill: ReturnType<typeof rs.fn>;
     };
-    child.stderr = new EventEmitter() as EventEmitter & { setEncoding: ReturnType<typeof rs.fn> };
-    child.stderr.setEncoding = rs.fn();
+    child.stdout = stream();
+    child.stderr = stream();
     child.stdin = { end: rs.fn() };
     child.kill = rs.fn();
-    queueMicrotask(() => child.emit("close", 0));
+    let code = 0;
+    if (command === "git" && args.includes("--get")) {
+      const value = gitConfig.get(args[args.length - 1]);
+      if (value === undefined) code = 1;
+      else queueMicrotask(() => child.stdout.emit("data", `${value}\n`));
+    } else if (command === "git") {
+      gitConfig.set(args[2], args[3]);
+    }
+    queueMicrotask(() => queueMicrotask(() => child.emit("close", code)));
     return child;
   });
+}
+
+function gitConfigWrites() {
+  return childProcess.spawn.mock.calls.filter(
+    ([command, args]) => command === "git" && !args.includes("--get"),
+  );
 }
 
 describe("github shell integration", () => {
@@ -36,6 +62,7 @@ describe("github shell integration", () => {
 
   beforeEach(() => {
     childProcess.spawn.mockReset();
+    gitConfig = new Map();
     mockGhSuccess();
     delete process.env.GH_TOKEN;
     delete process.env.GITHUB_TOKEN;
@@ -60,9 +87,7 @@ describe("github shell integration", () => {
     process.env.GH_TOKEN = "ambient-gh-token";
     process.env.GITHUB_TOKEN = "ambient-github-token";
 
-    await syncGithubShellIntegrationForProvider("github", {
-      accessToken: " gho_test_token\n",
-    });
+    await syncGithubShellIntegrationForProvider("github", { accessToken: " gho_test_token\n" }, {});
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
       1,
@@ -84,7 +109,11 @@ describe("github shell integration", () => {
   });
 
   it("configures gh with a GitHub App user access token the same way", async () => {
-    await syncGithubShellIntegrationForProvider("github_app", { accessToken: "ghu_test_token" });
+    await syncGithubShellIntegrationForProvider(
+      "github_app",
+      { accessToken: "ghu_test_token" },
+      {},
+    );
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
       1,
@@ -95,9 +124,90 @@ describe("github shell integration", () => {
   });
 
   it("leaves gh alone for a provider that isn't GitHub", async () => {
-    await syncGithubShellIntegrationForProvider("google", { accessToken: "ya29" });
+    await syncGithubShellIntegrationForProvider(
+      "google",
+      { accessToken: "ya29" },
+      { subject: "1", login: "someone" },
+    );
 
     expect(childProcess.spawn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "github",
+    "github_app",
+  ] as const)("sets an unset git identity to the %s user's noreply address", async (provider) => {
+    await syncGithubShellIntegrationForProvider(
+      provider,
+      { accessToken: "gho_test_token" },
+      { subject: "583231", login: "octocat", email: "octo@example.com" },
+    );
+
+    expect(Object.fromEntries(gitConfig)).toEqual({
+      "user.name": "octocat",
+      "user.email": "583231+octocat@users.noreply.github.com",
+    });
+  });
+
+  it("keeps a git identity the user already set", async () => {
+    gitConfig.set("user.name", "Mona Lisa");
+    gitConfig.set("user.email", "mona@example.com");
+
+    await syncGithubShellIntegrationForProvider(
+      "github",
+      { accessToken: "gho_test_token" },
+      { subject: "583231", login: "octocat" },
+    );
+
+    expect(gitConfigWrites()).toEqual([]);
+    // An identity kept in an included file counts as set.
+    expect(childProcess.spawn).toHaveBeenCalledWith(
+      "git",
+      ["config", "--global", "--includes", "--get", "user.email"],
+      expect.any(Object),
+    );
+    expect(Object.fromEntries(gitConfig)).toEqual({
+      "user.name": "Mona Lisa",
+      "user.email": "mona@example.com",
+    });
+  });
+
+  it("fills in only the part of the git identity that is unset", async () => {
+    gitConfig.set("user.name", "Mona Lisa");
+
+    await syncGithubShellIntegrationForProvider(
+      "github",
+      { accessToken: "gho_test_token" },
+      { subject: "583231", login: "octocat" },
+    );
+
+    expect(Object.fromEntries(gitConfig)).toEqual({
+      "user.name": "Mona Lisa",
+      "user.email": "583231+octocat@users.noreply.github.com",
+    });
+  });
+
+  it.each([
+    ["no user id", { login: "octocat" }],
+    ["no login", { subject: "583231" }],
+  ])("leaves the git identity alone when the profile has %s", async (_case, profile) => {
+    await syncGithubShellIntegrationForProvider(
+      "github",
+      { accessToken: "gho_test_token" },
+      profile,
+    );
+
+    expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
+  });
+
+  it("leaves the git identity alone when there is no token", async () => {
+    await syncGithubShellIntegrationForProvider(
+      "github",
+      {},
+      { subject: "583231", login: "octocat" },
+    );
+
+    expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
   });
 
   it.each(["github", "github_app"] as const)("logs gh out on %s disconnect", async (provider) => {

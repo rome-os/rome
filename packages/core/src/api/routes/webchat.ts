@@ -136,6 +136,7 @@ import {
   currentChatOwner,
   currentSessionActor,
   guardianActor,
+  guardianSignedIn,
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
@@ -163,6 +164,7 @@ import { isTransientDelta } from "../../agent/index.js";
 import { MessageWriting, messageWritingModeOf } from "../../core/message-writing.js";
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
+import { appPagePath } from "../../concierge/app-context.js";
 import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
@@ -4680,11 +4682,25 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     ].join("\n");
     const repliedPrompt =
       body.spoken === true ? `${SPOKEN_TURN_NOTE}\n\n${quotedPrompt}` : quotedPrompt;
+    // A Concierge turn opens with the chat it runs in and the person whose
+    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
+    const conciergeChat = isConciergeChat(session)
+      ? await deps.concierge?.conciergeChat(sessionId)
+      : null;
+    // An app chat's workspace names only the page of its app open beside it,
+    // which its `<app_context>` links; it opens no `<workspace_context>`.
+    const appChatId = conciergeChat?.appId;
+    const appPage = appChatId
+      ? (body.workspace?.apps ?? [])
+          .filter((app) => app?.appId === appChatId && typeof app.url === "string")
+          .map((app) => appPagePath(appChatId, app.url))
+          .find((page) => page !== null)
+      : undefined;
     // Prepend `<workspace_context>` for this turn only. Lives on the
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
     // one with an open workspace says it closed with an empty block.
-    const openWorkspace = buildWorkspaceContextSection(body.workspace);
+    const openWorkspace = appChatId ? null : buildWorkspaceContextSection(body.workspace);
     const workspaceSection =
       openWorkspace ?? (workspaceOpenIn.has(sessionId) ? EMPTY_WORKSPACE_CONTEXT : null);
     if (openWorkspace) workspaceOpenIn.add(sessionId);
@@ -4692,13 +4708,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const contextPrompt = workspaceSection
       ? `${workspaceSection}\n\n${repliedPrompt}`
       : repliedPrompt;
-    // A Concierge turn opens with the chat it runs in and the person whose
-    // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
-    const conciergeChat = isConciergeChat(session)
-      ? await deps.concierge?.conciergeChat(sessionId)
-      : null;
     const conciergeHeader =
-      conciergeChat && deps.concierge ? await deps.concierge.turnHeader(conciergeChat) : null;
+      conciergeChat && deps.concierge
+        ? await deps.concierge.turnHeader(conciergeChat, appPage)
+        : null;
     let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
@@ -5457,6 +5470,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const options = {
       initiatedBy:
         said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
+      ...(guardianAsks(actor, saidBy) && !said.taskInput ? { askedByGuardian: true as const } : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }
         : {}),
@@ -6073,6 +6087,18 @@ export function turnActor(
 ): SessionActor | undefined {
   if (saidBy !== undefined) return undefined;
   return actor?.kind === "guardian" || actor?.kind === "visitor" ? actor : undefined;
+}
+
+/**
+ * Whether the guardian wrote a sent message themself, signed in, so its turn
+ * may check a usage limit Rome cannot confirm. A loopback caller is Rome's own
+ * work, and a message said as someone else is not the guardian asking.
+ */
+export function guardianAsks(
+  actor: SessionActor | undefined,
+  saidBy: Account | undefined,
+): boolean {
+  return saidBy === undefined && guardianSignedIn(actor);
 }
 
 /**

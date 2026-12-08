@@ -12,6 +12,7 @@ import { streamSSE } from "hono/streaming";
 import { enteredOwnerKey } from "../../access/require-entry.js";
 import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
+import { appHasPage } from "./apps.js";
 
 /** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
 export const CONCIERGE_UNREAD_CAP = 100;
@@ -46,7 +47,9 @@ export function streamEvents(
   });
 }
 
-export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">): Hono {
+export function conciergeRoutes(
+  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> & Partial<Pick<ApiDeps, "appCatalog">>,
+): Hono {
   const app = new Hono();
 
   // The caller's main Concierge chat, created on first use, and how many
@@ -77,6 +80,7 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
           id: chat.id,
           name: chat.name,
           main: chat.main,
+          ...(chat.appId ? { appId: chat.appId } : {}),
           unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
@@ -107,8 +111,9 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
   });
 
   // Starts a topic chat for the caller on their main chat's model, with the
-  // working folders it names. 404 without the Concierge service; 400 with the
-  // reason for a folder that fails its check.
+  // working folders it names, an app chat when the body names an app. 404
+  // without the Concierge service; 400 with the reason for a folder that
+  // fails its check or an app it cannot open beside the chat.
   app.post("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -122,10 +127,22 @@ export function conciergeRoutes(deps: Pick<ApiDeps, "concierge" | "webchatRepo">
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
+    // An app chat is with an app the dashboard can open beside it.
+    if (body.appId !== undefined) {
+      const appId = body.appId;
+      if (typeof appId !== "string" || !deps.appCatalog || !appHasPage(deps.appCatalog, appId)) {
+        return c.json({ error: "appId must name an installed app with a page" }, 400);
+      }
+    }
     // Working folders a new chat's blank page picked: each is checked as its
     // Settings dialog checks it, and a refused one starts no chat.
     try {
-      const chat = await concierge.startTopicChat(owner, body.name, body.workingFolders);
+      const chat = await concierge.startTopicChat(
+        owner,
+        body.name,
+        body.workingFolders,
+        body.appId,
+      );
       return c.json({ ...chat, unread: 0 }, 201);
     } catch (error) {
       if (!(error instanceof ChatSettingsError)) throw error;

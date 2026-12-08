@@ -2,6 +2,7 @@ import { Dialog, DialogTitle } from "@/components/ui/dialog";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { SettingsBackContext } from "@/hooks/use-settings-back";
 import { IconButton } from "@/components/ui/icon-button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 import { type ReactNode, useRef } from "react";
@@ -77,13 +78,17 @@ export default function SettingsDialog({
           </ul>
         </nav>
       </div>
-      <div
-        ref={section}
-        tabIndex={-1}
-        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-app-canvas outline-none"
+      {/* Beside the menu, the section scrolls below a strip that holds the close
+          button, so its scrollbar never runs under that button. The strip stands
+          in for the page's own top padding. */}
+      <ScrollArea
+        className="min-h-0 min-w-0 flex-1 bg-app-canvas sm:mt-12"
+        viewportRef={section}
+        viewportProps={{ tabIndex: -1 }}
+        viewportClassName="sm:[&>div>[data-slot=page]]:pt-0"
       >
         <SettingsBackContext.Provider value={back}>{children}</SettingsBackContext.Provider>
-      </div>
+      </ScrollArea>
       <IconButton
         label={t("common.close")}
         size="sm"
