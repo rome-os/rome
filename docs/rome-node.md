@@ -1169,7 +1169,7 @@ platforms and when the helper is unavailable. Request errors such as
 | --- | --- |
 | `computer.windows` | `{application?}` lists windows, optionally filtered by application. |
 | `computer.bind` | `{window}` returns `{session, window}`. Binding a bound window again returns its session. |
-| `computer.observe` | `{session, element?}` returns the Accessibility tree as JSON. Set `screenshot: true` on a binary request to receive the PNG, at most 1568 pixels on its longest edge. |
+| `computer.observe` | `{session, element?}` returns the Accessibility tree as JSON. Act on the refs of the latest observe, within 3 minutes. Set `screenshot: true` on a binary request to receive the PNG, at most 1568 pixels on its longest edge. |
 | `computer.act` | `{session, action, ...}` sends one action to the window: `click {element}` or `{x, y, button?, clickCount?, modifiers?}`, `set_value {element, value}`, `type_text {text}`, `key_press {key, modifiers?}`, `scroll {x, y, deltaX, deltaY}`, or `drag {x, y, toX, toY, button?, steps?}`. |
 | `computer.unbind` | `{session}` closes the session. |
 
@@ -1198,7 +1198,7 @@ The CLI daemon waits up to 60 seconds for an action response. Timeout and connec
 return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
 an unknown outcome. The protocol has no offline queue or automatic replay.
-Stop in the Mac's menu bar is the emergency stop for Computer Use.
+To stop Computer Use at once, stop the agent's conversation, or turn the device switch off.
 
 The executor attempts to terminate its direct child processes on connection loss,
 revocation, supersession, or shutdown. It escalates to forced termination after

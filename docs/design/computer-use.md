@@ -27,7 +27,7 @@ The host runs calls one at a time, in the order they arrive, whichever Rome inst
 
 **How does the person stop it?** By stopping the conversation, or the routine run, that the agent works in. An agent with no turn sends no call. The device switch turns every remote action off at once, `exec` included.
 
-**What does the agent get back?** Every call answers when the Mac has carried it out. **Observe** returns a window's content as accessibility text and, when asked, a **screenshot**. Act on the element refs of the latest observe. A screenshot travels as binary output, so the agent adds `--output <file>` to the command, reads that file and deletes it. Its longest edge is at most 1568 pixels, which a model reads inline as is. **Act** takes one of six actions: `click` on an element or a point, `set_value`, `type_text`, `key_press`, `scroll` and `drag`. A call that cannot run is **refused** with its reason:
+**What does the agent get back?** Every call answers when the Mac has carried it out. **Observe** returns a window's content as accessibility text and, when asked, a **screenshot**. Act on the element refs of the latest observe, for up to 3 minutes after it. A screenshot travels as binary output, so the agent adds `--output <file>` to the command, reads that file and deletes it. Its longest edge is at most 1568 pixels, which a model reads inline as is. **Act** takes one of six actions: `click` on an element or a point, `set_value`, `type_text`, `key_press`, `scroll` and `drag`. A call that cannot run is **refused** with its reason:
 
 | Reason | What happened |
 | --- | --- |

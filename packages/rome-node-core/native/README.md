@@ -275,7 +275,7 @@ A later bind of that window returns a fresh UUID.
 
 Tree nodes have `ref`, `role`, `actions`, `children` and optional `title`,
 `description` and `value`. A ref stays stable while a node remains present
-across successive observations, for 15 seconds after the latest one. If the tree is
+across successive observations, for 3 minutes after the latest one. If the tree is
 truncated, pass a current ref from that binding as `element` to observe
 its subtree. A shortened string value includes `valueTruncated: true`.
 A scoped observation expands its root's string value up to 16384 UTF-8 bytes

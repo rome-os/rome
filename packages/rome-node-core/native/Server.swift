@@ -69,8 +69,6 @@ final class Admission: @unchecked Sendable {
     }
 
     var terminating: Bool { lock.withLock { exiting } }
-    /** Why admission ended, or nil while it runs. */
-    var stopReason: String? { lock.withLock { reason } }
     var locallyStopped: Bool {
         lock.withLock { reason == "local_stop" || reason == "console_unavailable" }
     }

@@ -752,7 +752,8 @@ final class Windows: @unchecked Sendable {
         let image = screenshot ? try capture(value) : nil
         _ = try revalidate(value)
         value.context.refs = refs
-        value.context.expires = ProcessInfo.processInfo.systemUptime + 15
+        // Refs live as long as an idle session does, so an agent that reads a screenshot first can still act.
+        value.context.expires = ProcessInfo.processInfo.systemUptime + 180
         bindings.update(value)
         return (["binding": id, "tree": tree, "truncated": truncated], image)
     }

@@ -286,6 +286,36 @@ it("returns the open session when a bound window is bound again", async () => {
   expect(helper.bind).toHaveBeenCalledTimes(1);
 });
 
+it("follows the helper's permissions: a revoke ends every session, and a new grant allows a new bind", async () => {
+  const helper = fakeHelper();
+  type Access = Results["access_status"];
+  let revoke!: (access: Access) => void;
+  let grant!: (access: Access) => void;
+  helper.accessStatus
+    .mockReturnValueOnce(new Promise<Access>((resolve) => (revoke = resolve)))
+    .mockReturnValueOnce(new Promise<Access>((resolve) => (grant = resolve)));
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  expect(helper.accessStatus).toHaveBeenCalledWith(1, expect.anything());
+  revoke({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await settle();
+  expect(await f.json("computer.observe", { session })).toMatchObject({
+    ok: false,
+    error: { code: "needs_system_permission", details: { missing: ["accessibility"] } },
+  });
+  expect(helper.accessStatus).toHaveBeenLastCalledWith(2, expect.anything());
+  grant({ status: "authorized", revision: 3 });
+  await settle();
+  expect(await f.json("computer.observe", { session })).toMatchObject(error("session_expired"));
+  expect(await f.bind()).not.toBe(session);
+});
+
 it("ends a session whose window the helper no longer holds", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);

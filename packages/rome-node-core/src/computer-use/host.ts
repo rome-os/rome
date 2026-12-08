@@ -251,7 +251,7 @@ export class ComputerUseHost {
     "computer.observe": {
       usage:
         "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
-        "Act on the refs of the latest observe. " +
+        "Act on the refs of the latest observe, within 3 minutes. " +
         "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
       run: async (input, binary) => {
         const { binding: id, element, screenshot } = requestParams("observe", asBinding(input));
@@ -449,6 +449,8 @@ export class ComputerUseHost {
     if (!this.helper) {
       if (!start) throw new ComputerUseError("session_expired");
       this.helper = await this.launch(connection);
+      // The watch runs while this helper is the current one, so it starts once that is true.
+      void this.watchAccess(this.helper);
     }
     const helper = this.helper;
     if (helper.access.status !== "authorized" && start) {
@@ -493,7 +495,6 @@ export class ComputerUseHost {
     bridge.onDisconnect(() => {
       if (this.helper === helper) this.closeHelper();
     });
-    void this.watchAccess(helper);
     return helper;
   }
 
