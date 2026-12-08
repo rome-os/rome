@@ -26,7 +26,6 @@ actions:
   # Lists and reads what the guardian's devices offer live (docs/design/connections.md).
   - system:read_devices
   - system:run_on_device
-  - system:use_computer
   # Their older names, which defers written before still call.
   - core:device_describe
   - core:device_run

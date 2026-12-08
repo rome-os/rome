@@ -93,7 +93,7 @@ Do not copy a complete instance export into the fixture directory.
 
 ## A turn is three rows
 
-Getting the split right is what keeps mock mode honest about what the conversation shows. The assistant row carries only what the API persists as transcript parts: text, `turn_recap`, `approval_card`, `computer_access`, `routine_draft_card`, and the interaction and handoff parts. Cancelling a Computer Use request rewrites its card and delivers the updated message over the live-events socket.
+Getting the split right is what keeps mock mode honest about what the conversation shows. The assistant row carries only what the API persists as transcript parts: text, `turn_recap`, `approval_card`, `routine_draft_card`, and the interaction and handoff parts.
 
 Everything a run produced belongs to the trace: `session_init`, `thinking`, tool steps, subagent steps, the `result` accounting footer, and a terminal `error`. The trace lives on a separate `trace` row whose content the messages endpoint blanks to `[]`.
 

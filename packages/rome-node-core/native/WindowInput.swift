@@ -242,7 +242,7 @@ struct WindowInput {
             let matches = matchingIndices(target.id, in: snapshot)
             guard matches.count == 1, let index = matches.first, ownerPID(snapshot[index]) == target.pid,
                   windowLayer(snapshot[index]) == 0, hasPositiveAlpha(snapshot[index]),
-                  ConsentOcclusion.bounds(snapshot[index]) == target.bounds else { return nil }
+                  WindowServerRows.bounds(snapshot[index]) == target.bounds else { return nil }
             return index
         }
         guard let index = targetIndex(in: rows) else { throw Failure("window_unavailable") }
@@ -262,10 +262,10 @@ struct WindowInput {
             if let dockIndex, hitIndex <= dockIndex, !ownLayeredWindow { return false }
             let allowedHitLayer = hitLayer == 0 || ownLayeredWindow
             return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
-                hasPositiveAlpha(hitRow) && ConsentOcclusion.bounds(hitRow)?.contains(probe) == true
+                hasPositiveAlpha(hitRow) && WindowServerRows.bounds(hitRow)?.contains(probe) == true
         }
         func intersectingBounds(_ row: [String: Any]) throws -> CGRect? {
-            guard let bounds = ConsentOcclusion.bounds(row) else { throw Failure("window_occluded") }
+            guard let bounds = WindowServerRows.bounds(row) else { throw Failure("window_occluded") }
             guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
             return bounds
         }
@@ -322,7 +322,7 @@ struct WindowInput {
                 guard passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index) else {
                     let matches = matchingIndices(hitID, in: rows)
                     guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
-                          let hitBounds = ConsentOcclusion.bounds(rows[hitIndex]), !hitBounds.isEmpty
+                          let hitBounds = WindowServerRows.bounds(rows[hitIndex]), !hitBounds.isEmpty
                     else { throw Failure("window_occluded") }
                     throw occluded(by: rows[hitIndex], bounds: hitBounds)
                 }
@@ -341,7 +341,7 @@ struct WindowInput {
                 let freshRow = freshRows[dockIndex]
                 guard matches.count == 1, ownerPID(freshRow) == dock.pid,
                       windowLayer(freshRow) == CGWindowLevelForKey(.dockWindow),
-                      ConsentOcclusion.bounds(freshRow) == dock.bounds, dock.recheck()
+                      WindowServerRows.bounds(freshRow) == dock.bounds, dock.recheck()
                 else { throw Failure("window_occluded") }
             }
             for (probe, hitID) in dock.hits {

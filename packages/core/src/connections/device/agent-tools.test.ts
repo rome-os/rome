@@ -267,10 +267,10 @@ describe("the Devices page's tools", () => {
   });
 
   describe("running on a device", () => {
-    it("directs Computer Use operations to their scoped tool", async () => {
+    it("directs Computer Use operations to rome-node in a shell", async () => {
       expect(
         await callTool(runOnDeviceTool, deps, { operation: "computer.windows" }),
-      ).toMatchObject({ status: "error", error: expect.stringContaining("system:use_computer") });
+      ).toMatchObject({ status: "error", error: expect.stringContaining("rome-node device run") });
       expect(runs).toEqual([]);
     });
     it("runs the operation with its arguments on the device that offers it", async () => {

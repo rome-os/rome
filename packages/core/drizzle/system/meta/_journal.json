@@ -1121,6 +1121,13 @@
       "when": 1796654807020,
       "tag": "0160_app_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1796707310695,
+      "tag": "0161_drop_session_chat_binding_version",
+      "breakpoints": true
     }
   ]
 }

@@ -407,32 +407,6 @@ export interface ProviderOutagePart {
   resolved?: ProviderFailureResolution;
 }
 
-export const computerAccessPartSchema = z.object({
-  type: z.literal("computer_access"),
-  deviceId: z.string().min(1),
-  requestId: z.string().min(1),
-  status: z.enum([
-    "pending_consent",
-    "needs_system_permission",
-    "authorized",
-    "consent_denied",
-    "consent_expired",
-    "cancelled",
-    "permissions_expired",
-    "not_found",
-    "deadline_passed",
-  ]),
-  missing: z.array(z.enum(["accessibility", "screen_recording"])).optional(),
-  guideOpened: z.boolean().optional(),
-  revision: z.number().int().nonnegative().optional(),
-});
-
-export type ComputerAccessPart = z.infer<typeof computerAccessPartSchema>;
-
-export function isComputerAccessPending(status: ComputerAccessPart["status"]): boolean {
-  return status === "pending_consent" || status === "needs_system_permission";
-}
-
 /** One part of a stored WebChat message's content. */
 export type TranscriptPart =
   | Exclude<MessagePart, { type: "text" | "widget" }>
@@ -443,7 +417,6 @@ export type TranscriptPart =
   | ConnectCardPart
   | ReplyToPart
   | CommentPart
-  | ComputerAccessPart
   | QuotaSwitchPart
   | ProviderFailurePart
   | ProviderOutagePart;

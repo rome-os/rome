@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` DROP COLUMN `chat_binding_version`;
