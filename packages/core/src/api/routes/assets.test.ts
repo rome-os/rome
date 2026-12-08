@@ -290,9 +290,9 @@ describe("GET /api/assets/:name", () => {
       const stored = await store("not a picture", "broken.png");
       const url = `/api/assets/${stored.fileName}`;
       expect((await app.request(`${url}?w=320`)).status).toBe(404);
-      const old = await app.request(`${url}?w=600`);
-      expect(old.status).toBe(200);
-      expect(await old.text()).toBe("not a picture");
+      const inChat = await app.request(`${url}?w=900`);
+      expect(inChat.status).toBe(200);
+      expect(await inChat.text()).toBe("not a picture");
     });
 
     it("opens no stream for a HEAD", async () => {

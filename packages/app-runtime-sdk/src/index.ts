@@ -1610,7 +1610,10 @@ export type MessagePart =
       preview: PreviewPayload;
       /** Written `pending`; Rome rewrites the card each time the approval changes. */
       status: ApprovalCardStatus;
-      /** Set on a dashboard card by a Rome that rewrites it as the approval changes. */
+      /**
+       * @deprecated Rome no longer sets it. Dashboard cards written by the
+       * releases from 1.1.246 until then carry it, and nothing reads it.
+       */
       live?: boolean;
       /** Rome's own turn-down (`rome:task-ended`, `rome:task-stopped`), once decided so. */
       resolvedBy?: string;

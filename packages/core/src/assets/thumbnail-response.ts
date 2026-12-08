@@ -3,8 +3,8 @@ import { type ImageThumbnails, THUMBNAIL_IMAGE_TYPES, type ThumbnailSource } fro
 
 /**
  * The widths that get the original when no smaller still stands in for it:
- * 900, which older apps show whatever comes back at, and 2048, which the
- * viewer shows in place of a large original.
+ * 900, a picture in a chat, and 2048, which the viewer shows in place of a
+ * large original.
  */
 const ORIGINAL_FALLBACK_WIDTHS: ReadonlySet<ImageThumbnailWidth> = new Set([900, 2048]);
 /** The width the viewer asks for, where an animation must still play. */

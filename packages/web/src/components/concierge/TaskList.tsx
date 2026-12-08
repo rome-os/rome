@@ -27,7 +27,6 @@ import { z } from "zod";
 import {
   TASK_LIST_CHANGED_EVENT,
   TASK_LIST_ENDED_PAGE,
-  TASK_LIST_PANEL_GROUPING,
   type TaskListCheckItem,
   type TaskListFollowItem,
   type TaskListGroupKey,
@@ -36,7 +35,7 @@ import {
   type TaskListRoutineItem,
   type TaskListTaskItem,
 } from "@rome/api-types/task-list";
-import { taskStatusOfDto } from "@rome/api-types/concierge-task-status";
+import { parseTaskStatus } from "@rome/api-types/concierge-task-status";
 import { chatTasksTopicName } from "@rome/api-types/live-events";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import {
@@ -65,11 +64,9 @@ import { describeRoutineTrigger, describeTaskSchedule, formatClock } from "./tas
 
 export const chatTaskListKey = (chatId: string) => ["chat-tasks", chatId] as const;
 const listUrl = (chatId: string) => `/api/chats/${encodeURIComponent(chatId)}/tasks`;
-/** The list in the one panel's groups, from `cursor` on for the ended group alone. */
+/** The list, from `cursor` on for the ended group alone. */
 const readUrl = (chatId: string, cursor?: string) =>
-  `${listUrl(chatId)}?grouping=${TASK_LIST_PANEL_GROUPING}${
-    cursor ? `&endedBefore=${encodeURIComponent(cursor)}` : ""
-  }`;
+  cursor ? `${listUrl(chatId)}?endedBefore=${encodeURIComponent(cursor)}` : listUrl(chatId);
 const changedSchema = z.object({
   chatId: z.string(),
   follows: z.literal(true).optional(),
@@ -317,7 +314,7 @@ function taskState(
 ): string {
   if (pending) return t(`concierge.taskList.pending.${pending}`);
   const { task, schedule, check } = item;
-  const status = taskStatusOfDto(task);
+  const status = parseTaskStatus(task.status, task.endReason);
   const repeats = schedule ? describeTaskSchedule(schedule, t, locale) : null;
   const when = (at: number) => formatTaskTime(at, now, locale);
   switch (status.status) {
@@ -421,7 +418,7 @@ function TaskRow({
 }) {
   const { t, i18n } = useTranslation("chat");
   const { task } = item;
-  const status = taskStatusOfDto(task);
+  const status = parseTaskStatus(task.status, task.endReason);
   // A one-off task that has not ended can be marked done; a scheduled one only stopped.
   const markable = status.status !== "ended" && item.schedule === null;
   // Stop, on every task chat that has not ended: the row itself opens it.
@@ -731,7 +728,10 @@ export function TaskList({
       [...pending].filter(([key, what]) => {
         if (!UNTIL_ENDED.has(what)) return true;
         const item = tasks.get(key);
-        return item !== undefined && taskStatusOfDto(item.task).status !== "ended";
+        return (
+          item !== undefined &&
+          parseTaskStatus(item.task.status, item.task.endReason).status !== "ended"
+        );
       }),
     );
     if (left.size !== pending.size) setPending(left);

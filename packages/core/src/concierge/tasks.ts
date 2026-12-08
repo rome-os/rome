@@ -15,7 +15,6 @@ import {
   parseTaskStatus,
   type ConciergeTaskFacts,
   type ConciergeTaskStatusResult,
-  legacyTaskState,
   taskStatus,
 } from "@rome/api-types/concierge-task-status";
 import type { OpenWaitItem } from "../webchat/repository.js";
@@ -328,7 +327,6 @@ export class ConciergeTasks {
       id: row.id,
       // The task's name is its task chat's: one name.
       title: chat.name,
-      state: legacyTaskState(status),
       status: status.status,
       endReason: status.endReason,
       waitingSince: status.waitingSince,

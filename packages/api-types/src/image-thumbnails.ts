@@ -11,20 +11,10 @@
 export const IMAGE_THUMBNAIL_WIDTHS = [160, 320, 900, 2048] as const;
 export type ImageThumbnailWidth = (typeof IMAGE_THUMBNAIL_WIDTHS)[number];
 
-/** A width older apps still ask for, and the one it is served as. */
-const LEGACY_WIDTHS: ReadonlyMap<string, ImageThumbnailWidth> = new Map([["600", 900]]);
-
-/**
- * The width a `?w=` query asks for: one of {@link IMAGE_THUMBNAIL_WIDTHS}, or
- * 900 for the 600 older apps ask for; null for anything else.
- */
+/** The width a `?w=` query asks for: one of {@link IMAGE_THUMBNAIL_WIDTHS}; null for anything else. */
 export function imageThumbnailWidthOf(value: string | undefined): ImageThumbnailWidth | null {
   if (value === undefined) return null;
-  return (
-    IMAGE_THUMBNAIL_WIDTHS.find((width) => String(width) === value) ??
-    LEGACY_WIDTHS.get(value) ??
-    null
-  );
+  return IMAGE_THUMBNAIL_WIDTHS.find((width) => String(width) === value) ?? null;
 }
 
 /**
