@@ -135,7 +135,7 @@ ROME_E2E_ANTHROPIC_ENV_FILE=path/to/custom-env.json \
 tests/midscene/backend/run.sh
 ```
 
-The model environment file is the JSON that **Settings → AI Tools → Other API
+The model environment file is the JSON that **Settings → General → AI Tools → Other API
 providers → Custom environment** accepts:
 `{ "env": { "ANTHROPIC_AUTH_TOKEN": "…", … } }`. The suite stores it through
 the same API before onboarding reaches the connect-AI step. No step types it,

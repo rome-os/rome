@@ -131,7 +131,6 @@ export const TABS = [
   "Connections",
   "Devices",
   "This Mac",
-  "AI Tools",
   "Favors",
   "Advanced",
 ] as const;
@@ -151,11 +150,11 @@ function tabIsAvailable(tab: Tab) {
   return tab !== "This Mac" || !!desktopMacPermissions();
 }
 
-// Only these tabs read the settings (/api/settings). Team, Connections,
-// Devices and Favors own their requests, and General reads the theme/i18n context and the Mac app, so neither the initial settings load
-// nor a settings failure has anything to say about them — gating every tab on one
-// request would strand a guardian on a healthy tab.
-const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["AI Tools", "Advanced"]);
+// Only these tabs wait for the settings (/api/settings). Team, Connections,
+// Devices and Favors own their requests, and General reads the theme/i18n context, the Mac app
+// and the AI accounts, so neither the initial settings load nor a settings failure has anything
+// to say about them — gating every tab on one request would strand a guardian on a healthy tab.
+const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["Advanced"]);
 
 export function tabToSlug(tab: Tab): string {
   return tab.toLowerCase().replace(/\s+/g, "-");
@@ -230,6 +229,10 @@ export default function SettingsPage() {
   if (params.tab === "channels") {
     return <Navigate to="/settings/connections" replace />;
   }
+  // AI Tools moved from its own tab to the top of General.
+  if (params.tab === "ai-tools") {
+    return <Navigate to="/settings/general" replace />;
+  }
   if (params.tab && !normalizedTab) {
     return <Navigate to="/settings/general" replace />;
   }
@@ -288,9 +291,6 @@ export default function SettingsPage() {
               <FavorsSection />
             </Measure>
           )}
-          {activeTab === "AI Tools" && (
-            <AiToolsPanel showRomeCredits showUsage={settings.showAiToolUsage ?? true} />
-          )}
           {activeTab === "Advanced" && (
             <AdvancedSection settings={settings} onSave={saveSettings} saving={saving} />
           )}
@@ -301,15 +301,21 @@ export default function SettingsPage() {
 }
 
 /**
- * The General tab: how the dashboard looks, and, in the Mac app, its
- * shortcuts. Both are this device's own preferences, so they sit together
- * rather than among the Rome's settings.
+ * The General tab: the AI accounts Rome runs on, then how the dashboard looks
+ * and, in the Mac app, its shortcuts.
  */
 function GeneralSection() {
   const { t } = useTranslation("settings");
+  // Usage stays hidden until the settings are read, so a guardian who turned it
+  // off never sees it flash in.
+  const settings = useSettings().data as SettingsData | undefined;
+  const showUsage = settings ? (settings.showAiToolUsage ?? true) : false;
   return (
     <Measure>
       <Section className="gap-8">
+        <SettingsGroup title={t("aiTools.title")}>
+          <AiToolsPanel showRomeCredits showUsage={showUsage} />
+        </SettingsGroup>
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
         </SettingsGroup>
