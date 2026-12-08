@@ -799,7 +799,6 @@
   "team": {
     "members": {
       "title": "成员",
-      "description": "团队里的每个人都能看到并操作这个 Rome 里的一切，包括邀请和移除成员。",
       "empty": "还没有其他人。邀请别人一起用这个 Rome。",
       "active": "已加入",
       "notSignedIn": "还没登录过",

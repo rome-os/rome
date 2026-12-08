@@ -799,7 +799,6 @@
   "team": {
     "members": {
       "title": "Members",
-      "description": "Everyone on the team can see and do everything in this Rome, including inviting and removing members.",
       "empty": "No one else yet. Invite someone to share this Rome.",
       "active": "Active",
       "notSignedIn": "Not signed in yet",
