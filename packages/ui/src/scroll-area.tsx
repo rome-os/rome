@@ -6,6 +6,8 @@ import { cn } from "./cn.js";
 const LINGER = 900;
 /** How long after a key, touch or wheel in the pane a scroll counts as the person's, in ms. */
 const GESTURE = 1000;
+/** How long after a finger lifts a scroll counts as the person's: a flick's momentum runs on. */
+const FLICK = 3000;
 
 export interface ScrollAreaProps extends ComponentProps<typeof ScrollAreaPrimitive.Root> {
   /** The element that scrolls. Focus, scroll position and scroll events live here. */
@@ -44,14 +46,15 @@ export function ScrollArea({
   // Radix's hover mode reacts to the pointer only, so a scroll the person
   // makes with the keyboard or a touch shows the thumb too. A scroll the code
   // makes, such as following a streamed reply, does not.
-  const gesture = useRef(-Infinity);
-  const onGesture = () => {
-    gesture.current = performance.now();
+  // Until when a scroll counts as the person's.
+  const gestureUntil = useRef(-Infinity);
+  const onGesture = (ms = GESTURE) => {
+    gestureUntil.current = Math.max(gestureUntil.current, performance.now() + ms);
   };
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     viewportProps?.onScroll?.(event);
     const el = root.current;
-    if (!el || performance.now() - gesture.current > GESTURE) return;
+    if (!el || performance.now() >= gestureUntil.current) return;
     el.dataset.scrolling = "";
     clearTimeout(linger.current);
     linger.current = setTimeout(() => delete el.dataset.scrolling, LINGER);
@@ -74,6 +77,11 @@ export function ScrollArea({
         onTouchMove={(event) => {
           onGesture();
           viewportProps?.onTouchMove?.(event);
+        }}
+        // A flick keeps scrolling after the finger lifts.
+        onTouchEnd={(event) => {
+          onGesture(FLICK);
+          viewportProps?.onTouchEnd?.(event);
         }}
         onWheel={(event) => {
           onGesture();
