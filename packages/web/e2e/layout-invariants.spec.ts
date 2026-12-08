@@ -26,7 +26,6 @@ import { collectButtonViolations, collectRowHeightViolations } from "./layout-in
 const ROUTES = [
   "/settings/general",
   "/settings/connections",
-  "/settings/ai-tools",
   "/settings/favors",
   "/settings/advanced",
   "/chat",

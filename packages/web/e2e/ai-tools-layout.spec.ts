@@ -13,7 +13,7 @@ for (const width of [320, 390]) {
 
     test("keep each status on one line and clear of the buttons", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-      await page.goto("/settings/ai-tools");
+      await page.goto("/settings/general");
 
       // The squeeze only exists at the large scale. Without it this test
       // would pass on any layout.
