@@ -228,7 +228,7 @@
     "label": "置顶消息",
     "position": "{{index}}/{{count}}",
     "next": "下一条置顶",
-    "jump": "回到原消息"
+    "jump": "定位到原消息"
   },
   "comment": {
     "askRome": "Ask Rome",
