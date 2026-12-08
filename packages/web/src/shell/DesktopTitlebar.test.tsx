@@ -112,4 +112,29 @@ describe("DesktopTitlebar", () => {
     fireEvent.keyDown(window, { key: "]", metaKey: true });
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/next"));
   });
+
+  it("keeps ⌘] pressed the moment the page has gone back", async () => {
+    Object.defineProperty(Navigator.prototype, "platform", {
+      configurable: true,
+      get: () => "MacIntel",
+    });
+    const user = userEvent.setup();
+    renderBar();
+    await user.click(screen.getByRole("link", { name: "Next" }));
+    const where = screen.getByTestId("where");
+    // Press ⌘] as soon as the page shows "/", before React's effects run.
+    const pressed = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (where.textContent !== "/") return;
+        observer.disconnect();
+        fireEvent.keyDown(window, { key: "]", metaKey: true });
+        resolve();
+      });
+      observer.observe(where, { childList: true, characterData: true, subtree: true });
+    });
+
+    fireEvent.keyDown(window, { key: "[", metaKey: true });
+    await pressed;
+    await waitFor(() => expect(where.textContent).toBe("/next"));
+  });
 });
