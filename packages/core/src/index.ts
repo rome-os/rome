@@ -76,7 +76,6 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import {
-  canControlComputer,
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
@@ -300,7 +299,7 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { ownerOf, ownerOfChat } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -1284,7 +1283,6 @@ async function main() {
         db,
         ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
       }),
-    (id) => computerUseBroker.revokeWait(id),
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -1305,9 +1303,6 @@ async function main() {
   const computerUseBroker = new ComputerUseBroker({
     inlinePng,
     bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
-    exclusiveDashboard: () => dashboardAccessState.exclusiveToGuardian(),
-    ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
-    canControl: canControlComputer,
     identity: async () => {
       const credential = instanceCredentialId();
       if (computerUseIdentity && computerUseIdentity.credential === credential)
@@ -1343,7 +1338,7 @@ async function main() {
       (routine, watch) =>
         routine.actionName === RESUME_SESSION_ACTION &&
         routine.args.channel === "webchat" &&
-        computerUseBroker.ownsWait(routine.id, routine.args.threadId, watch),
+        computerUseBroker.ownsWait(routine.args.threadId, watch),
     ),
   );
 
@@ -1678,7 +1673,6 @@ async function main() {
       folders: agentFolders(),
       log: createLogger("agent-session"),
       ...romeToolPorts({
-        prepareConsentWait: (turn, watch) => computerUseBroker.prepareWait(turn, watch),
         actionRegistry,
         actionEngine,
         webchatRepo,
@@ -1849,8 +1843,6 @@ async function main() {
     resolveWebchatContinuationWorkingDir(channel, threadId, webchatRepo);
 
   const backendTurnRunner = createBackendTurnRunner({
-    eventRoutineFor: (id) =>
-      routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
     resolveTurn: (params) => concierge.resolveTurn(params),
     beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
@@ -2938,8 +2930,6 @@ async function main() {
         intoConciergeChat,
       }),
       ...sessionWorkerCalls({
-        eventRoutineFor: (id) =>
-          routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
         backendTurnRunner,
         notify: notifyClient,
         privateOwnerOf: privateOwnerOfChat,

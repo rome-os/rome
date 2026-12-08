@@ -4,17 +4,10 @@ import { createResumeSessionAction } from "../../../../rome_apps/system/src/acti
 import { createCreateRoutineAction } from "../../../../rome_apps/system/src/actions/create-routine/index.js";
 import { buildAgentConfig } from "../test/helpers.js";
 import { inlinePng } from "../agent/index.js";
-import { TEST_TURN } from "../test/tool-calls.js";
-import { createTestDb } from "../test/db.js";
-import { callTool, GUARDIAN_TURN } from "../apps/actions/agent-tool-contract.js";
-import { changeRoutineTool, type RoutineToolDeps } from "../routines/agent-tools.js";
 import { GUARDIAN } from "../test/signed-in.js";
 import { ComputerUseBroker } from "../connections/device/computer-use-broker.js";
 import { useComputer, type DeviceToolDeps } from "../connections/device/agent-tools.js";
-import { DashboardAccessState } from "../access/dashboard-access-state.js";
-import { canControlComputer } from "../access/session-actor.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
-import { GUARDIAN_OWNER, ownerOf } from "../webchat/owner.js";
 import { ComputerConsentWatcher } from "../events/computer-consent.js";
 import { routineCreationService } from "../routines/create.js";
 import { runDefer, type DeferContext } from "../routines/defer.js";
@@ -240,95 +233,6 @@ describe("defer session continuity", () => {
     provider.stop();
   });
 
-  it("revokes a deferred request when another chat edits the routine", async () => {
-    const deviceId = "da12e1ce-d154-4b8b-9810-e1df89a034a0",
-      requestId = "ac1c7ae2-71a7-4573-909b-6c0d95504d3a";
-    const chat = { id: "common", chatId: 1, type: "webchat", name: "A" };
-    const t = {
-      ...TEST_TURN,
-      sessionId: "a",
-      live: () => true,
-      turnId: () => "turn",
-      actor: () => GUARDIAN,
-      source: () => ({ kind: "user" as const }),
-      threadContext: () => ({ channel: "webchat", threadId: chat.id }),
-    };
-    const broker = new ComputerUseBroker({
-      inlinePng,
-      bindingOfSession: () => ({ chat, version: 0 }),
-      exclusiveDashboard: () => true,
-      ownsChat: () => true,
-      canControl: canControlComputer,
-      identity: async () => ({ instanceId: "core" }),
-      devices: {
-        observeScreenshot: rs.fn(),
-        runAction: async (_id, action) => ({
-          ok: true,
-          result:
-            action === "system.info"
-              ? {
-                  computerUseScopeVersion: 1,
-                  capabilities: [
-                    { id: "computer_use", connectionId: "b201d28a-3af3-4927-a3dc-184c44bfb4bb" },
-                  ],
-                }
-              : { requestId, requestToken: "r".repeat(43), status: "pending_consent" },
-        }),
-      },
-    });
-    const db = createTestDb();
-    try {
-      expect(await broker.execute(t, deviceId, "request_access")).toMatchObject({
-        status: "pending_consent",
-      });
-      const ref = { deviceId, scopeId: "chat:1", requestId };
-      const routines = new RoutinesRepository(db.db);
-      const args = {
-        channel: "webchat",
-        threadId: "common",
-        text: "Check consent",
-        deadline: new Date(Date.now() + 60000).toISOString(),
-      };
-      const routineId = await routines.create({
-        name: "wait",
-        trigger: {
-          type: "event-bus",
-          eventName: "computer.consent.changed",
-          once: true,
-          sourcePattern: "rome-node",
-          filter: Object.entries(ref).map(([field, equals]) => ({ field, equals })),
-        },
-        actionName: "system:resume_session",
-        args,
-        chatId: "common",
-      });
-      (await broker.prepareWait(t, ref))(routineId);
-      const edited = await callTool(
-        changeRoutineTool,
-        {
-          routines,
-          engine: {
-            activate: rs.fn(),
-            deactivate: rs.fn(),
-            revokeConsentWait: (id: string) => broker.revokeWait(id),
-          },
-          actionRegistry: { has: () => true, isExplicit: () => false, validateArgs: () => null },
-        } as unknown as RoutineToolDeps,
-        { routineId, args: { ...args, text: "Check the updated note" } },
-        { ...GUARDIAN_TURN, channelContext: { channel: "webchat", threadId: "topic" } },
-      );
-      expect(edited.status).toBe("ok");
-      expect(JSON.stringify(edited)).not.toContain(requestId);
-      const resumed = { ...t, source: () => ({ kind: "system" as const, routineId }) };
-      expect(await broker.execute(resumed, deviceId, "status", requestId)).toMatchObject({
-        status: "not_found",
-      });
-      expect(broker.ownsWait(routineId, "common", ref)).toBe(false);
-    } finally {
-      db.close();
-    }
-  });
-
   it.each([
     "before defer",
     "during polling",
@@ -338,7 +242,6 @@ describe("defer session continuity", () => {
     rome = await createTestRome({
       keepAliveAcrossTurns: true,
       agents: [buildAgentConfig({ name: "main", actions: ["*"] })],
-      prepareConsentWait: (turn, watch) => broker.prepareWait(turn, watch),
     });
     const runtime = rome;
     const routines = new RoutinesRepository(runtime.db);
@@ -360,8 +263,6 @@ describe("defer session continuity", () => {
     let issued = false;
     const chats = new ChatsWebChatRepository(runtime.db);
     await chats.createSession("mac-access", "Mac access");
-    const access = new DashboardAccessState();
-    await access.load(runtime.db);
     const devices = {
       runAction: rs.fn(async (_device: string, op: string, args: unknown) => {
         if (op === "system.info")
@@ -406,9 +307,6 @@ describe("defer session continuity", () => {
         devices,
         bindingOfSession: (id) => chats.sessionChatBinding(id),
         identity: async () => ({ instanceId: "instance" }),
-        exclusiveDashboard: () => access.exclusiveToGuardian(),
-        ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
-        canControl: canControlComputer,
       });
     broker = startBroker();
     runtime.actionRegistry.register(
@@ -428,7 +326,7 @@ describe("defer session continuity", () => {
           routines,
           new ComputerConsentWatcher(broker),
           undefined,
-          (routine, watch) => broker.ownsWait(routine.id, routine.args.threadId, watch),
+          (routine, watch) => broker.ownsWait(routine.args.threadId, watch),
         ),
       );
       return engine;
@@ -448,7 +346,6 @@ describe("defer session continuity", () => {
       createResumeSessionAction(resumeSessionConfig, {
         backendTurnRunner: createBackendTurnRunner({
           agentRunner: runtime.agentRunner,
-          eventRoutineFor: (id) => runs.eventRoutineFor(id, "computer.consent.changed"),
           channel: (name) => runtime.channels.find((channel) => channel.name === name) ?? null,
         }),
       } as never),
@@ -472,7 +369,6 @@ describe("defer session continuity", () => {
         expect((await use("request_access")).content[0].text).toContain("pending_consent");
       }
       if (params.prompt.includes('"status": "authorized"')) {
-        expect((await use("request_access")).content[0].text).toContain("forbidden");
         expect((await use("windows", { requestId })).content[0].text).toContain('"windows"');
       }
       if (first || params.prompt.includes('"status": "needs_system_permission"')) {

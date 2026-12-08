@@ -13,7 +13,6 @@ export interface TaskInputSource {
   chatId: string;
   turnId: string;
   actor: SessionActor;
-  initiatedBy: "user" | "system";
   /** False after Stop, close, or changed identity/chat. Same-person supersession may continue it. */
   isCurrent(): boolean;
 }

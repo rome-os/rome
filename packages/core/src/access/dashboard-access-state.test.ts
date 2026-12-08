@@ -19,7 +19,6 @@ import { createCloudGuardian } from "./guardian-auth-state.js";
 describe("DashboardAccessState", () => {
   it("starts empty", () => {
     const state = new DashboardAccessState();
-    expect(state.exclusiveToGuardian()).toBe(false);
     expect(state.cloudEmails().size).toBe(0);
     expect(state.hasCloudEmailAccess()).toBe(false);
     expect(state.hasSignInEmails()).toBe(false);
@@ -29,7 +28,6 @@ describe("DashboardAccessState", () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["Ada@Example.com", "bad email", "lin@example.com"]);
     expect([...state.cloudEmails()].sort()).toEqual(["ada@example.com", "lin@example.com"]);
-    expect(state.exclusiveToGuardian()).toBe(false);
     expect(state.hasCloudEmailAccess()).toBe(true);
     expect(state.hasSignInEmails()).toBe(true);
     expect(state.isCloudEmailAllowed("ADA@example.com")).toBe(true);
@@ -76,7 +74,6 @@ describe("DashboardAccessState", () => {
       });
       const state = new DashboardAccessState();
       await state.load(testDb.db);
-      expect(state.exclusiveToGuardian()).toBe(true);
       expect(state.hasCloudEmailAccess()).toBe(false);
       expect(state.hasSignInEmails()).toBe(true);
       expect(state.cloudEmails().size).toBe(0);

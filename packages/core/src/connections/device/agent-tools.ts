@@ -133,7 +133,7 @@ export const runOnDeviceTool = agentTool({
 export const useComputer = agentTool({
   name: "system:use_computer",
   description:
-    "Use a Mac window from the guardian's exclusive dashboard chat. Start with request_access. Pass its requestId on every following call, including request_access to reopen the permission guide. Observe with screenshot:true to see the PNG inline.",
+    "Use a Mac window from a dashboard chat. Start with request_access. Pass its requestId on every following call, including request_access to reopen the permission guide. Observe with screenshot:true to see the PNG inline.",
   sideEffects: "write",
   input: z.strictObject({
     deviceId,
