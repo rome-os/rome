@@ -233,7 +233,7 @@ enum SnapshotRunner {
             model.workspace?.concierge.textSelection.end()
             // The header's status line in each state, then back to the name alone.
             let states: [(String, ConciergeActivity)] = [
-                ("working", .working), ("tool", .tool(.searchingWeb)), ("tasks", .tasks(title: "整理本周会议纪要", more: 1)),
+                ("working", .working), ("tool", .tool(.searchingWeb)), ("tasks", .tasks(title: demoText("整理本周会议纪要", "Write up this week's meeting notes"), more: 1)),
                 ("needs-you", .needsYou), ("tidying", .tool(.tidyingUp)), ("idle", .idle),
             ]
             for (name, state) in states {
@@ -345,7 +345,7 @@ enum SnapshotRunner {
             }
             await capture("06-tasks", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agent(.tasks) }
             await capture("06b-agent-task-chat", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .agentRoute([.taskChat(chatId: "chat-price", title: "价格追踪：发提醒邮件")])
+                model.debugCommand = .agentRoute([.taskChat(chatId: "chat-price", title: demoText("价格追踪：发提醒邮件", "Price tracker: email an alert"))])
             }
             model.debugCommand = .agentRoute([])
             try? await Task.sleep(for: .seconds(0.8))
@@ -356,16 +356,16 @@ enum SnapshotRunner {
             model.debugCommand = .agent(nil)
             try? await Task.sleep(for: .seconds(0.8))
             await capture("07-task-approval", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-price", title: "价格追踪：发提醒邮件")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-price", title: demoText("价格追踪：发提醒邮件", "Price tracker: email an alert"))])
             }
             await capture("08-task-question", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-research", title: "竞品定价调研")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-research", title: demoText("竞品定价调研", "Competitor pricing research"))])
             }
             await capture("09-task-running", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-site", title: "官网首页双语文案")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-site", title: demoText("官网首页双语文案", "Spanish homepage copy"))])
             }
             await capture("10-task-failed", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: "同步 Notion 数据库")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-notion", title: demoText("同步 Notion 数据库", "Sync Notion databases"))])
             }
             await capture("11-settings", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([]) }
             // Settings is longer than a screen: its end, with Sign out and Delete account.
@@ -620,7 +620,7 @@ enum SnapshotRunner {
             model.workspace?.topicStore("topic-trip").share.cancel()
             // A task chat: its brief, a card, starts the first turn.
             await capture("64-share-task", style: styleName, in: directory, wait: 2.5) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-login", title: "修复登录页样式")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-login", title: demoText("修复登录页样式", "Fix the sign-in page styles"))])
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))
                     guard let share = model.workspace?.taskStore("chat-login").share, let order = share.turns?.order else { return }
@@ -706,7 +706,7 @@ enum SnapshotRunner {
             model.debugCommand = .photoViewer(false)
             try? await Task.sleep(for: .seconds(0.4))
             await capture("15-task-answered", style: styleName, in: directory, wait: 2) {
-                model.debugCommand = .route([.taskChat(chatId: "chat-login", title: "修复登录页样式")])
+                model.debugCommand = .route([.taskChat(chatId: "chat-login", title: demoText("修复登录页样式", "Fix the sign-in page styles"))])
             }
             model.debugCommand = .route([])
             try? await Task.sleep(for: .seconds(0.6))
@@ -718,7 +718,7 @@ enum SnapshotRunner {
             for id in ["habits", "reading", "packing"] { RecentApps(host: "me.romeos.cc").record(id) }
             await capture("37-apps", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .section(.apps) }
             await capture("39-app-open", style: styleName, in: directory, wait: 2.5) {
-                model.debugCommand = .app(InstalledApp(id: "habits", displayName: "习惯打卡", fullHref: "/full/apps/habits", origin: "local"))
+                model.debugCommand = .app(InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), fullHref: "/full/apps/habits", origin: "local"))
             }
             model.debugCommand = .app(nil)
             try? await Task.sleep(for: .seconds(0.6))
