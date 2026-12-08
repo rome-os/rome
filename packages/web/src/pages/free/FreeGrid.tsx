@@ -3,7 +3,6 @@ import {
   Chrome,
   FolderKanban,
   LayoutGrid,
-  MessageSquare,
   MoreHorizontal,
   PanelRightOpen,
   PanelRightClose,
@@ -39,12 +38,10 @@ import { ChatWidget } from "./ChatWidget";
 import { DesktopWidget } from "./DesktopWidget";
 import { ProjectsWidget } from "./ProjectsWidget";
 import { ChatComponent } from "@/components/chat/ChatComponent";
-import { PinnedChatWidget } from "./PinnedChatWidget";
 import { useConciergeChatId, useConciergeChats, useConciergeName } from "@/hooks/use-concierge";
 import { COMPACT_WIDTH, ToolWorkspace } from "./ToolWorkspace";
 import { useToolTrace } from "./tool-trace";
 import { getWidgetFullHref } from "./widget-links";
-import { useSessionNames } from "./use-session-names";
 import {
   autoPlaceApp,
   autoPlaceProjects,
@@ -81,8 +78,6 @@ function useWidgetApp(widget: WidgetPlacement) {
 function WidgetIcon({ widget, className }: { widget: WidgetPlacement; className?: string }) {
   const app = useWidgetApp(widget);
   switch (widget.type) {
-    case "chat":
-      return <MessageSquare className={className ?? "h-3.5 w-3.5"} />;
     case "desktop":
       return <Chrome className={className ?? "h-3.5 w-3.5"} />;
     case "projects":
@@ -93,6 +88,8 @@ function WidgetIcon({ widget, className }: { widget: WidgetPlacement; className?
       ) : (
         <LayoutGrid className={className ?? "h-3.5 w-3.5"} />
       );
+    default:
+      return null;
   }
 }
 
@@ -129,10 +126,6 @@ function WidgetContent({
           params={widget.params}
           dragging={dragging}
         />
-      ) : null;
-    case "chat":
-      return widget.targetId ? (
-        <PinnedChatWidget sessionId={widget.targetId} placementId={widget.id} />
       ) : null;
     default:
       return null;
@@ -219,29 +212,18 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     placements,
     addWidget,
     removeWidget,
+    openTab,
+    closeTab,
     toolView,
     toolActivations,
     selectTool,
     setToolsCollapsed,
   } = useFreeCells();
   const { apps } = useAppsList();
-  const sessionNames = useSessionNames(
-    placements.flatMap((widget) =>
-      widget.type === "chat" && widget.targetId ? [widget.targetId] : [],
-    ),
-  );
+  // A saved tab's name: the view-state tabs are named by the panel itself.
   const widgetLabel = (widget: WidgetPlacement) => {
-    if (widget.type === "chat" && widget.targetId) {
-      return sessionNames.get(widget.targetId) ?? t("nav.chat");
-    }
     if (widget.type === "app") return appDisplayName(widget.targetId, apps, t("nav.apps"));
-    return t(
-      widget.type === "chat"
-        ? "nav.chat"
-        : widget.type === "desktop"
-          ? "nav.desktop"
-          : "nav.projects",
-    );
+    return t(widget.type === "desktop" ? "nav.desktop" : "nav.projects");
   };
   // Latest placements for the teardown flush handlers, which register once.
   const placementsRef = useRef(placements);
@@ -496,6 +478,8 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
             setCollapsed={setToolsCollapsed}
             addWidget={addWidget}
             removeWidget={handleRemoveWidget}
+            openTab={openTab}
+            closeTab={closeTab}
             label={widgetLabel}
             icon={(widget) => <WidgetIcon widget={widget} />}
             content={(widget, dragging) => (
