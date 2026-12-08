@@ -328,12 +328,9 @@
     spoofWebGL(WebGL2RenderingContext.prototype);
   }
 
-  // 6. Screen dimensions
+  // 6. Screen dimensions. Width and height stay the real display's, which
+  // follows the viewer's window, so they agree with the window size.
   const screenProps = {
-    width: () => 1280,
-    height: () => 800,
-    availWidth: () => 1280,
-    availHeight: () => 800,
     colorDepth: () => 24,
     pixelDepth: () => 24,
     availLeft: () => 0,

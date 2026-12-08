@@ -59,7 +59,7 @@ while [ ! -S "/tmp/.X11-unix/X${DISPLAY_NUM}" ]; do
 done
 
 echo "Starting Openbox ..."
-openbox >/tmp/openbox.log 2>&1 &
+openbox --config-file /opt/rome/scripts/docker/openbox-rc.xml >/tmp/openbox.log 2>&1 &
 
 echo "Starting noVNC on :${NOVNC_PORT} ..."
 websockify --web=/usr/share/novnc/ "127.0.0.1:${NOVNC_PORT}" "localhost:${VNC_PORT}" >/tmp/novnc.log 2>&1 &

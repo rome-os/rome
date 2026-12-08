@@ -370,6 +370,60 @@ test("sends touch keyboard input to the new connection after a drop", async ({ p
     .toEqual(expect.objectContaining({ sendKey: [keyCall(0x6f), keyCall(0x6b)] }));
 });
 
+test("asks the remote display to follow the page size", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto("/desktop-vnc.html?resize=remote&path=desktop-proxy/websockify");
+  const frame = page.mainFrame();
+  await waitForFakeRfb(frame);
+
+  await expect
+    .poll(() => readFit(frame))
+    .toEqual({ width: 1000, height: 696, resize: true, scale: true });
+
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await expect
+    .poll(() => readFit(frame))
+    .toEqual({ width: 1920, height: 1080, resize: true, scale: true });
+
+  // A narrow frame scales the display it has instead of resizing it.
+  await page.setViewportSize({ width: 500, height: 900 });
+  await expect
+    .poll(() => readFit(frame))
+    .toEqual({ width: 500, height: 900, resize: false, scale: true });
+
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect
+    .poll(() => readFit(frame))
+    .toEqual({ width: 1000, height: 696, resize: true, scale: true });
+});
+
+test("keeps scaling on a touch screen", async ({ page }) => {
+  await page.goto("/desktop-vnc.html?touch=1&resize=remote&path=desktop-proxy/websockify");
+  const frame = page.mainFrame();
+  await waitForFakeRfb(frame);
+
+  await expect
+    .poll(() => readFit(frame))
+    .toEqual(expect.objectContaining({ resize: false, scale: true }));
+});
+
+async function readFit(frame: Frame) {
+  return frame.evaluate(() => {
+    const screen = document.getElementById("screen") as HTMLElement;
+    const rfb = (
+      window as typeof window & {
+        __desktopVncRfb: { resizeSession: boolean; scaleViewport: boolean };
+      }
+    ).__desktopVncRfb;
+    return {
+      width: screen.clientWidth,
+      height: screen.clientHeight,
+      resize: rfb.resizeSession,
+      scale: rfb.scaleViewport,
+    };
+  });
+}
+
 async function dropConnection(frame: Frame) {
   await frame.evaluate(() => {
     (window as typeof window & { __desktopVncRfb: { drop(): void } }).__desktopVncRfb.drop();

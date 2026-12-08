@@ -13,7 +13,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
-const VNC_URL = "/desktop-vnc.html?resize=scale&path=desktop-proxy/websockify";
+const VNC_URL = "/desktop-vnc.html?resize=remote&path=desktop-proxy/websockify";
 const STATUS_POLL_INTERVAL_MS = 2000;
 
 type Step = "login" | "authorize";
