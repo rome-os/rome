@@ -144,6 +144,7 @@ export interface ScreenshotDescriptor {
 }
 
 interface WindowRecord {
+  focused?: true;
   window: number;
   appName: string;
   bundleName: string;
@@ -386,7 +387,10 @@ function isWindow(value: unknown): boolean {
   if (!isObject(value)) return false;
   const { window, appName, bundleName, bundleId, title, bounds } = value;
   return (
-    isWindowId(window) && [appName, bundleName, bundleId, title].every(isString) && isBounds(bounds)
+    (value.focused === undefined || value.focused === true) &&
+    isWindowId(window) &&
+    [appName, bundleName, bundleId, title].every(isString) &&
+    isBounds(bounds)
   );
 }
 
@@ -420,14 +424,21 @@ function isWindowOccluder(value: unknown): value is WindowOccluder {
 function isTree(value: unknown): boolean {
   if (!isNonemptyString(value)) return false;
   const ids = new Set<number>();
+  const sections = ["window", "menuBar", "popups"];
+  let section = 0;
   for (const line of value.split("\n")) {
+    if (line === sections[section]) {
+      if (section === 0 && ids.size > 0) return false;
+      section++;
+      continue;
+    }
     const match = /^ *(\d+) (\S+)/u.exec(line);
     if (!match) return false;
     const id = Number(match[1]);
     if (!isPositiveInteger(id) || ids.has(id)) return false;
     ids.add(id);
   }
-  return ids.size > 0 && ids.size <= 96;
+  return ids.size > 0 && ids.size <= 96 && (section === 0 || section === sections.length);
 }
 
 function isScreenshot(value: unknown): value is ScreenshotDescriptor {

@@ -11,6 +11,7 @@ struct WindowRow {
     let bounds: CGRect
     var visible = true
     var title: String?
+    var layer: Int32 = 0
 
     var fitsCaptureBadge: Bool { bounds.width <= 100 && bounds.height <= 32 }
 }
@@ -289,6 +290,11 @@ private func owner(_ element: AXUIElement) -> pid_t? {
     return AXUIElementGetPid(element, &pid) == .success ? pid : nil
 }
 
+private func axElement(_ node: AXUIElement, _ key: String) -> AXUIElement? {
+    guard let value = attribute(node, key), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return (value as! AXUIElement)
+}
+
 private func focusedRoot(_ app: AXUIElement) -> AXUIElement? {
     guard let root = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(root) == AXUIElementGetTypeID()
     else { return nil }
@@ -458,7 +464,7 @@ final class Windows: @unchecked Sendable {
     }
 
     func stopAll() { bindings.stopAll() }
-    func checkCaptureGroup() throws { try bindings.captures.whileRunning {} }
+    func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T { try bindings.captures.whileRunning(body) }
 
     // Only the serial window worker installs an execution, for the duration of one request.
     func withExecution<T>(_ execution: SessionPermissions.Execution?, _ operation: () throws -> T) throws -> T {
@@ -473,6 +479,10 @@ final class Windows: @unchecked Sendable {
             if let execution { return try execution.whileCurrent(dispatch) }
             return try dispatch()
         }
+    }
+
+    private func whileObserving<T>(_ capture: any ControlCapture, _ read: () throws -> T) throws -> T {
+        try capture.whileActive { try whileCurrent(read) }
     }
 
     private func live() throws {
@@ -553,18 +563,21 @@ final class Windows: @unchecked Sendable {
     }
 
     static func metadata(_ row: WindowRow, appName: String, bundleId: String, bundleName: String,
-                         title: String) -> [String: Any] {
+                         title: String, focused: Bool = false) -> [String: Any] {
         let bounds = row.bounds
-        return ["window": row.id, "appName": String(appName.unicodeScalars.prefix(128)),
+        var result: [String: Any] = ["window": row.id, "appName": String(appName.unicodeScalars.prefix(128)),
                 "bundleId": String(bundleId.unicodeScalars.prefix(128)),
                 "bundleName": String(bundleName.unicodeScalars.prefix(128)), "title": title,
                 "bounds": [bounds.minX, bounds.minY, bounds.width, bounds.height]]
+        if focused { result["focused"] = true }
+        return result
     }
 
     private func metadata(_ match: Match) -> [String: Any] {
         Self.metadata(match.row, appName: match.app.localizedName ?? "", bundleId: match.app.bundleIdentifier ?? "",
                       bundleName: match.app.bundleURL?.deletingPathExtension().lastPathComponent ?? "",
-                      title: text(match.root, kAXTitleAttribute) ?? "")
+                      title: text(match.root, kAXTitleAttribute) ?? "",
+                      focused: focusedRoot(AXUIElementCreateApplication(match.row.pid)).map { CFEqual($0, match.root) } == true)
     }
 
     func list(application: String?, owner: String? = nil) throws -> [String: Any] {
@@ -679,11 +692,45 @@ final class Windows: @unchecked Sendable {
         }
     }
 
+    private func surfaces(_ match: Match, near hit: AXUIElement? = nil) -> WindowSurfaces<AXUIElement> {
+        let pid = match.row.pid, app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.04)
+        let owns: (AXUIElement) -> Bool = { owner($0) == pid }
+        let parent: (AXUIElement) -> AXUIElement? = { axElement($0, kAXParentAttribute) }
+        let attached = (elements(match.root, "AXSheets", limit: 32) ?? []) +
+            (elements(match.root, kAXChildrenAttribute, limit: 96) ?? [])
+        let focused = focusedRoot(app)
+        var candidates = attached + (applicationRoots(app) ?? []) + (elements(app, kAXChildrenAttribute, limit: 96) ?? [])
+        for node in [hit, focused, axElement(app, kAXShownMenuUIElementAttribute), axElement(match.root, kAXShownMenuUIElementAttribute), axElement(app, kAXFocusedUIElementAttribute)].compactMap({ $0 }) {
+            candidates += WindowSurfaces.ancestry(node, parent: parent, owns: owns)
+        }
+        // A combo box can expose its transient list separately from the app's AXWindows.
+        var transientLists = Set<AXUIElement>()
+        if let focus = axElement(app, kAXFocusedUIElementAttribute), owns(focus),
+           [kAXComboBoxRole, kAXPopUpButtonRole].contains(attribute(focus, kAXRoleAttribute) as? String ?? ""),
+           axElement(focus, kAXWindowAttribute) == match.root {
+            let children = elements(focus, kAXChildrenAttribute, limit: 64) ?? []
+            transientLists = Set(children.filter { owns($0) && attribute($0, kAXRoleAttribute) as? String == kAXListRole })
+            candidates += children
+        }
+        return WindowSurfaces(window: match.root, menuBar: axElement(app, kAXMenuBarAttribute), candidates: candidates,
+                              main: axElement(app, kAXMainWindowAttribute), focused: focused, owns: owns, parent: parent,
+                              windowOf: { axElement($0, kAXWindowAttribute) }, role: { attribute($0, kAXRoleAttribute) as? String },
+                              modal: { attribute($0, kAXModalAttribute) as? Bool == true }, attached: Set(attached), lists: transientLists)
+    }
+
     private func belongs(_ node: AXUIElement, to match: Match) -> Bool {
-        guard owner(node) == match.identity.pid else { return false }
-        if CFEqual(node, match.root) { return true }
-        guard let root = attribute(node, kAXWindowAttribute), CFGetTypeID(root) == AXUIElementGetTypeID() else { return false }
-        return CFEqual(root, match.root)
+        surfaces(match).contains(node)
+    }
+
+    private func actionable(_ node: AXUIElement, in match: Match) -> Bool {
+        let scope = surfaces(match)
+        guard scope.contains(node) else { return false }
+        let parents = WindowSurfaces.ancestry(node, parent: scope.parent, owns: scope.owns)
+        guard let bar = scope.menuBar, parents.contains(bar) else { return true }
+        let app = AXUIElementCreateApplication(match.row.pid)
+        guard let focus = focusedRoot(app) ?? axElement(app, kAXMainWindowAttribute) else { return false }
+        return focus == match.root || scope.popups.contains(focus)
     }
 
     private func text(_ node: AXUIElement, _ key: String) -> String? {
@@ -723,25 +770,29 @@ final class Windows: @unchecked Sendable {
         var value = try bindings.current(id)
         let match = try revalidate(value)
         let now = ProcessInfo.processInfo.systemUptime
-        let deadline = now + 0.6
+        let scope = try whileObserving(value.capture) { surfaces(match) }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
         let previous = value.context.expires > now ? value.context.refs : [:]
         let root = try element.map { ref in
-            try observedElement(ref, in: previous, expires: value.context.expires, at: now) { belongs($0, to: match) }
+            try whileObserving(value.capture) {
+                try observedElement(ref, in: previous, expires: value.context.expires, at: now, belongs: scope.contains)
+            }
         } ?? match.root
         var refs: [Int: AXUIElement] = [:], listed: [Int: [String]] = [:]
-        var lines: [String] = []
+        var lines: [String] = [], popupRoots = scope.popups
+        var sectionLimit = 96, sectionDeadline = deadline
+        var readingPopups = false
         var byteCount = 0, truncated = false
 
-        func visit(_ node: AXUIElement, depth: Int) throws {
-            try checkLive(value)
-            guard depth <= 12, refs.count < 96, ProcessInfo.processInfo.systemUptime < deadline else {
-                truncated = true
-                return
-            }
+        func readNode(_ node: AXUIElement, depth: Int) throws -> [AXUIElement] {
             AXUIElementSetMessagingTimeout(node, 0.04)
-            guard belongs(node, to: match), !refs.values.contains(where: { CFEqual($0, node) }),
+            guard scope.contains(node), !refs.values.contains(where: { CFEqual($0, node) }),
                   let role = text(node, kAXRoleAttribute), !role.isEmpty,
-                  role.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return }
+                  role.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return [] }
+            if element == nil && depth > 0 && !readingPopups && (popupRoots.contains(node) || WindowSurfaces<AXUIElement>.isPopup(role)) {
+                if !popupRoots.contains(node) { popupRoots.append(node) }
+                return []
+            }
             let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? value.context.nextIndex
             let actions = nativeActions(node)
             var fields: [String: Any] = ["actions": actions]
@@ -759,7 +810,7 @@ final class Windows: @unchecked Sendable {
             let line = try Self.treeLine(index: index, role: role, fields: fields, depth: depth)
             // The tree itself is a JSON string in the reply. Count its escaped size before publishing refs.
             let size = try JSONEncoder().encode(line).count + 2
-            guard byteCount + size <= Wire.metadataLimit - 2048 else { truncated = true; return }
+            guard byteCount + size <= Wire.metadataLimit - 2048 else { truncated = true; return [] }
             byteCount += size
             if index == value.context.nextIndex { value.context.nextIndex += 1 }
             refs[index] = node
@@ -767,11 +818,37 @@ final class Windows: @unchecked Sendable {
             lines.append(line)
             let children = elements(node, kAXChildrenAttribute, limit: 97) ?? []
             if children.count > 96 { truncated = true }
+            return children
+        }
+
+        func visit(_ node: AXUIElement, depth: Int) throws {
+            try checkLive(value)
+            guard depth <= 12, refs.count < sectionLimit, ProcessInfo.processInfo.systemUptime < sectionDeadline else {
+                truncated = true
+                return
+            }
+            let children = try whileObserving(value.capture) { try readNode(node, depth: depth) }
             for child in children.prefix(96) { try visit(child, depth: depth + 1) }
         }
 
+        if element == nil {
+            lines.append("window")
+            sectionDeadline = deadline - 0.4
+            sectionLimit = 56
+        }
         try visit(root, depth: 0)
         guard !refs.isEmpty else { throw Failure(element == nil ? "window_unavailable" : "element_unavailable") }
+        if element == nil {
+            lines.append("menuBar")
+            sectionDeadline = deadline - 0.2
+            sectionLimit = 80
+            if let menu = scope.menuBar { try visit(menu, depth: 0) }
+            lines.append("popups")
+            sectionDeadline = deadline
+            sectionLimit = 96
+            readingPopups = true
+            for popup in popupRoots { try visit(popup, depth: 0) }
+        }
         let image = screenshot ? try capture(value) : nil
         _ = try revalidate(value)
         value.context.refs = refs
@@ -798,9 +875,11 @@ final class Windows: @unchecked Sendable {
         let value = try bindings.current(id)
         let match = try revalidate(value)
         let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
-                                       at: ProcessInfo.processInfo.systemUptime) { belongs($0, to: match) }
+                                       at: ProcessInfo.processInfo.systemUptime) { actionable($0, in: match) }
         guard let role = text(node, kAXRoleAttribute) else { throw Failure("element_unavailable") }
-        let axAction = native ? action : kAXPressAction
+        let listed = value.context.listed[ref] ?? []
+        let menuPick = role == kAXMenuItemRole && !listed.contains(kAXPressAction) && listed.contains(kAXPickAction)
+        let axAction = native ? action : (menuPick ? kAXPickAction : kAXPressAction)
         func available() -> Bool {
             if !native && action == "set_value" { return canSetValue(node, role: role) }
             return Self.permits(axAction, listed: value.context.listed[ref] ?? [], current: nativeActions(node))
@@ -830,7 +909,7 @@ final class Windows: @unchecked Sendable {
                                                     revalidate: {
             let latest = try revalidate(value)
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
-                  belongs(node, to: latest), available(),
+                  actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
             try access.check()
             return latest.row
@@ -910,7 +989,48 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    func input(_ id: String, _ action: WindowInput) throws -> [String: Any] {
+    static func pointerTarget(at point: CGPoint, window: WindowRow, rows: [[String: Any]],
+                              popupBounds: () -> [CGRect]) throws -> WindowRow {
+        guard point.x.isFinite, point.y.isFinite else { throw Failure("window_coordinate_out_of_bounds") }
+        let bound = rows.indices.filter { (rows[$0][kCGWindowNumber as String] as? NSNumber)?.uint32Value == window.id }
+        guard bound.count == 1, let index = bound.first else { throw Failure("window_unavailable") }
+        let base = rows[index]
+        guard (base[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == window.pid,
+              WindowServerRows.bounds(base) == window.bounds else { throw Failure("window_unavailable") }
+        for row in rows[..<index] {
+            guard let bounds = WindowServerRows.bounds(row), bounds.contains(point),
+                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
+                  (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 else { continue }
+            if pid == getpid() { continue }
+            if pid == window.pid {
+                let identical = rows.filter {
+                    ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && WindowServerRows.bounds($0) == bounds
+                }
+                if layer < CGWindowLevelForKey(.screenSaverWindow), identical.count == 1, popupBounds().contains(bounds) {
+                    return WindowRow(id: id, pid: pid, bounds: bounds, layer: layer)
+                }
+                throw occludingWindow(row, bounds: bounds)
+            }
+            if layer == 0 { throw occludingWindow(row, bounds: bounds) }
+        }
+        if window.bounds.contains(point) { return window }
+        throw Failure("window_coordinate_out_of_bounds")
+    }
+
+    private func pointerTarget(at point: CGPoint, match: Match, rows: [[String: Any]]) throws -> WindowRow {
+        try Self.pointerTarget(at: point, window: match.row, rows: rows) {
+            let app = AXUIElementCreateApplication(match.row.pid)
+            AXUIElementSetMessagingTimeout(app, 0.04)
+            var hit: AXUIElement?
+            _ = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit)
+            let scope = surfaces(match, near: hit)
+            return scope.popups.compactMap(boundsOfElement)
+        }
+    }
+
+    func input(_ id: String, _ action: WindowInput, element: Int? = nil) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
         let row = match.row
@@ -918,8 +1038,19 @@ final class Windows: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(app, 0.06)
         var firstKeyboardBatch = true
 
-        try action.execute(window: row, locate: { try WindowInput.global($0, in: row.bounds) },
-                           lookupKey: { name, flags in
+        func global(_ local: CGPoint) -> CGPoint {
+            CGPoint(x: row.bounds.minX + local.x, y: row.bounds.minY + local.y)
+        }
+        var target = row
+        if let start = action.startPoint {
+            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
+            target = try pointerTarget(at: global(start), match: match, rows: rows)
+        }
+        try action.execute(window: target, locate: { local in
+            let point = global(local)
+            guard target.bounds.contains(point) else { throw Failure("window_coordinate_out_of_bounds") }
+            return point
+        }, lookupKey: { name, flags in
             DispatchQueue.main.sync { WindowInput.physicalKey(name, flags: flags) }
         }, send: { point, events in
             try match.identity.verify()
@@ -932,15 +1063,20 @@ final class Windows: @unchecked Sendable {
                 guard CGGetDisplaysWithPoint(point, 0, nil, &count) == .success, count > 0 else {
                     throw Failure("window_coordinate_out_of_bounds")
                 }
+                let current = try pointerTarget(at: point, match: match, rows: rows)
+                guard current.id == target.id, current.bounds == target.bounds, current.layer == target.layer else {
+                    throw Failure("window_occluded")
+                }
             }
-            try WindowInput.verifyStack(rows, target: row, point: point, refreshRows: Self.onScreen,
+            try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: Self.onScreen,
                                         isWindowServer: WindowServerRows.isWindowServer,
                                         windowHit: { point in
                 DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
             })
             if point == nil {
                 let focused = focusedRoot(app)
-                try Self.verifyKeyboardTarget(match.root, focused: focused) {
+                let keyRoot = focused.flatMap { surfaces(match, near: $0).popups.contains($0) ? $0 : nil } ?? match.root
+                try Self.verifyKeyboardTarget(keyRoot, focused: focused) {
                     guard firstKeyboardBatch, let focused, eligibleRoot(focused, pid: row.pid) != nil,
                           eligibleRoot(match.root, pid: row.pid) == row.bounds else { return nil }
                     try match.identity.verify()
@@ -962,6 +1098,19 @@ final class Windows: @unchecked Sendable {
             }
             try match.identity.verify()
             try requireRecording()
+            if let point, let element, !events.isEmpty {
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else {
+                    throw Failure("element_unavailable")
+                }
+                let scope = surfaces(match, near: hit)
+                let node = try observedElement(element, in: value.context.refs, expires: value.context.expires,
+                                               at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
+                guard boundsOfElement(node)?.contains(point) == true else { throw Failure("element_unavailable") }
+                guard let surface = scope.scrollSurface(hit: hit, target: node),
+                      target.id == row.id || (scope.popups.contains(surface) && boundsOfElement(surface) == target.bounds)
+                else { throw Failure("window_occluded") }
+            }
             try value.capture.whileActive {
                 try live()
                 try post(events, to: row.pid)
@@ -970,11 +1119,38 @@ final class Windows: @unchecked Sendable {
             // Drag cleanup runs before the input slot drains, even after admission closes.
             try bindings.captures.whileRunning { try releaseDrag(event, identity: match.identity) }
         }, approach: { point in
-            try bindings.pointer.approachAndWait(point, binding: id, window: row) { try checkLive(value) }
+            try bindings.pointer.approachAndWait(point, binding: id, window: target) { try checkLive(value) }
         }, onPointer: { feedback in
-            bindings.pointer.show(feedback, binding: id, window: row.id, pid: row.pid, bounds: row.bounds)
+            bindings.pointer.show(feedback, binding: id, window: target.id, pid: target.pid, bounds: target.bounds)
         })
         return ["binding": id, "dispatched": true]
+    }
+
+    private func scrollViewport(_ id: String, target: PageScroll.Target) throws -> (CGPoint, CGSize) {
+        let value = try bindings.current(id)
+        let match = try revalidate(value)
+        var viewport = match.row.bounds
+        switch target {
+        case .point(let point):
+            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
+            let global = CGPoint(x: viewport.minX + point.x, y: viewport.minY + point.y)
+            return (point, try pointerTarget(at: global, match: match, rows: rows).bounds.size)
+        case .element(let ref):
+            let scope = surfaces(match)
+            let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
+                                           at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
+            guard let bounds = boundsOfElement(node) else { throw Failure("element_unavailable") }
+            let ancestors = WindowSurfaces.ancestry(node, parent: scope.parent, owns: scope.owns)
+            if let popup = ancestors.first(where: { scope.popups.contains($0) }), let surface = boundsOfElement(popup) {
+                viewport = surface
+            }
+            viewport = viewport.intersection(bounds)
+            for ancestor in ancestors where attribute(ancestor, kAXRoleAttribute) as? String == kAXScrollAreaRole {
+                if let bounds = boundsOfElement(ancestor) { viewport = viewport.intersection(bounds) }
+            }
+            guard validBounds(viewport) else { throw Failure("element_unavailable") }
+            return (CGPoint(x: viewport.midX - match.row.bounds.minX, y: viewport.midY - match.row.bounds.minY), viewport.size)
+        }
     }
 
     func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, budgetMs: Int) throws -> ([String: Any], Wire.Image?) {
@@ -986,23 +1162,11 @@ final class Windows: @unchecked Sendable {
             case .element(let ref, let action, let value, let native):
                 _ = try act(id, element: ref, action: action, input: value, native: native)
             case .input(let action): _ = try input(id, action)
-            case .scroll(let direction, let pages, let ref, let point):
-                for _ in 0..<pages {
-                    let value = try bindings.current(id)
-                    let match = try revalidate(value)
-                    var viewport = match.row.bounds
-                    var local = point
-                    if let ref {
-                        let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
-                                                       at: ProcessInfo.processInfo.systemUptime) { belongs($0, to: match) }
-                        guard let bounds = boundsOfElement(node) else { throw Failure("element_unavailable") }
-                        viewport = viewport.intersection(bounds)
-                        guard validBounds(viewport) else { throw Failure("element_unavailable") }
-                        local = CGPoint(x: viewport.midX - match.row.bounds.minX, y: viewport.midY - match.row.bounds.minY)
-                    }
-                    guard let local else { throw Failure("invalid_request") }
-                    _ = try input(id, WindowInput(scrollAt: local, direction: direction, viewport: viewport.size))
-                }
+            case .scroll(let scroll):
+                try scroll.run(resolve: { try scrollViewport(id, target: $0) }, send: { action in
+                    if case .element(let index) = scroll.target { _ = try input(id, action, element: index) }
+                    else { _ = try input(id, action) }
+                })
             }
         }
         var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": steps.count]
@@ -1012,6 +1176,7 @@ final class Windows: @unchecked Sendable {
             let settled = try waitForWindow(now: { ProcessInfo.processInfo.systemUptime }, sleep: Thread.sleep(forTimeInterval:)) { deadline -> Data? in
                 try checkLive(value)
                 let config = SCStreamConfiguration()
+                Self.includeChildren(config)
                 config.width = 48
                 config.height = 32
                 config.showsCursor = false
@@ -1050,6 +1215,10 @@ final class Windows: @unchecked Sendable {
         return SCContentFilter(desktopIndependentWindow: window)
     }
 
+    static func includeChildren(_ config: SCStreamConfiguration) {
+        if #available(macOS 14.2, *) { config.includeChildWindows = true }
+    }
+
     private func capture(_ value: Binding) throws -> Wire.Image {
         try requireRecording()
         let filter = try captureFilter(for: value.context.match, capture: value.capture) { try checkLive(value) }
@@ -1065,7 +1234,7 @@ final class Windows: @unchecked Sendable {
         try Wire.Image.checkSize(config.width, config.height)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
-        if #available(macOS 14.2, *) { config.includeChildWindows = false }
+        Self.includeChildren(config)
         try requireRecording()
         let image: CGImage = try captureCall(capture: value.capture, check: { try checkLive(value) }) {
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config, completionHandler: $0)
@@ -1085,13 +1254,11 @@ final class Windows: @unchecked Sendable {
                         _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
         let result = CaptureResult<T>()
         try check()
-        func begin() throws {
-            try whileCurrent { start { value, _ in result.complete(value) } }
-        }
+        func begin() { start { value, _ in result.complete(value) } }
         // Only bind's initial filter lookup precedes a stream. Hold the gates
         // through the ScreenCaptureKit submission, then wait with both released.
-        if let capture { try capture.whileActive(begin) }
-        else { try begin() }
+        if let capture { try whileObserving(capture, begin) }
+        else { try whileCurrent(begin) }
         let deadline = min(limit, ProcessInfo.processInfo.systemUptime + 3)
         while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
             try check()

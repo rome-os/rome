@@ -489,7 +489,9 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                         if execution?.child == nil { count = windows.bindingCount }
                     }
                     admission.finish(hasBinding: count != 0)
-                    if let response { try? connection.send(response) }
+                    if let response {
+                        try? windows.whileCaptureRunning { try connection.send(response) }
+                    }
                 }
             default:
                 throw Failure("method_unavailable")

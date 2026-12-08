@@ -325,7 +325,8 @@ export class ComputerUseHost {
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
             const remaining = Math.floor(deadline - this.deps.now());
-            if (remaining <= 500) throw new ComputerUseError("request_timeout");
+            if (remaining <= 500)
+              return failure("request_timeout", "The batch expired before the first step.");
             const {
               binding: _,
               screenshot,

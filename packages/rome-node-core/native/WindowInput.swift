@@ -3,6 +3,16 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
+func occludingWindow(_ row: [String: Any], bounds: CGRect) -> Failure {
+    guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+          let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
+          let window = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, window != 0,
+          let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else { return Failure("window_occluded") }
+    let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    return Failure("window_occluded", occluder: WindowOccluder(pid: pid, bundleId: bundleId, app: app,
+                                                              layer: layer, window: window, bounds: bounds))
+}
+
 struct WindowInput {
     enum Button: String, Sendable {
         case left, right, middle
@@ -53,6 +63,13 @@ struct WindowInput {
     }
 
     let operation: Operation
+    var startPoint: CGPoint? {
+        switch operation {
+        case .click(let point, _, _), .drag(let point, _, _, _), .scroll(let point, _, _): return point
+        case .key, .text: return nil
+        }
+    }
+
     let flags: CGEventFlags
 
     init?(action: String, args: ActionStep.Fields) throws {
@@ -231,16 +248,6 @@ struct WindowInput {
         func windowLayer(_ row: [String: Any]) -> Int32? {
             (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
         }
-        func occluded(by row: [String: Any], bounds: CGRect) -> Failure {
-            guard let pid = ownerPID(row), pid > 0, let layer = windowLayer(row),
-                  let window = windowID(row), window != 0,
-                  let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else {
-                return Failure("window_occluded")
-            }
-            let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-            return Failure("window_occluded", occluder: WindowOccluder(
-                pid: pid, bundleId: bundleId, app: app, layer: layer, window: window, bounds: bounds))
-        }
         func hasPositiveAlpha(_ row: [String: Any]) -> Bool {
             ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0
         }
@@ -250,7 +257,7 @@ struct WindowInput {
         func targetIndex(in snapshot: [[String: Any]]) -> Int? {
             let matches = matchingIndices(target.id, in: snapshot)
             guard matches.count == 1, let index = matches.first, ownerPID(snapshot[index]) == target.pid,
-                  windowLayer(snapshot[index]) == 0, hasPositiveAlpha(snapshot[index]),
+                  windowLayer(snapshot[index]) == target.layer, hasPositiveAlpha(snapshot[index]),
                   WindowServerRows.bounds(snapshot[index]) == target.bounds else { return nil }
             return index
         }
@@ -306,13 +313,13 @@ struct WindowInput {
             }
             guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
                   let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
-            else { throw occluded(by: row, bounds: bounds) }
+            else { throw occludingWindow(row, bounds: bounds) }
             let recheck: () -> Bool
             if let existing = verifiedDockPIDs[pid] {
                 guard existing() else { throw Failure("window_occluded") }
                 recheck = existing
             } else {
-                guard let verified = trustedDock(row) else { throw occluded(by: row, bounds: bounds) }
+                guard let verified = trustedDock(row) else { throw occludingWindow(row, bounds: bounds) }
                 verifiedDockPIDs[pid] = verified
                 recheck = verified
             }
@@ -333,7 +340,7 @@ struct WindowInput {
                     guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
                           let hitBounds = WindowServerRows.bounds(rows[hitIndex]), !hitBounds.isEmpty
                     else { throw Failure("window_occluded") }
-                    throw occluded(by: rows[hitIndex], bounds: hitBounds)
+                    throw occludingWindow(rows[hitIndex], bounds: hitBounds)
                 }
                 hits.append((probe, hitID))
             }
@@ -368,7 +375,7 @@ struct WindowInput {
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
             }
-            throw occluded(by: row, bounds: bounds)
+            throw occludingWindow(row, bounds: bounds)
         }
     }
 

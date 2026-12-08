@@ -23,6 +23,7 @@ final class SelfTest {
         try test.identity()
         try test.windows()
         try test.windowFocus()
+        try test.popupSurfaces()
         try test.bindings()
         try test.dockIdentity()
         try test.pointerMotion()
@@ -546,7 +547,7 @@ final class SelfTest {
         try expect(CMTimeCompare(config.minimumFrameInterval, CMTime(value: 1, timescale: 1)) == 0, "control stream is one fps")
         try expect(config.width == 640 && config.height == 480 && config.queueDepth == 3, "control stream caps frame size and queue")
         try expect(!config.showsCursor && !config.capturesAudio && config.ignoreShadowsSingleWindow, "control stream settings")
-        if #available(macOS 14.2, *) { try expect(!config.includeChildWindows, "control excludes child windows") }
+        if #available(macOS 14.2, *) { try expect(config.includeChildWindows, "a window capture includes its child surfaces") }
         if #available(macOS 15.0, *) { try expect(!config.captureMicrophone, "control excludes microphone audio") }
         try rejects("capture_limit") {
             _ = try ScreenControlCapture.configuration(rect: .zero, pixelScale: 2)
@@ -582,6 +583,25 @@ final class SelfTest {
             return request.params!.steps!
         }
         let batch = try steps(#"[{"type":"key_press","key":"cmd+s"},{"type":"key_press","key":"shift+cmd+z"},{"type":"perform","element":4,"action":"AXShowMenu"},{"type":"scroll","direction":"up","pages":2,"element":4},{"type":"scroll","direction":"left","pages":1,"x":0,"y":3}]"#)
+        var heights: [Int32] = [], widths: [Int32] = []
+        for step in batch {
+            guard case .scroll(let scroll) = step else { continue }
+            try scroll.run(resolve: { target in
+                switch target {
+                case .element(let index):
+                    try expect(index == 4, "the scroll resolves the observed element before each page")
+                    return (.zero, CGSize(width: 20, height: 30 + heights.count))
+                case .point(let point):
+                    try expect(point == CGPoint(x: 0, y: 3), "point scrolling preserves window-local coordinates")
+                    return (point, CGSize(width: 50, height: 60))
+                }
+            }, send: { input in
+                guard case .scroll(_, let dx, let dy) = input.operation else { throw Failure("expected scroll") }
+                heights.append(dy)
+                widths.append(dx)
+            })
+        }
+        try expect(heights == [-30, -31, 0] && widths == [0, 0, -50], "each scroll page uses the current target viewport")
         var dispatched: [String] = []
         do {
             try ActionStep.run(batch) { step in
@@ -724,6 +744,44 @@ final class SelfTest {
         release.signal()
         try rejects("capture_ended") { try group.whileRunning { throw Failure("unexpected dispatch") } }
         try expect(stopped.wait(timeout: .now() + .seconds(1)) == .success, "the current dispatch drains on stop")
+    }
+
+    private func popupSurfaces() throws {
+        let roles = [1: "AXWindow", 2: "AXMenuBar", 3: "AXMenuBarItem", 4: "AXMenu", 5: "AXMenuItem",
+                     6: "AXPopover", 7: "AXSheet", 8: "AXWindow", 9: "AXWindow", 10: "AXSheet",
+                     11: "AXButton", 12: "AXMenu", 13: "AXButton", 14: "AXList"]
+        let parents = [3: 2, 4: 3, 5: 4, 7: 1, 10: 9, 11: 8, 13: 12]
+        let scope = WindowSurfaces(window: 1, menuBar: 2, candidates: [4, 6, 7, 8, 9, 10, 12, 14], main: 1, focused: 1,
+                                   owns: { $0 < 12 || $0 == 14 }, parent: { parents[$0] }, windowOf: { _ in nil },
+                                   role: { roles[$0] }, modal: { $0 == 8 || $0 == 10 }, attached: [7], lists: [14])
+        try expect(scope.menuBar == 2 && scope.popups == [4, 6, 7, 8, 14], "the menu, popover, sheet, modal and combo list share the bound scope")
+        try expect([1,2,3,4,5,6,7,8,11,14].allSatisfy(scope.contains), "refs on each bound surface remain actionable")
+        try expect([9,10,12,13].allSatisfy { !scope.contains($0) }, "a sibling document, its sheet and foreign menus have no refs")
+        try expect(scope.scrollSurface(hit: 7, target: 1) == nil && scope.scrollSurface(hit: 6, target: 1) == nil,
+                   "a covering sheet or popover cannot receive a scroll meant for the document")
+        try expect(scope.scrollSurface(hit: 5, target: 5) == 4 && scope.scrollSurface(hit: 5, target: 4) == 4,
+                   "a menu element and its descendant resolve to the same scroll surface")
+        try expect(scope.scrollSurface(hit: 5, target: 6) == nil && scope.scrollSurface(hit: 10, target: 1) == nil &&
+                   scope.scrollSurface(hit: nil, target: 1) == nil, "an unrelated or missing hit blocks element scroll")
+        let rect = CGRect(x: 40, y: 50, width: 80, height: 50)
+        let popup = CGRect(x: 20, y: 70, width: 30, height: 50)
+        let window = WindowRow(id: 1, pid: 20, bounds: rect)
+        let rows = [stackRow(7, 20, popup, layer: 8), stackRow(1, 20, rect)]
+        let point = CGPoint(x: 30, y: 100)
+        let target = try Windows.pointerTarget(at: point, window: window, rows: rows) { [popup] }
+        try expect(target.id == 7 && target.pid == window.pid && target.layer == 8, "a point outside the document routes to its popup")
+        try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: { rows }, isWindowServer: { _ in false })
+        try rejects("window_occluded") {
+            _ = try Windows.pointerTarget(at: point, window: window, rows: [stackRow(9, 40, popup)] + rows) { [popup] }
+        }
+        try rejects("window_occluded") {
+            _ = try Windows.pointerTarget(at: point, window: window, rows: rows) { [] }
+        }
+        try rejects("window_coordinate_out_of_bounds") {
+            _ = try Windows.pointerTarget(at: point, window: window, rows: Array(rows.reversed())) { [popup] }
+        }
+        let record = Windows.metadata(window, appName: "App", bundleId: "test", bundleName: "App", title: "", focused: true)
+        try expect(record["focused"] as? Bool == true, "the AX focused window is marked in the window list")
     }
 
     private func dockIdentity() throws {

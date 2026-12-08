@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { isRecord, cloudOrigin, validId, type ActionResponse } from "@rome-os/node-core";
 import { authorizeServer, configureCaller, configureSignerCaller } from "@rome-os/node-core/auth";
 import {
@@ -39,6 +40,21 @@ async function readInput(path: string): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
+}
+
+async function saveScreenshot(path: string, body: Uint8Array): Promise<void> {
+  const part = `${path}.${randomUUID()}.part`;
+  const file = await open(part, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(body);
+    } finally {
+      await file.close();
+    }
+    await rename(part, path);
+  } finally {
+    await rm(part, { force: true });
+  }
 }
 
 function write(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<void> {
@@ -513,6 +529,13 @@ async function main(): Promise<void> {
       const { response, body } = await client.runBinary(deviceId, action, args, input);
       // A failed action leaves an existing output file unchanged.
       if (output === "-") await write(process.stdout, body);
+      else if (
+        response.ok &&
+        (action === "computer.observe" || action === "computer.act") &&
+        isRecord(response.result) &&
+        response.result.screenshot
+      )
+        await saveScreenshot(output, body);
       else if (response.ok) await writeFile(output, body);
       await write(
         output === "-" ? process.stderr : process.stdout,

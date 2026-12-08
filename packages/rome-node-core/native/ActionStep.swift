@@ -2,10 +2,25 @@ import Foundation
 
 enum ScrollDirection: String, Decodable { case up, down, left, right }
 
+struct PageScroll {
+    enum Target { case point(CGPoint), element(Int) }
+
+    let direction: ScrollDirection
+    let pages: Int
+    let target: Target
+
+    func run(resolve: (Target) throws -> (CGPoint, CGSize), send: (WindowInput) throws -> Void) throws {
+        for _ in 0..<pages {
+            let (point, viewport) = try resolve(target)
+            try send(WindowInput(scrollAt: point, direction: direction, viewport: viewport))
+        }
+    }
+}
+
 enum ActionStep: Decodable {
     case input(WindowInput)
     case element(Int, String, Request.Value?, native: Bool)
-    case scroll(ScrollDirection, Int, element: Int?, point: CGPoint?)
+    case scroll(PageScroll)
 
     struct Fields: Decodable {
         let type: String?
@@ -44,11 +59,11 @@ enum ActionStep: Decodable {
             guard let direction = args.direction, let pages = args.pages, (1...10).contains(pages) else { throw Failure("invalid_request") }
             if let element = args.element {
                 try only("element", "pages", "direction")
-                self = .scroll(direction, pages, element: element, point: nil)
+                self = .scroll(PageScroll(direction: direction, pages: pages, target: .element(element)))
             } else {
                 try only("x", "y", "pages", "direction")
                 guard let x = args.x, let y = args.y else { throw Failure("invalid_request") }
-                self = .scroll(direction, pages, element: nil, point: CGPoint(x: x, y: y))
+                self = .scroll(PageScroll(direction: direction, pages: pages, target: .point(CGPoint(x: x, y: y))))
             }
         default:
             switch args.type {

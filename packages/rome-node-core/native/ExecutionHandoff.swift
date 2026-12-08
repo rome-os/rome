@@ -59,7 +59,7 @@ extension Windows {
         default: throw Failure("method_unavailable")
         }
         let frame = try Wire.reply(request.id, result: result, image: image)
-        try checkCaptureGroup()
+        try whileCaptureRunning {}
         return frame
     }
 }
@@ -356,7 +356,12 @@ final class ExecutionHandoff: Sendable {
                 }
                 // The parent handles permission errors locally and forwards other frames unchanged.
                 var count = (permissionFailure ? UInt32.max : UInt32(windows.bindingCount)).bigEndian
-                try channel.sendNow(withUnsafeBytes(of: &count) { Data($0) } + frame)
+                let message = withUnsafeBytes(of: &count) { Data($0) } + frame
+                do { try windows.whileCaptureRunning { try channel.send(message) } }
+                catch let failure as Failure where failure.code == "capture_ended" {
+                    // The delegate writes the terminal notice. Keep the child alive
+                    // until its parent receives it and closes the private socket.
+                }
             }
         }
     }

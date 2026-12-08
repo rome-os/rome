@@ -431,3 +431,20 @@ it("validates every step before accepting a batch and pairs observation fields",
       "invalid_request",
     );
 });
+
+it("reads focused window metadata and a shared integer index space across the window, menu and popups", () => {
+  const tree = "window\n1 AXWindow {}\nmenuBar\n2 AXMenuBar {}\npopups\n3 AXSheet {}";
+  const message = { v: 1, id: "1", ok: true, result: { binding, tree, truncated: false } };
+  expect(parseResponse(message, "observe")).toEqual(message);
+  const list = { v: 1, id: "1", ok: true, result: { windows: [{ ...window, focused: true }] } };
+  expect(parseResponse(list, "windows")).toEqual(list);
+  expect(() =>
+    parseResponse({ ...list, result: { windows: [{ ...window, focused: "yes" }] } }, "windows"),
+  ).toThrow("invalid_frame");
+  expect(() =>
+    parseResponse(
+      { ...message, result: { ...message.result, tree: tree.replace("3 AXSheet", "2 AXSheet") } },
+      "observe",
+    ),
+  ).toThrow("invalid_frame");
+});

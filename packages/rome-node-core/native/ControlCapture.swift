@@ -156,7 +156,7 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
         config.showsCursor = false
         config.capturesAudio = false
         config.ignoreShadowsSingleWindow = true
-        if #available(macOS 14.2, *) { config.includeChildWindows = false }
+        Windows.includeChildren(config)
         if #available(macOS 15.0, *) { config.captureMicrophone = false }
         return config
     }

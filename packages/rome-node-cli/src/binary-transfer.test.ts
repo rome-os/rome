@@ -291,7 +291,7 @@ ComputerUseBridge.launch = (options) => launch({
     const bindings = new Map();
     const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
     const window = { window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] };
-    const tree = '1 AXWindow {"title":"private-ax-text"}';
+    const tree = ['window', '1 AXWindow {"title":"private-ax-text"}', 'menuBar','2 AXMenuBarItem {"actions":["AXPress"]}', 'popups','3 AXSheet {}','  4 AXButton {"actions":["AXPress"]}'].join("\\n");
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
       const decoder = new FrameDecoder(({ id, method, params, owner }) => () => {
@@ -313,7 +313,7 @@ ComputerUseBridge.launch = (options) => launch({
           }
           result = {windows: [9, 10, 11].map(id => {
             const held = bindings.get(id);
-            return {...window, window: id, ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
+            return {...window, window: id, ...(id === 9 && {focused:true}), ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
               ...(held && held.owner === owner && {binding: held.binding})};
           })}; break;
           case "access_status": return;
@@ -340,6 +340,12 @@ ComputerUseBridge.launch = (options) => launch({
             break;
           }
           case "act": {
+            const failed = params.steps.findIndex(step => step.type === "perform" &&
+              !([2,4].includes(step.element) && step.action === "AXPress"));
+            if (failed >= 0) {
+              socket.write(encodeFrame({v:1,id,ok:false,error:{code:"action_unavailable",completedSteps:failed}}));
+              return;
+            }
             result = { binding, dispatched: true, completedSteps: params.steps.length };
             if (params.observe) Object.assign(result, {tree, truncated:false, settled:true});
             if (params.observe?.screenshot) {
@@ -484,14 +490,39 @@ it.skipIf(process.platform === "win32")(
       { ROME_TURN_AUDIENCE: "shared", ROME_CHAT_ID: "A" },
     );
     expect(shared.code).toBe(0);
+    const privateText = "private-input-text";
     const act = {
       session,
       steps: [
-        { type: "type_text", text: "private-input-text" },
+        { type: "type_text", text: privateText },
         { type: "key_press", key: "cmd+s" },
       ],
     };
     expect(await run("act", act)).toMatchObject({ result: { session, dispatched: true } });
+    const popupSteps = [
+      { type: "perform", element: 2, action: "AXPress" },
+      { type: "perform", element: 4, action: "AXPress" },
+    ];
+    expect(await run("act", { session, steps: popupSteps, observe: true })).toMatchObject({
+      result: { completedSteps: 2, tree: expect.stringContaining("popups\n3 AXSheet") },
+    });
+    expect(
+      await run(
+        "act",
+        {
+          session,
+          steps: [
+            ...popupSteps,
+            { type: "perform", element: 4, action: "AXDelete" },
+            ...popupSteps,
+          ],
+        },
+        [],
+        1,
+      ),
+    ).toMatchObject({
+      error: { code: "action_unavailable", details: { completedSteps: 2, failedStep: 2 } },
+    });
     const withCapture = { ...act, observe: { screenshot: true } };
     expect(await run("act", withCapture, ["--output", "-"], 1)).toMatchObject({
       error: { code: "screenshot_requires_binary" },
@@ -500,6 +531,33 @@ it.skipIf(process.platform === "win32")(
       result: { completedSteps: 2, tree: expect.stringContaining("AXWindow"), settled: true },
     });
     expect(await readFile(join(f.root, "after.png"))).toEqual(png);
+    const badCapture = {
+      ...withCapture,
+      steps: [{ type: "perform", element: 4, action: "AXDelete" }],
+    };
+    expect(await run("act", badCapture, ["--output", "after.png"], 1)).toMatchObject({
+      error: { code: "action_unavailable" },
+    });
+    expect(await readFile(join(f.root, "after.png"))).toEqual(png);
+    const directory = join(f.root, "capture-directory");
+    await mkdir(directory);
+    const rejected = await f.cli(
+      [
+        "device",
+        "run",
+        f.deviceA,
+        "computer.observe",
+        "--args",
+        JSON.stringify({ session, screenshot: true }),
+        "--output",
+        directory,
+      ],
+      undefined,
+      { ROME_CHAT_ID: "A" },
+    );
+    expect(rejected.code).toBe(1);
+    expect(await readdir(directory)).toEqual([]);
+    expect((await readdir(f.root)).filter((name) => name.endsWith(".part"))).toEqual([]);
     expect(await run("unbind", { session })).toMatchObject({ result: { session, released: true } });
     expect(await run("observe", { session }, [], 1)).toMatchObject({
       error: { code: "session_expired", message: expect.stringContaining("computer.bind") },
@@ -556,7 +614,8 @@ it.skipIf(process.platform === "win32")(
       for (const log of [host, caller]) {
         expect(log).toContain("type_text");
         for (const secret of [
-          act.text,
+          privateText,
+          "cmd+s",
           "private-window-name",
           "private-ax-text",
           png.toString("base64"),
