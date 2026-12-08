@@ -275,7 +275,7 @@ describe("the Concierge agent", () => {
     for (const text of [
       "it reads memory, the chat's instructions and the Charter itself",
       "Write a faithful, self-contained handoff of the guardian's request, in their language",
-      "Include context the agent needs but does not already have, preserving the guardian's scope, constraints and decisions",
+      "Include context the agent needs but does not already have, such as the paths of files they attached, preserving the guardian's scope, constraints and decisions",
       "Leave implementation choices to the agent unless a method or sequence is required",
       "Distinguish material assumptions from established facts; clarify only when getting one wrong would materially change the work",
     ])
