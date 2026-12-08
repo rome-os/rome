@@ -423,6 +423,7 @@ import { ConnectionMessages } from "./chats/answering/listener.js";
 import {
   createCodexImageGenerationProvider,
   createImageGenerationService,
+  createRomeCreditsImageProvider,
 } from "./capabilities/image-generation/index.js";
 import {
   buildRuntimeStatusEntries,
@@ -1427,6 +1428,7 @@ async function main() {
     const origin = getRomeCloudOrigin();
     return credentialId && origin ? { credentialId, bearer: cloudBearer, origin } : null;
   };
+  const romeCreditsImages = createRomeCreditsImageProvider({ caller: romeCloudAccess });
   const usageAttribution = new UsageAttributionResolver(
     {
       getSession: (id) => webchatRepo.getSession(id),
@@ -2216,14 +2218,16 @@ async function main() {
     // worker gets a NotifyServiceProxy.
     notify: callerNotifyService(notifyClient, privateOwnerOfChat),
     // Image generation capability: provider-neutral registry the generate_image
-    // action consumes. Codex is the only provider today; its report reads
-    // the same model accounts the model resolver gates on.
+    // action consumes. The guardian's ChatGPT login comes first, and its report
+    // reads the same model accounts the model resolver gates on. Rome credits
+    // pay when that login cannot.
     imageGeneration: createImageGenerationService({
       providers: [
         createCodexImageGenerationProvider({
           agentRunner,
           getCodexReport: () => modelAccounts.read().openai,
         }),
+        romeCreditsImages,
       ],
     }),
   };
@@ -2949,6 +2953,7 @@ async function main() {
         systemUpgrade: systemUpgradeService,
         feedback: feedbackClient,
         cloudProfile: cloudProfileClient,
+        romeCreditsImages,
       }),
     },
   );

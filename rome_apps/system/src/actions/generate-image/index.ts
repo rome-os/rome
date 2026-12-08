@@ -286,7 +286,7 @@ async function generateBatch(
 
 /**
  * Creates the generate_image action: hands each prompt to the image generation
- * capability (which picks a connected provider — Codex today), then saves the
+ * capability (which picks a provider that can serve it), then saves the
  * returned image under the projects root so both channels (send_message
  * attachments) and the dashboard (asset URL) can serve it.
  *

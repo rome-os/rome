@@ -6,6 +6,7 @@ function makeCalls(overrides: Partial<InstanceWorkerCallsDeps> = {}) {
     systemUpgrade: { checkAndOffer: rs.fn() },
     feedback: { send: rs.fn() },
     cloudProfile: { get: rs.fn() },
+    romeCreditsImages: { generate: rs.fn() },
     ...overrides,
   } as unknown as InstanceWorkerCallsDeps);
 }
@@ -46,5 +47,27 @@ describe("system.upgrade.checkAndOffer and cloudProfile.get", () => {
     });
     expect(await calls["system.upgrade.checkAndOffer"](undefined)).toEqual({ kind: "up_to_date" });
     expect(await calls["cloudProfile.get"](undefined)).toEqual({ kind: "ok", profile: {} });
+  });
+});
+
+describe("romeCredits.generateImage", () => {
+  it("hands the prompt and input images to the provider and returns its result", async () => {
+    const generate = rs.fn(async () => ({ status: "unavailable", reason: "r", remedy: "m" }));
+    const calls = makeCalls({ romeCreditsImages: { generate } as never });
+    const params = { prompt: "a red fox", inputImagePaths: ["/tmp/a.png"] };
+    expect(await calls["romeCredits.generateImage"](params)).toEqual({
+      status: "unavailable",
+      reason: "r",
+      remedy: "m",
+    });
+    expect(generate).toHaveBeenCalledWith(params);
+  });
+  it("rejects a call with no prompt", async () => {
+    const generate = rs.fn();
+    const calls = makeCalls({ romeCreditsImages: { generate } as never });
+    await expect(calls["romeCredits.generateImage"]({})).rejects.toThrow(
+      "romeCredits.generateImage: invalid params",
+    );
+    expect(generate).not.toHaveBeenCalled();
   });
 });
