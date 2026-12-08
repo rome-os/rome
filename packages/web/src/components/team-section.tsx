@@ -4,15 +4,7 @@ import {
   type TeamInviteResult,
 } from "@rome/api-types/dashboard-access";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Check,
-  Link2,
-  Mail,
-  MoreHorizontal,
-  RefreshCw,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { Check, Link2, Mail, MoreHorizontal, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
