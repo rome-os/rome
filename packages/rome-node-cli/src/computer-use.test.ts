@@ -119,5 +119,25 @@ it("omits window actions from Mac caller help and refuses them before connecting
     details: { code: "computer_use_local_caller" },
     message: expect.stringContaining("Rome instance"),
   });
-  expect(run(["help", "device", "run"], undefined, "linux").stdout).toContain("computer.windows");
+});
+
+it("explains window sessions in instance caller help", () => {
+  const help = run(["help", "device", "run"], undefined, "linux");
+  expect(help.status).toBe(0);
+  for (const op of ["windows", "bind", "observe", "act", "unbind"])
+    expect(help.stdout).toContain(`computer.${op}`);
+  for (const term of [
+    "when done",
+    "3 minutes idle",
+    "interrupted   Every session ended",
+    "Decide whether to bind again or go on another way",
+    "stale",
+    "blocked",
+    "unavailable",
+    "action_outcome_unknown, observe",
+    "--output window.png",
+    '"steps":[{"type":"key_press","key":"cmd+s"}]',
+  ])
+    expect(help.stdout).toContain(term);
+  expect(help.stdout).not.toMatch(/actionId|binding|stopped|Resume|busy|30 minutes/);
 });

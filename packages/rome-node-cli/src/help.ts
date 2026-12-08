@@ -34,25 +34,36 @@ Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 const windowCommands =
   process.platform === "darwin"
     ? ""
-    : `On a Mac with Window Control (no approval; the first call starts the helper):
-  computer.windows   List windows. Optional {application}.
-  computer.bind      Bind a window: {window}. Returns {binding}.
-  computer.observe   Read a bound window: {binding, element?, screenshot?}. For a
-                     screenshot add --output FILE: the PNG goes to FILE, at most
-                     1568 pixels on its longest edge.
-  computer.act       Act on a bound window: {binding, actionId, action, ...}. Use a
-                     new UUID actionId per action. device describe lists the fields.
-  computer.unbind    Release a binding: {binding}.
-  Every call answers at once. stopped: the person pressed Stop on the Mac, and
-  nothing runs until they press Resume in its menu bar. needs_system_permission:
-  error.details.missing names the macOS permissions to grant. busy: another Rome
-  is using the Mac. A session ends after 30 minutes without a window call.
+    : `From the Rome instance, control windows on a Mac with Window Control:
+  computer.windows   List windows. Optional {application}. Ownership is free, mine or other.
+  computer.bind      Open a session with {window}. Returns {session, window}.
+  computer.observe   Read {session, element?, screenshot?}. Each tree line has an element number.
+  computer.act       Send {session, steps, observe?}. Run 1–32 steps in order.
+                     Set observe to true to wait for the window to settle and read it.
+                     Steps have a type: click, set_value, type_text, key_press,
+                     scroll, drag or perform. Use device describe for their fields.
+                     Use perform only for an action listed on the observed element.
+  computer.unbind    Release {session} when done. Sessions also end after 3 minutes idle.
+
+  Core supplies the chat through ROME_CHAT_ID. Use the session returned to this chat.
+  For a screenshot, set screenshot to true in observe and pass --output FILE for the PNG
+  (at most 1568 pixels on its longest edge).
+  Follow the refusal message. details.code gives the specific reason.
+    interrupted   Every session ended. Decide whether to bind again or go on another way.
+    stale         Observe again for a current element or bind the window again.
+    blocked       Choose an allowed window or ask the person to clear the obstruction.
+    unavailable   Check the device or permissions named in the message.
+  For needs_system_permission, details.missing names the grants to request.
+  After action_outcome_unknown, observe before deciding whether to send more input.
 
 `;
 const windowExample =
   process.platform === "darwin"
     ? ""
-    : `  rome-node device run <device-id> computer.observe --args '{"binding":"<binding>","screenshot":true}' --output window.png
+    : `  rome-node device run <device-id> computer.bind --args '{"window":9}'
+  rome-node device run <device-id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
+  rome-node device run <device-id> computer.act --args '{"session":"s1","steps":[{"type":"key_press","key":"cmd+s"}],"observe":true}'
+  rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 `;
 
 const commands: Record<string, string> = {
