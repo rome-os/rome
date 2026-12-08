@@ -722,6 +722,7 @@
     "discordApp": {
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
+      "blurbDetail": "Add it to a server, then @mention it.",
       "add": "Add to server",
       "remove": "Remove",
       "removing": "Removing…",
