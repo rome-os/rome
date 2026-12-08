@@ -48,11 +48,16 @@
 
 ### Chosen
 
+- **The agent uses the same Rome Node command for window control as for other device actions.** Its shell can run that command directly. Core keeps no session table or approval cards. The Mac owns the window sessions.
+
 - **One helper serves a macOS user.** The Mac app and Rome Node share a verified copy. Only a higher build replaces it, so starting an older host preserves the installed build.
 - **The host starts the helper on demand.** It uses `launchctl kickstart`. The helper exits once idle, so an unused host can stay connected without keeping the helper running.
 - **The helper checks the local user's identity.** Its socket directory belongs to that user with mode 0700, and the helper checks the peer's user ID.
 
 ### Decided against
+
+- **Routing window calls through a Core tool would duplicate the device command.** A check on the chat, turn or role in that tool could be bypassed through the command. The command also supports binary output for screenshots.
+- **Deferring a turn until the Mac becomes available would leave it waiting for an event.** An offline Mac or a missing permission returns a refusal that the agent can handle in the current turn.
 
 - **Asking the person to approve each chat or app would add a second approval on the Mac.** The device switch and macOS grants express the person's choice for remote access.
 - **A separate pause after capture ends would require another control to lift it.** Stop Sharing ends current sessions. The device switch holds across later calls.
