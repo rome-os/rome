@@ -44,6 +44,7 @@ describe("AgentSession events loop", () => {
   let repository: DrizzleSessionRepository;
   let nextRun: () => AsyncIterable<AgentEvent | ModelSessionEvent>;
   let opened: ModelSession[];
+  let toolChats: (string | undefined)[];
   let closeCalls: number;
   let codexManager: CodexAppServerManager | undefined;
   // Whether the provider's event stream throws after its first event.
@@ -71,6 +72,7 @@ describe("AgentSession events loop", () => {
     testDb = createTestDb();
     repository = new DrizzleSessionRepository(testDb.db);
     opened = [];
+    toolChats = [];
     closeCalls = 0;
     codexManager = undefined;
     streamBreaks = false;
@@ -78,6 +80,7 @@ describe("AgentSession events loop", () => {
       id: "openai",
       builtinTools: new Set<string>(),
       openSession: async (params) => {
+        toolChats.push(params.config.env?.ROME_CHAT_ID);
         const bindingManager = codexManager;
         const thread = await bindingManager?.openThread(
           { model: params.config.model },
@@ -157,6 +160,14 @@ describe("AgentSession events loop", () => {
     testDb.close();
     await rm(directory, { recursive: true, force: true });
     rs.restoreAllMocks();
+  });
+
+  it("reopens a warm provider thread when the next opener changes or clears its chat", async () => {
+    for (const chat of ["first", "second", undefined]) {
+      const session = await manager.open(key, { toolEnv: { ROME_CHAT_ID: chat } });
+      session.release();
+    }
+    expect(toolChats).toEqual(["first", "second", undefined]);
   });
 
   it("closes the model session and ends the turn with the real error", async () => {

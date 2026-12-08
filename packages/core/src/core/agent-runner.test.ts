@@ -920,6 +920,12 @@ describe("AgentRunner", () => {
         );
 
         expect(turns).toEqual([{ romeSessionId: "child-chat", romeSessionType: "subagent" }]);
+        expect(manager.resume).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            toolEnv: expect.objectContaining({ ROME_CHAT_ID: "child-chat" }),
+          }),
+        );
         const roles = (await repo.getMessages("child-chat")).map((m) => m.role);
         expect(roles).toContain("user");
       } finally {

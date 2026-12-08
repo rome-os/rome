@@ -288,26 +288,43 @@ ComputerUseBridge.launch = (options) => launch({
     writeFileSync(${JSON.stringify(join(root, "helper-state-path"))}, stateDir);
     const bootstrap = JSON.parse(readFileSync(join(stateDir, "bootstrap.json"), "utf8"));
     const instance = randomUUID();
-    const binding = randomUUID();
+    const bindings = new Map();
     const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
     const window = { window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] };
     const tree = { ref: "ref", title: "private-ax-text", role: "AXWindow", actions: [], children: [] };
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
-      const decoder = new FrameDecoder(({ id, method, params }) => () => {
+      const decoder = new FrameDecoder(({ id, method, params, owner }) => () => {
         let result;
         let body;
+        const binding = params?.binding;
         switch (method) {
           case "hello": {
             const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
             if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { sessionApi: 2, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 3, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
-          case "windows": result = { windows: [window] }; break;
+          case "windows": result = {windows: [9, 10, 11].map(id => {
+            const held = bindings.get(id);
+            return {...window, window: id, ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
+              ...(held && held.owner === owner && {binding: held.binding})};
+          })}; break;
           case "access_status": return;
-          case "bind": result = { binding, window }; break;
-          case "unbind": result = { binding, released: true }; break;
+          case "bind": {
+            const held = bindings.get(params.window);
+            if (held && held.owner !== owner) {
+              socket.write(encodeFrame({v:1,id,ok:false,error:{code:"window_in_use"}}));
+              return;
+            }
+            const binding = held?.binding ?? randomUUID();
+            bindings.set(params.window, {owner, binding});
+            result = {binding, window:{...window, window:params.window}};
+            break;
+          }
+          case "unbind":
+            for (const [id, held] of bindings) if (held.binding === binding) bindings.delete(id);
+            result = { binding, released: true }; break;
           case "observe": {
             result = { binding, tree, truncated: false };
             if (params.screenshot) {
@@ -372,21 +389,34 @@ it.skipIf(process.platform === "win32")(
       "computer.request_access",
     );
     await expect(access(optInPath)).rejects.toMatchObject({ code: "ENOENT" });
-    const run = async (action: string, args: unknown = {}, flags: string[] = [], code = 0) => {
-      const reply = await f.cli([
-        "device",
-        "run",
-        f.deviceA,
-        `computer.${action}`,
-        "--args",
-        JSON.stringify(args),
-        ...flags,
-      ]);
+    const run = async (
+      action: string,
+      args: unknown = {},
+      flags: string[] = [],
+      code = 0,
+      chat = "A",
+    ) => {
+      const reply = await f.cli(
+        [
+          "device",
+          "run",
+          f.deviceA,
+          `computer.${action}`,
+          "--args",
+          JSON.stringify(args),
+          ...flags,
+        ],
+        undefined,
+        { ROME_CHAT_ID: chat },
+      );
       expect(reply.code).toBe(code);
       return JSON.parse(reply.stdout.toString());
     };
     // The first window call starts the helper. Nobody approves it.
-    expect(await run("windows")).toMatchObject({ result: { windows: [{ window: 9 }] } });
+    expect((await run("windows")).result.windows[0]).toMatchObject({
+      window: 9,
+      ownership: "free",
+    });
     expect(JSON.parse(await readFile(optInPath, "utf8"))).toMatchObject({
       version: 1,
       optedIn: true,
@@ -395,6 +425,30 @@ it.skipIf(process.platform === "win32")(
     const {
       result: { session },
     } = await run("bind", { window: 9 });
+    expect((await run("windows")).result.windows[0]).toMatchObject({ ownership: "mine", session });
+    const foreign = (await run("windows", {}, [], 0, "B")).result.windows[0];
+    expect(foreign.ownership).toBe("other");
+    expect(foreign).not.toHaveProperty("session");
+    expect(
+      await run("observe", { session, screenshot: true }, ["--output", "denied.png"], 1, "B"),
+    ).toMatchObject({
+      error: { kind: "stale", details: { code: "session_expired" } },
+    });
+    await expect(access(join(f.root, "denied.png"))).rejects.toMatchObject({ code: "ENOENT" });
+    const forged = await f.cli(
+      [
+        "device",
+        "run",
+        f.deviceA,
+        "computer.observe",
+        "--args",
+        JSON.stringify({ session, chat: "A" }),
+      ],
+      undefined,
+      { ROME_CHAT_ID: "B" },
+    );
+    expect(forged.code).toBe(1);
+    expect(forged.stderr).toContain("ROME_CHAT_ID");
     const approved = await f.cli(["device", "describe", f.deviceA]);
     expect(JSON.parse(approved.stdout.toString())).toMatchObject({
       result: { capabilities: [{ id: "computer_use", state: "on", optedIn: true }] },
@@ -413,7 +467,7 @@ it.skipIf(process.platform === "win32")(
     const shared = await f.cli(
       ["device", "run", f.deviceA, "computer.observe", "--args", JSON.stringify({ session })],
       undefined,
-      { ROME_TURN_AUDIENCE: "shared" },
+      { ROME_TURN_AUDIENCE: "shared", ROME_CHAT_ID: "A" },
     );
     expect(shared.code).toBe(0);
     const act = { session, action: "type_text", text: "private-input-text" };

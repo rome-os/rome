@@ -40,18 +40,21 @@ extension Windows {
         let result: [String: Any]
         var image: Wire.Image?
         switch request.method {
-        case "windows": result = try list(application: args?.application)
+        case "windows": result = try list(application: args?.application, owner: request.owner)
         case "bind":
             guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
-            result = try bind(id)
+            result = try bind(id, owner: request.owner)
         case "unbind":
             guard let id = args?.binding else { throw Failure("invalid_request") }
+            try requireOwner(request.owner, binding: id)
             result = try unbind(id)
         case "observe":
             guard let id = args?.binding else { throw Failure("invalid_request") }
+            try requireOwner(request.owner, binding: id)
             (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
         case "act":
             guard let args, let id = args.binding, let action = args.action else { throw Failure("invalid_request") }
+            try requireOwner(request.owner, binding: id)
             // An element ref picks the Accessibility action; without one, the action is pointer or keyboard input.
             if let ref = args.element {
                 guard ["click", "set_value"].contains(action), args.x == nil, args.y == nil, args.button == nil,

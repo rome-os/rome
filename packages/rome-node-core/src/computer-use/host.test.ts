@@ -279,11 +279,59 @@ it("returns the open session when a bound window is bound again", async () => {
   mock.launch.mockResolvedValue(helper);
   const f = executor();
   const session = await f.bind();
-  expect(await f.json("computer.bind", { window: 1 }, other)).toMatchObject({
+  expect(await f.json("computer.bind", { window: 1 }, peer)).toMatchObject({
     ok: true,
     result: { session, window: { window: 1 } },
   });
-  expect(helper.bind).toHaveBeenCalledTimes(1);
+  expect(helper.bind).toHaveBeenCalledTimes(2);
+});
+
+it("isolates sessions by instance and chat while allowing several windows", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const bind = async (window: number, chat: string, from = peer) =>
+    (await f.json("computer.bind", { window, chat }, from))!;
+  const a = (await bind(1, "A")).result.session;
+  const b = (await bind(2, "B")).result.session;
+  expect((await bind(1, "A")).result.session).toBe(a);
+  expect(await bind(1, "B")).toMatchObject(error("window_in_use"));
+  expect(await bind(1, "A", other)).toMatchObject(error("window_in_use"));
+  helper.windows.mockImplementation(
+    async (_application?: string, options?: { owner?: string }) => ({
+      windows: [
+        {
+          ...window,
+          bounds: [...window.bounds],
+          ...(options?.owner === JSON.stringify([peer, "A"])
+            ? { ownership: "mine" as const, binding: nativeId }
+            : { ownership: "other" as const }),
+        },
+      ],
+    }),
+  );
+  expect(await f.json("computer.windows", { chat: "A" })).toMatchObject({
+    result: { windows: [{ ownership: "mine", session: a }] },
+  });
+  const listed = (await f.json("computer.windows", { chat: "B" }))!;
+  expect(listed).toMatchObject({ result: { windows: [{ ownership: "other" }] } });
+  expect(JSON.stringify(listed)).not.toContain(a);
+  for (const [action, args] of [
+    ["observe", { session: a }],
+    ["act", input(a)],
+    ["unbind", { session: a }],
+  ] as const) {
+    for (const [from, chat] of [
+      [peer, "B"],
+      [other, "A"],
+      [peer, undefined],
+    ] as const)
+      expect(await f.json("computer." + action, { ...args, chat }, from)).toMatchObject({
+        error: { kind: "stale", code: "session_expired", details: { code: "session_expired" } },
+      });
+  }
+  expect(await f.json("computer.unbind", { session: a, chat: "A" })).toMatchObject({ ok: true });
+  expect(await f.json("computer.observe", { session: b, chat: "B" })).toMatchObject({ ok: true });
 });
 
 it("ends a session whose window the helper no longer holds", async () => {
@@ -335,7 +383,7 @@ it("runs calls from two Rome instances one after the other, with no busy", async
   expect(order).toEqual(["windows:start", "windows:end", "bind:start", "bind:end"]);
   expect(mock.launch).toHaveBeenCalledTimes(1);
   const session = bound!.result.session;
-  expect(await f.json("computer.act", input(session), peer)).toMatchObject({ ok: true });
+  expect(await f.json("computer.act", input(session), other)).toMatchObject({ ok: true });
 });
 
 it("refuses a session call before the helper started with session_expired", async () => {
@@ -641,11 +689,14 @@ it("refuses actionId and the removed actions as invalid_request", async () => {
   expect(await f.json("computer.act", { session, action: "click", element: "e1" })).toMatchObject({
     ok: true,
   });
-  expect(helper.act).toHaveBeenLastCalledWith({
-    binding: nativeId,
-    action: "click",
-    element: "e1",
-  });
+  expect(helper.act).toHaveBeenLastCalledWith(
+    {
+      binding: nativeId,
+      action: "click",
+      element: "e1",
+    },
+    { owner: JSON.stringify([peer, null]) },
+  );
 });
 
 it("names the occluding app in the device response and carries its metadata", async () => {

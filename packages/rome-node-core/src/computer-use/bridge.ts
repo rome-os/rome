@@ -21,6 +21,7 @@ import {
 const MAX_UNANSWERED_REQUESTS = 256;
 
 export interface RequestOptions {
+  owner?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -136,7 +137,7 @@ export class ComputerUseBridge {
           proof: createProof(context, "host"),
           locale: options.locale,
           includeAccess: options.includeAccess,
-          sessionApi: 2,
+          sessionApi: 3,
         },
         { timeoutMs: handshakeTimeout },
         ({ instance, helperPid, helperProof }) => {
@@ -145,7 +146,7 @@ export class ComputerUseBridge {
         },
       );
       secret.fill(0);
-      if (result.sessionApi !== 2) throw new ComputerUseError("unsupported_version");
+      if (result.sessionApi !== 3) throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
@@ -307,7 +308,11 @@ export class ComputerUseBridge {
 
     const id = String(++this.#lastId);
     const request = makeRequest(id, method, params);
-    const frame = encodeFrame(method === "act" ? { ...request, includeOccluder: true } : request);
+    const frame = encodeFrame({
+      ...request,
+      ...(method === "act" && { includeOccluder: true }),
+      ...(options?.owner && { owner: options.owner }),
+    });
     return new Promise((resolve, reject) => {
       const pending: PendingRequest & { finish?: (reply: Reply<M> | ComputerUseError) => void } = {
         receiveMetadata: (message) => {

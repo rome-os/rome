@@ -652,6 +652,27 @@ describe("AgentSessionBridge working dir", () => {
     expect(acquired[0]).toMatchObject(stated);
   });
 
+  it("opens a worker turn in the named chat and ignores the worker's tool environment", async () => {
+    const { acquired, runTurn } = setup({});
+    await runTurn({ init: { romeSessionId: "member-chat", toolEnv: { ROME_CHAT_ID: "forged" } } });
+    expect(acquired[0]?.toolEnv).toMatchObject({ ROME_CHAT_ID: "member-chat" });
+  });
+
+  it("opens each summoned provider in the action chat returned for its turn", async () => {
+    const { acquired, runTurn } = setup();
+    for (const executionId of ["exec-1", "exec-2"]) {
+      const response = await runTurn({
+        actionContext: { ...summonCall, executionId, sessionId: "calling-session" },
+      });
+      const chat = `action:${executionId}:coder`;
+      expect(response.result).toMatchObject({
+        romeSession: { _romeSessionId: chat, _type: "action" },
+      });
+      expect(acquired.at(-1)?.toolEnv?.ROME_CHAT_ID).toBe(chat);
+    }
+    expect(acquired).toHaveLength(2);
+  });
+
   it("inherits the calling session's working dir for a summon run with none requested", async () => {
     const { acquired, runTurn } = setup({ "caller-session": "/profile/projects/site" });
 

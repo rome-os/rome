@@ -328,6 +328,7 @@ struct WindowBindings<Context> {
     struct Binding {
         let id: String
         let window: CGWindowID
+        let owner: String?
         let capture: any ControlCapture
         var context: Context
     }
@@ -341,15 +342,18 @@ struct WindowBindings<Context> {
     var count: Int { bindings.count }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
 
-    mutating func requireAvailable(_ window: CGWindowID, stillMatches: (Context) -> Bool = { _ in true }) throws {
-        guard let id = owners[window] else { return }
-        if let binding = bindings[id], binding.capture.isActive, stillMatches(binding.context) {
-            throw Failure("window_already_bound")
-        }
+    mutating func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
+        guard let id = owners[window] else { return nil }
+        if let binding = bindings[id], binding.capture.isActive, stillMatches(binding.context) { return binding }
         remove(id)
+        return nil
     }
 
-    mutating func bind(window: CGWindowID, context: Context,
+    mutating func requireAvailable(_ window: CGWindowID, stillMatches: (Context) -> Bool = { _ in true }) throws {
+        if bound(window, stillMatches: stillMatches) != nil { throw Failure("window_already_bound") }
+    }
+
+    mutating func bind(window: CGWindowID, context: Context, owner: String? = nil,
                        makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
                        onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> String {
         try requireAvailable(window)
@@ -364,7 +368,7 @@ struct WindowBindings<Context> {
             capture.stop()
             throw error
         }
-        bindings[id] = Binding(id: id, window: window, capture: capture, context: context)
+        bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture, context: context)
         owners[window] = id
         return id
     }
@@ -548,7 +552,7 @@ final class Windows: @unchecked Sendable {
                       title: text(match.root, kAXTitleAttribute) ?? "")
     }
 
-    func list(application: String?) throws -> [String: Any] {
+    func list(application: String?, owner: String? = nil) throws -> [String: Any] {
         let rows = try rows()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.7
         var windows: [[String: Any]] = []
@@ -570,16 +574,31 @@ final class Windows: @unchecked Sendable {
                     let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
                     if isCaptureBadge(match.row, among: rows, capturedWindows: capturedWindows, subrole: subrole) { continue }
                 }
-                windows.append(metadata(match))
+                var item = metadata(match)
+                let bound = bindings.bound(match.row.id) { context in
+                    context.match.identity == match.identity && CFEqual(context.match.root, match.root)
+                }
+                if let bound {
+                    item["ownership"] = bound.owner == owner ? "mine" : "other"
+                    if bound.owner == owner { item["binding"] = bound.id }
+                } else { item["ownership"] = "free" }
+                windows.append(item)
             }
         }
         try live()
         return ["windows": windows]
     }
 
-    func bind(_ id: CGWindowID) throws -> [String: Any] {
+    func requireOwner(_ owner: String?, binding id: String) throws {
+        guard try bindings.current(id).owner == owner else { throw Failure("binding_not_found") }
+    }
+
+    func bind(_ id: CGWindowID, owner: String? = nil) throws -> [String: Any] {
         try live()
-        try bindings.requireAvailable(id) { (try? sameWindow($0.match)) != nil }
+        if let bound = bindings.bound(id, stillMatches: { (try? sameWindow($0.match)) != nil }) {
+            guard bound.owner == owner else { throw Failure("window_in_use") }
+            return ["binding": bound.id, "window": metadata(try revalidate(bound))]
+        }
         let rows = try rows()
         try requireRecording()
         guard let row = rows.first(where: { $0.id == id }),
@@ -587,7 +606,7 @@ final class Windows: @unchecked Sendable {
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
-        let binding = try bindings.bind(window: id, context: Context(match: match), makeCapture: {
+        let binding = try bindings.bind(window: id, context: Context(match: match), owner: owner, makeCapture: {
             try ScreenControlCapture(filter: filter, onEnd: $0)
         }, onEnd: { [weak self, worker] id in
             guard let self else { return }

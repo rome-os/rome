@@ -28,6 +28,7 @@ const wireErrorCodes = [
   "busy",
   "window_unavailable",
   "window_already_bound",
+  "window_in_use",
   "window_coordinate_out_of_bounds",
   "window_focus_unavailable",
   "window_occluded",
@@ -185,7 +186,9 @@ export interface Results {
   hello: HelperIdentity & SessionGrant;
   access_status: HelperAccess;
   open_permission_guide: HelperAccess;
-  windows: { windows: WindowRecord[] };
+  windows: {
+    windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
+  };
   bind: { binding: string; window: WindowRecord };
   unbind: { binding: string; released: true };
   observe: {
@@ -438,7 +441,17 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     (result.access === undefined || isHelperAccess(result.access)),
   access_status: isHelperAccess,
   open_permission_guide: isHelperAccess,
-  windows: ({ windows }) => Array.isArray(windows) && windows.every(isWindow),
+  windows: ({ windows }) =>
+    Array.isArray(windows) &&
+    windows.every(
+      (w) =>
+        isWindow(w) &&
+        isObject(w) &&
+        (w.ownership === "mine"
+          ? isUuid(w.binding)
+          : (w.ownership === undefined || w.ownership === "free" || w.ownership === "other") &&
+            w.binding === undefined),
+    ),
   bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
   observe: ({ binding, tree, truncated, screenshot }) =>

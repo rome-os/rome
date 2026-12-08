@@ -9,7 +9,7 @@ export type ActionResponse =
   | {
       type: "response";
       ok: false;
-      error: { code: string; message: string; details?: Record<string, unknown> };
+      error: { code: string; message: string; kind?: string; details?: Record<string, unknown> };
     };
 
 /** Response of a binary request. The body holds output bytes and is empty for every failure. */
@@ -22,8 +22,13 @@ export function actionError(
   code: string,
   message: string,
   details?: Record<string, unknown>,
+  kind?: string,
 ): ActionResponse {
-  return { type: "response", ok: false, error: { code, message, ...(details && { details }) } };
+  return {
+    type: "response",
+    ok: false,
+    error: { code, message, ...(kind && { kind }), ...(details && { details }) },
+  };
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -44,6 +49,7 @@ export function parseResponse(value: unknown): ActionResponse | null {
       value.error.code,
       value.error.message,
       isRecord(value.error.details) ? value.error.details : undefined,
+      typeof value.error.kind === "string" ? value.error.kind : undefined,
     );
   return null;
 }

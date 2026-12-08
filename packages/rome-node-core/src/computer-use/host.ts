@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { actionError, type ActionResponse, type BinaryActionResult } from "../actions.js";
+import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
+import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
 import {
@@ -66,6 +67,8 @@ const errorMessages: Partial<Record<ComputerUseError["code"], string>> = {
   computer_use_unsupported_platform: "The Computer Use Helper requires macOS.",
   computer_use_helper_missing: "The Computer Use Helper is missing from this Mac.",
   unsupported_version: "Update the Mac helper and the device host to use window sessions.",
+  window_in_use:
+    "Another chat holds this window. Choose a free window or wait for its session to end.",
   session_expired: "This session ended. Bind the window again with computer.bind.",
   too_many_sessions: `${MAX_SESSIONS} windows are bound on this Mac. Unbind one you no longer use.`,
   action_outcome_unknown:
@@ -120,6 +123,7 @@ interface HostDeps extends HelperOptions {
 
 /** The running helper. It lives while a session is open, or briefly before the first bind. */
 interface Helper {
+  idleSince?: number;
   bridge: Bridge;
   appPath: string;
   access: HelperAccess;
@@ -129,6 +133,7 @@ interface Helper {
 
 /** One bound window. */
 interface Session {
+  owner: string;
   deadline?: number;
   binding: string;
   window: Results["bind"]["window"];
@@ -137,7 +142,7 @@ interface Session {
 
 interface Operation {
   usage: string;
-  run: (args: unknown, binary: boolean) => Promise<BinaryActionResult>;
+  run: (args: unknown, binary: boolean, owner: string) => Promise<BinaryActionResult>;
 }
 
 interface PreparedOperation {
@@ -147,6 +152,7 @@ interface PreparedOperation {
 
 export class ComputerUseHost {
   private helper?: Helper;
+  private readonly windowSessions = new Map<number, string>();
   private readonly sessions = new Map<string, Session>();
   /** Window calls run one at a time, in arrival order, whichever Rome instance sends them. */
   private queue: Promise<void> = Promise.resolve();
@@ -198,30 +204,51 @@ export class ComputerUseHost {
   private readonly operations = {
     "computer.windows": {
       usage: "{application?}. List windows, optionally filtered by application.",
-      run: async (input) => {
+      run: async (input, _binary, owner) => {
         const args = requestParams("windows", input);
-        return this.call(true, async (helper) =>
-          success(await helper.bridge.windows(args?.application)),
-        );
+        return this.call(true, async (helper) => {
+          const { windows } = await helper.bridge.windows(args?.application, { owner });
+          this.check(helper);
+          return success({
+            windows: windows.map(({ binding, ownership, ...window }) => {
+              const id = this.windowSessions.get(window.window);
+              const held = id ? this.sessions.get(id) : undefined;
+              if (ownership === "mine" && held?.binding === binding && held?.owner === owner)
+                return { ...window, ownership, session: id };
+              return {
+                ...window,
+                ownership: ownership === "mine" ? "other" : (ownership ?? "free"),
+              };
+            }),
+          });
+        });
       },
     },
     "computer.bind": {
       usage:
         "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
-      run: async (input) => {
+      run: async (input, _binary, owner) => {
         const { window } = requestParams("bind", input);
         return this.call(true, async (helper) => {
-          for (const [id, session] of this.sessions) {
-            if (session.window.window !== window) continue;
-            this.touch(id, session);
-            return success({ session: id, window: session.window });
-          }
-          if (this.sessions.size >= MAX_SESSIONS) throw new ComputerUseError("too_many_sessions");
-          const bound = await helper.bridge.bind(window);
+          const previousId = this.windowSessions.get(window);
+          const previous = previousId ? this.sessions.get(previousId) : undefined;
+          if (!previous && this.sessions.size >= MAX_SESSIONS)
+            throw new ComputerUseError("too_many_sessions");
+          // The helper revalidates the process and AX root even when the window number is known.
+          const bound = await helper.bridge.bind(window, { owner });
           this.check(helper);
+          if (previous && previousId) {
+            if (previous.binding === bound.binding) {
+              if (previous.owner !== owner) throw new ComputerUseError("window_in_use");
+              this.touch(previousId, previous);
+              return success({ session: previousId, window: bound.window });
+            }
+            this.forget(previousId, previous);
+          }
           const id = "s" + randomBytes(12).toString("base64url");
-          const session: Session = { binding: bound.binding, window: bound.window };
+          const session: Session = { owner, binding: bound.binding, window: bound.window };
           this.sessions.set(id, session);
+          this.windowSessions.set(window, id);
           this.touch(id, session);
           return success({ session: id, window: bound.window });
         });
@@ -229,12 +256,12 @@ export class ComputerUseHost {
     },
     "computer.unbind": {
       usage: "{session}. Close the session when you are done with its window.",
-      run: async (input) => {
+      run: async (input, _binary, owner) => {
         const { binding: id } = sessionParams("unbind", input);
         return this.call(false, async (helper) => {
-          const session = this.session(id);
+          const session = this.session(id, owner);
           this.forget(id, session);
-          await helper.bridge.unbind(session.binding).catch((cause) => {
+          await helper.bridge.unbind(session.binding, { owner: session.owner }).catch((cause) => {
             if (!endedBinding.has(errorCode(cause))) throw cause;
           });
           this.check(helper);
@@ -248,7 +275,7 @@ export class ComputerUseHost {
         "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
         "Act on the refs of the latest observe. " +
         "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
-      run: async (input, binary) => {
+      run: async (input, binary, owner) => {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
         if (screenshot && !binary)
           return failure(
@@ -256,12 +283,12 @@ export class ComputerUseHost {
             "Use binary output for screenshots: add --output FILE to rome-node device run.",
           );
         return this.call(false, async (helper) =>
-          this.withSession(id, async (session) => {
+          this.withSession(id, owner, async (session) => {
             const {
               screenshot: capture,
               binding: _,
               ...observation
-            } = await helper.bridge.observe(session.binding, { element, screenshot });
+            } = await helper.bridge.observe(session.binding, { element, screenshot, owner });
             this.check(helper);
             if (!capture) return success({ session: id, ...observation });
             const { png, ...descriptor } = capture;
@@ -281,11 +308,11 @@ export class ComputerUseHost {
         "key is a named key such as Enter or a single grapheme. modifiers is an array of distinct names " +
         "(command, control, option, shift). On action_outcome_unknown, observe again before deciding what to do. " +
         "On window_occluded, follow error.message. When present, error.details.occluder identifies the window in the way.",
-      run: async (input) => {
+      run: async (input, _binary, owner) => {
         const { binding: id, ...action } = sessionParams("act", input);
         return this.call(false, async (helper) =>
-          this.withSession(id, async (session) => {
-            await helper.bridge.act({ ...action, binding: session.binding });
+          this.withSession(id, owner, async (session) => {
+            await helper.bridge.act({ ...action, binding: session.binding }, { owner });
             this.check(helper);
             return success({ session: id, dispatched: true });
           }),
@@ -333,7 +360,7 @@ export class ComputerUseHost {
     return {
       capability: {
         id: "computer_use",
-        sessionApi: 2,
+        sessionApi: 3,
         prefix: "computer",
         title: "Window Control",
         state,
@@ -348,7 +375,7 @@ export class ComputerUseHost {
 
   prepare(
     action: string,
-    _peer: string,
+    peer: string,
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
@@ -370,7 +397,15 @@ export class ComputerUseHost {
         if (body?.byteLength)
           return failure("invalid_request", "Computer Use takes no binary input.");
         try {
-          const result = await operation.run(args, body !== undefined);
+          if (!isRecord(args)) throw new ComputerUseError("invalid_request");
+          const { chat, ...input } = args;
+          if (
+            chat !== undefined &&
+            (typeof chat !== "string" || !chat.length || Buffer.byteLength(chat) > 1024)
+          )
+            throw new ComputerUseError("invalid_request");
+          const owner = JSON.stringify([isUuid(peer) ? peer.toLowerCase() : peer, chat ?? null]);
+          const result = await operation.run(input, body !== undefined, owner);
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
           return result;
@@ -414,6 +449,17 @@ export class ComputerUseHost {
         `window_occluded: ${JSON.stringify(app)} (pid ${pid}, layer ${layer}) covers the target window. ` +
         `${advice} ${windowOccludedRecovery}`;
       return { response: actionError(code, message, { occluder }), body: empty };
+    }
+    if (code === "session_expired" || code === "window_in_use") {
+      return {
+        response: actionError(
+          code,
+          errorMessages[code]!,
+          { code },
+          code === "session_expired" ? "stale" : "unavailable",
+        ),
+        body: empty,
+      };
     }
     return code === "capture_limit"
       ? failure("output_too_large")
@@ -502,15 +548,19 @@ export class ComputerUseHost {
       throw new ComputerUseError("session_expired");
   }
 
-  private session(id: string): Session {
+  private session(id: string, owner: string): Session {
     const session = this.sessions.get(id);
-    if (!session) throw new ComputerUseError("session_expired");
+    if (!session || session.owner !== owner) throw new ComputerUseError("session_expired");
     return session;
   }
 
   /** Runs a call on an open session. A helper that lost the window ends the session. */
-  private async withSession<T>(id: string, run: (session: Session) => Promise<T>): Promise<T> {
-    const session = this.session(id);
+  private async withSession<T>(
+    id: string,
+    owner: string,
+    run: (session: Session) => Promise<T>,
+  ): Promise<T> {
+    const session = this.session(id, owner);
     clearTimeout(session.timer);
     session.deadline = undefined;
     try {
@@ -569,7 +619,7 @@ export class ComputerUseHost {
         if (this.sessions.size === 0) this.closeHelper();
         else if (helper) {
           try {
-            await helper.bridge.unbind(session.binding);
+            await helper.bridge.unbind(session.binding, { owner: session.owner });
           } catch (cause) {
             if (this.helper === helper && !endedBinding.has(errorCode(cause))) this.closeHelper();
           }
@@ -581,7 +631,10 @@ export class ComputerUseHost {
 
   private forget(id: string, session: Session): void {
     clearTimeout(session.timer);
-    if (this.sessions.get(id) === session) this.sessions.delete(id);
+    if (this.sessions.get(id) === session) {
+      this.sessions.delete(id);
+      this.windowSessions.delete(session.window.window);
+    }
   }
 
   /** With no session open, the helper exits once it has gone a full idle period without a call. */
@@ -590,10 +643,18 @@ export class ComputerUseHost {
     if (!helper) return;
     clearTimeout(helper.timer);
     helper.timer = undefined;
-    if (this.sessions.size > 0) return;
-    helper.timer = setTimeout(() => {
-      if (this.helper === helper && this.sessions.size === 0) this.closeHelper();
-    }, this.deps.idleMs).unref();
+    if (this.sessions.size > 0) {
+      helper.idleSince = undefined;
+      return;
+    }
+    helper.idleSince ??= this.deps.now();
+    const remaining = helper.idleSince + this.deps.idleMs - this.deps.now();
+    helper.timer = setTimeout(
+      () => {
+        if (this.helper === helper && this.sessions.size === 0) this.closeHelper();
+      },
+      Math.max(0, Math.ceil(remaining)),
+    ).unref();
   }
 
   /** Ends every session and the helper. The last permission check stays, so status reads need no new probe. */

@@ -7,8 +7,9 @@ export function computerUseAuditFields(
   args: unknown,
 ): { operation?: ActParams["action"] } {
   if (action !== "computer.act" || !isRecord(args)) return {};
+  const { chat: _, ...input } = args;
   try {
-    return { operation: sessionParams("act", args).action };
+    return { operation: sessionParams("act", input).action };
   } catch {
     return {};
   }

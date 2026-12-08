@@ -2856,7 +2856,7 @@ final class SelfTest {
             let host = String(getpid())
             let hostMessage = Data(["rome-computer-use-v1", "host", host, nonce].joined(separator: "\n").utf8)
             let mac = Data(HMAC<SHA256>.authenticationCode(for: hostMessage, using: key)).base64EncodedString()
-            let params = options.merging(["sessionApi": 2, "nonce": nonce, "proof": mac]) { _, proven in proven }
+            let params = options.merging(["sessionApi": 3, "nonce": nonce, "proof": mac]) { _, proven in proven }
             let reply = try rpc(fd, method, params)
             if let result = reply["result"] as? [String: Any] {
                 let pid = try require(result["helperPid"] as? pid_t, "helper PID")
@@ -3241,7 +3241,7 @@ final class SelfTest {
         let nonceText = nonce.base64EncodedString()
         let proof = mode == .wrongProof ? Data(count: 32) : mac(["host", String(host.pid), nonceText])
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": [
-            "sessionApi": 2, "nonce": nonceText, "proof": proof.base64EncodedString(),
+            "sessionApi": 3, "nonce": nonceText, "proof": proof.base64EncodedString(),
         ]]))
         let reply = try response("hello")
         if mode == .wrongProof {

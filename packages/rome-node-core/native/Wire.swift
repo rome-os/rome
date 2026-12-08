@@ -30,10 +30,11 @@ struct Request: Decodable {
     let id: String
     let method: String
     let params: Parameters?
+    let owner: String?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder
+        case v, id, method, params, includeOccluder, owner
     }
 
     private struct Field: CodingKey {
@@ -71,6 +72,7 @@ struct Request: Decodable {
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        owner = try fields.decodeIfPresent(String.self, forKey: .owner)
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
@@ -140,7 +142,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 2 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 3 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
     }

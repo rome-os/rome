@@ -354,7 +354,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     }
     var result = identification
     result["locale"] = hello.locale.rawValue
-    result["sessionApi"] = 2
+    result["sessionApi"] = 3
     // The host connected through its own launch secret, and the macOS permissions are the
     // person's opt-in, so nobody approves the session. The person stops an agent by stopping
     // its conversation, and the host ends the helper when no window stays bound.

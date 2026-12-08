@@ -15,8 +15,8 @@ import type { ThreadContext } from "./types.js";
 import { toTraceEvent, type TraceableEvent } from "../api/helpers.js";
 import type { Logger } from "../logger.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
-import { isTransientDelta } from "../agent/index.js";
-import type { SessionChat } from "./session-conversation.js";
+import { isTransientDelta, type AgentSession } from "../agent/index.js";
+import { boundSessionChat, openerChat, type SessionChat } from "./session-conversation.js";
 
 export interface AgentTraceRecorderInput {
   webchatRepo: WebChatRepository;
@@ -127,6 +127,36 @@ export function resolveTurnConversation(input: TurnConversationInput): {
     existing: Boolean(named ?? recorded),
     promptPersisted: Boolean(named),
     recorderOwned: Boolean(recorded),
+  };
+}
+
+export type TurnConversation = ReturnType<typeof resolveTurnConversation>;
+
+/** The provider and recorder use the same chat, including on a cold open by continuity key. */
+export function conversationForTurn(
+  repo: WebChatRepository | undefined,
+  input: Pick<TurnConversationInput, "romeSessionId" | "threadContext" | "actionContext"> &
+    Partial<AgentSession["key"]>,
+) {
+  let resolved: { sessionId: string; conversation: TurnConversation } | undefined;
+  return (session: Pick<AgentSession, "sessionId" | "key">): TurnConversation => {
+    if (resolved?.sessionId === session.sessionId) return resolved.conversation;
+    const opened =
+      !input.romeSessionId && !input.threadContext && !input.actionContext?.executionId
+        ? openerChat(session)
+        : undefined;
+    const sessionChat =
+      !opened && !input.romeSessionId && !input.threadContext
+        ? boundSessionChat(repo, session.sessionId)
+        : undefined;
+    const conversation = resolveTurnConversation({
+      ...session.key,
+      ...input,
+      openerChat: opened,
+      sessionChat,
+    });
+    resolved = { sessionId: session.sessionId, conversation };
+    return conversation;
   };
 }
 

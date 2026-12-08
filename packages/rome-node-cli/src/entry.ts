@@ -469,6 +469,12 @@ async function main(): Promise<void> {
       throw new Error("--args must contain valid JSON.");
     }
   }
+  if (command === "run" && action.startsWith("computer.")) {
+    if (!isRecord(args) || Object.hasOwn(args, "chat"))
+      throw new Error("Computer Use takes an argument object. The chat comes from ROME_CHAT_ID.");
+    const chat = process.env.ROME_CHAT_ID;
+    if (chat) args = { ...args, chat };
+  }
   const client = createNodeClient(config);
   try {
     if (listing) {
