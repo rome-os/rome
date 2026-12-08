@@ -3489,7 +3489,9 @@ describe("Concierge tools", () => {
     const brief = (start.inputSchema as { properties: { brief: { description: string } } })
       .properties.brief.description;
     expect(brief).toContain("A faithful, self-contained handoff of the guardian's request");
-    expect(brief).toContain("The agent reads memory, the chat's instructions and the Charter itself");
+    expect(brief).toContain(
+      "The agent reads memory, the chat's instructions and the Charter itself",
+    );
     expect(brief).not.toContain("delivery form");
   });
 
