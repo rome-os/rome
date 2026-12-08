@@ -375,7 +375,7 @@ extension SelfTest {
             reasons.append(ticket.gate.endReason ?? "none")
         }
         try end(rome, chat: "idle") { access.advance(AccessBroker.Limits().idle); access.broker.tick() }
-        try end(rome, chat: "release") { _ = try access.broker.release(rome, LeaseClaim(chat: "release", turn: "", message: "", mark: "")) }
+        try end(rome, chat: "release") { _ = try access.broker.release(rome, LeaseClaim(chat: "release", turn: "", message: "", mark: access.broker.stopMark)) }
         try end(rome, chat: "stop") { access.broker.stop() }
         try end(rome, chat: "permission") { access.missing = ["accessibility"]; access.broker.checkPermissions(); access.missing = [] }
         try end(rome, chat: "sleep") { access.broker.sleep() }
@@ -644,16 +644,16 @@ extension SelfTest {
                        "another connection or chat gets busy and nothing about the holder")
         }
         try expect(try access.call(first).gate === ticket.gate, "the holder keeps its lease across calls")
-        try expect(try access.broker.release(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))["released"] as? Bool == false,
+        try expect(try access.broker.release(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))["released"] as? Bool == false,
                    "another connection cannot release the holder's lease")
         try refuses("binding_not_found", "unbind from another connection") {
-            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))
+            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))
         }
-        try expect(try access.broker.release(first, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))["released"] as? Bool == true &&
+        try expect(try access.broker.release(first, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))["released"] as? Bool == true &&
                    ticket.gate.endReason == "released" && access.executors[0].ended, "the holder releases its lease")
         try expect(access.run(ticket)?.code == "lease_ended", "an operation of a released lease does not run")
         try refuses("binding_not_found", "unbind never starts a lease") {
-            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-2", turn: "", message: "", mark: ""))
+            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-2", turn: "", message: "", mark: access.broker.stopMark))
         }
         try expect(!access.broker.status.leaseActive, "unbind left the slot free")
         let next = try access.call(second, chat: "chat-2")
@@ -676,7 +676,31 @@ extension SelfTest {
                    "the holder hears that its lease ended and the new mark")
         try expect(access.events(other).map { $0["event"] as? String } == ["stop_mark"] && access.events(script).isEmpty,
                    "every admitted connection hears the new mark, and an unadmitted one hears nothing")
-        try refuses("lease_ended", "the holder's next call reports the end once") { _ = try access.call(rome, mark: before) }
+        // A stale mark is reported before the notice of the ended lease, whichever method the holder calls.
+        try refuses("stopped", "the holder's next call with the mark from before the Stop") { _ = try access.call(rome, mark: before) }
+        try refuses("stopped", "the holder's unbind with the mark from before the Stop") {
+            _ = try access.broker.heldLease(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: before))
+        }
+        try expect(try access.call(rome, mark: after).gate !== ticket.gate, "the stale mark replaced the notice of the Stop")
+        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: after))
+        let lateStop = AccessFixture()
+        let holder = lateStop.connect(romeApp: true)
+        let early = lateStop.broker.stopMark
+        _ = try lateStop.call(holder)
+        lateStop.broker.stop()
+        try refuses("stopped", "an unbind with the old mark after Stop") {
+            _ = try lateStop.broker.heldLease(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: early))
+        }
+        // The chat takes the lease again after the person's next message. A late release from before the Stop ends nothing.
+        let renewed = try lateStop.call(holder, message: "message-2")
+        for (mark, code) in [(early, "stopped"), ("", "restarted"), ("never-issued", "restarted")] {
+            try refuses(code, "a release carrying \(mark.isEmpty ? "no" : "a stale") mark") {
+                _ = try lateStop.broker.release(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: mark))
+            }
+        }
+        try expect(renewed.gate.endReason == nil && lateStop.broker.status.leaseActive, "a stale release leaves the new lease running")
+        try expect(try lateStop.broker.release(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: lateStop.broker.stopMark))["released"] as? Bool == true &&
+                   renewed.gate.endReason == "released", "a release with the current mark ends the lease")
         // A connection demoted while the mark changed hears the current mark when it is admitted again.
         let readmit = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
         let romeCaller = readmit.connect(romeApp: true)
@@ -712,7 +736,7 @@ extension SelfTest {
             access.advance(20 * minute)
             try expect(access.run(try access.call(rome), "observe") == nil, "observing keeps the lease")
         }
-        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))
         ticket = try access.call(rome)
         for _ in 0..<8 {
             access.advance(20 * minute)
@@ -798,7 +822,7 @@ extension SelfTest {
         let failure = refusal { _ = try access.call(rome, chat: "b") }
         try expect(failure?.code == "lease_ended" && failure?.reason == "sleep", "the next call fails once with the reason")
         try expect(access.run(try access.call(rome, chat: "b")) == nil, "the same turn starts a lease again after sleep")
-        _ = try access.broker.release(rome, LeaseClaim(chat: "b", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "b", turn: "", message: "", mark: access.broker.stopMark))
         try check("permission_lost", chat: "c") {
             access.missing = ["screen_recording"]
             access.broker.checkPermissions()
@@ -809,7 +833,7 @@ extension SelfTest {
         try expect(reported?.code == "lease_ended" && reported?.reason == "permission_lost" && lost.gate.endReason == "permission_lost",
                    "an operation that finds a permission missing ends the lease and reports it")
         try expect(try access.call(rome, chat: "d").gate !== lost.gate, "that end was reported once, with the operation")
-        _ = try access.broker.release(rome, LeaseClaim(chat: "d", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "d", turn: "", message: "", mark: access.broker.stopMark))
         let gone = access.connect(romeApp: true)
         let dropped = try access.call(gone, chat: "e")
         access.broker.disconnect(gone)

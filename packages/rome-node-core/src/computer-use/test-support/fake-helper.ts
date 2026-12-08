@@ -357,6 +357,11 @@ export class FakeHelper {
 
   window(connection: FakeConnection, id: unknown, method: string, params: Json): [Json, Buffer?] {
     const lease = params.lease as { chat: string; message: string; mark: string; turn: string };
+    // A stale mark comes first, even for release and unbind, and replaces the notice of an ended lease.
+    if (lease.mark !== this.stopMark) {
+      connection.ended.delete(lease.chat);
+      return [failure(id, this.issued.includes(lease.mark) ? "stopped" : "restarted")];
+    }
     if (method === "release") {
       const holds = this.lease?.connection === connection && this.lease.chat === lease.chat;
       if (holds) this.endLease("released");
@@ -374,8 +379,6 @@ export class FakeHelper {
       connection.ended.delete(lease.chat);
       return [failure(id, "lease_ended", { reason: ended })];
     }
-    if (lease.mark !== this.stopMark)
-      return [failure(id, this.issued.includes(lease.mark) ? "stopped" : "restarted")];
     const missing = this.missing();
     if (missing.length) {
       const attempt = JSON.stringify([lease.chat, lease.message]);

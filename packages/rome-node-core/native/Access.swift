@@ -378,10 +378,13 @@ final class AccessBroker: @unchecked Sendable {
         return ["opened": opened, "missing": missing]
     }
 
+    // A release carrying a mark from before a Stop or a restart changes nothing, so a late release cannot end a
+    // lease the same chat took again after the person's next message.
     func release(_ id: UInt64, _ claim: LeaseClaim) throws -> [String: Any] {
         try locked {
             _ = try admittedCaller(id)
             expire()
+            if let failure = markFailure(claim.mark) { throw failure }
             guard lease?.holder == Holder(connection: id, chat: claim.chat) else { return ["released": false] }
             endLease("released")
             return ["released": true]
@@ -396,12 +399,17 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     // The refusals that come before any permission or window state, in the order of the refusal constraint.
+    // A stale mark comes before the notice of an ended lease, which it replaces: after stopped or restarted the
+    // agent needs the person's next message anyway.
     private func earlyGates(_ id: UInt64, _ claim: LeaseClaim) throws -> Caller {
         let caller = try admittedCaller(id)
         expire()
         let holder = Holder(connection: id, chat: claim.chat)
+        if let failure = markFailure(claim.mark) {
+            notices.removeValue(forKey: holder)
+            throw failure
+        }
         if let reason = notices.removeValue(forKey: holder) { throw Failure.leaseEnded(reason) }
-        if let failure = markFailure(claim.mark) { throw failure }
         return caller
     }
 
@@ -476,10 +484,8 @@ final class AccessBroker: @unchecked Sendable {
     // Unbinding never starts a lease.
     func heldLease(_ id: UInt64, _ claim: LeaseClaim) throws -> LeaseTicket {
         try locked {
-            _ = try admittedCaller(id)
-            expire()
+            _ = try earlyGates(id, claim)
             let holder = Holder(connection: id, chat: claim.chat)
-            if let reason = notices.removeValue(forKey: holder) { throw Failure.leaseEnded(reason) }
             guard let lease, lease.holder == holder else { throw Failure("binding_not_found") }
             return LeaseTicket(holder: holder, gate: lease.gate, executor: lease.executor)
         }
