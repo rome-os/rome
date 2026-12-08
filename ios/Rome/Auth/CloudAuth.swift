@@ -204,18 +204,20 @@ final class CloudAuth {
     /// password form for the review account only. It returns to the request's
     /// authorize page as a provider's sign-in does.
     nonisolated static func reviewSignInURL(origin: URL, request: CloudSignInRequest) -> URL {
-        startURL(origin.appending(path: "login"), returningTo: request, leading: "mode=review&")
+        startURL(origin.appending(path: "login"), returningTo: request, with: [URLQueryItem(name: "mode", value: "review")])
     }
 
-    /// `start` with the request's authorize page as its `returnTo`.
-    private nonisolated static func startURL(_ start: URL, returningTo request: CloudSignInRequest, leading: String = "") -> URL {
+    /// `start` with `items`, then the request's authorize page as its `returnTo`.
+    private nonisolated static func startURL(_ start: URL, returningTo request: CloudSignInRequest, with items: [URLQueryItem] = []) -> URL {
         var components = URLComponents(url: start, resolvingAgainstBaseURL: false)!
         let authorize = URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false)!
         // Rome Cloud returns only to a path on its own site.
         let returnTo = authorize.percentEncodedPath + "?" + (authorize.percentEncodedQuery ?? "")
         // Fully escaped: `queryItems` would leave a `+` that reads as a space.
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        components.percentEncodedQuery = leading + "returnTo=" + (returnTo.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")
+        let escape = { (value: String) in value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
+        let query = items + [URLQueryItem(name: "returnTo", value: returnTo)]
+        components.percentEncodedQuery = query.map { escape($0.name) + "=" + escape($0.value ?? "") }.joined(separator: "&")
         return components.url!
     }
 
