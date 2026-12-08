@@ -3482,16 +3482,16 @@ describe("Concierge tools", () => {
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
   });
 
-  it("chat_start asks for a brief written the way the guardian would ask it", async () => {
+  it("chat_start asks for a faithful, self-contained handoff of the request", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
     const start = tools.find((candidate) => candidate.name === "chat_start")!;
     const brief = (start.inputSchema as { properties: { brief: { description: string } } })
       .properties.brief.description;
+    expect(brief).toContain("A faithful, self-contained handoff of the guardian's request");
     expect(brief).toContain(
-      "written the way the guardian would ask it, in their voice and language",
+      "The agent reads memory, the chat's instructions and the Charter itself",
     );
-    expect(brief).toContain("The agent reads memory and the chat's instructions itself");
     expect(brief).not.toContain("delivery form");
   });
 
