@@ -79,6 +79,7 @@ final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
     private let lock = NSLock()
     private var failure: Failure?
     private var endCount = 0
+    private var dispatches = 0
 
     init(gate: LeaseGate, failure: Failure? = nil) {
         self.gate = gate
@@ -86,11 +87,14 @@ final class FakeExecutor: LeaseExecutor, @unchecked Sendable {
     }
 
     var ended: Bool { lock.withLock { endCount > 0 } }
+    // How many operations passed the gate and would have sent input.
+    var dispatched: Int { lock.withLock { dispatches } }
 
-    func perform(_ request: Request, body: Data) throws -> Data {
+    func perform(_ request: Request, body: Data) throws -> WindowOutcome {
         try gate.check()
         if let failure = lock.withLock({ failure }) { throw failure }
-        return try Wire.reply(request.id, result: ["dispatched": true])
+        lock.withLock { dispatches += 1 }
+        return WindowOutcome(frame: try Wire.reply(request.id, result: ["dispatched": true]), succeeded: true)
     }
 
     func end() { lock.withLock { endCount += 1 } }
@@ -102,6 +106,7 @@ final class AccessFixture: @unchecked Sendable {
     private var time: TimeInterval = 10_000
     private var queuedAnswers: [OwnerAnswer] = []
     private var askedReasons: [String] = []
+    private var whileAsking: (@Sendable () -> Void)?
     private var missingGrants: [String] = []
     private var openedGuides = 0
     private var bundles: [UInt32: String] = [:]
@@ -128,10 +133,13 @@ final class AccessFixture: @unchecked Sendable {
         broker = AccessBroker(AccessBroker.Environment(
             store: store,
             authenticate: { [unowned self] reason in
-                lock.withLock {
+                let during = lock.withLock { () -> (@Sendable () -> Void)? in
                     askedReasons.append(reason)
-                    return queuedAnswers.isEmpty ? .declined : queuedAnswers.removeFirst()
+                    defer { whileAsking = nil }
+                    return whileAsking
                 }
+                during?()
+                return lock.withLock { queuedAnswers.isEmpty ? .declined : queuedAnswers.removeFirst() }
             },
             permissions: permissions,
             makeExecutor: { [unowned self] gate in
@@ -154,6 +162,8 @@ final class AccessFixture: @unchecked Sendable {
     var now: TimeInterval { lock.withLock { time } }
     func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
     func answer(_ answers: OwnerAnswer...) { lock.withLock { queuedAnswers += answers } }
+    // Runs once while the next question is open, before it is answered.
+    func duringNextQuestion(_ body: @escaping @Sendable () -> Void) { lock.withLock { whileAsking = body } }
     var reasons: [String] { lock.withLock { askedReasons } }
     var missing: [String] {
         get { lock.withLock { missingGrants } }
@@ -171,9 +181,10 @@ final class AccessFixture: @unchecked Sendable {
         }
     }
 
-    func connect(romeApp: Bool, executable: String = "/opt/tools/bin/agent-script") -> UInt64 {
+    func connect(romeApp: Bool, executable: String = "/opt/tools/bin/agent-script",
+                 live: @escaping @Sendable () -> Bool = { true }) -> UInt64 {
         let box = OSAllocatedUnfairLock<UInt64>(initialState: 0)
-        let id = broker.connect(romeApp: romeApp, executable: executable) { [weak self] frame in
+        let id = broker.connect(romeApp: romeApp, executable: executable, live: live) { [weak self] frame in
             guard let self, let message = try? JSONSerialization.jsonObject(with: frame.dropFirst(8)) as? [String: Any] else { return }
             let connection = box.withLock { $0 }
             lock.withLock { self.received[connection, default: []].append(message) }
@@ -213,8 +224,10 @@ final class AccessFixture: @unchecked Sendable {
     // Runs the operation the way the server's window worker does, and returns the refusal it reports.
     func run(_ ticket: LeaseTicket, _ method: String = "observe") -> Failure? {
         var error: Error?
-        do { _ = try ticket.executor.perform(try Self.request(method), body: Data()) } catch let failure { error = failure }
-        return broker.finishWindowCall(ticket, method: method, error: error)
+        var succeeded = false
+        do { succeeded = try ticket.executor.perform(try Self.request(method), body: Data()).succeeded }
+        catch let failure { error = failure }
+        return broker.finishWindowCall(ticket, method: method, succeeded: succeeded, error: error)
     }
 
     func hello(_ id: UInt64, protocol version: Int = 2, ask: Bool? = nil) throws -> [String: Any] {
@@ -362,7 +375,7 @@ extension SelfTest {
             reasons.append(ticket.gate.endReason ?? "none")
         }
         try end(rome, chat: "idle") { access.advance(AccessBroker.Limits().idle); access.broker.tick() }
-        try end(rome, chat: "release") { _ = try access.broker.release(rome, LeaseClaim(chat: "release", turn: "", message: "", mark: "")) }
+        try end(rome, chat: "release") { _ = try access.broker.release(rome, LeaseClaim(chat: "release", turn: "", message: "", mark: access.broker.stopMark)) }
         try end(rome, chat: "stop") { access.broker.stop() }
         try end(rome, chat: "permission") { access.missing = ["accessibility"]; access.broker.checkPermissions(); access.missing = [] }
         try end(rome, chat: "sleep") { access.broker.sleep() }
@@ -538,6 +551,25 @@ extension SelfTest {
         try expect(try passive.hello(passive.connect(romeApp: true), ask: false)["via"] as? String == "rome_app",
                    "a hello that must not ask still admits an admitted caller")
 
+        // A revoke while a question is open wins over a confirmation that arrives after it.
+        for revokeFromApp in [false, true] {
+            let racing = AccessFixture()
+            let rome = racing.connect(romeApp: true)
+            let asker = racing.connect(romeApp: false)
+            racing.answer(.confirmed)
+            racing.duringNextQuestion { [unowned racing] in
+                if revokeFromApp { _ = try? racing.broker.allowAnyCaller(rome, on: false) }
+                else { racing.broker.revokeAnyCaller() }
+            }
+            try refuses("not_admitted", "a confirmation that arrives after a revoke") { _ = try racing.hello(asker) }
+            try expect(racing.settings.allowAnyCaller == false && racing.settings.declined &&
+                       !racing.broker.status.allowAnyCaller, "Allow any caller stays off after a revoke during the question")
+            racing.answer(.confirmed)
+            racing.duringNextQuestion { [unowned racing] in racing.broker.revokeAnyCaller() }
+            try expect(try racing.broker.allowAnyCaller(rome, on: true)["allowAnyCaller"] as? Bool == false &&
+                       racing.settings.allowAnyCaller == false, "an explicit request answered after a revoke stays off")
+        }
+
         let access = AccessFixture()
         let script = access.connect(romeApp: false, executable: "/opt/tools/bin/agent-script")
         try refuses("not_admitted", "a cancelled question refuses the caller") { _ = try access.hello(script) }
@@ -612,16 +644,16 @@ extension SelfTest {
                        "another connection or chat gets busy and nothing about the holder")
         }
         try expect(try access.call(first).gate === ticket.gate, "the holder keeps its lease across calls")
-        try expect(try access.broker.release(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))["released"] as? Bool == false,
+        try expect(try access.broker.release(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))["released"] as? Bool == false,
                    "another connection cannot release the holder's lease")
         try refuses("binding_not_found", "unbind from another connection") {
-            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))
+            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))
         }
-        try expect(try access.broker.release(first, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))["released"] as? Bool == true &&
+        try expect(try access.broker.release(first, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))["released"] as? Bool == true &&
                    ticket.gate.endReason == "released" && access.executors[0].ended, "the holder releases its lease")
         try expect(access.run(ticket)?.code == "lease_ended", "an operation of a released lease does not run")
         try refuses("binding_not_found", "unbind never starts a lease") {
-            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-2", turn: "", message: "", mark: ""))
+            _ = try access.broker.heldLease(second, LeaseClaim(chat: "chat-2", turn: "", message: "", mark: access.broker.stopMark))
         }
         try expect(!access.broker.status.leaseActive, "unbind left the slot free")
         let next = try access.call(second, chat: "chat-2")
@@ -644,7 +676,31 @@ extension SelfTest {
                    "the holder hears that its lease ended and the new mark")
         try expect(access.events(other).map { $0["event"] as? String } == ["stop_mark"] && access.events(script).isEmpty,
                    "every admitted connection hears the new mark, and an unadmitted one hears nothing")
-        try refuses("lease_ended", "the holder's next call reports the end once") { _ = try access.call(rome, mark: before) }
+        // A stale mark is reported before the notice of the ended lease, whichever method the holder calls.
+        try refuses("stopped", "the holder's next call with the mark from before the Stop") { _ = try access.call(rome, mark: before) }
+        try refuses("stopped", "the holder's unbind with the mark from before the Stop") {
+            _ = try access.broker.heldLease(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: before))
+        }
+        try expect(try access.call(rome, mark: after).gate !== ticket.gate, "the stale mark replaced the notice of the Stop")
+        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: after))
+        let lateStop = AccessFixture()
+        let holder = lateStop.connect(romeApp: true)
+        let early = lateStop.broker.stopMark
+        _ = try lateStop.call(holder)
+        lateStop.broker.stop()
+        try refuses("stopped", "an unbind with the old mark after Stop") {
+            _ = try lateStop.broker.heldLease(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: early))
+        }
+        // The chat takes the lease again after the person's next message. A late release from before the Stop ends nothing.
+        let renewed = try lateStop.call(holder, message: "message-2")
+        for (mark, code) in [(early, "stopped"), ("", "restarted"), ("never-issued", "restarted")] {
+            try refuses(code, "a release carrying \(mark.isEmpty ? "no" : "a stale") mark") {
+                _ = try lateStop.broker.release(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: mark))
+            }
+        }
+        try expect(renewed.gate.endReason == nil && lateStop.broker.status.leaseActive, "a stale release leaves the new lease running")
+        try expect(try lateStop.broker.release(holder, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: lateStop.broker.stopMark))["released"] as? Bool == true &&
+                   renewed.gate.endReason == "released", "a release with the current mark ends the lease")
         // A connection demoted while the mark changed hears the current mark when it is admitted again.
         let readmit = AccessFixture(settings: HelperSettings(allowAnyCaller: true))
         let romeCaller = readmit.connect(romeApp: true)
@@ -680,7 +736,7 @@ extension SelfTest {
             access.advance(20 * minute)
             try expect(access.run(try access.call(rome), "observe") == nil, "observing keeps the lease")
         }
-        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "chat-1", turn: "", message: "", mark: access.broker.stopMark))
         ticket = try access.call(rome)
         for _ in 0..<8 {
             access.advance(20 * minute)
@@ -739,6 +795,17 @@ extension SelfTest {
         failed.advance(2 * minute)
         failed.broker.tick()
         try expect(held.gate.endReason == "session_expired", "a failed action is not activity")
+
+        // The fresh process of an execution handoff answers a failure as a frame, not an error.
+        let forwarded = AccessFixture()
+        let forwarding = forwarded.connect(romeApp: true)
+        let kept = try forwarded.call(forwarding)
+        forwarded.advance(29 * minute)
+        try expect(forwarded.broker.finishWindowCall(kept, method: "act", succeeded: false, error: nil) == nil,
+                   "a forwarded failure frame is sent unchanged")
+        forwarded.advance(2 * minute)
+        forwarded.broker.tick()
+        try expect(kept.gate.endReason == "session_expired", "a failure forwarded from an execution handoff is not activity")
     }
 
     func leaseEnds() throws {
@@ -755,7 +822,7 @@ extension SelfTest {
         let failure = refusal { _ = try access.call(rome, chat: "b") }
         try expect(failure?.code == "lease_ended" && failure?.reason == "sleep", "the next call fails once with the reason")
         try expect(access.run(try access.call(rome, chat: "b")) == nil, "the same turn starts a lease again after sleep")
-        _ = try access.broker.release(rome, LeaseClaim(chat: "b", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "b", turn: "", message: "", mark: access.broker.stopMark))
         try check("permission_lost", chat: "c") {
             access.missing = ["screen_recording"]
             access.broker.checkPermissions()
@@ -766,11 +833,28 @@ extension SelfTest {
         try expect(reported?.code == "lease_ended" && reported?.reason == "permission_lost" && lost.gate.endReason == "permission_lost",
                    "an operation that finds a permission missing ends the lease and reports it")
         try expect(try access.call(rome, chat: "d").gate !== lost.gate, "that end was reported once, with the operation")
-        _ = try access.broker.release(rome, LeaseClaim(chat: "d", turn: "", message: "", mark: ""))
+        _ = try access.broker.release(rome, LeaseClaim(chat: "d", turn: "", message: "", mark: access.broker.stopMark))
         let gone = access.connect(romeApp: true)
         let dropped = try access.call(gone, chat: "e")
         access.broker.disconnect(gone)
         try expect(dropped.gate.endReason == "disconnected" && !access.broker.status.leaseActive, "a disconnect ends the lease")
+
+        // The connection closes while an act waits on the window worker, before the reader thread disconnects it.
+        let open = OSAllocatedUnfairLock(initialState: true)
+        let closing = access.connect(romeApp: true, live: { open.withLock { $0 } })
+        let queued = try access.call(closing, "act", chat: "f")
+        open.withLock { $0 = false }
+        let refused = access.run(queued, "act")
+        try expect(refused?.code == "lease_ended" && refused?.reason == "disconnected" &&
+                   access.executors.last?.dispatched == 0 && access.executors.last?.ended == true &&
+                   !access.broker.status.leaseActive, "a queued act after the connection closed sends no input")
+        try expect(access.events(closing).isEmpty, "a closed connection is not told its lease ended")
+        open.withLock { $0 = true }
+        let watched = try access.call(closing, chat: "g")
+        open.withLock { $0 = false }
+        access.broker.tick()
+        try expect(watched.gate.endReason == "disconnected" && !access.broker.status.leaseActive,
+                   "the watchdog ends the lease of a closed connection while no operation runs")
     }
 
     func permissionGate() throws {
@@ -866,7 +950,8 @@ extension SelfTest {
         // The test connects one peer at a time. Each connection takes the next plan.
         let plans = OSAllocatedUnfairLock<[(uidShift: uid_t, romeApp: Bool)]>(initialState: [])
         let current = OSAllocatedUnfairLock<Bool>(initialState: false)
-        let server = HelperServer(listener: listener, broker: access.broker, worker: DispatchQueue(label: "self-test.window"),
+        let worker = DispatchQueue(label: "self-test.window")
+        let server = HelperServer(listener: listener, broker: access.broker, worker: worker,
             credentials: { fd in
                 guard let credentials = Peer.credentials(fd) else { return nil }
                 let plan = plans.withLock { $0.isEmpty ? (uidShift: 0, romeApp: false) : $0.removeFirst() }
@@ -946,6 +1031,22 @@ extension SelfTest {
         let first = try receive(rome), second = try receive(rome)
         let events = Set([first, second].compactMap { $0["event"] as? String })
         try expect(events == ["lease_ended", "stop_mark"], "events reach the connection without a request")
+
+        // An act waits on the busy window worker while its caller goes away.
+        let leaving = try connect(romeApp: true)
+        try send(leaving, hello)
+        _ = try receive(leaving)
+        let hold = DispatchSemaphore(value: 0)
+        worker.async { hold.wait() }
+        try send(leaving, ["v": 2, "id": "q", "method": "act", "params": ["lease": access.lease(chat: "queued")]])
+        let deadline = DispatchTime.now() + .seconds(3)
+        while !access.broker.status.leaseActive, DispatchTime.now() < deadline { usleep(5_000) }
+        let queued = try require(access.executors.last, "the queued act starts a lease")
+        close(leaving)
+        hold.signal()
+        worker.sync {}
+        try expect(queued.dispatched == 0 && queued.gate.endReason == "disconnected" && !access.broker.status.leaseActive,
+                   "a queued act after the caller disconnected sends no input")
 
         access.answer(.confirmed)
         try send(rome, ["v": 2, "id": "a", "method": "allow_any_caller", "params": ["on": true]])
@@ -1091,15 +1192,21 @@ extension SelfTest {
         let origins: Set<BlockedOrigin> = [try require(BlockedOrigin("https://rome.example.org:8443"), "origin")]
         let request = try Wire.frame(["v": 2, "id": "test", "method": "windows"])
         let response = try Wire.reply("test", result: ["windows": []])
-        try sendBytes(client, Data(count: 4) + response)
+        try sendBytes(client, Data([ExecutionHandoff.Status.succeeded.rawValue]) + Data(count: 4) + response)
         let forwarded = try execution.execute(Data(request.dropFirst(8)), origins: origins, gate: gate)
         let header = try readBytes(client, count: 8)
         let (length, _) = try Wire.lengths(header, request: true)
         let sent = try JSONSerialization.jsonObject(with: readBytes(client, count: length)) as? [String: Any]
-        try expect(forwarded == response && sent?["method"] as? String == "windows" &&
+        try expect(forwarded.frame == response && forwarded.succeeded && sent?["method"] as? String == "windows" &&
                    sent?["blockedOrigins"] as? [String] == ["https://rome.example.org:8443"],
                    "the private socket forwards the request with the blocked origins and returns the framed reply")
-        try sendBytes(client, Data(repeating: 0xff, count: 4) + Wire.failure("test", "accessibility_permission_required"))
+        let blocked = try Wire.failure("test", "blocked_app")
+        try sendBytes(client, Data([ExecutionHandoff.Status.failed.rawValue]) + Data(count: 4) + blocked)
+        let refused = try execution.execute(Data(request.dropFirst(8)), origins: [], gate: gate)
+        try expect(refused.frame == blocked && !refused.succeeded, "a failure the fresh process answered is forwarded as a failure")
+        _ = try readBytes(client, count: Wire.lengths(readBytes(client, count: 8), request: true).0)
+        try sendBytes(client, Data([ExecutionHandoff.Status.permissionMissing.rawValue]) + Data(count: 4) +
+                      Wire.failure("test", "accessibility_permission_required"))
         try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8)), origins: [], gate: gate) }
         let (second, _) = try Wire.lengths(readBytes(client, count: 8), request: true)
         _ = try readBytes(client, count: second)

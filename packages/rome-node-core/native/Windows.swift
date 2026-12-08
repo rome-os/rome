@@ -834,9 +834,15 @@ final class Windows: @unchecked Sendable {
             return tree
         }
 
-        guard var tree = try visit(root, depth: 0) else {
-            throw Failure(element == nil ? "window_unavailable" : "element_unavailable")
-        }
+        let (observed, image) = try Self.guardedObservation(screenshot: screenshot, walk: {
+            guard let tree = try visit(root, depth: 0) else {
+                throw Failure(element == nil ? "window_unavailable" : "element_unavailable")
+            }
+            return tree
+        }, capture: { try capture(value) }, recheck: {
+            try requireAllowed(try revalidate(value))
+        })
+        var tree = observed
         if let expandedValue {
             var expanded = tree
             expanded["value"] = expandedValue.value
@@ -848,8 +854,6 @@ final class Windows: @unchecked Sendable {
             }
         }
         if tree["valueTruncated"] as? Bool == true { truncated = true }
-        let image = screenshot ? try capture(value) : nil
-        _ = try revalidate(value)
         value.context.refs = refs
         value.context.expires = ProcessInfo.processInfo.systemUptime + 15
         bindings.update(value)
@@ -901,6 +905,17 @@ final class Windows: @unchecked Sendable {
             let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
             return AXUIElementPerformAction(node, name as CFString)
         }
+    }
+
+    // The page can turn blocked while the tree is read or the screenshot is taken, so the latest window is checked
+    // before and after the screenshot, and a blocked page discards everything read.
+    static func guardedObservation<Tree, Image>(screenshot: Bool, walk: () throws -> Tree, capture: () throws -> Image,
+                                                recheck: () throws -> Void) throws -> (Tree, Image?) {
+        let tree = try walk()
+        try recheck()
+        let image = screenshot ? try capture() : nil
+        try recheck()
+        return (tree, image)
     }
 
     static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,

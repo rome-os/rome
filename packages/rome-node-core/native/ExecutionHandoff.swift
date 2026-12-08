@@ -94,7 +94,15 @@ private final class ExitSignal: @unchecked Sendable {
 }
 
 final class ExecutionHandoff: Sendable {
-    static let greeting = Data("Rome approved execution v2\n".utf8)
+    static let greeting = Data("Rome approved execution v3\n".utf8)
+
+    // Each reply of the fresh process starts with one of these, then a 4-byte binding count, then the frame.
+    enum Status: UInt8 {
+        case succeeded = 0
+        case failed = 1
+        // The helper handles a missing permission itself instead of forwarding the frame.
+        case permissionMissing = 2
+    }
     private let channel: Connection
     private let listener: Listener
     private let childIdentity: ProcessIdentity
@@ -181,7 +189,7 @@ final class ExecutionHandoff: Sendable {
 
     // The helper's window worker owns both directions of this stream. The child applies the blocked origins
     // that leases named in this helper, which travel with each request.
-    func execute(_ body: Data, origins: Set<BlockedOrigin>, gate: LeaseGate) throws -> Data {
+    func execute(_ body: Data, origins: Set<BlockedOrigin>, gate: LeaseGate) throws -> WindowOutcome {
         try gate.check()
         guard var message = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw Failure("invalid_request")
@@ -192,18 +200,19 @@ final class ExecutionHandoff: Sendable {
         var length = UInt32(forwarded.count).bigEndian
         do { try channel.checkLive() } catch { throw Failure("connection_closed") }
         try sendBytes(channel.fd, withUnsafeBytes(of: &length) { Data($0) } + Data(count: 4) + forwarded)
-        let count = Wire.integer(try readBytes(channel.fd, count: 4))
+        guard let status = Status(rawValue: try readBytes(channel.fd, count: 1)[0]) else { throw Failure("invalid_frame") }
+        _ = try readBytes(channel.fd, count: 4)
         let header = try readBytes(channel.fd, count: 8)
         let (metadata, binary) = try Wire.lengths(header, request: false)
         let payload = try readBytes(channel.fd, count: metadata + binary)
-        if count == Int(UInt32.max) {
+        if status == .permissionMissing {
             struct Reply: Decodable { let error: [String: String] }
             guard let code = try JSONDecoder().decode(Reply.self, from: payload).error["code"] else {
                 throw Failure("invalid_frame")
             }
             throw Failure(code)
         }
-        return header + payload
+        return WindowOutcome(frame: header + payload, succeeded: status == .succeeded)
     }
 
     static func watchParent(_ channel: Connection, until finished: DispatchGroup) -> DispatchSourceTimer {
@@ -291,7 +300,7 @@ final class ExecutionHandoff: Sendable {
             try worker.sync {
                 try channel.verify()
                 let frame: Data
-                var permissionFailure = false
+                var status = Status.succeeded
                 do {
                     try checkAccess(access)
                     frame = try windows.response(to: request)
@@ -299,12 +308,12 @@ final class ExecutionHandoff: Sendable {
                     throw failure
                 } catch {
                     let failure = error as? Failure
-                    permissionFailure = failure?.missingPermission != nil
+                    status = failure?.missingPermission != nil ? .permissionMissing : .failed
                     frame = try Wire.failure(request, failure ?? Failure("internal_error"))
                 }
                 // The helper handles permission errors itself and forwards other frames unchanged.
-                var count = (permissionFailure ? UInt32.max : UInt32(windows.bindingCount)).bigEndian
-                try channel.sendNow(withUnsafeBytes(of: &count) { Data($0) } + frame)
+                var count = UInt32(windows.bindingCount).bigEndian
+                try channel.sendNow(Data([status.rawValue]) + withUnsafeBytes(of: &count) { Data($0) } + frame)
             }
         }
     }

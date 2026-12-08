@@ -39,22 +39,47 @@ protocol PermissionSource: Sendable {
     func openGuide(_ locale: HelperLocale) -> Bool
 }
 
+// The framed answer to a window operation. A failure the operation answered itself is framed too, and only
+// a success counts as activity.
+struct WindowOutcome {
+    let frame: Data
+    let succeeded: Bool
+}
+
 // Window work for one lease. The broker calls end once, from any thread, when the lease ends.
 protocol LeaseExecutor: AnyObject, Sendable {
-    func perform(_ request: Request, body: Data) throws -> Data
+    func perform(_ request: Request, body: Data) throws -> WindowOutcome
     func end()
 }
 
-// Every window operation of a lease checks its gate, so no action runs once the lease has ended.
+// Every window operation of a lease checks its gate, so no action runs once the lease has ended or once the
+// holder's connection has closed.
 final class LeaseGate: @unchecked Sendable {
     private let lock = NSLock()
+    private let connected: @Sendable () -> Bool
     private var reason: String?
     private var handlers: [@Sendable () -> Void] = []
+    private var lost: (@Sendable () -> Void)?
+
+    init(connected: @escaping @Sendable () -> Bool = { true }) {
+        self.connected = connected
+    }
 
     var endReason: String? { lock.withLock { reason } }
 
+    // A closed connection ends the lease before the reader thread notices, so queued work sends no input.
     func check() throws {
         if let reason = endReason { throw Failure.leaseEnded(reason) }
+        guard connected() else {
+            lock.withLock { lost }?()
+            end("disconnected")
+            throw Failure.leaseEnded(endReason ?? "disconnected")
+        }
+    }
+
+    // Runs when a check finds the holder's connection closed, before the gate ends.
+    func whenDisconnected(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { lost = handler }
     }
 
     // Runs the handler once the lease ends, at once if it already has.
@@ -118,6 +143,7 @@ final class AccessBroker: @unchecked Sendable {
         let romeApp: Bool
         let executable: String
         let send: @Sendable (Data) -> Void
+        let live: @Sendable () -> Bool
         var locale: HelperLocale
         var asked = false
     }
@@ -147,6 +173,8 @@ final class AccessBroker: @unchecked Sendable {
     private var currentMark: String
     private var origins: Set<BlockedOrigin> = []
     private var asking = false
+    // A revoke bumps it, so an answer to a question asked before the revoke changes nothing.
+    private var askGeneration: UInt64 = 0
     private var lastAsk: TimeInterval?
     private var guideAttempt: (attempt: Attempt, opened: Bool)?
     var onStatus: (@Sendable (BrokerStatus) -> Void)?
@@ -179,11 +207,12 @@ final class AccessBroker: @unchecked Sendable {
 
     // MARK: Connections
 
-    func connect(romeApp: Bool, executable: String, send: @escaping @Sendable (Data) -> Void) -> UInt64 {
+    func connect(romeApp: Bool, executable: String, live: @escaping @Sendable () -> Bool = { true },
+                 send: @escaping @Sendable (Data) -> Void) -> UInt64 {
         locked {
             let id = nextConnection
             nextConnection += 1
-            callers[id] = Caller(romeApp: romeApp, executable: executable, send: send,
+            callers[id] = Caller(romeApp: romeApp, executable: executable, send: send, live: live,
                                  locale: resolveLocale(requested: nil, preferred: environment.preferredLanguages))
             return id
         }
@@ -250,12 +279,13 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     private func ask(_ caller: Caller) -> OwnerAnswer {
+        let generation = askGeneration
         condition.unlock()
         let answer = environment.authenticate(reason(for: caller))
         condition.lock()
         asking = false
         condition.broadcast()
-        return answer
+        return generation == askGeneration ? answer : .unanswered
     }
 
     private func demote() {
@@ -310,6 +340,7 @@ final class AccessBroker: @unchecked Sendable {
                 next.allowAnyCaller = false
                 // Revoking also stops the helper from asking again on the next connection.
                 next.declined = true
+                askGeneration += 1
                 defer { demote(); statusChanged() }
                 try store(next)
                 return callers[id].map(admitted) ?? false
@@ -347,10 +378,13 @@ final class AccessBroker: @unchecked Sendable {
         return ["opened": opened, "missing": missing]
     }
 
+    // A release carrying a mark from before a Stop or a restart changes nothing, so a late release cannot end a
+    // lease the same chat took again after the person's next message.
     func release(_ id: UInt64, _ claim: LeaseClaim) throws -> [String: Any] {
         try locked {
             _ = try admittedCaller(id)
             expire()
+            if let failure = markFailure(claim.mark) { throw failure }
             guard lease?.holder == Holder(connection: id, chat: claim.chat) else { return ["released": false] }
             endLease("released")
             return ["released": true]
@@ -365,12 +399,17 @@ final class AccessBroker: @unchecked Sendable {
     }
 
     // The refusals that come before any permission or window state, in the order of the refusal constraint.
+    // A stale mark comes before the notice of an ended lease, which it replaces: after stopped or restarted the
+    // agent needs the person's next message anyway.
     private func earlyGates(_ id: UInt64, _ claim: LeaseClaim) throws -> Caller {
         let caller = try admittedCaller(id)
         expire()
         let holder = Holder(connection: id, chat: claim.chat)
+        if let failure = markFailure(claim.mark) {
+            notices.removeValue(forKey: holder)
+            throw failure
+        }
         if let reason = notices.removeValue(forKey: holder) { throw Failure.leaseEnded(reason) }
-        if let failure = markFailure(claim.mark) { throw failure }
         return caller
     }
 
@@ -416,7 +455,8 @@ final class AccessBroker: @unchecked Sendable {
                 if capped(claim, now: now) { throw Failure("capped") }
                 if lease != nil { throw Failure("busy") }
                 if caps[claim.chat]?.message != claim.message { caps[claim.chat] = (claim.message, now) }
-                let gate = LeaseGate()
+                let gate = LeaseGate(connected: caller.live)
+                gate.whenDisconnected { [weak self, unowned gate] in self?.lost(gate) }
                 lease = Lease(holder: holder, gate: gate, executor: environment.makeExecutor(gate),
                               capStart: caps[claim.chat]!.start, lastActivity: now)
                 guideAttempt = nil
@@ -444,20 +484,20 @@ final class AccessBroker: @unchecked Sendable {
     // Unbinding never starts a lease.
     func heldLease(_ id: UInt64, _ claim: LeaseClaim) throws -> LeaseTicket {
         try locked {
-            _ = try admittedCaller(id)
-            expire()
+            _ = try earlyGates(id, claim)
             let holder = Holder(connection: id, chat: claim.chat)
-            if let reason = notices.removeValue(forKey: holder) { throw Failure.leaseEnded(reason) }
             guard let lease, lease.holder == holder else { throw Failure("binding_not_found") }
             return LeaseTicket(holder: holder, gate: lease.gate, executor: lease.executor)
         }
     }
 
     // Maps the outcome of a window operation, recording activity and reporting an ended lease once.
-    func finishWindowCall(_ ticket: LeaseTicket, method: String, error: Error?) -> Failure? {
+    func finishWindowCall(_ ticket: LeaseTicket, method: String, succeeded: Bool = true, error: Error?) -> Failure? {
         locked {
             guard let error else {
-                if ["observe", "act"].contains(method), lease?.gate === ticket.gate { lease?.lastActivity = environment.clock() }
+                if succeeded, ["observe", "act"].contains(method), lease?.gate === ticket.gate {
+                    lease?.lastActivity = environment.clock()
+                }
                 return nil
             }
             let failure = error as? Failure ?? Failure("internal_error")
@@ -496,7 +536,18 @@ final class AccessBroker: @unchecked Sendable {
 
     // MARK: Events from the Mac
 
-    func tick() { locked { expire() } }
+    func tick() {
+        // The child of an execution handoff runs a whole act on its own, so its holder is checked here too.
+        let gate = locked { () -> LeaseGate? in
+            expire()
+            return lease?.gate
+        }
+        try? gate?.check()
+    }
+
+    private func lost(_ gate: LeaseGate) {
+        locked { if lease?.gate === gate { endLease("disconnected") } }
+    }
 
     func checkPermissions() {
         guard let gate = locked({ lease?.gate }) else { return }
@@ -523,6 +574,7 @@ final class AccessBroker: @unchecked Sendable {
             var next = settings
             next.allowAnyCaller = false
             next.declined = true
+            askGeneration += 1
             try? store(next)
             demote()
             statusChanged()

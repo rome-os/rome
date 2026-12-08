@@ -115,11 +115,11 @@ final class DesktopExecutor: LeaseExecutor, @unchecked Sendable {
     }
 
     // Runs on the window worker.
-    func perform(_ request: Request, body: Data) throws -> Data {
+    func perform(_ request: Request, body: Data) throws -> WindowOutcome {
         try gate.check()
         guard permissions.snapshot(maxAge: 3).needsChild else {
             retireChild()
-            return try windows.response(to: request)
+            return WindowOutcome(frame: try windows.response(to: request), succeeded: true)
         }
         let execution = try currentChild()
         do { return try execution.execute(body, origins: origins(), gate: gate) }

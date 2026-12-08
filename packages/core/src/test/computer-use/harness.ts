@@ -212,6 +212,13 @@ class Model {
   ): Expected {
     if (!connection?.via) return { status: "not_admitted" };
     const holds = this.lease?.connection === connection && this.lease.chat === call.chat;
+    // A stale mark comes first, even for release and unbind, and replaces the notice of an ended lease.
+    const notice = `${connection.key}#${connection.gen}:${call.chat}`;
+    const current = this.issued.at(-1);
+    if (call.mark !== current) {
+      this.notices.delete(notice);
+      return { status: this.issued.includes(call.mark) ? "stopped" : "restarted" };
+    }
     if (call.method === "release") {
       if (holds) this.end("released");
       return { status: "active", released: holds };
@@ -221,11 +228,7 @@ class Model {
         return { status: "binding_not_found" };
       return { status: "active" };
     }
-    const notice = `${connection.key}#${connection.gen}:${call.chat}`;
     if (this.notices.delete(notice)) return { status: "lease_ended" };
-    const current = this.issued.at(-1);
-    if (call.mark !== current)
-      return { status: this.issued.includes(call.mark) ? "stopped" : "restarted" };
     if (this.missing()) return { status: "needs_system_permission" };
     if (call.method === "bind" && call.window === TERMINAL) return { status: "blocked_app" };
     if (!holds) {
