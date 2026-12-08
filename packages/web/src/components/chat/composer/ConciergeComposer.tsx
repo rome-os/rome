@@ -672,8 +672,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             ) : voice.active ? (
               <div aria-hidden className="flex-1" />
             ) : null}
-            {/* Hidden while a conversation runs in any chat: both would use the microphone. */}
-            {voice.available && !conversation.running && (voice.active || !uploadInFlight) ? (
+            {/* No new dictation while a conversation runs in any chat: both would use the
+                microphone. One already under way keeps its stop. */}
+            {voice.available && (voice.active || (!conversation.running && !uploadInFlight)) ? (
               <VoiceInputButton
                 state={voice.state}
                 // Send's place empties as a send clears the field, which can

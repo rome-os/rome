@@ -304,6 +304,14 @@ describe.each(["chat", "concierge"] as const)("voice input in the %s message fie
     expect(screen.getByRole("button", { name: "Start voice input" })).toBeTruthy();
   });
 
+  it("keeps the stop of a dictation under way when a voice conversation starts elsewhere", async () => {
+    renderComposer(kind, SONIOX, "chat-1");
+    await startListening();
+    expect(screen.getByRole("button", { name: "Stop voice input" })).toBeTruthy();
+    act(() => startCall({}, "concierge-elsewhere"));
+    expect(screen.getByRole("button", { name: "Stop voice input" })).toBeTruthy();
+  });
+
   it("streams spoken text in at the cursor and leaves sending to the guardian", async () => {
     const { onSend, field } = renderComposer(kind);
     const box = await waitFor(() => {

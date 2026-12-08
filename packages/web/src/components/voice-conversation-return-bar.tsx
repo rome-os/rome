@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { loadedConciergeChatId } from "@/hooks/use-concierge";
 import { chatPath } from "@/lib/chat-session";
 import { cn } from "@/lib/utils";
-import { endCall, useVoiceCall } from "@/lib/voice-conversation/call";
+import { endCall, useVoiceCallSelect } from "@/lib/voice-conversation/call";
 
 /**
  * While a voice conversation runs and no field of its chat is in sight, as
@@ -27,10 +27,10 @@ export function VoiceConversationReturnBar({
   const { t } = useTranslation("chat");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const call = useVoiceCall();
-  if (!useVoiceConversationReturnShown()) return null;
+  const muted = useVoiceCallSelect((call) => call.muted);
   // Its chat is on the page already, only out of sight: there is nowhere to go.
-  const chatId = call.mounted ? null : call.chatId;
+  const chatId = useVoiceCallSelect((call) => (call.mounted ? null : call.chatId));
+  if (!useVoiceConversationReturnShown()) return null;
   return (
     <div
       data-voice-conversation-return
@@ -49,7 +49,7 @@ export function VoiceConversationReturnBar({
           onClick={() => chatId && navigate(chatPath(chatId, loadedConciergeChatId(queryClient)))}
           className="flex min-h-[var(--control-min-h)] min-w-0 items-center gap-2 rounded-full pl-2 text-ui text-foreground"
         >
-          {call.muted ? (
+          {muted ? (
             <MicOff aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
           ) : (
             <AudioLines aria-hidden className="size-4 shrink-0 text-primary" />
@@ -77,6 +77,5 @@ export function VoiceConversationReturnBar({
 
 /** Whether the line shows: a conversation runs and no field of its chat is in sight. */
 export function useVoiceConversationReturnShown(): boolean {
-  const call = useVoiceCall();
-  return call.active && !call.attached;
+  return useVoiceCallSelect((call) => call.active && !call.attached);
 }

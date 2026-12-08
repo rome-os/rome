@@ -208,6 +208,15 @@ export function useVoiceCall(): VoiceCallState {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
+/**
+ * One value picked from the conversation's state, read in render. The caller
+ * renders again only when that value changes, not on each word Rome hears.
+ * `pick` returns a plain value, such as a boolean or a string.
+ */
+export function useVoiceCallSelect<T>(pick: (call: VoiceCallState) => T): T {
+  return useSyncExternalStore(subscribe, () => pick(snapshot));
+}
+
 /** Tests only: ends any conversation and forgets every field. */
 export function resetVoiceCallForTests() {
   conversation?.end();

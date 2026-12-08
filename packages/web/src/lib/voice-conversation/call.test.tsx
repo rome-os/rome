@@ -1,7 +1,14 @@
 // @rstest-environment jsdom
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { loadChatDraft } from "@/lib/chat-draft-storage";
-import { attachCallField, endCallIn, resetVoiceCallForTests, startCall } from "./call";
+import {
+  attachCallField,
+  endCallIn,
+  resetVoiceCallForTests,
+  startCall,
+  useVoiceCallSelect,
+} from "./call";
 
 const conversation = rs.hoisted(() => ({
   ended: 0,
@@ -9,6 +16,7 @@ const conversation = rs.hoisted(() => ({
   handlers: null as null | {
     onEnded(reason: string | null, unsent: string): void;
     onTurn?(text: string, inputId: string): void;
+    onHeard?(text: string): void;
   },
 }));
 rs.mock("./conversation", () => ({
@@ -27,6 +35,7 @@ rs.mock("./conversation", () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   resetVoiceCallForTests();
   conversation.ended = 0;
   conversation.unsent = "";
@@ -60,5 +69,21 @@ describe("the page's voice conversation", () => {
     conversation.unsent = "remind me at seven";
     endCallIn("topic-1");
     expect(loadChatDraft("topic-1")?.text).toBe("remind me at seven");
+  });
+
+  it("renders a picker of one value again only when that value changes", () => {
+    let renders = 0;
+    function Running() {
+      renders += 1;
+      return <p>{String(useVoiceCallSelect((call) => call.active))}</p>;
+    }
+    render(<Running />);
+    expect(renders).toBe(1);
+    act(() => startCall({}, "topic-1"));
+    expect(renders).toBe(2);
+    // Words Rome hears change nothing it shows.
+    act(() => conversation.handlers?.onHeard?.("Book a"));
+    act(() => conversation.handlers?.onHeard?.("Book a table"));
+    expect(renders).toBe(2);
   });
 });
