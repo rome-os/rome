@@ -368,7 +368,12 @@ export async function subscribeTriggerFeed(
   // A leftover Composio account of a retired toolkit only waits to be
   // disconnected: it arms no new trigger, whichever account is named.
   if (isRetiredComposioToolkit(provider)) {
-    return { ok: false, code: "retired_toolkit", message: romeManagedConnectHint(provider) };
+    const name = SUPPORTED_CONNECTORS.find((c) => c.toolkit === provider)?.displayName ?? provider;
+    return {
+      ok: false,
+      code: "retired_toolkit",
+      message: `${name} event triggers are not available: Rome's ${name} connection has none. Don't retry.`,
+    };
   }
   if (input.expectedToolkit && provider !== input.expectedToolkit.toLowerCase()) {
     return {
