@@ -46,6 +46,7 @@ it("falls through to the platform package when the non-strict bundled and staged
   try {
     const stagedAppPath = stagedHelperPath(home);
     const platformApp = rs.fn(() => home);
+    const stage = rs.fn(async () => true);
     await expect(
       discoverHelper({
         platform: "darwin",
@@ -54,9 +55,12 @@ it("falls through to the platform package when the non-strict bundled and staged
         strictBundledAppPath: false,
         platformApp,
         applications: [],
+        stage,
       }),
-    ).resolves.toBe(home);
-    expect(platformApp).toHaveBeenCalledTimes(1);
+    ).resolves.toBe(stagedAppPath);
+    expect(stage).toHaveBeenCalledWith(
+      expect.objectContaining({ templatePath: home, stagedPath: stagedAppPath }),
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

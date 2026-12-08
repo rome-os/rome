@@ -149,7 +149,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 4 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
     }

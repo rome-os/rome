@@ -139,7 +139,7 @@ export class ComputerUseBridge {
           proof: createProof(context, "host"),
           locale: options.locale,
           includeAccess: options.includeAccess,
-          sessionApi: 4,
+          sessionApi: 5,
         },
         { timeoutMs: handshakeTimeout },
         ({ instance, helperPid, helperProof }) => {
@@ -148,7 +148,7 @@ export class ComputerUseBridge {
         },
       );
       secret.fill(0);
-      if (result.sessionApi !== 4) throw new ComputerUseError("unsupported_version");
+      if (result.sessionApi !== 5) throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");

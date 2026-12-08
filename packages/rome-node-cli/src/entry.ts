@@ -477,6 +477,9 @@ async function main(): Promise<void> {
   )
     throw new Error("Invalid device command. Run rome-node --help.");
   if (!listing && !validId(deviceId)) throw new Error("Invalid device ID.");
+  if (command === "run" && process.platform === "darwin" && action.startsWith("computer.")) {
+    throw new Error("Run window actions from the Rome instance.");
+  }
   let args: unknown = {};
   if (values.args) {
     try {

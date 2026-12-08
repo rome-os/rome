@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "@rstest/core";
 
-function run(args: string[], discoveryError?: string) {
+function run(args: string[], discoveryError?: string, platform = process.platform) {
   const home = mkdtempSync(join(tmpdir(), "rome-cli-cu-"));
   const path = join(home, ".rome-computer-use", "opt-in.json");
   const hooks = `
+    Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
     import { registerHooks } from "node:module";
     import { pathToFileURL } from "node:url";
     const source = \`
@@ -103,4 +104,16 @@ it.each([
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain(message);
   expect(result.optIn).toBeUndefined();
+});
+
+it("omits window actions from Mac caller help and refuses them before connecting", () => {
+  const help = run(["help", "device", "run"], undefined, "darwin");
+  expect(help.status).toBe(0);
+  expect(help.stdout).not.toMatch(/\bcomputer\.[a-z_]+/);
+  expect(help.stdout).toContain("fs.list");
+  expect(help.stdout).toContain("exec");
+  const result = run(["device", "run", "device-id", "computer.windows"], undefined, "darwin");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Rome instance");
+  expect(run(["help", "device", "run"], undefined, "linux").stdout).toContain("computer.windows");
 });

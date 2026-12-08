@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createExecutor } from "./executor.js";
 import * as executorModule from "./executor.js" with { rstest: "importActual" };
 import { connectHost } from "./connect.js";
@@ -20,13 +23,14 @@ const mocks = rs.hoisted(() => ({
   write: rs.fn(),
   login: rs.fn(),
   config: rs.fn(),
+  request: rs.fn<typeof cloudModule.cloudRequest>(),
   remove: rs.fn(),
   connect: rs.fn(),
 }));
 rs.mock("./cloud.js", () => ({
   ...cloudModule,
   gatewayConfig: mocks.config,
-  cloudRequest: async () => ({ items: [] }),
+  cloudRequest: mocks.request,
 }));
 rs.mock("./executor.js", () => ({
   ...executorModule,
@@ -52,9 +56,20 @@ const saved = {
   deviceId: "saved-device",
   name: "Saved computer",
 };
+let home: string;
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "rome-connect-home-"));
+  rs.stubEnv("HOME", home);
+  rs.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", join(home, "missing.app"));
+});
+afterAll(async () => {
+  rs.unstubAllEnvs();
+  await rm(home, { recursive: true, force: true });
+});
 beforeEach(() => {
   rs.clearAllMocks();
   rs.useFakeTimers();
+  mocks.request.mockResolvedValue({ items: [] });
   mocks.read.mockResolvedValue(saved);
   mocks.write.mockResolvedValue(undefined);
   mocks.remove.mockResolvedValue(undefined);
@@ -67,6 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   rs.useRealTimers();
+  rs.unstubAllGlobals();
 });
 
 describe("executor credential lifecycle", () => {
@@ -83,6 +99,35 @@ describe("executor credential lifecycle", () => {
     );
     expect(rs.mocked(createExecutor).mock.calls[0][6]?.computerUseLocale).toBe(computerUseLocale);
     expect(computerUseLocale).not.toHaveBeenCalled();
+  });
+  it("reads the instance directory with the device bearer and blocks browsers when the catalog is unreadable", async () => {
+    await expect(runHost(new AbortController().signal)).rejects.toThrow("replaced");
+    const readPages = rs.mocked(createExecutor).mock.calls[0][6]?.blockedPages;
+    expect(readPages).toBeTypeOf("function");
+    mocks.request.mockImplementation(cloudModule.cloudRequest);
+    const fetch = rs.fn<typeof globalThis.fetch>();
+    rs.stubGlobal("fetch", fetch);
+    fetch.mockResolvedValueOnce(Response.json({ items: [{ origin: "https://rome.example/" }] }));
+    expect(await readPages!()).toEqual([saved.cloudUrl, "https://rome.example"]);
+    expect(fetch).toHaveBeenCalledWith(
+      new URL("/v1/instances", saved.cloudUrl),
+      expect.objectContaining({
+        method: "GET",
+        redirect: "error",
+        headers: { Authorization: `Bearer ${saved.token}` },
+      }),
+    );
+    for (const response of [
+      new Response(null, { status: 403 }),
+      new Response("not JSON"),
+      Response.json({ items: [{ origin: "https://rome.example" }, {}] }),
+      Response.json({}),
+    ]) {
+      fetch.mockResolvedValueOnce(response);
+      expect(await readPages!()).toEqual(["--block-browsers"]);
+    }
+    fetch.mockRejectedValueOnce(new Error("offline"));
+    expect(await readPages!()).toEqual(["--block-browsers"]);
   });
   it("passes the notification handler to the Gateway connection", async () => {
     const onNotification = rs.fn();

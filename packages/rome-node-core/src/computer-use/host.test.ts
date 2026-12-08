@@ -631,6 +631,7 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
     platform: "darwin" as const,
     stagedAppPath,
     platformApp: () => platformPath,
+    stage: rs.fn(async () => true),
     applications: [join(home, "Applications")],
   };
   await expect(discovery.discoverHelper({ ...options, envPath, bundledAppPath })).resolves.toBe(
@@ -639,7 +640,10 @@ it("prefers the override, caller, platform package, staged helper, then Applicat
   await expect(discovery.discoverHelper({ ...options, bundledAppPath })).resolves.toBe(
     bundledAppPath,
   );
-  await expect(discovery.discoverHelper(options)).resolves.toBe(platformPath);
+  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
+  expect(options.stage).toHaveBeenCalledWith(
+    expect.objectContaining({ templatePath: platformPath }),
+  );
   await rm(platformPath, { recursive: true });
   await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
   await expect(discovery.discoverHelper({ ...options, stagedAppPath: null })).resolves.toBe(

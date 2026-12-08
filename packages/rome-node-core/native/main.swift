@@ -21,6 +21,17 @@ func signedApp() -> Bool {
         code.map { SecStaticCodeCheckValidity($0, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess } == true
 }
 
+// The verified copy can swap only itself into its installation directory.
+func publishStagedUpgrade(copy: URL, home: URL) throws {
+    let temporary = copy.deletingLastPathComponent()
+    let parent = home.appendingPathComponent(".rome-computer-use")
+    guard copy.lastPathComponent == "Rome Computer Use.app",
+          temporary.lastPathComponent.hasPrefix(".Rome Computer Use.staging-"),
+          temporary.deletingLastPathComponent().path == parent.path,
+          renamex_np(copy.path, parent.appendingPathComponent(copy.lastPathComponent).path, UInt32(RENAME_SWAP)) == 0
+    else { throw Failure("publish_failed") }
+}
+
 func requireAccessoryPolicy(current: () -> NSApplication.ActivationPolicy,
                             set: (NSApplication.ActivationPolicy) -> Bool) throws {
     guard current() != .accessory else { return }
@@ -48,7 +59,7 @@ func launch(path: String, desktop: Bool) throws -> Never {
     let state = try StateDirectory(path)
     // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
     guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
-    let (host, key) = try state.consumeBootstrap()
+    let (host, key, blockedPages) = try state.consumeBootstrap()
     let handshake = Handshake(key: key, host: host.pid)
     let admission = Admission()
     let signals = stopSignals(for: admission)
@@ -68,7 +79,7 @@ func launch(path: String, desktop: Bool) throws -> Never {
         let code: Int32
         do {
             try serve(listener: Listener(state: state), host: host, handshake: handshake,
-                      admission: admission, desktop: session)
+                      admission: admission, desktop: session, blockedPages: blockedPages)
             code = 0
         } catch {
             let reason = (error as? Failure)?.code ?? "internal_error"
@@ -112,6 +123,11 @@ do {
         ? PermissionSetupRequest(arguments, preferred: Locale.preferredLanguages) : nil
     if arguments == ["--check-permissions"] { alarm(2) }
     guard signedApp() else { throw Failure("desktop_disabled") }
+    if arguments == ["--publish-staged-upgrade"] {
+        try publishStagedUpgrade(copy: Bundle.main.bundleURL.resolvingSymlinksInPath(),
+                                 home: FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath())
+        exit(0)
+    }
     if let setup {
         try MainActor.assumeIsolated { try runPermissionSetup(setup) }
         exit(0)
@@ -124,8 +140,8 @@ do {
         try FileHandle.standardOutput.write(contentsOf: output)
         exit(0)
     }
-    if arguments.count == 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
-        try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent) }
+    if arguments.count >= 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
+        try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent, blockedPages: BlockedPages(Array(arguments.dropFirst(3)))) }
     }
     if arguments.count == 2, arguments[0] == "--serve" {
         try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: true) }

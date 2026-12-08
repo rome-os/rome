@@ -48,6 +48,7 @@ interface LaunchContext {
 }
 
 export interface LaunchOptions {
+  blockedPages?: string[];
   appPath?: string;
   signal?: AbortSignal;
   stateRoot?: string;
@@ -92,7 +93,7 @@ function privateMode(info: BigIntStats, uid: number, mode: bigint): boolean {
   return info.uid === BigInt(uid) && (info.mode & 0o7777n) === mode;
 }
 
-function prepareState(root: string, uid: number, secret: Buffer) {
+function prepareState(root: string, uid: number, secret: Buffer, blockedPages?: string[]) {
   const prefix = join(realpathSync(root), STATE_PREFIX);
   if (Buffer.byteLength(join(`${prefix}XXXXXX`, SOCKET_NAME)) > SOCKET_PATH_LIMIT) {
     throw new ComputerUseError("socket_path_limit");
@@ -114,6 +115,7 @@ function prepareState(root: string, uid: number, secret: Buffer) {
     chmodSync(stateDir, 0o700);
     const bootstrap = JSON.stringify({
       secret: secret.toString("hex"),
+      blockedPages,
       hostPid: process.pid,
       hostExecutable: realpathSync(process.execPath),
     });
@@ -606,6 +608,7 @@ export async function launchHelper(options: LaunchOptions) {
       options.stateRoot ?? (process.platform === "darwin" ? "/private/tmp" : "/tmp"),
       uid,
       secret,
+      options.blockedPages,
     );
     const { stateDir, socketPath, inspectSocket, cleanup } = state;
     if (options.launcher) {

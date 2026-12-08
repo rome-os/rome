@@ -218,7 +218,10 @@ async function fixture(computerUse = false) {
   await writePrivateJson(join(caller, "caller.json"), { cloudUrl, token: tokenFor("c") });
   cleanup.push(() => stopDaemon(createNodeConfig({ directory: caller, port })));
   const cli = async (args: string[], input?: Buffer, env?: NodeJS.ProcessEnv) => {
-    const run = spawnCli(args, caller, root, input, undefined, env);
+    const callerPlatform =
+      "data:text/javascript," +
+      encodeURIComponent('Object.defineProperty(process, "platform", { value: "linux" })');
+    const run = spawnCli(args, caller, root, input, computerUse ? callerPlatform : undefined, env);
     const code = await run.exited;
     return { code, stdout: run.stdout(), stderr: run.stderr() };
   };
@@ -302,7 +305,7 @@ ComputerUseBridge.launch = (options) => launch({
           case "hello": {
             const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
             if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { sessionApi: 4, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 5, instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
           case "windows": if (params?.application === "simulate-stop") {

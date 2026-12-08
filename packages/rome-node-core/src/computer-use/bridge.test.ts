@@ -101,7 +101,7 @@ function mockHelper(
               ? Buffer.alloc(32).toString("base64")
               : createProof(context, "helper", process.pid, instance);
           reply(request, {
-            ...(options.handshake === "legacy" ? {} : { sessionApi: 4 }),
+            ...(options.handshake === "legacy" ? {} : { sessionApi: 5 }),
             helperProof,
             instance: options.handshake === "wrong_instance" ? binding : instance,
             helperPid: options.handshake === "wrong_pid" ? process.pid + 1 : process.pid,

@@ -32,6 +32,7 @@ const wireErrorCodes = [
   "window_coordinate_out_of_bounds",
   "window_focus_unavailable",
   "window_occluded",
+  "app_blocked",
   "process_identity_changed",
   "binding_unavailable",
   "binding_not_found",

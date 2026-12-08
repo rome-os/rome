@@ -47,3 +47,9 @@ export {
   type AuditSummary,
   type ContentName,
 } from "./audit.js";
+
+export {
+  stageComputerUseHelper,
+  type PublishBundle,
+  type StagingOptions,
+} from "./computer-use/staging.js";

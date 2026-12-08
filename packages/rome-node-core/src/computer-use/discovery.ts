@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { APP_NAME, helperInterruption, stagedHelperPath, verifyHelperBundle } from "./launch.js";
+import { stageComputerUseHelper } from "./staging.js";
 import { ComputerUseError } from "./protocol.js";
 
 interface DiscoveryOptions {
@@ -14,6 +15,7 @@ interface DiscoveryOptions {
   stagedAppPath?: string | null;
   platformApp?: () => string | undefined;
   verifyBundle?: typeof verifyHelperBundle;
+  stage?: typeof stageComputerUseHelper;
 }
 
 export { stagedHelperPath };
@@ -68,7 +70,7 @@ function resolvePlatformApp(): string | undefined {
   }
 }
 
-export function findInstalledHelper({
+function helperSource({
   platform = process.platform,
   applications = ["/Applications", join(homedir(), "Applications")],
   envPath = process.env.ROME_NODE_COMPUTER_USE_HELPER,
@@ -76,10 +78,10 @@ export function findInstalledHelper({
   strictBundledAppPath = false,
   stagedAppPath = stagedHelperPath(),
   platformApp = resolvePlatformApp,
-}: Partial<DiscoveryOptions> = {}): string {
+}: Partial<DiscoveryOptions>): { path: string; template?: string } {
   if (platform !== "darwin") throw new ComputerUseError("computer_use_unsupported_platform");
   if (strictBundledAppPath) {
-    if (bundledAppPath && hasUsableStagedHelper(bundledAppPath)) return bundledAppPath;
+    if (bundledAppPath && hasUsableStagedHelper(bundledAppPath)) return { path: bundledAppPath };
     throw new ComputerUseError("computer_use_helper_missing");
   }
 
@@ -98,35 +100,53 @@ export function findInstalledHelper({
 
   if (envPath !== undefined) {
     const app = installed(envPath);
-    if (app) return app;
+    if (app) return { path: app };
     throw new ComputerUseError("computer_use_helper_missing");
   }
   if (bundledAppPath !== undefined) {
     const app = installed(bundledAppPath);
-    if (app) return app;
+    if (app) return { path: app };
   }
   const optionalApp = platformApp();
   if (optionalApp !== undefined) {
     const app = installed(optionalApp);
-    if (app) return app;
+    if (app) return stagedAppPath ? { path: stagedAppPath, template: app } : { path: app };
   }
-  if (stagedAppPath !== null && hasUsableStagedHelper(stagedAppPath)) return stagedAppPath;
+  if (stagedAppPath !== null && hasUsableStagedHelper(stagedAppPath))
+    return { path: stagedAppPath };
   for (const directory of applications) {
     const app = installed(join(directory, APP_NAME));
-    if (app) return app;
+    if (app) return { path: app };
   }
   throw new ComputerUseError("computer_use_helper_missing");
 }
 
+export function findInstalledHelper(options: Partial<DiscoveryOptions> = {}): string {
+  const { path, template } = helperSource(options);
+  return template && !hasUsableStagedHelper(path) ? template : path;
+}
+
 export async function discoverHelper(options: Partial<DiscoveryOptions> = {}): Promise<string> {
-  const { bundledAppPath, verifyBundle } = options;
-  if (!options.strictBundledAppPath && !verifyBundle) return findInstalledHelper(options);
+  const { verifyBundle } = options;
   if ((options.platform ?? process.platform) !== "darwin")
     throw new ComputerUseError("computer_use_unsupported_platform");
-  const path = options.strictBundledAppPath ? bundledAppPath : findInstalledHelper(options);
+  const source = options.strictBundledAppPath
+    ? { path: options.bundledAppPath, template: undefined }
+    : helperSource(options);
+  const { path } = source;
   if (!path || (options.strictBundledAppPath && !hasStagedHelperDirectory(path))) {
     throw new ComputerUseError("computer_use_helper_missing");
   }
+  if (source.template) {
+    const ready = await (options.stage ?? stageComputerUseHelper)({
+      templatePath: source.template,
+      stagedPath: path,
+      platform: options.platform,
+      log: console,
+    });
+    if (!ready) throw new ComputerUseError("computer_use_helper_missing");
+  }
+  if (!options.strictBundledAppPath && !verifyBundle) return path;
   const signal = AbortSignal.timeout(5000);
   try {
     await (verifyBundle ?? verifyHelperBundle)(path, signal);

@@ -314,6 +314,80 @@ private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
     return validBounds(bounds) ? bounds : nil
 }
 
+private func readable(_ node: AXUIElement, _ key: String) -> String? {
+    (attribute(node, key) as? String).map { String($0.unicodeScalars.prefix(512)) }
+}
+
+// Walks an accessibility tree breadth first within a node and time budget. Visit returns false to skip a subtree.
+private func walk(_ root: AXUIElement, depth limit: Int, nodes: Int, seconds: TimeInterval,
+                  visit: (AXUIElement, String?) -> Bool) {
+    let deadline = ProcessInfo.processInfo.systemUptime + seconds
+    var queue: [(AXUIElement, Int)] = [(root, 0)]
+    var visited = 0
+    while !queue.isEmpty, visited < nodes, ProcessInfo.processInfo.systemUptime < deadline {
+        let (node, depth) = queue.removeFirst()
+        visited += 1
+        AXUIElementSetMessagingTimeout(node, 0.04)
+        guard visit(node, attribute(node, kAXRoleAttribute) as? String), depth < limit,
+              let children = elements(node, kAXChildrenAttribute, limit: 64) else { continue }
+        queue += children.map { ($0, depth + 1) }
+    }
+}
+
+// Reads which pane a System Settings window shows from the selected sidebar row and the window title.
+private func settingsPane(_ root: AXUIElement) -> BlockedApps.SettingsPane {
+    let names = BlockedApps.privacyPaneNames
+    if let title = readable(root, kAXTitleAttribute), names.contains(title) { return .privacy }
+    var selected: [String] = []
+    walk(root, depth: 10, nodes: 400, seconds: 0.3) { node, role in
+        guard role == kAXOutlineRole || role == kAXTableRole else { return true }
+        for row in elements(node, kAXSelectedRowsAttribute, limit: 4) ?? [] {
+            walk(row, depth: 4, nodes: 32, seconds: 0.1) { cell, _ in
+                selected += [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { readable(cell, $0) }
+                return true
+            }
+        }
+        return false
+    }
+    if selected.contains(where: names.contains) { return .privacy }
+    return selected.isEmpty ? .unknown : .other
+}
+
+struct BrowserDocuments {
+    private var pages: [String] = []
+    private var unreadable = false
+
+    init(document: Any?) {
+        if let document {
+            if let address = Self.address(document) { pages.append(address) }
+            else { unreadable = true }
+        }
+    }
+
+    private static func address(_ value: Any?) -> String? {
+        let url = value as? URL ?? (value as? String).flatMap(URL.init(string:))
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
+        return url.absoluteString
+    }
+
+    mutating func visit(role: String?, url: @autoclosure () -> Any?) -> Bool {
+        guard role == "AXWebArea" else { return true }
+        if let address = Self.address(url()) { pages.append(address) }
+        else { unreadable = true }
+        return false
+    }
+
+    var addresses: [String] { unreadable ? [] : pages }
+}
+
+private func browserAddresses(_ root: AXUIElement) -> [String] {
+    var documents = BrowserDocuments(document: attribute(root, kAXDocumentAttribute) ?? attribute(root, kAXURLAttribute))
+    walk(root, depth: 30, nodes: 600, seconds: 0.25) { node, role in
+        documents.visit(role: role, url: attribute(node, kAXURLAttribute))
+    }
+    return documents.addresses
+}
+
 private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
     AXUIElementSetMessagingTimeout(root, 0.06)
     guard owner(root) == pid, attribute(root, kAXRoleAttribute) as? String == kAXWindowRole,
@@ -449,14 +523,17 @@ final class Windows: @unchecked Sendable {
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let onRevocation: @Sendable (Int) -> Void
+    private let blockedPages: BlockedPages
     private let accessibilityGranted: () -> Bool
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
          accessibilityGranted: @escaping () -> Bool = { PermissionChecks.accessibilityGranted() },
+         blockedPages: BlockedPages = BlockedPages(),
          pointer: any PointerOverlayControlling = VirtualPointer(),
          onRevocation: @escaping @Sendable (Int) -> Void) {
         self.worker = worker
         self.access = access
+        self.blockedPages = blockedPages
         self.verifySession = live
         self.accessibilityGranted = accessibilityGranted
         bindings = WindowBindings(pointer: pointer)
@@ -573,6 +650,22 @@ final class Windows: @unchecked Sendable {
         return result
     }
 
+    private func blocked(_ match: Match) -> Bool {
+        let app = match.app
+        let handlers = app.bundleURL.flatMap { Bundle(url: $0) }?
+            .object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        let browser = BlockedApps.browser(bundleID: app.bundleIdentifier, appURL: app.bundleURL,
+                                          schemes: handlers?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } ?? [],
+                                          handlers: NSWorkspace.shared.urlsForApplications(toOpen:))
+        return BlockedApps.blocked(bundleID: app.bundleIdentifier, browser: browser, blockAllBrowsers: blockedPages.allBrowsers,
+                                   settingsPane: { settingsPane(match.root) }, addresses: { browserAddresses(match.root) },
+                                   origins: blockedPages.origins)
+    }
+
+    private func requireAllowed(_ match: Match) throws {
+        if blocked(match) { throw Failure("app_blocked") }
+    }
+
     private func metadata(_ match: Match) -> [String: Any] {
         Self.metadata(match.row, appName: match.app.localizedName ?? "", bundleId: match.app.bundleIdentifier ?? "",
                       bundleName: match.app.bundleURL?.deletingPathExtension().lastPathComponent ?? "",
@@ -588,6 +681,8 @@ final class Windows: @unchecked Sendable {
         for row in rows where row.visible && seen.insert(row.pid).inserted {
             try live()
             if ProcessInfo.processInfo.systemUptime >= deadline || windows.count >= 64 { break }
+            let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier
+            if BlockedApps.hiddenFromList(bundleID: bundle, title: { row.title }) { continue }
             if let application {
                 guard application.utf8.count <= 256,
                       let app = NSRunningApplication(processIdentifier: row.pid),
@@ -602,6 +697,7 @@ final class Windows: @unchecked Sendable {
                     let capturedWindows = Set(bindings.activeContexts.map { $0.match.row.id })
                     if isCaptureBadge(match.row, among: rows, capturedWindows: capturedWindows, subrole: subrole) { continue }
                 }
+                if blocked(match) { continue }
                 var item = metadata(match)
                 let bound = bindings.bound(match.row.id) { context in
                     context.match.identity == match.identity && CFEqual(context.match.root, match.root)
@@ -629,9 +725,12 @@ final class Windows: @unchecked Sendable {
         }
         let rows = try rows()
         try requireRecording()
-        guard let row = rows.first(where: { $0.id == id }),
-              let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
+        guard let row = rows.first(where: { $0.id == id }) else { throw Failure("window_unavailable") }
+        if let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier,
+           BlockedApps.hiddenFromList(bundleID: bundle, title: { row.title }) { throw Failure("app_blocked") }
+        guard let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
+        try requireAllowed(match)
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
         let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner, makeCapture: {
@@ -660,6 +759,7 @@ final class Windows: @unchecked Sendable {
         try access.check()
         try requireRecording()
         try match.identity.verify()
+        try requireAllowed(match)
     }
 
     private func sameWindow(_ previous: Match) throws -> Match {
@@ -684,6 +784,7 @@ final class Windows: @unchecked Sendable {
         do {
             try checkLive(value)
             let match = try sameWindow(value.context.match)
+            try requireAllowed(match)
             try checkLive(value)
             return match
         } catch {
@@ -1111,6 +1212,7 @@ final class Windows: @unchecked Sendable {
                       target.id == row.id || (scope.popups.contains(surface) && boundsOfElement(surface) == target.bounds)
                 else { throw Failure("window_occluded") }
             }
+            try requireAllowed(match)
             try value.capture.whileActive {
                 try live()
                 try post(events, to: row.pid)
@@ -1206,6 +1308,7 @@ final class Windows: @unchecked Sendable {
             SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true, completionHandler: $0)
         }
         let match = try sameWindow(previous)
+        try requireAllowed(match)
         let windows = content.windows.filter {
             $0.windowID == match.row.id && $0.owningApplication?.processID == match.identity.pid &&
                 $0.isOnScreen && $0.frame == match.row.bounds

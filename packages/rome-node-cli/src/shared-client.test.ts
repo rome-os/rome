@@ -140,7 +140,12 @@ async function fixture(
       },
     );
   }
-  const cli = (...args: string[]) => run([resolve("bin/rome-node.js"), ...args]);
+  const cli = (...args: string[]) => {
+    const linuxCaller =
+      "data:text/javascript," +
+      encodeURIComponent('Object.defineProperty(process, "platform", { value: "linux" })');
+    return run(["--import", linuxCaller, resolve("bin/rome-node.js"), ...args]);
+  };
   const api = (body: string) =>
     run([
       "--input-type=module",

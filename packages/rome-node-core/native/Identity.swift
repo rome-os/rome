@@ -95,12 +95,13 @@ struct Peer {
     let audit: Data
     let signingSummary: SigningSummary?
 
-    static func authenticate(_ fd: Int32, expecting expected: ProcessIdentity, signed: Bool) throws -> Self {
+    static func authenticate(_ fd: Int32, expecting expected: ProcessIdentity, signed: Bool,
+                             credentials: (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid) throws -> Self {
         var uid: uid_t = 0, gid: gid_t = 0, pid: pid_t = 0
         var token = audit_token_t()
         var pidSize = socklen_t(MemoryLayout.size(ofValue: pid))
         var tokenSize = socklen_t(MemoryLayout.size(ofValue: token))
-        guard getpeereid(fd, &uid, &gid) == 0, uid == getuid(), uid == expected.uid,
+        guard credentials(fd, &uid, &gid) == 0, uid == getuid(), uid == expected.uid,
               getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0,
               pidSize == MemoryLayout.size(ofValue: pid), pid == expected.pid,
               getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
@@ -151,6 +152,7 @@ struct FileIdentity: Equatable {
 }
 
 private struct Bootstrap: Decodable {
+    let blockedPages: [String]?
     let secret: String
     let hostPid: pid_t
     let hostExecutable: String
@@ -197,11 +199,14 @@ final class StateDirectory: Sendable {
 
     private static func safe(_ path: String, identity: FileIdentity) -> Bool {
         var info = stat()
-        return lstat(path, &info) == 0 && info.st_uid == getuid() &&
-            info.st_mode & (S_IFMT | 0o7777) == S_IFDIR | 0o700 && FileIdentity(info) == identity
+        return lstat(path, &info) == 0 && userOwnsPrivateDirectory(info) && FileIdentity(info) == identity
     }
 
-    func consumeBootstrap() throws -> (host: ProcessIdentity, key: SymmetricKey) {
+    static func userOwnsPrivateDirectory(_ info: stat) -> Bool {
+        info.st_uid == getuid() && info.st_mode & (S_IFMT | 0o7777) == S_IFDIR | 0o700
+    }
+
+    func consumeBootstrap() throws -> (host: ProcessIdentity, key: SymmetricKey, blockedPages: BlockedPages) {
         let name = "bootstrap.json"
         let input = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard input >= 0 else { throw Failure("authentication_failed") }
@@ -224,7 +229,7 @@ final class StateDirectory: Sendable {
               let executable = canonicalPath(bootstrap.hostExecutable),
               let host = try? ProcessIdentity.read(bootstrap.hostPid),
               host.uid == getuid(), host.executable == executable else { throw Failure("authentication_failed") }
-        return (host, try bootstrap.key())
+        return (host, try bootstrap.key(), BlockedPages(bootstrap.blockedPages ?? []))
     }
 
     func socketIdentity() -> FileIdentity? {

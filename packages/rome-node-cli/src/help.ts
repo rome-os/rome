@@ -31,6 +31,30 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
+const windowCommands =
+  process.platform === "darwin"
+    ? ""
+    : `On a Mac with Window Control (no approval; the first call starts the helper):
+  computer.windows   List windows. Optional {application}.
+  computer.bind      Bind a window: {window}. Returns {binding}.
+  computer.observe   Read a bound window: {binding, element?, screenshot?}. For a
+                     screenshot add --output FILE: the PNG goes to FILE, at most
+                     1568 pixels on its longest edge.
+  computer.act       Act on a bound window: {binding, actionId, action, ...}. Use a
+                     new UUID actionId per action. device describe lists the fields.
+  computer.unbind    Release a binding: {binding}.
+  Every call answers at once. stopped: the person pressed Stop on the Mac, and
+  nothing runs until they press Resume in its menu bar. needs_system_permission:
+  error.details.missing names the macOS permissions to grant. busy: another Rome
+  is using the Mac. A session ends after 30 minutes without a window call.
+
+`;
+const windowExample =
+  process.platform === "darwin"
+    ? ""
+    : `  rome-node device run <device-id> computer.observe --args '{"binding":"<binding>","screenshot":true}' --output window.png
+`;
+
 const commands: Record<string, string> = {
   "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
 
@@ -220,21 +244,7 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-On a Mac with Window Control (no approval; the first call starts the helper):
-  computer.windows   List windows. Optional {application}.
-  computer.bind      Bind a window: {window}. Returns {binding}.
-  computer.observe   Read a bound window: {binding, element?, screenshot?}. For a
-                     screenshot add --output FILE: the PNG goes to FILE, at most
-                     1568 pixels on its longest edge.
-  computer.act       Act on a bound window: {binding, actionId, action, ...}. Use a
-                     new UUID actionId per action. device describe lists the fields.
-  computer.unbind    Release a binding: {binding}.
-  Every call answers at once. stopped: the person pressed Stop on the Mac, and
-  nothing runs until they press Resume in its menu bar. needs_system_permission:
-  error.details.missing names the macOS permissions to grant. busy: another Rome
-  is using the Mac. A session ends after 30 minutes without a window call.
-
-exec arguments:
+${windowCommands}exec arguments:
   command      Required nonempty executable name or path.
   args         Optional array of string arguments (default: []).
   cwd          Optional working directory on the target (default: executor cwd).
@@ -260,8 +270,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
-  rome-node device run <device-id> computer.observe --args '{"binding":"<binding>","screenshot":true}' --output window.png
-  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
+${windowExample}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:
   Success: {"type":"response","ok":true,"result":{...}}

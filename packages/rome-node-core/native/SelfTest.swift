@@ -21,6 +21,7 @@ final class SelfTest {
     static func run() throws {
         let test = SelfTest()
         try test.identity()
+        try test.blockedApps()
         try test.windows()
         try test.windowFocus()
         try test.popupSurfaces()
@@ -2493,6 +2494,79 @@ final class SelfTest {
         try expect(ended.drain() == ["late observer"], "cleanup observes a stop that happened before registration")
     }
 
+    func blockedApps() throws {
+        let origins: Set<BlockedOrigin> = [try require(BlockedOrigin("https://rome.example.org"), "origin")]
+        for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
+            try expect(BlockedApps.blocked(bundleID: bundle, settingsPane: { .other }, addresses: { [] }, origins: []),
+                       "\(bundle) is blocked")
+        }
+        try expect(!BlockedApps.blocked(bundleID: "com.apple.TextEdit", settingsPane: { .privacy }, addresses: { ["romeos.cc"] },
+                                        origins: origins), "an ordinary app is open")
+        let settings = BlockedApps.systemSettings
+        try expect(BlockedApps.blocked(bundleID: settings, settingsPane: { .privacy }, addresses: { [] }, origins: []) &&
+                   BlockedApps.blocked(bundleID: settings, settingsPane: { .unknown }, addresses: { [] }, origins: []) &&
+                   !BlockedApps.blocked(bundleID: settings, settingsPane: { .other }, addresses: { [] }, origins: []),
+                   "System Settings is blocked on Privacy & Security and when its pane cannot be read")
+        for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
+            try expect(BlockedApps.hiddenFromList(bundleID: bundle, title: { nil }), "the windows list leaves out \(bundle)")
+        }
+        try expect(BlockedApps.hiddenFromList(bundleID: settings, title: { "Privacy & Security" }) &&
+                   !BlockedApps.hiddenFromList(bundleID: settings, title: { "Wi-Fi" }) &&
+                   !BlockedApps.hiddenFromList(bundleID: settings, title: { nil }),
+                   "the windows list leaves out System Settings only when its title names Privacy & Security")
+        var walked = false
+        try expect(!BlockedApps.hiddenFromList(bundleID: "com.google.Chrome", title: { walked = true; return "romeos.cc" }) && !walked,
+                   "the windows list does not read a browser window to hide it")
+        try expect(BlockedApps.privacyPaneNames.isSuperset(of: ["Privacy & Security", "隐私与安全性", "隱私權與安全性",
+                                                               "プライバシーとセキュリティ"]), "the pane name covers the helper's locales")
+        for address in ["https://romeos.cc/chat/1", "romeos.cc", "https://app.romeos.cc", "APP.ROMEOS.CC./x",
+                        "https://rome.example.org/settings", "rome.example.org:443/chat"] {
+            try expect(BlockedApps.blocked(bundleID: "com.google.Chrome", settingsPane: { .other }, addresses: { [address] },
+                                           origins: origins), "a browser page at \(address) is blocked")
+        }
+        for address in ["https://example.com", "https://notromeos.cc", "https://rome.example.org:8443/", "romeos.cc.example.com"] {
+            try expect(!BlockedApps.blocked(bundleID: "com.apple.Safari", settingsPane: { .other }, addresses: { [address] },
+                                            origins: origins), "a browser page at \(address) stays open")
+        }
+        for hidden in [[], ["search romeos", ""], ["https://example.org", "https://romeos.cc/" + String(repeating: "a", count: 4096)]] {
+            try expect(BlockedApps.blocked(bundleID: "com.apple.Safari", settingsPane: { .other }, addresses: { hidden }, origins: origins),
+                       "a browser with no verifiable address keeps its window private")
+        }
+        try expect(BlockedApps.blocked(bundleID: "org.example.CustomBrowser", browser: true, settingsPane: { .other },
+                                       addresses: { ["rome.example.org"] }, origins: origins),
+                   "a registered browser also protects self-hosted Rome")
+        try expect(BlockedPages(["--block-browsers"]).allBrowsers &&
+                   BlockedApps.blocked(bundleID: "com.apple.Safari", blockAllBrowsers: true, settingsPane: { .other },
+                                       addresses: { [] }, origins: []), "an unavailable catalog keeps browser windows private")
+        for registered in [false, true] {
+            let appURL = URL(fileURLWithPath: "/example/New.app")
+            let browser = BlockedApps.browser(bundleID: "org.example.New", appURL: appURL, schemes: ["custom"]) { url in
+                registered && url.scheme == "https" ? [appURL] : []
+            }
+            try expect(BlockedApps.blocked(bundleID: "org.example.New", browser: browser, blockAllBrowsers: true,
+                                           settingsPane: { .other }, addresses: { ["https://example.org"] }, origins: []) == registered,
+                       "LaunchServices recognizes a browser without a declared web scheme and leaves a native app open")
+        }
+        var documents = BrowserDocuments(document: nil)
+        _ = documents.visit(role: kAXTextFieldRole, url: "https://example.org")
+        try expect(documents.addresses.isEmpty, "a search field cannot establish the page address")
+        _ = documents.visit(role: "AXWebArea", url: URL(string: "https://rome.example.org"))
+        try expect(documents.addresses == ["https://rome.example.org"], "the browser exposes the page through AXURL")
+        _ = documents.visit(role: "AXWebArea", url: nil)
+        try expect(documents.addresses.isEmpty, "a readable secondary web area cannot stand in for an unreadable document")
+        var invalidDocument = BrowserDocuments(document: "unreadable")
+        _ = invalidDocument.visit(role: "AXWebArea", url: URL(string: "https://example.org"))
+        try expect(invalidDocument.addresses.isEmpty, "an unrelated web area cannot replace an invalid window document")
+        try expect(BrowserDocuments(document: "https://rome.example.org").addresses == ["https://rome.example.org"],
+                   "the window document supplies its own page address")
+        for invalid in ["http://rome.example.org", "https://user@rome.example.org", "https://rome.example.org/path",
+                        "https://rome.example.org?x=1", "rome.example.org", ""] {
+            try expect(BlockedOrigin(invalid) == nil, "\(invalid) is not an instance origin")
+        }
+        try expect(BlockedOrigin("https://Rome.Example.org:443/") == BlockedOrigin("https://rome.example.org"),
+                   "origins compare by host and port")
+    }
+
     private func transport() throws {
         var template = Array("/private/tmp/rome-native.XXXXXX".utf8CString)
         let path = try template.withUnsafeMutableBufferPointer { buffer in
@@ -2500,6 +2574,26 @@ final class SelfTest {
             return String(cString: temporary)
         }
         defer { try? FileManager.default.removeItem(atPath: path) }
+        var foreignDirectory = stat()
+        try expect(lstat(path, &foreignDirectory) == 0, "read private directory owner")
+        foreignDirectory.st_uid = getuid() + 1
+        try expect(!StateDirectory.userOwnsPrivateDirectory(foreignDirectory), "refuse a foreign-owned private directory")
+        let home = URL(fileURLWithPath: path)
+        let parent = home.appendingPathComponent(".rome-computer-use")
+        let temporary = parent.appendingPathComponent(".Rome Computer Use.staging-test")
+        let copy = temporary.appendingPathComponent("Rome Computer Use.app")
+        let installed = parent.appendingPathComponent(copy.lastPathComponent)
+        let fm = FileManager.default
+        try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+        try rejects("publish_failed") { try publishStagedUpgrade(copy: copy, home: home) }
+        try fm.createDirectory(at: installed, withIntermediateDirectories: false)
+        try Data("previous".utf8).write(to: installed.appendingPathComponent("build"))
+        try Data("upgrade".utf8).write(to: copy.appendingPathComponent("build"))
+        try publishStagedUpgrade(copy: copy, home: home)
+        try expect(try Data(contentsOf: installed.appendingPathComponent("build")) == Data("upgrade".utf8) &&
+                   Data(contentsOf: copy.appendingPathComponent("build")) == Data("previous".utf8),
+                   "the upgrade and original bundle exchange places")
+        try rejects("publish_failed") { try publishStagedUpgrade(copy: installed, home: home) }
         let socket = path + "/helper.sock"
         let link = path + "/alias"
         try expect(chmod(path, 0o755) == 0, "set unsafe mode")
@@ -2531,6 +2625,19 @@ final class SelfTest {
         let second = try Peer.authenticate(pair[1], expecting: me, signed: false)
         try expect(first.audit == second.audit && first.identity == me, "both endpoints bind to audit identity")
         try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: other, signed: false) }
+        let foreign = ProcessIdentity(pid: me.pid, uid: me.uid + 1, seconds: me.seconds, microseconds: me.microseconds,
+                                      executable: me.executable, generation: me.generation)
+        try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: foreign, signed: false) }
+        var reachedWindowHandler = false
+        try rejects("peer_rejected") {
+            _ = try Peer.authenticate(pair[1], expecting: foreign, signed: false) { _, uid, gid in
+                uid?.pointee = foreign.uid
+                gid?.pointee = getgid()
+                return 0
+            }
+            reachedWindowHandler = true
+        }
+        try expect(!reachedWindowHandler, "a foreign peer cannot dispatch a window read or input")
         let server = pair[0]
         pair[0] = -1
         try localStopDuringResponse(path, server: server, client: pair[1], peer: first)
@@ -3048,7 +3155,7 @@ final class SelfTest {
             let host = String(getpid())
             let hostMessage = Data(["rome-computer-use-v1", "host", host, nonce].joined(separator: "\n").utf8)
             let mac = Data(HMAC<SHA256>.authenticationCode(for: hostMessage, using: key)).base64EncodedString()
-            let params = options.merging(["sessionApi": 4, "nonce": nonce, "proof": mac]) { _, proven in proven }
+            let params = options.merging(["sessionApi": 5, "nonce": nonce, "proof": mac]) { _, proven in proven }
             let reply = try rpc(fd, method, params)
             if let result = reply["result"] as? [String: Any] {
                 let pid = try require(result["helperPid"] as? pid_t, "helper PID")
@@ -3433,7 +3540,7 @@ final class SelfTest {
         let nonceText = nonce.base64EncodedString()
         let proof = mode == .wrongProof ? Data(count: 32) : mac(["host", String(host.pid), nonceText])
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": [
-            "sessionApi": 4, "nonce": nonceText, "proof": proof.base64EncodedString(),
+            "sessionApi": 5, "nonce": nonceText, "proof": proof.base64EncodedString(),
         ]]))
         let reply = try response("hello")
         if mode == .wrongProof {

@@ -300,6 +300,7 @@ final class Connection: @unchecked Sendable {
 
 func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
            admission: Admission, desktop: DesktopSession?,
+           blockedPages: BlockedPages = BlockedPages(),
            permissionChecks: PermissionChecks? = nil,
            accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
            worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
@@ -359,7 +360,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     }
     var result = identification
     result["locale"] = hello.locale.rawValue
-    result["sessionApi"] = 4
+    result["sessionApi"] = 5
     // The host connected through its own launch secret, and the macOS permissions are the
     // person's opt-in, so nobody approves the session. The person stops an agent by stopping
     // its conversation, and the host ends the helper when no window stays bound.
@@ -376,7 +377,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     let windows = Windows(worker: worker, access: access, live: {
         try connection.verify()
         try admission.check()
-    }, onRevocation: { _ in
+    }, blockedPages: blockedPages, onRevocation: { _ in
         admission.updateBindings(false)
         connection.notifyCaptureEnd()
     })
@@ -390,7 +391,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         locale: hello.locale, mayOpenGuide: true, live: {
             try connection.verify()
             try admission.check()
-        }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection) },
+        }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection, blockedPages: blockedPages) },
         clearBindings: clearBindings, end: { reason in
             if reason == "permissions_expired" { try? connection.send(Wire.failure(nil, reason)); connection.flush() }
             connection.end(reason)
