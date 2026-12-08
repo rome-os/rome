@@ -8,12 +8,14 @@ import { cn } from "@/lib/utils";
 import { endCall, useVoiceCall } from "@/lib/voice-conversation/call";
 
 /**
- * While a voice conversation runs and no field of its chat is on the page,
- * as on another chat, Apps or Memory: a capsule that says so, floating under
- * the page's header, or, `inline`, as a row of the phone's header. A tap on it goes back to its chat; its × ends it, the
- * only End away from that chat (another chat's field stays a plain one).
- * While a new topic chat's conversation is still making its chat, there is
- * no chat to go back to yet: it offers only the ×.
+ * While a voice conversation runs and no field of its chat is in sight, as
+ * on another chat, Apps or Memory, or in its own chat while share mode or a
+ * pane hides the field: a capsule that says so, floating under the page's
+ * header, or, `inline`, as a row of the phone's header. A tap on it goes back
+ * to its chat; its × ends it, the only End out of that chat's field (another
+ * chat's field stays a plain one). Where there is nothing to go back to, as
+ * in its own chat with the field hidden, or while a new topic chat's
+ * conversation is still making its chat, it offers only the ×.
  */
 export function VoiceConversationReturnBar({
   className,
@@ -27,7 +29,8 @@ export function VoiceConversationReturnBar({
   const queryClient = useQueryClient();
   const call = useVoiceCall();
   if (!useVoiceConversationReturnShown()) return null;
-  const chatId = call.chatId;
+  // Its chat is on the page already, only out of sight: there is nowhere to go.
+  const chatId = call.mounted ? null : call.chatId;
   return (
     <div
       data-voice-conversation-return
@@ -72,7 +75,7 @@ export function VoiceConversationReturnBar({
   );
 }
 
-/** Whether the line shows: a conversation runs and no field of its chat is on the page. */
+/** Whether the line shows: a conversation runs and no field of its chat is in sight. */
 export function useVoiceConversationReturnShown(): boolean {
   const call = useVoiceCall();
   return call.active && !call.attached;

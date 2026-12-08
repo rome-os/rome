@@ -17,6 +17,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { UpgradeCountdownBanner } from "../components/upgrade-countdown-banner";
+import { endCall } from "@/lib/voice-conversation/call";
 import {
   useVoiceConversationReturnShown,
   VoiceConversationReturnBar,
@@ -172,6 +173,9 @@ export function RomeShellLayout() {
   const conciergeHeader = leadingSlot || (onMainChat && !mainChat.failed && !headerClaimed);
   // The phone's header grows by a row for the line back to a voice conversation.
   const callLineInHeader = useVoiceConversationReturnShown() && !conciergeHeader;
+  // A page that replaces the shell, such as a full-page app or the sign-in
+  // page, has no line to end a voice conversation from, so leaving it ends it.
+  useEffect(() => endCall, []);
   const leadingButtons = (className?: string) => (
     <>
       {onChat ? (

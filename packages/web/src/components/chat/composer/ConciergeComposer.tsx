@@ -101,6 +101,12 @@ export interface ConciergeComposerProps {
   onVoiceStart?: () => void;
   /** Creates the chat a draft's voice conversation talks in, and answers its id. */
   startChat?: () => Promise<string>;
+  /**
+   * True while the host keeps the composer on the page but out of sight, as in
+   * share mode or under a pane: a voice conversation here goes on, and the
+   * shell's line shows it.
+   */
+  voiceControlsHidden?: boolean;
   /** The chat's own model pick. Unset hides the model row. */
   modelSelection?: { value: string; onChange: (next: string) => void };
   onSend: (
@@ -132,6 +138,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onVoiceStopped,
       onVoiceStart,
       startChat,
+      voiceControlsHidden = false,
       modelSelection,
       onSend,
     },
@@ -207,6 +214,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onTurn: onVoiceTurn,
       onStopped: onVoiceStopped,
       startChat,
+      hidden: voiceControlsHidden,
       // Words the conversation ended before sending wait in the field, for the
       // guardian to send or not. They are saved as the draft at once, as the
       // field may be going away with the chat.

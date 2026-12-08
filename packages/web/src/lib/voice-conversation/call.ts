@@ -2,8 +2,9 @@
 // field: leaving its chat, opening another one, an app or Settings keeps it
 // going, as a call does. It ends only by its End, an error, or the page
 // closing. The field of the chat it talks in attaches while it is mounted, to
-// show the conversation's controls and its words; with none attached, the
-// shell shows a line to go back to it or end it.
+// show the conversation's controls and its words; with none in sight, as on
+// another page or while share mode hides the field, the shell shows a line to
+// go back to it or end it.
 
 import { useSyncExternalStore } from "react";
 import type { VoiceConversationState } from "@rome/api-types/voice-conversation";
@@ -34,8 +35,10 @@ export interface VoiceCallState {
   stopped: ConversationStopReason | null;
   /** The chat it ended in, or its field while it had no chat yet: only that field says why. */
   stoppedIn: string | object | null;
-  /** Whether a field of the chat it talks in is on the page. */
+  /** Whether a field of the chat it talks in is on the page and in sight, showing its controls. */
   attached: boolean;
+  /** Whether a field of the chat it talks in is on the page, in sight or not. */
+  mounted: boolean;
 }
 
 /** A mounted field of a chat that can hold the conversation. */
@@ -44,6 +47,8 @@ export interface VoiceCallField {
   token: object;
   /** Its chat; null for a draft. */
   chatId: string | null;
+  /** True while the field is on the page but out of sight, as in share mode or under a pane. */
+  hidden?: boolean;
   /** Rome sent the guardian's turn to the chat as the message `inputId`. */
   onTurn?(text: string, inputId: string): void;
   /** Words the conversation ended before sending, for the field. */
@@ -64,6 +69,7 @@ const IDLE: VoiceCallState = {
   stopped: null,
   stoppedIn: null,
   attached: false,
+  mounted: false,
 };
 
 let snapshot: VoiceCallState = IDLE;
@@ -73,7 +79,9 @@ const listeners = new Set<() => void>();
 
 function set(patch: Partial<VoiceCallState>) {
   const next = { ...snapshot, ...patch };
-  next.attached = next.active && attachedField(next) !== null;
+  const field = attachedField(next);
+  next.mounted = next.active && field !== null;
+  next.attached = next.mounted && [...fields].some((f) => !f.hidden && holdsCall(next, f));
   snapshot = next;
   for (const listener of listeners) listener();
 }

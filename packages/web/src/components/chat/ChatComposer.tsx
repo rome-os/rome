@@ -1,4 +1,5 @@
 import { canonicalModelSelection } from "@rome/api-types/models";
+import { useVoiceCall } from "@/lib/voice-conversation/call";
 import {
   forwardRef,
   memo,
@@ -432,6 +433,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   );
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const callRunning = useVoiceCall().active;
   const voice = useVoiceInput({
     textareaRef,
     value: inputText,
@@ -1191,7 +1193,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           ) : null}
           {/* Stop sits just left of Send. */}
           <div className="flex items-center gap-2 self-end [grid-area:send]">
-            {voice.available && (voice.active || !uploadInFlight) ? (
+            {/* Hidden while a voice conversation runs in another chat: both would use the microphone. */}
+            {voice.available && !callRunning && (voice.active || !uploadInFlight) ? (
               <VoiceInputButton
                 state={voice.state}
                 // Send's place empties as a send clears the field, which can

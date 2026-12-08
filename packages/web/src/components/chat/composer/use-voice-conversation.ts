@@ -32,8 +32,11 @@ export function useVoiceConversation({
   onTurn,
   onUnsent,
   onStopped,
+  hidden = false,
 }: {
   chatId: string | null | undefined;
+  /** The field is on the page but out of sight: the shell's line shows the conversation instead. */
+  hidden?: boolean;
   startChat?: () => Promise<string>;
   onTurn?: (text: string, inputId: string) => void;
   onUnsent?: (text: string) => void;
@@ -54,11 +57,12 @@ export function useVoiceConversation({
       attachCallField({
         token,
         chatId: chatId ?? null,
+        hidden,
         onTurn: (text, inputId) => handlers.current.onTurn?.(text, inputId),
         onUnsent: (text) => handlers.current.onUnsent?.(text),
         onStopped: (reason) => handlers.current.onStopped?.(reason),
       }),
-    [token, chatId],
+    [token, chatId, hidden],
   );
 
   const start = useCallback(() => startCall(token, chatId, startChat), [token, chatId, startChat]);

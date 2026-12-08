@@ -79,6 +79,27 @@ describe("the line back to a voice conversation", () => {
     expect(conversation.ended).toBe(0);
   });
 
+  it("shows, with only its ×, while its chat's field is on the page but out of sight", () => {
+    renderBar();
+    const owner = {};
+    let detach = () => {};
+    act(() => {
+      detach = attachCallField({ token: owner, chatId: "topic-1" });
+      startCall(owner, "topic-1");
+    });
+    expect(screen.queryByText("Voice conversation in progress")).toBeNull();
+
+    // Share mode or a pane hides the field: its chat is here, so nothing to go back to.
+    act(() => {
+      detach();
+      detach = attachCallField({ token: owner, chatId: "topic-1", hidden: true });
+    });
+    expect(screen.getByText("Voice conversation in progress")).toBeTruthy();
+    expect(screen.queryByText("Back")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(conversation.ended).toBe(1);
+  });
+
   it("ends the conversation from its ×", () => {
     renderBar();
     act(() => startCall({}, "topic-1"));
