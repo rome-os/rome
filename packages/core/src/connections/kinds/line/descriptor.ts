@@ -1,0 +1,263 @@
+// A LINE Official Account the guardian brings: they paste its id and secret,
+// and Rome mints its own access tokens and points the account's webhook at
+// this instance's relay mailbox. Vocabulary: docs/design/connections.md.
+
+import type { ChatId } from "@rome-os/app-runtime";
+import { z } from "zod";
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
+import { createLogger } from "../../../logger.js";
+import { CredentialRejected } from "../../errors.js";
+import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
+import type {
+  AuthScheme,
+  ConnectionDescriptor,
+  Credential,
+  ProfileDisplay,
+  ProfileRecord,
+  SecretRecord,
+  Talker,
+} from "../../types.js";
+import { LineAdapter } from "./adapter.js";
+import { type LineCredentials, LineApi, isLineCredentialError } from "./api.js";
+
+const log = createLogger("line");
+
+export const LINE_KIND = "line";
+
+/** Where LINE posts this account's events: a path under the mailbox's public
+ *  address, which the drain hands to the LINE connections (drain.ts). */
+export const LINE_WEBHOOK_PATH = "/line";
+
+const lineGrantProfileSchema = z
+  .object({
+    /** The bot's user id, which LINE names in every webhook call. */
+    botUserId: z.string().min(1),
+    /** The `@` id people find the account by. */
+    basicId: z.string().min(1),
+    displayName: z.string().optional(),
+  })
+  .strict();
+
+function toLineDisplay(record: ProfileRecord): ProfileDisplay {
+  const profile = lineGrantProfileSchema.parse(record);
+  return Object.freeze({
+    displayName: profile.displayName,
+    handle: profile.basicId,
+    email: undefined,
+    avatarUrl: undefined,
+  });
+}
+
+interface LineMaterial extends SecretRecord {
+  channelId: string;
+  channelSecret: string;
+  botUserId: string;
+}
+
+function materialOf(material: unknown): LineMaterial {
+  const record = material as Partial<LineMaterial> | null;
+  if (!record?.channelId || !record.channelSecret || !record.botUserId) {
+    throw new Error("The LINE grant is missing its id or secret.");
+  }
+  return {
+    channelId: record.channelId,
+    channelSecret: record.channelSecret,
+    botUserId: record.botUserId,
+  };
+}
+
+export interface LineDescriptorDeps {
+  /** The public address of this instance's relay mailbox, or null while Rome
+   *  Cloud has not given one. */
+  depositUrl: () => Promise<string | null>;
+  /** Keeps the mailbox drained while a LINE connection runs. */
+  claimMailbox?: () => () => void;
+  /** Makes the API client; tests pass a fake. */
+  apiOf?: (credentials: LineCredentials) => LineApi;
+}
+
+function webhookOf(depositUrl: string): string {
+  return `${depositUrl.replace(/\/+$/, "")}${LINE_WEBHOOK_PATH}`;
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What the account still needs, checked once it is connected: the steps
+ *  Rome cannot take for the guardian, with a link to where they are taken. */
+export async function lineSelfCheck(api: LineApi, basicId: string): Promise<SetupView> {
+  const steps: SetupViewStep[] = [];
+  try {
+    const endpoint = await api.webhookEndpoint();
+    steps.push({ text: "Use webhook is on", done: endpoint?.active === true });
+    const test = endpoint?.active ? await api.testWebhook() : null;
+    if (test) steps.push({ text: "LINE reaches Rome", done: test.success });
+  } catch (error) {
+    log.warn("line self-check could not read the webhook", { error: describe(error) });
+    steps.push({ text: "Use webhook is on", done: false });
+  }
+  steps.push({ text: "Auto-reply and greeting messages are off" });
+  steps.push({ text: "Joining group chats is allowed" });
+  return {
+    title: "LINE connected",
+    steps,
+    links: [
+      {
+        label: "Open response settings",
+        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`,
+      },
+      {
+        label: "Open account settings",
+        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting`,
+      },
+    ],
+  };
+}
+
+export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
+  const apiOf = deps.apiOf ?? ((credentials) => new LineApi(credentials));
+  return async (interact, ctx) => {
+    const depositUrl = await deps.depositUrl();
+    if (!depositUrl)
+      throw new Error("Rome can't receive LINE messages yet. Try again in a minute.");
+    let error: string | undefined;
+    for (;;) {
+      const answers = await interact.prompt({
+        links: [{ label: "Open LINE Official Account Manager", url: "https://manager.line.biz/" }],
+        fields: [
+          { name: "channelId", label: "Channel ID", secret: false },
+          { name: "channelSecret", label: "Channel secret", secret: true },
+        ],
+        ...(error ? { error } : {}),
+      });
+      const credentials = {
+        channelId: (answers.channelId ?? "").trim(),
+        channelSecret: (answers.channelSecret ?? "").trim(),
+      };
+      const api = apiOf(credentials);
+      try {
+        const bot = await ctx.step("line-bot-info", (signal) => api.botInfo(signal));
+        await ctx.step("line-webhook", (signal) =>
+          api.setWebhookEndpoint(webhookOf(depositUrl), signal),
+        );
+        return {
+          credential: {
+            material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
+            expiresAt: "never",
+          },
+          profile: lineGrantProfileSchema.parse({
+            botUserId: bot.userId,
+            basicId: bot.basicId,
+            displayName: bot.displayName,
+          }),
+          summary: await lineSelfCheck(api, bot.basicId),
+        };
+      } catch (err) {
+        if (ctx.signal.aborted) throw err;
+        error = isLineCredentialError(err)
+          ? "LINE didn't accept this Channel ID and secret."
+          : `LINE didn't answer (${describe(err)}).`;
+      }
+    }
+  };
+}
+
+function lineScheme(): AuthScheme {
+  return {
+    async obtain(): Promise<Credential> {
+      throw new Error("A LINE account is connected through its setup.");
+    },
+    // A refused id and secret need the guardian to paste them again.
+    async renew() {
+      return "needs-fix";
+    },
+  };
+}
+
+export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
+  const apiOf = deps.apiOf ?? ((credentials) => new LineApi(credentials));
+  const scheme = lineScheme();
+  scheme.setup = makeLineSetup(deps);
+  return {
+    connectionKind: LINE_KIND,
+    label: "LINE",
+    severalAccounts: true,
+    reviveProfile: toLineDisplay,
+    accountIdOf: (record) =>
+      typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
+    link: "own_account",
+    grant: "bot",
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
+    auth: scheme,
+    capabilities: {
+      talker: {
+        build(cred, kit): Talker {
+          const material = materialOf(cred.material);
+          const api = apiOf(material);
+          const adapter = new LineAdapter({
+            api,
+            channelSecret: material.channelSecret,
+            botUserId: material.botUserId,
+          });
+          let unregister: (() => void) | null = null;
+          let releaseMailbox: (() => void) | null = null;
+          let fault: ((err: CredentialRejected) => void) | null = null;
+          const rejected = (error: unknown): never => {
+            throw isLineCredentialError(error)
+              ? new CredentialRejected({ grant: "bot", cause: error })
+              : error;
+          };
+
+          // The mailbox's address can change, so each start points LINE at it.
+          const pointWebhook = async () => {
+            const depositUrl = await deps.depositUrl();
+            if (!depositUrl) return;
+            try {
+              const current = await api.webhookEndpoint();
+              if (current?.endpoint !== webhookOf(depositUrl)) {
+                await api.setWebhookEndpoint(webhookOf(depositUrl));
+              }
+            } catch (error) {
+              if (isLineCredentialError(error)) {
+                fault?.(new CredentialRejected({ grant: "bot", cause: error }));
+                return;
+              }
+              log.warn("line webhook check on start failed", { error: describe(error) });
+            }
+          };
+
+          return {
+            start(deliver, onFault): void {
+              fault = onFault;
+              releaseMailbox = deps.claimMailbox?.() ?? null;
+              unregister = kit.registerIngress(async (input) => {
+                const frame = input as { body?: unknown; signature?: unknown };
+                const body = frame.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
+                const signature = typeof frame.signature === "string" ? frame.signature : "";
+                return adapter.ingest(body, signature, deliver);
+              });
+              void pointWebhook();
+            },
+            stop() {
+              unregister?.();
+              unregister = null;
+              releaseMailbox?.();
+              releaseMailbox = null;
+            },
+            typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
+            inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
+            // A one-to-one chat's id is the user's own id.
+            directMessaging: {
+              async chatFor(userId) {
+                const trimmed = userId.trim();
+                return trimmed ? (trimmed as ChatId) : null;
+              },
+            },
+            send: (chatId, message) => adapter.send(chatId, message).catch(rejected),
+          };
+        },
+      },
+    },
+  };
+}

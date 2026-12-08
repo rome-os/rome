@@ -1,0 +1,90 @@
+import { describe, expect, it } from "@rstest/core";
+import type { SetupContext, SetupInteraction } from "../../setup/types.js";
+import { LineApi, LineApiError, type LineCredentials } from "./api.js";
+import { makeLineSetup } from "./descriptor.js";
+
+const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
+
+class FakeApi extends LineApi {
+  endpoint: string | null = null;
+  constructor(private readonly credentials_: LineCredentials) {
+    super(credentials_);
+  }
+  override async botInfo() {
+    if (this.credentials_.channelSecret !== "right") {
+      throw new LineApiError(400, "/oauth2/v3/token", '{"error":"invalid_client"}');
+    }
+    return BOT;
+  }
+  override async setWebhookEndpoint(endpoint: string) {
+    this.endpoint = endpoint;
+  }
+  override async webhookEndpoint() {
+    return this.endpoint ? { endpoint: this.endpoint, active: false } : null;
+  }
+}
+
+function run(
+  answers: Record<string, string>[],
+  depositUrl: string | null = "https://relay.test/h/a.b",
+) {
+  const apis: FakeApi[] = [];
+  const errors: (string | undefined)[] = [];
+  const interact = {
+    async prompt(form: { error?: string }) {
+      errors.push(form.error);
+      const next = answers.shift();
+      if (!next) throw new Error("no more answers");
+      return next;
+    },
+  } as unknown as SetupInteraction;
+  const ctx = {
+    signal: new AbortController().signal,
+    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) =>
+      fn(new AbortController().signal),
+  } as unknown as SetupContext;
+  const setup = makeLineSetup({
+    depositUrl: async () => depositUrl,
+    apiOf: (credentials) => {
+      const api = new FakeApi(credentials);
+      apis.push(api);
+      return api;
+    },
+  });
+  return { result: setup(interact, ctx), apis, errors };
+}
+
+describe("LINE setup", () => {
+  it("asks again when LINE refuses the id and secret, then points the webhook at the mailbox", async () => {
+    const { result, apis, errors } = run([
+      { channelId: "123", channelSecret: "wrong" },
+      { channelId: " 123 ", channelSecret: "right" },
+    ]);
+    const grant = await result;
+    expect(errors).toEqual([undefined, "LINE didn't accept this Channel ID and secret."]);
+    expect(apis[1]?.endpoint).toBe("https://relay.test/h/a.b/line");
+    expect(grant.credential.material).toEqual({
+      channelId: "123",
+      channelSecret: "right",
+      botUserId: "Ubot",
+    });
+    expect(grant.profile).toEqual({ botUserId: "Ubot", basicId: "@rome", displayName: "Rome" });
+  });
+
+  it("says which steps are left once connected", async () => {
+    const { result } = run([{ channelId: "123", channelSecret: "right" }]);
+    const { summary } = await result;
+    expect(summary?.steps).toEqual([
+      { text: "Use webhook is on", done: false },
+      { text: "Auto-reply and greeting messages are off" },
+      { text: "Joining group chats is allowed" },
+    ]);
+    expect(summary?.links?.[0]?.url).toBe(
+      "https://manager.line.biz/account/%40rome/setting/response",
+    );
+  });
+
+  it("refuses to start while the instance has no public mailbox", async () => {
+    await expect(run([], null).result).rejects.toThrow("can't receive LINE messages yet");
+  });
+});
