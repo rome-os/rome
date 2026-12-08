@@ -420,6 +420,39 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
+  it("lists Discord once, with the own bot's state, search and Reconnect folded in", async () => {
+    const setup = { cid: "cid-1", state: { status: "awaiting-input", form: { fields: [] } } };
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify(setup), { status: 200 }));
+    renderSection([
+      connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
+      connection({
+        connectionKind: "discord",
+        id: "bot-1",
+        channel: "discord",
+        grants: { bot: "degraded" },
+      }),
+    ]);
+
+    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
+    expect(
+      within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search connections"), {
+      target: { value: "discord bot" },
+    });
+    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
+
+    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }));
+
+    await waitFor(() => {
+      const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
+      expect(String(start?.[0])).toBe("/api/connections/bot-1/grants/bot/setup");
+    });
+  });
+
   it("leaves Connected out while nothing is connected", () => {
     renderSection(minimalConnections());
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();

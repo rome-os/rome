@@ -182,6 +182,10 @@
       "noAgentTitle": "无智能体",
       "agentNone": "Rome 不监听此账号"
     },
+    "advanced": {
+      "github_app": "高级",
+      "discord_app": "连接你自己的 Discord 机器人"
+    },
     "headings": {
       "connected": "这个连接让你的 agent 能",
       "primary": "连接后，你的 agent 将能",
@@ -196,7 +200,6 @@
       "reconnecting": "正在重新连接账户…",
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
       "advanced": {
-        "toggle": "高级",
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
       "githubMethod": {

@@ -182,6 +182,10 @@
       "noAgentTitle": "No agent",
       "agentNone": "Rome does not listen to this account"
     },
+    "advanced": {
+      "github_app": "Advanced",
+      "discord_app": "Connect your own Discord bot"
+    },
     "headings": {
       "connected": "This connection lets your agent",
       "primary": "This connection will let your agent",
@@ -196,7 +200,6 @@
       "reconnecting": "Reconnecting account…",
       "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
       "advanced": {
-        "toggle": "Advanced",
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
       },
       "githubMethod": {
