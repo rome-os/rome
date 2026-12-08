@@ -23,7 +23,7 @@ export default function DesktopPage() {
     <div className="h-[var(--rome-mobile-content-height)] bg-foreground md:h-dvh">
       <iframe
         title={title}
-        src={`/desktop-vnc.html?resize=scale&path=${encodeURIComponent(path)}`}
+        src={`/desktop-vnc.html?resize=remote&path=${encodeURIComponent(path)}`}
         className="block h-full w-full border-0 bg-foreground"
         allow="clipboard-read; clipboard-write"
         onLoad={(event) => {

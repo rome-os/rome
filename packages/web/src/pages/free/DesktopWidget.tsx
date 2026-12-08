@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceContextRegistry } from "./workspace-context";
 
-const DESKTOP_CLIENT_URL = "/desktop-vnc.html?resize=scale&path=desktop-proxy/websockify";
+const DESKTOP_CLIENT_URL = "/desktop-vnc.html?resize=remote&path=desktop-proxy/websockify";
 const DESKTOP_SLOT_ID = "desktop";
 
 interface DesktopWidgetProps {
