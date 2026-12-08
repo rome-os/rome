@@ -73,4 +73,17 @@ describe("ScrollArea", () => {
     expect(root.dataset.scrolling).toBeUndefined();
     clock.mockRestore();
   });
+
+  it("does not count a tap as a scroll the person makes", () => {
+    const viewport = createRef<HTMLDivElement>();
+    const { container } = render(
+      <ScrollArea viewportRef={viewport}>
+        <p>Content</p>
+      </ScrollArea>,
+    );
+    const root = container.querySelector<HTMLElement>("[data-slot=scroll-area]")!;
+    fireEvent.touchEnd(viewport.current!);
+    fireEvent.scroll(viewport.current!);
+    expect(root.dataset.scrolling).toBeUndefined();
+  });
 });

@@ -78,9 +78,10 @@ export function ScrollArea({
           onGesture();
           viewportProps?.onTouchMove?.(event);
         }}
-        // A flick keeps scrolling after the finger lifts.
+        // A flick keeps scrolling after the finger lifts. A tap, with no
+        // drag before it, is not a scroll.
         onTouchEnd={(event) => {
-          onGesture(FLICK);
+          if (performance.now() < gestureUntil.current) onGesture(FLICK);
           viewportProps?.onTouchEnd?.(event);
         }}
         onWheel={(event) => {
