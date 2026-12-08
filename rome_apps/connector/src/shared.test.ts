@@ -260,6 +260,27 @@ describe("subscribeTriggerFeed", () => {
     expect(result).toMatchObject({ ok: false, code: "toolkit_mismatch" });
   });
 
+  it.each([
+    undefined,
+    "ca_legacy",
+  ])("arms no trigger on a retired toolkit's leftover account (account %s)", async (connectedAccountId) => {
+    let created = false;
+    const client = fakeClient({
+      triggerType: { slug: "OUTLOOK_MESSAGE_TRIGGER", toolkit: { slug: "outlook" } },
+      account: { kind: "ok", id: "ca_legacy" },
+      onCreateTrigger: () => {
+        created = true;
+      },
+    });
+    const result = await subscribeTriggerFeed(client, {
+      slug: "OUTLOOK_MESSAGE_TRIGGER",
+      config: {},
+      ...(connectedAccountId ? { connectedAccountId } : {}),
+    });
+    expect(result).toMatchObject({ ok: false, code: "retired_toolkit" });
+    expect(created).toBe(false);
+  });
+
   it("rejects when the toolkit has no active connected account", async () => {
     const client = fakeClient({
       triggerType: { slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } },

@@ -70,6 +70,6 @@ describe("composioServiceRows", () => {
       [...catalog, outlook],
       [{ id: "a", toolkitSlug: "outlook", status: "EXPIRED" }],
     );
-    expect(rows.connected).toEqual([{ ...outlook, needsAttention: false }]);
+    expect(rows.connected).toEqual([{ ...outlook, needsAttention: true }]);
   });
 });

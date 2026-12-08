@@ -319,6 +319,7 @@ export async function composioActionError(
 
 export type SubscribeFeedErrorCode =
   | "unknown_trigger_slug"
+  | "retired_toolkit"
   | "toolkit_mismatch"
   | "no_connected_account"
   | "ambiguous_connected_account";
@@ -364,6 +365,11 @@ export async function subscribeTriggerFeed(
   }
 
   const provider = triggerType.toolkit.slug.toLowerCase();
+  // A leftover Composio account of a retired toolkit only waits to be
+  // disconnected: it arms no new trigger, whichever account is named.
+  if (isRetiredComposioToolkit(provider)) {
+    return { ok: false, code: "retired_toolkit", message: romeManagedConnectHint(provider) };
+  }
   if (input.expectedToolkit && provider !== input.expectedToolkit.toLowerCase()) {
     return {
       ok: false,

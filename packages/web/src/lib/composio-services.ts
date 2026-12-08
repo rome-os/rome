@@ -169,10 +169,11 @@ export function composioServiceRows(
       ...catalog
         .filter((entry) => active.has(entry.slug))
         .map((entry) => ({ ...entry, needsAttention: !active.get(entry.slug) })),
-      // Disconnect only: a retired service is never reconnected through Composio.
+      // Listed under Needs attention to disconnect: a retired service is never
+      // reconnected through Composio.
       ...retired
         .filter((entry) => active.has(entry.slug))
-        .map((entry) => ({ ...entry, needsAttention: false })),
+        .map((entry) => ({ ...entry, needsAttention: true })),
       ...unknown,
     ],
     available: catalog
