@@ -22,10 +22,7 @@ function turn(id: string): Turn {
   return {
     sessionId: id,
     turnId: () => "turn",
-    actor: () => ({ kind: "guardian" }),
     live: () => true,
-    source: () => ({ kind: "user" }),
-    isSubagent: false,
     threadContext: () => ({ channel: "webchat", threadId: id }),
   };
 }
@@ -52,7 +49,6 @@ function fixture() {
     const chat = chats.find((c) => c.id === id);
     return chat ? { chat, version: 0 } : null;
   };
-  const readMembers = rs.fn(() => false);
   let occupied: unknown;
   const runAction = rs.fn(
     async (_dev: string, op: string, input: unknown): Promise<DeviceRunResult> => {
@@ -100,10 +96,6 @@ function fixture() {
     devices: { runAction, observeScreenshot },
     bindingOfSession: rs.fn(getBinding),
     getBinding,
-    exclusiveDashboard: () => !readMembers(),
-    ownsChat: (chat: { ownerKey?: string | null }) =>
-      !chat.ownerKey || chat.ownerKey === "guardian",
-    canControl: (actor: { kind: string } | undefined) => actor?.kind === "guardian",
     identity: async () => ({ instanceId: "cloud", hostedSlug: "home" }),
   };
   const broker = new ComputerUseBroker(deps);
@@ -115,47 +107,47 @@ function fixture() {
         ...args,
       }),
     );
-  return { broker, dev: runAction, tool, readMembers, observeScreenshot, deps };
+  return { broker, dev: runAction, tool, observeScreenshot, deps };
 }
 
 describe("chat-scoped Computer Use", () => {
   it.each([
-    "visitor",
-    "telegram",
-    "group",
-    "unpromoted",
-    "missing",
-    "shared Concierge",
-    "mixed",
-    "not live",
-    "agent",
-    "other system",
-    "different thread",
-  ])("refuses %s without contacting the Mac", async (scenario) => {
+    ["telegram", "not_dashboard_chat"],
+    ["group", "not_dashboard_chat"],
+    ["unpromoted", "not_dashboard_chat"],
+    ["missing", "not_dashboard_chat"],
+    ["different thread", "not_dashboard_chat"],
+    ["ended turn", "turn_ended"],
+  ])("refuses a %s with its reason without contacting the Mac", async (scenario, status) => {
     const f = fixture();
-    const t = turn(
-      scenario === "shared Concierge"
-        ? "concierge"
-        : ["mixed", "not live", "agent", "other system", "different thread"].includes(scenario)
-          ? "common"
-          : scenario,
-    );
-    if (scenario === "shared Concierge") f.readMembers.mockReturnValue(true);
-    if (scenario === "mixed") t.actor = () => undefined;
-    if (scenario === "not live") t.live = () => false;
-    if (scenario === "agent") Object.assign(t, { isSubagent: true });
-    if (scenario === "other system") {
-      await f.tool(t, "request_access");
-      f.dev.mockClear();
-      t.source = () => ({ kind: "system" });
-      expect(await f.tool(t, "status", { requestId })).toMatchObject({
-        data: { status: "forbidden" },
-      });
-    }
+    const t = turn(["different thread", "ended turn"].includes(scenario) ? "common" : scenario);
+    if (scenario === "ended turn") t.live = () => false;
     if (scenario === "different thread")
       t.threadContext = () => ({ channel: "webchat", threadId: "task" });
-    expect(await f.tool(t, "request_access")).toMatchObject({ data: { status: "forbidden" } });
+    const reply = await f.tool(t, "request_access");
+    expect(reply).toMatchObject({ data: { status, reason: expect.any(String) } });
     expect(f.dev).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a member in their own chat", "visitor", { kind: "visitor" }, { kind: "user" }],
+    ["the guardian while members can open the chat", "concierge", { kind: "guardian" }, undefined],
+    ["a system turn", "task", undefined, { kind: "system" }],
+    ["a subagent", "common", { kind: "guardian" }, { kind: "user" }],
+  ])("asks the Mac for %s, whoever started the turn", async (_label, chat, actor, source) => {
+    const f = fixture();
+    const t = Object.assign(turn(chat), {
+      actor: () => actor,
+      source: () => source,
+      isSubagent: _label === "a subagent",
+    });
+    expect(await f.tool(t, "request_access")).toMatchObject({
+      data: { status: "pending_consent", requestId },
+    });
+    expect(f.dev.mock.calls.map(([, op]) => op)).toEqual([
+      "system.info",
+      "computer.scoped.request_access",
+    ]);
   });
 
   it("only releases a grant to calls for the same chat, including after defer", async () => {
@@ -175,15 +167,10 @@ describe("chat-scoped Computer Use", () => {
         data: { status: "not_found" },
       });
     expect(f.dev).toHaveBeenCalledTimes(before);
-    await expect(f.broker.prepareWait(b, ref)).rejects.toThrow();
-    const bind = await f.broker.prepareWait(a, ref);
-    bind("wait");
-    const resume = { ...a, source: () => ({ kind: "system" as const, routineId: "wait" }) };
-    expect(await f.tool(resume, "request_access")).toMatchObject({ data: { status: "forbidden" } });
-    const other = { ...a, source: () => ({ kind: "system" as const, routineId: "another" }) };
-    expect(await f.tool(other, "windows", { requestId })).toMatchObject({
-      data: { status: "not_found" },
-    });
+    expect(f.broker.ownsWait("topic", ref)).toBe(false);
+    expect(f.broker.ownsWait("common", ref)).toBe(true);
+    // A woken turn of the same chat continues the request.
+    const resume = { ...a, turnId: () => "wake" };
     const snapshots = await Promise.all([
       f.broker.status(ref),
       f.broker.status(ref),
@@ -207,48 +194,44 @@ describe("chat-scoped Computer Use", () => {
     expect(await new ComputerUseBroker(f.deps).status(ref)).toMatchObject({
       result: { status: "not_found", requestId },
     });
-    f.readMembers.mockReturnValue(true);
     const calls = f.dev.mock.calls.length;
+    resume.live = () => false;
     expect(await f.tool(resume, "act", { requestId })).toMatchObject({
-      data: { status: "forbidden" },
+      data: { status: "turn_ended" },
     });
-    expect(await f.broker.status(ref)).toMatchObject({ result: { status: "not_found" } });
     expect(f.dev).toHaveBeenCalledTimes(calls);
   });
 
   it.each([
     "tool",
-    "routine",
     "watch",
-    "card status",
-    "card cancel",
   ] as const)("rechecks %s eligibility before sending credentials", async (caller) => {
     const f = fixture();
     const t = turn("common");
     const ref = { deviceId, scopeId: "chat:1", requestId };
     await f.tool(t, "request_access");
-    (await f.broker.prepareWait(t, ref))("wait");
-    if (caller === "routine") t.source = () => ({ kind: "system", routineId: "wait" });
     f.dev.mockClear();
     let watching = true;
     if (caller === "tool") t.live = () => false;
-    else if (caller === "routine") f.broker.revokeWait("wait");
-    else if (caller === "watch") watching = false;
-    else f.readMembers.mockReturnValue(true);
+    else watching = false;
     const result =
-      caller === "card cancel"
-        ? f.broker.cancel("common", ref)
-        : caller === "card status" || caller === "watch"
-          ? f.broker.status(ref, () => watching)
-          : f.broker.execute(t, deviceId, "status", requestId);
+      caller === "watch"
+        ? f.broker.status(ref, () => watching)
+        : f.broker.execute(t, deviceId, "status", requestId);
     expect(await result).toMatchObject(
-      caller === "tool"
-        ? { status: "forbidden" }
-        : caller === "routine"
-          ? { status: "not_found" }
-          : { result: { status: "not_found" } },
+      caller === "tool" ? { status: "turn_ended" } : { result: { status: "not_found" } },
     );
     expect(f.dev).not.toHaveBeenCalled();
+  });
+
+  it("lets anyone on the dashboard cancel a chat's request", async () => {
+    const f = fixture();
+    const ref = { deviceId, scopeId: "chat:1", requestId };
+    await f.tool(turn("common"), "request_access");
+    expect(await f.broker.cancel("common", ref)).toMatchObject({
+      ok: true,
+      result: { stop: "stop_confirmed" },
+    });
   });
 
   it.each([
@@ -320,7 +303,9 @@ describe("chat-scoped Computer Use", () => {
         f.deps.bindingOfSession.mockImplementation(() => f.deps.getBinding("topic"));
         return { ok: true, result: info };
       });
-      expect(await f.tool(t, "request_access")).toMatchObject({ data: { status: "forbidden" } });
+      expect(await f.tool(t, "request_access")).toMatchObject({
+        data: { status: "chat_changed" },
+      });
       expect(f.dev.mock.calls.map(([, op]) => op)).toEqual(["system.info"]);
     } else {
       await f.tool(t, "request_access");
@@ -353,12 +338,12 @@ describe("chat-scoped Computer Use", () => {
       caller === "tool" ? f.broker.execute(t, deviceId, "status", requestId) : f.broker.status(ref);
     await started.promise;
     if (caller === "tool") t.live = () => false;
-    else f.readMembers.mockReturnValue(true);
+    else f.deps.bindingOfSession.mockImplementation(() => f.deps.getBinding("topic"));
     reply.resolve({ ok: true, result: { status: "authorized", requestId, grantToken } });
     expect(await result).toMatchObject(
       caller === "tool" ? { status: "not_found" } : { result: { status: "not_found" } },
     );
-    f.readMembers.mockReturnValue(false);
+    f.deps.bindingOfSession.mockImplementation(f.deps.getBinding);
     f.dev.mockClear();
     expect(await f.tool(turn("common"), "windows", { requestId })).toMatchObject({
       data: { status: "not_found" },

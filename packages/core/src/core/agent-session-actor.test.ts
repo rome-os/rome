@@ -485,18 +485,3 @@ it("does not preserve a normally completed source without a same-person now inpu
     expect(current()).toBe(false);
   });
 });
-
-it.each([
-  ["explicit user", { initiatedBy: "user" as const }, { kind: "user" }],
-  ["defaulted user", { initiatedBy: "user" as const, explicitInitiatedBy: false }, undefined],
-])("reports TurnFacts.source only for an explicit origin (%s)", async (_label, origin, expected) => {
-  await withRunningSession(async ({ session, facts, finishFirst, nextStarted }) => {
-    // Initial turn in withRunningSession omits initiatedBy, so source must not be "user".
-    expect(facts.source?.()).toBeUndefined();
-    finishFirst();
-    await rs.waitFor(() => expect(session.status).toBe("idle"));
-    session.submit({ prompt: "second" }, { actor: facts.actor(), ...origin, priority: "after" });
-    await nextStarted();
-    expect(facts.source?.()).toEqual(expected);
-  });
-});

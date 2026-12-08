@@ -132,7 +132,6 @@ import {
   normalizeConversationTitle,
 } from "../../core/conversation-title.js";
 import {
-  canControlComputer,
   currentChatOwner,
   currentSessionActor,
   guardianActor,
@@ -3725,8 +3724,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
     const { sessionId, messageId } = c.req.param();
-    if (!canControlComputer(await currentSessionActor()))
-      return c.json({ error: "Only the guardian can cancel Computer Use." }, 403);
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const status = await deps.computerAccessCards?.cancel(sessionId, messageId);
@@ -5468,8 +5465,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // the owner's own message pushes.
     const pushesTo = privateOwnerOf(session);
     const options = {
-      initiatedBy:
-        said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
+      initiatedBy: saidBy ? ("system" as const) : ("user" as const),
       ...(guardianAsks(actor, saidBy) && !said.taskInput ? { askedByGuardian: true as const } : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }

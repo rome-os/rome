@@ -42,7 +42,7 @@ export interface RoutineChanges {
 export async function updateRoutine(
   deps: {
     routines: Pick<RoutinesRepository, "findById" | "update">;
-    engine: Pick<RoutineEngine, "activate" | "deactivate" | "revokeConsentWait">;
+    engine: Pick<RoutineEngine, "activate" | "deactivate">;
   },
   id: string,
   changes: RoutineChanges,
@@ -63,8 +63,6 @@ export async function updateRoutine(
     if (error) return { status: "refused", error };
   }
 
-  // Revoke before the write so a fire cannot resume with edited instructions and the old grant.
-  deps.engine.revokeConsentWait?.(id);
   // A new trigger's next fire is set again when it is activated.
   await deps.routines.update(id, changes.trigger ? { ...changes, nextRunAt: null } : changes);
   const updated = await deps.routines.findById(id);

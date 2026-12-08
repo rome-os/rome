@@ -3367,11 +3367,7 @@ describe("AgentRunner", () => {
       );
       expect(submit).toHaveBeenCalledWith(
         { prompt: "Continue approval" },
-        expect.objectContaining({
-          priority: "after",
-          initiatedBy: "user",
-          explicitInitiatedBy: false,
-        }),
+        expect.objectContaining({ priority: "after", initiatedBy: "user" }),
       );
     });
 

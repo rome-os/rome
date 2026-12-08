@@ -24,10 +24,7 @@ export interface RoutineToolDeps
     "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType"
   > {
   routines: Pick<RoutinesRepository, "findAll" | "findById" | "update">;
-  engine: Pick<
-    RoutineEngine,
-    "activate" | "deactivate" | "revokeConsentWait" | "runNow" | "cancelRun"
-  >;
+  engine: Pick<RoutineEngine, "activate" | "deactivate" | "runNow" | "cancelRun">;
   routineRuns: Pick<
     RoutineRunsRepository,
     "findByRoutineId" | "findById" | "findLatestByRoutineIds"

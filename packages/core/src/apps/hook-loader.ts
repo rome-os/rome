@@ -51,7 +51,6 @@ export async function loadAppHook(
           ...params,
           initiatedBy: "system",
           actor: undefined,
-          resumeRoutineId: undefined,
         }),
       ...(agentRunner.runForked && {
         runForked: (params) => agentRunner.runForked!({ ...params, actor: undefined }),
