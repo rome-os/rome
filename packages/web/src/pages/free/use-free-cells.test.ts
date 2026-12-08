@@ -508,32 +508,131 @@ describe("placeWidgetsIfSessionActive", () => {
   });
 });
 
-describe("placeChatWidget", () => {
-  it("places a pinned chat card once per session, keeping the placement id", async () => {
-    const { placeChatWidget, setActiveSession } = await import("./use-free-cells");
+describe("view-state tabs", () => {
+  const readLayout = (sessionId: string) =>
+    JSON.parse(localStorage.getItem(`rome:free-layout:${sessionId}`) ?? "[]") as Array<{
+      id: string;
+      type: string;
+      targetId?: string;
+    }>;
 
-    setActiveSession("layout-session");
-    placeChatWidget("branch-1");
+  async function setup() {
+    const store = await import("./use-free-cells");
+    store.setActiveSession("tabs");
+    return { store, ...renderHook(() => store.useFreeCells()) };
+  }
+  const row = (placements: Array<{ type: string; targetId?: string; order: number }>) =>
+    [...placements]
+      .sort((a, b) => a.order - b.order)
+      .map((p) => (p.targetId ? `${p.type}:${p.targetId}` : p.type));
 
-    const read = () =>
-      JSON.parse(localStorage.getItem("rome:free-layout:layout-session") ?? "[]") as Array<{
-        id: string;
-        type: string;
-        targetId?: string;
-      }>;
-    const layout = read();
-    expect(layout).toEqual([expect.objectContaining({ type: "chat", targetId: "branch-1" })]);
+  it("puts every tab in one row, in the order the tabs opened", async () => {
+    const { store, result } = await setup();
+    act(() => {
+      store.autoPlaceApp("notes");
+      store.openTab("trace");
+      store.autoPlaceProjects();
+      store.openTab("tasks", "chat-1");
+      store.autoPlaceApp("mail");
+    });
+    expect(row(result.current.placements)).toEqual([
+      "app:notes",
+      "trace",
+      "projects",
+      "tasks:chat-1",
+      "app:mail",
+    ]);
+  });
 
-    // Re-placing the same session is a no-op with a stable id — a fresh id
-    // would remount the card and tear down its live stream.
-    placeChatWidget("branch-1");
-    const again = read();
-    expect(again).toHaveLength(1);
-    expect(again[0].id).toBe(layout[0].id);
+  it("keeps a view-state tab's place when it opens again on something else", async () => {
+    const { store, result } = await setup();
+    let first = "";
+    act(() => {
+      first = store.placeChatWidget("fork-1");
+      store.autoPlaceApp("notes");
+    });
+    let second = "";
+    act(() => {
+      second = store.openTab("chat", "task-2");
+    });
+    expect(second).toBe(first);
+    expect(row(result.current.placements)).toEqual(["chat:task-2", "app:notes"]);
+    expect(result.current.toolView.activeId).toBe(first);
+  });
 
-    // A different session gets its own card.
-    placeChatWidget("branch-2");
-    expect(read()).toHaveLength(2);
+  it("never saves a view-state tab, and leaving the chat closes it", async () => {
+    const { store, result } = await setup();
+    act(() => {
+      store.autoPlaceApp("notes");
+      store.placeChatWidget("fork-1");
+      store.openTab("trace");
+      store.openTab("outputs", "tabs");
+    });
+    expect(readLayout("tabs")).toEqual([expect.objectContaining({ type: "app" })]);
+    const sent = rs
+      .mocked(fetch)
+      .mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)).layout);
+    expect(
+      sent.every((layout: Array<{ type: string }>) => layout.every((p) => p.type === "app")),
+    ).toBe(true);
+
+    act(() => store.setActiveSession("elsewhere"));
+    act(() => store.setActiveSession("tabs"));
+    expect(row(result.current.placements)).toEqual(["app:notes"]);
+  });
+
+  it("chooses a view-state tab without writing the pane's saved state", async () => {
+    const { store, result } = await setup();
+    act(() => store.openTab("trace"));
+    expect(result.current.toolView.activeId).toBe(result.current.placements[0]!.id);
+    expect(result.current.toolView.collapsed).toBe(true);
+    expect(localStorage.getItem("rome:tool-view:tabs")).toBeNull();
+  });
+
+  it("chooses the right neighbour of a closed tab, or the left one at the end", async () => {
+    const { store, result } = await setup();
+    act(() => {
+      store.autoPlaceApp("notes", undefined, undefined, true);
+      store.openTab("trace");
+      store.autoPlaceApp("mail");
+    });
+    const name = () =>
+      row(result.current.placements.filter((p) => p.id === result.current.toolView.activeId));
+    expect(name()).toEqual(["trace"]);
+    act(() => store.closeTab("trace"));
+    expect(name()).toEqual(["app:mail"]);
+    act(() => result.current.removeWidget(result.current.toolView.activeId!));
+    expect(name()).toEqual(["app:notes"]);
+  });
+
+  it("drops a chat tile a layout saved before chats became view state", async () => {
+    localStorage.setItem(
+      "rome:free-layout:old",
+      JSON.stringify([
+        { id: "w1", type: "chat", targetId: "fork-1", order: 1 },
+        { id: "w2", type: "app", targetId: "notes", order: 2 },
+      ]),
+    );
+    const store = await import("./use-free-cells");
+    const { result } = renderHook(() => store.useFreeCells());
+    act(() => store.setActiveSession("old"));
+    expect(row(result.current.placements)).toEqual(["app:notes"]);
+  });
+
+  it("keeps the open view-state tabs after a layout the server sends", async () => {
+    const store = await import("./use-free-cells");
+    const { result } = renderHook(() => store.useFreeCells());
+    act(() => store.setActiveSession("served"));
+    act(() => store.openTab("trace"));
+    act(() =>
+      store.applyFirstPageLayout("served", [
+        { id: "w1", type: "app", targetId: "notes", order: 4 },
+        { id: "w0", type: "chat", targetId: "fork-1", order: 1 },
+      ]),
+    );
+    expect(row(result.current.placements)).toEqual(["app:notes", "trace"]);
+    const trace = result.current.placements.find((p) => p.type === "trace")!;
+    expect(result.current.toolView.activeId).toBe(trace.id);
   });
 });
 
