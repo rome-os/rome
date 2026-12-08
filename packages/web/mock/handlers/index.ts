@@ -22,11 +22,6 @@ import type {
 } from "@rome/api-types/trace-segments";
 import { http, HttpResponse } from "msw";
 import {
-  type ComputerAccessPart,
-  computerAccessPartSchema,
-  isComputerAccessPending,
-} from "@rome/api-types/chat";
-import {
   CONCIERGE_CHAT_ID,
   type ConciergeChatsResponse,
   type ConciergeChatStartRequest,
@@ -113,7 +108,6 @@ import { assistantHandlers } from "./assistants";
 import { taskListHandlers } from "./task-list";
 import { chatOutputHandlers, outputProjectFolder } from "./chat-outputs";
 import { routineHandlers } from "./routines";
-import { publishMockChatMessage } from "./live-events";
 import { sessionQueryHandlers } from "./sessions";
 import { MOCK_OUTAGE_ID, pickerDevices, settingsHandlers } from "./settings";
 import { recordedAppHandlers } from "./recorded-apps";
@@ -457,42 +451,7 @@ const afternoon = (
 // unreachable in mock mode. Worked queries: "roadmap" is content-only for both
 // chats that mention it, and "brief" matches one title *and* its transcript,
 // which is the session that keeps its title rank and gains a snippet.
-const computerAccessExamples = {
-  pending: { status: "pending_consent", revision: 1 },
-  permissions: {
-    status: "needs_system_permission",
-    revision: 2,
-    missing: ["accessibility", "screen_recording"],
-    guideOpened: true,
-  },
-  "guide-unavailable": {
-    status: "needs_system_permission",
-    revision: 2,
-    missing: ["screen_recording"],
-    guideOpened: false,
-  },
-  authorized: { status: "authorized", revision: 3 },
-  denied: { status: "consent_denied", revision: 2 },
-  "prompt-expired": { status: "consent_expired", revision: 2 },
-  "permissions-expired": { status: "permissions_expired", revision: 3, missing: ["accessibility"] },
-  cancelled: { status: "cancelled", revision: 2 },
-  inactive: { status: "not_found" },
-  timeout: { status: "deadline_passed", revision: 1 },
-} satisfies Record<string, Omit<ComputerAccessPart, "type" | "deviceId" | "requestId">>;
-
-const computerAccessChats = Object.entries(computerAccessExamples).map(([name, state]) => {
-  const id = `mock-computer-access-${name}`;
-  return {
-    id,
-    name: `Computer Use · ${name.replaceAll("-", " ")}`,
-    messages: turn(id, 1, "2026-08-01T10:00:00Z", "Type today’s date in TextEdit.", [
-      { type: "computer_access", deviceId: "mock-mac", requestId: id, ...state },
-    ]),
-  };
-});
-
 const transcripts: Record<string, ChatMessage[]> = {
-  ...Object.fromEntries(computerAccessChats.map(({ id, messages }) => [id, messages])),
   // The later turns cover the message shapes the Concierge sends: a short
   // answer, and long ones with a table, many links, a digest and a forward.
   [CONCIERGE_CHAT_ID]: [
@@ -1338,7 +1297,6 @@ const chatSessions: ChatSession[] = [
     pinnedModel: { by: "kept", providerId: "openai", selection: null, model: "gpt-6-luna" },
   },
   session(CARD_WIDTHS_CHAT_ID, "Card widths", "default", CONCIERGE_AGENT_ID),
-  ...computerAccessChats.map((chat) => session(chat.id, chat.name)),
   ...curatedChats.map((chat) => session(chat.id, chat.name, chat.project)),
   // One chat per sidebar mark: running, failed, done with new replies, waiting.
   {
@@ -1962,28 +1920,6 @@ export const handlers = [
       ? HttpResponse.json({ ok: true })
       : HttpResponse.json({ error: "No open card in that message" }, { status: 409 }),
   ),
-  http.post("/api/chat/sessions/:sessionId/computer-access/:messageId/cancel", ({ params }) => {
-    const message = transcripts[String(params.sessionId)]?.find(
-      (row) => row.id === params.messageId,
-    );
-    const part = message && computerAccessPartSchema.safeParse(JSON.parse(message.content)[0]).data;
-    if (!message || !part)
-      return HttpResponse.json({ error: "Computer Use request not found" }, { status: 404 });
-    if (!isComputerAccessPending(part.status)) {
-      return HttpResponse.json({ error: "This request is no longer pending" }, { status: 409 });
-    }
-    message.content = JSON.stringify([
-      {
-        type: part.type,
-        deviceId: part.deviceId,
-        requestId: part.requestId,
-        status: "cancelled",
-        revision: (part.revision ?? 0) + 1,
-      } satisfies ComputerAccessPart,
-    ]);
-    publishMockChatMessage(message);
-    return new HttpResponse(null, { status: 204 });
-  }),
   http.get("/api/chat/sessions/:sessionId/messages", ({ params, request }) => {
     const messages = transcripts[String(params.sessionId)];
     if (!messages) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });

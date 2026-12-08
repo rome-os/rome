@@ -4,7 +4,7 @@ import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "./actions.js";
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
-import { computerUseAction, computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { computerUseAuditFields } from "./computer-use/audit-fields.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
 import {
   decodeMeta,
@@ -209,7 +209,7 @@ export function createExecutor(
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (peer: string): Promise<ActionResponse> => {
-    const { capability, actions, usage, computerUseScopeVersion } = await computer.info(peer);
+    const { capability, actions, usage } = await computer.info(peer);
     return {
       type: "response",
       ok: true,
@@ -220,7 +220,6 @@ export function createExecutor(
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
         actions: [...Object.keys(handlers), ...actions],
         ...(actions.length ? { usage } : {}),
-        ...(computerUseScopeVersion && { computerUseScopeVersion }),
         frameVersion: 1,
         transferVersion: TRANSFER_VERSION,
         capabilities: [capability],
@@ -414,8 +413,7 @@ export function createExecutor(
     const started = Date.now();
     const input = computer.prepare(action, peer, args, body);
     const privateAction = action.startsWith("computer.");
-    const recordAction =
-      privateAction && !input ? "computer.unsupported" : computerUseAction(action);
+    const recordAction = privateAction && !input ? "computer.unsupported" : action;
     const transport = body === undefined ? "json" : "binary";
     const notes: Notes = { fields: {}, content: {} };
     if (privateAction) Object.assign(notes.fields, computerUseAuditFields(action, args));
@@ -439,7 +437,7 @@ export function createExecutor(
     };
     try {
       const seq =
-        action === "system.info" || computerUseAction(action) === "computer.status"
+        action === "system.info"
           ? 0
           : await audit
               .start(
@@ -519,14 +517,6 @@ export function createExecutor(
         );
         meta = encodeMeta(response);
         output = empty;
-      }
-      if (
-        computerUseAction(action) === "computer.cancel" &&
-        response.ok &&
-        isRecord(response.result)
-      ) {
-        notes.fields.stop = response.result.stop;
-        notes.fields.reason = response.result.reason;
       }
       const interrupted = current !== generation;
       if (seq)

@@ -96,7 +96,7 @@ describe("Computer Use frame codec", () => {
     const { decoder, frames } = collector();
     const meta = encodeFrame({ text: "x".repeat(JSON_LIMIT - 11) });
     expect(meta.readUInt32BE(0)).toBe(JSON_LIMIT);
-    const { message, png } = image(2048, 1536, PNG_LIMIT);
+    const { message, png } = image(1568, 1568, PNG_LIMIT);
     decoder.push(meta);
     decoder.push(encodeFrame(message, png));
     expect(frames[1].binary.length).toBe(PNG_LIMIT);
@@ -123,13 +123,7 @@ describe("Computer Use frame codec", () => {
   });
 
   it("rejects descriptor byte counts, dimensions, pixel area, and PNG header mismatches", () => {
-    for (const { message, png } of [
-      image(2049, 1),
-      image(1, 2049),
-      image(2048, 1537),
-      image(0, 1),
-      image(1, 1, 32),
-    ]) {
+    for (const { message, png } of [image(1569, 1), image(1, 1569), image(0, 1), image(1, 1, 32)]) {
       const { decoder } = collector();
       expect(() => decoder.push(unvalidated(JSON.stringify(message), png.length))).toThrow(
         "invalid_frame",

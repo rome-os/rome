@@ -44,8 +44,7 @@ func stopSignals(for admission: Admission) -> [any DispatchSourceSignal] {
 }
 
 @MainActor
-func launch(path: String, desktop: Bool, store: any TrustedKeyStore, cloudTrust: RomeCloudTrust = .production,
-            testConsent: ConsentProvider? = nil) throws -> Never {
+func launch(path: String, desktop: Bool) throws -> Never {
     let state = try StateDirectory(path)
     // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
     guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
@@ -56,25 +55,20 @@ func launch(path: String, desktop: Bool, store: any TrustedKeyStore, cloudTrust:
 
     let app = desktop ? NSApplication.shared : nil
     let session: DesktopSession?
-    let consent: ConsentProvider
     if let app {
         try requireAccessoryPolicy(current: app.activationPolicy, set: app.setActivationPolicy)
-        let ui = DesktopSession(admission: admission, store: store)
+        let ui = DesktopSession(admission: admission)
         app.delegate = ui
         session = ui
-        consent = { prompt, canContinue in
-            try DispatchQueue.main.sync { try ui.confirm(prompt, canContinue: canContinue) }
-        }
     } else {
         session = nil
-        consent = testConsent ?? { _, _ in .deny }
     }
 
     DispatchQueue.global(qos: .userInitiated).async {
         let code: Int32
         do {
             try serve(listener: Listener(state: state), host: host, handshake: handshake,
-                      admission: admission, desktop: session, store: store, consent: consent, cloudTrust: cloudTrust)
+                      admission: admission, desktop: session)
             code = 0
         } catch {
             let reason = (error as? Failure)?.code ?? "internal_error"
@@ -90,20 +84,6 @@ func launch(path: String, desktop: Bool, store: any TrustedKeyStore, cloudTrust:
     dispatchMain()
 }
 
-func manageKeys(_ arguments: [String], store: any TrustedKeyStore) throws -> Data? {
-    switch arguments.first {
-    case "--list-keys" where arguments.count == 1:
-        return try JSONSerialization.data(withJSONObject: store.list().map(\.summary), options: [.sortedKeys])
-    case "--revoke-keys" where arguments.count == 1:
-        try store.revokeAll()
-    case "--revoke-key" where arguments.count == 2:
-        try store.revoke(fingerprint: arguments[1])
-    default:
-        throw Failure("invalid_request")
-    }
-    return nil
-}
-
 do {
     let arguments = Array(CommandLine.arguments.dropFirst())
     #if SELF_TEST_BUILD
@@ -116,13 +96,8 @@ do {
         print("handoff cleanup complete")
         exit(0)
     }
-    if arguments.first == "--self-test-server",
-       arguments.count == 3 || (arguments.count == 4 && arguments[3] == "--trust-fixture-roots") {
-        let trust = try SelfTest.cloudTrust(trustFixtureRoots: arguments.count == 4)
-        try MainActor.assumeIsolated {
-            try launch(path: arguments[1], desktop: false, store: MemoryKeychainItems().store, cloudTrust: trust,
-                       testConsent: SelfTest.consentProvider(arguments[2], path: arguments[1]))
-        }
+    if arguments.count == 2, arguments[0] == "--self-test-server" {
+        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: false) }
     }
     if arguments.count == 2, arguments[0] == "--self-test-exec-peer" {
         try SelfTest.execPeer(arguments[1])
@@ -152,14 +127,10 @@ do {
     if arguments.count == 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
         try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent) }
     }
-    let store = KeychainTrustedKeyStore()
     if arguments.count == 2, arguments[0] == "--serve" {
-        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: true, store: store) }
+        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: true) }
     }
-    if var output = try manageKeys(arguments, store: store) {
-        output.append(0x0a)
-        try FileHandle.standardOutput.write(contentsOf: output)
-    }
+    throw Failure("invalid_request")
     #endif
 } catch {
     FileHandle.standardError.write(Data("\((error as? Failure)?.code ?? String(describing: error))\n".utf8))

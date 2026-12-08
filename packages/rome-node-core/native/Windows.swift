@@ -245,8 +245,8 @@ final class DesktopAccess: @unchecked Sendable {
     }
 
     static func visibleLayersClear(_ rows: [[String: Any]]?,
-                                   isWindowServer: (pid_t) -> Bool = ConsentOcclusion.isWindowServer,
-                                   executablePath: (pid_t) -> String? = ConsentOcclusion.executablePath,
+                                   isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
+                                   executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
                                    trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Bool {
         guard let rows, !rows.isEmpty else { return false }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
@@ -664,11 +664,7 @@ final class Windows: @unchecked Sendable {
         let names = result == .success ? (rawNames as? [String] ?? []) : []
         var actions: [String] = []
         if [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole].contains(role), names.contains(kAXPressAction) {
-            actions.append("press")
-        }
-        if role == kAXScrollBarRole {
-            if names.contains(kAXIncrementAction) { actions.append("increment") }
-            if names.contains(kAXDecrementAction) { actions.append("decrement") }
+            actions.append("click")
         }
         let textInput = [kAXTextFieldRole, kAXTextAreaRole].contains(role)
         let subrole = attribute(node, kAXSubroleAttribute) as? String
@@ -756,9 +752,10 @@ final class Windows: @unchecked Sendable {
         let image = screenshot ? try capture(value) : nil
         _ = try revalidate(value)
         value.context.refs = refs
-        value.context.expires = ProcessInfo.processInfo.systemUptime + 15
+        // Refs live as long as an idle session does, so an agent that reads a screenshot first can still act.
+        value.context.expires = ProcessInfo.processInfo.systemUptime + 180
         bindings.update(value)
-        return (["binding": id, "tree": tree, "truncated": truncated, "refTTLms": 15_000], image)
+        return (["binding": id, "tree": tree, "truncated": truncated], image)
     }
 
     func act(_ id: String, element ref: String, action: String, input: Request.Value?) throws -> [String: Any] {
@@ -778,7 +775,7 @@ final class Windows: @unchecked Sendable {
         case ("set_value", kAXSliderRole, .number(let number)):
             guard sliderRange(node)?.contains(number) == true else { throw Failure("invalid_value") }
             property = NSNumber(value: number)
-        case ("press", _, nil), ("increment", _, nil), ("decrement", _, nil):
+        case ("click", _, nil):
             property = nil
         default:
             throw Failure("invalid_value")
@@ -801,15 +798,14 @@ final class Windows: @unchecked Sendable {
                 if let property {
                     return AXUIElementSetAttributeValue(node, kAXValueAttribute as CFString, property)
                 }
-                let name = action == "press" ? kAXPressAction : action == "increment" ? kAXIncrementAction : kAXDecrementAction
-                return AXUIElementPerformAction(node, name as CFString)
+                return AXUIElementPerformAction(node, kAXPressAction as CFString)
             }
         }
     }
 
     static func accessibilityPointerFeedback(action: String, elementBounds: CGRect?,
                                              windowBounds: CGRect) -> WindowInput.PointerFeedback? {
-        guard ["press", "set_value", "increment", "decrement"].contains(action),
+        guard ["click", "set_value"].contains(action),
               let elementBounds, validBounds(elementBounds), validBounds(windowBounds) else { return nil }
         let visible = elementBounds.intersection(windowBounds)
         guard validBounds(visible) else { return nil }
@@ -897,7 +893,7 @@ final class Windows: @unchecked Sendable {
                 }
             }
             try WindowInput.verifyStack(rows, target: row, point: point, refreshRows: Self.onScreen,
-                                        isWindowServer: ConsentOcclusion.isWindowServer,
+                                        isWindowServer: WindowServerRows.isWindowServer,
                                         windowHit: { point in
                 DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
             })
@@ -962,7 +958,8 @@ final class Windows: @unchecked Sendable {
         let config = SCStreamConfiguration()
         let rect = filter.contentRect
         guard validBounds(rect) else { throw Failure("capture_limit") }
-        let scale = min(Double(filter.pointPixelScale), 2048 / rect.width, 1536 / rect.height)
+        let edge = Double(Wire.dimensionLimit)
+        let scale = min(Double(filter.pointPixelScale), edge / rect.width, edge / rect.height)
         guard scale.isFinite, scale > 0 else { throw Failure("capture_limit") }
         config.width = max(1, Int((rect.width * scale).rounded(.down)))
         config.height = max(1, Int((rect.height * scale).rounded(.down)))

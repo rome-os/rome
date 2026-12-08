@@ -42,19 +42,13 @@ struct Request: Decodable {
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
         includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
-        if method == "authorize" {
-            // Preserve the request ID so an invalid proof consumes the challenge and receives auth_failed.
-            params = try? fields.decode(Parameters.self, forKey: .params)
-        } else {
-            params = try fields.decodeIfPresent(Parameters.self, forKey: .params)
-        }
+        params = try fields.decodeIfPresent(Parameters.self, forKey: .params)
     }
 
     struct Parameters: Decodable {
         let afterRevision: Int?
         let nonce: String?
         let proof: String?
-        let signature: String?
         let application: String?
         let window: UInt32?
         let binding: String?
@@ -94,194 +88,25 @@ struct Request: Decodable {
     }
 }
 
-enum ConsentDecision: Int, Sendable {
-    case deny = 1000, allowSession, allowPersistent
-}
-
-enum ConsentMode: String, Decodable, Sendable {
-    case sessionOnly = "session_only"
-    case persistentOnly = "persistent_only"
-    case sessionOrPersistent = "session_or_persistent"
-
-    var choices: [ConsentDecision] {
-        switch self {
-        case .sessionOnly: [.deny, .allowSession]
-        case .persistentOnly: [.deny, .allowPersistent]
-        case .sessionOrPersistent: [.deny, .allowSession, .allowPersistent]
-        }
-    }
-}
-
-struct CertifiedController: Sendable {
-    let leaf: OriginCertificate
-    let nodeId: String
-    let peerId: String
-}
-
-struct ControllerClaim: Sendable {
-    let key: ControllerKey
-    let label: String
-    let scope: ControllerScope
-    var certified: CertifiedController? = nil
-}
-
-struct ConsentScope: Decodable, Sendable {
-    let scopeId: String
-    let chatName: String?
-    let instanceId: String?
-    let instanceName: String?
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.singleValueContainer().decode([String: String].self)
-        guard fields.keys.allSatisfy({ ["scopeId", "chatName", "instanceId", "instanceName"].contains($0) }),
-              fields.values.allSatisfy({ $0.utf8.count <= 256 }),
-              let id = fields["scopeId"], !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Failure("invalid_request")
-        }
-        scopeId = id
-        chatName = fields["chatName"]
-        instanceId = fields["instanceId"]
-        instanceName = fields["instanceName"]
-    }
-
-    private func shortID(_ id: String) -> String {
-        SHA256.hash(data: Data(id.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
-    }
-
-    func claimedRows(_ locale: HelperLocale) -> [String] {
-        func row(_ title: HelperLocale.Text, _ name: String?, _ id: String?) -> String? {
-            var parts: [String] = []
-            if let name = name.flatMap(sanitizeClaim) { parts.append(locale.sourceLabel(name)) }
-            if let id, !id.isEmpty { parts.append("#" + shortID(id)) }
-            return parts.isEmpty ? nil : String(format: locale[title], parts.joined(separator: " · "))
-        }
-        return [row(.claimedChat, chatName, scopeId), row(.claimedInstance, instanceName, instanceId)].compactMap { $0 }
-    }
-}
-
 struct Hello {
     let locale: HelperLocale
-    let scope: ConsentScope?
-    let mode: ConsentMode
-    let consentTimeoutMs: Int
     let includeAccess: Bool
-    let controller: ControllerClaim?
-    let certificateChain: [String]?
 
     private struct Envelope: Decodable {
         let params: Options
     }
 
     private struct Options: Decodable {
-        struct Controller: Decodable {
-            let publicKey: String
-            let label: String
-            let scope: ControllerScope
-            let certificateChain: [String]?
-            let nodeId: String?
-            let peerId: String?
-
-            enum CodingKeys: CodingKey { case publicKey, label, scope, certificateChain, nodeId, peerId }
-
-            init(from decoder: Decoder) throws {
-                let fields = try decoder.container(keyedBy: CodingKeys.self)
-                publicKey = try fields.decode(String.self, forKey: .publicKey)
-                label = try fields.decode(String.self, forKey: .label)
-                scope = try fields.decode(ControllerScope.self, forKey: .scope)
-                if fields.contains(.certificateChain) {
-                    guard let chain = try? fields.decode([String].self, forKey: .certificateChain) else {
-                        throw Failure("invalid_certificate")
-                    }
-                    certificateChain = chain
-                    nodeId = try fields.decode(String.self, forKey: .nodeId)
-                    peerId = try fields.decode(String.self, forKey: .peerId)
-                } else {
-                    certificateChain = nil
-                    nodeId = nil
-                    peerId = nil
-                }
-            }
-        }
-
         let locale: String?
-        let scope: ConsentScope?
-        let mode: ConsentMode
-        let consentTimeoutMs: Int
-        let includeAccess: Bool
-        let controller: Controller?
-
-        private enum CodingKeys: String, CodingKey {
-            case locale, consentMode, controller, consentTimeoutMs, includeAccess, scope
-        }
-
-        init(from decoder: Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            locale = try fields.decodeIfPresent(String.self, forKey: .locale)
-            mode = try fields.contains(.consentMode) ? fields.decode(ConsentMode.self, forKey: .consentMode) : .sessionOnly
-            scope = try fields.contains(.scope) ? fields.decode(ConsentScope.self, forKey: .scope) : nil
-            guard scope == nil || mode == .sessionOnly else { throw Failure("invalid_request") }
-            includeAccess = try fields.decodeIfPresent(Bool.self, forKey: .includeAccess) ?? false
-            consentTimeoutMs = try fields.decodeIfPresent(Int.self, forKey: .consentTimeoutMs) ?? 180_000
-            guard (1...180_000).contains(consentTimeoutMs) else { throw Failure("invalid_request") }
-            controller = try fields.contains(.controller) ? fields.decode(Controller.self, forKey: .controller) : nil
-        }
+        let includeAccess: Bool?
     }
 
-    init(_ data: Data, preferred: [String], cloudTrust: RomeCloudTrust = .production) throws {
+    init(_ data: Data, preferred: [String]) throws {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
-        catch let failure as Failure { throw failure }
         catch { throw Failure("invalid_request") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
-        scope = options.scope
-        includeAccess = options.includeAccess
-        consentTimeoutMs = options.consentTimeoutMs
-        mode = options.mode
-        certificateChain = options.controller?.certificateChain
-        if let claim = options.controller, let label = sanitizeLabel(claim.label) {
-            let key = try ControllerKey(claim.publicKey)
-            let certified = try claim.certificateChain.map { chain in
-                guard claim.scope == .remote, let nodeId = claim.nodeId, let peerId = claim.peerId,
-                      Self.validRecipientId(nodeId), Self.validRecipientId(peerId) else { throw Failure("invalid_request") }
-                return CertifiedController(leaf: try cloudTrust.verify(chain, key: key), nodeId: nodeId, peerId: peerId)
-            }
-            controller = ControllerClaim(key: key, label: label, scope: claim.scope, certified: certified)
-        } else {
-            guard options.controller == nil, mode == .sessionOnly else { throw Failure("invalid_request") }
-            controller = nil
-        }
-    }
-
-    private static func validRecipientId(_ value: String) -> Bool {
-        (1...128).contains(value.utf8.count) && value.utf8.allSatisfy { (0x21...0x7e).contains($0) }
-    }
-}
-
-struct ControllerChallenge: Sendable {
-    let base64: String
-    let expires: DispatchTime
-    private let key: ControllerKey
-    private let payload: Data
-
-    init(instance: String, helper: pid_t, host: pid_t, controller: ControllerClaim, mode: ConsentMode,
-         now: DispatchTime = .now()) {
-        base64 = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
-        expires = now + .seconds(60)
-        key = controller.key
-        var fields = [
-            controller.certified == nil ? "rome-computer-use-auth-v1" : "rome-computer-use-auth-v2", instance, String(helper), String(host),
-            base64, controller.key.base64, controller.scope.rawValue, mode.rawValue,
-        ]
-        if let certified = controller.certified {
-            fields += [certified.leaf.origin.rawValue, certified.leaf.digest, certified.nodeId, certified.peerId]
-        }
-        payload = Data(fields.joined(separator: "\n").utf8)
-    }
-
-    func verifies(_ signature: String?, now: DispatchTime = .now()) -> Bool {
-        guard now < expires, let signature, let bytes = Data(base64Encoded: signature),
-              bytes.count == 64, bytes.base64EncodedString() == signature else { return false }
-        return key.signingKey.isValidSignature(bytes, for: payload)
+        includeAccess = options.includeAccess ?? false
     }
 }
 
@@ -289,8 +114,9 @@ struct ControllerChallenge: Sendable {
 enum Wire {
     static let metadataLimit = 256 * 1024
     static let imageLimit = 8 * 1024 * 1024
-    static let dimensionLimit = 2048
-    static let pixelLimit = 2048 * 1536
+    // The longest edge fits a model's inline image limit, so the agent reads a screenshot as is.
+    static let dimensionLimit = 1568
+    static let pixelLimit = 1568 * 1568
 
     static func lengths(_ header: Data, request: Bool) throws -> (Int, Int) {
         guard header.count == 8 else { throw Failure("invalid_frame") }

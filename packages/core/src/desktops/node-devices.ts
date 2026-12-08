@@ -29,7 +29,7 @@ export type DeviceFilesResult =
 
 /** A device action's answer, or the device's or the gateway's error code. */
 export type DeviceRunResult =
-  | { ok: true; result: unknown; png?: Uint8Array }
+  | { ok: true; result: unknown }
   | { ok: false; code: string; message: string; details?: Record<string, unknown> };
 
 export type DeviceFolderCreateResult =
@@ -50,9 +50,7 @@ export function createNodeDevicesService(
   createClient: () => Pick<
     ReturnType<typeof createNodeClient>,
     "getDevicesStatus" | "listDevices" | "run" | "renameDevice" | "removeDevice" | "disconnect"
-  > &
-    Partial<Pick<ReturnType<typeof createNodeClient>, "runBinary">> = () =>
-    createNodeClient(nodeConfigFromEnvironment(process.env)),
+  > = () => createNodeClient(nodeConfigFromEnvironment(process.env)),
   // Discovery is refused until the spawned daemon listens. A real failure rejects.
   start: () => Promise<unknown> = () =>
     withTracingSuppressed(() => startDaemon(nodeConfigFromEnvironment(process.env))),
@@ -206,27 +204,6 @@ export function createNodeDevicesService(
           code: "gateway_unavailable",
           message: "Rome could not reach its device connection service.",
         };
-      }
-    },
-    async observeScreenshot(deviceId: string, args: unknown): Promise<DeviceRunResult> {
-      try {
-        client ??= createClient();
-        if (!client.runBinary) throw new Error("Binary transport unavailable");
-        const { response, body } = await client.runBinary(
-          deviceId,
-          "computer.scoped.observe",
-          args,
-        );
-        if (!response.ok)
-          return {
-            ok: false,
-            code: response.error.code,
-            message: response.error.message || "Could not observe the window.",
-            ...(response.error.details ? { details: response.error.details } : {}),
-          };
-        return { ok: true, result: response.result, png: body };
-      } catch {
-        return { ok: false, code: "unavailable", message: "Could not receive the screenshot." };
       }
     },
     /** Renames a device in the account through Cloud. */

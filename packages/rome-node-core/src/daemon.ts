@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { actionError, isRecord, type ActionResponse } from "./actions.js";
-import { computerUseAction, computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { computerUseAuditFields } from "./computer-use/audit-fields.js";
 import type { ConnectionStatus } from "./client.js";
 import { ObserveStore, QueryError, type ActionEnd, type ActionStart } from "./observe.js";
 import type { LogQuery, LogStatsQuery, NodeEvent, NodeStatus } from "./observe-protocol.js";
@@ -72,13 +72,12 @@ function actionStart(
   mode: "json" | "binary",
   stdinBytes = 0,
 ): ActionStart | null {
-  action = computerUseAction(action);
-  if (action === "computer.status" || (action === "system.info" && mode === "json")) return null;
+  if (action === "system.info" && mode === "json") return null;
   const exec = action === "exec" && isRecord(args) && typeof args.command === "string";
   let text: string | null = null;
   if (action.startsWith("computer.")) {
     const metadata = computerUseAuditFields(action, args);
-    if (metadata.actionId) text = JSON.stringify(metadata);
+    if (metadata.operation) text = JSON.stringify(metadata);
   } else if (!exec)
     try {
       text = JSON.stringify(args ?? {});

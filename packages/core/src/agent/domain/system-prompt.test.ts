@@ -249,42 +249,43 @@ describe("the prompts and device connections", () => {
     );
   });
 
-  it("discovers macOS Window Control and uses the bound window workflow", () => {
+  it("discovers macOS Window Control through rome-node with no approval or wait", () => {
     const { systemPromptPrefix, actions, policy } = definition("main");
     const prompt = buildPromptPrefix(
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain("call system:use_computer through execute_action");
-    expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`/);
-    expect(prompt).toContain("`screenshot: true` to see the PNG inline");
+    expect(prompt).toContain("run `rome-node device run <id> computer.windows`");
+    expect(prompt).toMatch(
+      /`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
+    );
+    expect(prompt).toContain("`--output <file>.png`");
     expect(prompt).toContain(
       "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
     );
     for (const term of [
-      "operation request_access",
-      "scopeId",
-      "consent_required",
-      "pending_consent",
       "needs_system_permission",
       "guideOpened",
       "rome-node computer-use setup",
-      "computer.consent.changed",
-      "deviceId",
-      "requestId",
-      "event.afterRevision",
-      "event.expiresInMs",
-      "authorized",
-      "consent_denied",
-      "consent_expired",
-      "permissions_expired",
-      "cancelled",
-      "not_found",
+      "`session_expired`",
+      "Call `computer.unbind` with the session when you are done.",
+      "After `action_outcome_unknown`, observe again before deciding what to do.",
+      "prefer `click` or `set_value` on an observed `element`",
     ])
       expect(prompt).toContain(term);
-    expect(prompt).toContain(
-      "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
-    );
+    for (const term of [
+      "system:use_computer",
+      "request_access",
+      "computer.consent.changed",
+      "pending_consent",
+      "requestId",
+      "actionId",
+      "`stopped`",
+      "Resume",
+      "`busy`",
+      "`press`",
+    ])
+      expect(prompt).not.toContain(term);
     expect(prompt).toContain(
       "Do not show a `connect_service` card or ask for an external `computer_use`",
     );

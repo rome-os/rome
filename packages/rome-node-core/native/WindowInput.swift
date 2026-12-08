@@ -26,7 +26,6 @@ struct WindowInput {
 
     enum Operation {
         case click(CGPoint, Button, Int)
-        case move(CGPoint)
         case drag(CGPoint, CGPoint, Button, Int)
         case scroll(CGPoint, Int32, Int32)
         case key(String)
@@ -78,8 +77,6 @@ struct WindowInput {
             let count = args.clickCount ?? 1
             guard (1...3).contains(count) else { throw Failure("invalid_value") }
             operation = .click(try point(args.x, args.y), try button(), count)
-        case "move":
-            operation = .move(try point(args.x, args.y))
         case "drag":
             let steps = args.steps ?? 12
             guard (1...60).contains(steps) else { throw Failure("invalid_value") }
@@ -242,7 +239,7 @@ struct WindowInput {
             let matches = matchingIndices(target.id, in: snapshot)
             guard matches.count == 1, let index = matches.first, ownerPID(snapshot[index]) == target.pid,
                   windowLayer(snapshot[index]) == 0, hasPositiveAlpha(snapshot[index]),
-                  ConsentOcclusion.bounds(snapshot[index]) == target.bounds else { return nil }
+                  WindowServerRows.bounds(snapshot[index]) == target.bounds else { return nil }
             return index
         }
         guard let index = targetIndex(in: rows) else { throw Failure("window_unavailable") }
@@ -262,10 +259,10 @@ struct WindowInput {
             if let dockIndex, hitIndex <= dockIndex, !ownLayeredWindow { return false }
             let allowedHitLayer = hitLayer == 0 || ownLayeredWindow
             return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
-                hasPositiveAlpha(hitRow) && ConsentOcclusion.bounds(hitRow)?.contains(probe) == true
+                hasPositiveAlpha(hitRow) && WindowServerRows.bounds(hitRow)?.contains(probe) == true
         }
         func intersectingBounds(_ row: [String: Any]) throws -> CGRect? {
-            guard let bounds = ConsentOcclusion.bounds(row) else { throw Failure("window_occluded") }
+            guard let bounds = WindowServerRows.bounds(row) else { throw Failure("window_occluded") }
             guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
             return bounds
         }
@@ -322,7 +319,7 @@ struct WindowInput {
                 guard passesThroughDock(hitID, at: probe, in: rows, dockIndex: rowIndex, dockPID: pid, targetIndex: index) else {
                     let matches = matchingIndices(hitID, in: rows)
                     guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
-                          let hitBounds = ConsentOcclusion.bounds(rows[hitIndex]), !hitBounds.isEmpty
+                          let hitBounds = WindowServerRows.bounds(rows[hitIndex]), !hitBounds.isEmpty
                     else { throw Failure("window_occluded") }
                     throw occluded(by: rows[hitIndex], bounds: hitBounds)
                 }
@@ -341,7 +338,7 @@ struct WindowInput {
                 let freshRow = freshRows[dockIndex]
                 guard matches.count == 1, ownerPID(freshRow) == dock.pid,
                       windowLayer(freshRow) == CGWindowLevelForKey(.dockWindow),
-                      ConsentOcclusion.bounds(freshRow) == dock.bounds, dock.recheck()
+                      WindowServerRows.bounds(freshRow) == dock.bounds, dock.recheck()
                 else { throw Failure("window_occluded") }
             }
             for (probe, hitID) in dock.hits {
@@ -424,11 +421,6 @@ struct WindowInput {
                 onPointer(.click(point, button, index))
                 eventNumber += 1
             }
-        case .move(let local):
-            let point = try locate(local)
-            try approach(point)
-            try send(point, [mouse(.mouseMoved, at: point)])
-            onPointer(.move(point))
         case .drag(let from, let to, let button, let steps):
             let start = try locate(from), end = try locate(to)
             try approach(start)

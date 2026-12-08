@@ -55,7 +55,6 @@ describe("the Concierge agent", () => {
       expect.arrayContaining([
         "system:read_devices",
         "system:run_on_device",
-        "system:use_computer",
         "core:device_describe",
         "core:device_run",
       ]),

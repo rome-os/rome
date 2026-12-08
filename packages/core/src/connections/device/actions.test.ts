@@ -91,14 +91,6 @@ describe("device actions", () => {
       ...context,
     });
 
-  it("reserves Computer Use for the scoped tool", async () => {
-    expect(await run(DEVICE_RUN_ACTION, { operation: "computer.cancel" })).toMatchObject({
-      status: "error",
-      error: expect.stringContaining("system:use_computer"),
-    });
-    expect(calls).toEqual([]);
-  });
-
   it("answers by either name whoever the turn is for", async () => {
     devices.report(report("dev-1", "iPhone", [deviceConnection(true)]), NOW);
     const member = { actor: { kind: "visitor", accountId: "a", email: "a@example.test" } } as const;

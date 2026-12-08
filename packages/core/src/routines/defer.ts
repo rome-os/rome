@@ -11,7 +11,7 @@
 // calling create_routine through the action engine) are injected by the
 // caller (`agent-session.ts`) so this stays testable without a running engine.
 
-import { validateConsentWatch, type WakeUp } from "../agent/index.js";
+import type { WakeUp } from "../agent/index.js";
 import type { ThreadContext } from "../core/types.js";
 
 /** The action the one-off routine fires: `system:resume_session` continues this
@@ -137,20 +137,20 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "event") {
-    const { eventName, sourcePattern, filter, afterRevision } = parsed.event;
+    const { eventName, sourcePattern, filter } = parsed.event;
     // Subscribe first: a routine on an event nothing delivers would wait forever.
     const prepared = deps.prepareEventWait
       ? await deps.prepareEventWait(eventName, filter ?? [])
       : { ok: true as const };
     if (!prepared.ok) throw new Error(prepared.error);
-    const createArgs = {
+    const data = await deps.createRoutine({
       name: parsed.name,
       trigger: {
         type: "event-bus" as const,
         eventName,
         ...(sourcePattern ? { sourcePattern } : {}),
         ...(filter?.length ? { filter } : {}),
-        once: true as const,
+        once: true,
       },
       actionName: RESUME_SESSION_ACTION,
       // `system:resume_session` appends a summary of the event payload to `text`.
@@ -159,10 +159,10 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
         {
           text: wakePrompt(`📨 Event arrived: ${headlineName(parsed.name)}`, parsed, deps.context),
           attachEvent: true,
-          ...(afterRevision !== undefined ? { afterRevision } : {}),
           // What the chat shows while it waits, and when the wait ends without
           // the event: the trigger wakes the session then with a payload that
-          // says so (event-bus-trigger-provider.ts).
+          // says so (event-bus-trigger-provider.ts). Only an agent whose
+          // policy asks for them gives them.
           ...(parsed.waitingFor ? { waitingFor: parsed.waitingFor } : {}),
           ...(parsed.deadlineMs !== undefined
             ? { deadline: new Date(parsed.deadlineMs).toISOString() }
@@ -170,10 +170,7 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
         },
         parsed,
       ),
-    };
-    const consent = validateConsentWatch(createArgs.trigger, createArgs.args);
-    if ("error" in consent) throw new Error(consent.error);
-    const data = await deps.createRoutine(createArgs);
+    });
     const routineId = (data as { routineId?: string } | null | undefined)?.routineId;
     return {
       ok: true,

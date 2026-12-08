@@ -17,7 +17,6 @@ const NAMES = [
   "system:stop_routine",
   "system:read_devices",
   "system:run_on_device",
-  "system:use_computer",
   "system:rename_device",
   "system:remove_device",
   "system:read_telemetry",

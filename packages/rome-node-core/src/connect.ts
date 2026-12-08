@@ -33,7 +33,6 @@ export function connectHost(options: HostOptions): Promise<void> {
       sendFrame,
       options.computerUseHelperPath,
       {
-        deviceId: () => session.deviceId,
         ensureHelper: options.ensureComputerUseHelper,
         helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,

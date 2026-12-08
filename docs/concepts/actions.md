@@ -40,7 +40,7 @@ A core agent tool is an action core declares so an agent can do what a dashboard
 - Test the operation through `callTool`.
 - Never rename a tool. Agents, agent prompts and saved routines call it by its name.
 
-For Mac window control, call `system:use_computer`. Core scopes the request to the calling chat and keeps the Mac credentials for its [chat-scoped request](../rome-node.md#chat-scoped-computer-use).
+For Mac window control, the agent runs `rome-node device run <mac> computer.<operation>` in its shell. Core has no Computer Use action ([Screen control on macOS](../rome-node.md#screen-control-on-macos)).
 
 **Names:**
 

@@ -1,18 +1,17 @@
 import { describe, expect, it } from "@rstest/core";
-import { createHash, createHmac, generateKeyPairSync, sign, verify } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
 import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
 import {
   type ActParams,
-  authorizationPayload,
   ComputerUseError,
-  controllerFingerprint,
   createProof,
   makeRequest,
   type Method,
   parseResponse,
   type RequestParams,
+  requestParams,
   type Results,
   verifyProof,
 } from "./protocol.js";
@@ -20,15 +19,6 @@ import {
 const binding = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const instance = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
 const mac = Buffer.alloc(32, 0xff).toString("base64");
-const controller = {
-  publicKey: Buffer.from(
-    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-    "hex",
-  ).toString("base64"),
-  label: "Rome Node CLI",
-  scope: "remote",
-} as const;
-const fingerprint = "21FE-31DF-A154-A261-626B-F854-046F-D227";
 const window: Results["bind"]["window"] = {
   window: 7,
   appName: "Notes",
@@ -40,45 +30,25 @@ const window: Results["bind"]["window"] = {
 const tree = {
   ref: "r",
   role: "AXButton",
-  actions: ["press"],
+  actions: ["click"],
   children: [],
   title: "Next",
   value: false,
 };
 
 const params: RequestParams = {
-  scope_info: { nonce: mac, proof: mac },
-  hello: {
-    nonce: mac,
-    proof: mac,
-    locale: "ja-JP",
-    consentMode: "session_or_persistent",
-    controller,
-  },
-  authorize: { signature: Buffer.alloc(64).toString("base64") },
+  hello: { nonce: mac, proof: mac, locale: "ja-JP", includeAccess: true },
   access_status: { afterRevision: 1 },
   open_permission_guide: undefined,
-  status: undefined,
   windows: { application: "Notes" },
   bind: { window: 7 },
   unbind: { binding },
   observe: { binding, element: "r", screenshot: false },
-  act: { binding, element: "r", action: "press" },
-  cancel: undefined,
-  stop: undefined,
+  act: { binding, element: "r", action: "click" },
 };
 
 const results = {
-  scope_info: { instance, helperPid: 123, helperProof: mac, scopedConsent: true },
-  hello: { instance, helperPid: 123, helperProof: mac, auth: "session", locale: "ja" },
-  authorize: {
-    auth: "persistent",
-    fingerprint,
-    enrolled: true,
-    label: controller.label,
-    scope: "remote",
-    locale: "ja",
-  },
+  hello: { instance, helperPid: 123, helperProof: mac, locale: "ja" },
   access_status: { revision: 2, status: "authorized" },
   open_permission_guide: {
     revision: 1,
@@ -86,7 +56,6 @@ const results = {
     missing: ["screen_recording"],
     guideOpened: true,
   },
-  status: { instance, stop: "running" },
   windows: { windows: [window] },
   bind: { binding, window },
   unbind: { binding, released: true },
@@ -94,73 +63,51 @@ const results = {
     binding,
     tree: { ...tree, value: "long text", valueTruncated: true },
     truncated: true,
-    refTTLms: 15_000,
   },
   act: { binding, dispatched: true },
-  cancel: { stop: "cancel_requested", reason: "session_stopped" },
-  stop: { stop: "stop_confirmed", reason: "key_revoked" },
 };
 
 const invalidParams = {
-  scope_info: [undefined, { nonce: mac }, { proof: mac }],
   hello: [
     { nonce: mac.replace("/", "_"), proof: mac },
     { nonce: mac.slice(0, -1), proof: mac },
     { nonce: mac, proof: mac, source: "Unverified" },
     { nonce: mac, proof: mac, locale: 123 },
-    { nonce: mac, proof: mac, consentTimeoutMs: 180_001 },
     { nonce: mac, proof: mac, includeAccess: "true" },
-    { nonce: mac, proof: mac, consentMode: "persistent_only" },
-    { ...params.hello, consentMode: "always" },
-    { ...params.hello, controller: { ...controller, scope: "other" } },
-    { ...params.hello, controller: { ...controller, label: "\u2066  " } },
-    { ...params.hello, controller: { ...controller, publicKey: "bad" } },
-    {
-      ...params.hello,
-      controller: { ...controller, publicKey: Buffer.alloc(32).toString("base64") },
-    },
+    { nonce: mac, proof: mac, paused: 1 },
+    { nonce: mac, proof: mac, consentMode: "session_only" },
+    { nonce: mac, proof: mac, scope: { scopeId: "chat" } },
   ],
-  authorize: [{ signature: mac }, { signature: null }, {}],
   access_status: [{}, { afterRevision: 0 }],
   open_permission_guide: [{}, null],
-  status: [{}, null],
   windows: [{ application: 1 }, { other: "Notes" }],
   bind: [{ window: 0 }, { window: 2 ** 32 }, { window: 1.5 }],
   unbind: [{ binding: "wrong" }],
   observe: [{ binding: "root" }, { binding, screenshot: 1 }, { binding, element: "" }],
   act: [
     { ...params.act, element: "" },
-    { ...params.act, action: "click" },
+    { ...params.act, action: "press" },
+    { ...params.act, action: "increment" },
+    { ...params.act, action: "decrement" },
+    { binding, action: "move", x: 1, y: 2 },
+    { ...params.act, actionId: instance },
     { ...params.act, value: null },
     { ...params.act, action: "set_value" },
     { ...params.act, action: "set_value", value: "🌱".repeat(4097) },
     { ...params.act, action: "set_value", value: Infinity },
   ],
-  cancel: [{}, true],
-  stop: [{}, true],
 } satisfies Record<Method, unknown[]>;
 
 const invalidResults = {
-  scope_info: [
-    { ...results.scope_info, helperProof: "invalid" },
-    { ...results.scope_info, scopedConsent: "yes" },
-  ],
   hello: [
     { ...results.hello, helperPid: -1 },
     { ...results.hello, access: { status: "authorized" } },
     { ...results.hello, instance: 123 },
     { ...results.hello, helperProof: "short" },
-    { ...results.hello, auth: "always" },
-    { ...results.hello, auth: "persistent" },
-    { instance, helperPid: 123, helperProof: mac, locale: "ja" },
+    { ...results.hello, auth: "session" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
-    { ...results.hello, status: "challenge_required", challenge: mac, fingerprint },
-  ],
-  authorize: [
-    { ...results.authorize, auth: "session", enrolled: true },
-    { ...results.authorize, enrolled: null },
-    { ...results.authorize, fingerprint: fingerprint.toLowerCase() },
+    { ...results.hello, status: "challenge_required", challenge: mac },
   ],
   access_status: [
     { revision: 0, status: "authorized" },
@@ -169,10 +116,6 @@ const invalidResults = {
   open_permission_guide: [
     { ...results.open_permission_guide, missing: ["unknown"] },
     { ...results.open_permission_guide, guideOpened: 1 },
-  ],
-  status: [
-    { instance, stop: "paused" },
-    { instance, stop: "stop_confirmed" },
   ],
   windows: [
     { windows: [{ ...window, bounds: [0, 1, -2, 3] }] },
@@ -184,23 +127,23 @@ const invalidResults = {
   ],
   unbind: [{ binding, released: false }],
   observe: [
-    { ...results.observe, refTTLms: 0 },
     { ...results.observe, truncated: 0 },
-    { ...results.observe, tree: { ...tree, children: [{ ...tree, actions: ["click"] }] } },
+    { ...results.observe, tree: { ...tree, children: [{ ...tree, actions: ["press"] }] } },
+    { ...results.observe, tree: { ...tree, actions: ["increment"] } },
     { ...results.observe, tree: { ...tree, value: {} } },
     { ...results.observe, tree: { ...tree, valueTruncated: true } },
     { ...results.observe, tree: { ...tree, value: "abc", valueTruncated: false } },
     { ...results.observe, screenshot: { mimeType: "image/jpeg", width: 1, height: 1, bytes: 33 } },
+    // The longest edge stays within a model's inline image limit.
+    {
+      ...results.observe,
+      screenshot: { mimeType: "image/png", width: 1569, height: 1, bytes: 33 },
+    },
   ],
   act: [
     { ...results.act, dispatched: false },
     { ...results.act, binding: "" },
   ],
-  cancel: [
-    { stop: "running", reason: "session_stopped" },
-    { stop: "stop_confirmed", reason: "unknown" },
-  ],
-  stop: [{ stop: "stop_confirmed" }],
 } satisfies Record<Method, unknown[]>;
 
 describe("Computer Use v1 protocol", () => {
@@ -237,7 +180,7 @@ describe("Computer Use v1 protocol", () => {
     ]) {
       const reply = { ...legacy, error: { ...legacy.error, occluder: value } };
       expect(parseResponse(reply, "act")).toEqual(reply);
-      expect(() => parseResponse(reply, "status")).toThrow("invalid_frame");
+      expect(() => parseResponse(reply, "windows")).toThrow("invalid_frame");
       expect(() => parseResponse(reply)).toThrow("invalid_frame");
     }
     for (const value of [
@@ -263,11 +206,11 @@ describe("Computer Use v1 protocol", () => {
   it("bounds IDs and action values by UTF-8 byte length", () => {
     const id = "🌱".repeat(16);
     expect(makeRequest(id, "windows", undefined)).toEqual({ v: 1, id, method: "windows" });
-    expect(() => makeRequest(`${id}a`, "status", undefined)).toThrow("invalid_request");
-    expect(() => makeRequest("", "status", undefined)).toThrow("invalid_request");
-    expect(() => makeRequest("\ud800", "status", undefined)).toThrow("invalid_request");
+    expect(() => makeRequest(`${id}a`, "windows", undefined)).toThrow("invalid_request");
+    expect(() => makeRequest("", "windows", undefined)).toThrow("invalid_request");
+    expect(() => makeRequest("\ud800", "windows", undefined)).toThrow("invalid_request");
     expect(makeRequest("1", "observe", { binding }).params).toEqual({ binding });
-    for (const action of ["press", "increment", "decrement"] as const) {
+    for (const action of ["click"] as const) {
       expect(makeRequest("1", "act", { binding, element: "ref", action }).params?.action).toBe(
         action,
       );
@@ -287,12 +230,6 @@ describe("Computer Use v1 protocol", () => {
       "unsupported_version",
       "method_unavailable",
       "authentication_failed",
-      "auth_required",
-      "auth_failed",
-      "consent_denied",
-      "key_store_unavailable",
-      "trusted_key_limit",
-      "key_revoked",
       "connection_closed",
       "desktop_disabled",
       "console_unavailable",
@@ -331,11 +268,12 @@ describe("Computer Use v1 protocol", () => {
       "invalid_frame",
     );
     expect(() =>
-      parseResponse({ v: 1, id: null, ok: true, result: results.status }, "status"),
+      parseResponse({ v: 1, id: null, ok: true, result: results.windows }, "windows"),
     ).toThrow("invalid_frame");
-    expect(() => parseResponse({ v: 1, event: "stop", ...results.stop }, "status")).toThrow(
-      "invalid_frame",
-    );
+    for (const code of ["consent_denied", "cancel_requested", "key_revoked"])
+      expect(() => parseResponse({ v: 1, id: "1", ok: false, error: { code } })).toThrow(
+        "invalid_frame",
+      );
     expect(new ComputerUseError("busy").retryable).toBe(true);
     expect(new ComputerUseError("action_outcome_unknown")).toMatchObject({
       retryable: false,
@@ -365,7 +303,7 @@ it("authenticates both roles with the exact v1 HMAC transcript", () => {
   expect(verifyProof("not-base64", context, "host")).toBe(false);
 });
 
-it("serializes hello and constructs the exact controller authorization transcript", () => {
+it("serializes hello", () => {
   const frame = encodeFrame(makeRequest("1", "hello", params.hello));
   expect(JSON.parse(frame.subarray(8).toString())).toEqual({
     v: 1,
@@ -373,139 +311,15 @@ it("serializes hello and constructs the exact controller authorization transcrip
     method: "hello",
     params: params.hello,
   });
-  const hello = {
-    instance,
-    helperPid: 34,
-    helperProof: mac,
-    status: "challenge_required",
-    challenge: mac,
-    fingerprint,
-    locale: "ja",
-  } as const;
-  const reply = { v: 1, id: "1", ok: true, result: hello };
+  const reply = { v: 1, id: "1", ok: true, result: results.hello };
   expect(parseResponse(reply, "hello")).toEqual(reply);
-  expect(() =>
-    parseResponse({ ...reply, result: { ...hello, challenge: "short" } }, "hello"),
-  ).toThrow("invalid_frame");
-  expect(controllerFingerprint(controller.publicKey)).toBe(fingerprint);
-  expect(authorizationPayload(hello, 12, controller).toString()).toBe(
-    `rome-computer-use-auth-v1\n${instance}\n34\n12\n${mac}\n${controller.publicKey}\nremote\nsession_only`,
-  );
-});
-
-it("bounds certificate chains and binds the v2 transcript to the leaf, node and peer", () => {
-  const der = Buffer.alloc(16_384, 123);
-  const certificateChain = [der.toString("base64")];
-  const keys = generateKeyPairSync("ed25519");
-  const publicKey = keys.publicKey
-    .export({ format: "der", type: "spki" })
-    .subarray(-32)
-    .toString("base64");
-  const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
-  const claim = { ...controller, publicKey, certificateChain, ...recipient };
-  const hello = {
-    instance,
-    helperPid: 34,
-    challenge: mac,
-    authVersion: 2,
-    verifiedOrigin: "rome_cloud",
-    certificateDigest: createHash("sha256").update(der).digest("hex"),
-    ...recipient,
-  } as const;
-  const frame = (chain: string[]) =>
-    makeRequest("1", "hello", {
-      ...params.hello,
-      controller: { ...claim, certificateChain: chain },
-    });
-  expect(
-    frame(Array(4).fill(certificateChain[0])).params?.controller?.certificateChain,
-  ).toHaveLength(4);
-  for (const chain of [
-    [],
-    [""],
-    ["Yf=="],
-    ["YQ"],
-    ["-w=="],
-    Array(5).fill("AA=="),
-    [Buffer.alloc(16_385).toString("base64")],
-  ]) {
-    expect(() => frame(chain)).toThrow("invalid_request");
-  }
-  const result = {
-    ...hello,
-    helperProof: mac,
-    status: "challenge_required",
-    fingerprint,
-    locale: "ja",
-  };
-  const reply = { v: 1, id: "1", ok: true, result };
-  expect(parseResponse(reply, "hello")).toEqual(reply);
-  for (const invalid of [
-    { authVersion: 1 },
-    { verifiedOrigin: "other" },
-    { certificateDigest: undefined },
-    { certificateDigest: "A".repeat(64) },
-    { nodeId: undefined },
-    { peerId: undefined },
-  ]) {
-    expect(() => parseResponse({ ...reply, result: { ...result, ...invalid } }, "hello")).toThrow(
-      "invalid_frame",
-    );
-  }
-  for (const field of ["nodeId", "peerId"] as const) {
-    for (const id of [undefined, "", "a\n", "a\rb", "a\u0000", "a\u007f", "é", "x".repeat(129)]) {
-      const invalid = { [field]: id };
-      expect(() =>
-        makeRequest("1", "hello", { ...params.hello, controller: { ...claim, ...invalid } }),
-      ).toThrow("invalid_request");
-      expect(() => parseResponse({ ...reply, result: { ...result, ...invalid } }, "hello")).toThrow(
-        "invalid_frame",
-      );
-    }
-  }
-  expect(() =>
-    makeRequest("1", "hello", { ...params.hello, controller: { ...claim, scope: "local" } }),
-  ).toThrow("invalid_request");
-  expect(() => authorizationPayload(hello, 12, { ...claim, scope: "local" })).toThrow(
-    "invalid_request",
-  );
-  expect(authorizationPayload(hello, 12, claim).toString()).toBe(
-    [
-      "rome-computer-use-auth-v2",
-      instance,
-      "34",
-      "12",
-      mac,
-      claim.publicKey,
-      "remote",
-      "session_only",
-      "rome_cloud",
-      hello.certificateDigest,
-      recipient.nodeId,
-      recipient.peerId,
-    ].join("\n"),
-  );
-  const signature = sign(null, authorizationPayload(hello, 12, claim), keys.privateKey);
-  for (const change of [{ nodeId: "other-node" }, { peerId: "other-peer" }]) {
-    const altered = { ...hello, ...change };
-    expect(() => authorizationPayload(altered, 12, claim)).toThrow("auth_failed");
-    const payload = authorizationPayload(altered, 12, { ...claim, ...change });
-    expect(verify(null, payload, keys.publicKey, signature)).toBe(false);
-  }
-  expect(() =>
-    authorizationPayload({ instance, helperPid: 34, challenge: mac }, 12, claim),
-  ).toThrow("invalid_certificate");
-  expect(() =>
-    authorizationPayload({ ...hello, certificateDigest: "0".repeat(64) }, 12, claim),
-  ).toThrow("invalid_certificate");
-  expect(() => authorizationPayload(hello, 12, controller)).toThrow("invalid_certificate");
 });
 
 it("serializes every input action and rejects invalid fields before dispatch", () => {
   const point = { binding, x: 10, y: 20 };
   const inputs: ActParams[] = [
     { ...point, action: "click", button: "middle", clickCount: 3, modifiers: ["command"] },
-    { ...point, action: "move" },
+    { ...point, action: "click" },
     { ...point, action: "drag", toX: 0, toY: 1, steps: 60 },
     { ...point, action: "scroll", deltaX: -0.5, deltaY: 2000 },
     { binding, action: "key_press", key: "F12", modifiers: ["shift", "option"] },
@@ -548,4 +362,22 @@ it("pins the same Rome Developer ID requirement as the native release gate", () 
   ])
     expect(RELEASE_SIGNING_REQUIREMENT).toContain(pin);
   expect(script).toContain("let expression = release ? releaseSigningRequirement");
+});
+
+it("refuses actionId and the removed actions, and accepts click on an element", () => {
+  for (const params of [
+    { binding, action: "type_text", text: "a", actionId: instance },
+    { binding, action: "press", element: "r" },
+    { binding, action: "increment", element: "r" },
+    { binding, action: "decrement", element: "r" },
+    { binding, action: "move", x: 1, y: 2 },
+    { binding, action: "click", element: "r", x: 1, y: 2 },
+    { binding, action: "click", element: "r", button: "right" },
+  ])
+    expect(() => requestParams("act", params)).toThrow("invalid_request");
+  expect(requestParams("act", { binding, action: "click", element: "r" })).toEqual({
+    binding,
+    action: "click",
+    element: "r",
+  });
 });

@@ -69,7 +69,9 @@ final class Admission: @unchecked Sendable {
     }
 
     var terminating: Bool { lock.withLock { exiting } }
-    var locallyStopped: Bool { lock.withLock { reason == "local_stop" || reason == "console_unavailable" } }
+    var locallyStopped: Bool {
+        lock.withLock { reason == "local_stop" || reason == "console_unavailable" }
+    }
 
     func status() -> [String: Any] {
         lock.withLock { statusLocked() }
@@ -289,87 +291,8 @@ final class Connection: @unchecked Sendable {
     }
 }
 
-struct ConsentPrompt: Sendable {
-    let locale: HelperLocale
-    let mode: ConsentMode
-    let controller: ControllerClaim?
-    let host: ProcessIdentity
-    let signingSummary: Peer.SigningSummary?
-    let deadline: DispatchTime
-
-    var scope: ConsentScope? = nil
-
-    var interruption: Failure { Failure(DispatchTime.now() >= deadline ? "consent_expired" : "cancelled") }
-
-    var verifiedOrigin: VerifiedOrigin? { controller?.certified?.leaf.origin }
-    func unverifiedLabel(_ raw: String?) -> String? {
-        guard verifiedOrigin == nil, let label = raw.flatMap(sanitizeLabel),
-              label.caseInsensitiveCompare(VerifiedOrigin.romeCloud.name) != .orderedSame else { return nil }
-        return label
-    }
-
-    var claimedSource: String? { unverifiedLabel(controller?.label) }
-
-    var label: String {
-        verifiedOrigin?.name ?? claimedSource ?? unverifiedLabel(URL(fileURLWithPath: host.executable).lastPathComponent) ?? locale[.source]
-    }
-}
-
-struct SessionAuthorization: Sendable {
-    let prompt: ConsentPrompt
-    var persistent: TrustedKeyRecord?
-    var enrolled = false
-
-    var label: String { prompt.unverifiedLabel(persistent?.label) ?? prompt.label }
-
-    var result: [String: Any] {
-        var result: [String: Any] = ["auth": persistent == nil ? "session" : "persistent", "locale": prompt.locale.rawValue]
-        if let controller = prompt.controller {
-            result["verifiedOrigin"] = prompt.verifiedOrigin?.rawValue
-            result["label"] = label
-            result["scope"] = controller.scope.rawValue
-            result["fingerprint"] = controller.key.fingerprint
-            result["enrolled"] = enrolled
-        }
-        return result
-    }
-
-    func checkTrust(_ store: any TrustedKeyStore) throws {
-        if let persistent, try store.lookup(publicKey: persistent.publicKey) != persistent {
-            throw Failure("key_revoked")
-        }
-    }
-}
-
-// A provider must stop waiting when canContinue returns false.
-typealias ConsentProvider = @Sendable (_ prompt: ConsentPrompt, _ canContinue: @escaping @Sendable () -> Bool) throws -> ConsentDecision
-
-func authorize(_ prompt: ConsentPrompt, store: any TrustedKeyStore, consent: ConsentProvider,
-               canContinue: @escaping @Sendable () -> Bool) throws -> SessionAuthorization {
-    var authorization = SessionAuthorization(prompt: prompt)
-    guard canContinue() else { throw prompt.interruption }
-    if prompt.scope == nil, prompt.mode != .sessionOnly, let controller = prompt.controller,
-       let record = try store.lookup(publicKey: controller.key.base64), record.scope == controller.scope {
-        authorization.persistent = record
-        return authorization
-    }
-    let decision = try consent(prompt, canContinue)
-    guard canContinue() else { throw prompt.interruption }
-    guard decision != .deny, prompt.mode.choices.contains(decision) else {
-        throw Failure("consent_denied")
-    }
-    if decision == .allowPersistent, let controller = prompt.controller {
-        let record = TrustedKeyRecord(key: controller.key, label: prompt.label, scope: controller.scope)
-        try store.enroll(record)
-        authorization.persistent = record
-        authorization.enrolled = true
-    }
-    return authorization
-}
-
 func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
-           admission: Admission, desktop: DesktopSession?, store: any TrustedKeyStore, consent: ConsentProvider,
-           cloudTrust: RomeCloudTrust = .production,
+           admission: Admission, desktop: DesktopSession?,
            permissionChecks: PermissionChecks? = nil,
            accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
            worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated)) throws {
@@ -399,7 +322,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                 "helperProof": handshake.helperProof(helper: helper, nonce: nonce, instance: instance).base64EncodedString()]
     }
 
-    func readHello() throws -> (Request, Data, [String: Any], Bool)? {
+    func readHello() throws -> (Request, Data, [String: Any])? {
         let timer = watch {
             if DispatchTime.now() >= handshakeDeadline { connection.end() }
             else { try? connection.verify() }
@@ -408,177 +331,56 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
             timer.cancel()
             watchdogQueue.sync {}
         }
-        var negotiated = false
-        while DispatchTime.now() < handshakeDeadline {
-            let data = try connection.nextBody()
-            guard DispatchTime.now() < handshakeDeadline else { throw Failure("connection_closed") }
-            guard let request = try? Wire.request(data) else {
-                try connection.sendNow(Wire.failure(nil, "invalid_request"))
-                return nil
-            }
-            guard let identification = identity(request) else {
-                try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
-                return nil
-            }
-            if request.method == "scope_info", !negotiated {
-                var result = identification
-                result["scopedConsent"] = true
-                try connection.sendNow(Wire.reply(request.id, result: result))
-                negotiated = true
-                continue
-            }
-            guard request.method == "hello" else {
-                try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
-                return nil
-            }
-            return (request, data, identification, negotiated)
+        let data = try connection.nextBody()
+        guard DispatchTime.now() < handshakeDeadline else { throw Failure("connection_closed") }
+        guard let request = try? Wire.request(data) else {
+            try connection.sendNow(Wire.failure(nil, "invalid_request"))
+            return nil
         }
-        throw Failure("connection_closed")
+        guard let identification = identity(request), request.method == "hello" else {
+            try connection.sendNow(Wire.failure(request.id, "authentication_failed"))
+            return nil
+        }
+        return (request, data, identification)
     }
-    guard let (first, data, identification, negotiated) = try readHello() else { return }
+    guard let (first, data, identification) = try readHello() else { return }
     let hello: Hello
-    do {
-        hello = try Hello(data, preferred: Locale.preferredLanguages, cloudTrust: cloudTrust)
-        guard !negotiated || hello.scope != nil else { throw Failure("invalid_request") }
-    } catch {
+    do { hello = try Hello(data, preferred: Locale.preferredLanguages) }
+    catch {
         try connection.sendNow(Wire.failure(first.id, (error as? Failure)?.code ?? "invalid_request"))
         return
     }
-    let authorizedID: String
-    if let controller = hello.controller {
-        let challenge = ControllerChallenge(instance: instance, helper: helper, host: host.pid, controller: controller, mode: hello.mode)
-        var reply = identification
-        reply["status"] = "challenge_required"
-        if let certified = controller.certified {
-            reply["authVersion"] = 2
-            reply["verifiedOrigin"] = certified.leaf.origin.rawValue
-            reply["certificateDigest"] = certified.leaf.digest
-            reply["nodeId"] = certified.nodeId
-            reply["peerId"] = certified.peerId
-        }
-        reply["challenge"] = challenge.base64
-        reply["fingerprint"] = controller.key.fingerprint
-        reply["locale"] = hello.locale.rawValue
-        try connection.sendNow(Wire.reply(first.id, result: reply))
-
-        func awaitSignature() throws -> String? {
-            let timer = watch {
-                if DispatchTime.now() >= challenge.expires { connection.end("auth_failed") }
-                else { try? connection.verify() }
-            }
-            defer {
-                timer.cancel()
-                watchdogQueue.sync {}
-            }
-            while true {
-                let request: Request
-                do { request = try connection.next() }
-                catch let failure as Failure where failure.code == "invalid_request" {
-                    try connection.sendNow(Wire.failure(nil, "auth_required"))
-                    continue
-                }
-                switch request.method {
-                case "authorize":
-                    // The first authorize leaves this loop, regardless of its outcome.
-                    guard request.v == 1, challenge.verifies(request.params?.signature) else {
-                        try connection.sendNow(Wire.failure(request.id, "auth_failed"))
-                        return nil
-                    }
-                    return request.id
-                case "stop" where request.v == 1:
-                    try connection.sendNow(Wire.reply(request.id, result: admission.stop()))
-                    return nil
-                default:
-                    try connection.sendNow(Wire.failure(request.id, "auth_required"))
-                }
-            }
-        }
-
-        guard let id = try awaitSignature() else { return }
-        // A leaf or intermediate can expire while the remote signer holds the challenge.
-        if let chain = hello.certificateChain {
-            do { _ = try cloudTrust.verify(chain, key: controller.key) }
-            catch {
-                try connection.sendNow(Wire.failure(id, "invalid_certificate"))
-                return
-            }
-        }
-        authorizedID = id
-    } else {
-        authorizedID = first.id
-    }
-
-    let consentDeadline = DispatchTime.now() + .milliseconds(hello.consentTimeoutMs)
-    let prompt = ConsentPrompt(locale: hello.locale, mode: hello.mode, controller: hello.controller,
-                               host: peer.identity, signingSummary: peer.signingSummary,
-                               deadline: consentDeadline, scope: hello.scope)
-    let canContinue: @Sendable () -> Bool = {
-        do {
-            // Preserve the write side so a peer that half-closes can receive the denial.
-            try connection.checkLive(allowInput: false)
-            try admission.check()
-            return DispatchTime.now() < consentDeadline
-        } catch {
-            if (error as? Failure)?.code == "process_identity_changed" { connection.end("process_identity_changed") }
-            return false
+    var result = identification
+    result["locale"] = hello.locale.rawValue
+    // The host connected through its own launch secret, and the macOS permissions are the
+    // person's opt-in, so nobody approves the session. The person stops an agent by stopping
+    // its conversation, and the host ends the helper when no window stays bound.
+    if let desktop {
+        guard DispatchQueue.main.sync(execute: { desktop.consoleAvailable() }) else {
+            _ = admission.stop("console_unavailable")
+            try? sendBytes(fd, Wire.failure(first.id, "console_unavailable"))
+            return
         }
     }
-    let authorization: SessionAuthorization
-    do {
-        authorization = try authorize(prompt, store: store, consent: consent, canContinue: canContinue)
-        guard canContinue() else { throw prompt.interruption }
-        if let desktop {
-            guard DispatchQueue.main.sync(execute: { desktop.showStatus(authorization) }) else {
-                throw Failure("cancelled")
-            }
-        }
-        guard canContinue() else { throw prompt.interruption }
-        try authorization.checkTrust(store)
-    } catch {
-        let reason = (error as? Failure)?.code ?? "key_store_unavailable"
-        _ = admission.stop(reason)
-        try? sendBytes(fd, Wire.failure(authorizedID, reason))
-        return
-    }
-    var result = hello.controller == nil ? identification.merging(authorization.result) { _, value in value } : authorization.result
     let watchdog = watch { try? connection.verify() }
     defer { watchdog.cancel() }
-
-    let checkTrust: @Sendable () throws -> Void = {
-        do { try authorization.checkTrust(store) }
-        catch {
-            connection.end((error as? Failure)?.code ?? "key_store_unavailable")
-            throw error
-        }
-    }
-    // Keychain I/O must not delay peer identity or socket checks.
-    let trustWatchdog = authorization.persistent != nil
-        ? watch(on: DispatchQueue.global(qos: .userInitiated), every: .seconds(1), leeway: .milliseconds(100)) { try? checkTrust() }
-        : nil
-    defer { trustWatchdog?.cancel() }
-
     let access = DesktopAccess()
     let windows = Windows(worker: worker, access: access, live: {
         try connection.verify()
         try admission.check()
-        try checkTrust()
-        try admission.check()
     }, onRevocation: { count in
         admission.updateBindings(count != 0)
-        if let desktop { DispatchQueue.main.async { desktop.updateBinding(count) } }
     })
     let clearBindings: @Sendable () -> Void = { [weak windows] in
         worker.async { [weak windows] in
             windows?.stopAll()
             admission.updateBindings(false)
-            if let desktop { DispatchQueue.main.async { desktop.updateBinding(0) } }
         }
     }
     let permissions = hello.includeAccess ? SessionPermissions(checks: permissionChecks ?? (desktop == nil ? .headless : .system),
-        locale: hello.locale, mayOpenGuide: authorization.persistent == nil || authorization.enrolled, live: {
+        locale: hello.locale, mayOpenGuide: true, live: {
             try connection.verify()
             try admission.check()
-            try checkTrust()
         }, handoff: { try ExecutionHandoff.start(admission: admission, connection: connection) },
         clearBindings: clearBindings, end: { reason in
             if reason == "permissions_expired" { try? connection.send(Wire.failure(nil, reason)); connection.flush() }
@@ -604,10 +406,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
     defer { accessWatchdog?.cancel() }
 
     admission.whenStopped { [weak permissions, weak connection] in
-        if admission.locallyStopped {
-            if hello.includeAccess { connection?.notifyLocalStop("cancel_requested") }
-            connection?.end()
-        }
+        if admission.locallyStopped { connection?.end() }
         permissions?.stopExecution()
         clearBindings()
     }
@@ -623,7 +422,7 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
             shutdown(fd, SHUT_WR)
         }
     }
-    try connection.sendNow(Wire.reply(authorizedID, result: result))
+    try connection.sendNow(Wire.reply(first.id, result: result))
     permissions?.monitor()
 
     while true {
@@ -644,12 +443,6 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
         }
 
         do {
-            if request.method == "authorize" {
-                _ = admission.stop("auth_failed")
-                try connection.send(Wire.failure(request.id, "auth_failed"))
-                connection.flush()
-                return
-            }
             guard request.v == 1 else { throw Failure("unsupported_version") }
             switch request.method {
             case "access_status", "open_permission_guide":
@@ -666,14 +459,12 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                 try connection.send(Wire.reply(request.id, result: state))
             case "windows", "bind", "unbind", "observe", "act":
                 let execution = try permissions?.execution(for: request.method)
-                guard let desktop else { throw Failure("desktop_disabled") }
+                guard desktop != nil else { throw Failure("desktop_disabled") }
                 try connection.verify()
-                try checkTrust()
                 try admission.begin()
                 worker.async {
-                    let previousCount = windows.bindingCount
                     let response: Data?
-                    var count = previousCount
+                    var count = windows.bindingCount
                     do {
                         if let executor = execution?.child {
                             try execution?.whileCurrent {}
@@ -687,9 +478,6 @@ func serve(listener: Listener, host: ProcessIdentity, handshake: Handshake,
                         let reason = permissions?.windowFailure(failure, from: execution) ?? failure
                         response = try? Wire.failure(request, reason)
                         if execution?.child == nil { count = windows.bindingCount }
-                    }
-                    if execution?.child != nil || count != previousCount {
-                        DispatchQueue.main.async { [count] in desktop.updateBinding(count) }
                     }
                     admission.finish(hasBinding: count != 0)
                     if let response { try? connection.send(response) }

@@ -43,7 +43,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
       computerUse: {
         title: "Let Rome control this Mac",
         description:
-          "Requires Accessibility and Screen Recording for Rome Computer Use. Each session still asks for your approval.",
+          "Requires Accessibility and Screen Recording for Rome Computer Use. Stop a task in its chat, or turn Computer use off in Rome's settings.",
       },
     },
     notificationsUnknown: "Check notification access in System Settings.",
@@ -75,7 +75,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
       computerUse: {
         title: "让 Rome 操作这台 Mac",
         description:
-          "需要 Rome Computer Use 的「辅助功能」和「录屏」权限。每次控制会话开始前仍会征求你的同意。",
+          "需要 Rome Computer Use 的「辅助功能」和「录屏」权限。在对话中停止任务即可，也可以在 Rome 设置中关闭「电脑操作」。",
       },
     },
     notificationsUnknown: "可在「系统设置」中查看通知权限。",
@@ -107,7 +107,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
       computerUse: {
         title: "讓 Rome 操作這部 Mac",
         description:
-          "Rome Computer Use 需要「輔助使用」和「螢幕錄製」權限。每次控制工作階段開始前仍會徵求你的同意。",
+          "Rome Computer Use 需要「輔助使用」和「螢幕錄製」權限。在對話中停止任務即可，也可以在 Rome 設定中關閉「電腦操作」。",
       },
     },
     notificationsUnknown: "可在「系統設定」中查看通知權限。",
@@ -140,7 +140,7 @@ export const macSetupMessages: Record<DesktopLocale, MacSetupMessages> = {
       computerUse: {
         title: "RomeにこのMacの操作を許可",
         description:
-          "Rome Computer Useに「アクセシビリティ」と「画面収録」の許可が必要です。セッションごとに承認を求めます。",
+          "Rome Computer Useに「アクセシビリティ」と「画面収録」の許可が必要です。チャットでタスクを停止するか、Rome の設定でコンピュータ操作をオフにできます。",
       },
     },
     notificationsUnknown: "通知の許可は「システム設定」で確認できます。",
