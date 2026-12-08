@@ -6,7 +6,6 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
-  Info,
   Link2,
   Mail,
   MoreHorizontal,
@@ -361,11 +360,6 @@ export function TeamSection() {
           </ul>
         </TeamCard>
       )}
-
-      <p className="flex items-center gap-2 text-aux text-muted-foreground">
-        <Info className="size-3.5 shrink-0" aria-hidden />
-        {t("team.members.description")}
-      </p>
 
       <RomeConfirmDialog
         open={removing !== null}
