@@ -110,7 +110,7 @@ export function startConnectUi(
   // Ink ends the process on a signal as soon as nothing else listens, before the host has stopped.
   // These come after Ink's own, so the first signal still shuts down in order and a second ends it.
   const wait = () => {};
-  const signals = ["SIGINT", "SIGTERM"] as const;
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.once(signal, wait);
   return {
     setStatus(next: string) {

@@ -124,5 +124,7 @@ export interface AuthSession {
   authenticated: boolean;
   passwordSource: PasswordSource;
   canRemovePassword?: boolean;
+  /** Whether this session can turn remote execution on. */
+  canEnableExecution?: boolean;
   setup?: AuthSetupWindow;
 }

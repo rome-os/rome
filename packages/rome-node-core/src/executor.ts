@@ -7,6 +7,7 @@ import { actionError, isRecord, type ActionResponse, type BinaryActionResult } f
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
 import { computerUseAuditFields } from "./computer-use/audit-fields.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
+import { ExecProcessTrees } from "./exec-process-tree.js";
 import {
   decodeMeta,
   encodeMeta,
@@ -16,6 +17,7 @@ import {
   MAX_FRAME_BYTES,
   type Frame,
 } from "./frame.js";
+import { COMPUTER_USE_OFF } from "./limited.js";
 import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 import { parseTransferMessage, TRANSFER_VERSION, TransferHost } from "./transfer.js";
 
@@ -207,6 +209,7 @@ export function createExecutor(
     ...helperOptions,
   });
   const children = new Set<ChildProcess>();
+  const trees = new ExecProcessTrees();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (): Promise<ActionResponse> => {
@@ -286,6 +289,7 @@ export function createExecutor(
           cwd,
           env: childEnvironment(),
           shell: false,
+          detached: process.platform !== "win32",
           windowsHide: true,
           stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
         });
@@ -294,6 +298,7 @@ export function createExecutor(
         return;
       }
       children.add(child);
+      trees.add(child);
       notes.fields.pid = child.pid ?? null;
       if (stdin && child.stdin) {
         // A child can exit without reading its input. EPIPE is not an action failure.
@@ -379,7 +384,7 @@ export function createExecutor(
     receive: (message: InboundEnvelope) => track(() => receive(message)),
     /** Handles request frames and replies with a response frame to the sender. Ignores other types. */
     receiveFrame: (frame: Frame) => track(() => receiveFrame(frame)),
-    /** Resolves once every request that has started is recorded as ended. */
+    /** Waits for requests to write their end records and for disconnect to finish stopping programs. */
     idle: () =>
       running ? new Promise<void>((resolve) => drained.push(resolve)) : Promise.resolve(),
     disconnect,
@@ -480,15 +485,18 @@ export function createExecutor(
         return;
       }
       const seq = admission;
-      if (seq === null && !input) {
-        respond(classifyComputerResponse(action, refused()));
-        return;
-      }
       if (current !== generation) {
         if (seq) endRecord(recordAction, seq, started, replaced(), true, notes, 0);
         return;
       }
-      if (body !== undefined && action === "transfer.open" && seq) {
+      // The switch can change while the audit write is pending.
+      const refusal =
+        action !== "system.info" && helperOptions?.executionEnabled?.() === false
+          ? COMPUTER_USE_OFF
+          : seq === null
+            ? refused()
+            : undefined;
+      if (!refusal && body !== undefined && action === "transfer.open" && seq) {
         // The transfer outlives its opening frame. Later frames go through transfers.receive.
         const transfer = transfers.open(
           id,
@@ -523,20 +531,20 @@ export function createExecutor(
         return;
       }
       const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
-      const result = input
-        ? await input.run(seq === null ? refused() : undefined)
-        : handler
-          ? await handler(args, notes, peer, body).catch(() => ({
-              response: actionError("exec_failed", "The action failed."),
-              body: empty,
-            }))
-          : {
-              response: actionError(
-                "unsupported_action",
-                "The computer does not support this action.",
-              ),
-              body: empty,
-            };
+      let result: BinaryActionResult;
+      if (input) result = await input.run(refusal);
+      else if (refusal) result = { response: refusal, body: empty };
+      else if (handler) {
+        result = await handler(args, notes, peer, body).catch(() => ({
+          response: actionError("exec_failed", "The action failed."),
+          body: empty,
+        }));
+      } else {
+        result = {
+          response: actionError("unsupported_action", "The computer does not support this action."),
+          body: empty,
+        };
+      }
       let response = classifyComputerResponse(action, result.response);
       let output = result.body;
       let meta = body === undefined ? undefined : encodeMeta(response);
@@ -570,16 +578,7 @@ export function createExecutor(
     generation++;
     computer.disconnect();
     transfers.abortAll();
-    for (const child of children) {
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        // A descendant that inherited the pipes would delay `close` past the host's 3 s shutdown
-        // bound, and the interrupted end record would be lost.
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }, 1000);
-      timer.unref();
-    }
+    // A shell's close can finish the request while its descendants still need the grace timer.
+    void track(() => trees.terminate());
   }
 }

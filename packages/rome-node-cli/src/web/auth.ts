@@ -1,7 +1,7 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import { isRecord } from "@rome-os/node-core";
 import { writePrivateJson } from "@rome-os/node-core/storage";
@@ -92,37 +92,19 @@ export interface WebAuth {
   clearSessionCookieHeader(secure: boolean): string;
 }
 
+const loopback = new BlockList();
+loopback.addSubnet("127.0.0.0", 8, "ipv4");
+loopback.addAddress("::1", "ipv6");
+
 export function isLoopbackAddress(address: string | undefined): boolean {
-  if (typeof address !== "string") return false;
-  const normalized = address
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (normalized === "::1" || normalized === "127.0.0.1") {
-    return true;
-  }
-  if (/^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(normalized)) {
-    return true;
-  }
-  if (/^::ffff:127(?:\.\d{1,3}){3}$/.test(normalized)) {
-    return normalized
-      .slice("::ffff:".length)
-      .split(".")
-      .every((part) => Number(part) <= 255);
-  }
-  if (/^127(?:\.\d{1,3}){3}$/.test(normalized)) {
-    return normalized.split(".").every((part) => Number(part) <= 255);
-  }
-  return false;
+  if (!address) return false;
+  const ip = address.trim().replace(/^\[(.+)\]$/, "$1");
+  const family = isIP(ip);
+  return family !== 0 && loopback.check(ip, family === 6 ? "ipv6" : "ipv4");
 }
 
 export function isLoopbackHost(host: string): boolean {
-  const normalized = host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (normalized === "localhost") return true;
-  return isLoopbackAddress(normalized);
+  return host.trim().toLowerCase() === "localhost" || isLoopbackAddress(host);
 }
 
 export function hasDuplicateHostHeader(req: IncomingMessage): boolean {
@@ -234,6 +216,33 @@ function parseCookies(header: string | undefined): Record<string, string> {
     if (key) result[key] = value;
   }
   return result;
+}
+
+function isLoopbackHostHeader(value: string | undefined): boolean {
+  const host = parseHostHeader(value);
+  return host !== null && isLoopbackHost(host.hostname);
+}
+
+function hasOnlyLoopbackForwardedHops(header: string | string[]): boolean {
+  // Require a parseable client address for every hop. An unknown or obfuscated address proves no locality.
+  const value = Array.isArray(header) ? header.join(",") : header;
+  return value.split(",").every((hop) => {
+    let found = false;
+    for (const pair of hop.split(";")) {
+      const match = /^([\w!#$%&'*+.^`|~-]+)=([\w!#$%&'*+.^`|~-]+|"[^"\\\x00-\x1f]*")$/.exec(
+        pair.trim(),
+      );
+      if (!match) return false;
+      const key = match[1].toLowerCase();
+      const value = match[2].replace(/^"|"$/g, "");
+      if (key === "host" && !isLoopbackHostHeader(value)) return false;
+      if (key !== "for") continue;
+      const address = parseHostHeader(value);
+      if (found || !address || !isLoopbackAddress(address.hostname)) return false;
+      found = true;
+    }
+    return found;
+  });
 }
 
 export function isSecureRequest(req: IncomingMessage): boolean {
@@ -349,20 +358,16 @@ export async function createWebAuth(options: WebAuthOptions): Promise<WebAuth> {
   }
 
   function isLoopbackRequest(req: IncomingMessage): boolean {
-    if (!bindIsLoopback) return false;
     if (hasDuplicateHostHeader(req)) return false;
     if (!isLoopbackAddress(req.socket.localAddress)) return false;
     if (!isLoopbackAddress(req.socket.remoteAddress)) return false;
 
-    const host = parseHostHeader(req.headers.host);
-    if (host === null || !isLoopbackHost(host.hostname)) return false;
+    if (!isLoopbackHostHeader(req.headers.host)) return false;
 
     const forwardedHost = req.headers["x-forwarded-host"];
-    if (typeof forwardedHost === "string" && forwardedHost.trim() !== "") {
-      const firstHost = forwardedHost.split(",")[0]?.trim();
-      const parsedForwardedHost = parseHostHeader(firstHost);
-      if (parsedForwardedHost === null || !isLoopbackHost(parsedForwardedHost.hostname))
-        return false;
+    if (forwardedHost !== undefined) {
+      const hosts = Array.isArray(forwardedHost) ? forwardedHost.join(",") : forwardedHost;
+      if (!hosts.split(",").every((host) => isLoopbackHostHeader(host.trim()))) return false;
     }
 
     const forwardedFor = req.headers["x-forwarded-for"];
@@ -374,6 +379,14 @@ export async function createWebAuth(options: WebAuthOptions): Promise<WebAuth> {
       if (hops.length === 0 || !hops.every((hop) => isLoopbackAddress(hop))) return false;
     }
 
+    const forwarded = req.headers.forwarded;
+    if (forwarded !== undefined && !hasOnlyLoopbackForwardedHops(forwarded)) return false;
+    const realIp = req.headers["x-real-ip"];
+    if (
+      realIp !== undefined &&
+      (typeof realIp !== "string" || !isIP(realIp) || !isLoopbackAddress(realIp))
+    )
+      return false;
     return true;
   }
 
@@ -388,7 +401,7 @@ export async function createWebAuth(options: WebAuthOptions): Promise<WebAuth> {
   }
 
   function isTrustedHost(req: IncomingMessage): boolean {
-    if (passwordSource === "none") return isLoopbackRequest(req);
+    if (passwordSource === "none") return bindIsLoopback && isLoopbackRequest(req);
     if (passwordSource !== "setup") return true;
     if (hasDuplicateHostHeader(req)) return false;
     const host = parseHostHeader(req.headers.host);

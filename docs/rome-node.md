@@ -135,14 +135,17 @@ Before making the Web UI available on a trusted LAN, set `ROME_NODE_UI_PASSWORD`
 
 First-run browser setup accepts `localhost`, names ending in `.localhost`, and IP addresses by default. To block DNS rebinding, the Web UI rejects other hostnames during setup unless you list them in `ROME_NODE_UI_SETUP_HOSTS`. For a reverse proxy with custom domains, set this variable to a comma-separated list such as `rome.example.com,rome.lan` before starting Rome Node. Include any custom hostnames the proxy forwards in `X-Forwarded-Host`. Once you set a password, the Web UI accepts reverse-proxy domains without this list.
 
+A reverse proxy on the same host must forward the client address in `X-Forwarded-For`, `Forwarded`, or `X-Real-IP`.
+If the proxy omits the client address and sends a local Host header over loopback, its requests look local and can turn the device switch on.
+If a container bridge presents a non-loopback peer, run `docker compose exec rome-node rome-node execution on` from the Compose directory. With the optional `container_name: rome-node` above, use `docker exec rome-node rome-node execution on`.
+
 Set `ROME_NODE_UI_PASSWORD` before starting an unattended or internet-exposed deployment. Anyone who can reach the Web UI through an allowed host during the 10-minute setup window can set the first password.
 
 After approval, the container connects to the account Gateway and appears on
 **Settings → Devices** and in `rome-node device`. From the Web UI you can:
 
 - Connect or disconnect without removing the stored credential.
-- Toggle **Allow remote execution** (`Computer Use`), switching the host
-  between full execution and limited mode (`computer_use_off`).
+- View **Allow remote execution** and turn it off from any authenticated Web session. To turn it on, use a loopback Web session on the machine running Rome Node or run `rome-node execution on` there.
 - Inspect the local **Audit log** (`/log`) directly in the Web UI —
   including the 24-hour activity chart, status filters, command/folder search,
   request metadata, and bounded `stdin`/`stdout`/`stderr`/file previews — or
@@ -164,9 +167,10 @@ command:
 command: ["connect", "--device-code", "--name", "My Container"]
 ```
 
-If **Allow remote execution** (`executionEnabled`) was turned off in the Web UI
-(`web-config.json`), `rome-node connect` honors that setting on the shared
-volume and connects in limited mode (`computer_use_off`).
+Both `rome-node connect` and the Web UI host read the device switch from `web-config.json` on the shared volume.
+Turning it off stops active work. While off, the host answers `system.info` with an empty action list and refuses other actions with `computer_use_off`.
+Turning it on restores service without a restart.
+Run `rome-node execution` to read the switch and `rome-node execution off` to turn it off. An unreadable file or invalid switch value disables remote execution. Run `rome-node execution on` to repair the saved switch and allow remote execution.
 
 To take this computer off your account, choose **Remove** on its device card, then stop
 the container with `docker compose down`.
@@ -654,6 +658,7 @@ connection, and both persist across restarts.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
   `rome-node cp` stops early. These refusals are not written to the audit log, because
   nothing ran. Turning Computer use on or off reconnects in the other mode.
+  An invalid saved value keeps Computer use off. When the dashboard inside the app asks to turn Computer use on, the Mac app opens a confirmation dialog. Choose **Turn On** to allow remote execution. Cancel keeps the current setting.
 - **Notifications** (on by default) decides whether the app shows Rome Cloud's
   notifications. Off, the app still receives them and drops them. The switch lives in the
   app's own Settings window (**Rome → Settings…**), and the Rome's dashboard cannot read or
@@ -1201,9 +1206,17 @@ A local timeout does not cancel it. Never automatically repeat an operation afte
 an unknown outcome. The protocol has no offline queue or automatic replay.
 To keep remote execution and window control off, turn off the device switch on the Mac.
 
-The executor attempts to terminate its direct child processes on connection loss,
-revocation, supersession, or shutdown. It escalates to forced termination after
-one second when needed. Detached descendants are not guaranteed to terminate.
+On connection loss, revocation, supersession, or shutdown, the executor stops
+the programs it started. On POSIX, it sends each program's process group
+`SIGTERM`, then `SIGKILL` one second later. This includes background processes
+in the group after the program exits. A descendant that starts its own group
+or session escapes these signals. Each program starts in its own session, without
+the host's terminal, so it cannot prompt there; closing that terminal stops it
+through the same shutdown. On Windows, the executor uses `taskkill /T /F`
+to stop each running program and its descendants. It finds descendants through
+the running program, so a background process whose program has already exited
+keeps running. A program stopped this way is recorded with an exit code instead
+of a signal.
 Replies from an earlier connection cannot be sent through a replacement connection.
 
 Cloud device revocation closes the target through the existing durable Gateway

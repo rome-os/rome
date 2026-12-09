@@ -33,6 +33,7 @@ export function connectHost(options: HostOptions): Promise<void> {
       sendFrame,
       options.computerUseHelperPath,
       {
+        executionEnabled: options.executionEnabled,
         ensureHelper: options.ensureComputerUseHelper,
         helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,

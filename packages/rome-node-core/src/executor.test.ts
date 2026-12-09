@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
@@ -800,6 +801,88 @@ describe("audit log", () => {
     executor.disconnect();
     await executor.idle();
     expect(requests()[0].end).toMatchObject({ outcome: "interrupted" });
+  });
+
+  describe.skipIf(process.platform === "win32")("exec process tree on disconnect", () => {
+    // Signal 0 also reaches an unreaped zombie, which a container's PID 1 may leave behind.
+    const isRunning = (pid: number) => {
+      try {
+        return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+          .trim()
+          .startsWith("Z");
+      } catch {
+        return false;
+      }
+    };
+    it.each([
+      {
+        name: "stops background and foreground descendants",
+        script: `sleep 600 & echo $! >> pids
+          sh -c 'echo $$ >> pids; exec sleep 600'
+          wait`,
+        count: 3,
+        completed: false,
+      },
+      {
+        name: "forces a descendant that ignores SIGTERM after the shell exits",
+        script: `sh -c 'trap "" TERM; echo $$ >> pids; exec sleep 600' >/dev/null 2>&1 &
+          wait`,
+        count: 2,
+        completed: false,
+      },
+      {
+        name: "stops descendants of a completed request",
+        script: "sleep 600 >/dev/null 2>&1 & echo $! >> pids",
+        count: 2,
+        completed: true,
+      },
+    ])("$name", async ({ script, count, completed }) => {
+      const { dir, executor, json, requests } = await auditedExecutor();
+      const file = join(dir, "pids");
+      await writeFile(file, "");
+      const readPids = async () =>
+        (await readFile(file, "utf8"))
+          .trim()
+          .split(/\s+/)
+          .map(Number)
+          .filter((pid) => pid > 0);
+      const pending = json("a", "exec", {
+        command: "sh",
+        args: ["-c", `echo $$ >> pids\n${script}`],
+        cwd: dir,
+      });
+      const stopped = new Set<number>();
+      try {
+        await expect.poll(readPids).toHaveLength(count);
+        const pids = await readPids();
+        if (completed) await pending;
+        for (const pid of completed ? pids.slice(1) : pids) process.kill(pid, 0);
+        executor.disconnect();
+        await rs.waitFor(
+          () => {
+            for (const pid of pids) {
+              expect(isRunning(pid), `PID ${pid} survived disconnect`).toBe(false);
+              stopped.add(pid);
+            }
+          },
+          { timeout: 3000 },
+        );
+        await pending;
+        expect(requests()[0].end?.record.signal).toBe(completed ? null : "SIGTERM");
+      } finally {
+        executor.disconnect();
+        // A PID seen gone may already belong to an unrelated process.
+        for (const pid of await readPids()) {
+          if (stopped.has(pid)) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+        }
+        await pending;
+      }
+    });
   });
 
   it.skipIf(process.platform === "win32")(

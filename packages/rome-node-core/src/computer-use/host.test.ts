@@ -427,6 +427,25 @@ function holdLaunch() {
   return finish;
 }
 
+it("refuses window calls when the device switch turns off while waiting for the helper", async () => {
+  let enabled = true;
+  const finish = holdLaunch();
+  const helper = fakeHelper();
+  const f = executor(noAudit, undefined, { executionEnabled: () => enabled });
+  const windows = f.json("computer.windows");
+  const bind = f.json("computer.bind", { window: 1 });
+  await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
+  enabled = false;
+  finish(helper);
+  for (const response of await Promise.all([windows, bind]))
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: "computer_use_off", kind: "unavailable" },
+    });
+  expect(helper.windows).not.toHaveBeenCalled();
+  expect(helper.bind).not.toHaveBeenCalled();
+});
+
 it("closes a helper launched after disconnect and refuses every call waiting for it", async () => {
   const finish = holdLaunch();
   const stale = fakeHelper();

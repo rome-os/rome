@@ -160,6 +160,8 @@ export const messages = {
       disconnect: "Disconnect",
       reconnect: "Reconnect",
       executionLabel: "Allow remote execution",
+      executionLocalHint:
+        "To turn it on, use localhost in a browser on the machine running Rome Node, or run rome-node execution on there.",
       executionOnHint:
         "Authorized callers in your account can run programs, list folders, and copy files as the container user.",
       executionOffHint:
@@ -354,6 +356,8 @@ export const messages = {
       disconnect: "断开连接",
       reconnect: "重新连接",
       executionLabel: "允许远程执行 computer use",
+      executionLocalHint:
+        "要开启远程执行，请在运行节点的机器上通过回环地址打开 Web 界面，或在该机器上运行 rome-node execution on。",
       executionOnHint:
         "开启后，账号内已授权实例可以以当前容器用户身份执行命令、列出目录与传输文件。",
       executionOffHint: "关闭后节点仍保持在线，但会以 computer_use_off 拒绝所有远程执行请求。",

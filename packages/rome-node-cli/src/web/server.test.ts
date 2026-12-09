@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, rstest } from "@rstest/core";
 import * as crypto from "node:crypto" with { rstest: "importActual" };
-import { createServer, request as httpRequest, type Server } from "node:http";
+import { createServer, request as httpRequest, IncomingMessage, type Server } from "node:http";
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { connect, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,14 +14,22 @@ import {
   createFileCredentialStore,
   type HostCredential,
 } from "@rome-os/node-core/host";
+import { writePrivateJson } from "@rome-os/node-core/storage";
+import * as storage from "@rome-os/node-core/storage" with { rstest: "importActual" };
 import {
   createWebAuth,
   DEFAULT_SETUP_WINDOW_MS,
   isLoopbackHost,
   parseAllowedSetupHosts,
 } from "./auth.js";
+import { connectWithDeviceSwitch } from "../device-switch.js";
 import { HostController } from "./host-controller.js";
 import { startWebServer, type WebServerOptions } from "./server.js";
+
+rstest.mock("@rome-os/node-core/storage", () => ({
+  ...storage,
+  writePrivateJson: rstest.fn(storage.writePrivateJson),
+}));
 
 let onScryptStarted: (() => void) | undefined;
 rstest.mock("node:crypto", () => ({
@@ -222,6 +230,38 @@ describe("rome-node web server", () => {
     expect(isLoopbackHost("192.168.1.10")).toBe(false);
   });
 
+  it.each([
+    ["0:0:0:0:0:0:0:1", 'for="[0:0:0:0:0:0:0:1]"'],
+    ["::1", 'for="[::1]:443"'],
+    ["::ffff:127.0.0.1", 'for="[::ffff:127.0.0.1]"'],
+    ["::ffff:7f00:1", 'for="[::ffff:7f00:1]"'],
+  ])("recognizes loopback forwarding from IPv6 peer %s", async (peer, forwarded) => {
+    const auth = await createWebAuth({ host: "localhost" });
+    const socket = new Socket();
+    Object.defineProperties(socket, {
+      localAddress: { value: "::1" },
+      remoteAddress: { value: peer },
+    });
+    const request = new IncomingMessage(socket);
+    request.headers = { host: "localhost", forwarded };
+    expect(auth.isLoopbackRequest(request)).toBe(true);
+  });
+
+  it.each([
+    { "x-forwarded-for": "127.0.0.1" },
+    { forwarded: "for=127.0.0.1" },
+  ])("rejects loopback forwarding from a LAN peer", async (headers) => {
+    const auth = await createWebAuth({ host: "localhost" });
+    const socket = new Socket();
+    Object.defineProperties(socket, {
+      localAddress: { value: "127.0.0.1" },
+      remoteAddress: { value: "192.168.1.5" },
+    });
+    const request = new IncomingMessage(socket);
+    request.headers = { host: "localhost", ...headers };
+    expect(auth.isLoopbackRequest(request)).toBe(false);
+  });
+
   it("supports passwordless localhost default, custom scrypt password lifecycle, and env password auth", async () => {
     const configDir = await mkdtemp(join(tmpdir(), "rome-node-web-auth-"));
     cleanup.push(() => rm(configDir, { recursive: true, force: true }));
@@ -258,6 +298,7 @@ describe("rome-node web server", () => {
       authenticated: true,
       passwordSource: "none",
       canRemovePassword: true,
+      canEnableExecution: true,
     });
     expect((await fetch(`${first.url}/api/status`)).status).toBe(200);
 
@@ -386,6 +427,18 @@ describe("rome-node web server", () => {
     const traversal = await fetch(`${running.url}/%2e%2e/package.json`);
     expect([403, 404]).toContain(traversal.status);
 
+    for (const proxy of [{ forwarded: "for=192.0.2.1" }, { "x-real-ip": "192.0.2.1" }] as Record<
+      string,
+      string
+    >[]) {
+      const refused = await fetch(running.url + "/api/auth/password", {
+        method: "DELETE",
+        headers: { cookie: rotatedCookie, "content-type": "application/json", ...proxy },
+        body: JSON.stringify({ currentPassword: "new-password-2" }),
+      });
+      expect(refused.status).toBe(403);
+    }
+
     // Removing password restores localhost passwordless mode.
     const removeRes = await fetch(`${running.url}/api/auth/password`, {
       method: "DELETE",
@@ -396,6 +449,221 @@ describe("rome-node web server", () => {
     expect(running.authRequired).toBe(false);
     expect(running.passwordSource).toBe("none");
     expect((await fetch(`${running.url}/api/status`)).status).toBe(200);
+  });
+
+  it.each([
+    "{",
+    "null",
+    "[]",
+    '{"executionEnabled":"yes"}',
+    '{"autoConnect":true}',
+  ])("uses the retained credential with config %s and preserves the device switch on other writes", async (contents) => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-config-"));
+    cleanup.push(() => rm(dir, { force: true, recursive: true }));
+    const path = join(dir, "web-config.json");
+    await writeFile(path, contents);
+    const enabled = contents === '{"autoConnect":true}';
+    const credential = {
+      cloudUrl: "https://romeos.cc",
+      deviceId: "dev",
+      name: "Saved",
+      token: `romedev_${"a".repeat(43)}`,
+    };
+    const full = rstest.fn(async () => {});
+    const limited = rstest.fn(async () => {});
+    const controller = new HostController({
+      configDirectory: dir,
+      deps: {
+        credentials: { load: async () => credential, save: async () => {}, clear: async () => {} },
+        connectHost: full,
+        connectLimitedHost: limited,
+      },
+    });
+    cleanup.push(() => controller.dispose());
+    await controller.start();
+    expect(controller.snapshot().executionEnabled).toBe(enabled);
+    expect(enabled ? full : limited).toHaveBeenCalledTimes(1);
+    if (!enabled)
+      expect(controller.snapshot().lastError).toMatch(/web-config\.json.*(?:repair|fix)/i);
+    await writeFile(path, "{");
+    await controller.disconnect();
+    expect(JSON.parse(await readFile(path, "utf8")).executionEnabled).toBe(false);
+    await controller.setExecutionEnabled(true);
+    expect(JSON.parse(await readFile(path, "utf8")).executionEnabled).toBe(true);
+  });
+
+  it.each([
+    {
+      contents: '{"executionEnabled":false,"executionGeneration":"external"}',
+      generation: "external",
+    },
+    { contents: "{", generation: undefined },
+  ])("preserves an external switch write during an unrelated config update ($contents)", async ({
+    contents,
+    generation,
+  }) => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-switch-writer-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, "web-config.json");
+    await writeFile(
+      path,
+      JSON.stringify({ executionEnabled: true, executionGeneration: "cached" }),
+    );
+    const controller = new HostController({ configDirectory: dir });
+    cleanup.push(() => controller.dispose());
+    await controller.start();
+    expect(controller.snapshot().executionEnabled).toBe(true);
+    rstest.mocked(writePrivateJson).mockImplementationOnce(async (...args) => {
+      await writeFile(path + ".external", contents);
+      await rename(path + ".external", path);
+      return storage.writePrivateJson(...args);
+    });
+    await controller.disconnect();
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.autoConnect).toBe(false);
+    expect(saved.executionEnabled).toBe(false);
+    expect(saved.executionGeneration).toBe(generation);
+  });
+
+  it("stops the old run when its watcher sees only the final local re-enable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-switch-coalesced-"));
+    cleanup.push(() => rm(dir, { force: true, recursive: true }));
+    const writer = new HostController({ configDirectory: dir });
+    cleanup.push(() => writer.dispose());
+    await writer.start();
+    const controller = new AbortController();
+    const modes: boolean[] = [];
+    const observed = join(dir, "observed.json");
+    const host = connectWithDeviceSwitch(
+      observed,
+      controller.signal,
+      () => {},
+      async (enabled, signal) => {
+        modes.push(enabled);
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    try {
+      await writer.setExecutionEnabled(false);
+      await writer.setExecutionEnabled(true);
+      // A slow observer can miss both rename events and read only the final config.
+      await writeFile(observed + ".next", await readFile(join(dir, "web-config.json")));
+      await rename(observed + ".next", observed);
+      await host.refresh();
+      expect(modes).toEqual([true, true]);
+    } finally {
+      controller.abort();
+      await host.run;
+    }
+  });
+
+  it("lets authenticated remote sessions turn execution off and only loopback turn it on", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-switch-"));
+    cleanup.push(() => rm(dir, { force: true, recursive: true }));
+    const mock = await createMockCloudAndGateway();
+    await writeFile(
+      join(dir, "credential.json"),
+      JSON.stringify({
+        cloudUrl: mock.cloudUrl,
+        deviceId: mock.deviceId,
+        token: mock.token,
+        name: "Saved",
+      }),
+    );
+    const path = join(dir, "web-config.json");
+    await writeFile(path, JSON.stringify({ executionEnabled: true }));
+    const running = await startWebServer({
+      host: "127.0.0.1",
+      port: 0,
+      configDirectory: dir,
+      assetsDir: await createAssetsFixture(),
+      password: "test-password",
+      log: () => {},
+    });
+    cleanup.push(() => running.close());
+    await until(() => !!mock.getSocket());
+    const login = await fetch(running.url + "/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: "test-password" }),
+    });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    const initialSocket = mock.getSocket();
+    const off = await fetch(running.url + "/api/host/execution", {
+      method: "POST",
+      headers: { cookie, "x-forwarded-for": "192.0.2.1", "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toMatchObject({ executionEnabled: false });
+    const before = await readFile(path, "utf8");
+    expect(JSON.parse(before).executionEnabled).toBe(false);
+    await until(() => !!mock.getSocket() && mock.getSocket() !== initialSocket);
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
+    const connections = mock.getConnections();
+    for (const forwarding of [
+      { "x-forwarded-for": "192.0.2.1" },
+      { "x-real-ip": "192.0.2.1" },
+      { forwarded: 'for="[::1]:123", for=192.0.2.1' },
+      { forwarded: "for=unknown" },
+      { forwarded: 'for="127.0.0.1' },
+      { "x-forwarded-host": "localhost, remote.example" },
+      { forwarded: 'for="[::1]";host=localhost, for=127.0.0.1;host=remote.example' },
+      { "x-forwarded-host": "localhost", forwarded: "for=127.0.0.1;host=remote.example" },
+    ] as Record<string, string>[]) {
+      const headers = { cookie, ...forwarding, "content-type": "application/json" };
+      const response = await fetch(running.url + "/api/host/execution", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: expect.stringMatching(/this machine/) });
+      expect(
+        await (await fetch(running.url + "/api/auth/session", { headers })).json(),
+      ).toMatchObject({ canEnableExecution: false });
+    }
+    expect(await readFile(path, "utf8")).toBe(before);
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
+    expect(mock.getConnections()).toBe(connections);
+    const headers = {
+      cookie,
+      forwarded: 'for=127.0.0.1;proto=http, for="[::1]:123"',
+      "x-real-ip": "::1",
+      "content-type": "application/json",
+    };
+    expect(
+      await (await fetch(running.url + "/api/auth/session", { headers })).json(),
+    ).toMatchObject({ canEnableExecution: true });
+    expect(
+      (
+        await fetch(running.url + "/api/host/execution", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ enabled: true }),
+        })
+      ).status,
+    ).toBe(200);
+    await until(() => mock.getConnections() > connections);
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    const fullSocket = mock.getSocket();
+    await writeFile(path + ".next", before);
+    await rename(path + ".next", path);
+    await until(() => !!mock.getSocket() && mock.getSocket() !== fullSocket);
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
   });
 
   it("handles full host lifecycle: device-code auth, exec + audit, limited mode toggle, disconnect/reconnect, and revocation", async () => {
@@ -461,8 +729,7 @@ describe("rome-node web server", () => {
     expect(statusAfterExec.audit.requests).toBeGreaterThanOrEqual(1);
     expect(statusAfterExec.audit.bytes).toBeGreaterThan(0);
 
-    // Simulate config persistence failure while toggling execution OFF:
-    // executionEnabled must remain true and a retry after recovery must succeed.
+    // A directory in place of the file prevents the write and keeps execution off.
     const configFile = join(configDir, "web-config.json");
     await rm(configFile, { force: true });
     await mkdir(configFile);
@@ -475,8 +742,18 @@ describe("rome-node web server", () => {
     const statusAfterFailure = (await (await fetch(`${running.url}/api/status`)).json()) as {
       executionEnabled: boolean;
     };
-    expect(statusAfterFailure.executionEnabled).toBe(true);
+    expect(statusAfterFailure.executionEnabled).toBe(false);
     await rm(configFile, { recursive: true, force: true });
+    // Reconnect with the first-run default so the next toggle starts from a full host.
+    const restored = await fetch(`${running.url}/api/host/connect`, { method: "POST" });
+    expect(restored.status).toBe(200);
+    await until(async () => {
+      const status = await fetch(`${running.url}/api/status`);
+      return ((await status.json()) as { phase: string }).phase === "online";
+    });
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
 
     // Switch remote execution OFF -> reconnects in limited mode and refuses exec.
     const prevConnections = mock.getConnections();
@@ -590,6 +867,20 @@ describe("rome-node web server", () => {
     });
     expect(forwardedFor.status).toBe(403);
 
+    for (const proxy of [{ forwarded: "for=192.0.2.1" }, { "x-real-ip": "unknown" }] as Record<
+      string,
+      string
+    >[]) {
+      expect(
+        (
+          await rawRequest(loopbackServer.port, "GET", "/api/status", {
+            host: "localhost",
+            ...proxy,
+          })
+        ).status,
+      ).toBe(403);
+    }
+
     // Valid loopback Host passes and carries strict CSP without unsafe-inline in script-src.
     const validLocalhost = await rawRequest(loopbackServer.port, "GET", "/api/status", {
       host: `localhost:${loopbackServer.port}`,
@@ -650,6 +941,7 @@ describe("rome-node web server", () => {
       authenticated: false,
       passwordSource: "file",
       canRemovePassword: false,
+      canEnableExecution: true,
     };
 
     async function startSetupServer(overrides: Partial<WebServerOptions> = {}) {
@@ -703,6 +995,7 @@ describe("rome-node web server", () => {
         authenticated: false,
         passwordSource: "setup",
         canRemovePassword: false,
+        canEnableExecution: true,
         setup: {
           expired: false,
           remainingMs: DEFAULT_SETUP_WINDOW_MS,
@@ -826,6 +1119,7 @@ describe("rome-node web server", () => {
         authenticated: false,
         passwordSource: "setup",
         canRemovePassword: false,
+        canEnableExecution: true,
         setup: { expired: true, remainingMs: 0, expiresAt: new Date(fakeNow).toISOString() },
       });
       for (const body of [undefined, "{}", "not-json"]) {
