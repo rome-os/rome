@@ -13,7 +13,6 @@
     "Connections": "连接",
     "Favors": "Favors",
     "Trust": "信任",
-    "AI Tools": "AI 工具",
     "Advanced": "高级",
     "Devices": "设备",
     "This Mac": "这台 Mac"
@@ -182,6 +181,10 @@
       "noAgentTitle": "无智能体",
       "agentNone": "Rome 不监听此账号"
     },
+    "advanced": {
+      "github_app": "高级",
+      "discord_app": "连接你自己的 Discord 机器人"
+    },
     "headings": {
       "connected": "这个连接让你的 agent 能",
       "primary": "连接后，你的 agent 将能",
@@ -196,7 +199,6 @@
       "reconnecting": "正在重新连接账户…",
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
       "advanced": {
-        "toggle": "高级",
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
       "githubMethod": {
@@ -205,6 +207,11 @@
       },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
+        "newPermissions": {
+          "personal": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，去 GitHub 批准后才能用。",
+          "organization": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，需要 {{login}} 的组织所有者在 GitHub 批准。",
+          "review": "去 GitHub 批准权限"
+        },
         "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
         "repositories": {
           "all": "{{login}}：全部",
@@ -722,6 +729,7 @@
     "discordApp": {
       "link": "链接 Discord",
       "blurb": "在 Discord 里找 Rome",
+      "blurbDetail": "添加到服务器后，即可 @Rome。",
       "add": "添加到服务器",
       "remove": "移除",
       "removing": "正在移除…",
@@ -795,7 +803,6 @@
   "team": {
     "members": {
       "title": "成员",
-      "description": "团队里的每个人都能看到并操作这个 Rome 里的一切，包括邀请和移除成员。",
       "empty": "还没有其他人。邀请别人一起用这个 Rome。",
       "active": "已加入",
       "notSignedIn": "还没登录过",

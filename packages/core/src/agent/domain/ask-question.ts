@@ -230,10 +230,10 @@ export function answersFromQuestionCard(
 
 /**
  * What a described question card would have sent for `answers` in the shape
- * the question card has always sent, so a card answered by a reader that
- * draws its own question card shows the same answer when drawn from its
- * description. A value that is one of the options is a pick; the rest is
- * typed text.
+ * the question card has always sent, so an answer stored before cards were
+ * described shows when the card is drawn from its description
+ * (question-card-backfill.ts). A value that is one of the options is a pick;
+ * the rest is typed text.
  */
 export function questionCardFromAnswers(
   questions: readonly Question[],

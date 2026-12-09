@@ -107,6 +107,8 @@ beforeEach(() => {
   localStorage.clear();
   viewportWidth = 1200;
   stripWidth = null;
+  // The tab store saves a chat's layout to the server.
+  rs.stubGlobal("fetch", rs.fn().mockResolvedValue(new Response(null, { status: 200 })));
   rs.stubGlobal(
     "ResizeObserver",
     class {
@@ -163,6 +165,8 @@ function workspace(
       setCollapsed={rs.fn()}
       addWidget={addWidget}
       removeWidget={rs.fn()}
+      openTab={rs.fn()}
+      closeTab={rs.fn()}
       label={label}
       icon={() => null}
       content={(widget) => <ToolContent id={widget.id} />}
@@ -224,11 +228,11 @@ describe("ToolWorkspace", () => {
     const labelled = (view: ToolView) =>
       workspace(view, many, rs.fn(), rs.fn(), (widget) => `app ${widget.id}`);
 
-    it("draws the tabs that fit, and counts the rest on the all-apps menu", () => {
+    it("draws the tabs that fit, and counts the rest on the all-tabs menu", () => {
       stripWidth = 3 * MIN_TAB_WIDTH + 2 * TAB_GAP;
       render(labelled({ activeId: "a", collapsed: false, unreadIds: [] }));
       expect(tabNames()).toEqual(["app a", "app b", "app c"]);
-      expect(screen.getByRole("button", { name: "All open apps, 2 more" }).textContent).toBe("+2");
+      expect(screen.getByRole("button", { name: "All tabs, 2 more" }).textContent).toBe("+2");
     });
 
     it("moves a hidden active tab into the last slot", () => {
@@ -277,7 +281,7 @@ describe("ToolWorkspace", () => {
       const user = userEvent.setup();
       stripWidth = 3 * MIN_TAB_WIDTH + 2 * TAB_GAP;
       const { unmount } = render(labelled({ activeId: "a", collapsed: false, unreadIds: [] }));
-      await user.click(screen.getByRole("button", { name: "All open apps, 2 more" }));
+      await user.click(screen.getByRole("button", { name: "All tabs, 2 more" }));
       expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
         "app a",
         "app b",
@@ -289,7 +293,7 @@ describe("ToolWorkspace", () => {
       stripWidth = 5000;
       render(labelled({ activeId: "a", collapsed: false, unreadIds: [] }));
       expect(tabNames()).toHaveLength(5);
-      expect(screen.getByRole("button", { name: "All open apps" }).textContent).toBe("");
+      expect(screen.getByRole("button", { name: "All tabs" }).textContent).toBe("");
     });
   });
 
@@ -376,7 +380,7 @@ describe("ToolWorkspace in the Mac app's title bar", () => {
     expect(Array.from(end.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
       "projects",
     ]);
-    expect(screen.getByRole("button", { name: "All open apps, 1 more" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All tabs, 1 more" })).toBeTruthy();
   });
 
   it("leaves the title bar when the panel is collapsed", () => {
@@ -413,52 +417,91 @@ function TraceOwner({ streaming = false, id = "chat" }: { streaming?: boolean; i
   );
 }
 
-function TraceHarness({
-  initial = { activeId: "a", collapsed: false, unreadIds: [] },
-  items = placements,
-  selectTool = rs.fn(),
-  setCollapsed = rs.fn(),
-  addWidget = rs.fn(),
-  removeWidget = rs.fn(),
-  streaming = false,
-  withSecondOwner = false,
-}: {
+// A fresh session per harness, so one test's tabs never reach the next.
+let harnessSessions = 0;
+
+interface HarnessProps {
   initial?: ToolView;
   items?: WidgetPlacement[];
   selectTool?: (id: string) => void;
   setCollapsed?: (collapsed: boolean) => void;
   addWidget?: () => void;
   removeWidget?: (id: string) => void;
-  streaming?: boolean;
-  withSecondOwner?: boolean;
-}) {
-  const [view, setView] = useState(initial);
+  taskChat?: (chatId: string, onGone: () => void) => ReactNode;
+  children: ReactNode;
+}
+
+/**
+ * The pane driven by the real tab store, seeded once with `items` as the
+ * chat's saved layout and `initial` as its saved view. The spies see what the
+ * pane asks of the store.
+ */
+function StoreHarness({
+  initial = { activeId: "a", collapsed: false, unreadIds: [] },
+  items = placements,
+  selectTool = rs.fn(),
+  setCollapsed = rs.fn(),
+  addWidget = rs.fn(),
+  removeWidget = rs.fn(),
+  taskChat,
+  children,
+}: HarnessProps) {
+  useState(() => {
+    const session = `harness-${++harnessSessions}`;
+    localStorage.setItem(`rome:free-layout:${session}`, JSON.stringify(items));
+    localStorage.setItem(`rome:tool-view:${session}`, JSON.stringify(initial));
+    store.setActiveSession(session);
+    return session;
+  });
+  const cells = store.useFreeCells();
   return (
     <ToolWorkspace
-      placements={items}
-      view={view}
+      placements={cells.placements}
+      view={cells.toolView}
+      activations={cells.toolActivations}
       selectTool={(id) => {
         selectTool(id);
-        setView((v) => ({ ...v, activeId: id, collapsed: false }));
+        cells.selectTool(id);
       }}
       setCollapsed={(collapsed) => {
         setCollapsed(collapsed);
-        setView((v) => ({ ...v, collapsed }));
+        cells.setToolsCollapsed(collapsed);
       }}
-      addWidget={addWidget}
-      removeWidget={removeWidget}
+      addWidget={(type, targetId) => {
+        addWidget();
+        cells.addWidget(type, targetId);
+      }}
+      removeWidget={(id) => {
+        removeWidget(id);
+        cells.removeWidget(id);
+      }}
+      openTab={cells.openTab}
+      closeTab={cells.closeTab}
       label={(widget) => widget.type}
       icon={() => null}
       content={(widget) => <ToolContent id={widget.id} />}
       fullHref={() => null}
+      taskChat={taskChat}
     >
+      {children}
+    </ToolWorkspace>
+  );
+}
+
+function TraceHarness({
+  streaming = false,
+  withSecondOwner = false,
+  ...props
+}: Omit<HarnessProps, "children"> & { streaming?: boolean; withSecondOwner?: boolean }) {
+  return (
+    <StoreHarness {...props}>
       <input aria-label="Chat draft" />
-      <button type="button" onClick={() => setView((v) => ({ ...v, collapsed: false }))}>
+      <button type="button" onClick={() => store.setToolsCollapsed(false)}>
         Expand pane
       </button>
       <TraceOwner streaming={streaming} />
       {withSecondOwner && <TraceOwner id="pinned" />}
-    </ToolWorkspace>
+    </StoreHarness>
   );
 }
 
@@ -470,13 +513,13 @@ const tabNames = () =>
     .map((tab) => tab.textContent);
 
 describe("ToolWorkspace Trace tab", () => {
-  it("puts the Trace tab before the app tabs and selects it", async () => {
+  it("puts the Trace tab after the tabs already open and selects it", async () => {
     const user = userEvent.setup();
     render(<TraceHarness />);
     expect(tabNames()).toEqual(["desktop", "projects"]);
     await user.click(screen.getByRole("button", { name: "Open trace chat" }));
 
-    expect(tabNames()).toEqual(["Trace", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Trace"]);
     expect(screen.getByRole("tab", { name: "Trace" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "desktop" }).getAttribute("aria-selected")).toBe(
       "false",
@@ -505,7 +548,7 @@ describe("ToolWorkspace Trace tab", () => {
     expect(setCollapsed).not.toHaveBeenCalled();
   });
 
-  it("returns to the app tab that was active before the trace, leaving the pane open", async () => {
+  it("chooses its neighbour when it closes, leaving the pane open", async () => {
     const user = userEvent.setup();
     const setCollapsed = rs.fn();
     render(
@@ -536,21 +579,22 @@ describe("ToolWorkspace Trace tab", () => {
 
   it("is view state only: nothing reaches the layout or storage", async () => {
     const user = userEvent.setup();
-    const selectTool = rs.fn();
     const addWidget = rs.fn();
     const removeWidget = rs.fn();
-    render(
-      <TraceHarness selectTool={selectTool} addWidget={addWidget} removeWidget={removeWidget} />,
-    );
+    render(<TraceHarness addWidget={addWidget} removeWidget={removeWidget} />);
+    const layouts = () =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith("rome:free-layout:"))
+        .map((key) => localStorage.getItem(key));
+    const before = layouts();
     await user.click(screen.getByRole("button", { name: "Open trace chat" }));
     await user.click(screen.getByRole("tab", { name: "desktop" }));
     await user.click(screen.getByRole("tab", { name: "Trace" }));
     await user.click(screen.getByRole("button", { name: "Close Trace" }));
 
-    expect(selectTool.mock.calls.flat()).toEqual(["a"]);
     expect(addWidget).not.toHaveBeenCalled();
     expect(removeWidget).not.toHaveBeenCalled();
-    expect(Object.keys(localStorage).filter((key) => key !== "rome:tool-chat-ratio")).toEqual([]);
+    expect(layouts()).toEqual(before);
   });
 
   it("keeps one tab: a second trace replaces the content and selects it again", async () => {
@@ -707,7 +751,11 @@ describe("ToolWorkspace Trace tab", () => {
     await user.click(screen.getByRole("button", { name: "Open trace chat" }));
 
     const end = screen.getByTestId("titlebar-end");
-    expect(end.querySelector('[role="tab"]')?.textContent).toBe("Trace");
+    expect(Array.from(end.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
+      "desktop",
+      "projects",
+      "Trace",
+    ]);
   });
 });
 
@@ -724,6 +772,8 @@ describe("ToolWorkspace Trace tab against the saved tool view", () => {
         setCollapsed={cells.setToolsCollapsed}
         addWidget={cells.addWidget}
         removeWidget={cells.removeWidget}
+        openTab={cells.openTab}
+        closeTab={cells.closeTab}
         label={(widget) => widget.targetId ?? widget.type}
         icon={() => null}
         content={(widget) => <ToolContent id={widget.id} />}
@@ -906,47 +956,19 @@ function TasksOwner() {
 }
 
 function TasksHarness({
-  initial = { activeId: "a", collapsed: false, unreadIds: [] },
-  selectTool = rs.fn(),
-  setCollapsed = rs.fn(),
-  addWidget = rs.fn(),
-  removeWidget = rs.fn(),
   withTrace = false,
   withTaskChat = false,
-}: {
-  initial?: ToolView;
-  selectTool?: (id: string) => void;
-  setCollapsed?: (collapsed: boolean) => void;
-  addWidget?: () => void;
-  removeWidget?: (id: string) => void;
+  ...props
+}: Omit<HarnessProps, "children" | "taskChat"> & {
   withTrace?: boolean;
   withTaskChat?: boolean;
 }) {
-  const [view, setView] = useState(initial);
   return (
-    <ToolWorkspace
-      placements={placements}
-      view={view}
-      selectTool={(id) => {
-        selectTool(id);
-        setView((v) => ({ ...v, activeId: id, collapsed: false }));
-      }}
-      setCollapsed={(collapsed) => {
-        setCollapsed(collapsed);
-        setView((v) => ({ ...v, collapsed }));
-      }}
-      addWidget={addWidget}
-      removeWidget={removeWidget}
-      label={(widget) => widget.type}
-      icon={() => null}
-      content={(widget) => <ToolContent id={widget.id} />}
-      fullHref={() => null}
-      taskChat={withTaskChat ? taskChat : undefined}
-    >
+    <StoreHarness {...props} taskChat={withTaskChat ? taskChat : undefined}>
       <input aria-label="Chat draft" />
       <TasksOwner />
       {withTrace && <TraceOwner />}
-    </ToolWorkspace>
+    </StoreHarness>
   );
 }
 
@@ -1006,7 +1028,7 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("adds an ephemeral Tasks tab ahead of the apps and selects it, writing nothing to the layout", async () => {
+  it("adds an ephemeral Tasks tab after the apps and selects it, writing nothing to the layout", async () => {
     const user = userEvent.setup();
     const selectTool = rs.fn();
     const setCollapsed = rs.fn();
@@ -1023,7 +1045,7 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(tabNames()).toEqual(["desktop", "projects"]);
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
 
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
     expect(screen.getByRole("tab", { name: "Tasks" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText("Task panel body chat-1")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "desktop" }).getAttribute("aria-selected")).toBe(
@@ -1047,14 +1069,16 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(JSON.stringify({ ...localStorage })).toBe(before);
   });
 
-  it("is removed by its close button and by the pill, and the app tab it covered comes back", async () => {
+  it("is removed by its close button and by the pill, and its neighbour is chosen", async () => {
     const user = userEvent.setup();
     render(<TasksHarness />);
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Close Tasks" }));
     expect(tabNames()).toEqual(["desktop", "projects"]);
     expect(screen.queryByText("Task panel body chat-1")).toBeNull();
-    expect(screen.getByRole("tab", { name: "desktop" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "projects" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
 
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Hide tasks" }));
@@ -1101,7 +1125,7 @@ describe("ToolWorkspace Tasks tab", () => {
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open trace chat" }));
 
-    expect(tabNames()).toEqual(["Trace", "Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Trace"]);
     expect(screen.getByRole("tab", { name: "Trace" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Tasks" }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByText("Trace body first")).toBeTruthy();
@@ -1111,20 +1135,20 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(screen.getByRole("tab", { name: "Trace" }).getAttribute("aria-selected")).toBe("false");
 
     await user.click(screen.getByRole("button", { name: "Close Trace" }));
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
     expect(screen.getByRole("tab", { name: "Tasks" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("opens a task chat in a Chat tab beside Tasks, and Tasks and Chat switch between them", async () => {
+  it("opens a task chat in a Chat tab at the end, and Tasks and Chat switch between them", async () => {
     const user = userEvent.setup();
     listMounts.mockClear();
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     // No Chat tab until a task chat is opened.
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
     await user.click(screen.getByRole("button", { name: "Open task row" }));
 
-    expect(tabNames()).toEqual(["Tasks", "Review PRs", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Review PRs"]);
     expect(selected("Review PRs")).toBe(true);
     expect(shows("Task chat task-7")).toBe(true);
     expect(shows("Task panel body chat-1")).toBe(false);
@@ -1178,7 +1202,7 @@ describe("ToolWorkspace Tasks tab", () => {
     await user.click(screen.getByRole("button", { name: "Open task row" }));
     await user.click(screen.getByRole("tab", { name: "Tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task link" }));
-    expect(tabNames()).toEqual(["Tasks", "Book flights", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
     expect(shows("Task chat task-9")).toBe(true);
     expect(screen.queryByText("Task chat task-7")).toBeNull();
     expect(chatMounts.mock.calls).toEqual([["task-7"], ["task-9"]]);
@@ -1195,14 +1219,14 @@ describe("ToolWorkspace Tasks tab", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: "Open task link" }));
-    expect(tabNames()).toEqual(["Tasks", "Book flights", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
     expect(shows("Task chat task-9")).toBe(true);
     expect(setCollapsed).not.toHaveBeenCalled();
 
     // The header's Tasks button shows the list; the Chat tab stays.
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     expect(selected("Tasks")).toBe(true);
-    expect(tabNames()).toEqual(["Tasks", "Book flights", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
   });
 
   it("closes the Chat tab on its own, and when the chat is not found or deleted", async () => {
@@ -1210,15 +1234,15 @@ describe("ToolWorkspace Tasks tab", () => {
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Close Book flights" }));
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
 
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Lose the chat" }));
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
 
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Delete chat task-9" }));
-    expect(tabNames()).toEqual(["Tasks", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
     expect(screen.getByRole("textbox", { name: "Chat draft" })).toBeTruthy();
   });
 
@@ -1227,7 +1251,7 @@ describe("ToolWorkspace Tasks tab", () => {
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Close Tasks" }));
-    expect(tabNames()).toEqual(["Book flights", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights"]);
     // The Concierge chat going asks the pane to hide its tabs.
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Hide tasks" }));
@@ -1285,11 +1309,11 @@ describe("ToolWorkspace Tasks tab", () => {
     const view = render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     // At once, the name it was opened with.
-    expect(tabNames()).toEqual(["Tasks", "Book flights", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
     // The chat's own name wins once read, as after a rename.
     sessionNames.set("task-9", "Book direct flights to Lisbon");
     view.rerender(<TasksHarness withTaskChat />);
-    expect(tabNames()).toEqual(["Tasks", "Book direct flights to Lisbon", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book direct flights to Lisbon"]);
     // A long name is cut by the tab, and its full text is the tab's title.
     expect(screen.getByRole("tab", { name: "Book direct flights to Lisbon" }).className).toContain(
       "max-w-48",
@@ -1297,14 +1321,14 @@ describe("ToolWorkspace Tasks tab", () => {
     // Opening another task chat renames the one tab.
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task row" }));
-    expect(tabNames()).toEqual(["Tasks", "Review PRs", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Review PRs"]);
   });
 
   it("calls the Chat tab Chat while its task chat has no name", async () => {
     const user = userEvent.setup();
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open nameless task" }));
-    expect(tabNames()).toEqual(["Tasks", "Chat", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Chat"]);
   });
 
   it("opens task chats as pages once the pane takes the whole width", async () => {
@@ -1337,6 +1361,58 @@ describe("ToolWorkspace Tasks tab", () => {
     render(<TasksHarness />);
     expect(JSON.parse(screen.getByTestId("tasks-host").textContent!).compact).toBe(false);
   });
+
+  it("opens a fork chat in the one Chat tab, in place of the task chat it showed", async () => {
+    const user = userEvent.setup();
+    render(<TasksHarness withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    act(() => {
+      store.autoPlaceApp("notes");
+      store.placeChatWidget("fork-1");
+    });
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Chat", "app"]);
+    expect(selected("Chat")).toBe(true);
+    expect(shows("Task chat fork-1")).toBe(true);
+    expect(screen.queryByText("Task chat task-9")).toBeNull();
+    // A chat that is no task shows the chat icon, not a status mark.
+    const icon = screen.getByRole("tab", { name: "Chat" }).querySelector("[data-tool-tab-icon]")!;
+    expect(icon.querySelector("svg.lucide-message-square")).not.toBeNull();
+  });
+});
+
+describe("ToolWorkspace tab icons", () => {
+  it("draws every tab's icon before its name, in the strip and in its menu", async () => {
+    const user = userEvent.setup();
+    render(
+      <StoreHarness>
+        <TasksOwner />
+        <TraceOwner />
+        <OutputsOwner />
+      </StoreHarness>,
+    );
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
+    await user.click(screen.getByRole("button", { name: "Open trace chat" }));
+    await user.click(screen.getByRole("button", { name: "Show outputs" }));
+    const iconOf = (name: string) =>
+      screen
+        .getByRole("tab", { name })
+        .querySelector("[data-tool-tab-icon] svg")
+        ?.getAttribute("class");
+    expect(iconOf("Tasks")).toContain("lucide-list-checks");
+    expect(iconOf("Trace")).toContain("lucide-list-tree");
+    expect(iconOf("Outputs")).toContain("lucide-file-output");
+
+    await user.click(screen.getByRole("button", { name: "All tabs" }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "desktop",
+      "projects",
+      "Tasks",
+      "Trace",
+      "Outputs",
+    ]);
+    expect(items[2]!.querySelector("svg.lucide-list-checks")).not.toBeNull();
+  });
 });
 
 // Stands in for the chat's header button and a message link: it asks the pane for the Outputs tab.
@@ -1365,34 +1441,21 @@ function OutputsHarness({
   withTasks?: boolean;
   withTaskChat?: boolean;
 }) {
-  const [view, setView] = useState<ToolView>({ activeId: "a", collapsed: false, unreadIds: [] });
   return (
-    <ToolWorkspace
-      placements={placements}
-      view={view}
-      selectTool={(id) => setView((v) => ({ ...v, activeId: id, collapsed: false }))}
-      setCollapsed={(collapsed) => setView((v) => ({ ...v, collapsed }))}
-      addWidget={rs.fn()}
-      removeWidget={rs.fn()}
-      label={(widget) => widget.type}
-      icon={() => null}
-      content={(widget) => <ToolContent id={widget.id} />}
-      fullHref={() => null}
-      taskChat={withTaskChat ? taskChat : undefined}
-    >
+    <StoreHarness taskChat={withTaskChat ? taskChat : undefined}>
       <OutputsOwner />
       {withTasks && <TasksOwner />}
-    </ToolWorkspace>
+    </StoreHarness>
   );
 }
 
 describe("ToolWorkspace Outputs tab", () => {
-  it("adds an Outputs tab beside the other built-in tabs and selects it", async () => {
+  it("adds an Outputs tab after the tabs already open and selects it", async () => {
     const user = userEvent.setup();
     render(<OutputsHarness withTasks />);
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Show outputs" }));
-    expect(tabNames()).toEqual(["Tasks", "Outputs", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Outputs"]);
     expect(screen.getByRole("tab", { name: "Outputs" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Tasks" }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByText("Outputs body chat-1 none")).toBeTruthy();
@@ -1408,7 +1471,7 @@ describe("ToolWorkspace Outputs tab", () => {
 
     await user.click(screen.getByRole("button", { name: "Show Concierge outputs" }));
     await user.click(screen.getByRole("button", { name: "Open source task" }));
-    expect(tabNames()).toEqual(["Tasks", "Q3 report", "Outputs", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Outputs", "Tasks", "Q3 report"]);
     expect(selected("Q3 report")).toBe(true);
     expect(shows("Task chat task-8")).toBe(true);
   });
@@ -1417,13 +1480,13 @@ describe("ToolWorkspace Outputs tab", () => {
     const user = userEvent.setup();
     render(<OutputsHarness />);
     await user.click(screen.getByRole("button", { name: "Open output" }));
-    expect(tabNames()).toEqual(["Outputs", "desktop", "projects"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Outputs"]);
     expect(selected("Outputs")).toBe(true);
     expect(shows("Outputs body chat-1 out-2")).toBe(true);
     // The file's buttons are its header's, in the Outputs page: none in the tab row.
     expect(document.querySelector("[data-tool-tab-actions]")!.textContent).toBe("");
     await user.click(screen.getByRole("button", { name: "Close Outputs" }));
     expect(tabNames()).toEqual(["desktop", "projects"]);
-    expect(selected("desktop")).toBe(true);
+    expect(selected("projects")).toBe(true);
   });
 });

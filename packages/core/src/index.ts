@@ -284,7 +284,7 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
-import { githubAppInstall } from "./connections/github-app/install.js";
+import { githubAppInstall, withGithubAppInstall } from "./connections/github-app/install.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -1956,6 +1956,9 @@ async function main() {
       set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
     },
   });
+  // Where Rome's GitHub App is installed and what it waits on, read by the
+  // Connections page and by agents alike.
+  const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -1988,7 +1991,11 @@ async function main() {
     },
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
-      connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
+      connections: async () =>
+        withGithubAppInstall(
+          await listConnectionViews({ connectionRegistry, setupManager, db }),
+          readGithubAppInstall,
+        ),
       registry: connectionRegistry,
     },
     // The copy of this instance's telemetry that every Rome process writes.
@@ -3108,7 +3115,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
-      githubAppInstall: githubAppInstall({ gatewayUrl: config.githubGatewayUrl }),
+      githubAppInstall: readGithubAppInstall,
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.

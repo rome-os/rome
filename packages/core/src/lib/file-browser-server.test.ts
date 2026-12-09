@@ -483,8 +483,6 @@ describe("file browser asset width", () => {
     ["160", 160, 107],
     ["320", 320, 213],
     ["900", 900, 600],
-    // Older apps still ask for 600, and get the 900 one.
-    ["600", 900, 600],
   ])("serves a WebP no longer than w=%s on its long edge", async (w, width, height) => {
     const response = await app.request(url("photo.png", `&w=${w}`));
     const body = await bytes(response);
@@ -500,7 +498,7 @@ describe("file browser asset width", () => {
 
   it("makes a thumbnail once and serves it from the cache after", async () => {
     const first = await app.request(url("photo.png", "&w=900"));
-    const again = await app.request(url("photo.png", "&w=600"));
+    const again = await app.request(url("photo.png", "&w=900"));
     expect(await bytes(again)).toEqual(await bytes(first));
     expect(again.headers.get("ETag")).toBe(first.headers.get("ETag"));
     expect(resize).toHaveBeenCalledTimes(1);

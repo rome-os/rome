@@ -1,15 +1,13 @@
 import { http, HttpResponse } from "msw";
 import {
-  TASK_LIST_PANEL_GROUPING,
   type TaskLinksResponse,
   type TaskListParts,
   type TaskListResponse,
-  groupTaskList,
   groupTaskPanel,
   pageTaskList,
 } from "@rome/api-types/task-list";
 import type { ConciergeTaskDto } from "@rome/api-types/concierge";
-import { legacyTaskState, taskStatus } from "@rome/api-types/concierge-task-status";
+import { taskStatus } from "@rome/api-types/concierge-task-status";
 import { CONCIERGE_CHAT_ID } from "@/hooks/use-concierge";
 
 const MINUTE = 60_000;
@@ -27,7 +25,6 @@ function task(
   return {
     id,
     title,
-    state: legacyTaskState({ status, endReason }),
     status,
     endReason,
     waitingSince: null,
@@ -266,11 +263,9 @@ export const taskListHandlers = [
   http.get("/api/chats/:chatId/tasks", ({ params, request }) => {
     const chatId = String(params.chatId);
     const query = new URL(request.url).searchParams;
-    const group =
-      query.get("grouping") === TASK_LIST_PANEL_GROUPING ? groupTaskPanel : groupTaskList;
     return HttpResponse.json({
       chatId,
-      groups: pageTaskList(group(partsOf(chatId)), query.get("endedBefore") ?? undefined),
+      groups: pageTaskList(groupTaskPanel(partsOf(chatId)), query.get("endedBefore") ?? undefined),
     } satisfies TaskListResponse);
   }),
   // The task chats a message's task links name, by their ids.
@@ -316,7 +311,6 @@ export const taskListHandlers = [
     item.task = {
       ...item.task,
       ...stopped,
-      state: legacyTaskState(stopped),
       openWait: null,
       completedAt: now,
     };
@@ -347,7 +341,6 @@ export const taskListHandlers = [
     item.task = {
       ...item.task,
       ...done,
-      state: legacyTaskState(done),
       openWait: null,
       completedAt: now,
     };

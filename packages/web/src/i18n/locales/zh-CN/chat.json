@@ -775,6 +775,9 @@
       "speaking": "在说",
       "muted": "已静音"
     },
+    "inProgress": "语音对话进行中",
+    "back": "返回",
+    "returnTo": "回到语音对话",
     "asking": "允许使用麦克风，就能和 Rome 语音对话",
     "stopped": {
       "unavailable": "现在用不了语音对话",

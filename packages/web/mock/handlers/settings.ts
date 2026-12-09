@@ -44,7 +44,7 @@ import {
   type TeamInviteResult,
 } from "@rome/api-types/dashboard-access";
 
-// Settings-page fixtures: the AI Tools tab and the access-control sections of
+// Settings-page fixtures: the AI Tools group on General and the access-control sections of
 // Advanced. Both are read-modify-write surfaces, so the stores below are mutable
 // and the write routes are real — a toggle that returned a fixed payload would
 // leave the control snapping back on the next read.

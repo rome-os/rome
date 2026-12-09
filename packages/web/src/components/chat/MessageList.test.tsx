@@ -817,7 +817,7 @@ describe("a turn that failed, read back after a reload", () => {
     renderFailed({ terminalErrorCode: "credits_used_up", terminalErrorProvider: "openai" });
     expect(screen.getByText("Rome credits used up")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Connect an AI/ }).getAttribute("href")).toBe(
-      "/settings/ai-tools",
+      "/settings/general",
     );
     expect(screen.queryByText(/credit balance is 0/)).toBeNull();
   });

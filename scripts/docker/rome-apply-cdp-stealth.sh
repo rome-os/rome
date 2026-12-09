@@ -283,18 +283,6 @@ def configure_target(session_id: str, target_info: dict, waiting_for_debugger: b
             send("Emulation.setGeolocationOverride", geo_params, session_id)
             send("Emulation.setTimezoneOverride", {"timezoneId": timezone}, session_id)
             send("Emulation.setLocaleOverride", {"locale": chrome_lang}, session_id)
-            send(
-                "Emulation.setDeviceMetricsOverride",
-                {
-                    "width": 1280,
-                    "height": 800,
-                    "deviceScaleFactor": 1,
-                    "mobile": False,
-                    "screenWidth": 1280,
-                    "screenHeight": 800,
-                },
-                session_id,
-            )
             send("Network.enable", {}, session_id)
             send("Network.setUserAgentOverride", build_ua_override(), session_id)
             send("Page.addScriptToEvaluateOnNewDocument", {"source": stealth_js}, session_id)

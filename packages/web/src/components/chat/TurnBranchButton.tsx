@@ -60,7 +60,7 @@ export function TurnBranchButton({ sessionId, turnId }: { sessionId: string; tur
         }
         const body = (await res.json()) as { sessionId: string };
         // The branch is an ordinary chat from its 201 — tell the sidebar and
-        // open it as a real chat card beside this conversation.
+        // open it in the side panel's Chat tab, beside this conversation.
         emitSessionsChanged();
         placeChatWidget(body.sessionId);
         setPrompt("");

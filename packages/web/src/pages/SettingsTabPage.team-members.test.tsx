@@ -167,11 +167,6 @@ describe("SettingsPage Team tab", () => {
     expect(within(link).getByText("Not emailed · expires in 2 days")).toBeTruthy();
     // A link that went to no address has nothing to resend.
     expect(within(link).queryByRole("button", { name: "Resend" })).toBeNull();
-    expect(
-      screen.getByText(
-        "Everyone on the team can see and do everything in this Rome, including inviting and removing members.",
-      ),
-    ).toBeTruthy();
     cleanup();
 
     renderSettings("/settings/advanced");

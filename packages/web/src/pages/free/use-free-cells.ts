@@ -2,7 +2,25 @@ import { useCallback, useSyncExternalStore } from "react";
 
 export const COMPACT_WIDTH = 721;
 
-export type WidgetType = "chat" | "desktop" | "projects" | "app";
+/**
+ * A side panel tab's kind. Apps, Browser and Projects are saved with the
+ * chat's layout. Chat, Trace, Tasks and Outputs are view state: they live in
+ * the same list, in the order they opened, but never reach storage, so leaving
+ * the chat closes them. docs/domains/chats.md#side-panel
+ */
+export type WidgetType = "app" | "desktop" | "projects" | "chat" | "trace" | "tasks" | "outputs";
+
+const UNSAVED_TYPES: ReadonlySet<WidgetType> = new Set(["chat", "trace", "tasks", "outputs"]);
+
+/** Whether tab `widget` is saved with the chat's layout. */
+export function isSavedTab(widget: Pick<WidgetPlacement, "type">): boolean {
+  return !UNSAVED_TYPES.has(widget.type);
+}
+
+/** The tabs of `layout` that are saved, which is all a stored layout may hold. */
+function savedTabs(layout: readonly WidgetPlacement[]): WidgetPlacement[] {
+  return layout.filter(isSavedTab);
+}
 
 export interface WidgetPlacement {
   id: string;
@@ -94,15 +112,26 @@ function saveToolView(next: ToolView) {
 }
 
 // Counts explicit activations: every `selectTool` call, which comes from the
-// user opening an app (a tab, a chat link, a navigation handoff). Store-side
+// user opening a tab (a tab, a chat link, a navigation handoff). Store-side
 // changes such as an agent re-placing a tile or a background tab closing don't
-// count, so a view layered over the pane (the Trace tab) can tell them apart.
+// count. The panel reads it to hold a collapsed pane open for a view-state tab.
 let activations = 0;
 
+/**
+ * Chooses tab `id`. A saved tab expands the pane and saves the view. A view
+ * state tab is chosen in memory only, so the pane's saved state stays as it
+ * was: the panel shows it over a collapsed pane until it closes.
+ */
 export function selectTool(id: string) {
-  if (!snapshot.some((p) => p.id === id)) return;
+  const tab = snapshot.find((p) => p.id === id);
+  if (!tab) return;
   activations += 1;
-  showTool(id);
+  if (isSavedTab(tab)) {
+    showTool(id);
+    return;
+  }
+  toolView = { ...toolView, activeId: id };
+  notify();
 }
 
 function showTool(id: string) {
@@ -130,7 +159,10 @@ export function collapseToolsOnMount() {
   notify();
 }
 
-function reconcileToolView(next: WidgetPlacement[]) {
+// The tab chosen once the list is `next`: the chosen tab while it is there,
+// else the one an agent re-placed it as, else the tab that took its place in
+// the row, which is its right neighbour, or its left one at the end.
+function nextActiveId(next: WidgetPlacement[]): string | null {
   const sorted = [...next].sort((a, b) => a.order - b.order);
   const old = [...snapshot].sort((a, b) => a.order - b.order);
   const oldActive = old.find((p) => p.id === toolView.activeId);
@@ -144,7 +176,7 @@ function reconcileToolView(next: WidgetPlacement[]) {
         p.targetId === oldActive.targetId &&
         p.order === oldActive.order,
     );
-  const activeId =
+  return (
     sorted.find((p) => p.id === toolView.activeId)?.id ??
     replacement?.id ??
     sorted[
@@ -156,9 +188,14 @@ function reconcileToolView(next: WidgetPlacement[]) {
         sorted.length - 1,
       )
     ]?.id ??
-    null;
+    null
+  );
+}
+
+function reconcileToolView(next: WidgetPlacement[]) {
+  const activeId = nextActiveId(next);
   const unread = new Set(toolView.unreadIds);
-  for (const p of next) {
+  for (const p of savedTabs(next)) {
     const previous = snapshot.find((previous) => previous.id === p.id);
     if (!previous || (p.type === "projects" && p.selectedPath !== previous.selectedPath)) {
       unread.add(p.id);
@@ -182,13 +219,15 @@ function readStorage(sessionId: string | null): WidgetPlacement[] {
   return readStoredLayout(sessionId) ?? [];
 }
 
-// Returns null when the session has no stored layout or it does not parse.
+// Returns null when the session has no stored layout or it does not parse. A
+// layout saved before chats became view state may hold a `chat` tile, which
+// is dropped here.
 function readStoredLayout(sessionId: string): WidgetPlacement[] | null {
   try {
     const raw = localStorage.getItem(storageKey(sessionId));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
+    return Array.isArray(parsed) ? savedTabs(parsed) : null;
   } catch {
     return null;
   }
@@ -307,13 +346,24 @@ async function drainLayoutSaves(sessionId: string, save: LayoutSave) {
   layoutSaves.delete(sessionId);
 }
 
-function persist(next: WidgetPlacement[]) {
+// Applies the tab list `next`. Only its saved tabs reach storage and the
+// server. A change to view-state tabs alone is kept in memory: it bumps no
+// revision, so a server layout still loading is not dropped for it, and it
+// saves no view. `save` saves the layout even when its saved tabs are the same.
+function persist(next: WidgetPlacement[], save = false) {
+  const saved = savedTabs(next);
+  if (!save && JSON.stringify(saved) === JSON.stringify(savedTabs(snapshot))) {
+    toolView = { ...toolView, activeId: nextActiveId(next) };
+    snapshot = next;
+    notify();
+    return;
+  }
   layoutRevisions.set(activeSessionId, (layoutRevisions.get(activeSessionId) ?? 0) + 1);
   reconcileToolView(next);
   snapshot = next;
-  const stored = writeStorage(activeSessionId, next);
+  const stored = writeStorage(activeSessionId, saved);
   notify();
-  if (activeSessionId) saveLayout(activeSessionId, next, stored);
+  if (activeSessionId) saveLayout(activeSessionId, saved, stored);
 }
 
 function subscribe(listener: () => void) {
@@ -358,22 +408,46 @@ export function autoPlaceProjects(activate = false): string | null {
 }
 
 /**
- * Place a chat card pinned to one session (the fork-chat surface). Re-placing
- * the same session is a no-op that keeps the existing placement id — a fresh
- * id would remount the card and tear down its live stream.
+ * Opens the one tab of view-state kind `type` on `targetId`, and chooses it
+ * unless `activate` is false. An open tab of that kind keeps its place and
+ * shows `targetId` in place of what it showed; otherwise the tab goes to the
+ * end of the row. docs/domains/chats.md#side-panel
  */
-export function placeChatWidget(sessionId: string): string {
+export function openTab(
+  type: Exclude<WidgetType, "app" | "desktop" | "projects">,
+  targetId?: string,
+  activate = true,
+): string {
   const current = getSnapshot();
-  const existing = current.find((p) => p.type === "chat" && p.targetId === sessionId);
+  const existing = current.find((p) => p.type === type);
+  let id: string;
   if (existing) {
-    selectTool(existing.id);
-    return existing.id;
+    id = existing.id;
+    if (existing.targetId !== targetId) {
+      persist(current.map((p) => (p.id === id ? withTarget(p, targetId) : p)));
+    }
+  } else {
+    id = genId();
+    persist([...current, withTarget({ id, type, order: nextOrder(current) }, targetId)]);
   }
-
-  const id = genId();
-  persist([...current, { id, type: "chat", targetId: sessionId, order: nextOrder(current) }]);
-  selectTool(id);
+  if (activate) selectTool(id);
   return id;
+}
+
+function withTarget(tab: WidgetPlacement, targetId: string | undefined): WidgetPlacement {
+  const { targetId: _previous, ...rest } = tab;
+  return targetId === undefined ? rest : { ...rest, targetId };
+}
+
+/** Closes the tab of view-state kind `type`, if one is open. */
+export function closeTab(type: Exclude<WidgetType, "app" | "desktop" | "projects">): void {
+  const current = getSnapshot();
+  if (current.some((p) => p.type === type)) persist(current.filter((p) => p.type !== type));
+}
+
+/** Opens chat `sessionId` in the side panel's Chat tab, as a fork chat opens. */
+export function placeChatWidget(sessionId: string): string {
+  return openTab("chat", sessionId);
 }
 
 // One tile per app. A repeat placement retargets the existing tile to the new
@@ -656,7 +730,7 @@ export function setActiveSession(sessionId: string | null) {
     // Reuse `persist` so the layout lands in localStorage and is PUT to
     // the server alongside the notify, keeping the new session's stored
     // layout in sync from the start.
-    persist(draftCarryover);
+    persist(draftCarryover, true);
     return;
   }
   snapshot = readStorage(sessionId);
@@ -689,10 +763,19 @@ function applyServerLayout(sessionId: string, layout: unknown, revision: number 
   // A delayed load must not erase tools opened or closed since it started,
   // or an edit another tab stored that the server has not acknowledged.
   if (layoutRevisions.get(sessionId) !== revision || hasUnsyncedLayout(sessionId)) return;
-  writeStorage(sessionId, layout);
+  const saved = savedTabs(layout as WidgetPlacement[]);
+  writeStorage(sessionId, saved);
   if (sessionId === activeSessionId) {
-    snapshot = layout as WidgetPlacement[];
-    const nextView = readToolView(sessionId, snapshot);
+    // The view-state tabs open in the chat stay, after the layout's own and in
+    // their own order.
+    const after = nextOrder(saved);
+    const open = snapshot
+      .filter((p) => !isSavedTab(p))
+      .sort((a, b) => a.order - b.order)
+      .map((p, index) => ({ ...p, order: after + index }));
+    snapshot = [...saved, ...open];
+    const nextView = readToolView(sessionId, saved);
+    if (open.some((p) => p.id === toolView.activeId)) nextView.activeId = toolView.activeId;
     // A narrow chat starts collapsed, but a toggle or chat link can open it
     // while this load is in flight. Keep that choice when the layout arrives.
     if (window.innerWidth < COMPACT_WIDTH) nextView.collapsed = toolView.collapsed;
@@ -766,6 +849,8 @@ export function useFreeCells() {
     placements,
     addWidget,
     removeWidget,
+    openTab,
+    closeTab,
     toolView: view,
     toolActivations,
     selectTool,

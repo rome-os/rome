@@ -13,7 +13,7 @@ for (const width of [320, 390]) {
 
     test("keep each status on one line and clear of the buttons", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-      await page.goto("/settings/ai-tools");
+      await page.goto("/settings/general");
 
       // The squeeze only exists at the large scale. Without it this test
       // would pass on any layout.
@@ -23,7 +23,10 @@ for (const width of [320, 390]) {
         page.getByText("Not connected", { exact: true }),
         page.getByText("Connected", { exact: true }),
       ];
-      for (const status of statuses) await expect(status).toBeVisible();
+      // The first wait covers the cold load. This spec sorts first, so it gets
+      // the dev server's first compile, which passes the 5 s default on a
+      // shared runner. It takes the cold-load budget the other specs use.
+      for (const status of statuses) await expect(status).toBeVisible({ timeout: 30_000 });
       await page.evaluate(() => document.fonts.ready);
 
       for (const status of statuses) {

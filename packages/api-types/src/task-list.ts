@@ -11,26 +11,13 @@ import {
 } from "./concierge-task-status.js";
 
 /**
- * The groups of the two-view grouping, in order: the task chats in
- * `needs_you`, `active`, `later` and `ended`, and the rest in `on_its_own`.
- * iOS builds before the one panel read it as their Tasks and Routines tabs,
- * so a read without `?grouping=panel` keeps answering it.
- */
-export const TASK_LIST_GROUPS = ["needs_you", "active", "later", "on_its_own", "ended"] as const;
-
-/**
- * The groups of the one-panel grouping (`?grouping=panel`), in order. Later
- * holds the one-off things to come, and Scheduled the recurring ones: a
- * scheduled task between its runs, a repeating or event routine, and a follow.
+ * The groups of the task list, in order. Later holds the one-off things to
+ * come, and Scheduled the recurring ones: a scheduled task between its runs,
+ * a repeating or event routine, and a follow.
  */
 export const TASK_PANEL_GROUPS = ["needs_you", "active", "later", "scheduled", "ended"] as const;
 
-export type TaskListGroupKey =
-  | (typeof TASK_LIST_GROUPS)[number]
-  | (typeof TASK_PANEL_GROUPS)[number];
-
-/** The query value that asks `GET /api/chats/:chatId/tasks` for the one-panel grouping. */
-export const TASK_LIST_PANEL_GROUPING = "panel";
+export type TaskListGroupKey = (typeof TASK_PANEL_GROUPS)[number];
 
 /** A task's repeating schedule, as its row shows it. */
 export interface TaskListSchedule {
@@ -150,9 +137,8 @@ export interface TaskListGroup {
 }
 
 /**
- * `GET /api/chats/:chatId/tasks`: the groups that have rows, in order, of
- * {@link TASK_LIST_GROUPS}, or of {@link TASK_PANEL_GROUPS} with
- * `?grouping=panel`. Ended holds its newest {@link TASK_LIST_ENDED_PAGE} rows;
+ * `GET /api/chats/:chatId/tasks`: the groups that have rows, in the order of
+ * {@link TASK_PANEL_GROUPS}. Ended holds its newest {@link TASK_LIST_ENDED_PAGE} rows;
  * `?endedBefore=<cursor>` answers the ended group alone, its next page from
  * that cursor.
  */
@@ -266,7 +252,6 @@ const SORTERS: Record<TaskListGroupKey, (a: TaskListItem, b: TaskListItem) => nu
     a.kind === "task" && b.kind === "task" ? b.task.updatedAt - a.task.updatedAt : 0,
   // The soonest first.
   later: (a, b) => byNullableAsc(laterOf(a), laterOf(b)),
-  on_its_own: byNext,
   scheduled: byNext,
   // The latest to end first; one id before another when both ended at once.
   ended: (a, b) =>
@@ -324,18 +309,7 @@ export function pageTaskList(groups: TaskListGroup[], endedBefore?: string): Tas
 }
 
 /**
- * The rows in their groups, in order, with empty groups left out. A task chat
- * is in the group of its status. A check no task chat has, a follow and a
- * routine run on their own. An archived task is in none.
- */
-export function groupTaskList(parts: TaskListParts): TaskListGroup[] {
-  return grouped(TASK_LIST_GROUPS, parts, (item) =>
-    item.kind === "task" ? statusGroupOf(item) : "on_its_own",
-  );
-}
-
-/**
- * The rows in the one panel's groups, in order, with empty groups left out.
+ * The rows in their groups, in order, with empty groups left out.
  * A task chat is in the group of its status, except a scheduled task between
  * its runs, which is Scheduled. A one-off check or routine is Later; a
  * repeating or event routine, a repeating check and a follow are Scheduled.

@@ -3,12 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import {
-  type TaskListParts,
-  groupTaskList,
-  groupTaskPanel,
-  pageTaskList,
-} from "@rome/api-types/task-list";
+import { type TaskListParts, groupTaskPanel, pageTaskList } from "@rome/api-types/task-list";
 import type { ConciergeTaskDto } from "@rome/api-types/concierge";
 import { chatTasksTopicName } from "@rome/api-types/live-events";
 import i18n from "@/i18n";
@@ -28,7 +23,6 @@ function task(
   return {
     id,
     title: id,
-    state: "doing",
     status,
     endReason: status === "ended" ? "done" : null,
     chat: { id: `chat-${id}`, name: id },
@@ -113,7 +107,6 @@ beforeEach(() => {
       if (method === "GET" && readGate) await readGate;
       const query = new URL(String(input), "http://rome.test").searchParams;
       const endedBefore = query.get("endedBefore");
-      const group = query.get("grouping") === "panel" ? groupTaskPanel : groupTaskList;
       if (String(input) === "/api/concierge/connectors") {
         return new Response(JSON.stringify({ connectors, rules: {} }), { status: 200 });
       }
@@ -121,7 +114,7 @@ beforeEach(() => {
         method === "GET"
           ? {
               chatId: "concierge",
-              groups: pageTaskList(group(parts), endedBefore ?? undefined),
+              groups: pageTaskList(groupTaskPanel(parts), endedBefore ?? undefined),
             }
           : { ok: true };
       return new Response(JSON.stringify(body), {
@@ -275,7 +268,7 @@ describe("TaskList", () => {
     expect(screen.queryByRole("status", { name: "Loading tasks" })).toBeNull();
   });
 
-  it("lists every kind in one list of groups, with no tabs, and asks for the panel's grouping", async () => {
+  it("lists every kind in one list of groups, with no tabs", async () => {
     parts.checks = [
       {
         kind: "check",
@@ -308,7 +301,7 @@ describe("TaskList", () => {
       "Morning brief",
       "Daily summary",
     ]);
-    expect(requests[0]?.url).toBe("/api/chats/concierge/tasks?grouping=panel");
+    expect(requests[0]?.url).toBe("/api/chats/concierge/tasks");
   });
 
   it("says a task chat needs its owner for the header's Tasks dot, and not otherwise", async () => {
@@ -527,7 +520,7 @@ describe("TaskList", () => {
     expect(await within(ended).findByText(`Ended ${ENDED_PAGE + 4}`)).toBeTruthy();
     expect(within(ended).queryByRole("button", { name: /Show .* more/ })).toBeNull();
     expect(requests.map((request) => request.url)).toContain(
-      `/api/chats/concierge/tasks?grouping=panel&endedBefore=${encodeURIComponent(`${NOW - (ENDED_PAGE - 1) * 1000}_Ended ${ENDED_PAGE - 1}`)}`,
+      `/api/chats/concierge/tasks?endedBefore=${encodeURIComponent(`${NOW - (ENDED_PAGE - 1) * 1000}_Ended ${ENDED_PAGE - 1}`)}`,
     );
   });
 

@@ -52,6 +52,7 @@ import { ToolTraceContext, type ToolTraceHost, type ToolTraceTab } from "./tool-
 import { useSessionNames } from "./use-session-names";
 import {
   COMPACT_WIDTH,
+  isSavedTab,
   type ToolView,
   type WidgetPlacement,
   type WidgetType,
@@ -78,15 +79,9 @@ function contentWidth(el: HTMLElement) {
   );
 }
 const SEPARATOR_WIDTH = 1;
-// Tab value of the Trace tab. Widget ids are generated, so it cannot collide.
-const TRACE_TAB_ID = "__trace__";
-// Tab value of the Tasks tab, likewise.
-const TASKS_TAB_ID = "__tasks__";
-// Tab value of the Chat tab, the task chat opened beside the Tasks tab, likewise.
-const CHAT_TAB_ID = "__task_chat__";
-// Tab value of the Outputs tab, likewise.
-const OUTPUTS_TAB_ID = "__outputs__";
-type BuiltinTab = "trace" | "tasks" | "chat" | "outputs";
+
+/** A view-state tab's kind: open in the chat's tab row, never saved. */
+type ViewTabType = Exclude<WidgetType, "app" | "desktop" | "projects">;
 
 function readRatio() {
   const value = Number(readStored(WIDTH_KEY));
@@ -96,8 +91,8 @@ function readRatio() {
 interface ToolTabProps {
   id: string;
   label: string;
-  /** Drawn before the name, as a task chat's status mark. */
-  mark?: ReactNode;
+  /** Drawn before the name: what kind of tab it is. */
+  icon: ReactNode;
   active: boolean;
   unread?: boolean;
   /** Shown as a pulsing dot with this accessible name. */
@@ -106,14 +101,13 @@ interface ToolTabProps {
 }
 
 /**
- * One tab of the strip: its name and, right after it, its close button, with
- * no icon. A tab is as wide as its name, up to `max-w-48` for the name, so
- * several fit before the strip drops some into its menu, which keeps the
- * icons. The close button shows on the chosen tab, and on another while the
- * pointer or focus is on it; it keeps its room either way, so the strip's
- * fit does not move.
+ * One tab of the strip: its icon, its name and, right after it, its close
+ * button. A tab is as wide as its name, up to `max-w-48` for the name, so
+ * several fit before the strip drops some into its menu. The close button
+ * shows on the chosen tab, and on another while the pointer or focus is on
+ * it; it keeps its room either way, so the strip's fit does not move.
  */
-function ToolTab({ id, label, mark, active, unread = false, liveLabel, onClose }: ToolTabProps) {
+function ToolTab({ id, label, icon, active, unread = false, liveLabel, onClose }: ToolTabProps) {
   const { t } = useTranslation("common");
 
   return (
@@ -134,7 +128,9 @@ function ToolTab({ id, label, mark, active, unread = false, liveLabel, onClose }
           }
         }}
       >
-        {mark}
+        <span data-tool-tab-icon aria-hidden className="flex size-3.5 shrink-0 items-center">
+          {icon}
+        </span>
         <span data-tool-tab-label className="truncate">
           {label}
         </span>
@@ -164,45 +160,63 @@ function ToolTab({ id, label, mark, active, unread = false, liveLabel, onClose }
 }
 
 /**
- * Task chat `taskChatId`'s status mark for its tab, the one its task link
- * draws, read through Concierge chat `chatId`'s task links so it moves as the
- * task chat runs.
+ * The Chat tab's icon: the task chat's status mark, the one its task link
+ * draws, read through Concierge chat `ownerId`'s task links so it moves as the
+ * task chat runs. Any other chat, and a task chat while it is read, shows the
+ * chat icon.
  */
-function TaskChatMark({ chatId, taskChatId }: { chatId: string; taskChatId: string }) {
+function ChatTabIcon({ ownerId, chatId }: { ownerId?: string; chatId: string }) {
+  if (!ownerId) return <MessageSquare className="size-3.5" />;
   return (
-    <TaskLinksProvider chatId={chatId}>
-      <TaskChatGlyph id={taskChatId} />
+    <TaskLinksProvider chatId={ownerId}>
+      <TaskChatGlyph id={chatId} />
     </TaskLinksProvider>
   );
 }
 
 function TaskChatGlyph({ id }: { id: string }) {
   const link = useTaskLink(id);
-  // Nothing while it is read, or for a chat that is no task: the name alone.
   return link.state === "found" ? (
     <TaskGlyph status={link.task} tone="muted" className="size-3.5" />
-  ) : null;
+  ) : (
+    <MessageSquare className="size-3.5" />
+  );
 }
 
 interface ToolWorkspaceProps {
+  /** Every tab of the row, saved and view state, each with its `order`. */
   placements: WidgetPlacement[];
   view: ToolView;
   selectTool: (id: string) => void;
   setCollapsed: (collapsed: boolean) => void;
   addWidget: (type: WidgetType, targetId?: string) => void;
   removeWidget: (id: string) => void;
+  /**
+   * Opens the one tab of view-state kind `type` on `targetId`, in its place
+   * when it is open and at the row's end when not, and chooses it unless
+   * `activate` is false.
+   */
+  openTab: (type: ViewTabType, targetId?: string, activate?: boolean) => void;
+  /** Closes the tab of view-state kind `type`. */
+  closeTab: (type: ViewTabType) => void;
+  /** A saved tab's name. */
   label: (widget: WidgetPlacement) => string;
+  /** A saved tab's icon. */
   icon: (widget: WidgetPlacement) => ReactNode;
+  /** A saved tab's body. */
   content: (widget: WidgetPlacement, dragging: boolean) => ReactNode;
   /** Standalone page showing the same surface, or null when there is none. */
   fullHref: (widget: WidgetPlacement) => string | null;
   /** Fires just before the full-page link can be followed, to refresh it. */
   onOpenIntent?: (widget: WidgetPlacement) => void;
-  /** The store's count of explicit app activations; a change leaves the Trace tab. */
+  /**
+   * The store's count of explicit activations. One that chooses a view-state
+   * tab over a collapsed pane holds the pane open.
+   */
   activations?: number;
   /**
-   * Draws task chat `chatId` in the Tasks tab; `onGone` closes it when the
-   * chat is not found. Without it a task chat opens as its own page.
+   * Draws chat `chatId` in the Chat tab; `onGone` closes it when the chat is
+   * not found. Without it a task chat opens as its own page.
    */
   taskChat?: (chatId: string, onGone: () => void) => ReactNode;
   children: ReactNode;
@@ -215,6 +229,8 @@ export function ToolWorkspace({
   setCollapsed,
   addWidget,
   removeWidget,
+  openTab,
+  closeTab,
   label,
   icon,
   content,
@@ -234,70 +250,90 @@ export function ToolWorkspace({
   const [strip, setStrip] = useState<HTMLDivElement | null>(null);
   const [stripWidth, setStripWidth] = useState<number | null>(null);
 
-  // The Trace tab is view state, not layout: it lives here, never reaches
-  // `use-free-cells`, and so is not saved with the session. Selecting it leaves
-  // the store's `activeId` alone, so the app tab that was active before is
-  // still the one the store holds, and closing the Trace tab restores it by
-  // clearing `selected`.
+  // The row is one list in the store, in the order the tabs opened, with one
+  // chosen tab. Saved tabs (apps, Browser, Projects) are the chat's layout.
+  // View-state tabs (Chat, Trace, Tasks, Outputs) sit in the same list but
+  // never reach storage. docs/domains/chats.md#side-panel
   //
-  // The pane's expansion is view state too. The store's `collapsed` is saved per
-  // session and written through the module-global active session, so a trace
-  // must never write it: a write could land on another session after a switch,
-  // and a reload would bring back a pane that nothing fills. Instead, a trace
-  // opened over a collapsed pane sets `holdsOpen`, and the pane renders
-  // open while the tab exists. Ending the trace clears the flag, and the pane
-  // falls back to the session's stored state: a collapsed pane is collapsed
-  // again, an open pane stays open on its previous app tab.
+  // The pane's expansion is saved per session and written through the
+  // module-global active session, so choosing a view-state tab never writes
+  // it: a write could land on another session after a switch, and a reload
+  // would bring back a pane that nothing fills. Instead, a view-state tab
+  // chosen over a collapsed pane sets `holdsOpen`, and the pane renders open
+  // while any view-state tab is open. When the last one closes the pane falls
+  // back to the session's stored state.
   // - The pane's collapse button clears the flag and collapses for real. The
-  //   tab stays, and expanding shows it again.
-  // - Choosing an app tab or adding an app expands the pane for real, through
-  //   the store, because the user has moved on to the pane. The flag is then
-  //   redundant and clears, so the app stays visible after the trace closes.
-  //
-  // The Tasks tab, and the Chat tab beside it, are the same kind of tab: view
-  // state, never saved, at most one each. So is the Outputs tab, which opens a
-  // file in the list's place. At most one built-in tab is selected,
-  // and a built-in tab opened over a collapsed pane holds it open with the
-  // same flag, until the last of them closes.
-  const [trace, setTrace] = useState<{ owner: string; streaming: boolean } | null>(null);
-  const [selected, setSelected] = useState<BuiltinTab | null>(null);
-  // The Concierge chat whose task list the tab shows; null while it is not open.
-  const [tasksChatId, setTasksChatId] = useState<string | null>(null);
-  const tasksOpen = tasksChatId !== null;
-  // The task chat the Chat tab shows, the one opened last; null while there
-  // is none, and then the tab is not there. View state, like the Tasks tab.
-  const [taskChatId, setTaskChatId] = useState<string | null>(null);
-  // The name the task chat had where it was opened, for the tab until its own is read.
-  const [openedName, setOpenedName] = useState("");
-  const chatOpen = taskChatId !== null;
-  // The tab is named for its task chat, and follows a rename. Until the name
-  // is read it takes the one it was opened with, and with neither it says Chat.
+  //   tabs stay, and expanding shows them again.
+  // - Choosing a saved tab or adding an app expands the pane for real, through
+  //   the store. The flag is then redundant and clears.
+  const sorted = [...placements].sort((a, b) => a.order - b.order);
+  const tabOf = (type: ViewTabType) => sorted.find((tab) => tab.type === type);
+  const traceTab = tabOf("trace");
+  const tasksTab = tabOf("tasks");
+  const chatTab = tabOf("chat");
+  const outputsTab = tabOf("outputs");
+  const tasksChatId = tasksTab?.targetId ?? null;
+  const taskChatId = chatTab?.targetId ?? null;
+  const activeTab = sorted.find((tab) => tab.id === view.activeId);
+  const activeType = activeTab?.type;
+  const activeViewTab = activeTab !== undefined && !isSavedTab(activeTab);
+  const viewTabOpen = sorted.some((tab) => !isSavedTab(tab));
+
+  const [traceStreaming, setTraceStreaming] = useState(false);
+  // What the Chat tab was opened with: its owner, whose task links give its
+  // status mark, and its name until its own is read. Only for chat `chatId`.
+  const [chatMeta, setChatMeta] = useState<{ chatId: string; ownerId?: string; name: string }>({
+    chatId: "",
+    name: "",
+  });
+  const chatOpenedWith = chatMeta.chatId === taskChatId ? chatMeta : null;
+  // The tab is named for its chat, and follows a rename. Until the name is
+  // read it takes the one it was opened with, and with neither it says Chat.
   const taskChatNames = useSessionNames(taskChatId ? [taskChatId] : []);
   const taskChatLabel =
     (taskChatId ? taskChatNames.get(taskChatId) : undefined) ||
-    openedName.trim() ||
+    chatOpenedWith?.name.trim() ||
     t("chat.taskChatTab");
-  // The chat whose outputs the tab shows, and the output it was opened on.
-  const [outputsTarget, setOutputsTarget] = useState<{
-    chatId: string;
+  // The output the Outputs tab was opened on, and whether its chat is a
+  // Concierge chat whose list grows as its task chats work.
+  const [outputsSelection, setOutputsSelection] = useState<{
     outputId: string | null;
     /** Counts each opening, so opening the same output again chooses it again. */
     seq: number;
     taskChats: boolean;
-  } | null>(null);
-  const outputsOpen = outputsTarget !== null;
+  }>({ outputId: null, seq: 0, taskChats: false });
   // The tab row's place for the chosen tab's own buttons: the tab is its header.
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [holdsOpen, setHoldsOpen] = useState(false);
   const traceOwnerRef = useRef<string | null>(null);
   const traceCloseRef = useRef<(() => void) | null>(null);
-  const latest = useRef({ view, setCollapsed });
-  latest.current = { view, setCollapsed };
+  const latest = useRef({ view, setCollapsed, hasTrace: traceTab !== undefined });
+  latest.current = { view, setCollapsed, hasTrace: traceTab !== undefined };
 
-  const reveal = useCallback(() => {
-    if (latest.current.view.collapsed) setHoldsOpen(true);
-    setSelected("trace");
+  // A view-state tab chosen over a collapsed pane holds it open. Each
+  // activation checks again, even of the tab already chosen, and nothing else
+  // does: collapsing the pane for real must not open it again.
+  useLayoutEffect(() => {
+    if (activeViewTab && view.collapsed) setHoldsOpen(true);
+  }, [activations, view.activeId]);
+
+  // A real expansion supersedes the hold.
+  useEffect(() => {
+    if (!view.collapsed) setHoldsOpen(false);
+  }, [view.collapsed]);
+
+  // The hold ends with the last view-state tab: the pane falls back to the
+  // session's stored state.
+  useEffect(() => {
+    if (!viewTabOpen) setHoldsOpen(false);
+  }, [viewTabOpen]);
+  const open = !view.collapsed || (viewTabOpen && holdsOpen);
+  const setPaneCollapsed = useCallback((collapsed: boolean) => {
+    setHoldsOpen(false);
+    latest.current.setCollapsed(collapsed);
   }, []);
+
+  const reveal = useCallback(() => openTab("trace"), [openTab]);
 
   const setTraceTab = useCallback(
     (owner: string, tab: ToolTraceTab | null) => {
@@ -305,8 +341,8 @@ export function ToolWorkspace({
         if (traceOwnerRef.current !== owner) return;
         traceOwnerRef.current = null;
         traceCloseRef.current = null;
-        setSelected((current) => (current === "trace" ? null : current));
-        setTrace(null);
+        setTraceStreaming(false);
+        closeTab("trace");
         return;
       }
       const previousOwner = traceOwnerRef.current;
@@ -314,52 +350,16 @@ export function ToolWorkspace({
       traceOwnerRef.current = owner;
       traceCloseRef.current = tab.onClose;
       if (previousOwner !== owner) previousClose?.();
-      setTrace((prev) =>
-        prev && prev.owner === owner && prev.streaming === tab.streaming
-          ? prev
-          : { owner, streaming: tab.streaming },
-      );
-      if (previousOwner === null) reveal();
+      setTraceStreaming(tab.streaming);
+      if (previousOwner === null || !latest.current.hasTrace) openTab("trace");
     },
-    [reveal],
+    [openTab, closeTab],
   );
 
-  // Only the user's own choice of an app deselects the Trace tab: a tab or
-  // picker here, or an explicit activation elsewhere (a chat link), which the
-  // store counts. Store-side changes, such as an agent re-placing the active
-  // app under a new id or a background app closing, move `view.activeId`
-  // without the user asking to leave the trace, so they never touch it.
-  useEffect(() => {
-    if (activations !== undefined) setSelected(null);
-  }, [activations]);
-
-  function addAndShow(type: WidgetType, targetId?: string) {
-    setSelected(null);
-    addWidget(type, targetId);
-  }
-
-  // A real expansion supersedes the hold.
-  useEffect(() => {
-    if (!view.collapsed) setHoldsOpen(false);
-  }, [view.collapsed]);
-
-  const builtinOpen = trace !== null || tasksOpen || chatOpen || outputsOpen;
-  // The hold ends with the last built-in tab: the pane falls back to the
-  // session's stored state.
-  useEffect(() => {
-    if (!builtinOpen) setHoldsOpen(false);
-  }, [builtinOpen]);
-  const open = !view.collapsed || (builtinOpen && holdsOpen);
-  const setPaneCollapsed = useCallback((collapsed: boolean) => {
-    setHoldsOpen(false);
-    latest.current.setCollapsed(collapsed);
-  }, []);
-
-  const traceActive = trace !== null && selected === "trace";
-  const tasksActive = tasksOpen && selected === "tasks";
-  const chatActive = chatOpen && selected === "chat";
-  const outputsActive = outputsOpen && selected === "outputs";
-  const builtinActive = traceActive || tasksActive || chatActive || outputsActive;
+  const traceActive = activeType === "trace";
+  const tasksActive = activeType === "tasks";
+  const chatActive = activeType === "chat";
+  const outputsActive = activeType === "outputs";
   const traceActions = traceActive && open ? actions : null;
   const traceHost = useMemo<ToolTraceHost>(
     () => ({
@@ -372,37 +372,25 @@ export function ToolWorkspace({
     }),
     [outlet, traceActions, open, setPaneCollapsed, reveal, setTraceTab],
   );
-  const sorted = [...placements].sort((a, b) => a.order - b.order);
-  const hasTabs = sorted.length > 0 || builtinOpen;
+  const hasTabs = sorted.length > 0;
   const compact = width < COMPACT_WIDTH;
-  const showTasks = useCallback((chatId: string) => {
-    if (latest.current.view.collapsed) setHoldsOpen(true);
-    setTasksChatId(chatId);
-    setSelected("tasks");
-  }, []);
-  // The Tasks tab's own close leaves the Chat tab beside it.
-  const closeTasksTab = useCallback(() => {
-    setTasksChatId(null);
-    setSelected((current) => (current === "tasks" ? null : current));
-  }, []);
-  const closeTaskChat = useCallback(() => {
-    setTaskChatId(null);
-    setSelected((current) => (current === "chat" ? null : current));
-  }, []);
-  // The Concierge chat going takes both tabs with it.
+  const showTasks = useCallback((chatId: string) => openTab("tasks", chatId), [openTab]);
+  const closeTaskChat = useCallback(() => closeTab("chat"), [closeTab]);
+  // The Concierge chat going takes the Tasks tab and the Chat tab with it.
   const hideTasks = useCallback(() => {
-    closeTasksTab();
-    closeTaskChat();
-  }, [closeTasksTab, closeTaskChat]);
-  // A task chat opens in the Chat tab beside the Tasks tab, in place of the
-  // one it showed: the tab holds the task chat opened last.
-  const openTask = useCallback((chatId: string, id: string, name = "") => {
-    if (latest.current.view.collapsed) setHoldsOpen(true);
-    setTasksChatId(chatId);
-    setTaskChatId(id);
-    setOpenedName(name);
-    setSelected("chat");
-  }, []);
+    closeTab("tasks");
+    closeTab("chat");
+  }, [closeTab]);
+  // A task chat opens in the Chat tab, in place of the chat it showed, with
+  // its Concierge chat's Tasks tab open too.
+  const openTask = useCallback(
+    (chatId: string, id: string, name = "") => {
+      setChatMeta({ chatId: id, ownerId: chatId, name });
+      openTab("tasks", chatId, false);
+      openTab("chat", id);
+    },
+    [openTab],
+  );
   const chatActions = chatActive && open ? actions : null;
   const taskChatInPane = useMemo(
     () => ({ active: chatActive && open, onClose: closeTaskChat, actions: chatActions }),
@@ -423,34 +411,23 @@ export function ToolWorkspace({
   );
   const showOutputs = useCallback(
     (chatId: string, outputId?: string, options?: OutputsTabOptions) => {
-      if (latest.current.view.collapsed) setHoldsOpen(true);
-      setOutputsTarget((prev) => ({
-        chatId,
+      setOutputsSelection((prev) => ({
         outputId: outputId ?? null,
-        seq: (prev?.seq ?? 0) + 1,
+        seq: prev.seq + 1,
         taskChats: options?.taskChats === true,
       }));
-      setSelected("outputs");
+      openTab("outputs", chatId);
     },
-    [],
+    [openTab],
   );
-  const hideOutputs = useCallback(() => {
-    setOutputsTarget(null);
-    setSelected((current) => (current === "outputs" ? null : current));
-  }, []);
+  const hideOutputs = useCallback(() => closeTab("outputs"), [closeTab]);
   // The tab's own close settles a file being edited in it first.
   const outputsLeaveGuard: LeaveGuard = useRef(null);
-  const closeOutputsTab = useCallback(
-    () => leaveEditor(outputsLeaveGuard, hideOutputs),
-    [hideOutputs],
-  );
   const outputsHost = useMemo<ToolOutputsHost>(
     () => ({ active: outputsActive && open, compact, show: showOutputs, hide: hideOutputs }),
     [outputsActive, open, compact, showOutputs, hideOutputs],
   );
-  const activeWidget = builtinActive
-    ? undefined
-    : sorted.find((widget) => widget.id === view.activeId);
+  const activeWidget = activeTab && isSavedTab(activeTab) ? activeTab : undefined;
   const activeHref = activeWidget ? fullHref(activeWidget) : null;
   const available = Math.max(0, width - SEPARATOR_WIDTH);
   const chatWidth = Math.max(
@@ -482,10 +459,10 @@ export function ToolWorkspace({
     chrome: 0,
   });
   const [measure, setMeasure] = useState<HTMLDivElement | null>(null);
-  // Both sides are measured the same way, from what a tab holds: its name and
-  // its own dots. The chrome is a drawn tab less all it holds, so it is the
-  // same whichever tab is drawn; were it read with one tab's dot in it, the
-  // tabs that fit would change it, and it them, without end.
+  // Both sides are measured the same way, from what a tab holds: its icon,
+  // name and own dots. The chrome is a drawn tab less all it holds, so it is
+  // the same whichever tab is drawn; were it read with one tab's dot in it,
+  // the tabs that fit would change it, and it them, without end.
   useLayoutEffect(() => {
     if (!measure) return;
     const names: Record<string, number> = {};
@@ -507,44 +484,54 @@ export function ToolWorkspace({
   // window has one row on top. The header there is as wide as the panel.
   const inTitlebar = useSlotOutlet(TITLEBAR_END_SLOT);
   const toolsWidth = compact ? width : Math.max(0, width - chatWidth - SEPARATOR_WIDTH);
+
+  // Each tab's name and icon. The strip, its menu and the measuring row all
+  // draw a tab from these, so a tab looks the same wherever it shows.
+  function tabLabel(tab: WidgetPlacement): string {
+    switch (tab.type) {
+      case "trace":
+        return tActivity("trace.drawer.title");
+      case "tasks":
+        return t("chat.tasksTab");
+      case "chat":
+        return taskChatLabel;
+      case "outputs":
+        return tChat("outputs.title");
+      default:
+        return label(tab);
+    }
+  }
+  function tabIcon(tab: WidgetPlacement): ReactNode {
+    switch (tab.type) {
+      case "trace":
+        return <ListTree className="size-3.5" />;
+      case "tasks":
+        return <ListChecks className="size-3.5" />;
+      case "chat":
+        return tab.targetId ? (
+          <ChatTabIcon ownerId={chatOpenedWith?.ownerId} chatId={tab.targetId} />
+        ) : (
+          <MessageSquare className="size-3.5" />
+        );
+      case "outputs":
+        return <FileOutput className="size-3.5" />;
+      default:
+        return icon(tab);
+    }
+  }
+  // Which tabs carry a dot after their name: the trace while it streams, a
+  // saved tab with an update.
+  const unread = (tab: WidgetPlacement) => view.unreadIds.includes(tab.id);
+  const dotted = (tab: WidgetPlacement) => (tab.type === "trace" && traceStreaming) || unread(tab);
+
   // The tabs keep the `Tabs` root's context through the portal, but not its
   // CSS group, so the list states its full height itself. The kit's own list
   // height is shorter than a tab, so inside the group the list takes the row's
   // height too, or it would clip the tabs. The strip never scrolls: tabs that
-  // do not fit at their minimum width leave it, and the all-tools menu lists
+  // do not fit at their minimum width leave it, and the all-tabs menu lists
   // them. The same `header` renders in the title bar, so both share this.
-  const tabIds = [
-    ...(trace ? [TRACE_TAB_ID] : []),
-    ...(tasksOpen ? [TASKS_TAB_ID] : []),
-    ...(chatOpen ? [CHAT_TAB_ID] : []),
-    ...(outputsOpen ? [OUTPUTS_TAB_ID] : []),
-    ...sorted.map((widget) => widget.id),
-  ];
-  const builtinTabId = traceActive
-    ? TRACE_TAB_ID
-    : tasksActive
-      ? TASKS_TAB_ID
-      : chatActive
-        ? CHAT_TAB_ID
-        : outputsActive
-          ? OUTPUTS_TAB_ID
-          : null;
-  const activeTabId = builtinTabId ?? view.activeId ?? null;
-  // Each tab's name, which the measuring row below draws for every tab, the
-  // ones in the menu too, so the strip knows each tab's own width.
-  // Which tabs carry a dot after their name: the trace while it streams, an
-  // app with an update.
-  const tabDots = new Set([
-    ...(trace?.streaming ? [TRACE_TAB_ID] : []),
-    ...sorted.filter((widget) => view.unreadIds.includes(widget.id)).map((widget) => widget.id),
-  ]);
-  const tabLabels: Record<string, string> = {
-    ...(trace ? { [TRACE_TAB_ID]: tActivity("trace.drawer.title") } : {}),
-    ...(tasksOpen ? { [TASKS_TAB_ID]: t("chat.tasksTab") } : {}),
-    ...(chatOpen ? { [CHAT_TAB_ID]: taskChatLabel } : {}),
-    ...(outputsOpen ? { [OUTPUTS_TAB_ID]: tChat("outputs.title") } : {}),
-    ...Object.fromEntries(sorted.map((widget) => [widget.id, label(widget)])),
-  };
+  const tabIds = sorted.map((tab) => tab.id);
+  const activeTabId = activeTab?.id ?? null;
   const shownIds = new Set(
     fitTabs(tabIds, activeTabId, stripWidth, (id) =>
       tabWidths.names[id]
@@ -563,54 +550,22 @@ export function ToolWorkspace({
           aria-label={t("chat.tools")}
           className="h-full min-w-0 flex-1 justify-start overflow-hidden group-data-horizontal/tabs:h-full p-0"
         >
-          {trace && shownIds.has(TRACE_TAB_ID) && (
-            <ToolTab
-              id={TRACE_TAB_ID}
-              label={tActivity("trace.drawer.title")}
-              active={traceActive}
-              liveLabel={trace.streaming ? tActivity("trace.drawer.live") : undefined}
-              onClose={() => traceCloseRef.current?.()}
-            />
-          )}
-          {tasksOpen && shownIds.has(TASKS_TAB_ID) && (
-            <ToolTab
-              id={TASKS_TAB_ID}
-              label={t("chat.tasksTab")}
-              active={tasksActive}
-              onClose={closeTasksTab}
-            />
-          )}
-          {chatOpen && shownIds.has(CHAT_TAB_ID) && (
-            <ToolTab
-              id={CHAT_TAB_ID}
-              label={taskChatLabel}
-              mark={
-                tasksChatId && taskChatId ? (
-                  <TaskChatMark chatId={tasksChatId} taskChatId={taskChatId} />
-                ) : undefined
-              }
-              active={chatActive}
-              onClose={closeTaskChat}
-            />
-          )}
-          {outputsOpen && shownIds.has(OUTPUTS_TAB_ID) && (
-            <ToolTab
-              id={OUTPUTS_TAB_ID}
-              label={tChat("outputs.title")}
-              active={outputsActive}
-              onClose={closeOutputsTab}
-            />
-          )}
           {sorted
-            .filter((widget) => shownIds.has(widget.id))
-            .map((widget) => (
+            .filter((tab) => shownIds.has(tab.id))
+            .map((tab) => (
               <ToolTab
-                key={widget.id}
-                id={widget.id}
-                label={label(widget)}
-                active={!builtinActive && widget.id === view.activeId}
-                unread={view.unreadIds.includes(widget.id)}
-                onClose={() => closeTab(widget.id)}
+                key={tab.id}
+                id={tab.id}
+                label={tabLabel(tab)}
+                icon={tabIcon(tab)}
+                active={tab.id === activeTabId}
+                unread={unread(tab)}
+                liveLabel={
+                  tab.type === "trace" && traceStreaming
+                    ? tActivity("trace.drawer.live")
+                    : undefined
+                }
+                onClose={() => closeTabById(tab)}
               />
             ))}
         </TabsList>
@@ -637,7 +592,7 @@ export function ToolWorkspace({
         </Button>
       )}
       {chatActive && taskChatId && (
-        // The task chat as its own page, in a new browser tab, as an app's opens.
+        // The chat as its own page, in a new browser tab, as an app's opens.
         <Button asChild variant="ghost" size="icon-sm">
           <a
             href={`/chat/${encodeURIComponent(taskChatId)}`}
@@ -676,35 +631,11 @@ export function ToolWorkspace({
             )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {trace && (
-              <DropdownMenuItem onSelect={() => pickTab(TRACE_TAB_ID)}>
-                <ListTree className="size-3.5" />
-                {tActivity("trace.drawer.title")}
-              </DropdownMenuItem>
-            )}
-            {tasksOpen && (
-              <DropdownMenuItem onSelect={() => pickTab(TASKS_TAB_ID)}>
-                <ListChecks className="size-3.5" />
-                {t("chat.tasksTab")}
-              </DropdownMenuItem>
-            )}
-            {chatOpen && (
-              <DropdownMenuItem onSelect={() => pickTab(CHAT_TAB_ID)}>
-                <MessageSquare className="size-3.5" />
-                {taskChatLabel}
-              </DropdownMenuItem>
-            )}
-            {outputsOpen && (
-              <DropdownMenuItem onSelect={() => pickTab(OUTPUTS_TAB_ID)}>
-                <FileOutput className="size-3.5" />
-                {tChat("outputs.title")}
-              </DropdownMenuItem>
-            )}
-            {sorted.map((widget) => (
-              <DropdownMenuItem key={widget.id} onSelect={() => pickTab(widget.id)}>
-                {icon(widget)}
-                {label(widget)}
-                {view.unreadIds.includes(widget.id) && (
+            {sorted.map((tab) => (
+              <DropdownMenuItem key={tab.id} onSelect={() => selectTool(tab.id)}>
+                {tabIcon(tab)}
+                {tabLabel(tab)}
+                {unread(tab) && (
                   <span className="ml-auto text-aux text-muted-foreground">
                     {t("chat.toolUpdated")}
                   </span>
@@ -715,7 +646,7 @@ export function ToolWorkspace({
         </DropdownMenu>
       )}
       {hasTabs && (
-        <WidgetPicker onSelect={addAndShow} placements={placements}>
+        <WidgetPicker onSelect={addWidget} placements={placements}>
           <IconButton size="sm" data-coach="add-widget" label={t("chat.add")} icon={<Plus />} />
         </WidgetPicker>
       )}
@@ -729,15 +660,6 @@ export function ToolWorkspace({
       />
     </>
   );
-
-  function pickTab(id: string) {
-    if (id === TRACE_TAB_ID) return setSelected("trace");
-    if (id === TASKS_TAB_ID) return setSelected("tasks");
-    if (id === CHAT_TAB_ID) return setSelected("chat");
-    if (id === OUTPUTS_TAB_ID) return setSelected("outputs");
-    setSelected(null);
-    selectTool(id);
-  }
 
   function changeRatio(next: number) {
     const constrained = Math.max(0.2, Math.min(0.8, next));
@@ -754,20 +676,41 @@ export function ToolWorkspace({
   });
   const resizing = edge.resizing;
 
-  function closeTab(id: string) {
+  // A tab's close button and Delete key. The trace closes in the chat that
+  // owns it, and a file being edited in Outputs is settled first.
+  function closeTabById(tab: WidgetPlacement) {
     const focused = document.activeElement;
     const restoreFocus =
       focused instanceof Element &&
       rootRef.current?.contains(focused) &&
       (focused.closest('[role="tablist"]') || focused.closest('[role="tabpanel"]'));
-    removeWidget(id);
-    if (restoreFocus)
-      requestAnimationFrame(() => {
-        const target =
-          rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
-          rootRef.current?.querySelector<HTMLElement>('[data-coach="add-widget"]');
-        target?.focus();
-      });
+    const done = () => {
+      if (restoreFocus)
+        requestAnimationFrame(() => {
+          const target =
+            rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+            rootRef.current?.querySelector<HTMLElement>('[data-coach="add-widget"]');
+          target?.focus();
+        });
+    };
+    switch (tab.type) {
+      case "trace":
+        if (traceCloseRef.current) traceCloseRef.current();
+        else closeTab("trace");
+        return done();
+      case "outputs":
+        return leaveEditor(outputsLeaveGuard, () => {
+          hideOutputs();
+          done();
+        });
+      case "tasks":
+      case "chat":
+        closeTab(tab.type);
+        return done();
+      default:
+        removeWidget(tab.id);
+        return done();
+    }
   }
 
   return (
@@ -778,18 +721,22 @@ export function ToolWorkspace({
         className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
         style={{ "--rome-chat-col": open && !compact ? `${chatWidth}px` : "100%" } as CSSProperties}
       >
-        {/* Every tab's name at the strip's type, out of sight, for its width. */}
+        {/* Every tab's icon and name at the strip's type, out of sight, for its width. */}
         <div
           ref={setMeasure}
           aria-hidden
           className="pointer-events-none invisible absolute top-0 left-0 flex"
         >
-          {Object.entries(tabLabels).map(([id, name]) => (
-            // As a tab's trigger holds it: the name, then its dot.
-            <span key={id} data-measure-tab={id} className="flex gap-1 text-ui whitespace-nowrap">
-              {id === CHAT_TAB_ID ? <span className="size-3.5 shrink-0" /> : null}
-              <span data-measure-label>{name}</span>
-              {tabDots.has(id) ? <span className="size-1.5 shrink-0" /> : null}
+          {sorted.map((tab) => (
+            // As a tab's trigger holds it: the icon, the name, then its dot.
+            <span
+              key={tab.id}
+              data-measure-tab={tab.id}
+              className="flex gap-1 text-ui whitespace-nowrap"
+            >
+              <span className="size-3.5 shrink-0" />
+              <span data-measure-label>{tabLabel(tab)}</span>
+              {dotted(tab) ? <span className="size-1.5 shrink-0" /> : null}
             </span>
           ))}
         </div>
@@ -816,8 +763,8 @@ export function ToolWorkspace({
           />
         )}
         <Tabs
-          value={builtinTabId ?? view.activeId ?? ""}
-          onValueChange={pickTab}
+          value={activeTabId ?? ""}
+          onValueChange={selectTool}
           activationMode="automatic"
           className="min-h-0 min-w-0 flex-1 gap-0 bg-background"
           style={{ display: open ? undefined : "none" }}
@@ -839,7 +786,7 @@ export function ToolWorkspace({
             </div>
           )}
           <div className="relative min-h-0 flex-1">
-            {placements.length === 0 && !builtinActive && (
+            {!hasTabs && (
               <EmptyState className="h-full" role="region">
                 <EmptyStateIcon>
                   <LayoutGrid />
@@ -847,7 +794,7 @@ export function ToolWorkspace({
                 <EmptyStateTitle>{t("chat.emptyAppsTitle")}</EmptyStateTitle>
                 <EmptyStateDescription>{t("chat.emptyAppsDescription")}</EmptyStateDescription>
                 <EmptyStateAction>
-                  <WidgetPicker onSelect={addAndShow} placements={placements}>
+                  <WidgetPicker onSelect={addWidget} placements={placements}>
                     <Button data-coach="add-widget" variant="outline">
                       <Plus data-icon="inline-start" />
                       {t("chat.add")}
@@ -858,17 +805,18 @@ export function ToolWorkspace({
             )}
             {/* Moving an iframe's DOM node reloads it. Keep content in a stable
               order when loading a saved layout. */}
-            {[...placements]
+            {sorted
+              .filter(isSavedTab)
               .sort((a, b) => a.id.localeCompare(b.id))
               .map((widget) => (
                 <TabsContent
                   key={widget.id}
                   value={widget.id}
                   forceMount
-                  inert={builtinActive || widget.id !== view.activeId}
-                  aria-hidden={builtinActive || widget.id !== view.activeId}
+                  inert={widget.id !== activeTabId}
+                  aria-hidden={widget.id !== activeTabId}
                   style={{
-                    display: !builtinActive && widget.id === view.activeId ? undefined : "none",
+                    display: widget.id === activeTabId ? undefined : "none",
                   }}
                   className="absolute inset-0 overflow-auto overscroll-y-contain pb-safe md:pb-0"
                 >
@@ -877,13 +825,13 @@ export function ToolWorkspace({
               ))}
             {/* Kept mounted while the trace exists, and hidden with `visibility`
             rather than `display`, so its scroll position and live following
-            survive switching to an app tab. `display: none` would reset the
+            survive switching to another tab. `display: none` would reset the
             scroller. The panel is absolutely positioned, so hiding it takes
             no layout space, and a hidden element takes no pointer events. The
             trace's owner portals its body into the outlet. */}
-            {trace && (
+            {traceTab && (
               <TabsContent
-                value={TRACE_TAB_ID}
+                value={traceTab.id}
                 forceMount
                 inert={!traceActive}
                 aria-hidden={!traceActive}
@@ -893,9 +841,9 @@ export function ToolWorkspace({
                 <div ref={setOutlet} className="flex h-full min-h-0 flex-col" />
               </TabsContent>
             )}
-            {tasksOpen && (
+            {tasksTab && (
               <TabsContent
-                value={TASKS_TAB_ID}
+                value={tasksTab.id}
                 forceMount
                 inert={!tasksActive}
                 aria-hidden={!tasksActive}
@@ -914,9 +862,9 @@ export function ToolWorkspace({
                 ) : null}
               </TabsContent>
             )}
-            {taskChatId !== null && taskChat && (
+            {chatTab && taskChatId !== null && taskChat && (
               <TabsContent
-                value={CHAT_TAB_ID}
+                value={chatTab.id}
                 forceMount
                 inert={!chatActive}
                 aria-hidden={!chatActive}
@@ -931,7 +879,7 @@ export function ToolWorkspace({
                   key={taskChatId}
                   data-task-chat-pane={taskChatId}
                   className="flex h-full min-h-0 flex-col"
-                  // The tab is the task chat's header, so what clears a chat's
+                  // The tab is the chat's header, so what clears a chat's
                   // floating header clears only a step here.
                   style={{ "--rome-concierge-header-offset": "0.75rem" } as CSSProperties}
                 >
@@ -941,9 +889,9 @@ export function ToolWorkspace({
                 </div>
               </TabsContent>
             )}
-            {outputsTarget && (
+            {outputsTab?.targetId && (
               <TabsContent
-                value={OUTPUTS_TAB_ID}
+                value={outputsTab.id}
                 forceMount
                 inert={!outputsActive}
                 aria-hidden={!outputsActive}
@@ -951,15 +899,15 @@ export function ToolWorkspace({
                 className="absolute inset-0 overflow-hidden"
               >
                 <OutputsPanel
-                  key={outputsTarget.chatId}
-                  chatId={outputsTarget.chatId}
-                  selectedId={outputsTarget.outputId}
-                  selectionSeq={outputsTarget.seq}
+                  key={outputsTab.targetId}
+                  chatId={outputsTab.targetId}
+                  selectedId={outputsSelection.outputId}
+                  selectionSeq={outputsSelection.seq}
                   leaveGuard={outputsLeaveGuard}
-                  taskChats={outputsTarget.taskChats}
+                  taskChats={outputsSelection.taskChats}
                   onOpenTaskChat={
-                    outputsTarget.taskChats && canOpenTask
-                      ? (id, name) => openTask(outputsTarget.chatId, id, name)
+                    outputsSelection.taskChats && canOpenTask
+                      ? (id, name) => openTask(outputsTab.targetId!, id, name)
                       : undefined
                   }
                 />

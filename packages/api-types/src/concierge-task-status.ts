@@ -5,7 +5,7 @@
 // Server, web and iOS read it through `taskStatus`, as they read a chat's
 // activity through `conciergeActivity`. docs/domains/chats.md#task
 
-import type { ConciergeMessageStatus, ConciergeTaskState } from "./concierge.js";
+import type { ConciergeMessageStatus } from "./concierge.js";
 
 /** The four states a task is in, one at a time. */
 export const CONCIERGE_TASK_STATUSES = ["needs_you", "active", "later", "ended"] as const;
@@ -81,27 +81,6 @@ export function taskStatus(
   return { status: "ended", endReason: "done" };
 }
 
-/**
- * The state an app from before derived status reads, mapped from the status
- * so it keeps showing the task right: a task that ended other than done reads
- * as dropped.
- */
-export function legacyTaskState({
-  status,
-  endReason,
-}: ConciergeTaskStatusResult): ConciergeTaskState {
-  switch (status) {
-    case "needs_you":
-      return "needs_user";
-    case "active":
-      return "doing";
-    case "later":
-      return "watching";
-    default:
-      return endReason === "done" ? "done" : "dropped";
-  }
-}
-
 const STATUSES = new Set<string>(CONCIERGE_TASK_STATUSES);
 const END_REASONS = new Set<string>(CONCIERGE_TASK_END_REASONS);
 
@@ -122,31 +101,6 @@ export function parseTaskStatus(status: unknown, endReason: unknown): ConciergeT
         ? (endReason as ConciergeTaskEndReason)
         : "done",
   };
-}
-
-/**
- * A task row's status as a client reads it: the status Rome sent, read with
- * {@link parseTaskStatus}, or, from a server before it, mapped from the state.
- */
-export function taskStatusOfDto(task: {
-  state: ConciergeTaskState;
-  status?: unknown;
-  endReason?: unknown;
-}): ConciergeTaskStatusResult {
-  if (task.status !== undefined) return parseTaskStatus(task.status, task.endReason);
-  switch (task.state) {
-    case "needs_user":
-      return { status: "needs_you", endReason: null };
-    case "doing":
-      return { status: "active", endReason: null };
-    case "next":
-    case "watching":
-      return { status: "later", endReason: null };
-    case "dropped":
-      return { status: "ended", endReason: "stopped" };
-    default:
-      return { status: "ended", endReason: "done" };
-  }
 }
 
 /** What a guardian message's status follows from. */

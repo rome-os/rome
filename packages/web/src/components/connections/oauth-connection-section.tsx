@@ -93,6 +93,13 @@ export function OAuthConnectionSection({
   const githubAppInstallUrl = card.install?.url ?? null;
   const installations = card.install?.installations ?? null;
   const noRepositories = installations === 0;
+  // Installations that have not approved permissions the app asks for since:
+  // an owner of the account approves them on the installation's GitHub page.
+  const awaitingApproval = (card.install?.accounts ?? []).flatMap((account) =>
+    account.newPermissions?.length && account.settingsUrl
+      ? [{ ...account, settingsUrl: account.settingsUrl }]
+      : [],
+  );
   const githubAppInstallLink = (variant: "default" | "outline", size?: "sm") =>
     githubAppInstallUrl ? (
       <Button variant={variant} size={size} onClick={() => openAuthorizeUrl(githubAppInstallUrl)}>
@@ -403,8 +410,23 @@ export function OAuthConnectionSection({
             {t("connections.oauth.shopify.installNote")}
           </p>
         </div>
-      ) : noRepositories || githubAppInstallUrl ? (
+      ) : awaitingApproval.length > 0 || noRepositories || githubAppInstallUrl ? (
         <div className="space-y-2">
+          {awaitingApproval.map((account) => (
+            <div key={account.login} className="space-y-2">
+              <p className="text-ui text-warning-fg">
+                {t(
+                  account.organization
+                    ? "connections.oauth.githubApp.newPermissions.organization"
+                    : "connections.oauth.githubApp.newPermissions.personal",
+                  { login: account.login },
+                )}
+              </p>
+              <Button size="sm" onClick={() => openAuthorizeUrl(account.settingsUrl)}>
+                {t("connections.oauth.githubApp.newPermissions.review")}
+              </Button>
+            </div>
+          ))}
           {noRepositories && (
             <p className="text-ui text-warning-fg">
               {t("connections.oauth.githubApp.noRepositories")}

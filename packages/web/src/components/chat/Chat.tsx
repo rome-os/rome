@@ -2689,11 +2689,21 @@ export function Chat({
     );
   }, [isActiveSessionStreaming, currentSnapshot, buildLiveTraceTarget]);
 
-  // When the active stream ends, drop the live target so the persisted trace
-  // message (now in the feed) becomes the source of truth.
+  // When the active stream ends, the live trace becomes that turn's stored
+  // trace in place, so its tab stays where it is: a tab never closes by itself.
   useEffect(() => {
     if (isActiveSessionStreaming) return;
-    setTraceDrawerTarget((prev) => (prev?.kind === "live" ? null : prev));
+    setTraceDrawerTarget((prev) =>
+      prev?.kind === "live"
+        ? {
+            kind: "turn",
+            sessionId: prev.sessionId,
+            turnId: prev.turnId,
+            summary: prev.summary,
+            dumpHref: `/api/sessions/${encodeURIComponent(prev.sessionId)}/turns/${encodeURIComponent(prev.turnId)}/trace.json`,
+          }
+        : prev,
+    );
   }, [isActiveSessionStreaming]);
 
   // Clear drawer when switching sessions so we don't bleed one session's
@@ -3366,6 +3376,10 @@ export function Chat({
                         // The conversation talks in the chat itself, so a reply chain in focus closes first.
                         onVoiceStart={startVoiceInChat}
                         startChat={startSession ? startConversationChat : undefined}
+                        // Out of sight, a voice conversation here shows as the shell's line.
+                        voiceControlsHidden={
+                          composerHidden || taskList.sheetOpen || outputsPane.sheetOpen
+                        }
                         boxClassName="rounded-16 border border-border bg-surface/95 p-2 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80"
                         placeholder={chain.focus ? t("composer.placeholderInThread") : undefined}
                         onSend={handleComposerSend}

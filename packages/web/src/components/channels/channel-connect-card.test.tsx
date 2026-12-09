@@ -332,6 +332,33 @@ describe("ChannelConnectCard — config variations", () => {
     }
   });
 
+  it("shows the blurb detail line instead of a raw i18n key", () => {
+    stubFetch();
+    renderCard(
+      <ChannelConnectCard
+        config={CHANNEL_CONFIGS.discord_app}
+        slot={unconnected("bot")}
+        role="primary"
+        onRefresh={() => {}}
+      />,
+    );
+    expect(screen.getByText("Talk to Rome on Discord")).toBeTruthy();
+    expect(screen.getByText("Add it to a server, then @mention it.")).toBeTruthy();
+    expect(screen.queryByText(/blurbDetail/)).toBeNull();
+  });
+
+  it("has a Detail string in every language for each blurb it renders", () => {
+    // The card reads `${blurbKey}Detail`, so a grep for the key finds no user.
+    for (const lang of ["en", "zh-CN"]) {
+      for (const cfg of Object.values(CHANNEL_CONFIGS)) {
+        if (!cfg.blurbKey) continue;
+        expect(
+          i18n.exists(`${cfg.blurbKey}Detail`, { lng: lang, ns: "settings", fallbackLng: false }),
+        ).toBe(true);
+      }
+    }
+  });
+
   it("disconnects an account of a kind that takes no agent without asking", async () => {
     const fetchMock = stubFetch();
     renderCard(

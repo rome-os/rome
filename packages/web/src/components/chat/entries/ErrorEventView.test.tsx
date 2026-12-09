@@ -27,7 +27,7 @@ describe("ErrorEventView", () => {
 
     expect(screen.getByText("Rome 额度已用完")).toBeTruthy();
     expect(screen.getByRole("link", { name: /连接 AI/ }).getAttribute("href")).toBe(
-      "/settings/ai-tools",
+      "/settings/general",
     );
   });
 
@@ -46,7 +46,7 @@ describe("ErrorEventView", () => {
     expect(screen.getByText("Codex 尚未登录")).toBeTruthy();
     expect(screen.queryByText("Selected model provider is unavailable: Codex")).toBeNull();
     expect(screen.getByRole("link", { name: /前往登录/ }).getAttribute("href")).toBe(
-      "/settings/ai-tools",
+      "/settings/general",
     );
   });
 
@@ -64,7 +64,7 @@ describe("ErrorEventView", () => {
     expect(screen.getByText("重新连接 Claude")).toBeTruthy();
     expect(screen.queryByText("OAuth token revoked · Please run /login")).toBeNull();
     expect(screen.getByRole("link", { name: /重新连接/ }).getAttribute("href")).toBe(
-      "/settings/ai-tools",
+      "/settings/general",
     );
   });
 
@@ -82,7 +82,7 @@ describe("ErrorEventView", () => {
     expect(screen.getByText("所有已连接的 AI Provider 使用额度均已耗尽")).toBeTruthy();
     expect(screen.getByText("请登录其他账号，或等待使用额度重置。")).toBeTruthy();
     expect(screen.getByRole("link", { name: /打开 AI Tools/ }).getAttribute("href")).toBe(
-      "/settings/ai-tools",
+      "/settings/general",
     );
   });
 

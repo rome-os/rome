@@ -83,6 +83,36 @@ describe("connectionStatus — status vocabulary", () => {
     expect(status(null)).toEqual({ label: "Working", tone: "success" });
   });
 
+  it("Rome's GitHub App waiting on new permissions ⇒ amber Working, saying to approve them", () => {
+    const status = (newPermissions: string[] | null) =>
+      connectionStatus(
+        card({
+          service: "github_app",
+          slots: [slot("working")],
+          install: {
+            url: "https://github.com/apps/rome-os/installations/new",
+            installations: 1,
+            accounts: [
+              {
+                login: "rome-os",
+                allRepositories: true,
+                repositories: null,
+                repositoryCount: null,
+                organization: true,
+                settingsUrl: "https://github.com/organizations/rome-os/settings/installations/2",
+                newPermissions,
+              },
+            ],
+          },
+        }),
+      );
+    expect(status(["actions"])).toMatchObject({ label: "Working", tone: "attention" });
+    expect(status(["actions"]).title).toContain("Approve them on GitHub");
+    expect(status([])).toEqual({ label: "Working", tone: "success" });
+    // Unknown (GitHub did not answer) is not a reason to warn.
+    expect(status(null)).toEqual({ label: "Working", tone: "success" });
+  });
+
   it("an App on no repository outranks a degradation, since only the guardian can install it", () => {
     const status = connectionStatus(
       card({
@@ -271,5 +301,38 @@ describe("connectionStatus — Telegram fold row states", () => {
       tone: "attention",
       title: "The platform stopped accepting Rome's access. Give access again.",
     });
+  });
+});
+
+describe("connectionStatus — accounts folded under a card", () => {
+  const ownBot = (state: ConnectionState | null) =>
+    card({
+      service: "discord",
+      label: "Discord bot",
+      slots: [slot(state, { connectionId: "bot" })],
+    });
+
+  it("reads Working from an own Discord bot under Rome's unconnected bot", () => {
+    expect(
+      connectionStatus(
+        card({ service: "discord_app", slots: [slot(null)], advanced: [ownBot("working")] }),
+      ),
+    ).toEqual({ label: "Working", tone: "success" });
+  });
+
+  it("reads Broken from a broken own bot though Rome's bot works", () => {
+    expect(
+      connectionStatus(
+        card({ service: "discord_app", slots: [slot("working")], advanced: [ownBot("broken")] }),
+      ),
+    ).toMatchObject({ label: "Broken", tone: "attention" });
+  });
+
+  it("stays Not connected while nothing under it is connected", () => {
+    expect(
+      connectionStatus(
+        card({ service: "discord_app", slots: [slot(null)], advanced: [ownBot(null)] }),
+      ),
+    ).toEqual({ label: "Not connected", tone: "muted" });
   });
 });
