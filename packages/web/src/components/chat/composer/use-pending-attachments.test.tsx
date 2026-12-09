@@ -1,6 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { isReloadHeld } from "@/lib/reload-holds";
 import type { AttachmentUploadControls } from "./use-pending-attachments";
 import { usePendingAttachments } from "./use-pending-attachments";
 
@@ -52,6 +53,22 @@ describe("usePendingAttachments", () => {
     expect(result.current.inFlight).toBe(false);
     expect(result.current.inFlightRef.current).toBe(false);
     expect(result.current.progress).toBeNull();
+  });
+
+  it("holds reloads off over files not sent and an upload that outlives the field", async () => {
+    const { result, unmount } = renderHook(() => usePendingAttachments());
+    expect(isReloadHeld()).toBe(false);
+    act(() => result.current.add([file("a.txt")]));
+    expect(isReloadHeld()).toBe(true);
+
+    const upload = startUpload(result);
+    unmount();
+    expect(isReloadHeld()).toBe(true);
+    await act(async () => {
+      upload.finish();
+      await upload.sent();
+    });
+    expect(isReloadHeld()).toBe(false);
   });
 
   it("clamps reported progress to between 0 and 1", () => {

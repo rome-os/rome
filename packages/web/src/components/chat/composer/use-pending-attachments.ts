@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { randomUUID } from "@/lib/random-uuid";
+import { holdReload, useHoldReload } from "@/lib/reload-holds";
 import type { PendingUpload } from "@/lib/chat-types";
 
 const NO_UPLOADS: PendingUpload[] = [];
@@ -63,6 +64,8 @@ export function usePendingAttachments(initial: PendingUpload[] = NO_UPLOADS): Pe
   const inFlightRef = useRef(false);
   // Live for exactly one upload; `cancel` aborts through it.
   const abortRef = useRef<AbortController | null>(null);
+  // A newer Rome does not reload the page over attachments not sent yet.
+  useHoldReload(uploads.length > 0);
 
   // The visible file picker is disabled during an upload, but paste and the
   // parent drop zones enter here directly. Refusing them keeps every file in
@@ -89,6 +92,8 @@ export function usePendingAttachments(initial: PendingUpload[] = NO_UPLOADS): Pe
     ) => {
       const tracksUpload = sending.length > 0;
       const controller = new AbortController();
+      // Held past the field: an upload goes on when the guardian leaves the chat.
+      const release = tracksUpload ? holdReload() : null;
       if (tracksUpload) {
         inFlightRef.current = true;
         abortRef.current = controller;
@@ -104,6 +109,7 @@ export function usePendingAttachments(initial: PendingUpload[] = NO_UPLOADS): Pe
           signal: controller.signal,
         });
       } finally {
+        release?.();
         if (tracksUpload) {
           inFlightRef.current = false;
           abortRef.current = null;

@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NewerFrontendBanner } from "../components/newer-frontend-banner";
 import { UpgradeCountdownBanner } from "../components/upgrade-countdown-banner";
 import { endCall } from "@/lib/voice-conversation/call";
 import {
@@ -557,6 +558,7 @@ export function RomeShellLayout() {
     return (
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
+        <NewerFrontendBanner suppressed={upgradeBannerUp} />
         <DesktopTitlebar
           leadingWidth={contentLeft}
           sidebarToggle={
@@ -619,6 +621,7 @@ export function RomeShellLayout() {
   return (
     <div className="flex min-h-[var(--rome-viewport-height)] flex-col bg-background">
       <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
+      <NewerFrontendBanner suppressed={upgradeBannerUp} />
       <div
         ref={frameRef}
         className={`relative flex flex-1 ${clipped ? "max-md:overflow-x-clip" : ""}`}

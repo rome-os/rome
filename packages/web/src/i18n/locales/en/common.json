@@ -249,6 +249,12 @@
     "stalledBody": "Rome hasn't come back since the update started. It may still finish on its own — try reloading this page in a minute.",
     "dismiss": "Dismiss"
   },
+  "newerFrontend": {
+    "title": "Rome was updated",
+    "body": "This page still runs the earlier version. Reload to use the new one.",
+    "reload": "Reload",
+    "dismiss": "Dismiss"
+  },
   "theme": {
     "switchToLight": "Switch to light theme",
     "switchToDark": "Switch to dark theme"
