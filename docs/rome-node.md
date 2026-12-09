@@ -1183,10 +1183,12 @@ drag it from the guide into System Settings.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
 `prefix: "computer"`, and `personal: true`. With a helper installed, the
-capability reports `not_set_up` until the Mac opts in through local setup or its
-first session. When the Mac has no saved choice, a successful window-control
-action in the audit log can restore opt-in. The host skips background permission
-checks before opt-in. After opt-in, the host reports `on` when it has both grants and
+capability reports `not_set_up` until the Mac opts in through local setup or
+completes its first helper handshake during `computer.windows`. The handshake
+can record opt-in while macOS permissions are still missing. When the Mac has
+no saved choice, a successful window-control action in the audit log can
+restore opt-in. The host skips background permission checks before opt-in.
+After opt-in, the host reports `on` when it has both grants and
 `needs_permission` when permissions are missing. It reports `off` when
 the helper is unavailable.
 
