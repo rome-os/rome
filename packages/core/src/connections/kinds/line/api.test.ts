@@ -44,4 +44,27 @@ describe("LineApi", () => {
     const error = await api.botInfo().catch((err: unknown) => err);
     expect(isLineCredentialError(error)).toBe(true);
   });
+
+  it("resolves a push LINE already took under its retry key with what that push sent", async () => {
+    const fetchFn = (async (url: string) => {
+      if (url.endsWith("/oauth2/v3/token")) {
+        return new Response(JSON.stringify({ access_token: "t", expires_in: 900 }));
+      }
+      return new Response(JSON.stringify({ sentMessages: [{ id: "500" }] }), { status: 409 });
+    }) as typeof fetch;
+    const api = new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn);
+    const sent = await api.push("Uaiko", [{ type: "text", text: "hi" }], "key");
+    expect(sent).toEqual({ sentMessages: [{ id: "500" }] });
+  });
+
+  it("refuses a file LINE is still preparing", async () => {
+    const fetchFn = (async (url: string) => {
+      if (url.endsWith("/oauth2/v3/token")) {
+        return new Response(JSON.stringify({ access_token: "t", expires_in: 900 }));
+      }
+      return new Response(null, { status: 202 });
+    }) as typeof fetch;
+    const api = new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn);
+    await expect(api.content("m1")).rejects.toThrow("(202)");
+  });
 });

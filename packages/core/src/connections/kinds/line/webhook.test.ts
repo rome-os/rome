@@ -45,6 +45,7 @@ describe("messageOf", () => {
       sender: { accountId: "Uaiko", name: "Aiko" },
       content: { text: "hello", attachments: [] },
       receivedBy: BOT,
+      mentions: [],
       saidAt: new Date(1_700_000_000_000),
       raw: event(),
     });
@@ -75,5 +76,57 @@ describe("messageOf", () => {
   it("names no sender when LINE leaves out a group member's id", () => {
     const message = messageOf(event({ source: { type: "group", groupId: "Cg" } }), BOT);
     expect(message.sender).toEqual({ accountId: "" });
+  });
+
+  it("reports a mention and a command as the bare command, keeping the mention", () => {
+    const message = messageOf(
+      event({
+        source: { type: "group", groupId: "Cg", userId: "Uaiko" },
+        message: {
+          id: "m5",
+          type: "text",
+          text: "@Rome /stop",
+          mention: { mentionees: [{ index: 0, length: 5, type: "user", isSelf: true }] },
+        },
+      }),
+      BOT,
+    );
+    expect(message.content.text).toBe("/stop");
+    expect(message.mentions).toEqual([BOT]);
+  });
+
+  it("keeps a text with mentions as written when it is more than a command", () => {
+    const message = messageOf(
+      event({
+        message: {
+          id: "m6",
+          type: "text",
+          text: "@Rome please /stop",
+          mention: { mentionees: [{ index: 0, length: 5, type: "user", isSelf: true }] },
+        },
+      }),
+      BOT,
+    );
+    expect(message.content.text).toBe("@Rome please /stop");
+  });
+
+  it("says a text with no mentions mentions nobody", () => {
+    expect(messageOf(event(), BOT).mentions).toEqual([]);
+  });
+
+  it("keeps the address of a file LINE does not hold", () => {
+    const message = messageOf(
+      event({
+        message: {
+          id: "m7",
+          type: "image",
+          contentProvider: { type: "external", originalContentUrl: "https://example.com/a.jpg" },
+        },
+      }),
+      BOT,
+    );
+    expect(message.content.attachments).toEqual([
+      { type: "image", url: "https://example.com/a.jpg" },
+    ]);
   });
 });

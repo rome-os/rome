@@ -9,6 +9,9 @@ const DATA_API = "https://api-data.line.me";
 /** A token is minted again this long before LINE says it expires. */
 const TOKEN_MARGIN_MS = 60_000;
 
+/** How long fetching a file a user sent may take, its body included. */
+const CONTENT_TIMEOUT_MS = 120_000;
+
 /** LINE answered a call with an error status. */
 export class LineApiError extends Error {
   constructor(
@@ -121,15 +124,24 @@ export class LineApi {
     }) as Promise<LineSent>;
   }
 
-  /** Sends to a user, group or room. `retryKey` makes a repeat of the same
-   *  push a no-op at LINE, so retrying after a lost answer never sends twice. */
-  push(to: string, messages: LineOutgoing[], retryKey: string): Promise<LineSent> {
-    return this.call(
-      "POST",
-      "/v2/bot/message/push",
-      { to, messages },
-      { headers: { "X-Line-Retry-Key": retryKey } },
-    ) as Promise<LineSent>;
+  /** Sends to a user, group or room. `retryKey`, a UUID, makes a repeat of
+   *  the same push a no-op at LINE: a retry after a lost answer never sends
+   *  twice, and resolves with the messages the first push sent. */
+  async push(to: string, messages: LineOutgoing[], retryKey: string): Promise<LineSent> {
+    try {
+      return (await this.call(
+        "POST",
+        "/v2/bot/message/push",
+        { to, messages },
+        { headers: { "X-Line-Retry-Key": retryKey } },
+      )) as LineSent;
+    } catch (error) {
+      // LINE took this key already: 409, with what that push sent.
+      if (error instanceof LineApiError && error.status === 409) {
+        return JSON.parse(error.body || "{}") as LineSent;
+      }
+      throw error;
+    }
   }
 
   /** The name a user shows, as seen from the chat the bot met them in. */
@@ -157,13 +169,15 @@ export class LineApi {
     await this.call("POST", "/v2/bot/chat/loading/start", { chatId: userId, loadingSeconds: 20 });
   }
 
-  /** The file a user sent, as LINE holds it. */
+  /** The file a user sent, as LINE holds it. The time limit covers reading
+   *  the body, so it allows for a large video. A video or audio file LINE is
+   *  still preparing (202) is refused like a missing one. */
   async content(messageId: string): Promise<Response> {
     const response = await this.fetchFn(`${DATA_API}/v2/bot/message/${messageId}/content`, {
       headers: { Authorization: `Bearer ${await this.accessToken()}` },
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(CONTENT_TIMEOUT_MS),
     });
-    if (!response.ok) {
+    if (response.status !== 200) {
       throw new LineApiError(response.status, "/v2/bot/message/content", await response.text());
     }
     return response;

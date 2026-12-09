@@ -23,6 +23,9 @@ type LineSource =
   | { type: "room"; roomId: string; userId?: string };
 
 interface LineMention {
+  /** Where the mention sits in the text, in UTF-16 code units. */
+  index: number;
+  length: number;
   type: "user" | "all";
   userId?: string;
   isSelf?: boolean;
@@ -42,6 +45,9 @@ export interface LineMessageEvent {
     fileName?: string;
     address?: string;
     title?: string;
+    /** Where an image, video or audio file is: at LINE, or at a URL the
+     *  sender's app gave. */
+    contentProvider?: { type: "line" | "external"; originalContentUrl?: string };
     mention?: { mentionees?: LineMention[] };
   };
 }
@@ -90,12 +96,17 @@ const FILE_TYPES: Readonly<Record<string, Attachment["type"]>> = {
 
 function attachmentsOf(message: LineMessageEvent["message"]): Attachment[] {
   const fileType = FILE_TYPES[message.type];
-  // The url is LINE's message id; the file is fetched by it on demand.
+  // The url is LINE's message id, by which the file is fetched on demand, or
+  // the file's own address when LINE does not hold it.
   if (fileType) {
+    const external =
+      message.contentProvider?.type === "external"
+        ? message.contentProvider.originalContentUrl
+        : undefined;
     return [
       {
         type: fileType,
-        url: message.id,
+        url: external ?? message.id,
         ...(message.fileName ? { fileName: message.fileName } : {}),
       },
     ];
@@ -106,6 +117,19 @@ function attachmentsOf(message: LineMessageEvent["message"]): Attachment[] {
     return [{ type: "location", ...(caption ? { caption } : {}) }];
   }
   return [];
+}
+
+/** The text a text message reports: as the sender wrote it, or the bare
+ *  command when the text is only mentions and a command. */
+function textOf(message: LineMessageEvent["message"]): string {
+  if (message.type !== "text") return "";
+  const text = message.text ?? "";
+  const spans = [...(message.mention?.mentionees ?? [])].sort((a, b) => b.index - a.index);
+  if (spans.length === 0) return text;
+  let rest = text;
+  for (const span of spans) rest = rest.slice(0, span.index) + rest.slice(span.index + span.length);
+  const command = rest.trim();
+  return command.startsWith("/") && !/\s/.test(command) ? command : text;
 }
 
 /**
@@ -119,10 +143,14 @@ export function messageOf(
   senderName?: string,
 ): Message {
   const { message, source } = event;
-  const mentions = message.mention?.mentionees
-    ?.filter((mentionee) => mentionee.type === "user")
-    .map((mentionee) => (mentionee.isSelf ? botUserId : mentionee.userId))
-    .filter((id): id is string => typeof id === "string");
+  // LINE marks every mention in a text, so a text with none mentions nobody.
+  const mentions =
+    message.type === "text"
+      ? (message.mention?.mentionees ?? [])
+          .filter((mentionee) => mentionee.type === "user")
+          .map((mentionee) => (mentionee.isSelf ? botUserId : mentionee.userId))
+          .filter((id): id is string => typeof id === "string")
+      : undefined;
   return {
     id: message.id,
     where: { chatId: chatOf(source), kind: source.type === "user" ? "direct" : "group" },
@@ -132,7 +160,7 @@ export function messageOf(
       ...(senderName ? { name: senderName } : {}),
     },
     content: {
-      text: message.type === "text" ? (message.text ?? "") : "",
+      text: textOf(message),
       attachments: attachmentsOf(message),
     },
     receivedBy: botUserId,
