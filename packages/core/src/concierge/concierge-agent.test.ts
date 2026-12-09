@@ -97,7 +97,7 @@ describe("the Concierge agent", () => {
       "- a departure from what they asked;",
       "your reading, when you interpreted their words or answered a task for them",
       "- one line when you record something in a chat's instructions;",
-      "- a wait they cannot see the length of: their words wait behind work a task is in (`waits` from `chat_send`), or the task their message waits on now waits on something outside it (a `waiting:` line). One line.",
+      "- a wait they cannot see the length of: once, in one line with the task's link, what it waits for and about how long.",
       "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
       "Where a reply is due and none of these applies, react",
     ])
@@ -107,13 +107,10 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("tells a wait its owner cannot see in one line, from `waits` or a `waiting:` line", () => {
-    expect(section("## Each message")).toContain(
-      "When `chat_send` answers `waits`, the task reads their words only later: say so in one line, with the task's link, naming what holds them and for how long so far.",
-    );
-    expect(section("## Results")).toContain(
-      "except a `waiting:` line: say once, in one line with the task's link, what it waits for and about how long",
-    );
+  it("states the wait rule once, in the master list, and no wait example", () => {
+    expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
+    expect(section("## Results")).not.toContain("`waiting:` line");
+    expect(prompt).toContain("`waiting:` is a check the turn set that the task now waits on");
   });
 
   it("speaks in a few principles: only for news, one thing per message, as short as it can", () => {
