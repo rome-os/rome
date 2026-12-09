@@ -874,6 +874,62 @@ it.each([
   expect(helper.openPermissionGuide).not.toHaveBeenCalled();
 });
 
+it("clears dead sessions when permissions revoke and recover between watches", async () => {
+  const helper = fakeHelper();
+  let nextBinding = 0;
+  helper.bind.mockImplementation(async (id: number) => ({
+    binding: `00000000-0000-4000-8000-${String(++nextBinding).padStart(12, "0")}`,
+    window: { ...window, window: id, bounds: [...window.bounds] },
+  }));
+  let notify!: (access: Results["access_status"]) => void;
+  helper.accessStatus.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        notify = resolve;
+      }),
+  );
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const sessions: string[] = [];
+  for (let w = 1; w <= 8; w += 1) {
+    const bound = await f.json("computer.bind", { window: w });
+    sessions.push((bound as { result: { session: string } }).result.session);
+  }
+  expect(await f.json("computer.bind", { window: 9 })).toMatchObject({
+    error: { code: "too_many_sessions", kind: "unavailable" },
+  });
+  notify({ status: "authorized", revision: 3 });
+  await settle();
+  expect(await f.json("computer.observe", { session: sessions[0] })).toMatchObject({
+    error: { code: "session_expired", kind: "stale" },
+  });
+  expect(helper.observe).not.toHaveBeenCalled();
+  expect(await f.json("computer.bind", { window: 9 })).toMatchObject({
+    ok: true,
+    result: { window: { window: 9 } },
+  });
+});
+
+it("reports interrupted when the helper exits while opening the permission guide", async () => {
+  const helper = fakeHelper();
+  helper.initialAccess = {
+    status: "needs_system_permission",
+    revision: 1,
+    missing: ["screen_recording"],
+    guideOpened: false,
+  };
+  helper.openPermissionGuide.mockImplementation(async () => {
+    helper.close(new ComputerUseError("session_stopped"));
+    throw new ComputerUseError("session_stopped");
+  });
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  expect(await f.json("computer.windows")).toMatchObject({
+    ok: false,
+    error: { code: "session_stopped", kind: "interrupted" },
+  });
+});
+
 it("names missing permissions and brings the guide back for a call that starts work", async () => {
   const helper = fakeHelper();
   const missing: Results["access_status"] = {

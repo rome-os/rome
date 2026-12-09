@@ -639,6 +639,7 @@ export class ComputerUseHost {
       // Bring the guide back when a window operation needs the missing grant.
       const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
       this.remaining(deadline);
+      if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
       this.check(helper);
       if (access) this.updateAccess(helper, access);
     }
@@ -737,8 +738,12 @@ export class ComputerUseHost {
 
   private updateAccess(helper: Helper, access: HelperAccess): void {
     if (this.helper !== helper || access.revision <= helper.access.revision) return;
-    // The helper revokes its bindings when a permission goes away.
-    if (access.status !== "authorized" && this.sessions.size > 0) {
+    // Any revision advance from an authorized state means a permission went away in between
+    // and the helper already cleared its bindings.
+    if (
+      (access.status !== "authorized" || helper.access.status === "authorized") &&
+      this.sessions.size > 0
+    ) {
       for (const [id, session] of this.sessions) this.forget(id, session);
       this.idleHelper();
     }

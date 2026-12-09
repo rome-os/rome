@@ -10,9 +10,10 @@ struct Failure: Error {
 
     var completedSteps: Int?
 
-    init(_ code: String, occluder: WindowOccluder? = nil) {
+    init(_ code: String, occluder: WindowOccluder? = nil, completedSteps: Int? = nil) {
         self.code = code
         self.occluder = occluder
+        self.completedSteps = completedSteps
     }
 }
 

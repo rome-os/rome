@@ -33,7 +33,7 @@ The act clicks element 3 and reads the window after it settles.
 Follow the refusal message and check details.code.
   interrupted  The helper exited or timed out during this call, and the turn goes on. The session is gone: decide whether to continue in chat or bind again. If input may have run, check the window before sending more.
   stale        Observe again for a current element or bind the window again.
-  blocked      Choose an allowed window or ask the person to clear the obstruction named in details.occluder.
+  blocked      Choose an allowed window or ask the person to clear the obstruction named in the message.
   unavailable  Follow the message and continue in chat.
 After action_outcome_unknown, observe before deciding whether to send more input.
 For needs_system_permission, name the permissions in error.details.missing. If guideOpened is false, ask the person to run rome-node computer-use setup on the Mac. Do not show a connect_service card or ask for an external computer_use connection.`;

@@ -127,6 +127,9 @@ final class SelfTest {
         try expect(refusal([prompt]) == "security_prompt_active", "a macOS password prompt blocks input on an active console")
         try expect(refusal([prompt], path: binary.replacingOccurrences(of: "/Versions/A/", with: "/")) == "security_prompt_active",
                    "the unversioned system coreautha executable owns the same prompt")
+        let securityAgent = "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent"
+        try expect(refusal([prompt], path: securityAgent) == "security_prompt_active",
+                   "SecurityAgent owns the same authentication prompt")
         try expect(refusal([prompt], active: false) == "console_unavailable", "a locked desktop takes precedence")
         let shield = stackRow(200, 203, CGRect(x: 0, y: 0, width: 1024, height: 768), layer: CGShieldingWindowLevel())
         for rows in [[prompt, shield], [shield, prompt]] {
@@ -972,6 +975,25 @@ final class SelfTest {
         try rejects("capture_failed") { _ = try bind(3, failsBeforeFirstFrame: true) }
         try expect(registry.count == 1 && ended.drain().count == 1,
                    "a bind whose stream fails before its first frame adds no binding")
+        let third = try bind(4)
+        let restarted = try registry.restart(second, context: 2, makeCapture: { onEnd in
+            let capture = TestCapture(starts: true, onEnd: onEnd)
+            captures.append(capture)
+            return capture
+        }, onEnd: { ended.record($0) }, check: {})
+        try expect(restarted.capture.isActive, "second capture restarts before a later stop")
+        let cutoff = registry.currentCaptureGeneration
+        captures[captures.count - 1].systemStop()
+        _ = ended.drain()
+        let newer = try registry.restart(second, context: 2, makeCapture: { onEnd in
+            let capture = TestCapture(starts: true, onEnd: onEnd)
+            captures.append(capture)
+            return capture
+        }, onEnd: { ended.record($0) }, check: {})
+        registry.stopCaptures(through: cutoff)
+        try expect(newer.capture.isActive && (try registry.current(second).capture.isActive) &&
+                   !(try registry.current(third).capture.isActive),
+                   "a stale stopCaptures stops older captures without killing a capture started after the event")
         registry.stopAll()
     }
 
@@ -3007,29 +3029,18 @@ final class SelfTest {
 
     func blockedApps() throws {
         for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
-            try expect(BlockedApps.blocked(bundleID: bundle, settingsPane: { .other }), "\(bundle) is blocked")
+            try expect(BlockedApps.blocked(bundleID: bundle), "\(bundle) is blocked")
         }
-        try expect(!BlockedApps.blocked(bundleID: "com.apple.TextEdit", settingsPane: { .privacy }), "an ordinary app is open")
+        try expect(BlockedApps.blocked(bundleID: "com.apple.systempreferences"), "System Settings is always blocked")
+        try expect(!BlockedApps.blocked(bundleID: "com.apple.TextEdit"), "an ordinary app is open")
         for browser in ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox"] {
-            try expect(!BlockedApps.blocked(bundleID: browser, settingsPane: { .privacy }), "\(browser) is an ordinary app")
+            try expect(!BlockedApps.blocked(bundleID: browser), "\(browser) is an ordinary app")
         }
-        let settings = BlockedApps.systemSettings
-        try expect(BlockedApps.blocked(bundleID: settings, settingsPane: { .privacy }) &&
-                   BlockedApps.blocked(bundleID: settings, settingsPane: { .unknown }) &&
-                   !BlockedApps.blocked(bundleID: settings, settingsPane: { .other }),
-                   "System Settings is blocked on Privacy & Security and when its pane cannot be read")
-        for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
-            try expect(BlockedApps.hiddenFromList(bundleID: bundle, title: { nil }), "the windows list leaves out \(bundle)")
+        var floatingSettings = stackRow(169, 200, CGRect(x: 40, y: 40, width: 420, height: 320), layer: 8)
+        floatingSettings[kCGWindowIsOnscreen as String] = true
+        try rejects("app_blocked") {
+            _ = try Windows.bindingRows([floatingSettings], for: 169) { _ in "com.apple.systempreferences" }
         }
-        try expect(BlockedApps.hiddenFromList(bundleID: settings, title: { "Privacy & Security" }) &&
-                   !BlockedApps.hiddenFromList(bundleID: settings, title: { "Wi-Fi" }) &&
-                   !BlockedApps.hiddenFromList(bundleID: settings, title: { nil }),
-                   "the windows list leaves out System Settings only when its title names Privacy & Security")
-        var walked = false
-        try expect(!BlockedApps.hiddenFromList(bundleID: "com.google.Chrome", title: { walked = true; return "romeos.cc" }) && !walked,
-                   "the windows list does not read a browser window to hide it")
-        try expect(BlockedApps.privacyPaneNames.isSuperset(of: ["Privacy & Security", "隐私与安全性", "隱私權與安全性",
-                                                               "プライバシーとセキュリティ"]), "the pane name covers the helper's locales")
     }
 
     private func transport() throws {
@@ -3636,7 +3647,13 @@ final class SelfTest {
                 end: { cleanup.record($0) })
             _ = try session.start()
             let code = grant + "_permission_required"
-            try expect(session.windowFailure(Failure(code), from: nil).code == code, "the operation keeps its permission error")
+            let execution = try session.execution(for: "act")
+            let first = session.windowFailure(Failure(code, completedSteps: 2), from: execution)
+            try expect(first.code == code && first.completedSteps == 2,
+                       "the operation keeps its permission error and completed step count")
+            let second = session.windowFailure(Failure(code, completedSteps: 3), from: execution)
+            try expect(second.code == code && second.completedSteps == 3,
+                       "a stale execution revocation still preserves completedSteps")
             try rejects(code) { _ = try session.execution(for: "act") }
             try expect(cleanup.drain() == ["cleared"], "an operation can downgrade before the next watchdog check")
             session.close()
@@ -3847,7 +3864,10 @@ final class SelfTest {
         }
 
         private var captureEnded: @Sendable (String) -> Void {
-            { [weak self, worker] _ in worker.async { [weak self] in self?.bindings.stopCaptures() } }
+            { [weak self, worker] _ in
+                guard let cutoff = self?.bindings.currentCaptureGeneration else { return }
+                worker.async { [weak self] in self?.bindings.stopCaptures(through: cutoff) }
+            }
         }
 
         private func record(_ id: String) {

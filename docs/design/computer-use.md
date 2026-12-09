@@ -15,7 +15,7 @@
 | Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
 | Covering window | A window of another process, a system dialog included, that lies above the session's window and overlaps it. Not yet true. |
-| Device switch | The Mac app's **Computer use** setting or the host Web UI's **Allow remote execution** setting. |
+| Device switch | The Mac app's **Computer use** setting, the host Web UI's **Allow remote execution** setting or `rome-node execution`. |
 | macOS permissions | Accessibility and Screen Recording grants for the helper. |
 | Stop Sharing | The macOS control that stops the helper's captures and hides the indicator. Calls and sessions go on. |
 
@@ -25,8 +25,8 @@
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or observation, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
 - **Background idle release does not hold the host queue.** It uses a 60-second deadline and leaves the host queue once sent so it does not stall other calls. Binding the same window, or any window at the host limit, waits for that release within its 45-second deadline.
 - **The capture only shows the indicator.** Reading the accessibility tree, sending input, screenshots, waiting for the window to settle and occlusion checks never read the capture's frames and never stop when it ends. Each session keeps its own capture running until the session ends or a capture end stops it. A call on a session whose capture stopped starts it again first, so the indicator shows while the call runs. Tests cover calls that go on after a capture end. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
-- **Only the person at the Mac can change the device switch.** Turning it off takes effect without a restart, ends active window sessions and signals active remote command process groups. While it is off, the host blocks remote window control and remote execution until the person turns it on.
-- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
+- **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart, ends active window sessions and signals active remote command process groups. While it is off, the host blocks remote window control and remote execution until the person turns it on.
+- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, System Settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
 
 ## Behavior at the edges
 
