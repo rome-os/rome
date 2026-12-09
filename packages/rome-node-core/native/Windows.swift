@@ -244,6 +244,7 @@ final class DesktopAccess: @unchecked Sendable {
     private static let authAgents: Set<String> = [
         "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha",
         "/System/Library/Frameworks/LocalAuthentication.framework/Versions/A/Support/coreautha.bundle/Contents/MacOS/coreautha",
+        "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
     ]
 
     static func consoleFailure(_ rows: [[String: Any]]?, sessionAvailable: Bool = consoleSessionAvailable(requireFrontmost: true),
@@ -420,25 +421,6 @@ private func walk(_ root: AXUIElement, depth limit: Int, nodes: Int, seconds: Ti
     }
 }
 
-// Reads which pane a System Settings window shows from the selected sidebar row and the window title.
-private func settingsPane(_ root: AXUIElement) -> BlockedApps.SettingsPane {
-    let names = BlockedApps.privacyPaneNames
-    if let title = readable(root, kAXTitleAttribute), names.contains(title) { return .privacy }
-    var selected: [String] = []
-    walk(root, depth: 10, nodes: 400, seconds: 0.3) { node, role in
-        guard role == kAXOutlineRole || role == kAXTableRole else { return true }
-        for row in elements(node, kAXSelectedRowsAttribute, limit: 4) ?? [] {
-            walk(row, depth: 4, nodes: 32, seconds: 0.1) { cell, _ in
-                selected += [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].compactMap { readable(cell, $0) }
-                return true
-            }
-        }
-        return false
-    }
-    if selected.contains(where: names.contains) { return .privacy }
-    return selected.isEmpty ? .unknown : .other
-}
-
 private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
     AXUIElementSetMessagingTimeout(root, 0.06)
     guard owner(root) == pid, attribute(root, kAXRoleAttribute) as? String == kAXWindowRole,
@@ -468,11 +450,14 @@ final class WindowBindings<Context> {
         let window: CGWindowID
         let owner: String?
         var capture: any ControlCapture
+        var captureGeneration: UInt64 = 0
         var context: Context
     }
 
     private var bindings: [String: Binding] = [:]
     private var owners: [CGWindowID: String] = [:]
+    private let generationLock = NSLock()
+    private var captureGeneration: UInt64 = 0
     let pointer: any PointerOverlayControlling
 
     init(pointer: any PointerOverlayControlling = VirtualPointer()) { self.pointer = pointer }
@@ -480,6 +465,14 @@ final class WindowBindings<Context> {
     var count: Int { bindings.count }
     var contexts: [Context] { bindings.values.map(\.context) }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
+    var currentCaptureGeneration: UInt64 { generationLock.withLock { captureGeneration } }
+
+    private func nextCaptureGeneration() -> UInt64 {
+        generationLock.withLock {
+            captureGeneration &+= 1
+            return captureGeneration
+        }
+    }
 
     func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
         guard let id = owners[window] else { return nil }
@@ -507,8 +500,9 @@ final class WindowBindings<Context> {
         guard bindings.count < 32 else { throw Failure("busy") }
         try check()
         let id = UUID().uuidString
-        let capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
-        bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture, context: context)
+        let (capture, generation) = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
+        bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture,
+                               captureGeneration: generation, context: context)
         owners[window] = id
         return id
     }
@@ -519,14 +513,17 @@ final class WindowBindings<Context> {
                  onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> Binding {
         var value = try current(id)
         guard !value.capture.isActive else { return value }
-        value.capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
+        let (capture, generation) = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
+        value.capture = capture
+        value.captureGeneration = generation
         value.context = context
         bindings[id] = value
         return value
     }
 
     private func startCapture(_ id: String, makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
-                              onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> any ControlCapture {
+                              onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> (any ControlCapture, UInt64) {
+        let generation = nextCaptureGeneration()
         let capture = try makeCapture { onEnd(id) }
         do {
             try capture.start(check: check)
@@ -535,7 +532,7 @@ final class WindowBindings<Context> {
             capture.stop()
             throw error
         }
-        return capture
+        return (capture, generation)
     }
 
     /// The binding, whether or not its capture runs.
@@ -607,13 +604,22 @@ final class WindowBindings<Context> {
         value.capture.stop()
     }
 
-    /// After a capture end, stops every capture so the capture indicator goes away. Every binding
-    /// stays, holding a `StoppedCapture`, so its next call starts a new capture.
-    func stopCaptures() {
-        pointer.hideAll()
-        for id in Array(bindings.keys) {
-            bindings[id]?.capture.stop()
+    /// After a capture end, stops captures started at or before `limit` so the capture indicator
+    /// goes away without stopping a capture a later call already started. Every binding stays,
+    /// holding a `StoppedCapture`, so its next call starts a new capture.
+    func stopCaptures(through limit: UInt64 = .max) {
+        let ids = Array(bindings.keys)
+        var stopped: [String] = []
+        for id in ids {
+            guard let binding = bindings[id], binding.captureGeneration <= limit else { continue }
+            binding.capture.stop()
             bindings[id]?.capture = StoppedCapture()
+            stopped.append(id)
+        }
+        if limit == .max || bindings.values.allSatisfy({ !$0.capture.isActive }) {
+            pointer.hideAll()
+        } else {
+            for id in stopped { pointer.hide(binding: id) }
         }
     }
 
@@ -821,7 +827,7 @@ final class Windows: @unchecked Sendable {
     }
 
     private func blocked(_ match: Match) -> Bool {
-        BlockedApps.blocked(bundleID: match.app.bundleIdentifier, settingsPane: { settingsPane(match.root) })
+        BlockedApps.blocked(bundleID: match.app.bundleIdentifier)
     }
 
     private func requireAllowed(_ match: Match) throws {
@@ -844,7 +850,7 @@ final class Windows: @unchecked Sendable {
             try live()
             if ProcessInfo.processInfo.systemUptime >= deadline || windows.count >= 64 { break }
             let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier
-            if BlockedApps.hiddenFromList(bundleID: bundle, title: { row.title }) { continue }
+            if BlockedApps.blocked(bundleID: bundle) { continue }
             if let application {
                 guard application.utf8.count <= 256,
                       let app = NSRunningApplication(processIdentifier: row.pid),
@@ -894,7 +900,7 @@ final class Windows: @unchecked Sendable {
         if let target = raw.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
            target[kCGWindowIsOnscreen as String] as? Bool == true,
            let pid = (target[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
-           BlockedApps.hiddenFromList(bundleID: bundleID(pid), title: { target[kCGWindowName as String] as? String }) {
+           BlockedApps.blocked(bundleID: bundleID(pid)) {
             throw Failure("app_blocked")
         }
         let rows = standardRows(raw)
@@ -925,12 +931,13 @@ final class Windows: @unchecked Sendable {
         return ["binding": binding, "window": metadata]
     }
 
-    /// Runs when a capture ends on its own, such as through Stop Sharing. The worker stops the other
-    /// captures once the running request finishes, so the capture indicator goes away while every
-    /// binding stays.
+    /// Runs when a capture ends on its own, such as through Stop Sharing. The worker stops captures
+    /// started at or before this event once the running request finishes, so the capture indicator
+    /// goes away while every binding stays and later restarts are kept.
     private var captureEnded: @Sendable (String) -> Void {
         { [weak self, worker] _ in
-            worker.async { [weak self] in self?.bindings.stopCaptures() }
+            guard let cutoff = self?.bindings.currentCaptureGeneration else { return }
+            worker.async { [weak self] in self?.bindings.stopCaptures(through: cutoff) }
         }
     }
 
@@ -1095,6 +1102,11 @@ final class Windows: @unchecked Sendable {
 
     func observe(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
         let binding = try resume(id)
+        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
+    }
+
+    private func observeCurrent(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
+        let binding = try bindings.current(id)
         return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
     }
 
@@ -1544,7 +1556,7 @@ final class Windows: @unchecked Sendable {
                 return image.dataProvider?.data as Data?
             }
             try live()
-            let (observation, image) = try observe(id, element: options.element, screenshot: options.screenshot)
+            let (observation, image) = try observeCurrent(id, element: options.element, screenshot: options.screenshot)
             result.merge(observation) { _, observed in observed }
             result["settled"] = settled
             return (result, image)

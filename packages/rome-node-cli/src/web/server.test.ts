@@ -262,6 +262,24 @@ describe("rome-node web server", () => {
     expect(auth.isLoopbackRequest(request)).toBe(false);
   });
 
+  it.each([
+    { "x-forwarded-for": "" },
+    { "x-forwarded-for": "   " },
+    { "x-forwarded-for": ", 127.0.0.1" },
+    { "x-forwarded-for": "127.0.0.1, " },
+    { "x-forwarded-for": ["127.0.0.1", ""] },
+  ])("rejects empty or malformed x-forwarded-for headers on loopback requests", async (headers) => {
+    const auth = await createWebAuth({ host: "localhost" });
+    const socket = new Socket();
+    Object.defineProperties(socket, {
+      localAddress: { value: "127.0.0.1" },
+      remoteAddress: { value: "127.0.0.1" },
+    });
+    const request = new IncomingMessage(socket);
+    request.headers = { host: "localhost", ...headers };
+    expect(auth.isLoopbackRequest(request)).toBe(false);
+  });
+
   it("supports passwordless localhost default, custom scrypt password lifecycle, and env password auth", async () => {
     const configDir = await mkdtemp(join(tmpdir(), "rome-node-web-auth-"));
     cleanup.push(() => rm(configDir, { recursive: true, force: true }));

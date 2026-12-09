@@ -88,7 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 11 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, and build 11 adds act and window budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
+This host requires helper build 12 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, build 11 adds act and window budgets that include time in the shared queue, and build 12 blocks all of System Settings and keeps Stop Sharing from interrupting a running act observation. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -107,7 +107,7 @@ both connections reach the same helper.
 `includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. The minimum helper build that the host
-accepts is `10`. The build and session API use independent version numbers.
+accepts is `12`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
@@ -195,8 +195,8 @@ identify the code making the request.
 
 The helper therefore trusts every process of the same macOS user. The private
 socket folder and the peer UID keep other users out. Any program of the user
-can drive the helper, as with other computer-use agents on macOS, and macOS
-shows its capture indicator whenever a window is bound. Nobody approves a
+can drive the helper, and macOS shows its capture indicator while a session's
+capture runs. Nobody approves a
 session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
 Server cursor is exempt.
@@ -396,7 +396,7 @@ Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
 
-Before dispatch, the helper checks the host, console, capture, and target
+Before dispatch, the helper checks the host, console, Screen Recording grant, and target
 process identity. Pointer events name the bound window. Keyboard events
 require the bound window to be the target app's focused Accessibility
 window. Before the first key batch, the helper can set the main window
@@ -497,6 +497,8 @@ that crossed the final check can still reach its destination.
 | `helper_outdated` | A host staged a newer build. This helper exits once no window stays bound. |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
+| `request_timeout` | The request budget ran out while running a non-act window call. |
+| `app_blocked` | The window belongs to a protected app |
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |

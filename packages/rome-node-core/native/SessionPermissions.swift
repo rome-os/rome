@@ -239,9 +239,13 @@ final class SessionPermissions: @unchecked Sendable {
                 if socketLock.withLock({ child === execution?.child }) {
                     try checkAuthorized(openGuide: false, reported: failure.missingPermission, disconnected: disconnected)
                 }
-                if disconnected, let grant = missing.first { return Failure(grant + "_permission_required") }
-            } catch let error as Failure { return error }
-            catch { return Failure("internal_error") }
+                if disconnected, let grant = missing.first {
+                    return Failure(grant + "_permission_required", completedSteps: failure.completedSteps)
+                }
+            } catch var error as Failure {
+                if error.completedSteps == nil { error.completedSteps = failure.completedSteps }
+                return error
+            } catch { return Failure("internal_error", completedSteps: failure.completedSteps) }
             return failure
         }
     }

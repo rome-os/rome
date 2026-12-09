@@ -650,9 +650,10 @@ handshake that the Gateway finished late. Two independent choices apply on top o
 connection, and both persist across restarts.
 
 - **Computer use** (on by default) decides whether Rome may
-  run programs and read files on this computer. Turning it off keeps the connection but
-  switches it to a limited one. That connection is built without the executor, so no
-  program or file code is reachable from it. It answers `system.info` with
+  run programs, read files and operate windows on this computer. Turning it off ends
+  active window sessions, signals active remote command process groups, and switches the
+  connection to a limited one. That connection is built without the executor, so no
+  program, file or window control code is reachable from it. It answers `system.info` with
   `computerUse: false` and an empty `actions` list. Every other request gets the error
   `computer_use_off` as a normal reply, so a caller does not wait for a timeout.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
@@ -1121,7 +1122,7 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 | `computer.windows` | An optional `application` filters the list. |
 | `computer.bind` | `{window}` returns the session ID and window. Binding a window that has a session returns that session, even at the [host or Mac session limit](design/computer-use.md#constraints). |
 | `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
-| `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the five-second limit. |
+| `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the settle limit (up to five seconds, shortened to leave time for the observation). |
 | `computer.unbind` | `{session}` releases the window and returns `released: true`. |
 
 Each step has a `type` and the fields for that type.

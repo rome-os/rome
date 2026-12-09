@@ -371,12 +371,11 @@ export async function createWebAuth(options: WebAuthOptions): Promise<WebAuth> {
     }
 
     const forwardedFor = req.headers["x-forwarded-for"];
-    if (typeof forwardedFor === "string" && forwardedFor.trim() !== "") {
-      const hops = forwardedFor
-        .split(",")
-        .map((part) => part.trim())
-        .filter(Boolean);
-      if (hops.length === 0 || !hops.every((hop) => isLoopbackAddress(hop))) return false;
+    if (forwardedFor !== undefined) {
+      const raw = Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor;
+      const hops = raw.split(",").map((part) => part.trim());
+      if (hops.length === 0 || !hops.every((hop) => hop !== "" && isLoopbackAddress(hop)))
+        return false;
     }
 
     const forwarded = req.headers.forwarded;
