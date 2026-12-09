@@ -433,6 +433,17 @@ function persist(key: string) {
 }
 
 /**
+ * Whether a draft holds a file IndexedDB does not, as one past the storage
+ * limits or before the first read: a reload would lose it.
+ */
+export function holdsUnstoredDraftFiles(): boolean {
+  for (const { draft } of drafts.values()) {
+    if (draft.uploads.some((upload) => !storedFiles.has(upload.id))) return true;
+  }
+  return false;
+}
+
+/**
  * Empties each part of the draft for `key` that still holds what it held in
  * `seen`, so a part changed since stays.
  */

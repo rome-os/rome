@@ -8,6 +8,7 @@ import {
   clearSentChatDraft,
   currentAuthEpoch,
   forgetChatDraftsForTests,
+  holdsUnstoredDraftFiles,
   invalidateChatDrafts,
   loadChatDraft,
   loadChatDrafts,
@@ -312,6 +313,16 @@ describe("the store's limits", () => {
 
     expect(loadChatDraft("old")?.uploads.map((upload) => upload.file.name)).toEqual(["old.txt"]);
     expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("tells a reload apart when a draft holds a file it cannot keep", async () => {
+    save("chat-a", { uploads: [{ id: "u1", file: new File(["x"], "a.txt") }] });
+    expect(holdsUnstoredDraftFiles()).toBe(false);
+    const huge = new File([new Uint8Array(MAX_STORED_ATTACHMENT_BYTES + 1)], "huge.bin");
+    save("chat-b", { uploads: [{ id: "u2", file: huge }] });
+    expect(holdsUnstoredDraftFiles()).toBe(true);
+    clearChatDraft("chat-b");
+    expect(holdsUnstoredDraftFiles()).toBe(false);
   });
 
   it("starts the page after a second when IndexedDB does not answer", async () => {

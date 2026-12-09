@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
+import { isReloadHeld } from "@/lib/reload-holds";
 import { createFileBrowserStore } from "./create";
 
 rs.mock("sonner", () => ({ toast: { success: rs.fn(), error: rs.fn() } }));
@@ -275,5 +276,32 @@ describe("file-browser upload progress", () => {
     await store.getState().ui.uploadFiles(entries);
     expect(MockUploadRequest.instances).toHaveLength(0);
     expect(store.getState().ui.uploadProgress).toBeNull();
+  });
+});
+
+describe("file-browser manual save", () => {
+  it("holds a newer Rome's reload off until the save ends", async () => {
+    const store = createTestStore();
+    let finish!: () => void;
+    const writeFileContent = rs.fn(
+      () =>
+        new Promise<{ success: true }>((resolve) => {
+          finish = () => resolve({ success: true });
+        }),
+    );
+    store.setState((state) => ({
+      selection: { ...state.selection, selectedPath: "/projects/current/a.md" },
+      file: {
+        ...state.file,
+        selectedFile: { ...state.file.selectedFile, editable: true } as never,
+        writeFileContent: writeFileContent as never,
+      },
+    }));
+
+    const saved = store.getState().file.saveFile();
+    expect(isReloadHeld()).toBe(true);
+    finish();
+    await saved;
+    expect(isReloadHeld()).toBe(false);
   });
 });

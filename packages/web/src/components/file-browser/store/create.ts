@@ -7,6 +7,7 @@ import {
   replaceTreeNodeChildren,
 } from "@/lib/file-browser-tree";
 import { getSuccessfulFileSaveBaselineUpdate } from "@/lib/file-save-baseline";
+import { holdReload } from "@/lib/reload-holds";
 import {
   createFileSaveRequestBody,
   fitsKeepaliveFileSavePayload,
@@ -675,9 +676,12 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
             () => undefined,
             () => undefined,
           );
+          // A newer Rome must not reload over a save, as opening a folder would.
+          const releaseReload = holdReload();
           try {
             await savePromise;
           } finally {
+            releaseReload();
             fileSlice._manualSaveInFlight = null;
             set((s) => ({ file: { ...s.file, saving: false } }));
           }

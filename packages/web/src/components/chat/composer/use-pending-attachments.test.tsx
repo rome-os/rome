@@ -71,6 +71,17 @@ describe("usePendingAttachments", () => {
     expect(isReloadHeld()).toBe(false);
   });
 
+  it("holds reloads off over a send without attachments too", async () => {
+    const { result } = renderHook(() => usePendingAttachments());
+    const send = startUpload(result);
+    expect(isReloadHeld()).toBe(true);
+    await act(async () => {
+      send.finish();
+      await send.sent();
+    });
+    expect(isReloadHeld()).toBe(false);
+  });
+
   it("clamps reported progress to between 0 and 1", () => {
     const { result } = renderHook(() => usePendingAttachments());
     act(() => result.current.add([file("a.txt")]));

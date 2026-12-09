@@ -3,13 +3,18 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import i18n from "@/i18n";
+import * as draftStorage from "@/lib/chat-draft-storage" with { rstest: "importActual" };
 import { useHoldReload } from "@/lib/reload-holds";
 import { NewerFrontendBanner } from "./newer-frontend-banner";
 
-const status: { scripts: string | null; inCall: boolean } = { scripts: null, inCall: false };
+const status = { scripts: null as string | null, inCall: false, unstored: false };
 
 rs.mock("@/hooks/use-newer-frontend", () => ({
   useNewerFrontend: () => status.scripts,
+}));
+rs.mock("@/lib/chat-draft-storage", () => ({
+  ...draftStorage,
+  holdsUnstoredDraftFiles: () => status.unstored,
 }));
 rs.mock("@/lib/voice-conversation/call", () => ({
   useVoiceCallSelect: (pick: (call: { active: boolean }) => unknown) =>
@@ -29,6 +34,12 @@ function Page({ held = false, suppressed = false }: { held?: boolean; suppressed
       </button>
       <button type="button" onClick={() => navigate("/projects")}>
         Projects
+      </button>
+      <button type="button" onClick={() => navigate("/chat/c1", { replace: true })}>
+        Name the chat
+      </button>
+      <button type="button" onClick={() => navigate("/chat/c2", { state: { send: "hi" } })}>
+        Send from an app
       </button>
     </>
   );
@@ -53,6 +64,7 @@ beforeAll(async () => {
 beforeEach(() => {
   status.scripts = null;
   status.inCall = false;
+  status.unstored = false;
   reload = rs.fn();
   rs.stubGlobal("location", { ...window.location, reload });
 });
@@ -103,6 +115,24 @@ describe("NewerFrontendBanner", () => {
     );
     go("Projects");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the app's own address changes alone", () => {
+    status.scripts = "/static/js/index.3c.js";
+    open();
+    go("Name the chat");
+    go("Send from an app");
+    expect(reload).not.toHaveBeenCalled();
+    go("Memory");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while a draft holds files storage cannot keep", () => {
+    status.scripts = "/static/js/index.3c.js";
+    status.unstored = true;
+    open();
+    go("Memory");
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("waits while a voice conversation goes on", () => {
