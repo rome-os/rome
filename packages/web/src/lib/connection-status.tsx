@@ -23,6 +23,7 @@
  *   any slot broken                        → amber dot, "Broken"
  *   working, but no account known          → amber dot, "Broken"
  *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
+ *   GitHub App waiting on new permissions  → amber dot, "Working" (reason tooltip)
  *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
  *   any slot working                       → green dot, "Working"
  *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
@@ -75,6 +76,18 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
       label: "Working",
       tone: "attention",
       title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
+    };
+  }
+  // An installation has not approved permissions the app asks for since: what
+  // needs them is refused until an owner of the account approves on GitHub.
+  if (
+    states.has("working") &&
+    card.install?.accounts?.some((account) => account.newPermissions?.length)
+  ) {
+    return {
+      label: "Working",
+      tone: "attention",
+      title: "Rome's GitHub App asks for new permissions. Approve them on GitHub.",
     };
   }
   const degradation = accounts.find((account) => account.degradation)?.degradation;

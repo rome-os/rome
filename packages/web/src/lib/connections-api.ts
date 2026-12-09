@@ -84,6 +84,15 @@ export interface GithubAppInstallAccount {
   repositories: string[] | null;
   /** How many repositories are picked, or null when `repositories` is. */
   repositoryCount: number | null;
+  /** The account is an organization: only its owners approve new permissions.
+   *  Absent, as are the two below, from a core that predates it. */
+  organization?: boolean;
+  /** GitHub's settings page of the installation, where new permissions are
+   *  approved, or null when GitHub did not name it. */
+  settingsUrl?: string | null;
+  /** The permissions the app asks for that the installation has not approved
+   *  yet; empty when it has them all, null when unknown. */
+  newPermissions?: string[] | null;
 }
 
 export interface ApiConnection extends ConnectionAccountFields {

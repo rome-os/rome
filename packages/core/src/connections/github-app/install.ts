@@ -1,5 +1,6 @@
 // Where the guardian installs Rome's GitHub App and picks its repositories,
-// and whether they have. Connecting by repository only signs the guardian in
+// whether they have, and whether each installation approved every permission
+// the app asks for. Connecting by repository only signs the guardian in
 // to the app; which repositories it reaches comes from installing the app on
 // GitHub, a separate step. Contract of the gateway's `GET /v1/app`: rome-cloud
 // docs/github-gateway.md.
@@ -17,6 +18,11 @@ export interface GithubAppInstall {
   /** Each installation's account and the repositories it reaches. Null
    *  whenever `installations` is. */
   accounts: GithubAppInstallAccount[] | null;
+  /** The account permissions the app asks for, such as `gists`. They act on
+   *  the person who signed in, so a token signed in before the app asked for
+   *  one lacks it until the guardian connects again. Null when the app's
+   *  permissions are unknown. */
+  accountPermissions: string[] | null;
 }
 
 /** One installation of Rome's GitHub App: on which account, and which of its
@@ -31,6 +37,15 @@ interface GithubAppInstallAccount {
   repositories: string[] | null;
   /** How many repositories are picked. Null when `repositories` is. */
   repositoryCount: number | null;
+  /** The account is an organization: only its owners approve new permissions. */
+  organization: boolean;
+  /** GitHub's settings page of this installation, where new permissions are
+   *  approved. Null when GitHub did not name it. */
+  settingsUrl: string | null;
+  /** The permissions the app asks for that this installation has not approved
+   *  yet, such as `actions`; empty when it has them all. Null when the app's
+   *  permissions are unknown. */
+  newPermissions: string[] | null;
 }
 
 export interface GithubAppInstallOptions {
@@ -60,10 +75,68 @@ const REPOSITORIES_SHOWN = 3;
  *  the guardian picks again on GitHub, and an installation GitHub marks
  *  updated is asked again at once. */
 const REPOSITORIES_FRESH_MS = 5 * 60_000;
+/** How long the app's permissions stand. They change only when the app's
+ *  owner edits the app on GitHub. */
+const APP_PERMISSIONS_FRESH_MS = 10 * 60_000;
+
+/** GitHub's permission levels, lowest first. */
+const LEVELS = ["read", "write", "admin"];
+
+/** Permissions that act on the person who signs in. GitHub lists them on no
+ *  installation: they come with signing in, not with approving. */
+const ACCOUNT_PERMISSIONS = new Set([
+  "blocking",
+  "codespaces_user_secrets",
+  "copilot_editor_context",
+  "copilot_messages",
+  "email_addresses",
+  "emails",
+  "followers",
+  "gists",
+  "git_signing_ssh_public_keys",
+  "git_ssh_keys",
+  "gpg_keys",
+  "interaction_limits",
+  "keys",
+  "knowledge_bases",
+  "plan",
+  "profile",
+  "starring",
+  "watching",
+]);
+
+/** Organization permissions, which an installation on a person's own account
+ *  never holds. */
+const isOrganizationPermission = (name: string) =>
+  name === "members" || name.startsWith("organization_") || name.endsWith("_for_organizations");
+
+/** The permissions the app asks for that an installation has not approved, or
+ *  holds at a lower level. */
+function unapproved(
+  asked: Record<string, string>,
+  granted: Record<string, string>,
+  organization: boolean,
+): string[] {
+  return Object.entries(asked)
+    .filter(
+      ([name, level]) =>
+        !ACCOUNT_PERMISSIONS.has(name) &&
+        (organization || !isOrganizationPermission(name)) &&
+        LEVELS.indexOf(granted[name] ?? "") < LEVELS.indexOf(level),
+    )
+    .map(([name]) => name)
+    .sort();
+}
+
+/** An installation as read from GitHub, with what it approved. */
+interface InstalledAccount extends Omit<GithubAppInstallAccount, "newPermissions"> {
+  /** The permissions the installation holds. Null when GitHub did not list them. */
+  granted: Record<string, string> | null;
+}
 
 interface Installations {
   count: number;
-  accounts: GithubAppInstallAccount[];
+  accounts: InstalledAccount[];
 }
 
 interface Picked {
@@ -77,7 +150,9 @@ interface Picked {
  * connection's own token, and GitHub's answer is kept 15 seconds for one
  * token. Each installation on picked repositories also names the first few,
  * kept 5 minutes so the dashboard's reads do not ask GitHub again each time.
- * An unanswered read is not kept, so the next look asks again.
+ * The app's own permissions are kept 10 minutes, and each installation's are
+ * compared with them: an installation approves new ones on GitHub. An
+ * unanswered read is not kept, so the next look asks again.
  */
 export function githubAppInstall(
   options: GithubAppInstallOptions,
@@ -87,6 +162,7 @@ export function githubAppInstall(
   const now = options.now ?? Date.now;
 
   let url: string | null = null;
+  let slug: string | null = null;
   let appAskedAt = -Infinity;
   async function installUrl(): Promise<string | null> {
     if (url || now() - appAskedAt < APP_RETRY_MS) return url;
@@ -95,8 +171,14 @@ export function githubAppInstall(
       const response = await fetchImpl(new URL("/v1/app", options.gatewayUrl), {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      const body = (await response.json().catch(() => null)) as { installUrl?: unknown } | null;
-      if (response.ok && typeof body?.installUrl === "string") url = body.installUrl;
+      const body = (await response.json().catch(() => null)) as {
+        slug?: unknown;
+        installUrl?: unknown;
+      } | null;
+      if (response.ok && typeof body?.installUrl === "string") {
+        url = body.installUrl;
+        slug = typeof body.slug === "string" ? body.slug : null;
+      }
     } catch {
       // Unanswered: no install button until the gateway answers.
     }
@@ -155,19 +237,34 @@ export function githubAppInstall(
     return names;
   }
 
-  async function installedOn(
-    token: string,
-    installation: unknown,
-  ): Promise<GithubAppInstallAccount> {
-    const { id, account, repository_selection, updated_at } = (installation ?? {}) as {
-      id?: unknown;
-      account?: { login?: unknown } | null;
-      repository_selection?: unknown;
-      updated_at?: unknown;
-    };
+  async function installedOn(token: string, installation: unknown): Promise<InstalledAccount> {
+    const { id, account, repository_selection, updated_at, target_type, html_url, permissions } =
+      (installation ?? {}) as {
+        id?: unknown;
+        account?: { login?: unknown } | null;
+        repository_selection?: unknown;
+        updated_at?: unknown;
+        target_type?: unknown;
+        html_url?: unknown;
+        permissions?: unknown;
+      };
     const login = typeof account?.login === "string" ? account.login : "";
+    const approval = {
+      organization: target_type === "Organization",
+      settingsUrl: typeof html_url === "string" ? html_url : null,
+      granted:
+        permissions && typeof permissions === "object"
+          ? (permissions as Record<string, string>)
+          : null,
+    };
     if (repository_selection === "all")
-      return { login, allRepositories: true, repositories: null, repositoryCount: null };
+      return {
+        login,
+        allRepositories: true,
+        repositories: null,
+        repositoryCount: null,
+        ...approval,
+      };
     const repositories =
       typeof id === "number"
         ? await pickedRepositories(token, id, `${token}:${id}:${String(updated_at)}`)
@@ -177,7 +274,38 @@ export function githubAppInstall(
       allRepositories: false,
       repositories: repositories?.names ?? null,
       repositoryCount: repositories?.count ?? null,
+      ...approval,
     };
+  }
+
+  // The permissions the app asks for, from GitHub's public page of the app,
+  // asked with the token for its higher rate limit. An unanswered read is not
+  // kept. https://docs.github.com/en/rest/apps/apps#get-an-app
+  let asked: { at: number; permissions: Promise<Record<string, string> | null> } | null = null;
+  async function appPermissions(): Promise<Record<string, string> | null> {
+    if (!slug) return null;
+    if (asked && now() - asked.at < APP_PERMISSIONS_FRESH_MS) return asked.permissions;
+    const token = await readToken().catch(() => null);
+    if (!token) return null;
+    const permissions = githubGet(
+      `/apps/${encodeURIComponent(slug)}`,
+      token,
+      REPOSITORIES_TIMEOUT_MS,
+    )
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = (await response.json()) as { permissions?: unknown };
+        return body.permissions && typeof body.permissions === "object"
+          ? (body.permissions as Record<string, string>)
+          : null;
+      })
+      .catch(() => null);
+    const entry = { at: now(), permissions };
+    asked = entry;
+    void permissions.then((answer) => {
+      if (answer === null && asked === entry) asked = null;
+    });
+    return permissions;
   }
 
   let counted: { token: string; at: number; answer: Promise<Installations | null> } | null = null;
@@ -214,10 +342,41 @@ export function githubAppInstall(
       installUrl(),
       connected ? installations() : Promise.resolve(null),
     ]);
+    // Compared once the gateway named the app, after both reads above.
+    const permissions = installed ? await appPermissions() : null;
     return {
       url: link,
       installations: installed?.count ?? null,
-      accounts: installed?.accounts ?? null,
+      accounts:
+        installed?.accounts.map(({ granted, ...account }) => ({
+          ...account,
+          newPermissions:
+            permissions && granted ? unapproved(permissions, granted, account.organization) : null,
+        })) ?? null,
+      accountPermissions: permissions
+        ? Object.keys(permissions)
+            .filter((name) => ACCOUNT_PERMISSIONS.has(name))
+            .sort()
+        : null,
     };
   };
+}
+
+/**
+ * The connections with the app's install state on the `github_app` one, as
+ * `GET /api/connections` lists them and `system:read_connections` reads them.
+ * GitHub is asked only while that connection works.
+ */
+export async function withGithubAppInstall<T extends { connectionKind: string; state: unknown }>(
+  views: T[],
+  install: ((connected: boolean) => Promise<GithubAppInstall>) | undefined,
+): Promise<(T & { install?: GithubAppInstall })[]> {
+  if (!install) return views;
+  return Promise.all(
+    views.map(async (view) =>
+      view.connectionKind === "github_app"
+        ? { ...view, install: await install(view.state === "working") }
+        : view,
+    ),
+  );
 }

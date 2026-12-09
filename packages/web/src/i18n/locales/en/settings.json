@@ -207,6 +207,11 @@
       },
       "githubApp": {
         "install": "Pick repositories on GitHub",
+        "newPermissions": {
+          "personal": "Rome's GitHub App asks for new permissions on {{login}}. Approve them on GitHub to use them.",
+          "organization": "Rome's GitHub App asks for new permissions on {{login}}. An owner of {{login}} approves them on GitHub.",
+          "review": "Review permissions on GitHub"
+        },
         "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
         "repositories": {
           "all": "{{login}}: all repositories",
