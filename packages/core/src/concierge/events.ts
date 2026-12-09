@@ -306,9 +306,10 @@ export async function renderTaskEvents(
     lines.push(...answer);
     // A scheduled task keeps its start message for its runs, and a
     // follow-up given to it gets its result as a reply of its own.
-    const followed = (await service.deps.schedules?.of(row.id))
-      ? store.repo.liveLinkOf(row.id)
-      : null;
+    const followed =
+      !service.followUpWaiting(row.id) && (await service.deps.schedules?.of(row.id))
+        ? store.repo.liveLinkOf(row.id)
+        : null;
     const startMessageId =
       followed && followed.chatId === key ? followed.messageKey : found.sourceMessageId;
     const attrs = [
@@ -797,8 +798,9 @@ export function startConciergeEvents(
     // wait is over, it ends as its new work does. Rome's own turn-down of an
     // approval, and the turn that carries on from it, reopen nothing.
     if (!turnedDownByRome && userRows.length > 0) await reopenAfterExpiry(taskId);
-    // A follow-up that waited behind an earlier turn is the task's start
-    // message from the turn that took it, so this turn's report answers it.
+    // A follow-up that waited behind an earlier turn is what the task's
+    // results answer from the turn that took it, so this turn's report
+    // answers it.
     await guard("follow-up start message", service.inputsTaken(userRows.map((row) => row.id)));
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under

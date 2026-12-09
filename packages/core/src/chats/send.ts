@@ -27,10 +27,6 @@ export interface Body {
 
 export type RefusedState = Exclude<AccountSendState, "yes">;
 
-/** A send's answer: the platform took it, Rome refused before asking the
- *  platform, the platform refused in its own words, or the request named a
- *  sender Rome cannot send as. Once the platform was asked, `delivery` says
- *  how the message stands with it. */
 /**
  * Where a message said into a chat Rome serves itself landed in that chat's
  * agent session: in a turn it started, queued for a later turn, or steered
@@ -43,6 +39,10 @@ export interface SendLanding {
   inputId: string;
 }
 
+/** A send's answer: the platform took it, Rome refused before asking the
+ *  platform, the platform refused in its own words, or the request named a
+ *  sender Rome cannot send as. Once the platform was asked, `delivery` says
+ *  how the message stands with it. */
 export type SendResult =
   | { ok: true; sent: SentMessage; delivery: Delivery; landing?: SendLanding }
   | { ok: false; send: RefusedState }

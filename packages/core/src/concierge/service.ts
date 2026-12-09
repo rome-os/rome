@@ -265,6 +265,16 @@ export interface TaskChats {
   interruptTurn(turnId: string): Promise<void>;
 }
 
+/** A follow-up waiting for a turn of its task to take it. */
+export interface FollowUpWaiting {
+  taskId: string;
+  /** The Concierge chat of the guardian message it passes on. */
+  chatId: string;
+  messageKey: string;
+  /** It becomes the task's start message once taken; a scheduled task's keeps its own. */
+  moveStart: boolean;
+}
+
 /** A chat's running turn as `chat_send` reads it. Times are epoch milliseconds. */
 export interface RunningTurn {
   /** The ids it answers to: the turn's own, and its agent's for a backend turn. */
@@ -473,15 +483,12 @@ export class ConciergeService {
   private stopStatusWatch: (() => void) | null = null;
   private readonly inputListeners = new Set<(event: InputsSettledEvent) => void>();
   /**
-   * Follow-ups queued behind a task chat's running turn, by their input id,
-   * each with the task and the guardian message it becomes the start message
-   * of once a turn of the task takes it. Held in memory: after a restart the
-   * start message stays where it was.
+   * Follow-ups queued behind a turn their task chat runs of its own, by
+   * their input id, each with its task and guardian message. Until a turn of
+   * the task takes it, the task's results answer the message before it.
+   * Held in memory: after a restart the start message stays where it was.
    */
-  private readonly startsWhenTaken = new Map<
-    string,
-    { taskId: string; chatId: string; messageKey: string }
-  >();
+  private readonly followUpsWaiting = new Map<string, FollowUpWaiting>();
   /** Per Concierge chat, the task whose report a newer input took over. */
   private readonly carriedReports = new Map<string, readonly string[]>();
   /** Per Concierge chat, the guardian messages superseded turns handed on. */
@@ -1698,33 +1705,47 @@ export class ConciergeService {
   }
 
   /**
+   * Follow-up `inputId`, queued behind a turn its task chat runs of its own,
+   * is what the task's results answer once a turn of the task takes it
+   * (docs/domains/chats.md#chat-thread): its start message, when `moveStart`.
+   */
+  followUpWhenTaken(inputId: string, waiting: FollowUpWaiting): void {
+    this.followUpsWaiting.set(inputId, waiting);
+  }
+
+  /** A newer follow-up of task `taskId` came: the ones waiting before it are answered by it. */
+  dropFollowUps(taskId: string): void {
+    for (const [inputId, waiting] of this.followUpsWaiting) {
+      if (waiting.taskId === taskId) this.followUpsWaiting.delete(inputId);
+    }
+  }
+
+  /** Whether task `taskId` has a follow-up no turn of it has taken yet. */
+  followUpWaiting(taskId: string): boolean {
+    return [...this.followUpsWaiting.values()].some((waiting) => waiting.taskId === taskId);
+  }
+
+  /**
+   * A turn of a task chat took inputs `inputIds`: each follow-up among them
+   * that its task still follows becomes what the task's results answer.
+   */
+  async inputsTaken(inputIds: readonly string[]): Promise<void> {
+    for (const inputId of inputIds) {
+      const waiting = this.followUpsWaiting.get(inputId);
+      if (!waiting) continue;
+      this.followUpsWaiting.delete(inputId);
+      const followed = this.deps.tasks.repo.liveLinkOf(waiting.taskId);
+      if (!waiting.moveStart || followed?.messageKey !== waiting.messageKey) continue;
+      await this.deps.tasks.repo.setSourceMessage(waiting.taskId, waiting.chatId, waiting.messageKey);
+    }
+  }
+
+  /**
    * Task `taskId`'s result was said, as by `say` naming it. Saying it settles
    * nothing: the news stays until a report that carried it runs to its end.
    * Only a Stop of that report turn reads it, so the result is not shown as
    * never told.
    */
-  /**
-   * Follow-up `inputId`, queued behind its task chat's running turn, makes
-   * `messageKey` of Concierge chat `chatId` task `taskId`'s start message once
-   * a turn of the task takes it (docs/domains/chats.md#chat-thread).
-   */
-  startWhenTaken(
-    inputId: string,
-    target: { taskId: string; chatId: string; messageKey: string },
-  ): void {
-    this.startsWhenTaken.set(inputId, target);
-  }
-
-  /** A turn of a task chat took inputs `inputIds`: the follow-ups among them move their task's start message, in order. */
-  async inputsTaken(inputIds: readonly string[]): Promise<void> {
-    for (const inputId of inputIds) {
-      const target = this.startsWhenTaken.get(inputId);
-      if (!target) continue;
-      this.startsWhenTaken.delete(inputId);
-      await this.deps.tasks.repo.setSourceMessage(target.taskId, target.chatId, target.messageKey);
-    }
-  }
-
   noteSaid(taskId: string): void {
     this.taskEvents?.said(taskId);
   }

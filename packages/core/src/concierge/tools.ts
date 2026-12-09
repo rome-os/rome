@@ -48,6 +48,7 @@ import {
   SEND_BACK_MAX,
   STARTS_PER_TURN_MAX,
   type MilestoneKind,
+  type RunningTurn,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
 import { answerBody } from "./conclusion.js";
@@ -80,6 +81,9 @@ const log = createLogger("concierge-tools");
 
 /** How long a task chat's tool call runs before a follow-up steered in waits for it. */
 export const LONG_TOOL_CALL_MS = 5 * 60_000;
+
+/** How long a turn the task chat runs of its own has run before a follow-up queued behind it is worth a word. */
+export const LONG_RUNNING_TURN_MS = 60_000;
 
 /** Why a follow-up `chat_send` sent is not read yet, as the tool answers it. */
 export interface FollowUpWait {
@@ -651,6 +655,13 @@ export async function buildConciergeTools(
     return sent.landing;
   };
 
+  // Whether a follow-up that landed `landing` waits for its own turn behind
+  // `running`, a turn it was not sent into, such as the task's own wake-up.
+  const behindOtherTurn = (running: RunningTurn | null | undefined, landing?: SendLanding) =>
+    !!running &&
+    landing?.landed === "queued" &&
+    !running.turnIds.includes(landing.turnId);
+
   // Where a follow-up waits before the task chat reads it, when it does:
   // queued behind a turn this send did not start, such as the task's own
   // wake-up, or steered into a turn that has been inside one tool call for
@@ -661,7 +672,10 @@ export async function buildConciergeTools(
     if (!running) return null;
     const now = Date.now();
     const minutes = (since: number) => Math.max(0, Math.round((now - since) / 60_000));
-    if (landing.landed === "queued" && !running.turnIds.includes(landing.turnId)) {
+    // A turn that just began, such as an approval's run, likely ends before
+    // the owner would wonder: no word for it.
+    if (behindOtherTurn(running, landing)) {
+      if (now - running.startedAt < LONG_RUNNING_TURN_MS) return null;
       return {
         behind: "turn",
         runningForMinutes: minutes(running.startedAt),
@@ -1694,19 +1708,23 @@ export async function buildConciergeTools(
               await sendLinked(task.id, relayed, deliver);
               waits = waitsOf(chatId, landing);
               // A scheduled task's later runs answer its own start message,
-              // so a follow-up moves none. One the task cannot read yet
-              // moves it once a turn of the task takes it, so the report of
-              // the turn ahead of it still answers the message before it.
-              if (relayed && !scheduled) {
-                if (waits?.behind === "turn" && landing) {
+              // so a follow-up moves none. One the task cannot read yet is
+              // what its results answer only once a turn of the task takes
+              // it, so the report of the turn ahead of it still answers the
+              // message before it. The newest follow-up wins either way.
+              if (relayed) {
+                service.dropFollowUps(task.id);
+                const running = service.dashboard.chats.runningTurn?.(chatId);
+                if (landing && behindOtherTurn(running, landing)) {
                   if (!(await rowOwnedElsewhere(task.id))) {
-                    service.startWhenTaken(landing.inputId, {
+                    service.followUpWhenTaken(landing.inputId, {
                       taskId: task.id,
                       chatId: currentTurn().chatId,
                       messageKey: relayed,
+                      moveStart: !scheduled,
                     });
                   }
-                } else await pointTaskTo(chatId, relayed);
+                } else if (!scheduled) await pointTaskTo(chatId, relayed);
               }
             } else {
               await deliver();
