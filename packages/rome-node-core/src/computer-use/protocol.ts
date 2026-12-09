@@ -151,6 +151,16 @@ interface WindowRecord {
   bounds: [number, number, number, number];
 }
 
+/** A window of another process above the bound window, with refs in the bound window's numbering. */
+export interface CoveringWindow {
+  app: string;
+  bundleId: string;
+  title: string;
+  bounds: [number, number, number, number];
+  kind: "system" | "app";
+  tree: string;
+}
+
 export type MissingPermission = "accessibility" | "screen_recording";
 export type HelperAccess = { revision: number } & (
   | { status: "authorized" }
@@ -187,6 +197,7 @@ export interface Results {
   observe: {
     binding: string;
     tree: string;
+    covering?: CoveringWindow[];
     truncated: boolean;
     screenshot?: ScreenshotDescriptor;
   };
@@ -195,6 +206,7 @@ export interface Results {
     dispatched: true;
     completedSteps: number;
     tree?: string;
+    covering?: CoveringWindow[];
     truncated?: boolean;
     settled?: boolean;
     screenshot?: ScreenshotDescriptor;
@@ -407,6 +419,44 @@ function isTree(value: unknown): boolean {
   return ids.size > 0 && ids.size <= 96 && (section === 0 || section === sections.length);
 }
 
+const treeLine = /^ *(\d+) (\S+)/u;
+
+/** Accepts the covering windows of an observation. Their refs continue the tree's numbering. */
+function isCovering(value: unknown, tree: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 8 || !isString(tree)) return false;
+  const ids = new Set(
+    tree.split("\n").flatMap((line) => {
+      const match = treeLine.exec(line);
+      return match ? [Number(match[1])] : [];
+    }),
+  );
+  return value.every((cover) => {
+    if (
+      !isObject(cover) ||
+      !hasOnlyKeys(cover, "app", "bundleId", "title", "bounds", "kind", "tree")
+    )
+      return false;
+    const { app, bundleId, title, bounds, kind } = cover;
+    if (
+      ![app, bundleId, title, cover.tree].every(isString) ||
+      !isBounds(bounds) ||
+      (kind !== "system" && kind !== "app")
+    )
+      return false;
+    const lines = cover.tree === "" ? [] : String(cover.tree).split("\n");
+    return (
+      lines.length <= 96 &&
+      lines.every((line) => {
+        const id = Number(treeLine.exec(line)?.[1]);
+        if (!isPositiveInteger(id) || ids.has(id)) return false;
+        ids.add(id);
+        return true;
+      })
+    );
+  });
+}
+
 function isScreenshot(value: unknown): value is ScreenshotDescriptor {
   if (!isObject(value)) return false;
   const { mimeType, width, height, bytes } = value;
@@ -461,18 +511,23 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     ),
   bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
-  observe: ({ binding, tree, truncated, screenshot }) =>
+  observe: ({ binding, tree, covering, truncated, screenshot }) =>
     isUuid(binding) &&
     isTree(tree) &&
+    isCovering(covering, tree) &&
     typeof truncated === "boolean" &&
     (screenshot === undefined || isScreenshot(screenshot)),
-  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot }) =>
+  act: ({ binding, dispatched, completedSteps, tree, covering, truncated, settled, screenshot }) =>
     isUuid(binding) &&
     dispatched === true &&
     isPositiveInteger(completedSteps, 32) &&
     (tree === undefined
-      ? truncated === undefined && settled === undefined && screenshot === undefined
+      ? truncated === undefined &&
+        settled === undefined &&
+        screenshot === undefined &&
+        covering === undefined
       : isTree(tree) &&
+        isCovering(covering, tree) &&
         typeof truncated === "boolean" &&
         typeof settled === "boolean" &&
         (screenshot === undefined || isScreenshot(screenshot))),

@@ -131,6 +131,10 @@ it.each([
   for (const term of [
     "when done",
     "3 minutes idle",
+    "After each observe, read covering",
+    "Answer or close what covers the window before going on",
+    "Keys go only to the window",
+    "ask the person to answer such a window",
     "Binding a window again returns its session",
     "interrupted  The helper exited or timed out during this call, and the turn goes on",
     "decide whether to continue in chat or bind again",

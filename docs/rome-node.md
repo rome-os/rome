@@ -1120,7 +1120,7 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 | --- | --- |
 | `computer.windows` | An optional `application` filters the list. |
 | `computer.bind` | `{window}` returns the session ID and window. Binding a window that has a session returns that session, even at the [host or Mac session limit](design/computer-use.md#constraints). |
-| `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
+| `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element and the `covering` windows. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
 | `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the five-second limit. |
 | `computer.unbind` | `{session}` releases the window and returns `released: true`. |
 
@@ -1139,6 +1139,28 @@ Each step has a `type` and the fields for that type.
 The helper targets the requested point or the center of the element's visible frame. It finds the nearest scroll area there for the requested direction. One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling. If the hit has no such area, the helper uses the visible frame of the window or popup.
 
 If accessibility finds no element in the bound window or its popups, or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
+
+### Covering windows
+
+Every observation lists in `covering` the windows of other apps and of macOS
+that lie over the window, front to back. Each entry has `app`, `bundleId`,
+`title`, `bounds`, a `kind` of `system` for macOS's own dialogs or `app`, and
+its own `tree`. Its element numbers continue the window's numbering. An empty
+list means nothing covers the window.
+
+- A screenshot shows the window as the person sees it, with covering windows on top.
+- `click` and `set_value` work on elements of a covering tree.
+- A pointer step at a point inside the window that a covering window holds goes to that window. A point outside the window cannot reach another app's window.
+- `key_press` and `type_text` go only to the window. A covering window above the normal layer, such as an alert, refuses them with `window_occluded`.
+
+Answer or close what covers the window with `click` or `set_value` before going on. macOS ignores
+input to password fields, Keychain prompts and authorization prompts. A
+protected app's window shows no title or tree and refuses input with
+`app_blocked`. Ask the person at the Mac to answer such a window.
+
+The Dock, notifications and other system-wide surfaces never cover the
+window. When one of them, or a screen shield such as the lock screen, lies at
+the point, input is refused with `window_occluded`.
 
 A session belongs to no caller: any caller with its ID can use it. Stopping a
 turn does not end its sessions, so a later turn can reuse a session ID. Unbind

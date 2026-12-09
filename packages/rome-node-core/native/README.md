@@ -88,7 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 11 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, and build 11 adds act and window budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
+This host requires helper build 12 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, build 11 adds act and window budgets that include time in the shared queue, and build 12 adds covering windows. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -107,7 +107,7 @@ both connections reach the same helper.
 `includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. The minimum helper build that the host
-accepts is `10`. The build and session API use independent version numbers.
+accepts is `12`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
@@ -286,8 +286,8 @@ known. Window titles stay private.
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
-| `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
-| `act` | `binding`, `steps` array (1–32), optional `observe` (`true` or an object with optional `element` and `screenshot`) | `binding`, `dispatched:true`, `completedSteps`, plus `tree`, `truncated`, `settled` and optional `screenshot` when `observe` is supplied |
+| `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `covering`, `truncated`, optional `screenshot` |
+| `act` | `binding`, `steps` array (1–32), optional `observe` (`true` or an object with optional `element` and `screenshot`) | `binding`, `dispatched:true`, `completedSteps`, plus `tree`, `covering`, `truncated`, `settled` and optional `screenshot` when `observe` is supplied |
 
 The wire uses `binding` for the native UUID. The host maps it to a separate
 `session` ID for the [CLI](../../../docs/rome-node.md#screen-control-on-macos).
@@ -317,6 +317,16 @@ Pass a current number from the same binding as `element` to observe its subtree.
 A shortened string value includes `valueTruncated: true`. A scoped observation
 expands its root's string value up to 16384 UTF-8 bytes when the response fits
 the frame limit. The screenshot still covers the whole window.
+
+`covering` lists up to eight windows of other processes that lie above the
+bound window and overlap it, front to back. A covering window has a layer
+below the Dock's, so the Dock, the menu bar, notifications and screen shields
+never cover. Each entry has `app`, `bundleId`, `title`, `bounds`, `kind` and
+`tree`. `kind` is `system` for a background process on the system volume and
+`app` otherwise. The `tree` uses the same line format without section names,
+and its element numbers continue the bound window's numbering. A protected
+app's entry has an empty `title` and `tree`, and so does a window whose
+accessibility root the helper cannot match by bounds.
 
 For an element `click` or `set_value`, the virtual cursor
 approaches the center of the element's frame clipped to the bound window.
@@ -396,8 +406,15 @@ Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
 
+A pointer step at a point inside the bound window that a covering window
+holds goes to that window and its process. A point outside the bound window
+reaches only the bound app's popups. Key steps always go to the bound app,
+and a covering window above layer 0 blocks them with `window_occluded`.
+Pointer input to a protected app's covering window fails with `app_blocked`. An element `click` or `set_value` on a covering
+tree's element requires its window to still cover the bound window.
+
 Before dispatch, the helper checks the host, console, capture, and target
-process identity. Pointer events name the bound window. Keyboard events
+process identity. Pointer events name the window at the point. Keyboard events
 require the bound window to be the target app's focused Accessibility
 window. Before the first key batch, the helper can set the main window
 inside a background app and check that its focused window now matches
@@ -405,8 +422,9 @@ the binding. If the app keeps focus elsewhere, focus the bound window
 before sending keys, or use an Accessibility action such as `set_value`
 or an element `click`.
 
-Normal windows can overlap the bound window during input. Higher layers
-can still block dispatch, including menus at pointer coordinates.
+Normal windows of other apps can overlap the bound window during key input.
+Higher layers can still block key input, and windows at and above the
+Dock's layer block pointer input, with `window_occluded`.
 The system cursor and verified click-through system Dock windows are exempt
 for both kinds of input.
 
@@ -460,7 +478,11 @@ length equals `bytes`, and the PNG dimensions equal `width` and `height`.
 Each dimension is at most 1568 pixels, so a model reads the image inline as is.
 `observe(screenshot: true)` takes a separate single-frame screenshot at up to
 the wire size limit. Its desktop-independent filter covers the requested
-binding's window.
+binding's window. While a window covers it and the bound window lies within
+one display, the screenshot instead shows the bound window's area from that
+display with the windows above it on top, as the person sees it. It leaves out
+the helper's own windows and protected apps' windows other than macOS's own
+prompts.
 
 ## Stop and failures
 

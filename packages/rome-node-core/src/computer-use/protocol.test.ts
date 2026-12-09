@@ -417,6 +417,52 @@ it("validates every step before accepting a batch and pairs observation fields",
     );
 });
 
+it("reads covering windows whose refs continue the observed tree's numbering", () => {
+  const tree = "window\n1 AXWindow {}\nmenuBar\n2 AXMenuBar {}\npopups\n3 AXSheet {}";
+  const alert = {
+    app: "UserNotificationCenter",
+    bundleId: "com.apple.UserNotificationCenter",
+    title: "",
+    bounds: [200, 150, 260, 120],
+    kind: "system",
+    tree: '4 AXWindow {"actions":[]}\n  5 AXButton {"actions":["AXPress"],"title":"OK"}',
+  };
+  const other = { ...alert, app: "Mail", bundleId: "com.apple.mail", kind: "app", tree: "" };
+  const result = { binding, tree, covering: [alert, other], truncated: false };
+  const message = { v: 1, id: "1", ok: true, result };
+  expect(parseResponse(message, "observe")).toEqual(message);
+  const acted = {
+    v: 1,
+    id: "1",
+    ok: true,
+    result: { ...result, dispatched: true, completedSteps: 1, settled: true },
+  };
+  expect(parseResponse(acted, "act")).toEqual(acted);
+  for (const covering of [
+    [{ ...alert, kind: "dialog" }],
+    [{ ...alert, tree: "3 AXWindow {}" }],
+    [alert, { ...other, tree: "5 AXWindow {}" }],
+    [{ ...alert, tree: "window\n4 AXWindow {}" }],
+    [{ ...alert, bounds: [0, 0, 0, 10] }],
+    [{ ...alert, pid: 12 }],
+    {},
+  ])
+    expect(() => parseResponse({ ...message, result: { ...result, covering } }, "observe")).toThrow(
+      "invalid_frame",
+    );
+  expect(() =>
+    parseResponse(
+      {
+        v: 1,
+        id: "1",
+        ok: true,
+        result: { binding, dispatched: true, completedSteps: 1, covering: [] },
+      },
+      "act",
+    ),
+  ).toThrow("invalid_frame");
+});
+
 it("reads focused window metadata and a shared integer index space across the window, menu and popups", () => {
   const tree = "window\n1 AXWindow {}\nmenuBar\n2 AXMenuBar {}\npopups\n3 AXSheet {}";
   const message = { v: 1, id: "1", ok: true, result: { binding, tree, truncated: false } };

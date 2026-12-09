@@ -37,6 +37,7 @@ final class SelfTest {
         try test.deviceSessionLimit()
         try test.actObservationDeadline()
         try test.windowRequestDeadline()
+        try test.covering()
         try test.bindings()
         try test.dockIdentity()
         try test.pointerMotion()
@@ -1262,6 +1263,68 @@ final class SelfTest {
         }
         let record = Windows.metadata(window, appName: "App", bundleId: "test", bundleName: "App", title: "", focused: true)
         try expect(record["focused"] as? Bool == true, "the AX focused window is marked in the window list")
+    }
+
+    private func covering() throws {
+        let bounds = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let window = WindowRow(id: 1, pid: 20, bounds: bounds)
+        let alertBounds = CGRect(x: 200, y: 150, width: 260, height: 120)
+        let alert = stackRow(30, 300, alertBounds, layer: CGWindowLevelForKey(.modalPanelWindow))
+        let other = stackRow(31, 301, CGRect(x: 50, y: 300, width: 200, height: 200))
+        let away = stackRow(32, 302, CGRect(x: 600, y: 100, width: 100, height: 100))
+        let dock = stackRow(33, 303, CGRect(x: 0, y: 380, width: 800, height: 80), layer: CGWindowLevelForKey(.dockWindow))
+        let pointer = stackRow(34, getpid(), bounds)
+        let hidden = stackRow(35, 20, CGRect(x: 110, y: 110, width: 50, height: 50), alpha: 0)
+        let below = stackRow(36, 304, bounds)
+        let rows = [dock, alert, pointer, other, away, hidden, stackRow(1, 20, bounds), below]
+        let covers = Covering.rows(rows, over: window)
+        try expect(covers.map(\.id) == [30, 31] && covers.map(\.pid) == [300, 301] &&
+                   covers.first?.layer == CGWindowLevelForKey(.modalPanelWindow),
+                   "covering lists other processes' windows above the window front to back and leaves out the rest")
+        try expect(Covering.rows(rows.filter { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value != 1 }, over: window).isEmpty,
+                   "a window missing from the rows has nothing covering it")
+        try expect(Covering.kind(regularApp: false, executable: "/System/Library/CoreServices/UserNotificationCenter.app/Contents/MacOS/UserNotificationCenter") == "system" &&
+                   Covering.kind(regularApp: false, executable: "/usr/libexec/SecurityAgent") == "system",
+                   "a background process on the system volume shows a system window")
+        try expect(Covering.kind(regularApp: true, executable: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit") == "app" &&
+                   Covering.kind(regularApp: false, executable: "/Applications/Example.app/Contents/MacOS/Example") == "app" &&
+                   Covering.kind(regularApp: false, executable: nil) == "app", "apps and unknown processes show app windows")
+        try expect(Covering.area(rows, window: window, hidden: { $0 == 301 }) == [33, 30, 1],
+                   "a screenshot shows what lies over the window except the helper's and protected windows")
+
+        let onAlert = try Windows.pointerTarget(at: CGPoint(x: 300, y: 200), window: window, rows: rows) { [] }
+        try expect(onAlert.id == 30 && onAlert.pid == 300 && onAlert.layer == CGWindowLevelForKey(.modalPanelWindow),
+                   "a point on a system window goes to its process")
+        try WindowInput.verifyStack(rows, target: onAlert, point: CGPoint(x: 300, y: 200), refreshRows: { rows },
+                                    isWindowServer: { _ in false })
+        let onOther = try Windows.pointerTarget(at: CGPoint(x: 150, y: 350), window: window, rows: rows) { [] }
+        try expect(onOther.id == 31 && onOther.pid == 301, "a point on another app's window goes to its process")
+        try rejects("window_occluded") {
+            _ = try Windows.pointerTarget(at: CGPoint(x: 150, y: 450), window: window, rows: rows) { [] }
+        }
+        try rejects("window_coordinate_out_of_bounds") {
+            _ = try Windows.pointerTarget(at: CGPoint(x: 300, y: 70), window: window,
+                                          rows: [stackRow(37, 305, CGRect(x: 250, y: 50, width: 100, height: 100), layer: 3), stackRow(1, 20, bounds)]) { [] }
+        }
+        let onWindow = try Windows.pointerTarget(at: CGPoint(x: 480, y: 120), window: window, rows: rows) { [] }
+        try expect(onWindow.id == 1, "an uncovered point stays with the bound window")
+
+        let alertRow = covers[0]
+        let trees = [(row: alertRow, root: 100)]
+        func holder(_ node: Int, current: [WindowRow], pid: pid_t = 300) -> WindowRow? {
+            Covering.holder(of: node, in: trees, current: current, owner: { _ in pid }, ancestry: { [$0, 100] })
+        }
+        try expect(holder(101, current: covers)?.id == 30, "an element of a covering tree belongs to its window")
+        try expect(holder(101, current: [covers[1]]) == nil, "an element of a window that no longer covers has no holder")
+        let moved = WindowRow(id: 30, pid: 300, bounds: alertBounds.offsetBy(dx: 10, dy: 0))
+        try expect(holder(101, current: [moved]) == nil && holder(101, current: covers, pid: 301) == nil,
+                   "a moved window or another process's element has no holder")
+        let refs = [7: 101]
+        let picked = try observedElement(7, in: refs, expires: 10, at: 1) { holder($0, current: covers) != nil }
+        try expect(picked == 101, "a ref from a covering tree is accepted for an element action")
+        try rejects("element_unavailable") {
+            _ = try observedElement(7, in: refs, expires: 10, at: 1) { holder($0, current: []) != nil }
+        }
     }
 
     private func dockIdentity() throws {

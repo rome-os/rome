@@ -644,6 +644,7 @@ final class Windows: @unchecked Sendable {
         var refs: [Int: AXUIElement] = [:]
         var listed: [Int: [String]] = [:]
         var expires: TimeInterval = 0
+        var covering: [(row: WindowRow, root: AXUIElement)] = []
     }
 
     private typealias Binding = WindowBindings<Context>.Binding
@@ -1115,11 +1116,12 @@ final class Windows: @unchecked Sendable {
         var lines: [String] = [], popupRoots = scope.popups
         var sectionLimit = 96, sectionDeadline = deadline
         var readingPopups = false
+        var inSection: (AXUIElement) -> Bool = scope.contains
         var byteCount = 0, truncated = false
 
         func readNode(_ node: AXUIElement, depth: Int) throws -> [AXUIElement] {
             AXUIElementSetMessagingTimeout(node, 0.04)
-            guard scope.contains(node), !refs.values.contains(where: { CFEqual($0, node) }),
+            guard inSection(node), !refs.values.contains(where: { CFEqual($0, node) }),
                   let role = text(node, kAXRoleAttribute), !role.isEmpty,
                   role.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return [] }
             if element == nil && depth > 0 && !readingPopups && (popupRoots.contains(node) || WindowSurfaces<AXUIElement>.isPopup(role)) {
@@ -1182,13 +1184,69 @@ final class Windows: @unchecked Sendable {
             readingPopups = true
             for popup in popupRoots { try visit(popup, depth: 0) }
         }
-        let image = screenshot ? try capture(value) : nil
+        let tree = lines.joined(separator: "\n")
+        guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
+        let covers = Covering.rows(rows, over: match.row)
+        var covering: [[String: Any]] = [], trees: [(row: WindowRow, root: AXUIElement)] = []
+        readingPopups = true
+        sectionDeadline = ProcessInfo.processInfo.systemUptime + 0.3
+        for cover in covers.prefix(8) {
+            let app = NSRunningApplication(processIdentifier: cover.pid)
+            let name = app?.localizedName ?? WindowServerRows.executablePath(cover.pid).map { URL(fileURLWithPath: $0).lastPathComponent }
+            var entry: [String: Any] = [
+                "app": String((name ?? "").unicodeScalars.prefix(128)),
+                "bundleId": String((app?.bundleIdentifier ?? "").unicodeScalars.prefix(128)),
+                "title": "", "kind": Covering.kind(cover.pid), "tree": "",
+                "bounds": [cover.bounds.minX, cover.bounds.minY, cover.bounds.width, cover.bounds.height],
+            ]
+            let root = Covering.isProtected(cover.pid) ? nil : coveringRoot(cover, among: covers)
+            if !Covering.isProtected(cover.pid) {
+                entry["title"] = root.flatMap { text($0, kAXTitleAttribute) } ?? cover.title.map { String($0.unicodeScalars.prefix(160)) } ?? ""
+            }
+            let size = try JSONSerialization.data(withJSONObject: entry).count + 2
+            guard byteCount + size <= Wire.metadataLimit - 2048 else { truncated = true; break }
+            byteCount += size
+            if let root {
+                lines = []
+                inSection = { owner($0) == cover.pid }
+                sectionLimit = refs.count + 64
+                try visit(root, depth: 0)
+                entry["tree"] = lines.joined(separator: "\n")
+                trees.append((row: cover, root: root))
+            }
+            covering.append(entry)
+        }
+        if covers.count > 8 { truncated = true }
+        let area = covers.isEmpty ? [] : Covering.area(rows, window: match.row) { Covering.isProtected($0) && Covering.kind($0) == "app" }
+        let image = screenshot ? try capture(value, area: area) : nil
         _ = try checkedMatch(value)
         value.context.refs = refs
         value.context.listed = listed
+        value.context.covering = trees
         value.context.expires = ProcessInfo.processInfo.systemUptime + 15
         bindings.update(value)
-        return (["binding": value.id, "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
+        return (["binding": value.id, "tree": tree, "covering": covering, "truncated": truncated], image)
+    }
+
+    /// The covering window's accessibility root, matched to its Core Graphics row by bounds and title.
+    private func coveringRoot(_ cover: WindowRow, among covers: [WindowRow]) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(cover.pid)
+        guard let roots = applicationRoots(app) else { return nil }
+        let candidates = roots.map { root in
+            AXUIElementSetMessagingTimeout(root, 0.04)
+            return WindowRoot(bounds: boundsOfElement(root) ?? .null, title: attribute(root, kAXTitleAttribute) as? String)
+        }
+        return uniqueRoot(cover, rows: covers, roots: candidates).map { roots[$0] }
+    }
+
+    /// The current row of the covering window whose observed tree holds `node`.
+    private func coveringHolder(_ node: AXUIElement, _ value: Binding, match: Match) -> WindowRow? {
+        guard let rows = Self.onScreen() else { return nil }
+        let current = Covering.rows(rows, over: match.row).filter { !Covering.isProtected($0.pid) }
+        return Covering.holder(of: node, in: value.context.covering, current: current, owner: owner) { node in
+            let pid = owner(node)
+            return WindowSurfaces.ancestry(node, parent: { axElement($0, kAXParentAttribute) }, owns: { owner($0) == pid })
+        }
     }
 
     static func treeLine(index: Int, role: String, fields: [String: Any], depth: Int) throws -> String {
@@ -1207,8 +1265,13 @@ final class Windows: @unchecked Sendable {
     private func act(_ id: String, element ref: Int, action: String, input: Request.Value?, native: Bool) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
+        var cover: WindowRow?
         let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
-                                       at: ProcessInfo.processInfo.systemUptime) { actionable($0, in: match) }
+                                       at: ProcessInfo.processInfo.systemUptime) { node in
+            if actionable(node, in: match) { return true }
+            cover = coveringHolder(node, value, match: match)
+            return cover != nil
+        }
         guard let role = text(node, kAXRoleAttribute) else { throw Failure("element_unavailable") }
         let listed = value.context.listed[ref] ?? []
         let menuPick = role == kAXMenuItemRole && !listed.contains(kAXPressAction) && listed.contains(kAXPickAction)
@@ -1236,7 +1299,7 @@ final class Windows: @unchecked Sendable {
 
         // Read the frame before the final checks because AX can block and the action can move or dismiss the element.
         let elementBounds = boundsOfElement(node)
-        return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
+        return try Self.dispatchAccessibilityAction(action, binding: id, window: cover ?? match.row,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
                                                     approachUntil: value.context.expires - 0.1, role: role, scrollPage: { direction in
             let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
@@ -1244,11 +1307,12 @@ final class Windows: @unchecked Sendable {
             return try self.input(id, wheel, element: ref, pageAction: (axAction, direction))
         }, live: live, revalidate: {
             let latest = try revalidate(value)
+            let holder = cover.flatMap { _ in coveringHolder(node, value, match: latest) }
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
-                  actionable(node, in: latest), available(),
+                  cover.map({ $0.id == holder?.id }) ?? actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
             try access.check()
-            return latest.row
+            return holder ?? latest.row
         }) {
             try whileCurrent {
                 if let property {
@@ -1352,6 +1416,8 @@ final class Windows: @unchecked Sendable {
                 }
                 throw occludingWindow(row, bounds: bounds)
             }
+            // Only a point inside the bound window may reach another process's window.
+            if window.bounds.contains(point), let cover = Covering.row(row, over: window) { return cover }
             if layer == 0 { throw occludingWindow(row, bounds: bounds) }
         }
         if window.bounds.contains(point) { return window }
@@ -1386,8 +1452,19 @@ final class Windows: @unchecked Sendable {
             guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
             target = try pointerTarget(at: global(start), match: match, rows: rows)
         }
+        // Keys go to the bound window. A pointer step can go to a covering window.
+        if target.pid != row.pid, Covering.isProtected(target.pid) { throw Failure("app_blocked") }
+        // A covering process that went away ends this action, not the binding.
+        guard let identity = target.pid == row.pid ? match.identity : try? ProcessIdentity.read(target.pid) else {
+            throw Failure("window_unavailable")
+        }
+        func verifyReceiver() throws {
+            guard identity != match.identity else { return }
+            do { try identity.verify() } catch { throw Failure("window_unavailable") }
+        }
         func validateBatch(at point: CGPoint?, target: WindowRow, events: [CGEvent]) throws {
             try match.identity.verify()
+            try verifyReceiver()
             try requireRecording()
             try live()
             guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
@@ -1430,6 +1507,7 @@ final class Windows: @unchecked Sendable {
                 firstKeyboardBatch = false
             }
             try match.identity.verify()
+            try verifyReceiver()
             try requireRecording()
             if let point, let element, !events.isEmpty {
                 var hit: AXUIElement?
@@ -1451,6 +1529,7 @@ final class Windows: @unchecked Sendable {
                 }
             }
             try requireAllowed(match)
+            if identity.pid != row.pid, Covering.isProtected(identity.pid) { throw Failure("app_blocked") }
         }
         try action.execute(window: target, locate: { local in
             let point = global(local)
@@ -1470,10 +1549,10 @@ final class Windows: @unchecked Sendable {
                 }
             }
             try live()
-            try post(events, to: row.pid)
+            try post(events, to: identity.pid)
         }, release: { event in
             // Drag cleanup runs before the input slot drains, even after admission closes.
-            try releaseDrag(event, identity: match.identity)
+            try releaseDrag(event, identity: identity)
         }, approach: { point in
             try bindings.pointer.approachAndWait(point, binding: id, window: target) { try live() }
         }, onPointer: { feedback in
@@ -1574,12 +1653,27 @@ final class Windows: @unchecked Sendable {
         if #available(macOS 14.2, *) { config.includeChildWindows = true }
     }
 
-    private func capture(_ value: Binding) throws -> Wire.Image {
+    /// With `area`, the image shows those windows as the person sees them, cropped to the bound
+    /// window, when the window lies within one display. Otherwise it shows the bound window alone.
+    private func capture(_ value: Binding, area: [CGWindowID] = []) throws -> Wire.Image {
         try requireRecording()
-        let filter = try captureFilter(for: value.context.match) { try live() }
+        var filter = try captureFilter(for: value.context.match) { try live() }
+        var source: CGRect?
+        if !area.isEmpty {
+            let content: SCShareableContent = try captureCall(check: { try live() }) {
+                SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true, completionHandler: $0)
+            }
+            let bounds = value.context.match.row.bounds
+            if let display = content.displays.first(where: { $0.frame.contains(bounds) }) {
+                let windows = content.windows.filter { area.contains($0.windowID) }
+                guard windows.contains(where: { $0.windowID == value.context.match.row.id }) else { throw Failure("window_unavailable") }
+                filter = SCContentFilter(display: display, including: windows)
+                source = bounds.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+            }
+        }
         try live()
         let config = SCStreamConfiguration()
-        let rect = filter.contentRect
+        let rect = source ?? filter.contentRect
         guard validBounds(rect) else { throw Failure("capture_limit") }
         let edge = Double(Wire.dimensionLimit)
         let scale = min(Double(filter.pointPixelScale), edge / rect.width, edge / rect.height)
@@ -1590,6 +1684,7 @@ final class Windows: @unchecked Sendable {
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         Self.includeChildren(config)
+        if let source { config.sourceRect = source }
         try requireRecording()
         let image: CGImage = try captureCall(check: { try live() }) {
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config, completionHandler: $0)

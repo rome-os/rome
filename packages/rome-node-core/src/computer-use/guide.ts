@@ -11,6 +11,7 @@ export const COMPUTER_USE_USAGE = {
   "computer.observe":
     "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
     "Act on the refs of the latest observe. " +
+    "covering lists other apps' and macOS windows over the window, front to back, each with a tree. " +
     "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
   "computer.act":
     "{session, steps, observe?}. Run 1–32 steps in order. Each step has a type: click {element} or {x,y}, " +
@@ -30,6 +31,7 @@ For example, with window 9, session s1 and element 3 from the tree (substitute t
   rome-node device run <device-id> computer.act --args '{"session":"s1","steps":[{"type":"click","element":3}],"observe":true}'
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 The act clicks element 3 and reads the window after it settles.
+After each observe, read covering: the windows of other apps and of macOS that lie over the window, front to back, each with its own tree. Answer or close what covers the window before going on, with click or set_value on its element numbers. A click at a point inside the window that a covering window holds goes to that window. Keys go only to the window, and a dialog or alert over it refuses them with window_occluded. macOS ignores input to password fields, Keychain and authorization prompts, and a protected app's window has no tree and refuses input: ask the person to answer such a window.
 Follow the refusal message and check details.code.
   interrupted  The helper exited or timed out during this call, and the turn goes on. The session is gone: decide whether to continue in chat or bind again. If input may have run, check the window before sending more.
   stale        Observe again for a current element or bind the window again.
