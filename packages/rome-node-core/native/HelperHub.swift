@@ -67,7 +67,7 @@ extension Windows: WindowWorker {
 /// Serves every Rome host of this macOS user from one process.
 ///
 /// The hosts share one window worker, so their window calls run one at a time in arrival order.
-/// A window has at most one session, owned by the connection and caller that bound it. A
+/// A window has at most one binding, held by the connection that bound it. A
 /// connection that closes ends only its own sessions, and a capture end ends none. When no host
 /// stays connected and no window stays bound, the helper exits after a short grace.
 final class HelperHub: @unchecked Sendable {
@@ -306,8 +306,12 @@ final class HelperHub: @unchecked Sendable {
         while true {
             let request: Request
             let body: Data
-            do { body = try connection.nextBody(); request = try Wire.request(body) }
-            catch let failure as Failure {
+            let receivedAt: DispatchTime
+            do {
+                body = try connection.nextBody()
+                receivedAt = .now()
+                request = try Wire.request(body)
+            } catch let failure as Failure {
                 if failure.code == "invalid_request" {
                     try? connection.send(Wire.failure(nil, failure.code))
                     continue
@@ -334,13 +338,20 @@ final class HelperHub: @unchecked Sendable {
                     status["instance"] = instance
                     try connection.send(Wire.reply(request.id, result: status))
                 case "windows", "bind", "unbind", "observe", "act":
-                    let execution = try lock.withLock({ permissions })?.execution(for: request.method)
+                    let actDeadline = request.actBudgetMs.map { receivedAt + .milliseconds($0) }
+                    let waitDeadline = request.queueWaitMs.map { receivedAt + .milliseconds($0) }
+                    let deadline = min(waitDeadline ?? .distantFuture, actDeadline ?? .distantFuture)
+                    // Another connection's grant probe can hold the permission queue past this deadline.
+                    let permission = Result { try lock.withLock({ permissions })?.execution(for: request.method) }
+                    guard DispatchTime.now() < deadline else { throw Failure("queue_timeout") }
+                    let execution = try permission.get()
                     guard windowCalls else { throw Failure("desktop_disabled") }
                     try link.live()
                     try request.validateWindowFields()
                     let scoped = try scope(body, owner: String(link.id))
                     try admission.begin()
-                    enqueue(scoped, request: request, from: link, execution: execution)
+                    enqueue(scoped, request: request, from: link, execution: execution,
+                            deadline: deadline, actDeadline: actDeadline)
                 default:
                     throw Failure("method_unavailable")
                 }
@@ -387,15 +398,13 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?) {
-        guard let wait = request.queueWaitMs else {
+    private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?,
+                         deadline: DispatchTime, actDeadline: DispatchTime?) {
+        guard deadline != .distantFuture else {
             worker.async { [self] in perform(claimed(body, startedAt: ProcessInfo.processInfo.systemUptime), from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
-        let queuedAt = ProcessInfo.processInfo.systemUptime
-        let budget = request.method == "act" ? request.budgetMs ?? 9_500 : nil
-        let deadline = DispatchTime.now() + .milliseconds(min(wait, budget ?? wait))
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         let refuse: @Sendable () -> Void = {
             try? link.connection.send(Wire.failure(request.id, "queue_timeout"))
@@ -406,15 +415,18 @@ final class HelperHub: @unchecked Sendable {
         worker.async { [self] in
             timer.cancel()
             guard slot.claim() else { admission.finish(); return }
-            guard DispatchTime.now() < deadline else { refuse(); admission.finish(); return }
             // The call runs from here, before its host hears `started`.
             let startedAt = ProcessInfo.processInfo.systemUptime
-            let remaining = budget.map { $0 - Int(ceil((startedAt - queuedAt) * 1000)) }
+            let now = DispatchTime.now()
+            guard now < deadline else { refuse(); admission.finish(); return }
+            let remaining = actDeadline.map { Int(($0.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) }
             if let remaining, remaining <= 0 { refuse(); admission.finish(); return }
             let body = claimed(body, startedAt: startedAt, budgetMs: remaining)
-            do {
-                try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
-            } catch { admission.finish(); return }
+            if request.queueWaitMs != nil {
+                do {
+                    try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
+                } catch { admission.finish(); return }
+            }
             perform(body, from: link, execution: execution)
         }
     }

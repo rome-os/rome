@@ -12,7 +12,7 @@
 
 | Word | What it is |
 | --- | --- |
-| Session | One window that a caller holds until release, expiry or the helper's exit. |
+| Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
 | Device switch | The Mac app's **Computer use** setting or the host Web UI's **Allow remote execution** setting. |
 | macOS permissions | Accessibility and Screen Recording grants for the helper. |
@@ -21,7 +21,7 @@
 ## Constraints
 
 - **One window belongs to at most one session.** Several sessions can be open on different windows at the same time.
-- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Waiting for earlier calls, starting the helper and waiting in its shared queue all count toward that time.
+- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call.
 - **Reading a window or sending input requires a running capture of that window.** Each session keeps its own capture running until the session ends or a capture end stops it. The next call on the session starts the capture again before it reads or acts. Tests cover the capture requirement. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
 - **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Browsers are ordinary apps.
@@ -38,7 +38,7 @@
 9. **Stopping a turn leaves its sessions open.** A later turn can use a session ID from an earlier turn or unbind it. The agent unbinds a window when it is done.
 10. **A capture end interrupts only the running call.** Stop Sharing, or any other capture end, stops the helper's captures. The call that the helper has taken from its queue at that moment answers `interrupted` with the code `capture_ended`. Every session stays, and the next call on any session starts its capture again, so the indicator comes back. A session that was idle gets no refusal. If its window is gone, the next call answers `stale`.
 11. **A helper that stops ends its sessions.** If the helper exits, stops on the Mac or misses a hard deadline, the running call answers `interrupted`. Later calls on that host connection's session IDs answer `stale`.
-12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. Revoking a macOS permission ends the sessions. Calls using those IDs return `stale` without reopening the permission guide. A protected or covered target gives `blocked`. A missing permission, occupied window or disabled device gives `unavailable`.
+12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. Revoking a macOS permission ends the sessions. Calls using those IDs return `stale` without reopening the permission guide. A bind still waiting for its reply returns `unavailable` if the grant is missing or `stale` if it has returned. A protected or covered target gives `blocked`. A missing permission, occupied window or disabled device gives `unavailable`.
 
 ## What it uses
 

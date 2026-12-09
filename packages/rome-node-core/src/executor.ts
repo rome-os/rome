@@ -251,9 +251,10 @@ export function createExecutor(
     interrupted: boolean,
     notes: Notes,
     replyBytes: number,
+    ended = Date.now(),
   ) {
     const fields: Record<string, unknown> = {
-      durationMs: Date.now() - started,
+      durationMs: ended - started,
       ...notes.fields,
       ...(response.ok ? {} : { errorCode: response.error.code }),
       replyBytes: interrupted ? 0 : replyBytes,
@@ -436,11 +437,15 @@ export function createExecutor(
           body: output,
         });
     };
+    const replyBytes = (response: ActionResponse, output: Uint8Array, meta?: Uint8Array) =>
+      meta
+        ? meta.byteLength + output.byteLength
+        : Buffer.byteLength(JSON.stringify({ id, to: peer, payload: response }));
     try {
-      const seq =
+      const auditStart =
         action === "system.info"
           ? 0
-          : await audit
+          : audit
               .start(
                 recordAction,
                 privateAction
@@ -450,6 +455,31 @@ export function createExecutor(
                 secrets,
               )
               .catch(() => null);
+      const admission = input
+        ? await Promise.race([auditStart, input.auditTimeout])
+        : await auditStart;
+      if (admission !== null && typeof admission === "object") {
+        // The deadline won. Only the end record still depends on the audit write.
+        const interrupted = current !== generation;
+        const ended = Date.now();
+        const response = admission;
+        const meta = body === undefined ? undefined : encodeMeta(response);
+        respond(response, empty, meta);
+        const late = await auditStart;
+        if (late)
+          endRecord(
+            recordAction,
+            late,
+            started,
+            response,
+            interrupted,
+            notes,
+            replyBytes(response, empty, meta),
+            ended,
+          );
+        return;
+      }
+      const seq = admission;
       if (seq === null && !input) {
         respond(classifyComputerResponse(action, refused()));
         return;
@@ -529,9 +559,7 @@ export function createExecutor(
           response,
           interrupted,
           notes,
-          meta
-            ? meta.byteLength + output.byteLength
-            : Buffer.byteLength(JSON.stringify({ id, to: peer, payload: response })),
+          replyBytes(response, output, meta),
         );
       respond(response, output, meta);
     } finally {

@@ -3690,9 +3690,11 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect() throws -> Int32 {
+        func connect(includeAccess: Bool = false) throws -> Int32 {
             let fd = try sessionSocket(path)
-            let hello = try rpc(fd, "hello", ["sessionApi": 5])
+            var params: [String: Any] = ["sessionApi": 5]
+            if includeAccess { params["includeAccess"] = true }
+            let hello = try rpc(fd, "hello", params)
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
         }
@@ -3706,12 +3708,20 @@ final class SelfTest {
         defer { listener.removeSocket() }
         let admission = Admission()
         let worker = DispatchQueue(label: "self-test.shared-window")
+        let probing = DispatchSemaphore(value: 0)
+        let resumeProbe = DispatchSemaphore(value: 0)
+        let checks = PermissionChecks(missing: { [] }, freshGrants: {
+            probing.signal()
+            _ = resumeProbe.wait(timeout: .now() + .seconds(3))
+            return PermissionGrants(accessibility: true, screenRecording: true)
+        }, openGuide: { _ in false })
         var fake: FakeWindows?
         let done = DispatchGroup()
         done.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             defer { done.leave() }
-            HelperHub(listener: listener, admission: admission, desktop: nil, idleGrace: 0.3, worker: worker,
+            HelperHub(listener: listener, admission: admission, desktop: nil, permissionChecks: checks,
+                      idleGrace: 0.3, worker: worker,
                       windows: {
                           let windows = FakeWindows(worker: worker)
                           fake = windows
@@ -3827,7 +3837,12 @@ final class SelfTest {
         try queue(idle, "expires", 100, window: 5)
         try queue(other, "first", 2_000, window: 5)
         try queue(second, "second", 2_000, window: 5)
+        try sendBytes(second, Wire.frame(["v": 1, "id": "budget-only", "method": "act", "budgetMs": 50,
+                                          "params": ["binding": theirs, "steps": press]]))
         try expect(code(reply(idle)) == "queue_timeout", "a queued request expires while the worker is occupied")
+        let expiredAct = try reply(second)
+        try expect(expiredAct["id"] as? String == "budget-only" && code(expiredAct) == "queue_timeout",
+                   "an act without queueWaitMs can expire before the worker is free")
         blocked.signal()
         try expect(try reply(other)["id"] as? String == "hold", "the running act finishes first")
         try expect(try reply(other)["event"] as? String == "started" && binding(reply(other)).isEmpty == false,
@@ -3842,6 +3857,28 @@ final class SelfTest {
                    "queue contention keeps existing sessions usable")
         try expect(rpc(idle, "act", ["binding": idleBinding, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "the host whose queued call timed out keeps its earlier session")
+
+        let checking = try connect(includeAccess: true)
+        try sendBytes(checking, Wire.frame(["v": 1, "id": "probe", "method": "open_permission_guide"]))
+        try expect(probing.wait(timeout: .now() + .seconds(2)) == .success, "the probe holds the permission queue")
+        let previousInputs = windows.inputCount
+        try sendBytes(second, Wire.frame(["v": 1, "id": "with-wait", "method": "act", "queueWaitMs": 50, "budgetMs": 2_000,
+                                          "params": ["binding": theirs, "steps": press]]))
+        try sendBytes(idle, Wire.frame(["v": 1, "id": "without-wait", "method": "act", "budgetMs": 50,
+                                        "params": ["binding": idleBinding, "steps": press]]))
+        try sendBytes(other, Wire.frame(["v": 1, "id": "remaining", "method": "act", "budgetMs": 2_000,
+                                         "params": ["binding": fresh, "steps": press]]))
+        usleep(250_000)
+        resumeProbe.signal()
+        try expect(try reply(checking)["ok"] as? Bool == true, "the simulated grants remain available")
+        let withWait = try reply(second), withoutWait = try reply(idle), remaining = try reply(other)
+        try expect(code(withWait) == "queue_timeout" && code(withoutWait) == "queue_timeout",
+                   "the permission wait spends both deadlines: with queueWaitMs \(withWait), without it \(withoutWait)")
+        try expect(remaining["ok"] as? Bool == true && windows.inputCount == previousInputs + 1,
+                   "only the act with time remaining sends input, without a started event")
+        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_900 },
+                   "an act without queueWaitMs spends its budget from receipt")
+        close(checking)
 
         // A host leaves, and a capture end seals the group while its binding is released.
         let leaving = try connect()

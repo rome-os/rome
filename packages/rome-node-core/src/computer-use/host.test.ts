@@ -6,6 +6,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as settle, setTimeout as delay } from "node:timers/promises";
+import { DeviceConnector } from "../connector.js";
 import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
 import type { OutboundEnvelope } from "../protocol.js";
@@ -544,6 +545,106 @@ it("discards calls prepared before disconnect even when their audit starts late"
   expect(helper.closed).toBe(false);
 });
 
+it.each([
+  "json",
+  "binary",
+])("answers DeviceConnector when a %s request's audit stalls", async (transport) => {
+  let finish!: (seq: number) => void;
+  const audit = {
+    ...noAudit,
+    start: rs.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+    end: rs.fn(),
+  };
+  const fetch = rs
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ gatewayUrl: "wss://gateway.example" }));
+  const sent = rs.fn();
+  let exec!: ReturnType<typeof createExecutor>;
+  const connector = new DeviceConnector({
+    credential: { cloudUrl: "https://cloud.example", token: "test" },
+    connect: (gateway) => {
+      exec = createExecutor(
+        "Mac",
+        audit,
+        ({ id, payload }) => {
+          sent();
+          gateway.onMessage({ id, from: other, payload });
+          return true;
+        },
+        [],
+        (frame) => {
+          sent();
+          gateway.onFrame!({ ...frame, peer: other });
+          return true;
+        },
+      );
+      queueMicrotask(() => gateway.onStatus?.("online"));
+      return {
+        send: ({ id, payload }) => {
+          void exec.receive({ id, from: peer, payload });
+          return true;
+        },
+        sendFrame: (frame) => {
+          void exec.receiveFrame({ ...frame, peer });
+          return true;
+        },
+        stop: () => {},
+      };
+    },
+  });
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+  try {
+    const call =
+      transport === "json"
+        ? connector.run(other, "computer.bind", { window: 1 })
+        : connector
+            .runBinary(other, "computer.bind", { window: 1 }, new Uint8Array())
+            .then((r) => r.response);
+    const reply = rs.fn();
+    void call.then(reply);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(audit.start).toHaveBeenCalledTimes(1);
+    await rs.advanceTimersByTimeAsync(44_999);
+    expect(reply).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(1);
+    expect(reply.mock.calls).toMatchObject([
+      [{ error: { code: "request_timeout", kind: "unavailable" } }],
+    ]);
+    expect(audit.end).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(15_001);
+    finish(7);
+    await exec.idle();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(audit.end.mock.calls).toMatchObject([
+      [
+        7,
+        "computer.bind",
+        "error",
+        {
+          errorCode: "request_timeout",
+          durationMs: 45_000,
+          replyBytes: expect.any(Number),
+        },
+        {},
+        [],
+      ],
+    ]);
+    expect(audit.end.mock.calls[0]![3].replyBytes).toBeGreaterThan(0);
+    expect(mock.launch).not.toHaveBeenCalled();
+  } finally {
+    finish?.(7);
+    exec?.disconnect();
+    connector.stop();
+    fetch.mockRestore();
+    rs.useRealTimers();
+  }
+});
+
 it("opens the setup guide when a grant disappears during an action and preserves its progress", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
@@ -601,6 +702,62 @@ it("returns stale for revoked sessions without reopening the permission guide", 
     expect(await f.json(operation, args)).toMatchObject({
       error: { kind: "stale", code: "session_expired" },
     });
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+});
+
+it.each([
+  "missing",
+  "restored",
+  "already restored at next watch",
+])("rejects a bind reply from before revocation (grant %s)", async (grant) => {
+  const helper = fakeHelper();
+  let notify!: (access: Results["access_status"]) => void;
+  helper.accessStatus.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        notify = resolve;
+      }),
+  );
+  const bind = helper.bind.getMockImplementation()!;
+  let finish!: () => void;
+  helper.bind.mockImplementationOnce(async (window) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return bind(window);
+  });
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const binding = f.json("computer.bind", { window: 1 });
+  await settle();
+  if (grant !== "already restored at next watch") {
+    notify({
+      status: "needs_system_permission",
+      revision: 2,
+      missing: ["accessibility"],
+      guideOpened: false,
+    });
+    await settle();
+  }
+  if (grant !== "missing") {
+    notify({ status: "authorized", revision: 3 });
+    await settle();
+  }
+  finish();
+  expect(await binding).toMatchObject(
+    grant !== "missing"
+      ? {
+          error: { code: "session_expired", kind: "stale" },
+        }
+      : {
+          error: {
+            code: "needs_system_permission",
+            kind: "unavailable",
+            details: { missing: ["accessibility"], guideOpened: false },
+          },
+        },
+  );
+  expect(helper.closed).toBe(true);
   expect(helper.openPermissionGuide).not.toHaveBeenCalled();
 });
 
@@ -1100,6 +1257,45 @@ it("retries a failed idle unbind before another bind and keeps other sessions", 
     await rs.advanceTimersByTimeAsync(750);
     expect(helper.unbind).toHaveBeenCalledTimes(2);
     expect(helper.closed).toBe(false);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("keeps the replacement binding when its bind was queued ahead of an idle unbind retry", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const first = await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(500);
+    const sibling = await runHost(host, "computer.bind", { window: 2 });
+    if (!first.ok || !sibling.ok) throw new Error("bind failed");
+    const old = (first.result as { session: string }).session;
+    let reject!: (error: ComputerUseError) => void;
+    helper.unbind.mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    const rebind = runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(0);
+    expect(helper.bind).toHaveBeenCalledTimes(2);
+    reject(new ComputerUseError("internal_error"));
+    const replacement = await rebind;
+    if (!replacement.ok) throw new Error(replacement.error.code);
+    const { session } = replacement.result as { session: string };
+    expect(session).not.toBe(old);
+    expect(await runHost(host, "computer.observe", { session })).toMatchObject({ ok: true });
+    expect(await runHost(host, "computer.observe", { session: old })).toMatchObject(
+      error("session_expired"),
+    );
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
   } finally {
     host.disconnect();
     rs.useRealTimers();

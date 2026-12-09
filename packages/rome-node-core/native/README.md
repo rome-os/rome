@@ -111,7 +111,8 @@ The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
 
-Rome Node offers window actions only to callers configured by a Rome instance.
+Any caller of the Mac can run window actions. A caller with a session ID can
+use that session on the same host.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,
@@ -237,13 +238,20 @@ Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
 
-A window request can set `queueWaitMs` to an integer from 1 to 60000. The
-helper sends `{"v":1,"id":"r1","event":"started"}` when the worker takes
-that request. The host starts its reply timer when it sends the request. The
-helper deducts time spent in the queue from the act's execution budget. If
-the queue wait expires first, the helper replies with `queue_timeout`
-and skips the request. The host allows two seconds for the reply to arrive
-before it closes a silent connection.
+A window request can set `queueWaitMs` to an integer from 1 to 60000. It
+limits the time from receipt of the frame until the worker takes the request,
+including the permission check. When the worker takes a request with this
+field, the helper sends `{"v":1,"id":"r1","event":"started"}`. Clients that
+omit the field receive only the final reply.
+
+An act's `budgetMs` (1 to 60000, default 9500) starts at receipt whether or
+not the request sets `queueWaitMs`. The worker gets the milliseconds left
+after the permission check and queue wait. If either limit expires before
+the worker takes the request, the helper replies with `queue_timeout` and
+skips it. Other window methods have a queue deadline only when the request
+sets `queueWaitMs`. The host starts its reply timer when it sends the
+request and allows two seconds for the reply to arrive before closing a
+silent connection.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
@@ -429,9 +437,9 @@ binding's window.
 
 One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
 `act` for every connection, in arrival order. A request waits for the one
-before it instead of failing. A window has at most one session, owned by the
-connection and caller that bound it, so another connection gets
-`window_in_use` and cannot use that session. A connection that closes ends
+before it instead of failing. The connection that binds a window holds its
+native binding. Another connection that tries to bind the same window gets
+`window_in_use`. A connection that closes ends
 only the sessions it bound. A capture end ends no session and sends no
 notice: only the call running at that moment answers `capture_ended`.
 `status` uses the socket reader and can reply out of order while a window

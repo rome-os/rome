@@ -149,6 +149,8 @@ interface Operation {
 }
 
 interface PreparedOperation {
+  /** Resolves if the audit still holds this reservation at its deadline. */
+  auditTimeout: Promise<ActionResponse>;
   run(refusal?: ActionResponse): Promise<BinaryActionResult>;
   release(): void;
 }
@@ -233,12 +235,27 @@ export class ComputerUseHost {
           const previous = previousId ? this.sessions.get(previousId) : undefined;
           if (!previous && this.sessions.size >= MAX_SESSIONS)
             throw new ComputerUseError("too_many_sessions");
+          const revision = helper.access.revision;
           // The helper revalidates the process and AX root even when the window number is known.
           const bound = await helper.bridge.bind(window, {
             onTimeout,
             timeoutMs: this.remaining(deadline),
           });
           this.check(helper);
+          const access = helper.access;
+          if (revision !== access.revision || access.status !== "authorized") {
+            // A new revision after authorization means a grant went away, even if it has
+            // returned. Closing this connection releases any binding behind the late reply.
+            this.closeHelper();
+            throw new Refused(
+              access.status === "authorized"
+                ? failure("session_expired")
+                : failure("needs_system_permission", {
+                    missing: access.missing,
+                    guideOpened: access.guideOpened,
+                  }),
+            );
+          }
           if (previous && previousId) {
             if (previous.binding === bound.binding) {
               if (!previous.expired) {
@@ -407,16 +424,20 @@ export class ComputerUseHost {
     });
     // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
     this.queue = previous.then(() => slot);
-    // A stalled audit can release its reservation once its call can no longer start.
     let auditExpired = false;
-    const auditTimer = setTimeout(
-      () => {
-        auditExpired = true;
-        finish();
-      },
-      Math.ceil(deadline - this.deps.now()),
-    ).unref();
+    let auditTimer!: NodeJS.Timeout;
+    const auditTimeout = new Promise<ActionResponse>((resolve) => {
+      auditTimer = setTimeout(
+        () => {
+          auditExpired = true;
+          finish();
+          resolve(computerRefusal("request_timeout"));
+        },
+        Math.ceil(deadline - this.deps.now()),
+      ).unref();
+    });
     return {
+      auditTimeout,
       run: async (refusal) => {
         clearTimeout(auditTimer);
         if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
