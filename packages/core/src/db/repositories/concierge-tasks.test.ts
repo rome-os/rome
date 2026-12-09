@@ -175,6 +175,33 @@ describe("ConciergeTasksRepository: a task is its task chat", () => {
       expect((await repo.get("chat-1"))?.stoppedAt).toBeNull();
     });
 
+    it("reads when the message a task follows was said from the Concierge chat's own messages", async () => {
+      await chats.createSession(
+        "topic-1",
+        "Trips",
+        undefined,
+        undefined,
+        null,
+        undefined,
+        "core:concierge",
+      );
+      await make({ id: "chat-1", title: "A", chatId: "topic-1" });
+      // The owner's follow-up, recorded as the dashboard's send records it.
+      const before = Date.now();
+      await chats.recordUserInput(
+        "g2",
+        "topic-1",
+        JSON.stringify([{ type: "text", content: "Also check Friday" }]),
+      );
+      await repo.linkMessage("chat-1", { chatId: "topic-1", messageKey: "g2" });
+      const said = repo.liveLinkOf("chat-1")?.saidAt ?? null;
+      expect(said).not.toBeNull();
+      expect(Math.abs((said as number) - before)).toBeLessThan(2_000);
+      // A message the chat never held has no time.
+      await repo.linkMessage("chat-1", { chatId: "topic-1", messageKey: "never-said" });
+      expect(repo.liveLinkOf("chat-1")).toMatchObject({ messageKey: "never-said", saidAt: null });
+    });
+
     it("takes the task and its message links with the chat when it is deleted", async () => {
       await make({ id: "chat-1", title: "A" });
       await repo.linkMessage("chat-1", { chatId: "concierge", messageKey: "m1" });

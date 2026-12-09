@@ -388,3 +388,59 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith[1]).toMatchObject({ askedByGuardian: true });
   });
 });
+
+describe("a turn that continues the chat's own work", () => {
+  it("steers a message into it, and runs a turn of its own behind another", async () => {
+    const s = setup();
+    // A wake-up arrives while a message's turn runs: it waits for its own turn.
+    const a = s.submit("a");
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    expect(wake.landed).toBe("queued");
+    // A message behind it is steered into the running turn, not held behind the wake-up.
+    s.submit("b");
+    await tick();
+    expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b"]);
+    await s.queue.observe({ type: "input_status", inputId: "b", state: "consumed" }, a.turnId);
+    s.queue.finish(a.turnId, true);
+    await tick();
+    // The wake-up runs alone, and its prompt is the system's, no message id.
+    expect(s.started.at(-1)).toEqual({ prompt: "wake up" });
+    const wakeTurn = (await wake.turn).id;
+    await s.queue.beforeSend(wakeTurn);
+    s.queue.ready(wakeTurn);
+    // A message sent while it runs is steered into it.
+    const c = s.submit("c");
+    expect(c.landed).toBe("steered");
+    await tick();
+    expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b", "c"]);
+    expect(s.started).toHaveLength(2);
+  });
+
+  it("tells its caller when the session closes before it ran, rather than leaving it waiting", async () => {
+    const s = setup();
+    const a = s.submit("a");
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    s.queue.close();
+    await expect(wake.turn).rejects.toThrow("closed before this turn ran");
+  });
+
+  it("hands none of its prompt on when a now input supersedes it", async () => {
+    const s = setup();
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    const wakeTurn = (await wake.turn).id;
+    await s.queue.beforeSend(wakeTurn);
+    s.queue.ready(wakeTurn);
+    const urgent = s.queue.submit(
+      { inputId: "urgent", prompt: "stop and do this" },
+      { priority: "now" },
+    );
+    s.queue.finish(wakeTurn);
+    await tick();
+    expect(s.started.at(-1)?.prompt).toBe("stop and do this");
+    expect((await urgent.turn).id).not.toBe(wakeTurn);
+  });
+});

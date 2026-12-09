@@ -95,13 +95,22 @@ describe("the Concierge agent", () => {
       "- a failure;",
       "- a departure from what they asked;",
       "your reading, when you interpreted their words or answered a task for them",
-      "- one line when you record something in a chat's instructions.",
+      "- one line when you record something in a chat's instructions;",
+      "- a wait they cannot see the length of: once, in one line with the task's link, what it waits for and about how long.",
       "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
       "Where a reply is due and none of these applies, react",
     ])
       expect(master).toContain(text);
     expect(prompt.indexOf("## What reaches the guardian")).toBeLessThan(
       prompt.indexOf("## Principles"),
+    );
+  });
+
+  it("states the wait rule once, in the master list, and has chat_send's waits break the silence after it", () => {
+    expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
+    expect(prompt).not.toContain("`waiting:`");
+    expect(section("## Each message")).toContain(
+      "Except when `chat_send` answers `waits`: then say in one line what the task waits on.",
     );
   });
 

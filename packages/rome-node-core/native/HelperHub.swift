@@ -431,15 +431,14 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private func execute(_ body: Data, execution: SessionPermissions.Execution?,
+    private func execute(_ request: Request, execution: SessionPermissions.Execution?,
                          caller: (() throws -> Void)?) throws -> (Data, Int) {
-        if let forwarded = try execution?.forward(body, caller: caller) { return forwarded }
         do {
-            let response = try windows.respond(to: Wire.request(body), execution: execution, caller: caller)
+            let response = try windows.respond(to: request, execution: execution, caller: caller)
             return (response, windows.bindingCount)
         } catch let failure as Failure {
             let reason = lock.withLock({ permissions })?.windowFailure(failure, from: execution) ?? failure
-            return (try Wire.failure(Wire.request(body), reason), windows.bindingCount)
+            return (try Wire.failure(request, reason), windows.bindingCount)
         }
     }
 
@@ -457,7 +456,8 @@ final class HelperHub: @unchecked Sendable {
                     throw Failure("binding_not_found")
                 }
             }
-            let (response, count) = try execute(body, execution: execution, caller: link.live)
+            let (response, count) = try execution?.forward(body, caller: link.live)
+                ?? execute(request, execution: execution, caller: link.live)
             if let late = deliver(request, response: response, count: count, from: link) {
                 lock.withLock { orphaned[late] = owner }
                 releaseOrphans()

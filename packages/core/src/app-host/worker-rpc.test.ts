@@ -622,7 +622,7 @@ describe("WorkerRpcServer param validation", () => {
     expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, undefined);
   });
 
-  it("wakes the turn for the person of the action that woke it, such as a reminder's creator", async () => {
+  it("wakes the turn for the person of the action that woke it, such as a reminder's creator, as one that continues the chat's work", async () => {
     const { server, services } = makeServer({});
     const worker = connect(server);
     const visitor = { kind: "visitor", accountId: "acct-v", email: "v@example.com" } as const;
@@ -643,8 +643,10 @@ describe("WorkerRpcServer param validation", () => {
       },
       () => worker.call("session.continue", params),
     );
+    // A wake-up resume_session fires carries on the chat's own work.
     expect(services.backendTurnRunner.runAndDeliver).toHaveBeenCalledWith(params, {
       actor: visitor,
+      continues: true,
     });
   });
 

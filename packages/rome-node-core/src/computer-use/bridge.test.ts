@@ -1,6 +1,6 @@
 import { computerRefusal } from "./refusal.js";
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { afterAll, afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -13,15 +13,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import * as fs from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { ComputerUseBridge } from "./bridge.js";
 import { DeviceConnector } from "../connector.js";
 import type { ActionRequest } from "../actions.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
+import { APP_NAME, stagedHelperPath } from "./launch.js";
 import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
+import { stageComputerUseHelper } from "./staging.js";
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
@@ -1025,17 +1029,20 @@ const canBuildNative =
   process.arch === "arm64" &&
   spawnSync("/usr/bin/xcrun", ["--find", "swiftc"], { stdio: "ignore" }).status === 0;
 
-it.skipIf(!canBuildNative)(
-  "starts the macOS helper with no prompt and runs window calls through the host",
-  async () => {
-    const root = mkdtempSync(join(tempRoot, "rcu-swift-"));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const appPath = join(root, "Rome Computer Use.app");
+describe.skipIf(!canBuildNative)("macOS helper integration", () => {
+  let appPath: string;
+  beforeAll(() => {
+    appPath = join(mkdtempSync(join(tempRoot, "rcu-swift-")), APP_NAME);
     const script = fileURLToPath(new URL("../../scripts/computer-use.swift", import.meta.url));
     execFileSync("/usr/bin/swift", [script, "build", "--self-test-build", "--app", appPath], {
-      timeout: 240_000,
+      timeout: 300_000,
     });
+  }, 330_000);
+  afterAll(() => {
+    if (appPath) rmSync(dirname(appPath), { recursive: true, force: true });
+  });
 
+  it("starts the macOS helper with no prompt and runs window calls through the host", async () => {
     const stateDir = runDirectory();
     const socketPath = join(stateDir, "helper.sock");
     await expect(
@@ -1102,7 +1109,7 @@ it.skipIf(!canBuildNative)(
     expect(existsSync(socketPath)).toBe(false);
     expect(existsSync(stateDir)).toBe(true);
 
-    rs.stubEnv("HOME", root);
+    rs.stubEnv("HOME", dirname(appPath));
     cleanups.push(() => rs.unstubAllEnvs());
     const host = new ComputerUseHost({
       isOptedIn: () => true,
@@ -1120,6 +1127,65 @@ it.skipIf(!canBuildNative)(
     expect(launcher).toHaveBeenCalledTimes(2);
     host.disconnect();
     expect(await helperExit).toEqual([0, null]);
-  },
-  270_000,
-);
+  }, 30_000);
+
+  it("publishes a higher build with the native helper and keeps it when offered an older build", async () => {
+    const home = runDirectory();
+    const upgrade = join(home, APP_NAME);
+    const staged = stagedHelperPath(home);
+    const plist = "Contents/Info.plist";
+    const run = promisify(execFile);
+    const stage = (templatePath: string) =>
+      stageComputerUseHelper({
+        homeDir: home,
+        templatePath,
+        log: console,
+        async execFile(tool, args, options) {
+          // The self-test bundle lacks a release signature. Registration affects the user's Launch Services database.
+          if (tool === "/usr/bin/codesign")
+            return { stdout: "", stderr: `CDHash=${"a".repeat(40)}` };
+          if (tool.endsWith("/lsregister")) return { stdout: "", stderr: "" };
+          return run(tool, args, options);
+        },
+      });
+    const bundleBuild = async (bundle: string) => {
+      const { stdout } = await run("/usr/bin/plutil", [
+        "-extract",
+        "CFBundleVersion",
+        "raw",
+        "-o",
+        "-",
+        join(bundle, plist),
+      ]);
+      return stdout.trim();
+    };
+    const originalBuild = await bundleBuild(appPath);
+    const higherBuild = String(Number(originalBuild) + 1);
+    await fs.cp(appPath, upgrade, { recursive: true });
+    await run("/usr/bin/plutil", [
+      "-replace",
+      "CFBundleVersion",
+      "-string",
+      higherBuild,
+      join(upgrade, plist),
+    ]);
+    rs.stubEnv("ROME_COMPUTER_USE_SELF_TEST_HOME", home);
+    cleanups.push(() => rs.unstubAllEnvs());
+
+    expect(await stage(appPath)).toBe(true);
+    expect(await bundleBuild(staged)).toBe(originalBuild);
+    let finished = false;
+    const publishing = stage(upgrade).finally(() => {
+      finished = true;
+    });
+    try {
+      while (!finished) await fs.access(staged);
+    } finally {
+      expect(await publishing).toBe(true);
+    }
+    expect(await bundleBuild(staged)).toBe(higherBuild);
+
+    expect(await stage(appPath)).toBe(true);
+    expect(await bundleBuild(staged)).toBe(higherBuild);
+  }, 30_000);
+});

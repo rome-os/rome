@@ -27,6 +27,12 @@ export interface BackendTurnOptions {
   reasoningEffort?: ReasoningEffort;
   /** The guardian asked for this turn just now, as with a card's Retry (RunParams.askedByGuardian). */
   askedByGuardian?: true;
+  /**
+   * The turn carries on the chat's own work, such as a wake-up it set or a
+   * continuation after a restart: a message sent while it runs is steered
+   * into it (RunParams.continues). A Concierge chat's turns never are.
+   */
+  continues?: true;
 }
 
 /** How a backend turn ended: `stopped` when a Stop request cut it short,

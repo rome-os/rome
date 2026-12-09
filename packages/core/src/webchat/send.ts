@@ -3,7 +3,7 @@
 // account and wakes the chat's agent, the way the guardian's composer does.
 
 import type { Account } from "@rome-os/app-runtime";
-import type { Body, PlatformSend } from "../chats/send.js";
+import type { Body, PlatformSend, SendLanding } from "../chats/send.js";
 import { DASHBOARD_PLATFORM } from "./dashboard-account.js";
 
 /**
@@ -17,7 +17,9 @@ export interface DashboardInbox {
     chatId: string,
     body: Body,
     as: Account,
-  ): Promise<{ ok: true; messageId: string; at: Date } | { ok: false; error: string }>;
+  ): Promise<
+    { ok: true; messageId: string; at: Date; landing?: SendLanding } | { ok: false; error: string }
+  >;
 }
 
 /**
@@ -53,6 +55,7 @@ export function dashboardSend(inbox?: DashboardInbox): PlatformSend {
         timestamp: Math.floor(posted.at.getTime() / 1000),
       },
       delivery: { state: "sent", at: posted.at },
+      ...(posted.landing ? { landing: posted.landing } : {}),
     };
   };
 }

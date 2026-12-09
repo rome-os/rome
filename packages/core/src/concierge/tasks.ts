@@ -45,6 +45,8 @@ export interface TaskFactSources {
   laterOf?(taskIds: readonly string[]): Promise<Map<string, number>>;
   /** The tasks whose pending check is a repeating schedule's next run, not a one-off check. */
   recurringOf?(taskIds: readonly string[]): Promise<Set<string>>;
+  /** When each task's pending one-off checks were scheduled, epoch milliseconds. */
+  checksMadeAt?(taskIds: readonly string[]): Promise<Map<string, number[]>>;
 }
 
 /**
@@ -479,12 +481,32 @@ export class ConciergeTasks {
     // scheduled after it started, has told its result: it ends for the
     // message as it would with no run to come. One waiting on a one-off
     // check is still working for it.
-    if (of.status === "later" && (await this.facts?.recurringOf?.([row.id]))?.has(row.id)) {
+    if (
+      of.status === "later" &&
+      (await this.facts?.recurringOf?.([row.id]))?.has(row.id) &&
+      // A one-off check it set, such as a follow-up's wait on CI, is still its work.
+      !(await this.facts?.checksMadeAt?.([row.id]))?.get(row.id)?.length
+    ) {
+      of = taskStatus({ ...facts, laterAt: null }, this.now(), this.waitExpiryMs);
+    }
+    // A result told for a follow-up whose task waits only on checks set
+    // before it was said, for earlier work, is told: the wake-up is that
+    // earlier work's and does not show the follow-up working again.
+    if (of.status === "later" && (await this.waitsOnlyForEarlier(row.id))) {
       of = taskStatus({ ...facts, laterAt: null }, this.now(), this.waitExpiryMs);
     }
     if (of.status !== "ended") return;
     const lost = row.reportGivenUp && of.endReason !== "stopped" && of.endReason !== "no_response";
     await this.repo.endLinks(row.id, lost ? "failed" : (of.endReason ?? "done"), upTo);
+  }
+
+  // Whether task `taskId`'s pending one-off checks were all set before the
+  // message it follows now was said.
+  private async waitsOnlyForEarlier(taskId: string): Promise<boolean> {
+    const saidAt = this.repo.liveLinkOf(taskId)?.saidAt ?? null;
+    if (saidAt === null) return false;
+    const made = (await this.facts?.checksMadeAt?.([taskId]))?.get(taskId) ?? [];
+    return made.length > 0 && made.every((at) => at < saidAt);
   }
 
   /**

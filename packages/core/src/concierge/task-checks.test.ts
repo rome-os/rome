@@ -81,6 +81,15 @@ describe("TaskChecks", () => {
     );
   });
 
+  it("reads when each task's pending one-off checks were set", async () => {
+    await timed("chat-1", NOW + 2 * HOUR, { chatId: "task-1" });
+    await waiting("task-1", NOW + HOUR);
+    await timed("chat-1", NOW - HOUR, { chatId: "task-2" }); // fired already
+    const made = await checks.madeAtOf(["task-1", "task-2"]);
+    expect(made.get("task-1")).toEqual([expect.any(Number), expect.any(Number)]);
+    expect(made.has("task-2")).toBe(false);
+  });
+
   it("lists a chat's pending checks, the soonest first, with what an event wait waits for", async () => {
     const later = await timed("chat-1", NOW + 2 * HOUR);
     const soon = await waiting("chat-1", NOW + HOUR, { chatId: "task-1" });
