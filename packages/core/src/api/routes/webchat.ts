@@ -5547,6 +5547,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               }),
             );
         }
+        // A follow-up the Concierge passed on that waited is what its task's
+        // results answer once the model took it (docs/domains/chats.md#chat-thread).
+        if (status.state === "consumed" && session.triggerKind === TASK_CHAT_TRIGGER_KIND) {
+          await deps.concierge?.inputsTaken([status.inputId]).catch((error: unknown) =>
+            log.warn("failed to hand a task its waiting follow-up", {
+              sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }
         const stream = status.turnId ? streamsByTurnId.get(status.turnId) : undefined;
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
       },

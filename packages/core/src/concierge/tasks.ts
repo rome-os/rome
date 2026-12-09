@@ -481,7 +481,12 @@ export class ConciergeTasks {
     // scheduled after it started, has told its result: it ends for the
     // message as it would with no run to come. One waiting on a one-off
     // check is still working for it.
-    if (of.status === "later" && (await this.facts?.recurringOf?.([row.id]))?.has(row.id)) {
+    if (
+      of.status === "later" &&
+      (await this.facts?.recurringOf?.([row.id]))?.has(row.id) &&
+      // A one-off check it set, such as a follow-up's wait on CI, is still its work.
+      !(await this.facts?.checksMadeAt?.([row.id]))?.get(row.id)?.length
+    ) {
       of = taskStatus({ ...facts, laterAt: null }, this.now(), this.waitExpiryMs);
     }
     // A result told for a follow-up whose task waits only on checks set

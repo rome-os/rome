@@ -2254,6 +2254,8 @@ export class ConciergeService {
    */
   async stopTask(taskId: string, by: "concierge" | "guardian"): Promise<number> {
     await this.deps.tasks.repo.stop(taskId);
+    // Its queued work stops with it: no follow-up of it waits any more.
+    this.dropFollowUps(taskId);
     return this.endTaskWork(taskId, by === "guardian" ? "stopped_by_owner" : null);
   }
 

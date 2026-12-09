@@ -1712,8 +1712,9 @@ export async function buildConciergeTools(
               // message before it. The newest follow-up wins either way.
               if (relayed) {
                 service.dropFollowUps(task.id);
-                const running = service.dashboard.chats.runningTurn?.(chatId);
-                if (landing && behindOtherTurn(running, landing)) {
+                // Queued behind any turn, even one of the queue that may not
+                // take it, it waits until a turn of the task does.
+                if (landing?.landed === "queued") {
                   if (!(await rowOwnedElsewhere(task.id))) {
                     service.followUpWhenTaken(landing.inputId, {
                       taskId: task.id,

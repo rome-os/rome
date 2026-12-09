@@ -1191,7 +1191,7 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
     laterOf: async (taskIds) => (await service.deps.checks?.laterOf(taskIds)) ?? new Map(),
     recurringOf: async (taskIds) =>
       (await service.deps.checks?.recurringOf?.(taskIds)) ?? new Set<string>(),
-    checksMadeAt: async (taskIds) => (await service.deps.checks?.madeAtOf(taskIds)) ?? new Map(),
+    checksMadeAt: async (taskIds) => (await service.deps.checks?.madeAtOf?.(taskIds)) ?? new Map(),
   });
   // What a restart lost from memory, such as a running turn, may have ended a task.
   void guard(tasks.keepEndedAll());
