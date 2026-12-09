@@ -9292,44 +9292,44 @@ describe("scheduled tasks", () => {
     ["its own wake-up", "wake"],
     ["a run of the queue that will not take it", "follow-turn"],
   ] as const)
-  it(`answers a follow-up queued behind ${behind} only from the turn that took it`, async () => {
-    const s = setup();
-    withSchedules(s, "every_run");
-    const { chatId } = await startScheduled(s);
-    const list = s.messages.get(CONCIERGE_CHAT) ?? [];
-    list.push({ id: "g9", role: "user", content: "[]", turnId: "concierge-turn-1" });
-    s.messages.set(CONCIERGE_CHAT, list);
-    s.chats.runningTurn = rs.fn(() => ({
-      turnIds: [runningId],
-      startedAt: Date.now() - 10 * 60_000,
-      tool: null,
-      toolStartedAt: null,
-    }));
-    const real = s.send.getMockImplementation()!;
-    s.send.mockImplementationOnce(async (...args) => {
-      const sent = await real(...args);
-      return sent.ok
-        ? {
-            ...sent,
-            landing: { landed: "queued", turnId: "follow-turn", inputId: s.posted.at(-1)! },
-          }
-        : sent;
+    it(`answers a follow-up queued behind ${behind} only from the turn that took it`, async () => {
+      const s = setup();
+      withSchedules(s, "every_run");
+      const { chatId } = await startScheduled(s);
+      const list = s.messages.get(CONCIERGE_CHAT) ?? [];
+      list.push({ id: "g9", role: "user", content: "[]", turnId: "concierge-turn-1" });
+      s.messages.set(CONCIERGE_CHAT, list);
+      s.chats.runningTurn = rs.fn(() => ({
+        turnIds: [runningId],
+        startedAt: Date.now() - 10 * 60_000,
+        tool: null,
+        toolStartedAt: null,
+      }));
+      const real = s.send.getMockImplementation()!;
+      s.send.mockImplementationOnce(async (...args) => {
+        const sent = await real(...args);
+        return sent.ok
+          ? {
+              ...sent,
+              landing: { landed: "queued", turnId: "follow-turn", inputId: s.posted.at(-1)! },
+            }
+          : sent;
+      });
+      s.fakeTimers();
+      await s.tool("chat_send", { chatId, text: "Add my sleep too" });
+      // The wake-up never read g9: its result does not answer it. The turn
+      // that takes g9 waits behind it, so the chat still has a turn to run.
+      s.chats.activeTurns = rs.fn((id: string) => (id === chatId ? ["follow-turn"] : []));
+      await s.finish({ turnId: "wake", agentName: "core:main", chatId, text: "x" });
+      await rs.advanceTimersByTimeAsync(3_000);
+      expect(s.backendTurns.at(-1)?.prompt).not.toContain('start_message_id="g9"');
+      const row = s.messages.get(chatId)?.find((message) => message.id === s.posted.at(-1));
+      row!.turnId = "follow-turn";
+      s.chats.activeTurns = rs.fn(() => []);
+      await s.finish({ turnId: "follow-turn", agentName: "core:main", chatId, text: "y" });
+      await rs.advanceTimersByTimeAsync(30_000);
+      expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
     });
-    s.fakeTimers();
-    await s.tool("chat_send", { chatId, text: "Add my sleep too" });
-    // The wake-up never read g9: its result does not answer it. The turn
-    // that takes g9 waits behind it, so the chat still has a turn to run.
-    s.chats.activeTurns = rs.fn((id: string) => (id === chatId ? ["follow-turn"] : []));
-    await s.finish({ turnId: "wake", agentName: "core:main", chatId, text: "x" });
-    await rs.advanceTimersByTimeAsync(3_000);
-    expect(s.backendTurns.at(-1)?.prompt).not.toContain('start_message_id="g9"');
-    const row = s.messages.get(chatId)?.find((message) => message.id === s.posted.at(-1));
-    row!.turnId = "follow-turn";
-    s.chats.activeTurns = rs.fn(() => []);
-    await s.finish({ turnId: "follow-turn", agentName: "core:main", chatId, text: "y" });
-    await rs.advanceTimersByTimeAsync(30_000);
-    expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
-  });
 
   it("keeps a scheduled task's follow-up while a one-off check it set for it waits", async () => {
     const s = setup();
