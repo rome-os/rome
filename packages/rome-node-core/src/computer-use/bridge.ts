@@ -8,6 +8,7 @@ import {
   ComputerUseError,
   type JsonObject,
   type HelperAccess,
+  MAX_WINDOW_BUDGET_MS,
   makeRequest,
   type Method,
   parseResponse,
@@ -19,7 +20,6 @@ import {
 const MAX_UNANSWERED_REQUESTS = 256;
 const HELPER_REPLY_GRACE_MS = 2_000;
 const WINDOW_RUN_RESERVE_MS = 3_000;
-const MAX_WINDOW_BUDGET_MS = 60_000;
 const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {

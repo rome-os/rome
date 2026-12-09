@@ -77,6 +77,14 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function fakeHelper() {
   type Disconnect = Parameters<ComputerUseBridge["onDisconnect"]>[0];
   let disconnect: Disconnect | undefined;
@@ -1351,6 +1359,85 @@ it("retries a failed idle unbind before another bind and keeps other sessions", 
     await rs.advanceTimersByTimeAsync(750);
     expect(helper.unbind).toHaveBeenCalledTimes(2);
     expect(helper.closed).toBe(false);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("dispatches a sibling observation while an idle unbind waits for its reply", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(179_999);
+    const bound = await runHost(host, "computer.bind", { window: 2 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const { session } = bound.result as { session: string };
+    const release = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(release.promise);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    const read = runHost(host, "computer.observe", { session });
+    await rs.advanceTimersByTimeAsync(0);
+    const dispatched = helper.observe.mock.calls.length;
+    release.resolve({ binding: nativeId, released: true });
+    expect(await read).toMatchObject({ ok: true, result: { session } });
+    expect(dispatched).toBe(1);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("admits a bind at the session limit as soon as one idle unbind succeeds", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const bind = (window: number) => runHost(host, "computer.bind", { window });
+    await bind(1);
+    await bind(2);
+    await rs.advanceTimersByTimeAsync(500);
+    for (let window = 3; window <= 8; window++) await bind(window);
+    const first = deferred<Results["unbind"]>();
+    const second = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    const ninth = bind(9);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(helper.bind).toHaveBeenCalledTimes(8);
+    second.resolve({ binding: nativeId, released: true });
+    expect(await ninth).toMatchObject({ ok: true });
+    first.resolve({ binding: nativeId, released: true });
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("closes the helper when the last live session expires during an idle unbind", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(500);
+    await runHost(host, "computer.bind", { window: 2 });
+    const release = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(release.promise);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.closed).toBe(true);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    release.resolve({ binding: nativeId, released: true });
   } finally {
     host.disconnect();
     rs.useRealTimers();

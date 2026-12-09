@@ -188,11 +188,48 @@ function mockHelper(
     },
     /** Resolves once the helper side of the latest connection closes. */
     closed: () => (client?.closed ? Promise.resolve() : once(events, "closed").then(() => {})),
+    on: (method: string, listener: (request: JsonObject) => void) => events.on(method, listener),
     next: async (method: string) => (await once(events, method))[0] as JsonObject,
     get connections() {
       return connections;
     },
   };
+}
+
+async function hostsOnSharedWorker() {
+  const helper = mockHelper({ autoStatus: false, autoStart: false });
+  const first = await helper.start();
+  const bridge = await helper.start({ includeAccess: true });
+  const host = new ComputerUseHost({
+    discover: async () => "/mock.app",
+    launch: async () => bridge,
+    setOptedIn: () => {},
+  });
+  async function run(method: string, args: JsonObject) {
+    const slot = host.prepare(`computer.${method}`, instance, args)!;
+    try {
+      return (await slot.run()).response;
+    } finally {
+      slot.release();
+    }
+  }
+  const window = {
+    window: 1,
+    appName: "Notes",
+    bundleName: "Notes",
+    bundleId: "com.apple.Notes",
+    title: "Notes",
+    bounds: [0, 0, 10, 10],
+  };
+  async function bind(id: number, nativeBinding: string) {
+    const nextBind = helper.next("bind");
+    const bound = run("bind", { window: id });
+    helper.reply(await nextBind, { binding: nativeBinding, window: { ...window, window: id } });
+    const response = await bound;
+    if (!response.ok) throw new Error(response.error.code);
+    return (response.result as { session: string }).session;
+  }
+  return { helper, first, host, run, window, bind };
 }
 
 describe("Computer Use Unix socket bridge", () => {
@@ -724,38 +761,7 @@ describe("Computer Use Unix socket bridge", () => {
     "unbind",
     "windows",
   ])("refuses a late %s behind another host's act and keeps its session", async (method) => {
-    const helper = mockHelper({ autoStatus: false, autoStart: false });
-    const first = await helper.start();
-    const bridge = await helper.start({ includeAccess: true });
-    const host = new ComputerUseHost({
-      discover: async () => "/mock.app",
-      launch: async () => bridge,
-      setOptedIn: () => {},
-    });
-    async function run(method: string, args: JsonObject) {
-      const slot = host.prepare(`computer.${method}`, instance, args)!;
-      try {
-        return (await slot.run()).response;
-      } finally {
-        slot.release();
-      }
-    }
-    const window = {
-      window: 1,
-      appName: "Notes",
-      bundleName: "Notes",
-      bundleId: "com.apple.Notes",
-      title: "Notes",
-      bounds: [0, 0, 10, 10],
-    };
-    async function bind(id: number, nativeBinding: string) {
-      const nextBind = helper.next("bind");
-      const bound = run("bind", { window: id });
-      helper.reply(await nextBind, { binding: nativeBinding, window: { ...window, window: id } });
-      const response = await bound;
-      if (!response.ok) throw new Error(response.error.code);
-      return (response.result as { session: string }).session;
-    }
+    const { helper, first, host, run, window, bind } = await hostsOnSharedWorker();
     try {
       const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
       const nextPeerBind = helper.next("bind");
@@ -806,6 +812,75 @@ describe("Computer Use Unix socket bridge", () => {
       const read = run("observe", { session: witness });
       helper.reply(await nextRead, { ...observation, binding: witnessBinding });
       expect(await read).toMatchObject({ ok: true, result: { session: witness, tree } });
+    } finally {
+      host.disconnect();
+      rs.useRealTimers();
+    }
+  });
+
+  it("releases an idle window when another host finishes a 45-second act", async () => {
+    const { helper, first, host, run, bind, window } = await hostsOnSharedWorker();
+    const siblingBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
+    const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const nextPeerBind = helper.next("bind");
+      const peer = first.bind(3);
+      helper.reply(await nextPeerBind, { binding: peerBinding, window: { ...window, window: 3 } });
+      await peer;
+      const expired = await bind(1, binding);
+      await rs.advanceTimersByTimeAsync(179_999);
+      const sibling = await bind(2, siblingBinding);
+      const nextAct = helper.next("act");
+      const busy = first.act(
+        { ...action, binding: peerBinding },
+        { timeoutMs: 45_000, budgetMs: 45_000 },
+      );
+      const running = await nextAct;
+      helper.started(running);
+      const waiting = new Map<JsonObject, NodeJS.Timeout>();
+      const timeouts: number[] = [];
+      helper.on("unbind", (frame) => {
+        const wait = Number(frame.queueWaitMs);
+        waiting.set(
+          frame,
+          setTimeout(() => {
+            waiting.delete(frame);
+            timeouts.push(wait);
+            helper.write(
+              encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "queue_timeout" } }),
+            );
+          }, wait),
+        );
+      });
+      const nextRelease = helper.next("unbind");
+      await rs.advanceTimersByTimeAsync(1);
+      await nextRelease;
+      for (let second = 0; second < 44; second++) await rs.advanceTimersByTimeAsync(1000);
+      await rs.advanceTimersByTimeAsync(998);
+      helper.reply(running, { binding: peerBinding, dispatched: true, completedSteps: 1 });
+      expect(await busy).toMatchObject({ binding: peerBinding, completedSteps: 1 });
+      for (const [release, timer] of waiting) {
+        clearTimeout(timer);
+        helper.started(release);
+        helper.reply(release, { binding, released: true });
+      }
+      expect(timeouts).toEqual([]);
+      expect([...waiting.keys()].map(({ params }) => params)).toEqual([{ binding }]);
+      expect(await run("observe", { session: expired })).toMatchObject({
+        error: { code: "session_expired" },
+      });
+      const nextRead = helper.next("observe");
+      const read = run("observe", { session: sibling });
+      const frame = await nextRead;
+      expect(frame.params).toMatchObject({ binding: siblingBinding });
+      helper.reply(frame, { ...observation, binding: siblingBinding });
+      expect(await read).toMatchObject({ ok: true, result: { session: sibling, tree } });
+      expect(helper.received.filter(({ method }) => method === "unbind")).toHaveLength(1);
+      const peerRead = helper.next("observe");
+      const peerObservation = first.observe(peerBinding);
+      helper.reply(await peerRead, { ...observation, binding: peerBinding });
+      expect(await peerObservation).toMatchObject({ binding: peerBinding, tree });
     } finally {
       host.disconnect();
       rs.useRealTimers();

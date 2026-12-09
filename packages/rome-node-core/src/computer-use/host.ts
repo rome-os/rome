@@ -19,6 +19,7 @@ import {
 import {
   ComputerUseError,
   JSON_LIMIT,
+  MAX_WINDOW_BUDGET_MS,
   PNG_LIMIT,
   requestParams,
   sessionParams,
@@ -137,6 +138,7 @@ interface Helper {
 interface Session {
   deadline?: number;
   expired?: boolean;
+  idleRelease?: Promise<void>;
   binding: string;
   window: Results["bind"]["window"];
   timer?: NodeJS.Timeout;
@@ -244,6 +246,13 @@ export class ComputerUseHost {
         "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
       run: async (input, _binary, deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
+        // A failed unbind leaves the slot occupied. Recheck it before sending the bind.
+        const release = this.pendingReleaseForBind(window)?.catch(() => {});
+        if (release) {
+          const connection = this.connection;
+          await this.beforeDeadline(deadline, () => release);
+          if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+        }
         return this.call(true, deadline, async (helper) => {
           const previousId = this.windowSessions.get(window);
           const previous = previousId ? this.sessions.get(previousId) : undefined;
@@ -301,6 +310,7 @@ export class ComputerUseHost {
         return this.call(false, deadline, async (helper) => {
           const session = this.session(id);
           await this.releaseSession(helper, id, session, onTimeout, deadline);
+          this.closeIfNoLiveSessions();
           return success({ session: id, released: true });
         });
       },
@@ -526,19 +536,26 @@ export class ComputerUseHost {
     id: string,
     session: Session,
     onTimeout: (error: ComputerUseError) => void,
-    deadline?: number,
+    deadline: number,
   ): Promise<void> {
     try {
       await helper.bridge.unbind(session.binding, {
         onTimeout,
-        timeoutMs: deadline === undefined ? undefined : this.remaining(deadline),
+        timeoutMs: this.remaining(deadline),
       });
     } catch (cause) {
       if (!endedBinding.has(errorCode(cause))) throw cause;
     }
     this.check(helper);
     this.forget(id, session);
-    if (!this.sessions.size) this.closeHelper();
+  }
+
+  private pendingReleaseForBind(window: number): Promise<void> | undefined {
+    const id = this.windowSessions.get(window);
+    if (id) return this.sessions.get(id)?.idleRelease;
+    if (this.sessions.size < MAX_SESSIONS) return;
+    const releases = [...this.sessions.values()].flatMap((session) => session.idleRelease ?? []);
+    if (releases.length) return Promise.any(releases);
   }
 
   /** The connection to Rome ended: this host's sessions end. Other hosts keep theirs. */
@@ -708,7 +725,7 @@ export class ComputerUseHost {
       if (!endedBinding.has(errorCode(cause))) throw cause;
       if (this.sessions.get(id) !== session) throw cause;
       this.forget(id, session);
-      if (this.sessions.size === 0) this.closeHelper();
+      this.closeIfNoLiveSessions();
       throw new ComputerUseError("session_expired", {
         cause,
         completedSteps: cause instanceof ComputerUseError ? cause.completedSteps : undefined,
@@ -748,32 +765,34 @@ export class ComputerUseHost {
     clearTimeout(session.timer);
     session.deadline = this.deps.now() + this.deps.idleMs;
     const expire = () => {
-      // Release native state in the same FIFO as window calls.
+      // A window call ahead of this timer can renew the session.
       void this.onHelper(async () => {
-        if (this.sessions.get(id) !== session || session.deadline === undefined) return;
+        if (
+          this.sessions.get(id) !== session ||
+          session.deadline === undefined ||
+          session.idleRelease
+        )
+          return;
         const remaining = session.deadline - this.deps.now();
         if (remaining > 0) {
           clearTimeout(session.timer);
           session.timer = setTimeout(expire, Math.ceil(remaining)).unref();
           return;
         }
-        if (this.sessions.size === 1) {
-          this.closeHelper();
-          return;
-        }
         const helper = this.helper;
         if (!helper) return;
         const firstAttempt = !session.expired;
         session.expired = true;
-        try {
-          // No caller awaits the deadline. Keep the slot until the helper acknowledges the unbind.
-          await this.releaseSession(helper, id, session, () => {});
-        } catch {
+        if (this.closeIfNoLiveSessions()) return;
+        // Send in FIFO order. Only a bind that needs this window or its slot waits for the reply.
+        const deadline = this.deps.now() + MAX_WINDOW_BUDGET_MS;
+        session.idleRelease = this.releaseSession(helper, id, session, () => {}, deadline);
+        void session.idleRelease.catch(() => {
           if (this.sessions.get(id) !== session) return;
-          // One prompt retry frees the window for every host after a transient failure.
+          session.idleRelease = undefined;
           if (firstAttempt) expire();
           else session.timer = setTimeout(expire, this.deps.idleMs).unref();
-        }
+        });
       });
     };
     session.timer = setTimeout(expire, this.deps.idleMs).unref();
@@ -785,6 +804,12 @@ export class ComputerUseHost {
       this.sessions.delete(id);
       this.windowSessions.delete(session.window.window);
     }
+  }
+
+  private closeIfNoLiveSessions(): boolean {
+    for (const session of this.sessions.values()) if (!session.expired) return false;
+    this.closeHelper();
+    return true;
   }
 
   /** With no session open, the helper exits once it has gone a full idle period without a call. */
