@@ -243,7 +243,7 @@ final class ExecutionHandoff: Sendable {
 
     static func checkAccess(_ access: DesktopAccess, trusted: Bool = PermissionChecks.accessibilityGranted(),
                             recording: Bool = CGPreflightScreenCaptureAccess(),
-                            console: @autoclosure () -> Bool = DesktopAccess.consoleAvailable(Windows.onScreen())) throws {
+                            console: @autoclosure () -> Failure? = DesktopAccess.consoleFailure(Windows.onScreen())) throws {
         try DesktopAccess.require(trusted: trusted, console: console())
         try access.recording(granted: recording, required: true)
     }

@@ -95,6 +95,11 @@ function guidance(
         "stale",
         "Observe the window again if you have a session. If the window closed, list the available windows and bind the target.",
       ];
+    case "security_prompt_active":
+      return [
+        "blocked",
+        "Ask the person to resolve the macOS password prompt before using the window.",
+      ];
     case "blocked_app":
     case "app_blocked":
       return [

@@ -23,6 +23,7 @@ const wireErrorCodes = [
   "connection_closed",
   "desktop_disabled",
   "console_unavailable",
+  "security_prompt_active",
   "accessibility_permission_required",
   "screen_recording_permission_required",
   "session_stopped",

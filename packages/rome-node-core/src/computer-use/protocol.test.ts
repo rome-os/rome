@@ -239,6 +239,7 @@ describe("Computer Use v1 protocol", () => {
       "connection_closed",
       "desktop_disabled",
       "console_unavailable",
+      "security_prompt_active",
       "accessibility_permission_required",
       "screen_recording_permission_required",
       "session_stopped",

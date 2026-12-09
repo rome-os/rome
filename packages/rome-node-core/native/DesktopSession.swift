@@ -140,8 +140,8 @@ final class DesktopSession: NSObject, NSApplicationDelegate {
     }
 
     /// The helper shows nothing of its own: macOS shows its capture indicator while a window is bound.
-    func consoleAvailable() -> Bool {
-        DesktopAccess.consoleAvailable(Windows.onScreen())
+    func consoleFailure() -> Failure? {
+        DesktopAccess.consoleFailure(Windows.onScreen())
     }
 
     func finish(_ code: Int32) {

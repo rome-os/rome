@@ -23,6 +23,7 @@ final class SelfTest {
         try test.identity()
         try test.blockedApps()
         try test.protectedBindingLayers()
+        try test.authenticationPromptRefusal()
         try test.windows()
         try test.windowFocus()
         try test.transientWindowChecks()
@@ -109,6 +110,26 @@ final class SelfTest {
         try rejects("app_blocked") { _ = try candidates(0, pid: 123, bundle: "com.apple.keychainaccess") }
         try rejects("window_unavailable") { _ = try candidates(8, pid: 123, bundle: "com.apple.TextEdit") }
         try expect(try candidates(0, pid: 123, bundle: "com.apple.TextEdit").id == 168, "standard window stays eligible")
+    }
+
+    private func authenticationPromptRefusal() throws {
+        let saver = CGWindowLevelForKey(.screenSaverWindow)
+        let prompt = stackRow(199, 201, CGRect(x: 100, y: 60, width: 450, height: 200), layer: saver, owner: "coreautha")
+        let binary = "/System/Library/Frameworks/LocalAuthentication.framework/Versions/A/Support/coreautha.bundle/Contents/MacOS/coreautha"
+        func refusal(_ rows: [[String: Any]], active: Bool = true, path: String = binary) -> String? {
+            DesktopAccess.consoleFailure(rows, sessionAvailable: active, isWindowServer: { _ in false },
+                                         executablePath: { $0 == 201 ? path : nil }, trustedOverlay: { _ in false })?.code
+        }
+        try expect(refusal([prompt]) == "security_prompt_active", "a macOS password prompt blocks input on an active console")
+        try expect(refusal([prompt], path: binary.replacingOccurrences(of: "/Versions/A/", with: "/")) == "security_prompt_active",
+                   "the unversioned system coreautha executable owns the same prompt")
+        try expect(refusal([prompt], active: false) == "console_unavailable", "a locked desktop takes precedence")
+        let shield = stackRow(200, 203, CGRect(x: 0, y: 0, width: 1024, height: 768), layer: CGShieldingWindowLevel())
+        for rows in [[prompt, shield], [shield, prompt]] {
+            try expect(refusal(rows) == "console_unavailable", "another shield keeps the console unavailable")
+        }
+        try expect(refusal([prompt], path: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow")
+                   == "console_unavailable", "the window owner name alone cannot identify an authentication prompt")
     }
 
     private func windows() throws {
@@ -245,9 +266,9 @@ final class SelfTest {
         let maximum = observedTextValue(leading + "a", expanded: true)
         try expect(!maximum.truncated && maximum.value.utf8.count == 16_384, "the exact byte limit is not truncated")
         try rejects("accessibility_permission_required") {
-            try DesktopAccess.require(trusted: false, console: true)
+            try DesktopAccess.require(trusted: false, console: nil)
         }
-        try rejects("console_unavailable") { try DesktopAccess.require(trusted: true, console: false) }
+        try rejects("console_unavailable") { try DesktopAccess.require(trusted: true, console: Failure("console_unavailable")) }
         let layer = kCGWindowLayer as String
         let pid = kCGWindowOwnerPID as String
         let saver = CGWindowLevelForKey(.screenSaverWindow)
@@ -260,7 +281,8 @@ final class SelfTest {
             16: "/usr/libexec/PrivacySurface",
         ]
         func available(_ rows: [[String: Any]], trust: ([String: Any]) -> Bool = { _ in false }) -> Bool {
-            DesktopAccess.visibleLayersClear(rows, isWindowServer: { $0 == 12 }, executablePath: { paths[$0] }, trustedOverlay: trust)
+            DesktopAccess.consoleFailure(rows, sessionAvailable: true, isWindowServer: { $0 == 12 },
+                                         executablePath: { paths[$0] }, trustedOverlay: trust) == nil
         }
         try expect(available([[layer: 0], cursor]), "authenticated system cursor leaves the console available")
         var impostor = cursor
@@ -300,7 +322,7 @@ final class SelfTest {
         }
         try expect(!available([[layer: maximumLayer, pid: 15]]) && !available([[layer: maximumLayer, pid: 17]]),
                    "system shields and unverifiable owners still lock the console at the maximum level")
-        try expect(!DesktopAccess.visibleLayersClear(nil), "missing window list fails closed")
+        try expect(DesktopAccess.consoleFailure(nil, sessionAvailable: true)?.code == "console_unavailable", "missing window list fails closed")
         let access = DesktopAccess()
         try access.recording(granted: false, required: false)
         try rejects("screen_recording_permission_required") { try access.recording(granted: false, required: true) }
@@ -3159,7 +3181,7 @@ final class SelfTest {
         func greet(trusted: Bool, recording: Bool) throws {
             try sendBytes(client, ExecutionHandoff.greeting)
             try ExecutionHandoff.acceptGreeting(on: channel) {
-                try ExecutionHandoff.checkAccess(DesktopAccess(), trusted: trusted, recording: recording, console: true)
+                try ExecutionHandoff.checkAccess(DesktopAccess(), trusted: trusted, recording: recording, console: nil)
             }
         }
         try rejects("accessibility_permission_required") { try greet(trusted: false, recording: true) }

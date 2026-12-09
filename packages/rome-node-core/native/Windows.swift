@@ -215,7 +215,7 @@ final class DesktopAccess: @unchecked Sendable {
     private var screenGranted = false
 
     func check(rows: [[String: Any]]? = nil) throws {
-        try Self.require(trusted: PermissionChecks.accessibilityGranted(), console: Self.consoleAvailable(rows ?? Windows.onScreen()))
+        try Self.require(trusted: PermissionChecks.accessibilityGranted(), console: Self.consoleFailure(rows ?? Windows.onScreen()))
         try recording(granted: CGPreflightScreenCaptureAccess(), required: false)
     }
 
@@ -226,9 +226,9 @@ final class DesktopAccess: @unchecked Sendable {
         }
     }
 
-    static func require(trusted: Bool, console: @autoclosure () -> Bool) throws {
+    static func require(trusted: Bool, console: @autoclosure () -> Failure?) throws {
         guard trusted else { throw Failure("accessibility_permission_required") }
-        guard console() else { throw Failure("console_unavailable") }
+        if let failure = console() { throw failure }
     }
 
     static func consoleSessionAvailable(requireFrontmost: Bool = false) -> Bool {
@@ -241,28 +241,38 @@ final class DesktopAccess: @unchecked Sendable {
         return (!requireFrontmost || front != nil) && front?.bundleIdentifier != "com.apple.loginwindow"
     }
 
-    static func consoleAvailable(_ rows: [[String: Any]]?) -> Bool {
-        consoleSessionAvailable(requireFrontmost: true) && visibleLayersClear(rows)
-    }
+    private static let authAgents: Set<String> = [
+        "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha",
+        "/System/Library/Frameworks/LocalAuthentication.framework/Versions/A/Support/coreautha.bundle/Contents/MacOS/coreautha",
+    ]
 
-    static func visibleLayersClear(_ rows: [[String: Any]]?,
-                                   isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
-                                   executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
-                                   trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Bool {
-        guard let rows, !rows.isEmpty else { return false }
+    static func consoleFailure(_ rows: [[String: Any]]?, sessionAvailable: Bool = consoleSessionAvailable(requireFrontmost: true),
+                               isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
+                               executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
+                               trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Failure? {
+        let unavailable = Failure("console_unavailable")
+        guard sessionAvailable, let rows, !rows.isEmpty else { return unavailable }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
-        return rows.allSatisfy { row in
-            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return false }
-            if layer < screenSaver { return true }
-            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return false }
+        let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+        var prompt: Failure?
+        for row in rows {
+            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return unavailable }
+            if layer < screenSaver { continue }
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return unavailable }
             if layer == CGWindowLevelForKey(.cursorWindow),
-               row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { return true }
-            // Consent and input perform target-specific hit testing after this console check.
-            if layer >= CGShieldingWindowLevel() { return trustedOverlay(row) }
-            guard let path = executablePath(pid), path.hasPrefix("/") else { return false }
-            let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
-            return !systemPaths.contains { path.hasPrefix($0) }
+               row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { continue }
+            if layer >= CGShieldingWindowLevel() {
+                guard trustedOverlay(row) else { return unavailable }
+                continue
+            }
+            guard let path = executablePath(pid), path.hasPrefix("/") else { return unavailable }
+            if layer == screenSaver, authAgents.contains(path) {
+                prompt = Failure("security_prompt_active")
+            } else if systemPaths.contains(where: path.hasPrefix) {
+                return unavailable
+            }
         }
+        return prompt
     }
 
     @MainActor

@@ -259,8 +259,8 @@ final class HelperHub: @unchecked Sendable {
             connection.end()
             return
         }
-        if let desktop, !DispatchQueue.main.sync(execute: { desktop.consoleAvailable() }) {
-            try? connection.sendNow(Wire.failure(request.id, "console_unavailable"))
+        if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
+            try? connection.sendNow(Wire.failure(request.id, failure.code))
             connection.end()
             return
         }

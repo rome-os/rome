@@ -9,6 +9,8 @@ it.each([
   ["element_unavailable", "stale", "Observe"],
   ["window_unavailable", "stale", "bind"],
   ["process_identity_changed", "stale", "bind"],
+  ["security_prompt_active", "blocked", "password prompt"],
+  ["console_unavailable", "unavailable", "unlock"],
   ["app_blocked", "blocked", "allowed window"],
   ["blocked_app", "blocked", "allowed window"],
   ["window_occluded", "blocked", "covering window"],
