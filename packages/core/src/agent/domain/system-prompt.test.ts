@@ -262,8 +262,8 @@ describe("the prompts and device connections", () => {
     expect(prompt).toContain("`--output <file>.png`");
     for (const term of [
       "3 minutes idle",
-      "`interrupted`, every session ended",
-      "Decide yourself whether to bind again or continue another way",
+      "`interrupted`, capture ended during this call",
+      "decide whether to continue in chat or bind again",
       "the turn goes on",
       "`stale`",
       "`blocked`",

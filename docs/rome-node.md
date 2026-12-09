@@ -478,9 +478,11 @@ exchanges the Instance Token through Cloud and saves the returned communication
 token. It does not persist the Instance Token or send it to Gateway.
 The CLI invokes the same library API for `auth --server`.
 
-Existing caller credentials for the configured Cloud origin are reused without
-a network check or a new token. A different Cloud origin requires manual
-configuration.
+A caller already marked as an instance reuses its credential on the same Cloud
+origin. For an older token file, server authorization asks Cloud to identify the
+instance and checks that its owner holds the saved credential. It then marks the
+file in place, including while the daemon runs. A different Cloud origin
+requires manual configuration.
 Transient failures get up to three attempts, with delays of one and five seconds.
 An issued token is reused across validation retries. After retries fail, the library
 returns an error. Rome logs the failure and retries on the next
@@ -1087,8 +1089,10 @@ replacement connection.
 
 ## Screen control on macOS
 
-Run window commands from the Rome instance. On the Mac, the local CLI omits
-window commands from its help and refuses them. The [Computer Use design](design/computer-use.md)
+Window commands run only from a Rome instance. On every platform,
+`rome-node auth --server` sets up the instance caller. A CLI configured with
+a pasted communication token omits window commands from help and returns
+`unavailable` if asked to run one. The [Computer Use design](design/computer-use.md)
 describes window ownership, capture and access. The browser extension's
 `computer_use` connection serves browser profiles separately.
 
@@ -1131,13 +1135,14 @@ Each step has a `type` and the fields for that type.
 
 Core sets `ROME_CHAT_ID` for a chat's agent. The CLI sends it with each call.
 Calls without the variable share one caller per instance. Stopping a turn
-releases that chat's windows. A normal turn end leaves the sessions open.
+releases that chat's windows. After a turn finishes normally, the next turn of
+the same chat can reuse the session ID. Unbind the window when done.
 
 A refusal carries `error.kind`, a message and a specific code in `error.details.code`.
 
 | Kind | What to do |
 | --- | --- |
-| `interrupted` | A capture ended, for example through Stop Sharing, and all sessions ended. The agent decides whether to bind again or go on another way. The turn continues. |
+| `interrupted` | Capture ended during this call, or the helper missed its hard deadline. The session is gone. Decide whether to continue in chat or bind again. After a timeout, check which steps ran before sending more input. |
 | `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
 | `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |

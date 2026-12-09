@@ -28,15 +28,15 @@
 
 ## Behavior at the edges
 
-1. **Any chat of the instance can use an enabled Mac.** A member's chat can hold a session.
+1. **Window actions run only from a Rome instance.** Rome Node shows the window commands to callers configured with `auth --server`. Any chat of that instance can hold a session, including a member's chat.
 2. **The device actions in Core direct agents to the Rome Node command for window control.** The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
 5. **Listing windows distinguishes free windows, this chat's windows and other callers' windows.** Binding the same window twice from one chat returns the same session.
 6. **A caller can use only its own sessions.** An attempt to use another chat's session ID returns `stale`. With no chat ID, calls from one instance share one caller.
 7. **An act runs its steps in order and can end with an observation.** The helper waits for about 0.3 seconds of stability, up to five seconds. The result says whether the window settled.
 8. **Unbinding releases the window.** In Rome Node and the Rome Mac app, a session also expires after three minutes without a bind, observe or act on it.
-9. **Stopping a turn releases that chat's sessions.** A turn that finishes on its own leaves its windows available to the chat.
-10. **An unexpected capture end interrupts every session.** The next window call answers `interrupted`. The agent decides with the person how to continue the turn.
+9. **Stopping a turn releases that chat's sessions.** After a turn finishes normally, a later turn of the same chat can use its session ID. Unbind the window when done.
+10. **A capture end interrupts the running call.** Stop Sharing releases the helper's sessions. The running call answers `interrupted`. Later calls on released session IDs answer `stale`. A hard helper timeout gives the running call the same refusal and releases the windows on that host connection.
 11. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. A protected or covered target gives `blocked`. A missing permission, occupied window or disabled device gives `unavailable`.
 
 ## What it uses

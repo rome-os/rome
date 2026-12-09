@@ -31,7 +31,7 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
-const windowCommands = `From the Rome instance, control windows on a Mac with Window Control:
+const windowCommands = `Window actions run only from a Rome instance. Choose a Mac with Window Control.
   computer.windows   List windows. Optional {application}. Ownership is free, mine or other.
   computer.bind      Open a session with {window}. Returns {session, window}.
   computer.observe   Read {session, element?, screenshot?}. Each tree line has an element number.
@@ -42,11 +42,13 @@ const windowCommands = `From the Rome instance, control windows on a Mac with Wi
                      Use perform only for an action listed on the observed element.
   computer.unbind    Release {session} when done. Sessions also end after 3 minutes idle.
 
-  Core supplies the chat through ROME_CHAT_ID. Use the session returned to this chat.
+  Core supplies the chat through ROME_CHAT_ID. Use this chat's session. After a turn finishes
+  normally, the next turn of this chat can reuse the session ID.
   For a screenshot, set screenshot to true in observe and pass --output FILE for the PNG
   (at most 1568 pixels on its longest edge).
   Follow the refusal message. details.code gives the specific reason.
-    interrupted   Every session ended. Decide whether to bind again or go on another way.
+    interrupted   Capture ended during this call or the helper timed out. The session is gone.
+                  Decide whether to bind again or go on another way.
     stale         Observe again for a current element or bind the window again.
     blocked       Choose an allowed window or ask the person to clear the obstruction.
     unavailable   Check the device or permissions named in the message.
@@ -155,9 +157,10 @@ Read an issued communication token (romedev_...) from stdin, validate it with
 Cloud, and save it privately for device commands.
 Stop a running caller daemon before changing credentials.
 
-With --server, reuse existing caller credentials for this Cloud origin. If missing,
-read ROME_INSTANCE_TOKEN from the environment, exchange it with Cloud, and save
-only the communication token. This does not start a daemon or read Rome's database.
+With --server, configure the instance caller. Use ROME_SIGNER_SOCKET when set.
+Otherwise, use ROME_INSTANCE_TOKEN to obtain a communication token from Cloud.
+An instance credential for this origin can be reused. For an older token file,
+Cloud checks that the instance and the saved credential have the same owner.
 Transient Cloud failures get up to three attempts with delays of one and five seconds.
 An issued token is reused across validation retries. Existing credentials for
 another Cloud origin are preserved and require manual configuration.

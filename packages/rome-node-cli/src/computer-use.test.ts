@@ -153,7 +153,7 @@ it.each([
   for (const term of [
     "when done",
     "3 minutes idle",
-    "interrupted   Every session ended",
+    "interrupted   Capture ended during this call",
     "Decide whether to bind again or go on another way",
     "stale",
     "blocked",

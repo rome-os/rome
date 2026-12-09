@@ -112,16 +112,20 @@ version numbers. The macOS grants give permission to use the helper. A successfu
 reply carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved
 `locale` and, with `includeAccess`, the permission snapshot in `access`.
 
+The CLI offers window actions only to callers configured by a Rome instance.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While windows are bound, macOS
 shows its capture indicator. Choosing
-**Stop Sharing** ends every window session in the shared helper. Each host
-holding a session receives `capture_ended` and reports an `interrupted`
-refusal. A new bind starts a fresh capture group.
+**Stop Sharing** ends every window session in the shared helper. If a window
+call was running when the host received `capture_ended`, that call reports
+`interrupted`. Later calls on those IDs report `stale`. A missed hard deadline
+interrupts the running call and releases the sessions on its host connection.
+A new bind starts a fresh capture group.
 
-The Rome Node and Rome Mac app hosts release a session after three minutes
-without a bind, observe or act on it. Same-UID clients connected directly to
+A chat can reuse a session from an earlier turn that finished normally.
+Unbind it when done. The Rome Node and Rome Mac app hosts release a session
+after three minutes without a bind, observe or act on it. Same-UID clients connected directly to
 the native socket can hold a binding past three minutes of inactivity. The
 helper releases a client's bindings when it disconnects. For an idle exit, the
 helper waits until all connections, pending calls and bindings are gone.
