@@ -17,6 +17,7 @@ import {
   MAX_FRAME_BYTES,
   type Frame,
 } from "./frame.js";
+import { COMPUTER_USE_OFF } from "./limited.js";
 import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 import { parseTransferMessage, TRANSFER_VERSION, TransferHost } from "./transfer.js";
 
@@ -454,15 +455,18 @@ export function createExecutor(
                 secrets,
               )
               .catch(() => null);
-      if (seq === null && !input) {
-        respond(classifyComputerResponse(action, refused()));
-        return;
-      }
       if (current !== generation) {
         if (seq) endRecord(recordAction, seq, started, replaced(), true, notes, 0);
         return;
       }
-      if (body !== undefined && action === "transfer.open" && seq) {
+      // The switch can change while the audit write is pending.
+      const refusal =
+        action !== "system.info" && helperOptions?.executionEnabled?.() === false
+          ? COMPUTER_USE_OFF
+          : seq === null
+            ? refused()
+            : undefined;
+      if (!refusal && body !== undefined && action === "transfer.open" && seq) {
         // The transfer outlives its opening frame. Later frames go through transfers.receive.
         const transfer = transfers.open(
           id,
@@ -497,20 +501,20 @@ export function createExecutor(
         return;
       }
       const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
-      const result = input
-        ? await input.run(seq === null ? refused() : undefined)
-        : handler
-          ? await handler(args, notes, peer, body).catch(() => ({
-              response: actionError("exec_failed", "The action failed."),
-              body: empty,
-            }))
-          : {
-              response: actionError(
-                "unsupported_action",
-                "The computer does not support this action.",
-              ),
-              body: empty,
-            };
+      let result: BinaryActionResult;
+      if (refusal) result = { response: refusal, body: empty };
+      else if (input) result = await input.run();
+      else if (handler) {
+        result = await handler(args, notes, peer, body).catch(() => ({
+          response: actionError("exec_failed", "The action failed."),
+          body: empty,
+        }));
+      } else {
+        result = {
+          response: actionError("unsupported_action", "The computer does not support this action."),
+          body: empty,
+        };
+      }
       let response = classifyComputerResponse(action, result.response);
       let output = result.body;
       let meta = body === undefined ? undefined : encodeMeta(response);

@@ -51,13 +51,27 @@ export function createLimitedResponder(
     receiveFrame(frame: Frame): void {
       if (frame.type !== FRAME_TYPE.request) return;
       const request = decodeMeta(frame.meta);
-      if (!isRecord(request) || request.type !== "request" || typeof request.action !== "string")
-        return;
+      if (!isRecord(request)) return;
+      let response;
+      if (
+        request.type === "transfer" &&
+        typeof request.kind === "string" &&
+        ["data", "ack", "end", "done"].includes(request.kind)
+      ) {
+        response = {
+          type: "transfer",
+          kind: "abort",
+          code: "computer_use_off",
+          message: COMPUTER_USE_OFF.error.message,
+        };
+      } else if (request.type === "request" && typeof request.action === "string") {
+        response = answer(request.action);
+      } else return;
       sendFrame({
         type: FRAME_TYPE.response,
         id: frame.id,
         peer: frame.peer,
-        meta: encodeMeta(answer(request.action)),
+        meta: encodeMeta(response),
         body: empty,
       });
     },

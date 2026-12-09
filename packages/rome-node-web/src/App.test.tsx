@@ -193,6 +193,31 @@ describe("Rome Node Web UI", () => {
     expect(link.getAttribute("href")).toBe("https://rome.ai/device?user_code=ABCD-EFGH");
   });
 
+  it("lets a remote session turn execution off and shows how to turn it back on locally", async () => {
+    let snapshot = makeSnapshot({ configured: true, phase: "online" });
+    const writes: boolean[] = [];
+    globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/auth/session")
+        return jsonResponse({ authenticated: true, authRequired: true, canEnableExecution: false });
+      if (String(input) === "/api/host/execution") {
+        const { enabled } = JSON.parse(String(init?.body));
+        writes.push(enabled);
+        snapshot = { ...snapshot, executionEnabled: enabled };
+      }
+      return jsonResponse(snapshot);
+    }) as typeof fetch;
+    render(<App />);
+    const toggle = await screen.findByRole("switch", { name: "Allow remote execution" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/rome-node execution on/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(writes).toEqual([false]);
+  });
+
   it("toggles execution and links configured nodes to Rome Cloud for full activity logs", async () => {
     let snapshot = makeSnapshot({
       phase: "online",
@@ -204,7 +229,12 @@ describe("Rome Node Web UI", () => {
     globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/auth/session") {
-        return jsonResponse({ authRequired: false, authenticated: true, passwordSource: "none" });
+        return jsonResponse({
+          authRequired: false,
+          authenticated: true,
+          passwordSource: "none",
+          canEnableExecution: true,
+        });
       }
       if (url === "/api/status") {
         return jsonResponse(snapshot);
@@ -226,6 +256,10 @@ describe("Rome Node Web UI", () => {
     await waitFor(() => {
       expect(toggle.getAttribute("aria-checked")).toBe("false");
     });
+
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
 
     expect(screen.getByText("Healthy")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "View log" })).toBeNull();

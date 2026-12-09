@@ -5,6 +5,7 @@ import { connectGateway } from "./client.js";
 import { createNodeSocket } from "./socket.js";
 import type { DeviceSession } from "./login.js";
 import type { CredentialStore } from "./storage.js";
+import { createLimitedResponder } from "./limited.js";
 import type { Frame } from "./frame.js";
 import type { HostAudit } from "./executor.js";
 import {
@@ -32,6 +33,8 @@ export interface HostConnectionOptions {
   credentials: CredentialStore<HostCredential>;
   authorize(cloudUrl: string, name: string, signal: AbortSignal): Promise<DeviceSession>;
   onEvent?(event: HostEvent): void;
+  /** Read before dispatching each envelope or frame. False routes it to the limited responder. */
+  executionEnabled?(): boolean;
   /**
    * Rome Cloud asked this computer to show a notification. Without a handler, as in the
    * `rome-node` CLI, it is dropped.
@@ -117,12 +120,11 @@ export async function runHostConnection(
   const active = session;
   options.onEvent?.({ type: "device", name: active.name, deviceId: active.deviceId });
   await new Promise<void>((resolve, reject) => {
-    const executor = responder(
-      active,
-      (message) => connection.send(message),
-      (frame) => connection.sendFrame(frame),
-      [active.token],
-    );
+    const send = (message: OutboundEnvelope): boolean => connection.send(message);
+    const sendFrame = (frame: Frame): boolean => connection.sendFrame(frame);
+    const executor = responder(active, send, sendFrame, [active.token]);
+    const limited = createLimitedResponder(active.name, send, sendFrame);
+    const currentResponder = () => (options.executionEnabled?.() === false ? limited : executor);
     let finished = false;
     const finish = (error?: Error) => {
       if (finished) return;
@@ -149,9 +151,9 @@ export async function runHostConnection(
         }
       },
       onMessage: (message) => {
-        if ("from" in message) void executor.receive(message);
+        if ("from" in message) void currentResponder().receive(message);
       },
-      onFrame: (frame) => void executor.receiveFrame(frame),
+      onFrame: (frame) => void currentResponder().receiveFrame(frame),
       onNotification: options.onNotification,
       onStatus: (status) => {
         if (status !== "online" && status !== "connecting") executor.disconnect();
