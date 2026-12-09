@@ -107,9 +107,12 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("states the wait rule once, in the master list", () => {
+  it("states the wait rule once, in the master list, and has chat_send's waits break the silence after it", () => {
     expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
     expect(prompt).not.toContain("`waiting:`");
+    expect(section("## Each message")).toContain(
+      "Except when `chat_send` answers `waits`: then say in one line what the task waits on.",
+    );
   });
 
   it("speaks in a few principles: only for news, one thing per message, as short as it can", () => {

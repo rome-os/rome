@@ -226,6 +226,10 @@ function setup(
         at: new Date(),
       })?.id ??
       null,
+    saidAtOf: (chatId, key) => {
+      const id = sourceLines.idOf(sourceChat(chatId), key);
+      return id === null ? null : (sourceLines.byIds([id])[0]?.at.getTime() ?? null);
+    },
     keysOf: (refs) => {
       const chatOf = new Map(refs.map((ref) => [ref.id, sourceChat(ref.chatId).id]));
       return new Map(
@@ -7401,8 +7405,6 @@ describe("Concierge tasks started for a guardian message", () => {
         checks(s, chatId, { at: Date.now() + 20 * MIN, madeAt: Date.now() - 2 * MIN });
         s.inTurn("follow-up");
         guardianSays(s, "g2", "follow-up");
-        // When g2 was said, as the chat stores it.
-        await s.storedChats.recordUserInput("g2", CONCIERGE_CHAT, "[]");
         await s.tool("chat_send", { chatId, text: "Make it Saturday" });
         replies(s, chatId);
         await finishTask(s, chatId, "completed", { reported: false });
@@ -9398,7 +9400,6 @@ describe("scheduled tasks", () => {
       madeAtOf: async () => new Map([[taskId, pending.map((check) => check.createdAt)]]),
     } as never;
     await s.tool("chat_send", { chatId, text: "Watch the CI too" });
-    await s.storedChats.recordUserInput("g9", CONCIERGE_CHAT, "[]");
     // g9's turn sets its own CI check.
     pending.push({
       id: "ci",
@@ -9492,7 +9493,6 @@ describe("scheduled tasks", () => {
     list.push({ id: "g9", role: "user", content: "[]", turnId: "concierge-turn-1" });
     s.messages.set(CONCIERGE_CHAT, list);
     await s.tool("chat_send", { chatId, text: "Watch the CI too" });
-    await s.storedChats.recordUserInput("g9", CONCIERGE_CHAT, "[]");
     await s.finish({ turnId: "task-turn-1", agentName: "core:main", chatId, text: "x" });
     // The follow-up's turn set a CI check after g9; the schedule's next run is due too.
     const later = Date.now() + 20 * 60_000;

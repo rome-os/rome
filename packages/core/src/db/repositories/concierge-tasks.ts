@@ -24,7 +24,6 @@ import { ownerOf } from "../../webchat/owner.js";
 import {
   conciergeMessageTasks,
   conciergeMessageTurns,
-  romeAgentMessages,
   romeSessions,
   taskChats,
 } from "../schema.js";
@@ -1140,20 +1139,14 @@ export class ConciergeTasksRepository {
       .select({
         chatId: conciergeMessageTasks.chatId,
         messageKey: conciergeMessageTasks.messageKey,
-        saidAt: romeAgentMessages.createdAt,
       })
       .from(conciergeMessageTasks)
-      .leftJoin(romeAgentMessages, eq(romeAgentMessages.id, conciergeMessageTasks.messageKey))
       .where(
         and(eq(conciergeMessageTasks.taskChatId, taskId), isNull(conciergeMessageTasks.endedAs)),
       )
       .get();
     if (!row) return null;
-    return {
-      chatId: row.chatId,
-      messageKey: row.messageKey,
-      saidAt: row.saidAt ? row.saidAt.getTime() : null,
-    };
+    return { ...row, saidAt: this.sources.saidAtOf(row.chatId, row.messageKey) };
   }
 
   /** The tasks that follow message `messageKey` of chat `chatId` now, by their live link. */
@@ -1500,6 +1493,8 @@ export interface TaskSources {
   idOf(chatId: string, key: string): number | null;
   /** The key of each message that its Concierge chat still holds. */
   keysOf(refs: readonly { id: number; chatId: string }[]): Map<number, string>;
+  /** When the message keyed `key` in Concierge chat `chatId` was said, epoch milliseconds, or null when it holds none. */
+  saidAtOf(chatId: string, key: string): number | null;
 }
 
 /** The Concierge chats' messages as Chats holds them. */
@@ -1536,6 +1531,11 @@ function conciergeChatSources(db: DrizzleDb): TaskSources {
           .filter((message) => message.place.chat.id === chatOf.get(message.id))
           .map((message) => [message.id, message.key]),
       );
+    },
+    saidAtOf(chatId, key) {
+      const at = chatsOf([chatId]).get(chatId);
+      const id = at ? messages.idOf(at, key) : null;
+      return id === null ? null : (messages.byIds([id])[0]?.at.getTime() ?? null);
     },
   };
 }
