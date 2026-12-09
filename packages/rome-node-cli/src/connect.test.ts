@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, platform, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,9 +12,19 @@ afterEach(async () => {
   for (const clean of cleanup.splice(0).reverse()) await clean();
 });
 
-async function until(check: () => boolean) {
+async function rpc(socket: WebSocket, action: string, args = {}) {
+  const reply = new Promise<unknown>((resolve) =>
+    socket.once("message", (data) => resolve(JSON.parse(data.toString()).payload)),
+  );
+  socket.send(
+    JSON.stringify({ id: "rpc", from: "caller", payload: { type: "request", action, args } }),
+  );
+  return reply;
+}
+
+async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 5000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for CLI");
     await delay(10);
   }
@@ -286,9 +296,97 @@ describe("connect authorization modes", () => {
     expect(f.requests).toHaveLength(0);
   });
 
+  it("keeps a retained identity limited and explains how to repair corrupt config", async () => {
+    const f = await fixture();
+    await writeFile(
+      join(f.root, "credential.json"),
+      JSON.stringify({
+        cloudUrl: f.cloudUrl,
+        token: f.token,
+        deviceId: "target",
+        name: "Saved",
+      }),
+    );
+    await writeFile(join(f.root, "web-config.json"), "{");
+    const host = f.run(["connect", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    expect(host.output()).toMatch(/web-config\.json.*(?:repair|fix)/i);
+    expect(host.output()).toContain("limited mode");
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
+    expect(f.requests.some((r) => r.path.startsWith("/oauth2"))).toBe(false);
+  });
+
+  it("stops active work and follows atomic device switch changes without a Web controller", async () => {
+    const f = await fixture();
+    const host = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    const first = f.socket()!;
+    const pidFile = join(f.root, "child.pid");
+    first.send(
+      JSON.stringify({
+        id: "child",
+        from: "caller",
+        payload: {
+          type: "request",
+          action: "exec",
+          args: {
+            command: process.execPath,
+            args: [
+              "-e",
+              "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 30000)",
+              pidFile,
+            ],
+          },
+        },
+      }),
+    );
+    let pid = 0;
+    try {
+      await until(async () => !!(pid = Number(await readFile(pidFile, "utf8").catch(() => ""))));
+      const setEnabled = async (enabled: boolean) => {
+        const tmp = join(f.root, "next.json");
+        await writeFile(tmp, JSON.stringify({ executionEnabled: enabled }));
+        await rename(tmp, join(f.root, "web-config.json"));
+      };
+      await setEnabled(false);
+      await until(() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      pid = 0;
+      await until(() => f.socket() !== first && f.socket()?.readyState === 1);
+      expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+        result: { actions: [], computerUse: false },
+      });
+      for (const action of ["exec", "computer.windows"]) {
+        expect(await rpc(f.socket()!, action)).toMatchObject({
+          ok: false,
+          error: { code: "computer_use_off" },
+        });
+      }
+      const limited = f.socket();
+      await setEnabled(true);
+      await until(() => f.socket() !== limited && f.socket()?.readyState === 1);
+      expect(
+        await rpc(f.socket()!, "exec", { command: process.execPath, args: ["--version"] }),
+      ).toMatchObject({ ok: true });
+    } finally {
+      if (pid) {
+        try {
+          process.kill(pid);
+        } catch {}
+      }
+    }
+  }, 15000);
+
   it("connects in limited mode when web-config.json disables remote execution", async () => {
     const f = await fixture();
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(
       join(f.root, "web-config.json"),
       JSON.stringify({ executionEnabled: false }),

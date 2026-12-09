@@ -124,5 +124,6 @@ export interface AuthSession {
   authenticated: boolean;
   passwordSource: PasswordSource;
   canRemovePassword?: boolean;
+  canChangeExecution?: boolean;
   setup?: AuthSetupWindow;
 }

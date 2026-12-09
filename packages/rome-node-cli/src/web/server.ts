@@ -244,13 +244,14 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
     });
   });
 
-  function sessionPayload(authenticated: boolean) {
+  function sessionPayload(req: IncomingMessage, authenticated: boolean) {
     const setup = auth.setupWindow;
     return {
       authRequired: auth.authRequired,
       authenticated,
       passwordSource: auth.passwordSource,
       canRemovePassword: auth.canRemovePassword,
+      canChangeExecution: auth.isLoopbackRequest(req),
       ...(setup ? { setup } : {}),
     };
   }
@@ -321,7 +322,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
       }
 
       if (pathname === "/api/auth/session" && method === "GET") {
-        sendJson(res, 200, sessionPayload(auth.isAuthenticated(req)));
+        sendJson(res, 200, sessionPayload(req, auth.isAuthenticated(req)));
         return;
       }
 
@@ -342,7 +343,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
           sendJson(res, 409, SETUP_CONFLICT);
           return;
         }
-        sendJson(res, 200, sessionPayload(true), {
+        sendJson(res, 200, sessionPayload(req, true), {
           "set-cookie": auth.sessionCookieHeader(result.sessionId, isSecureRequest(req)),
         });
         return;
@@ -350,7 +351,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
 
       if (pathname === "/api/auth/login" && method === "POST") {
         if (!auth.authRequired) {
-          sendJson(res, 200, sessionPayload(true));
+          sendJson(res, 200, sessionPayload(req, true));
           return;
         }
         if (auth.passwordSource === "setup") {
@@ -383,7 +384,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
           }
           limit.finish("success");
           const sessionId = auth.createSession();
-          sendJson(res, 200, sessionPayload(true), {
+          sendJson(res, 200, sessionPayload(req, true), {
             "set-cookie": auth.sessionCookieHeader(sessionId, isSecureRequest(req)),
           });
           return;
@@ -437,7 +438,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
           }
           const sessionId = await auth.setPassword(body.newPassword as string);
           closeAllSseClients();
-          sendJson(res, 200, sessionPayload(true), {
+          sendJson(res, 200, sessionPayload(req, true), {
             "set-cookie": auth.sessionCookieHeader(sessionId, isSecureRequest(req)),
           });
           return;
@@ -454,7 +455,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
           return;
         }
         if (auth.passwordSource === "none") {
-          sendJson(res, 200, sessionPayload(true));
+          sendJson(res, 200, sessionPayload(req, true));
           return;
         }
         if (!auth.canRemovePassword || !auth.isLoopbackRequest(req)) {
@@ -490,7 +491,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
           limit.finish("success");
           await auth.removePassword();
           closeAllSseClients();
-          sendJson(res, 200, sessionPayload(true), {
+          sendJson(res, 200, sessionPayload(req, true), {
             "set-cookie": auth.clearSessionCookieHeader(isSecureRequest(req)),
           });
           return;
@@ -559,6 +560,12 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
       }
 
       if (pathname === "/api/host/execution" && method === "POST") {
+        if (!auth.isLoopbackRequest(req)) {
+          sendJson(res, 403, {
+            error: "Allow remote execution can only be changed on this machine.",
+          });
+          return;
+        }
         const body = await readJsonBody(req);
         if (typeof body.enabled !== "boolean") {
           throw new ControllerInputError("enabled must be a boolean.");

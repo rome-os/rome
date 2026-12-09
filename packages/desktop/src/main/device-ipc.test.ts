@@ -1,5 +1,8 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
+const warn = rs.hoisted(() => rs.fn());
+rs.mock("./logger", () => ({ createLogger: () => ({ warn }) }));
+
 const store = rs.hoisted(() => new Map<string, string>());
 
 rs.mock("electron", () => ({
@@ -46,6 +49,16 @@ import {
 } from "./ipc";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
+
+it("keeps remote execution off and logs an invalid device.enabled setting", () => {
+  store.set("device.enabled", "invalid");
+  try {
+    expect(readDeviceEnabled()).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("device.enabled"));
+  } finally {
+    store.delete("device.enabled");
+  }
+});
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 

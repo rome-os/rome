@@ -193,6 +193,21 @@ describe("Rome Node Web UI", () => {
     expect(link.getAttribute("href")).toBe("https://rome.ai/device?user_code=ABCD-EFGH");
   });
 
+  it("shows remote execution as read-only on another machine", async () => {
+    globalThis.fetch = rstest.fn(async (input) =>
+      String(input) === "/api/auth/session"
+        ? jsonResponse({ authenticated: true, authRequired: true, canChangeExecution: false })
+        : jsonResponse(makeSnapshot({ configured: true, phase: "online" })),
+    );
+    render(<App />);
+    const toggle = await screen.findByRole("switch", { name: "Allow remote execution" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/only on this machine/i)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/host/execution", expect.anything());
+  });
+
   it("toggles execution and links configured nodes to Rome Cloud for full activity logs", async () => {
     let snapshot = makeSnapshot({
       phase: "online",
@@ -204,7 +219,12 @@ describe("Rome Node Web UI", () => {
     globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/auth/session") {
-        return jsonResponse({ authRequired: false, authenticated: true, passwordSource: "none" });
+        return jsonResponse({
+          authRequired: false,
+          authenticated: true,
+          passwordSource: "none",
+          canChangeExecution: true,
+        });
       }
       if (url === "/api/status") {
         return jsonResponse(snapshot);

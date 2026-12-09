@@ -438,8 +438,8 @@ async function main(): Promise<void> {
       loginDeviceCode,
       createFileCredentialStore,
     } = await import("@rome-os/node-core/host");
-    const { readHostExecutionEnabled } = await import("./host-config.js");
-    const executionEnabled = await readHostExecutionEnabled(config.directory);
+    const { WEB_CONFIG_FILE } = await import("./host-config.js");
+    const { connectWithDeviceSwitch } = await import("./device-switch.js");
     const name = values.name ?? defaultDeviceName();
     const audit = await AuditStore.open({
       path: cliAuditPath(config.directory),
@@ -453,63 +453,76 @@ async function main(): Promise<void> {
         `Audit log unavailable: ${audit.state.message}\nRemote requests will be refused until it is fixed. Run rome-node audit status.\n`,
       );
     else process.stderr.write(`Audit log: ${audit.path}\n`);
-    if (!executionEnabled) {
-      process.stderr.write(
-        "Remote execution (Computer Use) is disabled in web-config.json; connecting in limited mode (computer_use_off).\n",
-      );
-    }
     // On a terminal, the status screen replaces the Connection lines once sign-in is over.
     const screen = process.stdout.isTTY ? await loadConnectUi() : undefined;
     let ui: ConnectUi | undefined;
     const cloud = values.cloud ?? "https://romeos.cc";
-    await withShutdown((signal) => {
-      const hostOptions = {
-        cloudUrl: cloud,
-        name,
-        signal,
-        credentials: createFileCredentialStore(join(config.directory, "credential.json")),
-        authorize: (origin: string, deviceName: string, abort: AbortSignal) =>
-          values["device-code"]
-            ? loginDeviceCode(origin, deviceName, abort, (prompt) => {
-                process.stderr.write(
-                  `Open this URL in a browser on another device:\n${prompt.verificationUri}\n` +
-                    `User code: ${prompt.userCode}\n` +
-                    `Or open: ${prompt.verificationUriComplete}\n` +
-                    `Expires in ${prompt.expiresIn} seconds. Waiting for approval. Ctrl+C cancels.\n`,
-                );
-              })
-            : loginDevice(origin, deviceName, abort, (url) => {
-                process.stderr.write(
-                  `Open this URL in your browser to authorize ${deviceName}:\n${url}\n`,
-                );
-              }),
-        onEvent: (
-          event: Parameters<NonNullable<Parameters<typeof connectHost>[0]["onEvent"]>>[0],
-        ) => {
-          if (event.type === "authorization_required")
-            process.stderr.write(
-              executionEnabled
-                ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
-                : "Remote execution is disabled in web-config.json; this device will connect in limited mode and refuse remote actions.\n",
-            );
-          else if (event.type === "retrying")
-            process.stderr.write("Rome Cloud is unavailable; keeping credentials and retrying.\n");
-          else if (event.type === "device" && screen)
-            ui = screen.startConnectUi(audit, {
-              name: event.name,
-              deviceId: event.deviceId,
-              cloud,
-            });
-          else if (event.type === "device")
-            process.stderr.write(`Device: ${event.name}\nDevice ID: ${event.deviceId}\n`);
-          else if (ui) ui.setStatus(event.status);
-          else process.stderr.write(`Connection: ${event.status}\n`);
-        },
-      };
-      return executionEnabled
-        ? connectHost({ ...hostOptions, audit })
-        : connectLimitedHost(hostOptions);
-    }).finally(() => {
+    await withShutdown(
+      (shutdown) =>
+        connectWithDeviceSwitch(
+          join(config.directory, WEB_CONFIG_FILE),
+          shutdown,
+          ({ diagnostic, executionEnabled }) => {
+            if (diagnostic) process.stderr.write(diagnostic + "\n");
+            if (!executionEnabled)
+              process.stderr.write(
+                "Remote execution is off. Connecting in limited mode (computer_use_off).\n",
+              );
+          },
+          (enabled, signal, executionEnabled) => {
+            const hostOptions = {
+              executionEnabled,
+              cloudUrl: cloud,
+              name,
+              signal,
+              credentials: createFileCredentialStore(join(config.directory, "credential.json")),
+              authorize: (origin: string, deviceName: string, abort: AbortSignal) =>
+                values["device-code"]
+                  ? loginDeviceCode(origin, deviceName, abort, (prompt) => {
+                      process.stderr.write(
+                        `Open this URL in a browser on another device:\n${prompt.verificationUri}\n` +
+                          `User code: ${prompt.userCode}\n` +
+                          `Or open: ${prompt.verificationUriComplete}\n` +
+                          `Expires in ${prompt.expiresIn} seconds. Waiting for approval. Ctrl+C cancels.\n`,
+                      );
+                    })
+                  : loginDevice(origin, deviceName, abort, (url) => {
+                      process.stderr.write(
+                        `Open this URL in your browser to authorize ${deviceName}:\n${url}\n`,
+                      );
+                    }),
+              onEvent: (
+                event: Parameters<NonNullable<Parameters<typeof connectHost>[0]["onEvent"]>>[0],
+              ) => {
+                if (event.type === "authorization_required")
+                  process.stderr.write(
+                    enabled
+                      ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
+                      : "Remote execution is disabled in web-config.json; this device will connect in limited mode and refuse remote actions.\n",
+                  );
+                else if (event.type === "retrying")
+                  process.stderr.write(
+                    "Rome Cloud is unavailable; keeping credentials and retrying.\n",
+                  );
+                else if (event.type === "device" && screen) {
+                  ui?.stop();
+                  ui = screen.startConnectUi(audit, {
+                    name: event.name,
+                    deviceId: event.deviceId,
+                    cloud,
+                  });
+                } else if (event.type === "device")
+                  process.stderr.write(`Device: ${event.name}\nDevice ID: ${event.deviceId}\n`);
+                else if (ui) ui.setStatus(event.status);
+                else process.stderr.write(`Connection: ${event.status}\n`);
+              },
+            };
+            return enabled
+              ? connectHost({ ...hostOptions, audit })
+              : connectLimitedHost(hostOptions);
+          },
+        ).run,
+    ).finally(() => {
       ui?.stop();
       audit.close();
     });

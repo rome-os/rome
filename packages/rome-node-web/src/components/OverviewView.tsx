@@ -52,6 +52,7 @@ export interface OverviewViewProps {
   onSnapshot: (next: HostSnapshot) => void;
   passwordSource: PasswordSource;
   canRemovePassword: boolean;
+  canChangeExecution: boolean;
   onSessionChange: (next: AuthSession) => void;
 }
 
@@ -78,6 +79,7 @@ export function OverviewView({
   onSnapshot,
   passwordSource,
   canRemovePassword,
+  canChangeExecution,
   onSessionChange,
 }: OverviewViewProps) {
   const [deviceName, setDeviceName] = useState(snapshot.deviceName);
@@ -460,12 +462,13 @@ export function OverviewView({
                       {snapshot.executionEnabled
                         ? t.overview.executionOnHint
                         : t.overview.executionOffHint}
+                      {!canChangeExecution && ` ${t.overview.executionLocalHint}`}
                     </ListRowDescription>
                   </ListRowContent>
                   <Switch
                     aria-label={t.overview.executionLabel}
                     checked={snapshot.executionEnabled}
-                    disabled={busyAction !== null}
+                    disabled={!canChangeExecution || busyAction !== null}
                     onCheckedChange={(checked) => {
                       void runAction("execution", () => api.setExecution(checked));
                     }}

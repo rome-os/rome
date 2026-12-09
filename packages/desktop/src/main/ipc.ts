@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { CloudInstance } from "@rome-os/libs/native-auth";
 import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
+import { createLogger } from "./logger";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
 import {
@@ -101,9 +102,13 @@ export function readRuntimeTarget(): RuntimeTarget {
 /** The settings key for the user's choice to let Rome use this computer. */
 const DEVICE_ENABLED_KEY = "device.enabled";
 
-/** On unless the user turned it off. */
+const deviceLog = createLogger("device");
+
 export function readDeviceEnabled(): boolean {
-  return readSetting(DEVICE_ENABLED_KEY) !== "false";
+  const value = readSetting(DEVICE_ENABLED_KEY);
+  if (value === null || value === "true") return true;
+  if (value !== "false") deviceLog.warn("Invalid device.enabled setting. Computer use is off.");
+  return false;
 }
 
 export function writeDeviceEnabled(enabled: boolean): void {

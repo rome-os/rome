@@ -160,6 +160,7 @@ export const messages = {
       disconnect: "Disconnect",
       reconnect: "Reconnect",
       executionLabel: "Allow remote execution",
+      executionLocalHint: "You can change this setting only on this machine.",
       executionOnHint:
         "Authorized callers in your account can run programs, list folders, and copy files as the container user.",
       executionOffHint:
@@ -354,6 +355,7 @@ export const messages = {
       disconnect: "断开连接",
       reconnect: "重新连接",
       executionLabel: "允许远程执行 computer use",
+      executionLocalHint: "只能在运行节点的这台机器上更改此设置。",
       executionOnHint:
         "开启后，账号内已授权实例可以以当前容器用户身份执行命令、列出目录与传输文件。",
       executionOffHint: "关闭后节点仍保持在线，但会以 computer_use_off 拒绝所有远程执行请求。",

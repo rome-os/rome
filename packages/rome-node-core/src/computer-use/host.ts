@@ -88,6 +88,7 @@ type Bridge = Pick<
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
 
 export interface HelperOptions {
+  executionEnabled?: () => boolean;
   computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   helperAvailable?: () => boolean;
@@ -194,6 +195,10 @@ export class ComputerUseHost {
         // An unwritable preference leaves background probes disabled.
       }
     }
+  }
+
+  private checkExecutionEnabled(): void {
+    if (this.deps.executionEnabled?.() === false) throw new Refused(failure("computer_use_off"));
   }
 
   private isOptedIn() {
@@ -429,6 +434,7 @@ export class ComputerUseHost {
         try {
           const result = await this.onHelper(async (onTimeout, deliver) => {
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+            this.checkExecutionEnabled();
             return operation.run(input, body !== undefined, owner, deadline, onTimeout, deliver);
           });
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
@@ -550,6 +556,7 @@ export class ComputerUseHost {
     this.check(helper);
     clearTimeout(helper.timer);
     try {
+      this.checkExecutionEnabled();
       return await run(helper);
     } catch (cause) {
       if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
@@ -569,6 +576,7 @@ export class ComputerUseHost {
     const helper = this.helper;
     if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
     if (helper.access.status !== "authorized") {
+      this.checkExecutionEnabled();
       // Bring the guide back when a window operation needs the missing grant.
       const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
       this.check(helper);
@@ -589,6 +597,7 @@ export class ComputerUseHost {
   private async launch(connection: number): Promise<Helper> {
     const appPath = await this.findHelper();
     if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+    this.checkExecutionEnabled();
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
       appPath,
