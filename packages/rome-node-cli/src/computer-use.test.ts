@@ -10,14 +10,23 @@ function run(
   platform = process.platform,
   credential?: Record<string, unknown>,
   env: Record<string, string> = {},
+  cloudUnavailable = false,
 ) {
   const home = mkdtempSync(join(tmpdir(), "rome-cli-cu-"));
   if (credential) writeFileSync(join(home, "caller.json"), JSON.stringify(credential));
   const path = join(home, ".rome-computer-use", "opt-in.json");
+  const requests = join(home, "requests");
   const hooks = `
     Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
+    import { appendFileSync } from "node:fs";
     import { registerHooks } from "node:module";
     import { pathToFileURL } from "node:url";
+    if (${cloudUnavailable}) {
+      globalThis.fetch = async (url) => {
+        appendFileSync(${JSON.stringify(requests)}, new URL(url).pathname + "\\n");
+        throw new Error("Cloud unavailable");
+      };
+    }
     const source = \`
       import { readFileSync } from "node:fs";
       import { setComputerUseOptIn as persist } from "rome-node-test:host";
@@ -69,6 +78,7 @@ function run(
     return {
       ...result,
       optIn: existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined,
+      requests: existsSync(requests) ? readFileSync(requests, "utf8").trim().split("\n") : [],
     };
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -119,6 +129,25 @@ it.each([
 
 const personal = { cloudUrl: "https://cloud.example", token: `romedev_${"a".repeat(43)}` };
 const server = { ...personal, instance: true };
+
+it("refuses a legacy caller after one failed Cloud check", () => {
+  const result = run(
+    ["device", "run", "device-id", "computer.windows"],
+    undefined,
+    process.platform,
+    personal,
+    { ROME_INSTANCE_TOKEN: "romeinst_test" },
+    true,
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.requests).toEqual(["/api/instance/whoami"]);
+  expect(JSON.parse(result.stderr).error).toMatchObject({
+    kind: "unavailable",
+    details: { code: "computer_use_local_caller" },
+    message: expect.stringContaining("Rome instance"),
+  });
+});
 
 it.each([
   "darwin",

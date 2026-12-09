@@ -2,6 +2,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, rs } 
 import { context, propagation, trace } from "@opentelemetry/api";
 import { isTracingSuppressed } from "@opentelemetry/core";
 import { node as nodeTracing } from "@opentelemetry/sdk-node";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as actualAuth from "@rome-os/node-core/auth" with { rstest: "importActual" };
 
 const auth = rs.hoisted(() => ({ authorizeServer: rs.fn(), configureSignerCaller: rs.fn() }));
 const daemon = rs.hoisted(() => ({
@@ -84,6 +88,38 @@ describe("Rome Node startup authorization", () => {
     await ensure();
     expect(auth.authorizeServer).not.toHaveBeenCalled();
     expect(daemon.startDaemon).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["Cloud unavailable", 503, "owner", 200],
+    ["non-owner", 200, "member", 200],
+    ["catalog refused", 200, "owner", 403],
+  ] as const)("starts the daemon when the legacy authorization check fails: %s", async (_name, identityStatus, role, catalogStatus) => {
+    const directory = await mkdtemp(join(tmpdir(), "rome-node-provisioning-"));
+    const config = { directory, port: 12345 };
+    const path = join(directory, "caller.json");
+    const saved = { cloudUrl: "https://rome-cloud.example", token: `romedev_${"a".repeat(43)}` };
+    daemon.nodeConfigFromEnvironment.mockReturnValueOnce(config);
+    auth.authorizeServer.mockImplementation(actualAuth.authorizeServer);
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url) =>
+        String(url).endsWith("/api/instance/whoami")
+          ? Response.json({ instanceId: "instance-1" }, { status: identityStatus })
+          : Response.json({ items: [{ id: "instance-1", role }] }, { status: catalogStatus }),
+      );
+    try {
+      await writeFile(path, JSON.stringify(saved), { mode: 0o600 });
+      await createNodeCallerProvisioner()();
+      expect(auth.authorizeServer).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(identityStatus === 200 ? 2 : 1);
+      expect(daemon.startDaemon).toHaveBeenCalledTimes(1);
+      expect(daemon.startDaemon).toHaveBeenCalledWith(config);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(saved);
+    } finally {
+      fetch.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("does not reject or retry authorization failures and can run again on the next lifecycle trigger", async () => {

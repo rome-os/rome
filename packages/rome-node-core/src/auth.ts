@@ -105,11 +105,25 @@ async function exchangeInstanceToken(origin: string, token: string): Promise<str
   return body.deviceToken;
 }
 
+function requireInstanceToken(token: string | undefined): string {
+  const trimmed = token?.trim();
+  if (!trimmed || !/^romeinst_[A-Za-z0-9_-]+$/.test(trimmed))
+    throw new CallerConfigurationError(
+      "instance_token_required",
+      "Server authorization requires an Instance Token.",
+    );
+  return trimmed;
+}
+
+/** An unmarked caller gets one upgrade check. A failure reports a warning and keeps the credential usable. */
 export async function authorizeServer(
   origin: string,
   instanceToken: string | undefined,
   config: NodeConfig,
   onRetry?: () => void,
+  onUpgradeFailure: (error: Error) => void = (error) => {
+    console.warn("Could not upgrade the saved caller credential.", error.message);
+  },
 ): Promise<void> {
   const cloudUrl = cloudOrigin(origin);
   const existing = await readOptionalCallerCredential(config);
@@ -119,26 +133,14 @@ export async function authorizeServer(
         "Caller credentials belong to another Cloud origin. Configure auth manually.",
       );
     if (existing.instance) return;
-  }
-  const token = instanceToken?.trim();
-  if (!token || !/^romeinst_[A-Za-z0-9_-]+$/.test(token))
-    throw new CallerConfigurationError(
-      "instance_token_required",
-      "Server authorization requires an Instance Token.",
-    );
-  if (!existing && (await daemonStatus(config)))
-    throw new CallerConfigurationError(
-      "daemon_running",
-      "Stop the caller daemon before configuring credentials.",
-    );
-
-  let deviceToken: string | undefined;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await delay(attempt === 1 ? 1000 : 5000);
     try {
-      if (existing?.token) {
+      if (existing.token) {
         // Legacy files do not say who provisioned them. Check that both credentials belong to this instance's owner.
-        const identity = await cloudRequest(cloudUrl, "/api/instance/whoami", token);
+        const identity = await cloudRequest(
+          cloudUrl,
+          "/api/instance/whoami",
+          requireInstanceToken(instanceToken),
+        );
         const catalog = await cloudRequest(cloudUrl, "/v1/instances", existing.token);
         if (
           !isRecord(identity) ||
@@ -155,8 +157,24 @@ export async function authorizeServer(
         )
           throw new Error("The saved caller credential does not belong to this instance's owner.");
         await writePrivateJson(callerCredentialPath(config), { ...existing, instance: true });
-        return;
       }
+    } catch (error) {
+      onUpgradeFailure(error instanceof Error ? error : new Error(String(error)));
+    }
+    return;
+  }
+
+  const token = requireInstanceToken(instanceToken);
+  if (await daemonStatus(config))
+    throw new CallerConfigurationError(
+      "daemon_running",
+      "Stop the caller daemon before configuring credentials.",
+    );
+
+  let deviceToken: string | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await delay(attempt === 1 ? 1000 : 5000);
+    try {
       // Reuse a minted token when validation fails transiently. Another POST
       // would leave an additional permanent credential at Cloud.
       deviceToken ??= await exchangeInstanceToken(cloudUrl, token);

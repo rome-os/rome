@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configureSignerCaller } from "./auth.js";
+import { authorizeServer, configureSignerCaller } from "./auth.js";
 import { callerToken, createNodeConfig, readOptionalCallerCredential } from "./local.js";
 import { writePrivateJson } from "./storage.js";
 
@@ -77,5 +77,48 @@ describe("caller.json", () => {
       signerSocket: "signer.sock",
     });
     expect(await readOptionalCallerCredential(node)).toBeNull();
+  });
+});
+
+describe("legacy server authorization", () => {
+  const saved = { cloudUrl: "https://cloud.example", token: `romedev_${"a".repeat(43)}` };
+  const instanceToken = "romeinst_test";
+
+  it.each([
+    ["Cloud unavailable", 503, "owner", 200, ["/api/instance/whoami"]],
+    ["non-owner", 200, "member", 200, ["/api/instance/whoami", "/v1/instances"]],
+    ["catalog refused", 200, "owner", 403, ["/api/instance/whoami", "/v1/instances"]],
+    ["owner", 200, "owner", 200, ["/api/instance/whoami", "/v1/instances"]],
+  ] as const)("%s checks the legacy credential only once", async (name, identityStatus, role, catalogStatus, paths) => {
+    const node = await config();
+    const path = join(node.directory, "caller.json");
+    await writePrivateJson(path, saved);
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url) =>
+        String(url).endsWith("/api/instance/whoami")
+          ? Response.json({ instanceId: "instance-1" }, { status: identityStatus })
+          : Response.json({ items: [{ id: "instance-1", role }] }, { status: catalogStatus }),
+      );
+    const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
+    const retry = rs.fn();
+    try {
+      await expect(
+        authorizeServer(saved.cloudUrl, instanceToken, node, retry),
+      ).resolves.toBeUndefined();
+      expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(paths);
+      expect(
+        fetch.mock.calls.map(([, options]) => new Headers(options?.headers).get("Authorization")),
+      ).toEqual(paths.map((_, index) => `Bearer ${index === 0 ? instanceToken : saved.token}`));
+      expect(retry).not.toHaveBeenCalled();
+      const upgraded = name === "owner";
+      expect(warn).toHaveBeenCalledTimes(upgraded ? 0 : 1);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(
+        upgraded ? { ...saved, instance: true } : saved,
+      );
+    } finally {
+      warn.mockRestore();
+      fetch.mockRestore();
+    }
   });
 });

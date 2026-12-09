@@ -125,7 +125,8 @@ async function instanceCaller(config: NodeConfig): Promise<boolean> {
   const instanceToken = process.env.ROME_INSTANCE_TOKEN?.trim();
   if (!credential?.token || !instanceToken) return false;
   try {
-    await authorizeServer(credential.cloudUrl, instanceToken, config);
+    // The command reports the refusal as JSON on stderr.
+    await authorizeServer(credential.cloudUrl, instanceToken, config, undefined, () => {});
   } catch {
     return false;
   }
@@ -345,12 +346,23 @@ async function main(): Promise<void> {
     if (values.server) {
       const signerSocket = process.env.ROME_SIGNER_SOCKET?.trim();
       if (signerSocket) await configureSignerCaller(cloudUrl, signerSocket, config);
-      else
-        await authorizeServer(cloudUrl, process.env.ROME_INSTANCE_TOKEN, config, () => {
-          process.stderr.write(
-            "Rome Cloud is temporarily unavailable. Retrying server authorization.\n",
-          );
-        });
+      else {
+        let upgradeFailure: Error | undefined;
+        await authorizeServer(
+          cloudUrl,
+          process.env.ROME_INSTANCE_TOKEN,
+          config,
+          () => {
+            process.stderr.write(
+              "Rome Cloud is temporarily unavailable. Retrying server authorization.\n",
+            );
+          },
+          (error) => {
+            upgradeFailure = error;
+          },
+        );
+        if (upgradeFailure) throw upgradeFailure;
+      }
       process.stdout.write(`${JSON.stringify({ configured: true })}\n`);
       return;
     }
