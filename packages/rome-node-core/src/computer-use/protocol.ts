@@ -4,6 +4,7 @@ import { isUuid } from "../frame.js";
 
 export const JSON_LIMIT = 256 * 1024;
 export const PNG_LIMIT = 8 * 1024 * 1024;
+export const MAX_WINDOW_BUDGET_MS = 60_000;
 // A screenshot's longest edge fits a model's inline image limit, so the agent reads it as is.
 const DIMENSION_LIMIT = 1568;
 const PIXEL_LIMIT = 1568 * 1568;
@@ -48,6 +49,7 @@ const wireErrorCodes = [
   "capture_limit",
   "helper_outdated",
   "queue_timeout",
+  "request_timeout",
   "internal_error",
 ] as const;
 
@@ -61,7 +63,6 @@ type ErrorCode =
   | "unsafe_state_directory"
   | "socket_unavailable"
   | "startup_timeout"
-  | "request_timeout"
   | "request_aborted"
   | "session_expired"
   | "too_many_sessions"

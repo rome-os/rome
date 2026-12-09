@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { isRecord, type BinaryActionResult } from "../actions.js";
+import { isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
 import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "./guide.js";
@@ -20,13 +20,14 @@ import {
 import {
   ComputerUseError,
   JSON_LIMIT,
+  MAX_WINDOW_BUDGET_MS,
   PNG_LIMIT,
   requestParams,
   sessionParams,
   type HelperAccess,
   type Results,
 } from "./protocol.js";
-import { classifyComputerResponse, computerRefusal } from "./refusal.js";
+import { computerRefusal } from "./refusal.js";
 
 // Design: docs/design/computer-use.md. Rome calls these actions with
 // `rome-node device run <device> computer.<operation>`. Nobody approves a call:
@@ -37,6 +38,7 @@ import { classifyComputerResponse, computerRefusal } from "./refusal.js";
 const IDLE_MS = 3 * 60_000;
 const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
+const CALL_TIMEOUT_MS = 45_000;
 const STARTUP_TIMEOUT_MS = 8000;
 const empty = new Uint8Array();
 
@@ -126,7 +128,6 @@ interface HostDeps extends HelperOptions {
 interface Helper {
   /** Why the helper connection dropped while a call ran. That call answers `interrupted`. */
   interruption?: Interruption;
-  idleSince?: number;
   bridge: Bridge;
   appPath: string;
   access: HelperAccess;
@@ -138,6 +139,7 @@ interface Helper {
 interface Session {
   deadline?: number;
   expired?: boolean;
+  idleRelease?: Promise<void>;
   binding: string;
   window: Results["bind"]["window"];
   timer?: NodeJS.Timeout;
@@ -159,6 +161,8 @@ interface Operation {
 }
 
 interface PreparedOperation {
+  /** Resolves if the audit still holds this reservation at its deadline. */
+  auditTimeout: Promise<ActionResponse>;
   run(): Promise<BinaryActionResult>;
   release(): void;
 }
@@ -222,10 +226,13 @@ export class ComputerUseHost {
 
   private readonly operations = {
     "computer.windows": {
-      run: async (input, _binary, _deadline, onTimeout) => {
+      run: async (input, _binary, deadline, onTimeout) => {
         const args = requestParams("windows", input);
-        return this.call(true, async (helper) => {
-          const { windows } = await helper.bridge.windows(args?.application, { onTimeout });
+        return this.call(true, deadline, async (helper) => {
+          const { windows } = await helper.bridge.windows(args?.application, {
+            onTimeout,
+            timeoutMs: this.remaining(deadline),
+          });
           this.check(helper);
           return success({
             windows: windows.map(({ binding: _, ownership: __, ...window }) => window),
@@ -234,20 +241,44 @@ export class ComputerUseHost {
       },
     },
     "computer.bind": {
-      run: async (input, _binary, _deadline, onTimeout, deliver) => {
+      run: async (input, _binary, deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
-        return this.call(true, async (helper) => {
+        // A failed unbind leaves the slot occupied. Recheck it before sending the bind.
+        const release = this.pendingReleaseForBind(window)?.catch(() => {});
+        if (release) {
+          const connection = this.connection;
+          await this.beforeDeadline(deadline, () => release);
+          if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+        }
+        return this.call(true, deadline, async (helper) => {
           const previousId = this.windowSessions.get(window);
           const previous = previousId ? this.sessions.get(previousId) : undefined;
           if (!previous && this.sessions.size >= MAX_SESSIONS)
             throw new ComputerUseError("too_many_sessions");
+          const revision = helper.access.revision;
           // The helper revalidates the process and AX root even when the window number is known.
-          const bound = await helper.bridge.bind(window, { onTimeout }).catch((cause: unknown) => {
-            if (errorCode(cause) === "busy")
-              throw new ComputerUseError("device_sessions_full", { cause });
-            throw cause;
-          });
+          const bound = await helper.bridge
+            .bind(window, { onTimeout, timeoutMs: this.remaining(deadline) })
+            .catch((cause: unknown) => {
+              if (errorCode(cause) === "busy")
+                throw new ComputerUseError("device_sessions_full", { cause });
+              throw cause;
+            });
           this.check(helper);
+          const access = helper.access;
+          if (revision !== access.revision || access.status !== "authorized") {
+            // A new revision after authorization means a grant went away, even if it has
+            // returned. Closing this connection releases any binding behind the late reply.
+            this.closeHelper();
+            throw new Refused(
+              access.status === "authorized"
+                ? failure("session_expired")
+                : failure("needs_system_permission", {
+                    missing: access.missing,
+                    guideOpened: access.guideOpened,
+                  }),
+            );
+          }
           if (previous && previousId) {
             if (previous.binding === bound.binding) {
               if (!previous.expired) {
@@ -269,22 +300,26 @@ export class ComputerUseHost {
       },
     },
     "computer.unbind": {
-      run: async (input, _binary, _deadline, onTimeout) => {
+      run: async (input, _binary, deadline, onTimeout) => {
         const { binding: id } = sessionParams("unbind", input);
-        return this.call(false, async (helper) => {
+        this.session(id);
+        return this.call(false, deadline, async (helper) => {
           const session = this.session(id);
-          await this.releaseSession(helper, id, session, onTimeout);
+          await this.releaseSession(helper, id, session, onTimeout, deadline);
+          this.closeIfNoLiveSessions();
           return success({ session: id, released: true });
         });
       },
     },
     "computer.observe": {
-      run: async (input, binary, _deadline, onTimeout) => {
+      run: async (input, binary, deadline, onTimeout) => {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
+        this.session(id);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
-        return this.call(false, async (helper) =>
+        return this.call(false, deadline, async (helper) =>
           this.withSession(id, async (session) => {
             const result = await helper.bridge.observe(session.binding, {
+              timeoutMs: this.remaining(deadline),
               element,
               screenshot,
               onTimeout,
@@ -298,11 +333,12 @@ export class ComputerUseHost {
     "computer.act": {
       run: async (input, binary, deadline, onTimeout) => {
         const { binding: id, ...action } = sessionParams("act", input);
+        this.session(id);
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
           return failure("screenshot_requires_binary");
-        return this.call(false, async (helper) =>
+        return this.call(false, deadline, async (helper) =>
           this.withSession(id, async (session) => {
-            const remaining = Math.floor(deadline - this.deps.now());
+            const remaining = this.remaining(deadline);
             if (remaining <= 500) return failure("request_timeout");
             const result = await helper.bridge.act(
               { ...action, binding: session.binding },
@@ -374,7 +410,7 @@ export class ComputerUseHost {
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
-    const deadline = this.deps.now() + 45_000;
+    const deadline = this.deps.now() + CALL_TIMEOUT_MS;
     if (!Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     const connection = this.connection;
@@ -387,18 +423,33 @@ export class ComputerUseHost {
     });
     // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
     this.queue = previous.then(() => slot);
+    let auditExpired = false;
+    let auditTimer!: NodeJS.Timeout;
+    const auditTimeout = new Promise<ActionResponse>((resolve) => {
+      auditTimer = setTimeout(
+        () => {
+          auditExpired = true;
+          finish();
+          resolve(computerRefusal("request_timeout"));
+        },
+        Math.ceil(deadline - this.deps.now()),
+      ).unref();
+    });
     return {
+      auditTimeout,
       run: async () => {
+        clearTimeout(auditTimer);
         if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");
-        await previous;
+        if (auditExpired) return failure("request_timeout");
         try {
+          await this.beforeDeadline(deadline, () => previous);
           const result = await this.onHelper(async (onTimeout, deliver) => {
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
             this.checkExecutionEnabled();
             return operation.run(input, body !== undefined, deadline, onTimeout, deliver);
-          });
+          }, deadline);
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
           return result;
@@ -407,17 +458,23 @@ export class ComputerUseHost {
             action === "computer.act" && Array.isArray(input.steps)
               ? input.steps.length
               : undefined;
-          return this.refusal(cause, connection, stepCount);
+          return this.refusal(cause, connection, deadline, stepCount);
         }
       },
-      release: finish,
+      release: () => {
+        clearTimeout(auditTimer);
+        finish();
+      },
     };
   }
 
   private onHelper<T>(
     run: (onTimeout: (error: ComputerUseError) => void, deliver: () => void) => Promise<T>,
+    deadline?: number,
   ): Promise<T> {
-    const work = this.helperQueue.then(async () => {
+    const previous = this.helperQueue;
+    const turn = deadline === undefined ? previous : this.beforeDeadline(deadline, () => previous);
+    const work = turn.then(async () => {
       // A reply during the grace period leaves the helper usable. A hard deadline loses its sessions.
       let timeout: ComputerUseError | undefined;
       let delivered = false;
@@ -432,11 +489,32 @@ export class ComputerUseHost {
       if (timeout && !delivered) throw timeout;
       return result;
     });
-    this.helperQueue = work.then(
+    const settled = work.then(
       () => {},
       () => {},
     );
+    // A wait can expire before the predecessor finishes. Later work still waits for both.
+    this.helperQueue = previous.then(() => settled);
     return work;
+  }
+
+  private async beforeDeadline<T>(deadline: number, start: () => Promise<T>): Promise<T> {
+    const ms = this.remaining(deadline);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ComputerUseError("request_timeout")), ms);
+    });
+    try {
+      return await Promise.race([start(), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private remaining(deadline: number): number {
+    const ms = Math.ceil(deadline - this.deps.now());
+    if (ms <= 0) throw new ComputerUseError("request_timeout");
+    return ms;
   }
 
   private async releaseSession(
@@ -444,15 +522,26 @@ export class ComputerUseHost {
     id: string,
     session: Session,
     onTimeout: (error: ComputerUseError) => void,
+    deadline: number,
   ): Promise<void> {
     try {
-      await helper.bridge.unbind(session.binding, { onTimeout });
+      await helper.bridge.unbind(session.binding, {
+        onTimeout,
+        timeoutMs: this.remaining(deadline),
+      });
     } catch (cause) {
       if (!endedBinding.has(errorCode(cause))) throw cause;
     }
     this.check(helper);
     this.forget(id, session);
-    if (!this.sessions.size) this.closeHelper();
+  }
+
+  private pendingReleaseForBind(window: number): Promise<void> | undefined {
+    const id = this.windowSessions.get(window);
+    if (id) return this.sessions.get(id)?.idleRelease;
+    if (this.sessions.size < MAX_SESSIONS) return;
+    const releases = [...this.sessions.values()].flatMap((session) => session.idleRelease ?? []);
+    if (releases.length) return Promise.any(releases);
   }
 
   /** The connection to Rome ended: this host's sessions end. Other hosts keep theirs. */
@@ -468,6 +557,7 @@ export class ComputerUseHost {
   private async refusal(
     cause: unknown,
     connection: number,
+    deadline: number,
     stepCount?: number,
   ): Promise<BinaryActionResult> {
     if (cause instanceof Refused) return cause.result;
@@ -495,7 +585,9 @@ export class ComputerUseHost {
         code === "screen_recording_permission_required")
     ) {
       this.permissionCache.invalidate(helper.appPath);
-      const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      const access = await this.beforeDeadline(deadline, () =>
+        helper.bridge.openPermissionGuide(),
+      ).catch(() => undefined);
       if (this.helper === helper && access) {
         this.updateAccess(helper, access);
         if (access.status === "needs_system_permission")
@@ -513,41 +605,44 @@ export class ComputerUseHost {
 
   private async call(
     start: boolean,
+    deadline: number,
     run: (helper: Helper) => Promise<BinaryActionResult>,
   ): Promise<BinaryActionResult> {
     const connection = this.connection;
-    const helper = await this.ready(start, connection);
-    this.check(helper);
-    clearTimeout(helper.timer);
+    let helper: Helper | undefined;
     try {
+      helper = await this.beforeDeadline(deadline, () => this.ready(start, connection, deadline));
+      this.check(helper);
       this.checkExecutionEnabled();
+      clearTimeout(helper.timer);
       return await run(helper);
     } catch (cause) {
-      if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
+      if (helper?.interruption) throw new Refused(failure(helper.interruption, undefined, true));
       throw cause;
     } finally {
-      if (this.helper === helper) this.idleHelper();
+      if (connection === this.connection) this.idleHelper();
     }
   }
 
   /** The running helper, ready for a window call, or a refusal saying why it is not. */
-  private async ready(start: boolean, connection: number): Promise<Helper> {
+  private async ready(start: boolean, connection: number, deadline: number): Promise<Helper> {
     if (this.helper?.bridge.closed) this.closeHelper();
     if (!this.helper) {
       if (!start) throw new ComputerUseError("session_expired");
-      await this.launch(connection);
+      await this.launch(connection, deadline);
     }
     const helper = this.helper;
     if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
     if (helper.access.status !== "authorized") {
+      this.remaining(deadline);
       this.checkExecutionEnabled();
       // Bring the guide back when a window operation needs the missing grant.
       const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      this.remaining(deadline);
       this.check(helper);
       if (access) this.updateAccess(helper, access);
     }
     if (helper.access.status !== "authorized") {
-      this.idleHelper();
       const { missing, guideOpened } = helper.access;
       throw new Refused(failure("needs_system_permission", { missing, guideOpened }));
     }
@@ -558,17 +653,22 @@ export class ComputerUseHost {
    * Joins the shared helper, starting it when none runs. A Rome connection that ended during a
    * wait closes only this late helper connection and publishes nothing.
    */
-  private async launch(connection: number): Promise<Helper> {
+  private async launch(connection: number, deadline: number): Promise<Helper> {
     const appPath = await this.findHelper();
     if (connection !== this.connection) throw new ComputerUseError("connection_closed");
     this.checkExecutionEnabled();
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
       appPath,
-      startupTimeoutMs: STARTUP_TIMEOUT_MS,
+      startupTimeoutMs: Math.min(STARTUP_TIMEOUT_MS, this.remaining(deadline)),
       locale: this.deps.computerUseLocale?.(),
       includeAccess: true,
     });
+    // Readiness can expire while the launcher connects. Only the call that joined owns this bridge.
+    if (this.deps.now() >= deadline) {
+      bridge.close();
+      throw new ComputerUseError("request_timeout");
+    }
     const access = bridge.initialAccess;
     if (connection !== this.connection || !access) {
       bridge.close();
@@ -611,7 +711,7 @@ export class ComputerUseHost {
       if (!endedBinding.has(errorCode(cause))) throw cause;
       if (this.sessions.get(id) !== session) throw cause;
       this.forget(id, session);
-      if (this.sessions.size === 0) this.closeHelper();
+      this.closeIfNoLiveSessions();
       throw new ComputerUseError("session_expired", {
         cause,
         completedSteps: cause instanceof ComputerUseError ? cause.completedSteps : undefined,
@@ -638,10 +738,11 @@ export class ComputerUseHost {
   private updateAccess(helper: Helper, access: HelperAccess): void {
     if (this.helper !== helper || access.revision <= helper.access.revision) return;
     // The helper revokes its bindings when a permission goes away.
-    if (access.status !== "authorized")
+    if (access.status !== "authorized" && this.sessions.size > 0) {
       for (const [id, session] of this.sessions) this.forget(id, session);
+      this.idleHelper();
+    }
     helper.access = access;
-    if (access.status !== "authorized") this.idleHelper();
     this.permissionCache.invalidate(helper.appPath);
   }
 
@@ -650,29 +751,34 @@ export class ComputerUseHost {
     clearTimeout(session.timer);
     session.deadline = this.deps.now() + this.deps.idleMs;
     const expire = () => {
-      // Release native state in the same FIFO as window calls.
+      // A window call ahead of this timer can renew the session.
       void this.onHelper(async () => {
-        if (this.sessions.get(id) !== session || session.deadline === undefined) return;
+        if (
+          this.sessions.get(id) !== session ||
+          session.deadline === undefined ||
+          session.idleRelease
+        )
+          return;
         const remaining = session.deadline - this.deps.now();
         if (remaining > 0) {
           clearTimeout(session.timer);
           session.timer = setTimeout(expire, Math.ceil(remaining)).unref();
           return;
         }
-        if (this.sessions.size === 1) {
-          this.closeHelper();
-          return;
-        }
         const helper = this.helper;
         if (!helper) return;
+        const firstAttempt = !session.expired;
         session.expired = true;
-        try {
-          // No caller awaits the deadline. Keep the slot until the helper acknowledges the unbind.
-          await this.releaseSession(helper, id, session, () => {});
-        } catch {
-          if (this.sessions.get(id) === session)
-            session.timer = setTimeout(expire, this.deps.idleMs).unref();
-        }
+        if (this.closeIfNoLiveSessions()) return;
+        // Send in FIFO order. Only a bind that needs this window or its slot waits for the reply.
+        const deadline = this.deps.now() + MAX_WINDOW_BUDGET_MS;
+        session.idleRelease = this.releaseSession(helper, id, session, () => {}, deadline);
+        void session.idleRelease.catch(() => {
+          if (this.sessions.get(id) !== session) return;
+          session.idleRelease = undefined;
+          if (firstAttempt) expire();
+          else session.timer = setTimeout(expire, this.deps.idleMs).unref();
+        });
       });
     };
     session.timer = setTimeout(expire, this.deps.idleMs).unref();
@@ -686,26 +792,26 @@ export class ComputerUseHost {
     }
   }
 
+  private closeIfNoLiveSessions(): boolean {
+    for (const session of this.sessions.values()) if (!session.expired) return false;
+    this.closeHelper();
+    return true;
+  }
+
   /** With no session open, the helper exits once it has gone a full idle period without a call. */
   private idleHelper(): void {
     const helper = this.helper;
     if (!helper) return;
     clearTimeout(helper.timer);
     helper.timer = undefined;
-    if (this.sessions.size > 0) {
-      helper.idleSince = undefined;
-      return;
-    }
-    helper.idleSince ??= this.deps.now();
-    const remaining = helper.idleSince + this.deps.idleMs - this.deps.now();
-    helper.timer = setTimeout(
-      () => {
-        void this.onHelper(async () => {
-          if (this.helper === helper && this.sessions.size === 0) this.closeHelper();
-        });
-      },
-      Math.max(0, Math.ceil(remaining)),
-    ).unref();
+    if (this.sessions.size > 0) return;
+    const timer = setTimeout(() => {
+      void this.onHelper(async () => {
+        if (this.helper === helper && helper.timer === timer && this.sessions.size === 0)
+          this.closeHelper();
+      });
+    }, this.deps.idleMs).unref();
+    helper.timer = timer;
   }
 
   /**

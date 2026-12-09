@@ -88,7 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 10 or later. Build 9 added scroll area sizing and the shared session limit, and build 10 lets calls go on through a capture end. It checks the signed bundle's build before startup and reports
+This host requires helper build 11 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, and build 11 adds act and window budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -112,7 +112,8 @@ The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
 
-Rome Node offers window actions only to callers configured by a Rome instance.
+Any caller of the Mac can run window actions. A caller with a session ID can
+use that session on the same host.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,
@@ -128,6 +129,9 @@ those IDs report `stale`.
 Stopping a turn does not end its sessions. A later turn can reuse a session.
 Unbind it when done. The Rome Node and Rome Mac app hosts
 release a session after three minutes without a bind, observe or act on it.
+If the idle unbind fails, the host retries it once in the same queue before
+waiting another idle period. Background permission updates leave the idle
+deadline alone unless they end the last session.
 Same-UID clients connected directly to the native socket can hold a binding
 past three minutes of inactivity. The helper releases a client's bindings when
 it disconnects. For an idle exit, the
@@ -148,7 +152,8 @@ receive permission errors from individual window operations.
 | `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing. |
 
 `missing` contains `accessibility`, `screen_recording`, or both. Each helper
-connection accepts one outstanding watch. Revoking a grant releases all
+connection keeps one outstanding watch. Renewing a watch returns the current
+snapshot to the previous request. Revoking a grant releases all
 bindings and starts a new five-minute deadline on the same connection.
 After the grant returns, bind the window again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
@@ -236,11 +241,25 @@ Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
 
-A window request can set `queueWaitMs` to an integer from 1 to 60000. The
-helper sends `{"v":1,"id":"r1","event":"started"}` when the worker takes
-that request. The host starts its execution deadline on this notice. If
-the queue wait expires first, the helper replies with `queue_timeout`
-and skips the request.
+A window request can set `queueWaitMs` to an integer from 1 to 60000. It
+limits the time from receipt of the frame until the worker takes the request,
+including the permission check. When the worker takes a request with this
+field, the helper sends `{"v":1,"id":"r1","event":"started"}`. Clients that
+omit the field receive only the final reply.
+
+A window request can set `budgetMs` (1 to 60000). The budget starts at
+receipt and covers the permission check, queue wait and execution. An act
+defaults to 9500 ms. Other methods have no execution limit unless the host
+supplies a budget. If either limit expires before the worker starts, the
+helper replies with `queue_timeout`. The worker gets the remaining budget.
+
+The host sends the time left in its 45-second deadline. For a list, bind,
+unbind or observation, the queue wait is the remaining time minus three
+seconds, with a minimum of one millisecond. If one of these calls starts
+and exhausts its budget, it replies with `request_timeout` and keeps the
+sessions. An act gets
+500 ms less than the host's remaining time. The host allows two seconds
+past its deadline for a reply before it closes a silent connection.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
@@ -328,7 +347,11 @@ from the left and 20 points from the top, then observes the window.
 Steps run in order and stop at the first failure. An error can include
 `completedSteps` for steps that finished. With `observe`, the helper waits
 for the window to settle after the final step and reports the outcome as
-`settled` alongside the observation.
+`settled` alongside the observation. It waits up to five seconds and keeps
+one second of the remaining budget for the tree, or seven seconds for a
+tree with a screenshot. If less time remains, it starts the observation
+immediately with `settled: false`. The observation uses the same deadline.
+A failure after the steps includes `completedSteps`.
 
 An element `click` invokes `AXPress`. For a menu item, it can use a listed
 `AXPick` when `AXPress` is absent. Use `perform` for named AX actions listed on
@@ -443,9 +466,9 @@ binding's window.
 
 One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
 `act` for every connection, in arrival order. A request waits for the one
-before it instead of failing. A window has at most one session, owned by the
-connection and caller that bound it, so another connection gets
-`window_in_use` and cannot use that session. A connection that closes ends
+before it instead of failing. The connection that binds a window holds its
+native binding. Another connection that tries to bind the same window gets
+`window_in_use`. A connection that closes ends
 only the sessions it bound. A capture end ends no session, refuses no call
 and sends no notice.
 `status` uses the socket reader and can reply out of order while a window

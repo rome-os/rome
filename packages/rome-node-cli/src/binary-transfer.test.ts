@@ -259,7 +259,7 @@ async function headlessHelper(root: string) {
   await writeFile(executable, "");
   await writeFile(
     join(appPath, "Contents/Info.plist"),
-    "<plist><dict><key>CFBundleVersion</key><string>10</string></dict></plist>",
+    "<plist><dict><key>CFBundleVersion</key><string>11</string></dict></plist>",
   );
   await chmod(executable, 0o700);
   const preload = join(root, "headless-helper.mjs");
@@ -316,7 +316,7 @@ ComputerUseBridge.launch = (options) => launch({
         switch (method) {
           case "hello": {
             if (params.nonce !== undefined || params.proof !== undefined) throw new Error("hello carries no launch secret");
-            result = { sessionApi: 5, build: 10, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 5, build: 11, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
           case "windows":

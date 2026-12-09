@@ -49,6 +49,12 @@ struct Request: Decodable {
     }
     let parameterKeys: Set<String>
 
+    var windowBudgetMs: Int? {
+        guard let budget = budgetMs ?? (method == "act" ? 9_500 : nil),
+              (1...60_000).contains(budget) else { return nil }
+        return budget
+    }
+
     func validateWindowFields() throws {
         let fields: Set<String>
         switch method {
@@ -60,10 +66,10 @@ struct Request: Decodable {
             if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
         case "act":
             fields = ["binding", "steps", "observe"]
-            guard let steps = params?.steps, (1...32).contains(steps.count),
-                  (1...60_000).contains(budgetMs ?? 9_500) else { throw Failure("invalid_request") }
+            guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
         default: return
         }
+        if budgetMs != nil, windowBudgetMs == nil { throw Failure("invalid_request") }
         guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
     }
 

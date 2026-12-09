@@ -6,6 +6,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as settle, setTimeout as delay } from "node:timers/promises";
+import { DeviceConnector } from "../connector.js";
 import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
 import type { OutboundEnvelope } from "../protocol.js";
@@ -76,6 +77,14 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 function fakeHelper() {
   type Disconnect = Parameters<ComputerUseBridge["onDisconnect"]>[0];
@@ -345,14 +354,16 @@ it("counts an expired session against the host limit until the helper releases i
     await rs.advanceTimersByTimeAsync(500);
     for (let window = 2; window <= 8; window++)
       expect(await bind(window)).toMatchObject({ ok: true });
-    helper.unbind.mockRejectedValueOnce(new ComputerUseError("internal_error"));
+    const releaseFailure = new ComputerUseError("internal_error");
+    helper.unbind.mockRejectedValueOnce(releaseFailure).mockRejectedValueOnce(releaseFailure);
     await rs.advanceTimersByTimeAsync(500);
-    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
     expect(await bind(9)).toMatchObject(error("too_many_sessions"));
     await rs.advanceTimersByTimeAsync(250);
     for (let window = 2; window <= 8; window++)
       expect(await bind(window)).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(750);
+    expect(helper.unbind).toHaveBeenCalledTimes(3);
     expect(await bind(10)).toMatchObject({ ok: true });
   } finally {
     host.disconnect();
@@ -647,6 +658,106 @@ it("discards calls prepared before disconnect even when their audit starts late"
   expect(helper.closed).toBe(false);
 });
 
+it.each([
+  "json",
+  "binary",
+])("answers DeviceConnector when a %s request's audit stalls", async (transport) => {
+  let finish!: (seq: number) => void;
+  const audit = {
+    ...noAudit,
+    start: rs.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+    end: rs.fn(),
+  };
+  const fetch = rs
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ gatewayUrl: "wss://gateway.example" }));
+  const sent = rs.fn();
+  let exec!: ReturnType<typeof createExecutor>;
+  const connector = new DeviceConnector({
+    credential: { cloudUrl: "https://cloud.example", token: "test" },
+    connect: (gateway) => {
+      exec = createExecutor(
+        "Mac",
+        audit,
+        ({ id, payload }) => {
+          sent();
+          gateway.onMessage({ id, from: other, payload });
+          return true;
+        },
+        [],
+        (frame) => {
+          sent();
+          gateway.onFrame!({ ...frame, peer: other });
+          return true;
+        },
+      );
+      queueMicrotask(() => gateway.onStatus?.("online"));
+      return {
+        send: ({ id, payload }) => {
+          void exec.receive({ id, from: peer, payload });
+          return true;
+        },
+        sendFrame: (frame) => {
+          void exec.receiveFrame({ ...frame, peer });
+          return true;
+        },
+        stop: () => {},
+      };
+    },
+  });
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+  try {
+    const call =
+      transport === "json"
+        ? connector.run(other, "computer.bind", { window: 1 })
+        : connector
+            .runBinary(other, "computer.bind", { window: 1 }, new Uint8Array())
+            .then((r) => r.response);
+    const reply = rs.fn();
+    void call.then(reply);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(audit.start).toHaveBeenCalledTimes(1);
+    await rs.advanceTimersByTimeAsync(44_999);
+    expect(reply).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(1);
+    expect(reply.mock.calls).toMatchObject([
+      [{ error: { code: "request_timeout", kind: "unavailable" } }],
+    ]);
+    expect(audit.end).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(15_001);
+    finish(7);
+    await exec.idle();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(audit.end.mock.calls).toMatchObject([
+      [
+        7,
+        "computer.bind",
+        "error",
+        {
+          errorCode: "request_timeout",
+          durationMs: 45_000,
+          replyBytes: expect.any(Number),
+        },
+        {},
+        [],
+      ],
+    ]);
+    expect(audit.end.mock.calls[0]![3].replyBytes).toBeGreaterThan(0);
+    expect(mock.launch).not.toHaveBeenCalled();
+  } finally {
+    finish?.(7);
+    exec?.disconnect();
+    connector.stop();
+    fetch.mockRestore();
+    rs.useRealTimers();
+  }
+});
+
 it("opens the setup guide when a grant disappears during an action and preserves its progress", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
@@ -675,6 +786,92 @@ it("opens the setup guide when a grant disappears during an action and preserves
     },
   });
   expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
+});
+
+it("returns stale for revoked sessions without reopening the permission guide", async () => {
+  const helper = fakeHelper();
+  let revoke!: (access: Results["access_status"]) => void;
+  helper.accessStatus.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        revoke = resolve;
+      }),
+  );
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  revoke({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await settle();
+  for (const [operation, args] of [
+    ["computer.observe", { session }],
+    ["computer.act", input(session)],
+    ["computer.unbind", { session }],
+  ] as const)
+    expect(await f.json(operation, args)).toMatchObject({
+      error: { kind: "stale", code: "session_expired" },
+    });
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+});
+
+it.each([
+  "missing",
+  "restored",
+  "already restored at next watch",
+])("rejects a bind reply from before revocation (grant %s)", async (grant) => {
+  const helper = fakeHelper();
+  let notify!: (access: Results["access_status"]) => void;
+  helper.accessStatus.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        notify = resolve;
+      }),
+  );
+  const bind = helper.bind.getMockImplementation()!;
+  let finish!: () => void;
+  helper.bind.mockImplementationOnce(async (window) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return bind(window);
+  });
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const binding = f.json("computer.bind", { window: 1 });
+  await settle();
+  if (grant !== "already restored at next watch") {
+    notify({
+      status: "needs_system_permission",
+      revision: 2,
+      missing: ["accessibility"],
+      guideOpened: false,
+    });
+    await settle();
+  }
+  if (grant !== "missing") {
+    notify({ status: "authorized", revision: 3 });
+    await settle();
+  }
+  finish();
+  expect(await binding).toMatchObject(
+    grant !== "missing"
+      ? {
+          error: { code: "session_expired", kind: "stale" },
+        }
+      : {
+          error: {
+            code: "needs_system_permission",
+            kind: "unavailable",
+            details: { missing: ["accessibility"], guideOpened: false },
+          },
+        },
+  );
+  expect(helper.closed).toBe(true);
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
 });
 
 it("names missing permissions and brings the guide back for a call that starts work", async () => {
@@ -1142,7 +1339,7 @@ it("delivers a new session whose bind reply came after the deadline, and leaves 
   }
 });
 
-it("lets a new bind take over an expired window whose unbind failed, and keeps other sessions", async () => {
+it("retries a failed idle unbind before another bind and keeps other sessions", async () => {
   rs.useFakeTimers();
   const host = new ComputerUseHost({ idleMs: 1000 });
   try {
@@ -1159,6 +1356,7 @@ it("lets a new bind take over an expired window whose unbind failed, and keeps o
     expect(await runHost(host, "computer.observe", { session: a })).toMatchObject(
       error("session_expired"),
     );
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
     const again = await runHost(host, "computer.bind", { window: 1 });
     expect(again).toMatchObject({ ok: true, result: { session: expect.stringMatching(/^s/) } });
     expect((again as { result: { session: string } }).result.session).not.toBe(a);
@@ -1166,9 +1364,130 @@ it("lets a new bind take over an expired window whose unbind failed, and keeps o
     expect(await runHost(host, "computer.observe", { session: b })).toMatchObject({
       ok: true,
     });
-    // The new session holds the binding, so the failed unbind is not retried.
+    expect(await runHost(host, "computer.bind", { window: 1 })).toMatchObject({
+      ok: true,
+    });
+    await rs.advanceTimersByTimeAsync(750);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    expect(helper.closed).toBe(false);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("dispatches a sibling observation while an idle unbind waits for its reply", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(179_999);
+    const bound = await runHost(host, "computer.bind", { window: 2 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const { session } = bound.result as { session: string };
+    const release = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(release.promise);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    const read = runHost(host, "computer.observe", { session });
+    await rs.advanceTimersByTimeAsync(0);
+    const dispatched = helper.observe.mock.calls.length;
+    release.resolve({ binding: nativeId, released: true });
+    expect(await read).toMatchObject({ ok: true, result: { session } });
+    expect(dispatched).toBe(1);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("admits a bind at the session limit as soon as one idle unbind succeeds", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const bind = (window: number) => runHost(host, "computer.bind", { window });
+    await bind(1);
+    await bind(2);
+    await rs.advanceTimersByTimeAsync(500);
+    for (let window = 3; window <= 8; window++) await bind(window);
+    const first = deferred<Results["unbind"]>();
+    const second = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    const ninth = bind(9);
+    await rs.advanceTimersByTimeAsync(0);
+    expect(helper.bind).toHaveBeenCalledTimes(8);
+    second.resolve({ binding: nativeId, released: true });
+    expect(await ninth).toMatchObject({ ok: true });
+    first.resolve({ binding: nativeId, released: true });
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("closes the helper when the last live session expires during an idle unbind", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(500);
+    await runHost(host, "computer.bind", { window: 2 });
+    const release = deferred<Results["unbind"]>();
+    helper.unbind.mockReturnValueOnce(release.promise);
+    await rs.advanceTimersByTimeAsync(500);
     expect(helper.unbind).toHaveBeenCalledTimes(1);
     expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.closed).toBe(true);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    release.resolve({ binding: nativeId, released: true });
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("keeps the replacement binding when its bind was queued ahead of an idle unbind retry", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const first = await runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(500);
+    const sibling = await runHost(host, "computer.bind", { window: 2 });
+    if (!first.ok || !sibling.ok) throw new Error("bind failed");
+    const old = (first.result as { session: string }).session;
+    let reject!: (error: ComputerUseError) => void;
+    helper.unbind.mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    const rebind = runHost(host, "computer.bind", { window: 1 });
+    await rs.advanceTimersByTimeAsync(0);
+    expect(helper.bind).toHaveBeenCalledTimes(2);
+    reject(new ComputerUseError("internal_error"));
+    const replacement = await rebind;
+    if (!replacement.ok) throw new Error(replacement.error.code);
+    const { session } = replacement.result as { session: string };
+    expect(session).not.toBe(old);
+    expect(await runHost(host, "computer.observe", { session })).toMatchObject({ ok: true });
+    expect(await runHost(host, "computer.observe", { session: old })).toMatchObject(
+      error("session_expired"),
+    );
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
   } finally {
     host.disconnect();
     rs.useRealTimers();
@@ -1184,16 +1503,180 @@ it("expires an idle session even while the next call is held at its audit write"
     cleanups.push(() => host.disconnect());
     const bound = await runHost(host, "computer.bind", { window: 1 });
     if (!bound.ok) throw new Error(bound.error.code);
+    await rs.advanceTimersByTimeAsync(150_000);
     const pending = host.prepare("computer.observe", peer, {
       session: (bound.result as { session: string }).session,
     })!;
-    await rs.advanceTimersByTimeAsync(179_999);
+    await rs.advanceTimersByTimeAsync(29_999);
     expect(helper.closed).toBe(false);
     await rs.advanceTimersByTimeAsync(1);
     expect(helper.closed).toBe(true);
     expect((await pending.run()).response).toMatchObject(error("session_expired"));
     pending.release();
   } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("keeps a listing-only helper until three minutes after the last listing", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    for (let i = 0; i < 3; i++) {
+      expect(await runHost(host, "computer.windows")).toMatchObject({ ok: true });
+      await rs.advanceTimersByTimeAsync(100_000);
+      expect(helper.closed).toBe(false);
+    }
+    await rs.advanceTimersByTimeAsync(80_000);
+    expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("expires a queued call at its deadline and preserves the order of later calls", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    helper.initialAccess = {
+      status: "needs_system_permission",
+      revision: 1,
+      missing: ["accessibility"],
+      guideOpened: false,
+    };
+    const auditing = host.prepare("computer.windows", peer, {})!;
+    const expired = rs.fn();
+    void runHost(host, "computer.windows").then(expired);
+    await rs.advanceTimersByTimeAsync(44_999);
+    expect(expired).not.toHaveBeenCalled();
+    const first = host.prepare("computer.bind", peer, { window: 1 })!;
+    const second = runHost(host, "computer.bind", { window: 2 });
+    await rs.advanceTimersByTimeAsync(1);
+    expect(expired.mock.calls).toMatchObject([[error("request_timeout")]]);
+    expect(mock.launch).not.toHaveBeenCalled();
+    expect((await auditing.run()).response).toMatchObject(error("request_timeout"));
+    auditing.release();
+    expect(helper.bind).not.toHaveBeenCalled();
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    helper.initialAccess = { status: "authorized", revision: 2 };
+    expect((await first.run()).response.ok).toBe(true);
+    first.release();
+    expect((await second).ok).toBe(true);
+    expect(helper.bind.mock.calls.map(([id]) => id)).toEqual([1, 2]);
+    expect(helper.windows).not.toHaveBeenCalled();
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it.each([
+  "discovery",
+  "launch",
+  "guide",
+])("bounds helper readiness while waiting for %s", async (phase) => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    helper.initialAccess = {
+      status: "needs_system_permission",
+      revision: 1,
+      missing: ["accessibility"],
+      guideOpened: false,
+    };
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    if (phase === "discovery")
+      mock.discover.mockImplementationOnce(async () => {
+        await promise;
+        return "/fake/Rome Computer Use.app";
+      });
+    mock.launch.mockImplementationOnce(async () => {
+      if (phase === "launch") await promise;
+      return helper;
+    });
+    helper.openPermissionGuide.mockImplementationOnce(async () => {
+      await promise;
+      return { status: "authorized", revision: 2 };
+    });
+    const first = host.prepare("computer.windows", peer, {})!;
+    const reply = rs.fn();
+    void runHost(host, "computer.windows").then(reply);
+    await rs.advanceTimersByTimeAsync(40_000);
+    first.release();
+    await rs.advanceTimersByTimeAsync(4_999);
+    expect(reply).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(1);
+    expect(reply.mock.calls).toMatchObject([[error("request_timeout")]]);
+    finish();
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mock.launch).toHaveBeenCalledTimes(phase === "discovery" ? 0 : 1);
+    if (phase !== "discovery") expect(mock.launch.mock.calls[0][0].startupTimeoutMs).toBe(5_000);
+    expect(helper.openPermissionGuide).toHaveBeenCalledTimes(phase === "guide" ? 1 : 0);
+    expect(helper.windows).not.toHaveBeenCalled();
+    if (phase === "launch") expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("keeps the permission guide closed when an action reports a missing grant after its deadline", async () => {
+  let now = 0;
+  const host = new ComputerUseHost({ now: () => now });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const bound = await runHost(host, "computer.bind", { window: 1 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const { session } = bound.result as { session: string };
+    helper.act.mockImplementationOnce(async () => {
+      now += 45_000;
+      throw new ComputerUseError("accessibility_permission_required", { completedSteps: 0 });
+    });
+    const reply = await runHost(host, "computer.act", input(session));
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    expect(reply).toMatchObject({ error: { details: { completedSteps: 0 } } });
+  } finally {
+    host.disconnect();
+  }
+});
+
+it("keeps the last listing's idle deadline across a background permission change", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    let update!: (access: Results["access_status"]) => void;
+    helper.accessStatus.mockReturnValueOnce(
+      new Promise((resolve) => {
+        update = resolve;
+      }),
+    );
+    mock.launch.mockResolvedValue(helper);
+    expect((await runHost(host, "computer.windows")).ok).toBe(true);
+    await rs.advanceTimersByTimeAsync(179_000);
+    update({
+      status: "needs_system_permission",
+      revision: 2,
+      missing: ["accessibility"],
+      guideOpened: false,
+    });
+    await rs.advanceTimersByTimeAsync(999);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
     rs.useRealTimers();
   }
 });

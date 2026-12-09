@@ -35,6 +35,8 @@ final class SelfTest {
         try test.scrollAttributeFailures()
         try test.sheetScrollViewports()
         try test.deviceSessionLimit()
+        try test.actObservationDeadline()
+        try test.windowRequestDeadline()
         try test.bindings()
         try test.dockIdentity()
         try test.pointerMotion()
@@ -330,6 +332,52 @@ final class SelfTest {
         try rejects("screen_recording_permission_required") { try access.recording(granted: false, required: true) }
         try access.recording(granted: true, required: true)
         try rejects("screen_recording_permission_required") { try access.recording(granted: false, required: false) }
+    }
+
+    private func actObservationDeadline() throws {
+        // The host gives the act 44.5 seconds. Another host holds the worker for the first 40.
+        let deadline = 44.5
+        for screenshot in [false, true] {
+            var time = 40.0
+            var samples = 0
+            let settled = waitForWindow(beforeObservationBy: deadline, screenshot: screenshot, now: { time },
+                                        sleep: { time += $0 }) { _ -> Int in
+                samples += 1
+                return samples
+            }
+            time += screenshot ? 3.2 : 0.8
+            try expect(!settled && time <= deadline,
+                       "a moving window leaves time for the trailing observation (screenshot: \(screenshot), reply at \(time))")
+        }
+    }
+
+    private func windowRequestDeadline() throws {
+        var submissions = 0
+        var capture: (() throws -> Void)?
+        let windows = Windows(worker: DispatchQueue(label: "deadline-test"), access: DesktopAccess(), live: {
+            try capture?()
+            throw Failure("unexpected window access")
+        }, pointer: PointerRecorder())
+        capture = {
+            Thread.sleep(forTimeInterval: 0.03)
+            let _: Int = try windows.captureCall(check: {}) { _ in submissions += 1 }
+        }
+        defer { capture = nil }
+        let request = try Wire.request(JSONSerialization.data(withJSONObject: [
+            "v": 1, "id": "expired", "method": "windows", "budgetMs": 10,
+        ]))
+        try rejects("request_timeout") { _ = try windows.response(to: request) }
+        try expect(submissions == 0, "an expired budget refuses a capture before submitting it")
+        capture = {
+            let _: Int = try windows.captureCall(check: {}) { _ in submissions += 1 }
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        let started = try Wire.request(JSONSerialization.data(withJSONObject: [
+            "v": 1, "id": "started", "method": "windows", "budgetMs": 100,
+        ]))
+        try rejects("request_timeout") { _ = try windows.response(to: started) }
+        try expect(submissions == 1 && ProcessInfo.processInfo.systemUptime - start < 2,
+                   "a started capture stops at the shared budget before its own three-second timeout")
     }
 
     private func windowFocus() throws {
@@ -3430,22 +3478,25 @@ final class SelfTest {
             defer { close(host[1]) }
             let connection = try Connection(fd: host[0], listener: listener, peer: peer, admission: admission)
 
-            func watch(after revision: Int) throws {
-                let frame = try Wire.frame(["v": 1, "id": "watch", "method": "access_status", "params": ["afterRevision": revision]])
+            func watch(after revision: Int, id: String = "watch") throws {
+                let frame = try Wire.frame(["v": 1, "id": id, "method": "access_status", "params": ["afterRevision": revision]])
                 try permissions.respond(Wire.request(Data(frame.dropFirst(8))), on: connection)
             }
 
-            func nextStatus() throws -> [String: Any] {
+            func nextStatus(id: String = "watch") throws -> [String: Any] {
                 var event = pollfd(fd: host[1], events: Int16(POLLIN), revents: 0)
                 try expect(poll(&event, 1, 3_000) > 0, "access status waiter receives an update")
                 let header = try readBytes(host[1], count: 8)
                 let (length, _) = try Wire.lengths(header, request: false)
                 let (reply, _) = try decode(header + readBytes(host[1], count: length))
-                try expect(reply["id"] as? String == "watch" && reply["ok"] as? Bool == true, "access status reply matches the waiter")
+                try expect(reply["id"] as? String == id && reply["ok"] as? Bool == true, "access status reply matches the waiter")
                 return try require(reply["result"] as? [String: Any], "access status result")
             }
 
+            try watch(after: 2, id: "timed-out")
             try watch(after: 2)
+            try expect(try nextStatus(id: "timed-out")["revision"] as? Int == 2,
+                       "a replacement subscription settles its predecessor")
             grants.withLock { $0 = .revoked }
             execution.stop()
             execution.waitForExit()
@@ -3759,6 +3810,9 @@ final class SelfTest {
         let waitingBeforeWindowCode = DispatchSemaphore(value: 0)
         /// Runs on the worker as a binding is released, before the release commits.
         var whileReleasing: (() -> Void)?
+        var lastActBudget: Int?
+        var lastBindBudget: Int?
+        var observationElapsedMs: Int?
         var bindDelay: useconds_t = 0
 
         init(worker: DispatchQueue) { self.worker = worker }
@@ -3822,6 +3876,7 @@ final class SelfTest {
             let params = request.params
             switch request.method {
             case "bind":
+                lastBindBudget = request.budgetMs
                 let window = try params?.window ?? { throw Failure("invalid_request") }()
                 return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
                     _ = try resume(held.id)
@@ -3840,6 +3895,7 @@ final class SelfTest {
                     throw Failure("binding_not_found")
                 }
                 if request.method == "act" {
+                    lastActBudget = request.budgetMs
                     try checkAccess()
                     _ = try resume(id)
                     if let hold = holdAction {
@@ -3848,7 +3904,18 @@ final class SelfTest {
                         _ = hold.wait(timeout: .now() + .seconds(3))
                     }
                     streams.withLock { inputs += 1 }
-                    return try Wire.reply(request.id, result: ["binding": id, "dispatched": true, "completedSteps": 1])
+                    var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": 1]
+                    if params?.observe != nil {
+                        let budget = Double(request.budgetMs ?? 9_500) / 1000
+                        var time = 3.0
+                        result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
+                                                          sleep: { time += $0 }, sample: { _ in time })
+                        time += 0.8
+                        result["tree"] = "window"
+                        result["truncated"] = false
+                        observationElapsedMs = Int((time * 1000).rounded())
+                    }
+                    return try Wire.reply(request.id, result: result)
                 }
                 whileReleasing?()
                 try bindings.unbind(id)
@@ -3877,10 +3944,11 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect(build: Int = 9, promptCode: Bool? = nil) throws -> Int32 {
+        func connect(build: Int = HelperHub.ownBuild, promptCode: Bool? = nil, includeAccess: Bool = false) throws -> Int32 {
             let fd = try sessionSocket(path)
             var params: [String: Any] = ["sessionApi": 5, "build": build]
             params["promptCode"] = promptCode
+            if includeAccess { params["includeAccess"] = true }
             let hello = try rpc(fd, "hello", params)
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
@@ -3895,12 +3963,20 @@ final class SelfTest {
         defer { listener.removeSocket() }
         let admission = Admission()
         let worker = DispatchQueue(label: "self-test.shared-window")
+        let probing = DispatchSemaphore(value: 0)
+        let resumeProbe = DispatchSemaphore(value: 0)
+        let checks = PermissionChecks(missing: { [] }, freshGrants: {
+            probing.signal()
+            _ = resumeProbe.wait(timeout: .now() + .seconds(3))
+            return PermissionGrants(accessibility: true, screenRecording: true)
+        }, openGuide: { _ in false })
         var fake: FakeWindows?
         let done = DispatchGroup()
         done.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             defer { done.leave() }
-            HelperHub(listener: listener, admission: admission, desktop: nil, idleGrace: 0.3, worker: worker,
+            HelperHub(listener: listener, admission: admission, desktop: nil, permissionChecks: checks,
+                      idleGrace: 0.3, worker: worker,
                       windows: {
                           let windows = FakeWindows(worker: worker)
                           fake = windows
@@ -4035,23 +4111,77 @@ final class SelfTest {
         try expect(try reply(other)["event"] as? String == "started", "the other host's act owns the worker")
         func queue(_ fd: Int32, _ id: String, _ wait: Int, window: Int) throws {
             try sendBytes(fd, Wire.frame(["v": 1, "id": id, "method": "bind",
-                                          "params": ["window": window], "queueWaitMs": wait]))
+                                          "params": ["window": window], "queueWaitMs": wait, "budgetMs": 2_000]))
             _ = try rpc(fd, "status")
         }
+        try sendBytes(second, Wire.frame(["v": 1, "id": "budget", "method": "act",
+                                          "params": ["binding": theirs, "steps": press], "queueWaitMs": 2_000, "budgetMs": 2_000]))
+        _ = try rpc(second, "status")
         try queue(idle, "expires", 100, window: 5)
         try queue(other, "first", 2_000, window: 5)
         try queue(second, "second", 2_000, window: 5)
+        try sendBytes(second, Wire.frame(["v": 1, "id": "budget-only", "method": "act", "budgetMs": 50,
+                                          "params": ["binding": theirs, "steps": press]]))
         try expect(code(reply(idle)) == "queue_timeout", "a queued request expires while the worker is occupied")
+        let expiredAct = try reply(second)
+        try expect(expiredAct["id"] as? String == "budget-only" && code(expiredAct) == "queue_timeout",
+                   "an act without queueWaitMs can expire before the worker is free")
         blocked.signal()
         try expect(try reply(other)["id"] as? String == "hold", "the running act finishes first")
         try expect(try reply(other)["event"] as? String == "started" && binding(reply(other)).isEmpty == false,
                    "the first live request gets its execution notice and the contested window")
+        try expect(try reply(second)["event"] as? String == "started" && reply(second)["ok"] as? Bool == true,
+                   "the queued act runs after its predecessor")
+        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_950 },
+                   "the worker passes only the remaining execution budget")
         try expect(try reply(second)["event"] as? String == "started" && code(reply(second)) == "window_in_use",
                    "the next host executes second and the expired request never takes the window")
+        try expect(worker.sync { (windows.lastBindBudget ?? 2_000) < 2_000 },
+                   "the bind spends its execution budget in the shared queue")
         try expect(rpc(other, "act", ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "queue contention keeps existing sessions usable")
         try expect(rpc(idle, "act", ["binding": idleBinding, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "the host whose queued call timed out keeps its earlier session")
+
+        let beforeObserve = DispatchSemaphore(value: 0)
+        worker.sync { windows.holdAction = beforeObserve }
+        try sendBytes(other, Wire.frame(["v": 1, "id": "before-observe", "method": "act", "queueWaitMs": 4_500,
+                                         "params": ["binding": fresh, "steps": press]]))
+        try expect(try reply(other)["event"] as? String == "started", "another host holds the worker")
+        try sendBytes(idle, Wire.frame(["v": 1, "id": "observe-after-act", "method": "act",
+                                        "params": ["binding": idleBinding, "steps": press, "observe": true],
+                                        "queueWaitMs": 4_500, "budgetMs": 4_500]))
+        _ = try rpc(idle, "status")
+        beforeObserve.signal()
+        try expect(try reply(other)["ok"] as? Bool == true, "the other host finishes its act")
+        try expect(try reply(idle)["event"] as? String == "started", "the waiting act starts on the same connection")
+        let observed = try reply(idle)["result"] as? [String: Any]
+        try expect(observed?["settled"] as? Bool == false && observed?["tree"] as? String == "window" &&
+                   worker.sync { (windows.observationElapsedMs ?? Int.max) <= (windows.lastActBudget ?? 0) },
+                   "a queued act reads a moving window before its remaining budget expires")
+        try expect(try act(idle, idleBinding) && act(other, fresh), "both hosts reuse their bindings after the observation")
+
+        let checking = try connect(includeAccess: true)
+        try sendBytes(checking, Wire.frame(["v": 1, "id": "probe", "method": "open_permission_guide"]))
+        try expect(probing.wait(timeout: .now() + .seconds(2)) == .success, "the probe holds the permission queue")
+        let previousInputs = windows.inputCount
+        try sendBytes(second, Wire.frame(["v": 1, "id": "with-wait", "method": "act", "queueWaitMs": 50, "budgetMs": 2_000,
+                                          "params": ["binding": theirs, "steps": press]]))
+        try sendBytes(idle, Wire.frame(["v": 1, "id": "without-wait", "method": "act", "budgetMs": 50,
+                                        "params": ["binding": idleBinding, "steps": press]]))
+        try sendBytes(other, Wire.frame(["v": 1, "id": "remaining", "method": "act", "budgetMs": 2_000,
+                                         "params": ["binding": fresh, "steps": press]]))
+        usleep(250_000)
+        resumeProbe.signal()
+        try expect(try reply(checking)["ok"] as? Bool == true, "the simulated grants remain available")
+        let withWait = try reply(second), withoutWait = try reply(idle), remaining = try reply(other)
+        try expect(code(withWait) == "queue_timeout" && code(withoutWait) == "queue_timeout",
+                   "the permission wait spends both deadlines: with queueWaitMs \(withWait), without it \(withoutWait)")
+        try expect(remaining["ok"] as? Bool == true && windows.inputCount == previousInputs + 1,
+                   "only the act with time remaining sends input, without a started event")
+        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_900 },
+                   "an act without queueWaitMs spends its budget from receipt")
+        close(checking)
 
         // A host leaves, and a capture ends while its binding is released.
         let leaving = try connect()
