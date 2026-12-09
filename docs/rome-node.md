@@ -1202,7 +1202,9 @@ On connection loss, revocation, supersession, or shutdown, the executor stops
 the programs it started. On POSIX, it sends each program's process group
 `SIGTERM`, then `SIGKILL` one second later. This includes background processes
 in the group after the program exits. A descendant that starts its own group
-or session escapes these signals. On Windows, the executor uses `taskkill /T /F`
+or session escapes these signals. Each program starts in its own session, without
+the host's terminal, so it cannot prompt there; closing that terminal stops it
+through the same shutdown. On Windows, the executor uses `taskkill /T /F`
 to stop each running program and its descendants. It finds descendants through
 the running program, so a background process whose program has already exited
 keeps running. A program stopped this way is recorded with an exit code instead

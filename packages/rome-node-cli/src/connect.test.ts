@@ -221,18 +221,19 @@ describe("connect authorization modes", () => {
     expect(f.socket()).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")(
-    "cancels on Ctrl+C while waiting for approval",
-    async () => {
-      const f = await fixture({ pollError: "authorization_pending" });
-      const child = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
-      await until(() => child.output().includes("Waiting for approval"));
-      child.child.kill("SIGINT");
-      expect(await child.exited).toBe(0);
-      expect(f.requests).toHaveLength(1);
-      await expect(readFile(join(f.root, "credential.json"))).rejects.toThrow();
-    },
-  );
+  it.skipIf(process.platform === "win32").each([
+    { name: "Ctrl+C", signal: "SIGINT" },
+    // Remote programs run in their own session, so only the shutdown path stops them on hangup.
+    { name: "terminal hangup", signal: "SIGHUP" },
+  ] as const)("cancels on $name while waiting for approval", async ({ signal }) => {
+    const f = await fixture({ pollError: "authorization_pending" });
+    const child = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => child.output().includes("Waiting for approval"));
+    child.child.kill(signal);
+    expect(await child.exited).toBe(0);
+    expect(f.requests).toHaveLength(1);
+    await expect(readFile(join(f.root, "credential.json"))).rejects.toThrow();
+  });
 
   it("keeps the default loopback flow even in an SSH environment", async () => {
     const f = await fixture();

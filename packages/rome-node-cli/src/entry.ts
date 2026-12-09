@@ -90,15 +90,15 @@ function progressPrinter() {
 async function withShutdown(run: (signal: AbortSignal) => Promise<void>): Promise<void> {
   const controller = new AbortController();
   const stop = () => controller.abort();
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  // Remote exec programs run in their own session, so a closed terminal reaches only this process.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.once(signal, stop);
   try {
     await run(controller.signal);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
-    process.removeListener("SIGINT", stop);
-    process.removeListener("SIGTERM", stop);
+    for (const signal of signals) process.removeListener(signal, stop);
   }
 }
 
