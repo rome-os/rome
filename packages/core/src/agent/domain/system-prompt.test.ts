@@ -249,37 +249,18 @@ describe("the prompts and device connections", () => {
     );
   });
 
-  it("discovers macOS Window Control through rome-node with no approval or wait", () => {
+  it("points macOS Window Control to rome-node device describe with no approval or wait", () => {
     const { systemPromptPrefix, actions, policy } = definition("main");
     const prompt = buildPromptPrefix(
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain("run `rome-node device run <id> computer.windows`");
-    expect(prompt).toMatch(
-      /`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
+    expect(prompt).toContain(
+      "To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first",
     );
-    expect(prompt).toContain("`--output <file>.png`");
-    for (const term of [
-      "3 minutes idle",
-      "`interrupted`, a capture ended, or the helper exited or timed out, during this call",
-      "With `capture_ended`, the person may have chosen Stop Sharing: the session stays",
-      "Stopping a turn does not end its sessions",
-      "Binding a window again returns its session",
-      "decide whether to continue in chat or bind again",
-      "the turn goes on",
-      "`stale`",
-      "`blocked`",
-      "`details.occluder`",
-      "`unavailable`",
-      "action_outcome_unknown`, observe",
-      "needs_system_permission",
-      "guideOpened",
-      "rome-node computer-use setup",
-      '"steps":[{"type":"click","element":3}]',
-      "computer.unbind` with the session when done",
-    ])
-      expect(prompt).toContain(term);
+    // The usage, refusals and permissions live in the host's describe reply.
+    for (const term of ["computer.windows", "3 minutes idle", "`stale`", "guideOpened"])
+      expect(prompt).not.toContain(term);
     for (const term of [
       "`stopped`",
       "Resume",
@@ -295,9 +276,5 @@ describe("the prompts and device connections", () => {
       "Window actions run only from a Rome instance",
     ])
       expect(prompt).not.toContain(term);
-    expect(prompt).toContain("Use element numbers from the latest tree");
-    expect(prompt).toContain(
-      "Do not show a `connect_service` card or ask for an external `computer_use`",
-    );
   });
 });

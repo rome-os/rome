@@ -29,7 +29,7 @@
 ## Behavior at the edges
 
 1. **Any caller of the Mac can run window actions.** The device switch and the macOS permissions decide access, as they do for remote execution.
-2. **The device actions in Core direct agents to the Rome Node command for window control.** The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
+2. **The Mac tells the agent how to control its windows.** The system prompt only points the agent to `rome-node device describe`. The host's reply carries each window action's usage and a guide to sessions, screenshots, refusals and permissions, and `rome-node help device run` prints the same text. The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
 5. **Listing windows shows the eligible windows.** Binding a window that has a session returns that session, even at either limit. With no sessions open, each listing keeps the host connected to the helper for another three minutes.
 6. **A session belongs to no caller.** Any caller with its ID can use it.

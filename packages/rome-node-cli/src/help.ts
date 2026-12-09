@@ -1,3 +1,5 @@
+import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "@rome-os/node-core";
+
 const overview = `Rome Node — run programs on authorized remote computers.
 
 Usage:
@@ -32,38 +34,16 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
-const windowCommands = `On a Mac with Window Control:
-  computer.windows   List windows. Optional {application}.
-  computer.bind      Open a session with {window}. Returns {session, window}.
-                     Binding a window again returns its session.
-  computer.observe   Read {session, element?, screenshot?}. Each tree line has an element number.
-  computer.act       Send {session, steps, observe?}. Run 1–32 steps in order.
-                     Set observe to true to wait for the window to settle and read it.
-                     Steps have a type: click, set_value, type_text, key_press,
-                     scroll, drag or perform. Use device describe for their fields.
-                     Use perform only for an action listed on the observed element.
-  computer.unbind    Release {session} when done. Sessions also end after 3 minutes idle.
+const indent = (text: string) => text.replace(/^/gm, "  ");
 
-  Stopping a turn does not end its sessions, so a later turn can reuse the session ID.
-  Unbind when done.
-  For a screenshot, set screenshot to true in observe and pass --output FILE for the PNG
-  (at most 1568 pixels on its longest edge).
-  Follow the refusal message. details.code gives the specific reason.
-    interrupted   A capture ended, or the helper exited or timed out, during this call.
-                  After capture_ended, such as Stop Sharing, the session stays and its
-                  next call shares again. After another code, the session is gone.
-                  Decide whether to call again, bind again or go on another way.
-    stale         Observe again for a current element or bind the window again.
-    blocked       Choose an allowed window or ask the person to clear the obstruction.
-    unavailable   Check the device or permissions named in the message.
-  For needs_system_permission, details.missing names the grants to request.
-  After action_outcome_unknown, observe before deciding whether to send more input.
+// The same text system.info publishes, so device describe and this help agree.
+const windowCommands = `Window Control actions on a Mac (device describe returns the same text):
+${Object.entries(COMPUTER_USE_USAGE)
+  .map(([action, usage]) => `  ${action.padEnd(18)}${usage}`)
+  .join("\n")}
 
-`;
-const windowExample = `  rome-node device run <device-id> computer.bind --args '{"window":9}'
-  rome-node device run <device-id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
-  rome-node device run <device-id> computer.act --args '{"session":"s1","steps":[{"type":"key_press","key":"cmd+s"}],"observe":true}'
-  rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
+${indent(COMPUTER_USE_GUIDE)}
+
 `;
 
 const commands: Record<string, string> = {
@@ -216,6 +196,8 @@ Examples:
 Invoke system.info on an online target. Use an ID from rome-node device.
 The result includes name, platform, and actions. Platform-specific commands and
 paths must match the target computer, which may differ from the caller.
+A Mac with Window Control also returns usage for each computer.* action and a
+guide on its computer_use capability: how to bind, observe, act and handle refusals.
 
 Example result:
   {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list","fs.mkdir"]}}
@@ -287,7 +269,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
-${windowExample}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
+  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:
   Success: {"type":"response","ok":true,"result":{...}}

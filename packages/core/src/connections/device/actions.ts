@@ -169,11 +169,6 @@ export async function runOnDevice(
   turn: DeviceRunTurn,
   request: { operation: string; args: Record<string, unknown>; deviceId?: string },
 ): Promise<DeviceRunOutcome> {
-  if (request.operation.startsWith("computer."))
-    return {
-      error:
-        "Run rome-node device run <deviceId> computer.<operation> in a shell for Computer Use.",
-    };
   const routes = createLiveRoutes(deps.connections, deps.now ?? Date.now);
   const route = routes.forOperation(request.operation, {
     askingDeviceId: turn.askingDeviceId,

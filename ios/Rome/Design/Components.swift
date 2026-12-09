@@ -129,6 +129,19 @@ extension View {
             self
         }
     }
+
+    /// Leaves out the system's scroll edge effect on every edge of a scroll
+    /// inside a transcript row. A chat's header draws its own blur
+    /// (`ChatHeaderBlur`); a sideways scroll under it otherwise draws the
+    /// system's effect clipped to its own frame, a pale box with hard edges.
+    @ViewBuilder
+    func noScrollEdgeEffect() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            self
+        }
+    }
 }
 
 /// The press on a glass control: interactive glass answers the touch itself on
