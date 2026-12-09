@@ -334,35 +334,7 @@ it("isolates sessions by instance and chat while allowing several windows", asyn
   expect(await f.json("computer.observe", { session: b, chat: "B" })).toMatchObject({ ok: true });
 });
 
-it("ends only the named chat's sessions and never launches a helper for cleanup", async () => {
-  const f = executor();
-  const end = (chat: string, from = peer) => f.json("computer.end_chat", { chat }, from);
-  expect(await end("A")).toMatchObject({ result: { ended: 0 } });
-  expect(mock.launch).not.toHaveBeenCalled();
-  const helper = fakeHelper();
-  mock.launch.mockResolvedValue(helper);
-  const bind = async (window: number, chat: string) =>
-    (await f.json("computer.bind", { window, chat }))!.result.session;
-  const first = await bind(1, "A");
-  const second = await bind(2, "A");
-  const third = await bind(3, "B");
-  expect(await end("A", other)).toMatchObject({ result: { ended: 0 } });
-  expect(await end("A")).toMatchObject({ result: { ended: 2 } });
-  expect(await end("A")).toMatchObject({ result: { ended: 0 } });
-  for (const session of [first, second])
-    expect(await f.json("computer.observe", { session, chat: "A" })).toMatchObject(
-      error("session_expired"),
-    );
-  expect(await f.json("computer.observe", { session: third, chat: "B" })).toMatchObject({
-    ok: true,
-  });
-  expect(await end("B")).toMatchObject({ result: { ended: 1 } });
-  expect(helper.closed).toBe(true);
-  expect(await end("B")).toMatchObject({ result: { ended: 0 } });
-  expect(mock.launch).toHaveBeenCalledTimes(1);
-});
-
-it("answers status and a cold end_chat without starting the shared helper", async () => {
+it("answers status without starting the shared helper", async () => {
   const probePermissions = rs.fn(async () => true);
   const host = new ComputerUseHost({
     isOptedIn: () => true,
@@ -373,53 +345,7 @@ it("answers status and a cold end_chat without starting the shared helper", asyn
   cleanups.push(() => host.disconnect());
   expect((await host.info(peer)).capability.state).toBe("on");
   expect(probePermissions).toHaveBeenCalledTimes(1);
-  expect(await runHost(host, "computer.end_chat", { chat: "A" })).toMatchObject({
-    ok: true,
-    result: { ended: 0 },
-  });
   expect(mock.launch).not.toHaveBeenCalled();
-});
-
-it("skips a stopped chat's queued bind even if its audit finishes after end_chat", async () => {
-  const host = new ComputerUseHost();
-  cleanups.push(() => host.disconnect());
-  const helper = fakeHelper();
-  mock.launch.mockResolvedValue(helper);
-  const pending = host.prepare("computer.bind", peer, { window: 1, chat: "A" })!;
-  const other = runHost(host, "computer.bind", { window: 2, chat: "B" });
-  const stop = runHost(host, "computer.end_chat", { chat: "A" });
-  expect(await other).toMatchObject({ ok: true });
-  expect(await stop).toMatchObject({ result: { ended: 0 } });
-  expect((await pending.run()).response).toMatchObject(error("session_expired"));
-  pending.release();
-  expect(helper.bind).toHaveBeenCalledTimes(1);
-  expect(await runHost(host, "computer.bind", { window: 1, chat: "A" })).toMatchObject({
-    ok: true,
-  });
-});
-
-it("cleans up a bind already at the helper before reporting that the chat ended", async () => {
-  const helper = fakeHelper();
-  let complete!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    complete = resolve;
-  });
-  helper.bind.mockImplementationOnce(async (id) => {
-    await gate;
-    return { binding: nativeId, window: { ...window, window: id, bounds: [...window.bounds] } };
-  });
-  mock.launch.mockResolvedValue(helper);
-  const f = executor();
-  const bind = f.json("computer.bind", { window: 1, chat: "A" });
-  await expect.poll(() => helper.bind.mock.calls.length).toBe(1);
-  const stop = f.json("computer.end_chat", { chat: "A" });
-  complete();
-  const session = (await bind)!.result.session;
-  expect(await stop).toMatchObject({ result: { ended: 1 } });
-  expect(await f.json("computer.observe", { session, chat: "A" })).toMatchObject(
-    error("session_expired"),
-  );
-  expect(helper.closed).toBe(true);
 });
 
 it("ends a session whose window the helper no longer holds", async () => {
@@ -978,7 +904,7 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
   }
 });
 
-it("holds observe, end_chat and idle cleanup behind the native reply to a timed-out act", async () => {
+it("holds observe and idle cleanup behind the native reply to a timed-out act", async () => {
   rs.useFakeTimers();
   const host = new ComputerUseHost({ idleMs: 1000 });
   try {
@@ -992,7 +918,6 @@ it("holds observe, end_chat and idle cleanup behind the native reply to a timed-
     const expired = await bind("idle", 1);
     await rs.advanceTimersByTimeAsync(500);
     const active = await bind("active", 2);
-    await bind("stopping", 3);
     let reply!: () => void;
     helper.act.mockImplementationOnce(async (_params?: unknown, options?: RequestOptions) => {
       options!.onTimeout!(new ComputerUseError("action_outcome_unknown"));
@@ -1004,7 +929,6 @@ it("holds observe, end_chat and idle cleanup behind the native reply to a timed-
     const act = runHost(host, "computer.act", { ...input(active), chat: "active" });
     await rs.advanceTimersByTimeAsync(500);
     const observe = runHost(host, "computer.observe", { session: active, chat: "active" });
-    const end = runHost(host, "computer.end_chat", { chat: "stopping" });
     await rs.advanceTimersByTimeAsync(0);
     expect(helper.unbind).not.toHaveBeenCalled();
     expect(helper.observe).not.toHaveBeenCalled();
@@ -1013,8 +937,7 @@ it("holds observe, end_chat and idle cleanup behind the native reply to a timed-
     reply();
     expect(await act).toMatchObject(error("action_outcome_unknown"));
     expect(await observe).toMatchObject({ ok: true });
-    expect(await end).toMatchObject({ result: { ended: 1 } });
-    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
     expect(
       await runHost(host, "computer.observe", { session: expired, chat: "idle" }),
     ).toMatchObject(error("session_expired"));
@@ -1305,7 +1228,6 @@ it("drops every owner's window after an idle capture ends without interrupting a
   const first = await f.bind();
   const second = await f.bind(peer, 2);
   helper.close(new ComputerUseError("capture_ended"));
-  expect(await f.json("computer.end_chat", { chat: "A" })).toMatchObject({ result: { ended: 0 } });
   expect(await f.binary("computer.observe", { session: second, screenshot: true })).toMatchObject({
     response: { error: { kind: "stale" } },
     body: Buffer.alloc(0),

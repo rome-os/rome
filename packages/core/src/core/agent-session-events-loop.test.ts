@@ -51,7 +51,6 @@ describe("AgentSession events loop", () => {
   let opened: ModelSession[];
   let openingGate: Promise<void> | undefined;
   let toolChats: (string | undefined)[];
-  const onUserStop = rs.fn(async (_chat: string) => {});
   let closeCalls: number;
   let codexManager: CodexAppServerManager | undefined;
   // Whether the provider's event stream throws after its first event.
@@ -82,7 +81,6 @@ describe("AgentSession events loop", () => {
     toolChats = [];
     openingGate = undefined;
     closeCalls = 0;
-    onUserStop.mockReset();
     codexManager = undefined;
     streamBreaks = false;
     const provider: ModelProvider = {
@@ -138,7 +136,6 @@ describe("AgentSession events loop", () => {
     manager = createSessions(
       {
         agentLoader: loader,
-        onUserStop,
         sessionRepository: repository,
         systemPrompts,
         modelResolver: createModelResolver({
@@ -240,7 +237,7 @@ describe("AgentSession events loop", () => {
     b.release();
   });
 
-  it("stops the action chat registered for a worker's first summon", async () => {
+  it("opens a worker's first summon in the action chat it registers", async () => {
     let finish!: () => void;
     const gate = new Promise<void>((resolve) => {
       finish = resolve;
@@ -283,74 +280,9 @@ describe("AgentSession events loop", () => {
       );
       await rs.waitFor(() => expect(manager.find(key)?.runningTurn).toBeDefined());
       expect(toolChats).toEqual([chat]);
-      await manager.find(key)!.stop("user-stop");
-      expect(onUserStop.mock.calls).toEqual([[chat]]);
     } finally {
       finish();
     }
-  });
-
-  it("only releases the live turn's tool chat on user stop, without waiting for devices", async () => {
-    let entered!: () => void;
-    let finish!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    onUserStop.mockImplementation(async () => gate);
-    nextRun = async function* () {
-      entered();
-      await gate;
-      yield { type: "result", content: "finished" };
-    };
-    const session = await manager.open(key, { toolEnv: { ROME_CHAT_ID: "member-chat" } });
-    const active = await startAfter(session, { prompt: "first" });
-    try {
-      await started;
-      const queued = await startAfter(session, { prompt: "second" });
-      await queued.stop("user-stop");
-      expect(onUserStop).not.toHaveBeenCalled();
-      const interrupt = rs.spyOn(opened[0]!, "interrupt");
-      await active.stop("user-stop");
-      await active.stop("user-stop");
-      expect(interrupt).toHaveBeenCalledWith("user-stop");
-      expect(onUserStop.mock.calls).toEqual([["member-chat"]]);
-    } finally {
-      finish();
-    }
-    await active.ended();
-    await active.stop("user-stop");
-    expect(onUserStop).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps windows when the provider finishes and ignores stops without a chat", async () => {
-    nextRun = async function* () {
-      yield { type: "result", content: "done" };
-    };
-    const session = await manager.open(key, { toolEnv: { ROME_CHAT_ID: "A" } });
-    await collect((await startAfter(session, { prompt: "hello" })).events());
-    await session.stop("user-stop");
-    expect(onUserStop).not.toHaveBeenCalled();
-    let finish!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    nextRun = async function* () {
-      await gate;
-      yield { type: "result", content: "done" };
-    };
-    const manual = await manager.open(key, { toolEnv: { ROME_CHAT_ID: undefined } });
-    const active = await startAfter(manual, { prompt: "hello" }, { romeSessionId: "trace-only" });
-    try {
-      await rs.waitFor(() => expect(manual.runningTurn?.id).toBe(active.id));
-      await active.stop("user-stop");
-      expect(onUserStop).not.toHaveBeenCalled();
-    } finally {
-      finish();
-    }
-    await active.ended();
   });
 
   it("closes the model session and ends the turn with the real error", async () => {

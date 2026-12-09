@@ -145,7 +145,6 @@ interface PreparedOperation {
 
 export class ComputerUseHost {
   private helper?: Helper;
-  private readonly waiting = new Set<{ owner: string; cancel(): void }>();
   private readonly windowSessions = new Map<number, string>();
   private readonly sessions = new Map<string, Session>();
   /** Window calls run one at a time, in arrival order, whichever Rome instance sends them. */
@@ -385,8 +384,7 @@ export class ComputerUseHost {
     body?: Uint8Array,
   ): PreparedOperation | undefined {
     const deadline = this.deps.now() + 45_000;
-    const endChat = action === "computer.end_chat";
-    if (!endChat && !Object.hasOwn(this.operations, action)) return;
+    if (!Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     const connection = this.connection;
     const { chat, ...input } = isRecord(args) ? args : {};
@@ -394,7 +392,7 @@ export class ComputerUseHost {
       typeof chat === "string" && chat.length > 0 && Buffer.byteLength(chat) <= 1024;
     const valid =
       (isRecord(args) || (args === undefined && action === "computer.windows")) &&
-      (endChat ? validChat && !Object.keys(input).length : chat === undefined || validChat);
+      (chat === undefined || validChat);
     const owner = JSON.stringify([
       isUuid(peer) ? peer.toLowerCase() : peer,
       validChat ? chat : null,
@@ -404,35 +402,19 @@ export class ComputerUseHost {
     const slot = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    // Reserve before the audit write. Even a skipped slot waits for its predecessor.
+    // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
     this.queue = previous.then(() => slot);
-    let cancelled = false;
-    const pending = {
-      owner,
-      cancel: () => {
-        cancelled = true;
-        finish();
-      },
-    };
-    const earlier = endChat ? [...this.waiting].filter((item) => item.owner === owner) : [];
-    if (!endChat) this.waiting.add(pending);
     return {
       run: async (refusal) => {
         if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
         if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");
-        // Once the stop is audited, skip earlier requests still waiting for audit or FIFO access.
-        for (const item of earlier) if (this.waiting.delete(item)) item.cancel();
         await previous;
         try {
           const result = await this.onHelper(async (onTimeout) => {
-            this.waiting.delete(pending);
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
-            if (cancelled) throw new ComputerUseError("session_expired");
-            return endChat
-              ? this.endChat(owner, onTimeout)
-              : operation.run(input, body !== undefined, owner, deadline, onTimeout);
+            return operation.run(input, body !== undefined, owner, deadline, onTimeout);
           });
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
@@ -445,10 +427,7 @@ export class ComputerUseHost {
           return this.refusal(cause, connection, stepCount);
         }
       },
-      release: () => {
-        this.waiting.delete(pending);
-        finish();
-      },
+      release: finish,
     };
   }
 
@@ -487,34 +466,9 @@ export class ComputerUseHost {
     if (!this.sessions.size) this.closeHelper();
   }
 
-  private async endChat(
-    owner: string,
-    onTimeout: (error: ComputerUseError) => void,
-  ): Promise<BinaryActionResult> {
-    const helper = this.helper;
-    let ended = 0;
-    let failure: ComputerUseError | undefined;
-    if (helper) {
-      for (const [id, session] of this.sessions) {
-        if (session.owner !== owner) continue;
-        try {
-          await this.releaseSession(helper, id, session, onTimeout);
-          ended++;
-        } catch (cause) {
-          this.check(helper);
-          failure = new ComputerUseError(errorCode(cause), { cause });
-        }
-      }
-    }
-    if (failure) throw failure;
-    return success({ ended });
-  }
-
   /** The connection to Rome ended: this host's sessions end. Other hosts keep theirs. */
   disconnect(): void {
     this.connection += 1;
-    for (const item of this.waiting) item.cancel();
-    this.waiting.clear();
     this.queue = Promise.resolve();
     this.helperQueue = Promise.resolve();
     this.discovering = undefined;

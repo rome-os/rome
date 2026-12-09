@@ -386,7 +386,6 @@ export interface Sessions {
 }
 
 interface ManagerDeps {
-  onUserStop?: (chatId: string) => Promise<void>;
   agentLoader: AgentCatalog;
   sessionRepository: SessionRepository;
   systemPrompts: SystemPrompts;
@@ -4723,20 +4722,10 @@ class AgentSessionImpl implements AgentSession {
   private async stopRunning(reason?: string, expectedTurnId?: string): Promise<void> {
     const sink = this.currentSink;
     if (!sink || sink.done || (expectedTurnId && sink.turnId !== expectedTurnId)) return;
-    const chatToStop =
-      reason === "user-stop" && !sink.stoppedByGuardian ? this.toolChatId : undefined;
     sink.lifecycleInterrupted = true;
     if (reason !== SUPERSEDED_INTERRUPT_REASON) {
       this.taskInputEpoch++;
       sink.stoppedByGuardian = true;
-    }
-    if (chatToStop && this.deps.onUserStop) {
-      const notify = this.deps.onUserStop;
-      void Promise.resolve()
-        .then(() => notify(chatToStop))
-        .catch(() => {
-          this.log.warn("could not notify devices of a stopped chat turn");
-        });
     }
     // Cancel the provider before awaiting child cleanup. A slow child must
     // not keep its parent generating after the user presses Stop.

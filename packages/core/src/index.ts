@@ -13,7 +13,7 @@ import { ChatSessionSettings } from "./webchat/chat-session-settings.js";
 import { AgentRecordedSessions } from "./sessions/agent-recorded-sessions.js";
 import { SessionRecords } from "./sessions/session-records.js";
 import { romeToolPorts } from "./core/rome-tool-ports.js";
-import { createNodeDevicesService, endComputerSessionsForChat } from "./desktops/node-devices.js";
+import { createNodeDevicesService } from "./desktops/node-devices.js";
 import type { Admission, MessageEntry } from "./chats/connected-accounts/admission.js";
 import {
   accountCodeAdmission,
@@ -1563,7 +1563,6 @@ async function main() {
   });
   const agentSessionManager = createSessions(
     {
-      onUserStop: (chat) => endComputerSessionsForChat(nodeDevices, chat),
       agentLoader,
       sessionRepository,
       // Rome credits are the instance's choice: while they run, every chat runs on them.
