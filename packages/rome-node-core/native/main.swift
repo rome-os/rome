@@ -108,6 +108,12 @@ do {
         try SelfTest.inheritedSocket(fd)
         exit(0)
     }
+    if arguments == ["--publish-staged-upgrade"],
+       let home = ProcessInfo.processInfo.environment["ROME_COMPUTER_USE_SELF_TEST_HOME"], !home.isEmpty {
+        try publishStagedUpgrade(copy: Bundle.main.bundleURL.resolvingSymlinksInPath(),
+                                 home: URL(fileURLWithPath: home).resolvingSymlinksInPath())
+        exit(0)
+    }
     throw Failure("desktop_disabled")
     #else
     let setup = try (arguments.isEmpty || arguments.first == "--setup-permissions")

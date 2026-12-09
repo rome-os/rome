@@ -220,7 +220,6 @@ async function fixture(computerUse = false) {
   await writePrivateJson(join(caller, "caller.json"), {
     cloudUrl,
     token: tokenFor("c"),
-    ...(computerUse && { instance: true }),
   });
   cleanup.push(() => stopDaemon(createNodeConfig({ directory: caller, port })));
   const cli = async (args: string[], input?: Buffer, env?: NodeJS.ProcessEnv) => {
@@ -309,7 +308,7 @@ ComputerUseBridge.launch = (options) => launch({
     const tree = ['window', '1 AXWindow {"title":"private-ax-text"}', 'menuBar','2 AXMenuBarItem {"actions":["AXPress"]}', 'popups','3 AXSheet {}','  4 AXButton {"actions":["AXPress"]}'].join("\\n");
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
-      const decoder = new FrameDecoder(({ id, method, params, owner, queueWaitMs }) => () => {
+      const decoder = new FrameDecoder(({ id, method, params, queueWaitMs }) => () => {
         if (queueWaitMs) socket.write(encodeFrame({v:1,id,event:"started"}));
         let result;
         let body;
@@ -323,18 +322,13 @@ ComputerUseBridge.launch = (options) => launch({
           case "windows":
           result = {windows: [9, 10, 11].map(id => {
             const held = bindings.get(id);
-            return {...window, window: id, ...(id === 9 && {focused:true}), ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
-              ...(held && held.owner === owner && {binding: held.binding})};
+            return {...window, window: id, ...(id === 9 && {focused:true}), ownership: held ? "mine" : "free",
+              ...(held && {binding: held.binding})};
           })}; break;
           case "access_status": return;
           case "bind": {
-            const held = bindings.get(params.window);
-            if (held && held.owner !== owner) {
-              socket.write(encodeFrame({v:1,id,ok:false,error:{code:"window_in_use"}}));
-              return;
-            }
-            const binding = held?.binding ?? randomUUID();
-            bindings.set(params.window, {owner, binding});
+            const binding = bindings.get(params.window)?.binding ?? randomUUID();
+            bindings.set(params.window, {binding});
             result = {binding, window:{...window, window:params.window}};
             break;
           }
@@ -436,34 +430,23 @@ it.skipIf(process.platform === "win32")(
       });
     }
     await expect(access(join(f.root, "offline.png"))).rejects.toMatchObject({ code: "ENOENT" });
-    const run = async (
-      action: string,
-      args: unknown = {},
-      flags: string[] = [],
-      code = 0,
-      chat = "A",
-    ) => {
-      const reply = await f.cli(
-        [
-          "device",
-          "run",
-          f.deviceA,
-          `computer.${action}`,
-          "--args",
-          JSON.stringify(args),
-          ...flags,
-        ],
-        undefined,
-        { ROME_CHAT_ID: chat },
-      );
+    const run = async (action: string, args: unknown = {}, flags: string[] = [], code = 0) => {
+      const reply = await f.cli([
+        "device",
+        "run",
+        f.deviceA,
+        `computer.${action}`,
+        "--args",
+        JSON.stringify(args),
+        ...flags,
+      ]);
       expect(reply.code).toBe(code);
       return JSON.parse(reply.stdout.toString());
     };
     // The first window call starts the helper. Nobody approves it.
-    expect((await run("windows")).result.windows[0]).toMatchObject({
-      window: 9,
-      ownership: "free",
-    });
+    const listed = (await run("windows")).result.windows[0];
+    expect(listed).toMatchObject({ window: 9 });
+    expect(listed).not.toHaveProperty("ownership");
     expect(JSON.parse(await readFile(optInPath, "utf8"))).toMatchObject({
       version: 1,
       optedIn: true,
@@ -472,30 +455,10 @@ it.skipIf(process.platform === "win32")(
     const {
       result: { session },
     } = await run("bind", { window: 9 });
-    expect((await run("windows")).result.windows[0]).toMatchObject({ ownership: "mine", session });
-    const foreign = (await run("windows", {}, [], 0, "B")).result.windows[0];
-    expect(foreign.ownership).toBe("other");
-    expect(foreign).not.toHaveProperty("session");
-    expect(
-      await run("observe", { session, screenshot: true }, ["--output", "denied.png"], 1, "B"),
-    ).toMatchObject({
-      error: { kind: "stale", details: { code: "session_expired" } },
-    });
-    await expect(access(join(f.root, "denied.png"))).rejects.toMatchObject({ code: "ENOENT" });
-    const forged = await f.cli(
-      [
-        "device",
-        "run",
-        f.deviceA,
-        "computer.observe",
-        "--args",
-        JSON.stringify({ session, chat: "A" }),
-      ],
-      undefined,
-      { ROME_CHAT_ID: "B" },
-    );
-    expect(forged.code).toBe(1);
-    expect(forged.stderr).toContain("ROME_CHAT_ID");
+    expect((await run("bind", { window: 9 })).result.session).toBe(session);
+    const bound = (await run("windows")).result.windows[0];
+    expect(bound).not.toHaveProperty("ownership");
+    expect(bound).not.toHaveProperty("session");
     const approved = await f.cli(["device", "describe", f.deviceA]);
     expect(JSON.parse(approved.stdout.toString())).toMatchObject({
       result: { capabilities: [{ id: "computer_use", state: "on", optedIn: true }] },
@@ -514,7 +477,7 @@ it.skipIf(process.platform === "win32")(
     const shared = await f.cli(
       ["device", "run", f.deviceA, "computer.observe", "--args", JSON.stringify({ session })],
       undefined,
-      { ROME_TURN_AUDIENCE: "shared", ROME_CHAT_ID: "A" },
+      { ROME_TURN_AUDIENCE: "shared" },
     );
     expect(shared.code).toBe(0);
     const privateText = "private-input-text";
@@ -568,20 +531,16 @@ it.skipIf(process.platform === "win32")(
     expect(await readFile(join(f.root, "after.png"))).toEqual(png);
     const directory = join(f.root, "capture-directory");
     await mkdir(directory);
-    const rejected = await f.cli(
-      [
-        "device",
-        "run",
-        f.deviceA,
-        "computer.observe",
-        "--args",
-        JSON.stringify({ session, screenshot: true }),
-        "--output",
-        directory,
-      ],
-      undefined,
-      { ROME_CHAT_ID: "A" },
-    );
+    const rejected = await f.cli([
+      "device",
+      "run",
+      f.deviceA,
+      "computer.observe",
+      "--args",
+      JSON.stringify({ session, screenshot: true }),
+      "--output",
+      directory,
+    ]);
     expect(rejected.code).toBe(1);
     expect(await readdir(directory)).toEqual([]);
     expect((await readdir(f.root)).filter((name) => name.endsWith(".part"))).toEqual([]);
@@ -591,7 +550,7 @@ it.skipIf(process.platform === "win32")(
     });
 
     const interrupted = (await run("bind", { window: 9 })).result.session;
-    const sibling = (await run("bind", { window: 10 }, [], 0, "B")).result.session;
+    const sibling = (await run("bind", { window: 10 })).result.session;
     const stop = { session: interrupted, steps: [{ type: "type_text", text: "simulate-stop" }] };
     expect(await run("act", stop, [], 1)).toMatchObject({
       error: {
@@ -604,7 +563,7 @@ it.skipIf(process.platform === "win32")(
       ok: true,
       result: { session: interrupted },
     });
-    expect(await run("observe", { session: sibling }, [], 0, "B")).toMatchObject({
+    expect(await run("observe", { session: sibling })).toMatchObject({
       ok: true,
       result: { session: sibling },
     });

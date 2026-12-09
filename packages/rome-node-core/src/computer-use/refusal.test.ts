@@ -16,7 +16,7 @@ it.each([
   ["window_occluded", "blocked", "covering window"],
   ["computer_use_off", "unavailable", "turn on"],
   ["needs_system_permission", "unavailable", "continue in chat"],
-  ["window_in_use", "unavailable", "free window"],
+  ["window_in_use", "unavailable", "another window"],
   ["unsupported_version", "unavailable", "Update"],
   ["unsupported_action", "unavailable", "update"],
   ["target_unavailable", "unavailable", "reconnect"],

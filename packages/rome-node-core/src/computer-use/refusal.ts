@@ -6,8 +6,6 @@ type Kind = "interrupted" | "stale" | "blocked" | "unavailable";
 const unavailable: Record<string, string> = {
   computer_use_off:
     "Ask the person to turn on Computer Use on the Mac and continue in chat until it is available.",
-  computer_use_local_caller:
-    "Window actions run only from a Rome instance. On an instance set up by an older rome-node, run rome-node auth --server once with ROME_INSTANCE_TOKEN set.",
   computer_use_unsupported_platform: "Choose a Mac with Computer Use enabled.",
   computer_use_helper_missing:
     "Ask the person to install the signed Rome Computer Use helper on the Mac.",
@@ -18,7 +16,7 @@ const unavailable: Record<string, string> = {
   unsupported_action:
     "Check the available actions and update the device host if window sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
-  window_in_use: "Choose a free window or wait for the other chat to release this one.",
+  window_in_use: "Choose another window or wait for its current session to end.",
   window_already_bound: "Choose a free window or wait for its current session to end.",
   window_focus_unavailable:
     "Focus that window within its app before sending keys, or use an element action such as click or set_value.",
@@ -32,10 +30,11 @@ const unavailable: Record<string, string> = {
   queue_timeout:
     "The Mac could not start this request in time. Try again when the other window calls finish.",
   helper_outdated:
-    "The Mac is updating Computer Use while another chat still holds a window. Continue in chat and try again in a few minutes.",
+    "The Mac is updating Computer Use while another session still holds a window. Continue in chat and try again in a few minutes.",
   device_sessions_full:
-    "Other chats are using this Mac's session slots. Continue in chat and try again later.",
-  too_many_sessions: "Unbind a window you no longer need before opening another session.",
+    "All 32 session slots on this Mac are in use. Continue in chat and try again later.",
+  too_many_sessions:
+    "This host has 8 open sessions. Unbind a window you opened and no longer need, or continue in chat and try again later.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
   output_too_large: "Observe a smaller part of the window or omit the screenshot.",
   capture_limit: "Observe a smaller part of the window or omit the screenshot.",

@@ -265,6 +265,7 @@ describe("the prompts and device connections", () => {
       "`interrupted`, a capture ended, or the helper exited or timed out, during this call",
       "With `capture_ended`, the person may have chosen Stop Sharing: the session stays",
       "Stopping a turn does not end its sessions",
+      "Binding a window again returns its session",
       "decide whether to continue in chat or bind again",
       "the turn goes on",
       "`stale`",
@@ -290,6 +291,8 @@ describe("the prompts and device connections", () => {
       "computer.consent.changed",
       "pending_consent",
       "requestId",
+      "a later turn of this chat",
+      "Window actions run only from a Rome instance",
     ])
       expect(prompt).not.toContain(term);
     expect(prompt).toContain("Use element numbers from the latest tree");
