@@ -97,9 +97,12 @@ enum ActionStep: Decodable {
     }
 }
 
-func waitForWindow<Value: Equatable>(now: () -> TimeInterval, sleep: (TimeInterval) -> Void,
+func waitForWindow<Value: Equatable>(beforeObservationBy actionDeadline: TimeInterval = .infinity, screenshot: Bool = false,
+                                     now: () -> TimeInterval, sleep: (TimeInterval) -> Void,
                                      sample: (TimeInterval) throws -> Value?) rethrows -> Bool {
-    let deadline = now() + 5
+    // A screenshot can spend three seconds finding the window and three seconds capturing it, after the AX read.
+    let observationReserve: TimeInterval = screenshot ? 7 : 1
+    let deadline = min(now() + 5, actionDeadline - observationReserve)
     var changed = now()
     var previous: Value?
     while now() < deadline {

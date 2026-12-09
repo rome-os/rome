@@ -725,7 +725,8 @@ final class Windows: @unchecked Sendable {
     private let verifySession: () throws -> Void
     // The caller of the current request. A closed connection stops its work at the next check.
     private var verifyCaller: (() throws -> Void)?
-    private var actionDeadline = TimeInterval.infinity
+    private var requestDeadline = TimeInterval.infinity
+    private var timeoutCode = "request_timeout"
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
     private let accessibilityGranted: () -> Bool
@@ -750,6 +751,9 @@ final class Windows: @unchecked Sendable {
         try request.validateWindowFields()
         let args = request.params
         let startedAt = request.startedAt ?? ProcessInfo.processInfo.systemUptime
+        requestDeadline = request.windowBudgetMs.map { startedAt + Double($0) / 1000 } ?? .infinity
+        timeoutCode = request.method == "act" ? "action_outcome_unknown" : "request_timeout"
+        defer { requestDeadline = .infinity }
         return try bindings.serve(startedAt: startedAt) {
             var result: [String: Any] = [:]
             var image: Wire.Image?
@@ -770,8 +774,7 @@ final class Windows: @unchecked Sendable {
             case "act":
                 guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
                 try requireOwner(request.owner, binding: id)
-                (result, image) = try batch(id, steps: steps, observe: args.observe,
-                                            deadline: startedAt + Double(request.budgetMs ?? 9_500) / 1000)
+                (result, image) = try batch(id, steps: steps, observe: args.observe)
             default: throw Failure("method_unavailable")
             }
             return .init(frame: try Wire.reply(request.id, result: result, image: image), created: created)
@@ -803,9 +806,13 @@ final class Windows: @unchecked Sendable {
         try capture.whileActive { try whileCurrent(read) }
     }
 
+    private func checkDeadline() throws {
+        guard ProcessInfo.processInfo.systemUptime < requestDeadline else { throw Failure(timeoutCode) }
+    }
+
     private func live() throws {
         try bindings.captures.whileRunning {}
-        guard ProcessInfo.processInfo.systemUptime < actionDeadline else { throw Failure("action_outcome_unknown") }
+        try checkDeadline()
         try verifySession()
         try verifyCaller?()
         try execution?.whileCurrent {}
@@ -913,7 +920,7 @@ final class Windows: @unchecked Sendable {
 
     func list(application: String?, owner: String? = nil) throws -> [String: Any] {
         let rows = Self.standardRows(try rawRows())
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.7
+        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.7)
         var windows: [[String: Any]] = []
         var seen = Set<pid_t>()
         for row in rows where row.visible && seen.insert(row.pid).inserted {
@@ -929,6 +936,7 @@ final class Windows: @unchecked Sendable {
                 else { continue }
             }
             for match in matches(rows, pid: row.pid, deadline: deadline) {
+                try checkDeadline()
                 if windows.count == 64 { break }
                 if bindings.count != 0, match.row.fitsCaptureBadge,
                    let subrole = attribute(match.root, kAXSubroleAttribute) as? String {
@@ -981,8 +989,10 @@ final class Windows: @unchecked Sendable {
         let raw = try rawRows()
         try requireRecording()
         let (row, rows) = try Self.bindingRows(raw, for: id) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-        guard let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
-                .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
+        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.5)
+        let match = matches(rows, pid: row.pid, deadline: deadline).first(where: { $0.row.id == id })
+        try checkDeadline()
+        guard let match else { throw Failure("window_unavailable") }
         try requireAllowed(match)
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
@@ -1092,11 +1102,19 @@ final class Windows: @unchecked Sendable {
         try validate(value) { try checkedMatch(value) }
     }
 
-    private func surfaces(_ match: Match, near hit: AXUIElement? = nil) -> WindowSurfaces<AXUIElement> {
+    private func surfaces(_ match: Match, near hit: AXUIElement? = nil,
+                          until deadline: TimeInterval = .infinity) -> WindowSurfaces<AXUIElement> {
         let pid = match.row.pid, app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.04)
-        let owns: (AXUIElement) -> Bool = { owner($0) == pid }
-        let parent: (AXUIElement) -> AXUIElement? = { axElement($0, kAXParentAttribute) }
+        // Popup candidates and their parents can belong to a slow AX app. Bound each read in the observation.
+        func canRead(_ node: AXUIElement) -> Bool {
+            guard deadline.isFinite else { return true }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            AXUIElementSetMessagingTimeout(node, 0.04)
+            return true
+        }
+        let owns: (AXUIElement) -> Bool = { canRead($0) && owner($0) == pid }
+        let parent: (AXUIElement) -> AXUIElement? = { canRead($0) ? axElement($0, kAXParentAttribute) : nil }
         let attached = (elements(match.root, "AXSheets", limit: 32) ?? []) +
             (elements(match.root, kAXChildrenAttribute, limit: 96) ?? [])
         let focused = focusedRoot(app)
@@ -1115,8 +1133,9 @@ final class Windows: @unchecked Sendable {
         }
         return WindowSurfaces(window: match.root, menuBar: axElement(app, kAXMenuBarAttribute), candidates: candidates,
                               main: axElement(app, kAXMainWindowAttribute), focused: focused, owns: owns, parent: parent,
-                              windowOf: { axElement($0, kAXWindowAttribute) }, role: { attribute($0, kAXRoleAttribute) as? String },
-                              modal: { attribute($0, kAXModalAttribute) as? Bool == true }, attached: Set(attached), lists: transientLists)
+                              windowOf: { canRead($0) ? axElement($0, kAXWindowAttribute) : nil },
+                              role: { canRead($0) ? attribute($0, kAXRoleAttribute) as? String : nil },
+                              modal: { canRead($0) && attribute($0, kAXModalAttribute) as? Bool == true }, attached: Set(attached), lists: transientLists)
     }
 
     private func belongs(_ node: AXUIElement, to match: Match) -> Bool {
@@ -1175,7 +1194,8 @@ final class Windows: @unchecked Sendable {
         var value = binding
         let match = try checkedMatch(value)
         let now = ProcessInfo.processInfo.systemUptime
-        let scope = try whileObserving(value.capture) { surfaces(match) }
+        let scope = try whileObserving(value.capture) { surfaces(match, until: requestDeadline) }
+        try checkDeadline()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
         let previous = value.context.expires > now ? value.context.refs : [:]
         let root = try element.map { ref in
@@ -1589,9 +1609,7 @@ final class Windows: @unchecked Sendable {
         return (CGPoint(x: anchor.x - window.minX, y: anchor.y - window.minY), size)
     }
 
-    func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, deadline: TimeInterval) throws -> ([String: Any], Wire.Image?) {
-        actionDeadline = deadline
-        defer { actionDeadline = .infinity }
+    private func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?) throws -> ([String: Any], Wire.Image?) {
         _ = try resume(id)
         try ActionStep.run(steps) { step in
             try live()
@@ -1610,7 +1628,8 @@ final class Windows: @unchecked Sendable {
         guard let options else { return (result, nil) }
         do {
             let value = try bindings.current(id)
-            let settled = try waitForWindow(now: { ProcessInfo.processInfo.systemUptime }, sleep: Thread.sleep(forTimeInterval:)) { deadline -> Data? in
+            let settled = try waitForWindow(beforeObservationBy: requestDeadline, screenshot: options.screenshot,
+                                            now: { ProcessInfo.processInfo.systemUptime }, sleep: Thread.sleep(forTimeInterval:)) { deadline -> Data? in
                 try checkLive(value)
                 let config = SCStreamConfiguration()
                 Self.includeChildren(config)
@@ -1627,6 +1646,7 @@ final class Windows: @unchecked Sendable {
                 try checkLive(value)
                 return image.dataProvider?.data as Data?
             }
+            try live()
             let (observation, image) = try observe(id, element: options.element, screenshot: options.screenshot)
             result.merge(observation) { _, observed in observed }
             result["settled"] = settled
@@ -1692,14 +1712,18 @@ final class Windows: @unchecked Sendable {
                         _ start: (@escaping @Sendable (T?, Error?) -> Void) -> Void) throws -> T {
         let result = CaptureResult<T>()
         try check()
-        func begin() { start { value, _ in result.complete(value) } }
+        func begin() throws {
+            try checkDeadline()
+            start { value, _ in result.complete(value) }
+        }
         // Only bind's initial filter lookup precedes a stream. Hold the gates
         // through the ScreenCaptureKit submission, then wait with both released.
         if let capture { try whileObserving(capture, begin) }
         else { try whileCurrent(begin) }
-        let deadline = min(limit, ProcessInfo.processInfo.systemUptime + 3)
+        let deadline = min(requestDeadline, limit, ProcessInfo.processInfo.systemUptime + 3)
         while result.ready.wait(timeout: .now() + min(0.05, max(0, deadline - ProcessInfo.processInfo.systemUptime))) == .timedOut {
             try check()
+            try checkDeadline()
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw Failure("capture_failed") }
         }
         guard let value = result.value else { throw Failure("capture_failed") }

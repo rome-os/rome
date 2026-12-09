@@ -251,14 +251,19 @@ including the permission check. When the worker takes a request with this
 field, the helper sends `{"v":1,"id":"r1","event":"started"}`. Clients that
 omit the field receive only the final reply.
 
-An act's `budgetMs` (1 to 60000, default 9500) starts at receipt whether or
-not the request sets `queueWaitMs`. The worker gets the milliseconds left
-after the permission check and queue wait. If either limit expires before
-the worker takes the request, the helper replies with `queue_timeout` and
-skips it. Other window methods have a queue deadline only when the request
-sets `queueWaitMs`. The host starts its reply timer when it sends the
-request and allows two seconds for the reply to arrive before closing a
-silent connection.
+A window request can set `budgetMs` (1 to 60000). The budget starts at
+receipt and covers the permission check, queue wait and execution. An act
+defaults to 9500 ms. Other methods have no execution limit unless the host
+supplies a budget. If either limit expires before the worker starts, the
+helper replies with `queue_timeout`. The worker gets the remaining budget.
+
+The host sends the time left in its 45-second deadline. For a list, bind,
+unbind or observation, the queue wait is the remaining time minus three
+seconds, with a minimum of one millisecond. If one of these calls starts
+and exhausts its budget, it replies with `request_timeout` and keeps the
+sessions. An act gets
+500 ms less than the host's remaining time. The host allows two seconds
+past its deadline for a reply before it closes a silent connection.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
@@ -346,7 +351,11 @@ from the left and 20 points from the top, then observes the window.
 Steps run in order and stop at the first failure. An error can include
 `completedSteps` for steps that finished. With `observe`, the helper waits
 for the window to settle after the final step and reports the outcome as
-`settled` alongside the observation.
+`settled` alongside the observation. It waits up to five seconds and keeps
+one second of the remaining budget for the tree, or seven seconds for a
+tree with a screenshot. If less time remains, it starts the observation
+immediately with `settled: false`. The observation uses the same deadline.
+A failure after the steps includes `completedSteps`.
 
 An element `click` invokes `AXPress`. For a menu item, it can use a listed
 `AXPick` when `AXPress` is absent. Use `perform` for named AX actions listed on

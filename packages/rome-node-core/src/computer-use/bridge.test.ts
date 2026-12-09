@@ -718,6 +718,134 @@ describe("Computer Use Unix socket bridge", () => {
     }
   });
 
+  it.each([
+    "observe",
+    "bind",
+    "unbind",
+    "windows",
+  ])("refuses a late %s behind another host's act and keeps its session", async (method) => {
+    const helper = mockHelper({ autoStatus: false, autoStart: false });
+    const first = await helper.start();
+    const bridge = await helper.start({ includeAccess: true });
+    const host = new ComputerUseHost({
+      discover: async () => "/mock.app",
+      launch: async () => bridge,
+      setOptedIn: () => {},
+    });
+    async function run(method: string, args: JsonObject) {
+      const slot = host.prepare(`computer.${method}`, instance, args)!;
+      try {
+        return (await slot.run()).response;
+      } finally {
+        slot.release();
+      }
+    }
+    const window = {
+      window: 1,
+      appName: "Notes",
+      bundleName: "Notes",
+      bundleId: "com.apple.Notes",
+      title: "Notes",
+      bounds: [0, 0, 10, 10],
+    };
+    async function bind(id: number, nativeBinding: string) {
+      const nextBind = helper.next("bind");
+      const bound = run("bind", { window: id });
+      helper.reply(await nextBind, { binding: nativeBinding, window: { ...window, window: id } });
+      const response = await bound;
+      if (!response.ok) throw new Error(response.error.code);
+      return (response.result as { session: string }).session;
+    }
+    try {
+      const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
+      const nextPeerBind = helper.next("bind");
+      const peer = first.bind(4);
+      helper.reply(await nextPeerBind, { binding: peerBinding, window: { ...window, window: 4 } });
+      await peer;
+      const session = await bind(1, binding);
+      const witnessBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
+      const witness = await bind(3, witnessBinding);
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const nextAct = helper.next("act");
+      const busy = first.act({ ...action, binding: peerBinding }, { timeoutMs: 45_000 });
+      const running = await nextAct;
+      helper.started(running);
+      const next = helper.next(method);
+      const queued = run(
+        method,
+        method === "bind" ? { window: 2 } : method === "windows" ? {} : { session },
+      );
+      const frame = await next;
+      const queueWait = Number(frame.queueWaitMs);
+      const workerFree = 43_900;
+      if (queueWait <= workerFree) {
+        await rs.advanceTimersByTimeAsync(queueWait);
+        helper.write(
+          encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "queue_timeout" } }),
+        );
+        await queued;
+        await rs.advanceTimersByTimeAsync(workerFree - queueWait);
+      } else {
+        await rs.advanceTimersByTimeAsync(workerFree);
+      }
+      helper.reply(running, { binding: peerBinding, dispatched: true, completedSteps: 1 });
+      await busy;
+      if (queueWait > workerFree) {
+        helper.started(frame);
+        await rs.advanceTimersByTimeAsync(3_200);
+        const results: Record<string, JsonObject> = {
+          observe: observation,
+          bind: { binding, window: { ...window, window: 2 } },
+          unbind: { binding, released: true },
+          windows: { windows: [] },
+        };
+        helper.reply(frame, results[method]!);
+      }
+      expect(await queued).toMatchObject({ error: { kind: "unavailable", code: "queue_timeout" } });
+      const nextRead = helper.next("observe");
+      const read = run("observe", { session: witness });
+      helper.reply(await nextRead, { ...observation, binding: witnessBinding });
+      expect(await read).toMatchObject({ ok: true, result: { session: witness, tree } });
+    } finally {
+      host.disconnect();
+      rs.useRealTimers();
+    }
+  });
+
+  it("bounds a started screenshot when capture waits outlast the queue reserve", async () => {
+    const helper = mockHelper({ autoStart: false });
+    const bridge = await helper.start();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const next = helper.next("observe");
+      const read = bridge.observe(binding, {
+        screenshot: true,
+        timeoutMs: 45_000,
+        onTimeout: () => {},
+      });
+      const refused = expect(read).rejects.toMatchObject({ code: "request_timeout" });
+      const frame = await next;
+      const started = 41_900;
+      expect(Number(frame.queueWaitMs)).toBeGreaterThan(started);
+      await rs.advanceTimersByTimeAsync(started);
+      helper.started(frame);
+      await bridge.accessStatus();
+      // Two capture operations can each take up to three seconds.
+      const finish = Math.min(Number(frame.budgetMs ?? Infinity), started + 5_400);
+      await rs.advanceTimersByTimeAsync(finish - started);
+      if (!bridge.closed) {
+        helper.write(
+          encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "request_timeout" } }),
+        );
+      }
+      await refused;
+      expect(bridge.closed).toBe(false);
+      expect(await bridge.accessStatus()).toEqual(access);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("returns the host deadline through DeviceConnector when an act waits behind another host", async () => {
     const helper = mockHelper({ autoStart: false, autoStatus: false });
     const first = await helper.start();

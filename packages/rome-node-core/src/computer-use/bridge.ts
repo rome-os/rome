@@ -18,7 +18,8 @@ import {
 
 const MAX_UNANSWERED_REQUESTS = 256;
 const HELPER_REPLY_GRACE_MS = 2_000;
-const MAX_QUEUE_WAIT_MS = 60_000;
+const WINDOW_RUN_RESERVE_MS = 3_000;
+const MAX_WINDOW_BUDGET_MS = 60_000;
 const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {
@@ -374,13 +375,18 @@ export class ComputerUseBridge {
     const id = String(++this.#lastId);
     const request = makeRequest(id, method, params);
     const queued = ["windows", "bind", "unbind", "observe", "act"].includes(method);
+    const windowBudgetMs = Math.min(timeoutMs, MAX_WINDOW_BUDGET_MS);
     const frame = encodeFrame({
       ...request,
-      ...(queued && { queueWaitMs: Math.min(timeoutMs, MAX_QUEUE_WAIT_MS) }),
-      ...(method === "act" && {
-        includeOccluder: true,
-        budgetMs: options?.budgetMs ?? Math.max(1, timeoutMs - 500),
+      ...(queued && {
+        queueWaitMs:
+          method === "act" ? windowBudgetMs : Math.max(1, windowBudgetMs - WINDOW_RUN_RESERVE_MS),
+        budgetMs:
+          method === "act"
+            ? Math.min(windowBudgetMs, options?.budgetMs ?? Math.max(1, timeoutMs - 500))
+            : windowBudgetMs,
       }),
+      ...(method === "act" && { includeOccluder: true }),
     });
     const unanswered = (error: ComputerUseError) =>
       method === "act" ? new ComputerUseError("action_outcome_unknown", { cause: error }) : error;

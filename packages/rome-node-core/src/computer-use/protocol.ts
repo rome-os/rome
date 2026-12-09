@@ -49,6 +49,7 @@ const wireErrorCodes = [
   "capture_limit",
   "helper_outdated",
   "queue_timeout",
+  "request_timeout",
   "internal_error",
 ] as const;
 
@@ -62,7 +63,6 @@ type ErrorCode =
   | "unsafe_state_directory"
   | "socket_unavailable"
   | "startup_timeout"
-  | "request_timeout"
   | "request_aborted"
   | "session_expired"
   | "too_many_sessions"

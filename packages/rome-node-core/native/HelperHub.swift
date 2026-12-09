@@ -339,9 +339,9 @@ final class HelperHub: @unchecked Sendable {
                     status["instance"] = instance
                     try connection.send(Wire.reply(request.id, result: status))
                 case "windows", "bind", "unbind", "observe", "act":
-                    let actDeadline = request.actBudgetMs.map { receivedAt + .milliseconds($0) }
+                    let runDeadline = request.windowBudgetMs.map { receivedAt + .milliseconds($0) }
                     let waitDeadline = request.queueWaitMs.map { receivedAt + .milliseconds($0) }
-                    let deadline = min(waitDeadline ?? .distantFuture, actDeadline ?? .distantFuture)
+                    let deadline = min(waitDeadline ?? .distantFuture, runDeadline ?? .distantFuture)
                     // Another connection's grant probe can hold the permission queue past this deadline.
                     let permission = Result { try lock.withLock({ permissions })?.execution(for: request.method) }
                     guard DispatchTime.now() < deadline else { throw Failure("queue_timeout") }
@@ -352,7 +352,7 @@ final class HelperHub: @unchecked Sendable {
                     let scoped = try scope(body, from: link)
                     try admission.begin()
                     enqueue(scoped, request: request, from: link, execution: execution,
-                            deadline: deadline, actDeadline: actDeadline)
+                            deadline: deadline, runDeadline: runDeadline)
                 default:
                     throw Failure("method_unavailable")
                 }
@@ -401,7 +401,7 @@ final class HelperHub: @unchecked Sendable {
     }
 
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?,
-                         deadline: DispatchTime, actDeadline: DispatchTime?) {
+                         deadline: DispatchTime, runDeadline: DispatchTime?) {
         guard deadline != .distantFuture else {
             worker.async { [self] in perform(claimed(body, startedAt: ProcessInfo.processInfo.systemUptime), from: link, execution: execution) }
             return
@@ -421,7 +421,7 @@ final class HelperHub: @unchecked Sendable {
             let startedAt = ProcessInfo.processInfo.systemUptime
             let now = DispatchTime.now()
             guard now < deadline else { refuse(); admission.finish(); return }
-            let remaining = actDeadline.map { Int(($0.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) }
+            let remaining = runDeadline.map { Int(($0.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) }
             if let remaining, remaining <= 0 { refuse(); admission.finish(); return }
             let body = claimed(body, startedAt: startedAt, budgetMs: remaining)
             if request.queueWaitMs != nil {
