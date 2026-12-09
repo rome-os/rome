@@ -784,7 +784,8 @@ export function startConciergeEvents(
         event.turn.turnId,
       ),
     );
-    const replyTo = (await service.replyTargetOf(taskId, event.turn.turnId).catch(() => null)) ?? undefined;
+    const replyTo =
+      (await service.replyTargetOf(taskId, event.turn.turnId).catch(() => null)) ?? undefined;
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under
     // the turn that answered it, so the turn is Concierge's when any of its

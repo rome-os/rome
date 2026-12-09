@@ -1764,7 +1764,10 @@ export class ConciergeService {
    */
   async handTo(taskId: string, turnId: string, messageKey: string): Promise<void> {
     const before = (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
-    this.handoffs.set(taskId, [...(this.handoffs.get(taskId) ?? []), { turnId, before, messageKey }]);
+    this.handoffs.set(taskId, [
+      ...(this.handoffs.get(taskId) ?? []),
+      { turnId, before, messageKey },
+    ]);
   }
 
   /**

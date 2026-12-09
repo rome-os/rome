@@ -5573,12 +5573,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           status.turnId &&
           session.triggerKind === TASK_CHAT_TRIGGER_KIND
         ) {
-          await deps.concierge?.inputsTaken([status.inputId], status.turnId).catch((error: unknown) =>
-            log.warn("failed to hand a task its waiting follow-up", {
-              sessionId,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
+          await deps.concierge
+            ?.inputsTaken([status.inputId], status.turnId)
+            .catch((error: unknown) =>
+              log.warn("failed to hand a task its waiting follow-up", {
+                sessionId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
         }
         const stream = status.turnId ? streamsByTurnId.get(status.turnId) : undefined;
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
