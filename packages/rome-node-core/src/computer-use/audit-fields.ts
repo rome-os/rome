@@ -7,9 +7,8 @@ export function computerUseAuditFields(
   args: unknown,
 ): { operation?: Step["type"] | Step["type"][] } {
   if (action !== "computer.act" || !isRecord(args)) return {};
-  const { chat: _, ...input } = args;
   try {
-    const types = sessionParams("act", input).steps.map((step) => step.type);
+    const types = sessionParams("act", args).steps.map((step) => step.type);
     return { operation: types.length === 1 ? types[0] : types };
   } catch {
     return {};
