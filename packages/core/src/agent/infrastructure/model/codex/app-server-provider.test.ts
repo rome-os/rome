@@ -313,30 +313,22 @@ describe("CodexAppServerProvider", () => {
     return { outcome, steers };
   };
 
-  it(
-    "asks again when Codex refuses a steer for now, such as during a compaction, and takes it once it can",
-    async () => {
-      expect(await steerRefusedBy(["cannot steer a compact turn"])).toEqual({
-        outcome: "accepted",
-        steers: 2,
-      });
-    },
-    20_000,
-  );
+  it("asks again when Codex refuses a steer for now, such as during a compaction, and takes it once it can", async () => {
+    expect(await steerRefusedBy(["cannot steer a compact turn"])).toEqual({
+      outcome: "accepted",
+      steers: 2,
+    });
+  }, 20_000);
 
-  it(
-    "lets a steer Codex keeps refusing wait for the next turn, never marking it unknown",
-    async () => {
-      expect(
-        await steerRefusedBy([
-          "cannot steer a review turn",
-          "cannot steer a review turn",
-          "cannot steer a review turn",
-        ]),
-      ).toEqual({ outcome: "deferred", steers: 3 });
-    },
-    20_000,
-  );
+  it("lets a steer Codex keeps refusing wait for the next turn, never marking it unknown", async () => {
+    expect(
+      await steerRefusedBy([
+        "cannot steer a review turn",
+        "cannot steer a review turn",
+        "cannot steer a review turn",
+      ]),
+    ).toEqual({ outcome: "deferred", steers: 3 });
+  }, 20_000);
 
   it("releases a buffered steer when startup ends without confirming the first input", async () => {
     requestMock.mockImplementation(async (method: string) => {

@@ -308,9 +308,7 @@ export async function renderTaskEvents(
     const replyTo = [...task.changes].reverse().find((change) => change.replyTo)?.replyTo;
     // Only a message the chat it reports to still holds, as for its start message.
     const startMessageId =
-      replyTo && (await webchatRepo.getReplyTarget(key, replyTo))
-        ? replyTo
-        : found.sourceMessageId;
+      replyTo && (await webchatRepo.getReplyTarget(key, replyTo)) ? replyTo : found.sourceMessageId;
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
       startMessageId ? `start_message_id="${attr(startMessageId)}"` : null,
