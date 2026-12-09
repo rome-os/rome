@@ -700,6 +700,8 @@ final class WindowBindings<Context> {
 
 // The serial window worker owns all mutable window state.
 final class Windows: @unchecked Sendable {
+    private static let hitTestTimeout: Float = 0.06
+
     private struct Match {
         let row: WindowRow
         let identity: ProcessIdentity
@@ -1450,7 +1452,7 @@ final class Windows: @unchecked Sendable {
         let match = try revalidate(value)
         let row = match.row
         let app = AXUIElementCreateApplication(row.pid)
-        AXUIElementSetMessagingTimeout(app, 0.06)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
         var firstKeyboardBatch = true
 
         func global(_ local: CGPoint) -> CGPoint {
@@ -1566,7 +1568,7 @@ final class Windows: @unchecked Sendable {
         let match = try revalidate(value)
         let window = match.row.bounds
         let app = AXUIElementCreateApplication(match.row.pid)
-        AXUIElementSetMessagingTimeout(app, 0.04)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
         let (anchor, size) = try WindowSurfaces<AXUIElement>.scrollTarget(target, windowFrame: window, element: { ref in
             let scope = surfaces(match)
             let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,

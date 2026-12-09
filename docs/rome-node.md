@@ -1133,7 +1133,7 @@ Each step has a `type` and the fields for that type.
 
 The helper targets the requested point or the center of the element's visible frame. It finds the nearest scroll area there for the requested direction. One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling. If the hit has no such area, the helper uses the visible frame of the window or popup.
 
-If accessibility reports no element at a point or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
+If accessibility reports no element at a point or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
 
 A session belongs to no caller: any caller with its ID can use it. Stopping a
 turn does not end its sessions, so a later turn can reuse a session ID. Unbind

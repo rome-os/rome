@@ -114,7 +114,7 @@ struct WindowSurfaces<Node: Hashable> {
             anchor = CGPoint(x: visible.midX, y: visible.midY)
         }
         var (status, hit) = hitAt(anchor)
-        let retry = targetNode == nil && status == .cannotComplete
+        let retry = status == .cannotComplete
         if retry { (status, hit) = hitAt(anchor) }
         let (scope, surface) = try surfaceAt(anchor, status == .success ? hit : nil)
         guard status == .success, let hit else {

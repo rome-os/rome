@@ -1214,11 +1214,14 @@ final class SelfTest {
             try rejects("element_unavailable") { _ = try page(.element(1), [(status, nil)]) }
             try rejects("window_occluded") { _ = try page(.point(local), [(status, nil)], physical: nil) }
         }
-        try expect(try page(.point(local), [(.cannotComplete, nil), (.success, 2)], physical: window) == popup.size && attempts == 2,
-                   "a point hit retries a timeout once and uses the recovered scroll area")
-        for status: AXError in [.cannotComplete, .noValue, .success] {
-            try rejects("element_unavailable") { _ = try page(.point(local), [(.cannotComplete, nil), (status, nil)]) }
-            try expect(attempts == 2, "an unsuccessful point hit retry ends the scroll")
+        for target: PageScroll.Target in [.point(local), .element(1)] {
+            let recovered = try? page(target, [(.cannotComplete, nil), (.success, 2)], physical: window)
+            try expect(recovered == popup.size && attempts == 2,
+                       "a point or element hit retries a timeout once and uses the recovered scroll area")
+            for status: AXError in [.cannotComplete, .noValue, .success] {
+                try rejects("element_unavailable") { _ = try page(target, [(.cannotComplete, nil), (status, nil)]) }
+                try expect(attempts == 2, "an unsuccessful point or element hit retry ends the scroll")
+            }
         }
     }
 
