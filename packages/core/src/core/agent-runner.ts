@@ -247,7 +247,7 @@ export class AgentRunner {
     const opening = {
       ...(await this.openingFor(openedKey ?? "", threadContext, chat)),
       toolChatForSession: (session: Pick<AgentSession, "key" | "sessionId">) =>
-        conversationOf(session).romeSessionId,
+        conversationOf(session).toolChatId,
       kind: threadContext ? ("conversation" as const) : ("action" as const),
       workingDir: params.workingDir,
       threadContext,

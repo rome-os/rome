@@ -658,17 +658,26 @@ describe("AgentSessionBridge working dir", () => {
     expect(acquired[0]?.toolEnv).toMatchObject({ ROME_CHAT_ID: "member-chat" });
   });
 
-  it("opens each summoned provider in the action chat returned for its turn", async () => {
+  it.each([
+    summonCall.actionName,
+    "app:test",
+  ])("opens a provider for %s with the tool chat for its turn", async (actionName) => {
     const { acquired, runTurn } = setup();
     for (const executionId of ["exec-1", "exec-2"]) {
       const response = await runTurn({
-        actionContext: { ...summonCall, executionId, sessionId: "calling-session" },
+        actionContext: { ...summonCall, actionName, executionId, sessionId: "calling-session" },
       });
       const chat = `action:${executionId}:coder`;
       expect(response.result).toMatchObject({
         romeSession: { _romeSessionId: chat, _type: "action" },
       });
       expect(acquired.at(-1)?.toolEnv?.ROME_CHAT_ID).toBe(chat);
+      expect(
+        acquired.at(-1)?.toolChatForSession?.({
+          key: { agentName: "coder", channelThreadKey: "coder:1" },
+          sessionId: "summoned-1",
+        }),
+      ).toBe(actionName === summonCall.actionName ? chat : "action:summoned-1:coder");
     }
     expect(acquired).toHaveLength(2);
   });

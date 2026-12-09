@@ -678,6 +678,31 @@ describe("AgentRunner", () => {
     expect(await repo.getSession("action:exec-orphan:core:test-main")).toBeNull();
   });
 
+  it("reuses one provider session across action executions on a stable key", async () => {
+    const provider = new MockModelProvider([
+      [{ type: "result", content: "First" }],
+      [{ type: "result", content: "Second" }],
+    ]);
+    const runner = createRunner(provider, undefined, { keepAliveAcrossTurns: true });
+    for (const executionId of ["exec-1", "exec-2"]) {
+      await actionExecutionContext.run(
+        {
+          executionId,
+          rootExecutionId: executionId,
+          initiator: "system",
+          actionName: "some-app:research",
+        },
+        () =>
+          collectMessages(
+            runner.run({ agentName: "test-main", channelThreadKey: "stable", prompt: executionId }),
+          ),
+      );
+    }
+    expect(provider.calls).toHaveLength(2);
+    expect(provider.sessions).toHaveLength(1);
+    expect(provider.sessions[0]?.config.env?.ROME_CHAT_ID).toMatch(/^action:/);
+  });
+
   it("does not run a fork of a chat that is gone, and publishes no stream for it", async () => {
     const testDb = createTestDb();
     try {

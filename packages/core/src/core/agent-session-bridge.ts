@@ -200,7 +200,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             // Stated here, never taken from the worker's request.
             ...stated,
             toolChatForSession: (session: Pick<AgentSession, "key" | "sessionId">) =>
-              conversationOf(session).romeSessionId,
+              conversationOf(session).toolChatId,
             kind: sessionInit.threadContext ? ("conversation" as const) : ("action" as const),
             workingDir,
             isSubagent: true,

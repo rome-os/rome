@@ -132,14 +132,16 @@ export function resolveTurnConversation(input: TurnConversationInput): {
 
 export type TurnConversation = ReturnType<typeof resolveTurnConversation>;
 
-/** The provider and recorder use the same chat, including on a cold open by continuity key. */
+/** Resolves the turn's conversation and the chat to give to the provider at open. */
 export function conversationForTurn(
   repo: WebChatRepository | undefined,
   input: Pick<TurnConversationInput, "romeSessionId" | "threadContext" | "actionContext"> &
     Partial<AgentSession["key"]>,
 ) {
-  let resolved: { sessionId: string; conversation: TurnConversation } | undefined;
-  return (session: Pick<AgentSession, "sessionId" | "key">): TurnConversation => {
+  let resolved:
+    | { sessionId: string; conversation: TurnConversation & { toolChatId: string } }
+    | undefined;
+  return (session: Pick<AgentSession, "sessionId" | "key">) => {
     if (resolved?.sessionId === session.sessionId) return resolved.conversation;
     const opened =
       !input.romeSessionId && !input.threadContext && !input.actionContext?.executionId
@@ -149,14 +151,24 @@ export function conversationForTurn(
       !opened && !input.romeSessionId && !input.threadContext
         ? boundSessionChat(repo, session.sessionId)
         : undefined;
+    const actionContext = input.actionContext ?? getCurrentActionContext();
     const conversation = resolveTurnConversation({
       ...session.key,
       ...input,
+      actionContext,
       openerChat: opened,
       sessionChat,
     });
-    resolved = { sessionId: session.sessionId, conversation };
-    return conversation;
+    // The provider keeps its tool environment across executions on the same session.
+    const toolChatId =
+      actionContext?.executionId &&
+      actionContext.actionName !== "system:summon" &&
+      conversation.romeSessionType === "action" &&
+      !conversation.existing
+        ? `action:${session.sessionId}:${session.key.agentName}`
+        : conversation.romeSessionId;
+    resolved = { sessionId: session.sessionId, conversation: { ...conversation, toolChatId } };
+    return resolved.conversation;
   };
 }
 
