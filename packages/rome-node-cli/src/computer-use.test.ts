@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "@rome-os/node-core";
 import { expect, it } from "@rstest/core";
 
 function run(
@@ -131,18 +132,23 @@ it.each([
     "when done",
     "3 minutes idle",
     "Binding a window again returns its session",
-    "interrupted   A capture ended, or the helper exited or timed out, during this call",
-    "After capture_ended, such as Stop Sharing, the session stays",
-    "Decide whether to call again, bind again or go on another way",
-    "Stopping a turn does not end its sessions, so a later turn can reuse the session ID",
+    "interrupted  A capture ended, or the helper exited or timed out, during this call",
+    "With capture_ended, the person may have chosen Stop Sharing: the session stays",
+    "decide whether to continue in chat or bind again",
+    "Stopping a turn does not end its sessions, so a later turn can reuse a session ID",
     "stale",
     "blocked",
     "unavailable",
     "action_outcome_unknown, observe",
     "--output window.png",
-    '"steps":[{"type":"key_press","key":"cmd+s"}]',
+    '"steps":[{"type":"click","element":3}]',
+    "needs_system_permission",
+    "rome-node computer-use setup",
   ])
     expect(help.stdout).toContain(term);
+  // The help prints the text system.info publishes.
+  expect(help.stdout).toContain(COMPUTER_USE_GUIDE.replace(/^/gm, "  "));
+  for (const usage of Object.values(COMPUTER_USE_USAGE)) expect(help.stdout).toContain(usage);
   // This error comes before any device connection.
   const args = [
     "device",

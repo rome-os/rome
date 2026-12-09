@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { isRecord, type BinaryActionResult } from "../actions.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
+import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "./guide.js";
 import {
   createHelperPermissionCache,
   helperInterruption,
@@ -143,7 +144,6 @@ interface Session {
 }
 
 interface Operation {
-  usage: string;
   /**
    * `onTimeout` receives the deadline error of a helper request still waiting for its reply.
    * A call whose result names state the helper created calls `deliver`, so the result reaches
@@ -222,7 +222,6 @@ export class ComputerUseHost {
 
   private readonly operations = {
     "computer.windows": {
-      usage: "{application?}. List windows, optionally filtered by application.",
       run: async (input, _binary, _deadline, onTimeout) => {
         const args = requestParams("windows", input);
         return this.call(true, async (helper) => {
@@ -235,8 +234,6 @@ export class ComputerUseHost {
       },
     },
     "computer.bind": {
-      usage:
-        "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
       run: async (input, _binary, _deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
         return this.call(true, async (helper) => {
@@ -272,7 +269,6 @@ export class ComputerUseHost {
       },
     },
     "computer.unbind": {
-      usage: "{session}. Close the session when you are done with its window.",
       run: async (input, _binary, _deadline, onTimeout) => {
         const { binding: id } = sessionParams("unbind", input);
         return this.call(false, async (helper) => {
@@ -283,10 +279,6 @@ export class ComputerUseHost {
       },
     },
     "computer.observe": {
-      usage:
-        "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
-        "Act on the refs of the latest observe. " +
-        "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
       run: async (input, binary, _deadline, onTimeout) => {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
@@ -304,12 +296,6 @@ export class ComputerUseHost {
       },
     },
     "computer.act": {
-      usage:
-        "{session, steps, observe?}. Run 1–32 steps in order. Each step has a type: click {element} or {x,y}, " +
-        "set_value {element,value}, perform {element,action}, type_text {text}, key_press {key} (e.g. cmd+s), " +
-        "scroll {direction,pages,element} or {direction,pages,x,y}, drag {x,y,toX,toY}. " +
-        "Set observe to true or {element?,screenshot?} to read the settled window. Screenshots require --output FILE. " +
-        "When the window is occluded or an action outcome is unknown, observe before deciding what to do next.",
       run: async (input, binary, deadline, onTimeout) => {
         const { binding: id, ...action } = sessionParams("act", input);
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
@@ -328,7 +314,7 @@ export class ComputerUseHost {
         );
       },
     },
-  } satisfies Record<string, Operation>;
+  } satisfies Record<keyof typeof COMPUTER_USE_USAGE, Operation>;
 
   async info() {
     let optedIn = this.isOptedIn();
@@ -365,7 +351,6 @@ export class ComputerUseHost {
         : (permitted ?? live)
           ? "on"
           : "needs_permission";
-    const operations = installed ? Object.entries<Operation>(this.operations) : [];
     return {
       capability: {
         id: "computer_use",
@@ -376,9 +361,10 @@ export class ComputerUseHost {
         optedIn,
         personal: true,
         actions: Object.keys(this.operations),
+        ...(installed ? { guide: COMPUTER_USE_GUIDE } : {}),
       },
-      actions: operations.map(([action]) => action),
-      usage: Object.fromEntries(operations.map(([action, { usage }]) => [action, usage])),
+      actions: installed ? Object.keys(this.operations) : [],
+      usage: installed ? { ...COMPUTER_USE_USAGE } : {},
     };
   }
 
