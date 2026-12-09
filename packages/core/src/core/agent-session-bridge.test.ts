@@ -592,7 +592,7 @@ describe("AgentSessionBridge working dir", () => {
       });
       return response!;
     };
-    return { projectsRoot, acquired, runTurn };
+    return { projectsRoot, acquired, runTurn, session };
   }
 
   it("opens the run in a requested project inside the projects root", async () => {
@@ -653,16 +653,17 @@ describe("AgentSessionBridge working dir", () => {
   });
 
   it("opens a worker turn in the named chat and ignores the worker's tool environment", async () => {
-    const { acquired, runTurn } = setup({});
+    const { acquired, runTurn, session } = setup({});
     await runTurn({ init: { romeSessionId: "member-chat", toolEnv: { ROME_CHAT_ID: "forged" } } });
-    expect(acquired[0]?.toolEnv).toMatchObject({ ROME_CHAT_ID: "member-chat" });
+    expect(acquired[0]?.toolEnv?.ROME_CHAT_ID).toBeUndefined();
+    expect(acquired[0]?.toolChatForSession?.(session)).toBe("member-chat");
   });
 
   it.each([
     summonCall.actionName,
     "app:test",
   ])("opens a provider for %s with the tool chat for its turn", async (actionName) => {
-    const { acquired, runTurn } = setup();
+    const { acquired, runTurn, session } = setup();
     for (const executionId of ["exec-1", "exec-2"]) {
       const response = await runTurn({
         actionContext: { ...summonCall, actionName, executionId, sessionId: "calling-session" },
@@ -671,13 +672,10 @@ describe("AgentSessionBridge working dir", () => {
       expect(response.result).toMatchObject({
         romeSession: { _romeSessionId: chat, _type: "action" },
       });
-      expect(acquired.at(-1)?.toolEnv?.ROME_CHAT_ID).toBe(chat);
-      expect(
-        acquired.at(-1)?.toolChatForSession?.({
-          key: { agentName: "coder", channelThreadKey: "coder:1" },
-          sessionId: "summoned-1",
-        }),
-      ).toBe(actionName === summonCall.actionName ? chat : "action:summoned-1:coder");
+      expect(acquired.at(-1)?.toolEnv?.ROME_CHAT_ID).toBeUndefined();
+      expect(acquired.at(-1)?.toolChatForSession?.(session)).toBe(
+        actionName === summonCall.actionName ? chat : "action:summoned-1:coder",
+      );
     }
     expect(acquired).toHaveLength(2);
   });

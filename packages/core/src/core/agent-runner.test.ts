@@ -935,7 +935,7 @@ describe("AgentRunner", () => {
           name: "researcher: Parent",
           agentName: "researcher",
         });
-        const { manager, turns, see } = await resumedSession(testDb.db, "child-chat");
+        const { manager, turns, session, see } = await resumedSession(testDb.db, "child-chat");
         const runner = new AgentRunner(manager, agentLoader, repo);
 
         see(
@@ -945,12 +945,9 @@ describe("AgentRunner", () => {
         );
 
         expect(turns).toEqual([{ romeSessionId: "child-chat", romeSessionType: "subagent" }]);
-        expect(manager.resume).toHaveBeenCalledWith(
-          expect.anything(),
-          expect.objectContaining({
-            toolEnv: expect.objectContaining({ ROME_CHAT_ID: "child-chat" }),
-          }),
-        );
+        const [ref, opening] = rs.mocked(manager.resume).mock.calls[0]!;
+        expect(ref.id).toBe("agent-session");
+        expect(opening?.toolChatForSession?.(session)).toBe("child-chat");
         const roles = (await repo.getMessages("child-chat")).map((m) => m.role);
         expect(roles).toContain("user");
       } finally {

@@ -51,7 +51,6 @@ export interface SessionOpeningDeps {
 export type SessionOpeningFor = (
   continuityKey: string,
   threadContext?: ThreadContext,
-  chatId?: string,
 ) => Promise<
   Required<Pick<SessionOpening, "drawsCards" | "takesWakeUps" | "toolEnv" | "spanAttributes">>
 >;
@@ -63,7 +62,7 @@ export type SessionOpeningFor = (
  * falls back to the channel the continuity key names.
  */
 export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
-  return async (continuityKey, threadContext, chatId) => {
+  return async (continuityKey, threadContext) => {
     const keyChannel = sessionKeyChannel(continuityKey);
     const openingChannel = threadContext?.channel ?? keyChannel;
     if (keyChannel && openingChannel !== keyChannel && deps.channelSurface(keyChannel) !== null) {
@@ -82,8 +81,7 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
       // never leaks in.
       toolEnv: {
         ROME_CHANNEL: keyChannel,
-        ROME_CHAT_ID:
-          chatId ?? threadContext?.romeSessionId ?? webchatConversationOfKey(continuityKey),
+        ROME_CHAT_ID: threadContext?.romeSessionId ?? webchatConversationOfKey(continuityKey),
       },
       spanAttributes: keyChannel ? { "channel.name": keyChannel } : {},
     };

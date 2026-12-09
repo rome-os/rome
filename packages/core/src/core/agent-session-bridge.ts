@@ -30,7 +30,6 @@ import {
   AgentTraceRecorder,
   recordAgentTraceBestEffort,
   conversationForTurn,
-  resolveRomeSessionId,
   shouldPersistAgentTrace,
 } from "./agent-trace-recorder.js";
 import {
@@ -41,7 +40,7 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
-import { findSessionChat, openedInChat, withRomeSession } from "./session-conversation.js";
+import { openedInChat, withRomeSession } from "./session-conversation.js";
 
 const log = createLogger("agent-session-bridge");
 
@@ -187,14 +186,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           const openedKey = req.sessionId
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
-          const chat =
-            namedChat ??
-            sessionInit.threadContext?.romeSessionId ??
-            (req.sessionId
-              ? (await findSessionChat(this.webchatRepo, req.sessionId))?.id
-              : undefined) ??
-            resolveRomeSessionId(turnContext);
-          const stated = await this.openingFor(openedKey ?? "", sessionInit.threadContext, chat);
+          const stated = await this.openingFor(openedKey ?? "", sessionInit.threadContext);
           const opening = {
             ...sessionInit,
             // Stated here, never taken from the worker's request.

@@ -39,7 +39,11 @@ describe("sessionOpeningFor", () => {
         threadId: "123",
         romeSessionId: "member-chat",
       }),
-      openingFor("action:key", undefined, "named-chat"),
+      openingFor("webchat:fallback", {
+        channel: "webchat",
+        threadId: "fallback",
+        romeSessionId: "named-chat",
+      }),
       openingFor("action:key"),
     ]);
     expect(openings.map(({ toolEnv }) => toolEnv.ROME_CHAT_ID)).toEqual([

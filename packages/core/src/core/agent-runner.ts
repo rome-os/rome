@@ -234,18 +234,12 @@ export class AgentRunner {
     const openedKey = explicitSessionId
       ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
       : requestedChannelThreadKey;
-    const chat =
-      params.romeSessionId ??
-      threadContext?.romeSessionId ??
-      (explicitSessionId
-        ? (await findSessionChat(this.webchatRepo, explicitSessionId))?.id
-        : undefined);
     const conversationOf = conversationForTurn(this.webchatRepo, {
       romeSessionId: params.romeSessionId,
       threadContext,
     });
     const opening = {
-      ...(await this.openingFor(openedKey ?? "", threadContext, chat)),
+      ...(await this.openingFor(openedKey ?? "", threadContext)),
       toolChatForSession: (session: Pick<AgentSession, "key" | "sessionId">) =>
         conversationOf(session).toolChatId,
       kind: threadContext ? ("conversation" as const) : ("action" as const),
