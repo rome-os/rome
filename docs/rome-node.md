@@ -1090,11 +1090,17 @@ replacement connection.
 ## Screen control on macOS
 
 Window commands run only from a Rome instance. On every platform,
-`rome-node auth --server` sets up the instance caller. A CLI configured with
-a pasted communication token omits window commands from help and returns
-`unavailable` if asked to run one. The [Computer Use design](design/computer-use.md)
-describes window ownership, capture and access. The browser extension's
-`computer_use` connection serves browser profiles separately.
+`rome-node auth --server` sets up the instance caller. The caller daemon checks
+the credential it uses, so the CLI, the JavaScript client and `device describe`
+agree. With a pasted communication token, help and `device describe` omit the
+window commands, and running one returns `unavailable` without reaching the
+device. If an older `rome-node auth --server` saved the token, the first window
+command checks it once with `ROME_INSTANCE_TOKEN` from the environment and marks
+it as the instance's.
+
+The [Computer Use design](design/computer-use.md) describes window ownership,
+capture and access. The browser extension's `computer_use` connection serves
+browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability and read the arguments it accepts.

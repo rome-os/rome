@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { WebSocketServer } from "ws";
@@ -42,6 +42,8 @@ async function freePort() {
 async function fixture(
   dropReply = false,
   reply?: (action: string, args: Record<string, unknown>) => unknown,
+  /** `instance: false` saves the token unmarked, as a person or an older rome-node does. */
+  caller: { instance?: boolean; role?: "owner" | "visitor" } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "rome-node-shared-"));
   cleanup.push(() =>
@@ -56,6 +58,7 @@ async function fixture(
   const sockets = new WebSocketServer({ server: gateway });
   let connections = 0;
   let requests = 0;
+  const actions: string[] = [];
   sockets.on("connection", (socket, request) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
       socket.close(4001);
@@ -65,6 +68,7 @@ async function fixture(
     socket.on("message", (data) => {
       requests++;
       const request = JSON.parse(data.toString());
+      actions.push(request.payload.action);
       if (dropReply) {
         socket.close(4001);
         return;
@@ -90,9 +94,16 @@ async function fixture(
   });
   const address = gateway.address();
   if (!address || typeof address === "string") throw new Error("Missing Gateway address");
+  const instanceToken = "romeinst_test";
   const cloud = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    if (req.headers.authorization !== `Bearer ${token}`) res.writeHead(401).end("{}");
+    if (req.url === "/api/instance/whoami") {
+      if (req.headers.authorization === `Bearer ${instanceToken}`)
+        res.end(JSON.stringify({ instanceId: "inst-1" }));
+      else res.writeHead(401).end("{}");
+    } else if (req.headers.authorization !== `Bearer ${token}`) res.writeHead(401).end("{}");
+    else if (req.url === "/v1/instances")
+      res.end(JSON.stringify({ items: [{ id: "inst-1", role: caller.role ?? "owner" }] }));
     else if (req.url === "/v1/gateway/config")
       res.end(JSON.stringify({ gatewayUrl: `ws://127.0.0.1:${address.port}` }));
     else res.end(JSON.stringify({ items: [{ id: "target" }] }));
@@ -106,11 +117,11 @@ async function fixture(
   await writePrivateJson(join(root, "caller.json"), {
     cloudUrl: `http://127.0.0.1:${cloudAddress.port}`,
     token,
-    instance: true,
+    ...(caller.instance !== false && { instance: true }),
   });
   cleanup.push(() => stopDaemon(config));
 
-  function run(args: string[]) {
+  function run(args: string[], env: NodeJS.ProcessEnv = {}) {
     return new Promise<{ code: number | null; stdout: string; stderr: string }>(
       (resolve, reject) => {
         const child = spawn(process.execPath, args, {
@@ -120,6 +131,7 @@ async function fixture(
             ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
             ROME_NODE_CONFIG_DIR: root,
             ROME_NODE_DAEMON_PORT: String(port),
+            ...env,
           },
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
@@ -148,6 +160,9 @@ async function fixture(
     );
   }
   const cli = (...args: string[]) => run([resolve("bin/rome-node.js"), ...args]);
+  /** Runs the CLI as an instance does, with its instance token in the environment. */
+  const instanceCli = (...args: string[]) =>
+    run([resolve("bin/rome-node.js"), ...args], { ROME_INSTANCE_TOKEN: instanceToken });
   const api = (body: string) =>
     run([
       "--input-type=module",
@@ -186,7 +201,18 @@ async function fixture(
     });
     return { events, child, exited };
   }
-  return { config, cli, api, watch, connections: () => connections, requests: () => requests };
+  return {
+    config,
+    root,
+    token,
+    cli,
+    instanceCli,
+    api,
+    watch,
+    connections: () => connections,
+    requests: () => requests,
+    actions: () => actions,
+  };
 }
 
 async function until(predicate: () => boolean) {
@@ -417,6 +443,116 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       devices: [{ id: "target", status: "connected" }],
     });
     expect(f.connections()).toBe(2);
+  }, 30000);
+
+  const info = {
+    type: "response",
+    ok: true,
+    result: {
+      name: "Mac",
+      actions: ["system.info", "exec", "computer.windows", "computer.bind"],
+      usage: { "computer.windows": "{application?}", "computer.bind": "{window}" },
+      capabilities: [{ id: "computer_use", state: "on" }],
+      transferVersion: 1,
+    },
+  };
+  const deviceInfo = (action: string) => (action === "system.info" ? info : undefined);
+  const describeAndRun = `
+    console.log(JSON.stringify(await client.describe('target')));
+    console.log(JSON.stringify(await client.run('target', 'computer.windows')));
+  `;
+  // The Gateway stand-in answers only JSON, so only a refused binary call can run here.
+  const refusedBinary = `
+    const binary = await client.runBinary('7c9e6679-7425-40de-944b-e07fc1f90ae7', 'computer.observe', { session: 's1', screenshot: true });
+    console.log(JSON.stringify(binary.response));
+  `;
+  const lines = (stdout: string) =>
+    stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+  it("keeps window operations from a personal caller in the daemon for the JS client and the CLI", async () => {
+    const f = await fixture(false, deviceInfo, { instance: false });
+    const api = await f.api(describeAndRun + refusedBinary);
+    expect(api.code, api.stderr).toBe(0);
+    const [described, run, binary] = lines(api.stdout);
+    expect(described).toEqual({
+      ...info,
+      result: {
+        name: "Mac",
+        actions: ["system.info", "exec"],
+        capabilities: [],
+        transferVersion: 1,
+      },
+    });
+    for (const refusal of [run, binary])
+      expect(refusal).toMatchObject({
+        ok: false,
+        error: {
+          code: "computer_use_local_caller",
+          kind: "unavailable",
+          message: expect.stringContaining("auth --server"),
+        },
+      });
+    const cli = await f.cli("device", "describe", "target");
+    expect(cli.code).toBe(0);
+    expect(JSON.parse(cli.stdout)).toEqual(described);
+    expect(f.actions()).toEqual(["system.info", "system.info"]);
+  }, 30000);
+
+  it("offers window operations to an instance caller and sends them to the device", async () => {
+    const f = await fixture(false, deviceInfo);
+    const api = await f.api(describeAndRun);
+    expect(api.code, api.stderr).toBe(0);
+    const [described, run] = lines(api.stdout);
+    expect(described).toEqual(info);
+    expect(run).toMatchObject({ ok: true, result: { action: "computer.windows" } });
+    expect(f.actions()).toEqual(["system.info", "computer.windows"]);
+  }, 30000);
+
+  it("marks an older instance caller from the CLI and lets the running daemon accept it", async () => {
+    const f = await fixture(false, deviceInfo, { instance: false });
+    const saved = JSON.parse(await readFile(join(f.root, "caller.json"), "utf8"));
+    const before = await f.api(describeAndRun);
+    expect(lines(before.stdout)[1]).toMatchObject({ error: { code: "computer_use_local_caller" } });
+    const daemon = JSON.parse((await f.cli("daemon", "status")).stdout);
+    expect(daemon).toMatchObject({ running: true });
+    const refused = await f.cli("device", "run", "target", "computer.windows");
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stderr).error).toMatchObject({
+      code: "computer_use_local_caller",
+      message: expect.stringContaining("ROME_INSTANCE_TOKEN"),
+    });
+    const migrated = await f.instanceCli("device", "run", "target", "computer.windows");
+    expect(migrated.code, migrated.stderr).toBe(0);
+    expect(JSON.parse(migrated.stdout)).toMatchObject({
+      ok: true,
+      result: { action: "computer.windows" },
+    });
+    expect(JSON.parse(await readFile(join(f.root, "caller.json"), "utf8"))).toEqual({
+      ...saved,
+      instance: true,
+    });
+    expect(JSON.parse((await f.cli("daemon", "status")).stdout)).toEqual(daemon);
+    const after = await f.api(describeAndRun);
+    expect(lines(after.stdout)).toEqual([info, expect.objectContaining({ ok: true })]);
+    expect(f.actions()).toEqual([
+      "system.info",
+      "computer.windows",
+      "system.info",
+      "computer.windows",
+    ]);
+  }, 30000);
+
+  it("keeps refusing a personal token that the instance's owner does not hold", async () => {
+    const f = await fixture(false, deviceInfo, { instance: false, role: "visitor" });
+    const saved = await readFile(join(f.root, "caller.json"), "utf8");
+    const result = await f.instanceCli("device", "run", "target", "computer.windows");
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stderr).error).toMatchObject({ code: "computer_use_local_caller" });
+    expect(await readFile(join(f.root, "caller.json"), "utf8")).toBe(saved);
+    expect(f.actions()).toEqual([]);
   }, 30000);
 
   it("returns unknown_outcome without replay when Gateway drops the response", async () => {

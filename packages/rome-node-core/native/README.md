@@ -111,7 +111,7 @@ The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
 
-The CLI offers window actions only to callers configured by a Rome instance.
+Rome Node offers window actions only to callers configured by a Rome instance.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,

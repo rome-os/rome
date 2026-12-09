@@ -28,7 +28,7 @@
 
 ## Behavior at the edges
 
-1. **Window actions run only from a Rome instance.** Rome Node shows the window commands to callers configured with `auth --server`. Any chat of that instance can hold a session, including a member's chat.
+1. **Window actions run only from a Rome instance.** The Rome Node caller daemon offers the window commands only when the credential it uses comes from `auth --server`. The CLI, the JavaScript client and `device describe` all go through that daemon. Any chat of that instance can hold a session, including a member's chat.
 2. **The device actions in Core direct agents to the Rome Node command for window control.** The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
 5. **Listing windows distinguishes free windows, this chat's windows and other callers' windows.** Binding the same window twice from one chat returns the same session.

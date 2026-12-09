@@ -6,7 +6,8 @@ type Kind = "interrupted" | "stale" | "blocked" | "unavailable";
 const unavailable: Record<string, string> = {
   computer_use_off:
     "Ask the person to turn on Computer Use on the Mac and continue in chat until it is available.",
-  computer_use_local_caller: "Window actions run only from a Rome instance.",
+  computer_use_local_caller:
+    "Window actions run only from a Rome instance. On an instance set up by an older rome-node, run rome-node auth --server once with ROME_INSTANCE_TOKEN set.",
   computer_use_unsupported_platform: "Choose a Mac with Computer Use enabled.",
   computer_use_helper_missing:
     "Ask the person to install the signed Rome Computer Use helper on the Mac.",

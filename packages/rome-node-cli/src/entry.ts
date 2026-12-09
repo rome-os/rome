@@ -20,6 +20,7 @@ import {
   daemonStatus,
   startDaemon,
   stopDaemon,
+  type NodeConfig,
 } from "@rome-os/node-core/client";
 import { commandHelp } from "./help.js";
 import { copyRequest } from "./copy.js";
@@ -100,6 +101,24 @@ async function withShutdown(run: (signal: AbortSignal) => Promise<void>): Promis
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
   }
+}
+
+/**
+ * Whether the saved caller is an instance's. A fixed token saved before instance callers were
+ * marked is checked with ROME_INSTANCE_TOKEN, as `auth --server` does, and marked when Cloud
+ * confirms both belong to the instance's owner. A running daemon accepts it from then on.
+ */
+async function instanceCaller(config: NodeConfig): Promise<boolean> {
+  const credential = await readOptionalCallerCredential(config);
+  if (credential?.instance) return true;
+  const instanceToken = process.env.ROME_INSTANCE_TOKEN?.trim();
+  if (!credential?.token || !instanceToken) return false;
+  try {
+    await authorizeServer(credential.cloudUrl, instanceToken, config);
+  } catch {
+    return false;
+  }
+  return (await readOptionalCallerCredential(config))?.instance === true;
 }
 
 async function main(): Promise<void> {
@@ -493,8 +512,7 @@ async function main(): Promise<void> {
     output.write(JSON.stringify(response) + "\n");
     process.exitCode = 1;
   }
-  if (computer && !(await readOptionalCallerCredential(config))?.instance)
-    return refuse("computer_use_local_caller");
+  if (computer && !(await instanceCaller(config))) return refuse("computer_use_local_caller");
   if (!listing && !validId(deviceId)) {
     if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
     throw new Error("Invalid device ID.");
