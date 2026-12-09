@@ -9,18 +9,16 @@ import {
   findInstalledHelper,
   launchPermissionSetup,
   RELEASE_SIGNING_REQUIREMENT,
+  stageComputerUseHelper,
   stagedHelperPath,
+  type PublishBundle,
+  type StagingOptions,
 } from "@rome-os/node-core/host";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { shell } from "electron";
 import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual" };
 import { createComputerUseSettings } from "./computer-use-settings";
-import {
-  createStagedComputerUseHelper,
-  stageComputerUseHelper,
-  type PublishBundle,
-  type StagingOptions,
-} from "./computer-use-staging";
+import { createStagedComputerUseHelper } from "./computer-use-staging";
 
 rs.mock("electron", () => ({ shell: { openExternal: rs.fn(), showItemInFolder: rs.fn() } }));
 rs.mock("@rome-os/node-core/host", () => ({
@@ -55,8 +53,8 @@ async function bundle(path: string, signature = hash, info = version) {
   await fs.writeFile(join(path, plist), JSON.stringify(info), { mode: 0o600 });
 }
 
-// Linux CI exercises staging with standard rename while macOS exercises the real renameatx_np binding.
-const linuxPublish: PublishBundle = (source, destination, replace) => {
+// Fixture bundles have no executable that can publish an upgrade.
+const publishFixture: PublishBundle = (source, destination, replace) => {
   if (replace) renameSync(destination, join(dirname(source), "previous"));
   else if (lstatSync(destination, { throwIfNoEntry: false })) {
     throw new Error("destination exists");
@@ -90,7 +88,7 @@ function fixture() {
     templatePath,
     homeDir: home,
     platform: "darwin" as const,
-    publish: process.platform === "darwin" ? undefined : linuxPublish,
+    publish: publishFixture,
     execFile,
     log,
   };
@@ -166,7 +164,7 @@ it("stages into ~/.rome-computer-use, coalesces calls, repairs modes on cache hi
 it("stages a legacy helper without Assets.car and makes icon.icns readable", async () => {
   await fs.unlink(join(templatePath, assets));
 
-  await expect(stageComputerUseHelper(fixture())).resolves.toBe(true);
+  await expect(stageComputerUseHelper({ ...fixture(), publish: undefined })).resolves.toBe(true);
 
   expect((await fs.lstat(join(stagedPath, icon))).mode & 0o777).toBe(0o644);
 });
@@ -286,26 +284,14 @@ it("replaces a matching staged helper when an internal entry cannot be repaired 
       return info;
     },
   };
-  const basePublish = options.publish;
-  const publish: PublishBundle | undefined = basePublish
-    ? async (src, dst, replace) => {
-        await basePublish(src, dst, replace);
-        replaced = true;
-      }
-    : undefined;
   const helper = createStagedComputerUseHelper({
     ...options,
     stagedPath,
     fs: stagedFs,
-    ...(publish
-      ? { publish }
-      : {
-          execFile: async (tool, args, opts) => {
-            const res = await options.execFile(tool, args, opts);
-            if (tool === "/usr/bin/ditto") replaced = true;
-            return res;
-          },
-        }),
+    publish(source, destination, replace) {
+      publishFixture(source, destination, replace);
+      replaced = true;
+    },
   });
   expect(await helper.ensureHelper({ force: true })).toBe(true);
   expect(options.execFile.mock.calls.filter(([tool]) => tool === "/usr/bin/ditto")).toHaveLength(2);
