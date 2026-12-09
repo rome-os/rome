@@ -652,7 +652,8 @@ final class Windows: @unchecked Sendable {
     func response(to request: Request) throws -> Data {
         try request.validateWindowFields()
         let args = request.params
-        return try bindings.serve(startedAt: request.startedAt ?? ProcessInfo.processInfo.systemUptime) {
+        let startedAt = request.startedAt ?? ProcessInfo.processInfo.systemUptime
+        return try bindings.serve(startedAt: startedAt) {
             var result: [String: Any] = [:]
             var image: Wire.Image?
             var created: String?
@@ -672,7 +673,8 @@ final class Windows: @unchecked Sendable {
             case "act":
                 guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
                 try requireOwner(request.owner, binding: id)
-                (result, image) = try batch(id, steps: steps, observe: args.observe, budgetMs: request.budgetMs ?? 9_500)
+                (result, image) = try batch(id, steps: steps, observe: args.observe,
+                                            deadline: startedAt + Double(request.budgetMs ?? 9_500) / 1000)
             default: throw Failure("method_unavailable")
             }
             return .init(frame: try Wire.reply(request.id, result: result, image: image), created: created)
@@ -1456,8 +1458,8 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, budgetMs: Int) throws -> ([String: Any], Wire.Image?) {
-        actionDeadline = ProcessInfo.processInfo.systemUptime + Double(budgetMs) / 1000
+    func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, deadline: TimeInterval) throws -> ([String: Any], Wire.Image?) {
+        actionDeadline = deadline
         defer { actionDeadline = .infinity }
         _ = try resume(id)
         try ActionStep.run(steps) { step in

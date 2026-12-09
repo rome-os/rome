@@ -21,7 +21,7 @@
 ## Constraints
 
 - **One window belongs to at most one session.** A chat can hold several windows, and other chats can work on different windows at the same time.
-- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act.
+- **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. Time spent waiting for the host or the shared helper counts toward the window call’s 45-second budget.
 - **Reading a window or sending input requires a running capture of that window.** Each session keeps its own capture running until the session ends or a capture end stops it. The next call on the session starts the capture again before it reads or acts. Tests cover the capture requirement. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
 - **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Browsers are ordinary apps.

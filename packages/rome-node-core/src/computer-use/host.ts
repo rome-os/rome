@@ -37,6 +37,7 @@ import {
 const IDLE_MS = 3 * 60_000;
 const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
+const CALL_TIMEOUT_MS = 45_000;
 const STARTUP_TIMEOUT_MS = 8000;
 const empty = new Uint8Array();
 
@@ -116,7 +117,6 @@ interface HostDeps extends HelperOptions {
 interface Helper {
   /** Why the helper connection dropped while a call ran. That call answers `interrupted`. */
   interruption?: Interruption;
-  idleSince?: number;
   bridge: Bridge;
   appPath: string;
   access: HelperAccess;
@@ -212,10 +212,14 @@ export class ComputerUseHost {
   private readonly operations = {
     "computer.windows": {
       usage: "{application?}. List windows, optionally filtered by application.",
-      run: async (input, _binary, owner, _deadline, onTimeout) => {
+      run: async (input, _binary, owner, deadline, onTimeout) => {
         const args = requestParams("windows", input);
         return this.call(true, async (helper) => {
-          const { windows } = await helper.bridge.windows(args?.application, { owner, onTimeout });
+          const { windows } = await helper.bridge.windows(args?.application, {
+            owner,
+            onTimeout,
+            timeoutMs: this.remaining(deadline),
+          });
           this.check(helper);
           return success({
             windows: windows.map(({ binding, ownership, ...window }) => {
@@ -235,7 +239,7 @@ export class ComputerUseHost {
     "computer.bind": {
       usage:
         "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
-      run: async (input, _binary, owner, _deadline, onTimeout, deliver) => {
+      run: async (input, _binary, owner, deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
         return this.call(true, async (helper) => {
           const previousId = this.windowSessions.get(window);
@@ -243,7 +247,11 @@ export class ComputerUseHost {
           if (!previous && this.sessions.size >= MAX_SESSIONS)
             throw new ComputerUseError("too_many_sessions");
           // The helper revalidates the process and AX root even when the window number is known.
-          const bound = await helper.bridge.bind(window, { owner, onTimeout });
+          const bound = await helper.bridge.bind(window, {
+            owner,
+            onTimeout,
+            timeoutMs: this.remaining(deadline),
+          });
           this.check(helper);
           if (previous && previousId) {
             if (previous.binding === bound.binding) {
@@ -268,11 +276,12 @@ export class ComputerUseHost {
     },
     "computer.unbind": {
       usage: "{session}. Close the session when you are done with its window.",
-      run: async (input, _binary, owner, _deadline, onTimeout) => {
+      run: async (input, _binary, owner, deadline, onTimeout) => {
         const { binding: id } = sessionParams("unbind", input);
+        this.session(id, owner);
         return this.call(false, async (helper) => {
           const session = this.session(id, owner);
-          await this.releaseSession(helper, id, session, onTimeout);
+          await this.releaseSession(helper, id, session, onTimeout, deadline);
           return success({ session: id, released: true });
         });
       },
@@ -282,8 +291,9 @@ export class ComputerUseHost {
         "{session, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
         "Act on the refs of the latest observe. " +
         "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
-      run: async (input, binary, owner, _deadline, onTimeout) => {
+      run: async (input, binary, owner, deadline, onTimeout) => {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
+        this.session(id, owner);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
@@ -292,6 +302,7 @@ export class ComputerUseHost {
               binding: _,
               ...observation
             } = await helper.bridge.observe(session.binding, {
+              timeoutMs: this.remaining(deadline),
               element,
               screenshot,
               owner,
@@ -315,11 +326,12 @@ export class ComputerUseHost {
         "When the window is occluded or an action outcome is unknown, observe before deciding what to do next.",
       run: async (input, binary, owner, deadline, onTimeout) => {
         const { binding: id, ...action } = sessionParams("act", input);
+        this.session(id, owner);
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
           return failure("screenshot_requires_binary");
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
-            const remaining = Math.floor(deadline - this.deps.now());
+            const remaining = this.remaining(deadline);
             if (remaining <= 500) return failure("request_timeout");
             const {
               binding: _,
@@ -398,7 +410,7 @@ export class ComputerUseHost {
     args: unknown,
     body?: Uint8Array,
   ): PreparedOperation | undefined {
-    const deadline = this.deps.now() + 45_000;
+    const deadline = this.deps.now() + CALL_TIMEOUT_MS;
     if (!Object.hasOwn(this.operations, action)) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     const connection = this.connection;
@@ -471,14 +483,25 @@ export class ComputerUseHost {
     return work;
   }
 
+  private remaining(deadline: number): number {
+    const ms = Math.ceil(deadline - this.deps.now());
+    if (ms <= 0) throw new ComputerUseError("request_timeout");
+    return ms;
+  }
+
   private async releaseSession(
     helper: Helper,
     id: string,
     session: Session,
     onTimeout: (error: ComputerUseError) => void,
+    deadline?: number,
   ): Promise<void> {
     try {
-      await helper.bridge.unbind(session.binding, { owner: session.owner, onTimeout });
+      await helper.bridge.unbind(session.binding, {
+        owner: session.owner,
+        onTimeout,
+        timeoutMs: deadline === undefined ? undefined : this.remaining(deadline),
+      });
     } catch (cause) {
       if (!endedBinding.has(errorCode(cause))) throw cause;
     }
@@ -697,13 +720,16 @@ export class ComputerUseHost {
         }
         const helper = this.helper;
         if (!helper) return;
+        const firstAttempt = !session.expired;
         session.expired = true;
         try {
           // No caller awaits the deadline. Keep the slot until the helper acknowledges the unbind.
           await this.releaseSession(helper, id, session, () => {});
         } catch {
-          if (this.sessions.get(id) === session)
-            session.timer = setTimeout(expire, this.deps.idleMs).unref();
+          if (this.sessions.get(id) !== session) return;
+          // One prompt retry frees the window for every host after a transient failure.
+          if (firstAttempt) expire();
+          else session.timer = setTimeout(expire, this.deps.idleMs).unref();
         }
       });
     };
@@ -724,20 +750,14 @@ export class ComputerUseHost {
     if (!helper) return;
     clearTimeout(helper.timer);
     helper.timer = undefined;
-    if (this.sessions.size > 0) {
-      helper.idleSince = undefined;
-      return;
-    }
-    helper.idleSince ??= this.deps.now();
-    const remaining = helper.idleSince + this.deps.idleMs - this.deps.now();
-    helper.timer = setTimeout(
-      () => {
-        void this.onHelper(async () => {
-          if (this.helper === helper && this.sessions.size === 0) this.closeHelper();
-        });
-      },
-      Math.max(0, Math.ceil(remaining)),
-    ).unref();
+    if (this.sessions.size > 0) return;
+    const timer = setTimeout(() => {
+      void this.onHelper(async () => {
+        if (this.helper === helper && helper.timer === timer && this.sessions.size === 0)
+          this.closeHelper();
+      });
+    }, this.deps.idleMs).unref();
+    helper.timer = timer;
   }
 
   /**

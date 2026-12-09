@@ -341,6 +341,7 @@ final class HelperHub: @unchecked Sendable {
                     let execution = try lock.withLock({ permissions })?.execution(for: request.method)
                     guard windowCalls else { throw Failure("desktop_disabled") }
                     try link.live()
+                    try request.validateWindowFields()
                     let scoped = try scope(body, owner: "\(link.id):\(request.owner ?? "")")
                     try admission.begin()
                     enqueue(scoped, request: request, from: link, execution: execution)
@@ -368,9 +369,10 @@ final class HelperHub: @unchecked Sendable {
 
     /// Stamps a window call with the moment the worker takes it. A capture end after that
     /// moment interrupts the call, whether it runs here or in the approved process.
-    private func claimed(_ body: Data) -> Data {
+    private func claimed(_ body: Data, startedAt: TimeInterval, budgetMs: Int? = nil) -> Data {
         guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return body }
-        object["startedAt"] = ProcessInfo.processInfo.systemUptime
+        object["startedAt"] = startedAt
+        if let budgetMs { object["budgetMs"] = budgetMs }
         return (try? JSONSerialization.data(withJSONObject: object)) ?? body
     }
 
@@ -391,11 +393,13 @@ final class HelperHub: @unchecked Sendable {
 
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?) {
         guard let wait = request.queueWaitMs else {
-            worker.async { [self] in perform(claimed(body), from: link, execution: execution) }
+            worker.async { [self] in perform(claimed(body, startedAt: ProcessInfo.processInfo.systemUptime), from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
-        let deadline = DispatchTime.now() + .milliseconds(wait)
+        let queuedAt = ProcessInfo.processInfo.systemUptime
+        let budget = request.method == "act" ? request.budgetMs ?? 9_500 : nil
+        let deadline = DispatchTime.now() + .milliseconds(min(wait, budget ?? wait))
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         let refuse: @Sendable () -> Void = {
             try? link.connection.send(Wire.failure(request.id, "queue_timeout"))
@@ -408,7 +412,10 @@ final class HelperHub: @unchecked Sendable {
             guard slot.claim() else { admission.finish(); return }
             guard DispatchTime.now() < deadline else { refuse(); admission.finish(); return }
             // The call runs from here, before its host hears `started`.
-            let body = claimed(body)
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            let remaining = budget.map { $0 - Int(ceil((startedAt - queuedAt) * 1000)) }
+            if let remaining, remaining <= 0 { refuse(); admission.finish(); return }
+            let body = claimed(body, startedAt: startedAt, budgetMs: remaining)
             do {
                 try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
             } catch { admission.finish(); return }

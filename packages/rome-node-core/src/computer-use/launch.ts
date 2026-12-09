@@ -23,7 +23,7 @@ import { ComputerUseError } from "./protocol.js";
 import { APP_NAME, stagedHelperPath } from "./shared-helper.js";
 export { APP_NAME, stagedHelperPath } from "./shared-helper.js";
 
-export const MIN_AGENT_BUILD = 8;
+export const MIN_AGENT_BUILD = 9;
 const EXECUTABLE = "Contents/MacOS/RomeComputerUse";
 export const RELEASE_SIGNING_REQUIREMENT =
   'anchor apple generic and identifier "com.rome.computer-use" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "4YWXB26F39"';

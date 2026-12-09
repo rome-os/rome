@@ -268,7 +268,8 @@ final class SessionPermissions: @unchecked Sendable {
             } else if let after = request.params?.afterRevision {
                 guard after > 0, after <= revision else { throw Failure("invalid_request") }
                 if after == revision {
-                    guard waiters[watcher] == nil else { throw Failure("invalid_request") }
+                    // A host can renew a long poll after its local timeout. Finish the old request on its own id.
+                    try waiters[watcher]?(result)
                     waiters[watcher] = { try connection.send(Wire.reply(request.id, result: $0)) }
                     return
                 }

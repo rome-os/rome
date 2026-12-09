@@ -18,7 +18,7 @@ import {
 
 const MAX_UNANSWERED_REQUESTS = 256;
 const HELPER_REPLY_GRACE_MS = 2_000;
-const QUEUE_WAIT_MS = 60_000;
+const MAX_QUEUE_WAIT_MS = 60_000;
 const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {
@@ -376,7 +376,7 @@ export class ComputerUseBridge {
     const queued = ["windows", "bind", "unbind", "observe", "act"].includes(method);
     const frame = encodeFrame({
       ...request,
-      ...(queued && { queueWaitMs: QUEUE_WAIT_MS }),
+      ...(queued && { queueWaitMs: Math.min(timeoutMs, MAX_QUEUE_WAIT_MS) }),
       ...(method === "act" && {
         includeOccluder: true,
         budgetMs: options?.budgetMs ?? Math.max(1, timeoutMs - 500),
@@ -389,27 +389,13 @@ export class ComputerUseBridge {
       let timer: NodeJS.Timeout | undefined;
       let hardDeadline: NodeJS.Timeout | undefined;
       let started = false;
-      const startTimers = () => {
-        started = true;
-        timer = setTimeout(() => {
-          const error = unanswered(new ComputerUseError("request_timeout"));
-          if (options?.onTimeout) options.onTimeout(error);
-          else pending.finish?.(error);
-        }, timeoutMs);
-        if (options?.onTimeout) {
-          hardDeadline = setTimeout(
-            () => this.#disconnect(new ComputerUseError("request_timeout")),
-            Math.min(timeoutMs + HELPER_REPLY_GRACE_MS, 0x7fffffff),
-          );
-        }
-      };
       const pending: PendingRequest & { finish?: (reply: Reply<M> | ComputerUseError) => void } = {
         receiveMetadata: (message) => {
           if (message.event === "started") {
             if (!queued || started || message.v !== 1 || Object.keys(message).length !== 3)
               throw new ComputerUseError("invalid_frame");
             return () => {
-              if (pending.finish) startTimers();
+              started = true;
             };
           }
           const response = parseResponse(message, method);
@@ -446,7 +432,18 @@ export class ComputerUseBridge {
         else resolve(reply);
       };
 
-      if (!queued) startTimers();
+      timer = setTimeout(() => {
+        const error = new ComputerUseError("request_timeout");
+        if (options?.onTimeout) options.onTimeout(unanswered(error));
+        else if (queued && !started) this.#disconnect(error);
+        else pending.finish?.(unanswered(error));
+      }, timeoutMs);
+      if (options?.onTimeout) {
+        hardDeadline = setTimeout(
+          () => this.#disconnect(new ComputerUseError("request_timeout")),
+          Math.min(timeoutMs + HELPER_REPLY_GRACE_MS, 0x7fffffff),
+        );
+      }
       this.#requests.set(id, pending);
       try {
         this.socket.write(frame);

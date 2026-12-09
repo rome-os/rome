@@ -595,6 +595,36 @@ it("opens the setup guide when a grant disappears during an action and preserves
   expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
 });
 
+it("returns stale for revoked sessions without reopening the permission guide", async () => {
+  const helper = fakeHelper();
+  let revoke!: (access: Results["access_status"]) => void;
+  helper.accessStatus.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        revoke = resolve;
+      }),
+  );
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  revoke({
+    status: "needs_system_permission",
+    revision: 2,
+    missing: ["accessibility"],
+    guideOpened: false,
+  });
+  await settle();
+  for (const [operation, args] of [
+    ["computer.observe", { session }],
+    ["computer.act", input(session)],
+    ["computer.unbind", { session }],
+  ] as const)
+    expect(await f.json(operation, args)).toMatchObject({
+      error: { kind: "stale", code: "session_expired" },
+    });
+  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+});
+
 it("names missing permissions and brings the guide back for a call that starts work", async () => {
   const helper = fakeHelper();
   const missing: Results["access_status"] = {
@@ -1077,11 +1107,15 @@ it("retries an expired window's failed unbind without ending another chat's sess
     expect(await runHost(host, "computer.observe", { session: a, chat: "A" })).toMatchObject(
       error("session_expired"),
     );
-    expect(await runHost(host, "computer.bind", { window: 1, chat: "B" })).toMatchObject(
-      error("window_in_use"),
-    );
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
+    expect(await runHost(host, "computer.bind", { window: 1, chat: "B" })).toMatchObject({
+      ok: true,
+    });
     await rs.advanceTimersByTimeAsync(250);
     expect(await runHost(host, "computer.observe", { session: b, chat: "B" })).toMatchObject({
+      ok: true,
+    });
+    expect(await runHost(host, "computer.bind", { window: 1, chat: "B" })).toMatchObject({
       ok: true,
     });
     await rs.advanceTimersByTimeAsync(750);
@@ -1112,6 +1146,25 @@ it("expires an idle session even while the next call is held at its audit write"
     expect((await pending.run()).response).toMatchObject(error("session_expired"));
     pending.release();
   } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("keeps a listing-only helper until three minutes after the last listing", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    for (let i = 0; i < 3; i++) {
+      expect(await runHost(host, "computer.windows")).toMatchObject({ ok: true });
+      await rs.advanceTimersByTimeAsync(100_000);
+      expect(helper.closed).toBe(false);
+    }
+    await rs.advanceTimersByTimeAsync(80_000);
+    expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
     rs.useRealTimers();
   }
 });

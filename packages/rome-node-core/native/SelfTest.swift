@@ -3235,22 +3235,25 @@ final class SelfTest {
             defer { close(host[1]) }
             let connection = try Connection(fd: host[0], listener: listener, peer: peer, admission: admission)
 
-            func watch(after revision: Int) throws {
-                let frame = try Wire.frame(["v": 1, "id": "watch", "method": "access_status", "params": ["afterRevision": revision]])
+            func watch(after revision: Int, id: String = "watch") throws {
+                let frame = try Wire.frame(["v": 1, "id": id, "method": "access_status", "params": ["afterRevision": revision]])
                 try permissions.respond(Wire.request(Data(frame.dropFirst(8))), on: connection)
             }
 
-            func nextStatus() throws -> [String: Any] {
+            func nextStatus(id: String = "watch") throws -> [String: Any] {
                 var event = pollfd(fd: host[1], events: Int16(POLLIN), revents: 0)
                 try expect(poll(&event, 1, 3_000) > 0, "access status waiter receives an update")
                 let header = try readBytes(host[1], count: 8)
                 let (length, _) = try Wire.lengths(header, request: false)
                 let (reply, _) = try decode(header + readBytes(host[1], count: length))
-                try expect(reply["id"] as? String == "watch" && reply["ok"] as? Bool == true, "access status reply matches the waiter")
+                try expect(reply["id"] as? String == id && reply["ok"] as? Bool == true, "access status reply matches the waiter")
                 return try require(reply["result"] as? [String: Any], "access status result")
             }
 
+            try watch(after: 2, id: "timed-out")
             try watch(after: 2)
+            try expect(try nextStatus(id: "timed-out")["revision"] as? Int == 2,
+                       "a replacement subscription settles its predecessor")
             grants.withLock { $0 = .revoked }
             execution.stop()
             execution.waitForExit()
@@ -3562,6 +3565,7 @@ final class SelfTest {
         let waitingBeforeServe = DispatchSemaphore(value: 0)
         /// Runs on the worker as a binding is released, before the release commits.
         var whileReleasing: (() -> Void)?
+        var lastActBudget: Int?
         var bindDelay: useconds_t = 0
 
         init(worker: DispatchQueue) { self.worker = worker }
@@ -3645,6 +3649,7 @@ final class SelfTest {
                         throw Failure("binding_not_found")
                     }
                     if request.method == "act" {
+                        lastActBudget = request.budgetMs
                         let value = try resume(id)
                         if let hold = holdAction {
                             holdAction = nil
@@ -3822,6 +3827,9 @@ final class SelfTest {
                                           "params": ["window": window], "queueWaitMs": wait]))
             _ = try rpc(fd, "status")
         }
+        try sendBytes(second, Wire.frame(["v": 1, "id": "budget", "method": "act", "owner": "chat",
+                                          "params": ["binding": theirs, "steps": press], "queueWaitMs": 2_000, "budgetMs": 2_000]))
+        _ = try rpc(second, "status")
         try queue(idle, "expires", 100, window: 5)
         try queue(other, "first", 2_000, window: 5)
         try queue(second, "second", 2_000, window: 5)
@@ -3830,6 +3838,10 @@ final class SelfTest {
         try expect(try reply(other)["id"] as? String == "hold", "the running act finishes first")
         try expect(try reply(other)["event"] as? String == "started" && binding(reply(other)).isEmpty == false,
                    "the first live request gets its execution notice and the contested window")
+        try expect(try reply(second)["event"] as? String == "started" && reply(second)["ok"] as? Bool == true,
+                   "the queued act runs after its predecessor")
+        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_950 },
+                   "the worker passes only the remaining execution budget")
         try expect(try reply(second)["event"] as? String == "started" && code(reply(second)) == "window_in_use",
                    "the next host executes second and the expired request never takes the window")
         try expect(rpc(other, "act", ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,

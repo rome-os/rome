@@ -17,6 +17,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
+import { DeviceConnector } from "../connector.js";
+import type { ActionRequest } from "../actions.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
@@ -121,7 +123,7 @@ function mockHelper(
               instance,
               helperPid: process.pid,
               locale: "en",
-              build: Math.max(8, params.build ?? 0),
+              build: Math.max(9, params.build ?? 0),
               ...(params.includeAccess && { access }),
             });
             break;
@@ -198,7 +200,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
-    expect(bridge.build).toBe(8);
+    expect(bridge.build).toBe(9);
     expect(bridge.closed).toBe(false);
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
@@ -255,12 +257,13 @@ describe("Computer Use Unix socket bridge", () => {
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    for (const build of [3, 7]) {
+    const outdatedBuilds = [3, 7, 8];
+    for (const build of outdatedBuilds) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),
       ).rejects.toMatchObject({ code: "unsupported_version" });
     }
-    expect(verifyBundle).toHaveBeenCalledTimes(2);
+    expect(verifyBundle).toHaveBeenCalledTimes(outdatedBuilds.length);
     expect(helper.launcher).not.toHaveBeenCalled();
     expect(computerRefusal("unsupported_version")).toMatchObject({
       error: { kind: "unavailable", message: expect.stringMatching(/update/i) },
@@ -626,7 +629,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(finished).toBe(true);
   });
 
-  it("starts reply deadlines only when the shared worker takes the request", async () => {
+  it("preserves both connections when the shared worker answers within the total deadline", async () => {
     const helper = mockHelper({ autoStart: false });
     const first = await helper.start();
     const bridge = await helper.start();
@@ -639,7 +642,7 @@ describe("Computer Use Unix socket bridge", () => {
       helper.started(running);
       await first.accessStatus();
       const next = helper.next("windows");
-      const waiting = bridge.windows(undefined, { timeoutMs: 10, onTimeout: timeout });
+      const waiting = bridge.windows(undefined, { timeoutMs: 30_000, onTimeout: timeout });
       const frame = await next;
       await rs.advanceTimersByTimeAsync(20_000);
       expect(bridge.closed).toBe(false);
@@ -670,8 +673,87 @@ describe("Computer Use Unix socket bridge", () => {
     }
   });
 
-  it("disconnects a silent helper and interrupts the queued window call without dispatch", async () => {
-    const helper = mockHelper({ autoStatus: false });
+  it("returns the host deadline through DeviceConnector when an act waits behind another host", async () => {
+    const helper = mockHelper({ autoStart: false, autoStatus: false });
+    const first = await helper.start();
+    const bridge = await helper.start({ includeAccess: true });
+    const host = new ComputerUseHost({
+      discover: async () => "/mock.app",
+      launch: async () => bridge,
+      setOptedIn: () => {},
+    });
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ gatewayUrl: "wss://gateway.example" }));
+    const connector = new DeviceConnector({
+      credential: { cloudUrl: "https://cloud.example", token: "test" },
+      connect: (options) => {
+        queueMicrotask(() => options.onStatus?.("online"));
+        return {
+          send: ({ to, id, payload }) => {
+            const { action, args } = payload as ActionRequest;
+            const slot = host.prepare(action, instance, args)!;
+            void slot
+              .run()
+              .then(({ response }) => options.onMessage({ from: to, id, payload: response }))
+              .finally(slot.release);
+            return true;
+          },
+          sendFrame: () => false,
+          stop: () => {},
+        };
+      },
+    });
+    try {
+      const nextBind = helper.next("bind");
+      const bind = connector.run("mac", "computer.bind", { window: 1 });
+      helper.reply(await nextBind, {
+        binding,
+        window: {
+          window: 1,
+          appName: "Notes",
+          bundleName: "Notes",
+          bundleId: "com.apple.Notes",
+          title: "Notes",
+          bounds: [0, 0, 10, 10],
+        },
+      });
+      const bound = await bind;
+      if (!bound.ok) throw new Error(bound.error.code);
+      const { session } = bound.result as { session: string };
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const nextFirst = helper.next("act");
+      const busy = first.act(action, { timeoutMs: 45_000 });
+      const running = await nextFirst;
+      helper.started(running);
+      const next = helper.next("act");
+      const result = connector.run("mac", "computer.act", { session, steps: action.steps });
+      const waiting = await next;
+      await rs.advanceTimersByTimeAsync(40_000);
+      helper.reply(running, { binding, dispatched: true, completedSteps: 1 });
+      await busy;
+      helper.started(waiting);
+      const nextSnapshot = helper.next("access_status");
+      const snapshot = bridge.accessStatus();
+      helper.reply(await nextSnapshot, access);
+      await snapshot;
+      await rs.advanceTimersByTimeAsync(20_000);
+      expect(await result).toMatchObject({
+        error: { kind: "interrupted", code: "request_timeout" },
+      });
+    } finally {
+      host.disconnect();
+      connector.stop();
+      fetch.mockRestore();
+      rs.useRealTimers();
+    }
+  });
+
+  it.each([
+    true,
+    false,
+  ])("disconnects a silent helper and releases later calls (started: %s)", async (autoStart) => {
+    const helper = mockHelper({ autoStatus: false, autoStart });
     let bridge: ComputerUseBridge;
     const launch = rs.fn(async (options: LaunchOptions) => {
       bridge = await helper.start({ includeAccess: options.includeAccess });
@@ -716,8 +798,9 @@ describe("Computer Use Unix socket bridge", () => {
       const snapshot = bridge!.accessStatus();
       helper.reply(await status, access);
       await snapshot;
+      await rs.advanceTimersByTimeAsync(3_000);
       const observe = run("computer.observe", { session });
-      await rs.advanceTimersByTimeAsync(45_000);
+      await rs.advanceTimersByTimeAsync(42_000);
       expect(helper.open).toBe(true);
       await rs.advanceTimersByTimeAsync(2_000);
       expect(await act).toMatchObject({
