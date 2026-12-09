@@ -1,5 +1,3 @@
-import { isRecord } from "./actions.js";
-import { cloudOrigin, cloudRequest } from "./cloud.js";
 import { hostname } from "node:os";
 import type { EnsureComputerUseHelper } from "./computer-use/host.js";
 import type { HelperPermissionCache } from "./computer-use/launch.js";
@@ -35,22 +33,6 @@ export function connectHost(options: HostOptions): Promise<void> {
       sendFrame,
       options.computerUseHelperPath,
       {
-        blockedPages: async () => {
-          try {
-            const catalog = await cloudRequest(session.cloudUrl, "/v1/instances", session.token);
-            if (!isRecord(catalog) || !Array.isArray(catalog.items)) return ["--block-browsers"];
-            const origins = new Set<string>();
-            if (session.cloudUrl.startsWith("https:")) origins.add(session.cloudUrl);
-            for (const item of catalog.items) {
-              if (!isRecord(item) || typeof item.origin !== "string") return ["--block-browsers"];
-              origins.add(cloudOrigin(item.origin));
-            }
-            const pages = [...origins];
-            return Buffer.byteLength(JSON.stringify(pages)) <= 8192 ? pages : ["--block-browsers"];
-          } catch {
-            return ["--block-browsers"];
-          }
-        },
         ensureHelper: options.ensureComputerUseHelper,
         helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,

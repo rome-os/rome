@@ -78,14 +78,12 @@ final class HelperHub: @unchecked Sendable {
         let id: UInt64
         let connection: Connection
         let admission: Admission
-        let pages: [String]
         let includeAccess: Bool
 
-        init(id: UInt64, connection: Connection, admission: Admission, pages: [String], includeAccess: Bool) {
+        init(id: UInt64, connection: Connection, admission: Admission, includeAccess: Bool) {
             self.id = id
             self.connection = connection
             self.admission = admission
-            self.pages = pages
             self.includeAccess = includeAccess
         }
 
@@ -273,8 +271,7 @@ final class HelperHub: @unchecked Sendable {
         let link: Link? = lock.withLock {
             guard admission.stopReason == nil else { return nil }
             lastID += 1
-            let link = Link(id: lastID, connection: connection, admission: linkAdmission, pages: hello.blockedPages,
-                            includeAccess: hello.includeAccess)
+            let link = Link(id: lastID, connection: connection, admission: linkAdmission, includeAccess: hello.includeAccess)
             links[link.id] = link
             pending -= 1
             registered = true
@@ -351,13 +348,12 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    /// Stamps a window call with its connection-scoped owner and every connected host's protected pages.
+    /// Stamps a window call with its connection-scoped owner.
     private func scope(_ body: Data, owner: String) throws -> Data {
         guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw Failure("invalid_request")
         }
         object["owner"] = owner
-        object["blockedPages"] = lock.withLock { Array(Set(links.values.flatMap(\.pages))).sorted() }
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped

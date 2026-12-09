@@ -2617,17 +2617,17 @@ final class SelfTest {
     }
 
     func blockedApps() throws {
-        let origins: Set<BlockedOrigin> = [try require(BlockedOrigin("https://rome.example.org"), "origin")]
         for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
-            try expect(BlockedApps.blocked(bundleID: bundle, settingsPane: { .other }, addresses: { [] }, origins: []),
-                       "\(bundle) is blocked")
+            try expect(BlockedApps.blocked(bundleID: bundle, settingsPane: { .other }), "\(bundle) is blocked")
         }
-        try expect(!BlockedApps.blocked(bundleID: "com.apple.TextEdit", settingsPane: { .privacy }, addresses: { ["romeos.cc"] },
-                                        origins: origins), "an ordinary app is open")
+        try expect(!BlockedApps.blocked(bundleID: "com.apple.TextEdit", settingsPane: { .privacy }), "an ordinary app is open")
+        for browser in ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox"] {
+            try expect(!BlockedApps.blocked(bundleID: browser, settingsPane: { .privacy }), "\(browser) is an ordinary app")
+        }
         let settings = BlockedApps.systemSettings
-        try expect(BlockedApps.blocked(bundleID: settings, settingsPane: { .privacy }, addresses: { [] }, origins: []) &&
-                   BlockedApps.blocked(bundleID: settings, settingsPane: { .unknown }, addresses: { [] }, origins: []) &&
-                   !BlockedApps.blocked(bundleID: settings, settingsPane: { .other }, addresses: { [] }, origins: []),
+        try expect(BlockedApps.blocked(bundleID: settings, settingsPane: { .privacy }) &&
+                   BlockedApps.blocked(bundleID: settings, settingsPane: { .unknown }) &&
+                   !BlockedApps.blocked(bundleID: settings, settingsPane: { .other }),
                    "System Settings is blocked on Privacy & Security and when its pane cannot be read")
         for bundle in BlockedApps.bundles.sorted() + ["com.rome.desktop.helper.renderer"] {
             try expect(BlockedApps.hiddenFromList(bundleID: bundle, title: { nil }), "the windows list leaves out \(bundle)")
@@ -2641,52 +2641,6 @@ final class SelfTest {
                    "the windows list does not read a browser window to hide it")
         try expect(BlockedApps.privacyPaneNames.isSuperset(of: ["Privacy & Security", "隐私与安全性", "隱私權與安全性",
                                                                "プライバシーとセキュリティ"]), "the pane name covers the helper's locales")
-        for address in ["https://romeos.cc/chat/1", "romeos.cc", "https://app.romeos.cc", "APP.ROMEOS.CC./x",
-                        "https://rome.example.org/settings", "rome.example.org:443/chat"] {
-            try expect(BlockedApps.blocked(bundleID: "com.google.Chrome", settingsPane: { .other }, addresses: { [address] },
-                                           origins: origins), "a browser page at \(address) is blocked")
-        }
-        for address in ["https://example.com", "https://notromeos.cc", "https://rome.example.org:8443/", "romeos.cc.example.com"] {
-            try expect(!BlockedApps.blocked(bundleID: "com.apple.Safari", settingsPane: { .other }, addresses: { [address] },
-                                            origins: origins), "a browser page at \(address) stays open")
-        }
-        for hidden in [[], ["search romeos", ""], ["https://example.org", "https://romeos.cc/" + String(repeating: "a", count: 4096)]] {
-            try expect(BlockedApps.blocked(bundleID: "com.apple.Safari", settingsPane: { .other }, addresses: { hidden }, origins: origins),
-                       "a browser with no verifiable address keeps its window private")
-        }
-        try expect(BlockedApps.blocked(bundleID: "org.example.CustomBrowser", browser: true, settingsPane: { .other },
-                                       addresses: { ["rome.example.org"] }, origins: origins),
-                   "a registered browser also protects self-hosted Rome")
-        try expect(BlockedPages(["--block-browsers"]).allBrowsers &&
-                   BlockedApps.blocked(bundleID: "com.apple.Safari", blockAllBrowsers: true, settingsPane: { .other },
-                                       addresses: { [] }, origins: []), "an unavailable catalog keeps browser windows private")
-        for registered in [false, true] {
-            let appURL = URL(fileURLWithPath: "/example/New.app")
-            let browser = BlockedApps.browser(bundleID: "org.example.New", appURL: appURL, schemes: ["custom"]) { url in
-                registered && url.scheme == "https" ? [appURL] : []
-            }
-            try expect(BlockedApps.blocked(bundleID: "org.example.New", browser: browser, blockAllBrowsers: true,
-                                           settingsPane: { .other }, addresses: { ["https://example.org"] }, origins: []) == registered,
-                       "LaunchServices recognizes a browser without a declared web scheme and leaves a native app open")
-        }
-        var documents = BrowserDocuments(document: nil)
-        _ = documents.visit(role: kAXTextFieldRole, url: "https://example.org")
-        try expect(documents.addresses.isEmpty, "a search field cannot establish the page address")
-        _ = documents.visit(role: "AXWebArea", url: URL(string: "https://rome.example.org"))
-        try expect(documents.addresses == ["https://rome.example.org"], "the browser exposes the page through AXURL")
-        _ = documents.visit(role: "AXWebArea", url: nil)
-        try expect(documents.addresses.isEmpty, "a readable secondary web area cannot stand in for an unreadable document")
-        var invalidDocument = BrowserDocuments(document: "unreadable")
-        _ = invalidDocument.visit(role: "AXWebArea", url: URL(string: "https://example.org"))
-        try expect(invalidDocument.addresses.isEmpty, "an unrelated web area cannot replace an invalid window document")
-        try expect(BrowserDocuments(document: "https://rome.example.org").addresses == ["https://rome.example.org"],
-                   "the window document supplies its own page address")
-        for invalid in ["http://rome.example.org", "https://user@rome.example.org", "https://rome.example.org/path",
-                        "https://rome.example.org?x=1", "rome.example.org", ""] {
-            try expect(BlockedOrigin(invalid) == nil, "\(invalid) is not an instance origin")
-        }
-        try expect(BlockedOrigin("https://Rome.Example.org:443/") == BlockedOrigin("https://rome.example.org"),
-                   "origins compare by host and port")
     }
 
     private func transport() throws {
@@ -3553,7 +3507,7 @@ final class SelfTest {
         }
         func connect() throws -> Int32 {
             let fd = try sessionSocket(path)
-            let hello = try rpc(fd, "hello", ["sessionApi": 5, "blockedPages": ["https://rome.example.org"]])
+            let hello = try rpc(fd, "hello", ["sessionApi": 5])
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
         }

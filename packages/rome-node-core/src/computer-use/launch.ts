@@ -38,7 +38,6 @@ interface LaunchContext {
 }
 
 export interface LaunchOptions {
-  blockedPages?: string[];
   appPath?: string;
   signal?: AbortSignal;
   /** The shared helper socket. Defaults to the one of this Mac user. */

@@ -81,7 +81,6 @@ type Bridge = Pick<
 export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
 
 export interface HelperOptions {
-  blockedPages?: () => Promise<string[]>;
   computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   helperAvailable?: () => boolean;
@@ -570,10 +569,7 @@ export class ComputerUseHost {
     const appPath = await this.findHelper();
     if (connection !== this.connection) throw new ComputerUseError("connection_closed");
     this.permissionCache.invalidate(appPath);
-    const blockedPages = await this.deps.blockedPages?.();
-    if (connection !== this.connection) throw new ComputerUseError("connection_closed");
     const bridge = await this.deps.launch({
-      ...(blockedPages && { blockedPages }),
       appPath,
       startupTimeoutMs: STARTUP_TIMEOUT_MS,
       locale: this.deps.computerUseLocale?.(),

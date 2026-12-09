@@ -189,12 +189,9 @@ function mockHelper(
 describe("Computer Use Unix socket bridge", () => {
   it("joins the user's helper with no launch secret and closes idempotently", async () => {
     const helper = mockHelper();
-    const bridge = await helper.start({ blockedPages: ["https://rome.example.org"] });
+    const bridge = await helper.start();
     expect(helper.launcher).toHaveBeenCalledTimes(1);
-    expect(helper.received[0]).toMatchObject({
-      method: "hello",
-      params: { sessionApi: 5, blockedPages: ["https://rome.example.org"] },
-    });
+    expect(helper.received[0]).toMatchObject({ method: "hello", params: { sessionApi: 5 } });
     expect(helper.received[0].params).not.toHaveProperty("nonce");
     expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);

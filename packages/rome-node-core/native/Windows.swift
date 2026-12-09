@@ -353,41 +353,6 @@ private func settingsPane(_ root: AXUIElement) -> BlockedApps.SettingsPane {
     return selected.isEmpty ? .unknown : .other
 }
 
-struct BrowserDocuments {
-    private var pages: [String] = []
-    private var unreadable = false
-
-    init(document: Any?) {
-        if let document {
-            if let address = Self.address(document) { pages.append(address) }
-            else { unreadable = true }
-        }
-    }
-
-    private static func address(_ value: Any?) -> String? {
-        let url = value as? URL ?? (value as? String).flatMap(URL.init(string:))
-        guard let url, ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
-        return url.absoluteString
-    }
-
-    mutating func visit(role: String?, url: @autoclosure () -> Any?) -> Bool {
-        guard role == "AXWebArea" else { return true }
-        if let address = Self.address(url()) { pages.append(address) }
-        else { unreadable = true }
-        return false
-    }
-
-    var addresses: [String] { unreadable ? [] : pages }
-}
-
-private func browserAddresses(_ root: AXUIElement) -> [String] {
-    var documents = BrowserDocuments(document: attribute(root, kAXDocumentAttribute) ?? attribute(root, kAXURLAttribute))
-    walk(root, depth: 30, nodes: 600, seconds: 0.25) { node, role in
-        documents.visit(role: role, url: attribute(node, kAXURLAttribute))
-    }
-    return documents.addresses
-}
-
 private func eligibleRoot(_ root: AXUIElement, pid: pid_t) -> CGRect? {
     AXUIElementSetMessagingTimeout(root, 0.06)
     guard owner(root) == pid, attribute(root, kAXRoleAttribute) as? String == kAXWindowRole,
@@ -593,16 +558,13 @@ final class Windows: @unchecked Sendable {
     private var actionDeadline = TimeInterval.infinity
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
-    private var blockedPages: BlockedPages
     private let accessibilityGranted: () -> Bool
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
          accessibilityGranted: @escaping () -> Bool = { PermissionChecks.accessibilityGranted() },
-         blockedPages: BlockedPages = BlockedPages(),
          pointer: any PointerOverlayControlling = VirtualPointer()) {
         self.worker = worker
         self.access = access
-        self.blockedPages = blockedPages
         self.verifySession = live
         self.accessibilityGranted = accessibilityGranted
         bindings = WindowBindings(pointer: pointer)
@@ -615,7 +577,6 @@ final class Windows: @unchecked Sendable {
     /// session stays bound.
     func response(to request: Request) throws -> Data {
         try request.validateWindowFields()
-        if let pages = request.blockedPages { protect(pages) }
         bindings.clearEndedCaptures()
         let args = request.params
         var result: [String: Any] = [:]
@@ -678,11 +639,6 @@ final class Windows: @unchecked Sendable {
         try caller?()
         try execution?.whileCurrent {}
         return try operation()
-    }
-
-    /// Every connected host's pages stay protected from any window session.
-    func protect(_ pages: [String]) {
-        if pages != blockedPages.arguments { blockedPages = BlockedPages(pages) }
     }
 
     private func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
@@ -786,15 +742,7 @@ final class Windows: @unchecked Sendable {
     }
 
     private func blocked(_ match: Match) -> Bool {
-        let app = match.app
-        let handlers = app.bundleURL.flatMap { Bundle(url: $0) }?
-            .object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
-        let browser = BlockedApps.browser(bundleID: app.bundleIdentifier, appURL: app.bundleURL,
-                                          schemes: handlers?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } ?? [],
-                                          handlers: NSWorkspace.shared.urlsForApplications(toOpen:))
-        return BlockedApps.blocked(bundleID: app.bundleIdentifier, browser: browser, blockAllBrowsers: blockedPages.allBrowsers,
-                                   settingsPane: { settingsPane(match.root) }, addresses: { browserAddresses(match.root) },
-                                   origins: blockedPages.origins)
+        BlockedApps.blocked(bundleID: match.app.bundleIdentifier, settingsPane: { settingsPane(match.root) })
     }
 
     private func requireAllowed(_ match: Match) throws {

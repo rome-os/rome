@@ -31,13 +31,12 @@ struct Request: Decodable {
     let params: Parameters?
     let queueWaitMs: Int?
     let budgetMs: Int?
-    /// Set by the serving helper: the connection-scoped owner and every host's protected pages.
+    /// Set by the serving helper: the connection-scoped owner.
     let owner: String?
-    let blockedPages: [String]?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, budgetMs, blockedPages, queueWaitMs
+        case v, id, method, params, includeOccluder, owner, budgetMs, queueWaitMs
     }
 
     struct Field: CodingKey {
@@ -72,7 +71,6 @@ struct Request: Decodable {
         if let queueWaitMs, !(1...60_000).contains(queueWaitMs) { throw Failure("invalid_request") }
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
-        blockedPages = try fields.decodeIfPresent([String].self, forKey: .blockedPages)
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
@@ -137,7 +135,6 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
-    let blockedPages: [String]
     /** The lowest helper build the host's staged copy holds, if it read one. */
     let build: Int?
 
@@ -149,7 +146,6 @@ struct Hello {
         let sessionApi: Int?
         let locale: String?
         let includeAccess: Bool?
-        let blockedPages: [String]?
         let build: Int?
     }
 
@@ -160,10 +156,7 @@ struct Hello {
         guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
-        let pages = options.blockedPages ?? []
-        guard pages.count <= 256, pages.allSatisfy({ (1...2048).contains($0.utf8.count) }),
-              (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
-        blockedPages = pages
+        guard (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
         build = options.build
     }
 }

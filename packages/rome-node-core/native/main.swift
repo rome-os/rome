@@ -131,8 +131,8 @@ do {
         try FileHandle.standardOutput.write(contentsOf: output)
         exit(0)
     }
-    if arguments.count >= 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
-        try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent, blockedPages: BlockedPages(Array(arguments.dropFirst(3)))) }
+    if arguments.count == 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
+        try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent) }
     }
     if arguments == ["--agent"] {
         try MainActor.assumeIsolated { try launch(path: nil, desktop: true) }

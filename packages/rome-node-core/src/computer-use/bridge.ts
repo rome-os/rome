@@ -186,7 +186,6 @@ export class ComputerUseBridge {
           locale: options.locale,
           includeAccess: options.includeAccess,
           sessionApi: 5,
-          ...(options.blockedPages && { blockedPages: options.blockedPages }),
           ...(build !== undefined && { build }),
         },
         {

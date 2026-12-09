@@ -160,8 +160,6 @@ export interface RequestParams {
     sessionApi?: number;
     locale?: string;
     includeAccess?: boolean;
-    /** This host's instance pages. The helper protects every connected host's pages. */
-    blockedPages?: string[];
     /** The staged helper build. A running helper with a lower build retires. */
     build?: number;
   };
@@ -500,15 +498,9 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "blockedPages", "build") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "build") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     (params.build === undefined || isPositiveInteger(params.build)) &&
-    (params.blockedPages === undefined ||
-      (Array.isArray(params.blockedPages) &&
-        params.blockedPages.length <= 256 &&
-        params.blockedPages.every(
-          (page) => isString(page) && page.length > 0 && Buffer.byteLength(page) <= 2048,
-        ))) &&
     (params.locale === undefined || isString(params.locale)) &&
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
   access_status: (params) =>

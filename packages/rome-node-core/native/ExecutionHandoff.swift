@@ -135,7 +135,6 @@ final class ExecutionHandoff: Sendable {
         if listener.state.intact { rmdir(listener.state.path) }
     }
 
-    // Each forwarded request carries the connected hosts' protected pages, so the child starts with none.
     static func start(admission: Admission, live: @escaping @Sendable () throws -> Void) throws -> ExecutionHandoff {
         let path = "/private/tmp/rome-execution-" + UUID().uuidString
         guard mkdir(path, 0o700) == 0 else { throw Failure("socket_unavailable") }
@@ -249,7 +248,7 @@ final class ExecutionHandoff: Sendable {
         try access.recording(granted: recording, required: true)
     }
 
-    static func serve(path: String, parent: pid_t, admission: Admission = Admission(), blockedPages: BlockedPages = BlockedPages()) throws {
+    static func serve(path: String, parent: pid_t, admission: Admission = Admission()) throws {
         let state = try StateDirectory(path)
         guard let socket = state.socketIdentity() else { throw Failure("socket_unavailable") }
         let host = try ProcessIdentity.read(parent)
@@ -288,7 +287,7 @@ final class ExecutionHandoff: Sendable {
         let windows = Windows(worker: worker, access: access, live: {
             try admission.check()
             try channel.verify()
-        }, blockedPages: blockedPages)
+        })
         defer { worker.sync { windows.stopAll() } }
         while true {
             let request = try channel.next()
@@ -329,7 +328,7 @@ private final class ExecutionAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
-func runApprovedExecution(path: String, parent: pid_t, blockedPages: BlockedPages) throws -> Never {
+func runApprovedExecution(path: String, parent: pid_t) throws -> Never {
     let app = NSApplication.shared
     try requireAccessoryPolicy(current: app.activationPolicy, set: app.setActivationPolicy)
     let admission = Admission()
@@ -338,7 +337,7 @@ func runApprovedExecution(path: String, parent: pid_t, blockedPages: BlockedPage
     app.delegate = delegate
     DispatchQueue.global(qos: .userInitiated).async {
         let code: Int32
-        do { try ExecutionHandoff.serve(path: path, parent: parent, admission: admission, blockedPages: blockedPages); code = 0 }
+        do { try ExecutionHandoff.serve(path: path, parent: parent, admission: admission); code = 0 }
         catch let failure as Failure where failure.code == "connection_closed" { code = 0 }
         catch { code = 1 }
         signals.forEach { $0.cancel() }
