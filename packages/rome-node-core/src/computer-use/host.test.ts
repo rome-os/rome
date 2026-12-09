@@ -1413,40 +1413,6 @@ it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform)
   }
 });
 
-it("keeps every session after a capture end and interrupts only the running call", async () => {
-  const helper = fakeHelper();
-  mock.launch.mockResolvedValue(helper);
-  const f = executor();
-  const first = await f.bind();
-  const second = await f.bind(peer, 2);
-  const idle = await f.bind(other, 3);
-  helper.act.mockRejectedValueOnce(new ComputerUseError("capture_ended", { completedSteps: 1 }));
-  expect(await f.json("computer.act", input(first))).toMatchObject({
-    ok: false,
-    error: {
-      code: "capture_ended",
-      kind: "interrupted",
-      message: expect.stringContaining("session stays"),
-      details: { code: "capture_ended", completedSteps: 1 },
-    },
-  });
-  expect(helper.closed).toBe(false);
-  expect(await f.json("computer.act", input(first))).toMatchObject({
-    ok: true,
-    result: { session: first },
-  });
-  expect(await f.binary("computer.observe", { session: second, screenshot: true })).toMatchObject({
-    response: { ok: true, result: { session: second } },
-    body: png,
-  });
-  expect(await f.json("computer.observe", { session: idle }, other)).toMatchObject({
-    ok: true,
-    result: { session: idle },
-  });
-  expect(helper.unbind).not.toHaveBeenCalled();
-  expect(mock.launch).toHaveBeenCalledTimes(1);
-});
-
 it.each([
   "request_timeout",
   "connection_closed",

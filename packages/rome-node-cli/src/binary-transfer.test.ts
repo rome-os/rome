@@ -259,7 +259,7 @@ async function headlessHelper(root: string) {
   await writeFile(executable, "");
   await writeFile(
     join(appPath, "Contents/Info.plist"),
-    "<plist><dict><key>CFBundleVersion</key><string>9</string></dict></plist>",
+    "<plist><dict><key>CFBundleVersion</key><string>10</string></dict></plist>",
   );
   await chmod(executable, 0o700);
   const preload = join(root, "headless-helper.mjs");
@@ -316,7 +316,7 @@ ComputerUseBridge.launch = (options) => launch({
         switch (method) {
           case "hello": {
             if (params.nonce !== undefined || params.proof !== undefined) throw new Error("hello carries no launch secret");
-            result = { sessionApi: 5, build: 9, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 5, build: 10, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
           case "windows":
@@ -344,11 +344,6 @@ ComputerUseBridge.launch = (options) => launch({
             break;
           }
           case "act": {
-            // Stop Sharing during the call: only this call hears it, and every binding stays.
-            if (params.steps.some(step => step.text === "simulate-stop")) {
-              socket.write(encodeFrame({v:1,id,ok:false,error:{code:"capture_ended",completedSteps:0}}));
-              return;
-            }
             const failed = params.steps.findIndex(step => step.type === "perform" &&
               !([2,4].includes(step.element) && step.action === "AXPress"));
             if (failed >= 0) {
@@ -548,25 +543,6 @@ it.skipIf(process.platform === "win32")(
     expect(await run("unbind", { session })).toMatchObject({ result: { session, released: true } });
     expect(await run("observe", { session }, [], 1)).toMatchObject({
       error: { code: "session_expired", message: expect.stringContaining("computer.bind") },
-    });
-
-    const interrupted = (await run("bind", { window: 9 })).result.session;
-    const sibling = (await run("bind", { window: 10 })).result.session;
-    const stop = { session: interrupted, steps: [{ type: "type_text", text: "simulate-stop" }] };
-    expect(await run("act", stop, [], 1)).toMatchObject({
-      error: {
-        code: "capture_ended",
-        kind: "interrupted",
-        details: { code: "capture_ended", completedSteps: 0 },
-      },
-    });
-    expect(await run("observe", { session: interrupted })).toMatchObject({
-      ok: true,
-      result: { session: interrupted },
-    });
-    expect(await run("observe", { session: sibling })).toMatchObject({
-      ok: true,
-      result: { session: sibling },
     });
 
     const unavailable = await f.cli(["device", "run", f.deviceB, "computer.windows"]);
