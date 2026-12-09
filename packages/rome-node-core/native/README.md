@@ -360,7 +360,7 @@ If the hit has no such area, one page uses the visible frame of its window or po
 Only scroll areas and window or popup surfaces clip an element or page. The helper ignores an ancestor frame that does not overlap it.
 A sheet identified by `AXWindow` clips the page even if the hit's `AXParent` chain skips the sheet.
 
-A point scroll uses the verified physical window or popup frame when the hit returns `noValue`, `notImplemented` or success without an element.
+A point scroll uses the verified physical window or popup frame when the hit returns `noValue` or `notImplemented`, or succeeds without finding an element in the bound window or its popups.
 The helper allows 60 ms for the hit test, the same as the element check at dispatch. It retries a point or element hit once on `cannotComplete`. If that retry yields no usable hit, it returns `element_unavailable`.
 An element scroll requires a successful hit. If the helper cannot read a hit ancestor's role or scroll bars, either mode returns `element_unavailable` before dispatch.
 

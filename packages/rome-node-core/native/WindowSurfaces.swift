@@ -117,12 +117,11 @@ struct WindowSurfaces<Node: Hashable> {
         let retry = status == .cannotComplete
         if retry { (status, hit) = hitAt(anchor) }
         let (scope, surface) = try surfaceAt(anchor, status == .success ? hit : nil)
-        guard status == .success, let hit else {
+        guard status == .success, let hit, scope.contains(hit) else {
             guard targetNode == nil, !retry, status == .noValue || status == .notImplemented || status == .success,
                   validBounds(surface), surface.contains(anchor) else { throw Failure("element_unavailable") }
             return (anchor, surface.size)
         }
-        guard scope.contains(hit) else { throw Failure("element_unavailable") }
         if let targetNode, scope.scrollSurface(hit: hit, target: targetNode) == nil { throw Failure("window_occluded") }
 
         let path = scope.scrollPath(hit)

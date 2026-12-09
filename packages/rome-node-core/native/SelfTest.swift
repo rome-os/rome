@@ -1207,9 +1207,9 @@ final class SelfTest {
         let window = CGRect(x: 20, y: 30, width: 500, height: 400)
         let popup = CGRect(x: 40, y: 60, width: 80, height: 90)
         let local = CGPoint(x: 30, y: 50)
-        let scope = WindowSurfaces(window: 1, menuBar: nil, candidates: [2], main: 1, focused: 1,
-                                   owns: { _ in true }, parent: { _ in nil }, windowOf: { _ in nil },
-                                   role: { $0 == 2 ? "AXPopover" : "AXWindow" }, modal: { _ in false }, attached: [2])
+        let scope = WindowSurfaces<Int>(window: 1, menuBar: nil, candidates: [2], main: 1, focused: 1,
+                                        owns: { $0 != 4 }, parent: { _ in nil }, windowOf: { _ in nil },
+                                        role: { $0 == 2 ? "AXPopover" : "AXWindow" }, modal: { _ in false }, attached: [2])
         var attempts = 0
         func page(_ target: PageScroll.Target, _ hits: [(AXError, Int?)], physical: CGRect? = popup) throws -> CGSize {
             attempts = 0
@@ -1229,6 +1229,16 @@ final class SelfTest {
             }
             try rejects("element_unavailable") { _ = try page(.element(1), [(status, nil)]) }
             try rejects("window_occluded") { _ = try page(.point(local), [(status, nil)], physical: nil) }
+        }
+        for hit in [3, 4] {
+            for frame in [window, popup] {
+                try expect((try? page(.point(local), [(.success, hit)], physical: frame)) == frame.size && attempts == 1,
+                           "a point with a detached or foreign AX hit uses its verified physical surface")
+            }
+            try rejects("element_unavailable") { _ = try page(.element(1), [(.success, hit)]) }
+            try rejects("window_occluded") { _ = try page(.point(local), [(.success, hit)], physical: nil) }
+            try rejects("element_unavailable") { _ = try page(.point(local), [(.success, hit)], physical: .zero) }
+            try rejects("element_unavailable") { _ = try page(.point(local), [(.cannotComplete, nil), (.success, hit)]) }
         }
         for target: PageScroll.Target in [.point(local), .element(1)] {
             let recovered = try? page(target, [(.cannotComplete, nil), (.success, 2)], physical: window)
