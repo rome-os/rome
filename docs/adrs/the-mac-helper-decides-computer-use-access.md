@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-07
-- **Superseded in part by**: [Computer Use](../design/computer-use.md#design-decisions) for caller admission, session ownership and how a person ends access.
+- **Superseded in part by**: [Computer Use](../design/computer-use.md#design-decisions) for caller admission, sessions and how a person ends access.
 - **Design**: [Computer Use](../design/computer-use.md)
 
 ## Context

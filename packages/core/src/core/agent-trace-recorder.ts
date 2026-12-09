@@ -15,8 +15,8 @@ import type { ThreadContext } from "./types.js";
 import { toTraceEvent, type TraceableEvent } from "../api/helpers.js";
 import type { Logger } from "../logger.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
-import { isTransientDelta, type AgentSession } from "../agent/index.js";
-import { boundSessionChat, openerChat, type SessionChat } from "./session-conversation.js";
+import { isTransientDelta } from "../agent/index.js";
+import type { SessionChat } from "./session-conversation.js";
 
 export interface AgentTraceRecorderInput {
   webchatRepo: WebChatRepository;
@@ -127,48 +127,6 @@ export function resolveTurnConversation(input: TurnConversationInput): {
     existing: Boolean(named ?? recorded),
     promptPersisted: Boolean(named),
     recorderOwned: Boolean(recorded),
-  };
-}
-
-export type TurnConversation = ReturnType<typeof resolveTurnConversation>;
-
-/** Resolves the turn's conversation and the chat to give to the provider at open. */
-export function conversationForTurn(
-  repo: WebChatRepository | undefined,
-  input: Pick<TurnConversationInput, "romeSessionId" | "threadContext" | "actionContext"> &
-    Partial<AgentSession["key"]>,
-) {
-  let resolved:
-    | { sessionId: string; conversation: TurnConversation & { toolChatId: string } }
-    | undefined;
-  return (session: Pick<AgentSession, "sessionId" | "key">) => {
-    if (resolved?.sessionId === session.sessionId) return resolved.conversation;
-    const opened =
-      !input.romeSessionId && !input.threadContext && !input.actionContext?.executionId
-        ? openerChat(session)
-        : undefined;
-    const sessionChat =
-      !opened && !input.romeSessionId && !input.threadContext
-        ? boundSessionChat(repo, session.sessionId)
-        : undefined;
-    const actionContext = input.actionContext ?? getCurrentActionContext();
-    const conversation = resolveTurnConversation({
-      ...session.key,
-      ...input,
-      actionContext,
-      openerChat: opened,
-      sessionChat,
-    });
-    // The provider keeps its tool environment across executions on the same session.
-    const toolChatId =
-      actionContext?.executionId &&
-      actionContext.actionName !== "system:summon" &&
-      conversation.romeSessionType === "action" &&
-      !conversation.existing
-        ? `action:${session.sessionId}:${session.key.agentName}`
-        : conversation.romeSessionId;
-    resolved = { sessionId: session.sessionId, conversation: { ...conversation, toolChatId } };
-    return resolved.conversation;
   };
 }
 
