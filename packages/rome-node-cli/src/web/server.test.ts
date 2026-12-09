@@ -298,7 +298,7 @@ describe("rome-node web server", () => {
       authenticated: true,
       passwordSource: "none",
       canRemovePassword: true,
-      canChangeExecution: true,
+      canEnableExecution: true,
     });
     expect((await fetch(`${first.url}/api/status`)).status).toBe(200);
 
@@ -628,7 +628,7 @@ describe("rome-node web server", () => {
       expect(await response.json()).toMatchObject({ error: expect.stringMatching(/this machine/) });
       expect(
         await (await fetch(running.url + "/api/auth/session", { headers })).json(),
-      ).toMatchObject({ canChangeExecution: false });
+      ).toMatchObject({ canEnableExecution: false });
     }
     expect(await readFile(path, "utf8")).toBe(before);
     expect(await mock.sendRpc("system.info")).toMatchObject({
@@ -643,7 +643,7 @@ describe("rome-node web server", () => {
     };
     expect(
       await (await fetch(running.url + "/api/auth/session", { headers })).json(),
-    ).toMatchObject({ canChangeExecution: true });
+    ).toMatchObject({ canEnableExecution: true });
     expect(
       (
         await fetch(running.url + "/api/host/execution", {
@@ -941,7 +941,7 @@ describe("rome-node web server", () => {
       authenticated: false,
       passwordSource: "file",
       canRemovePassword: false,
-      canChangeExecution: true,
+      canEnableExecution: true,
     };
 
     async function startSetupServer(overrides: Partial<WebServerOptions> = {}) {
@@ -995,7 +995,7 @@ describe("rome-node web server", () => {
         authenticated: false,
         passwordSource: "setup",
         canRemovePassword: false,
-        canChangeExecution: true,
+        canEnableExecution: true,
         setup: {
           expired: false,
           remainingMs: DEFAULT_SETUP_WINDOW_MS,
@@ -1119,7 +1119,7 @@ describe("rome-node web server", () => {
         authenticated: false,
         passwordSource: "setup",
         canRemovePassword: false,
-        canChangeExecution: true,
+        canEnableExecution: true,
         setup: { expired: true, remainingMs: 0, expiresAt: new Date(fakeNow).toISOString() },
       });
       for (const body of [undefined, "{}", "not-json"]) {

@@ -251,7 +251,7 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
       authenticated,
       passwordSource: auth.passwordSource,
       canRemovePassword: auth.canRemovePassword,
-      canChangeExecution: auth.isLoopbackRequest(req),
+      canEnableExecution: auth.isLoopbackRequest(req),
       ...(setup ? { setup } : {}),
     };
   }

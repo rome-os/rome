@@ -110,6 +110,7 @@ describe("Computer use confirmation", () => {
     response,
     confirm,
   }) => {
+    store.set("device.enabled", "false");
     const { device, handlers } = register();
     const sender = {};
     const window = {} as BrowserWindow;
@@ -131,6 +132,30 @@ describe("Computer use confirmation", () => {
       expect(device.setEnabled).not.toHaveBeenCalled();
       expect(result).toEqual(status);
     }
+  });
+
+  it("asks once while a prompt is open and not at all while Computer use is on", async () => {
+    rs.mocked(dialog.showMessageBox).mockClear();
+    store.set("device.enabled", "false");
+    const { device, handlers } = register();
+    let answer!: (value: { response: number; checkboxChecked: boolean }) => void;
+    rs.mocked(dialog.showMessageBox).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = handlers.get("device:setEnabled")!(from(ORIGIN), true);
+    await expect(handlers.get("device:setEnabled")!(from(ORIGIN), true)).resolves.toEqual(status);
+    answer({ response: 0, checkboxChecked: false });
+    await first;
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(device.setEnabled).not.toHaveBeenCalled();
+
+    store.set("device.enabled", "true");
+    rs.mocked(dialog.showMessageBox).mockClear();
+    await expect(handlers.get("device:setEnabled")!(from(ORIGIN), true)).resolves.toEqual(status);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    store.delete("device.enabled");
   });
 
   it.each([

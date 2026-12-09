@@ -179,9 +179,12 @@ export function registerIpcHandlers(
     options.openAuditWindow();
   });
 
+  let enablePrompt: Promise<Electron.MessageBoxReturnValue> | null = null;
   handleFromAppOrInstance("device:setEnabled", instanceOrigin, async (event, value) => {
     const enabled = z.boolean().parse(value);
     if (enabled && !isTrustedSender(event)) {
+      // A page that could ask again while on or while a prompt is open could wear the person down.
+      if (readDeviceEnabled() || enablePrompt) return options.device.status();
       const window = BrowserWindow.fromWebContents(event.sender);
       const prompt: MessageBoxOptions = {
         type: "question",
@@ -191,9 +194,10 @@ export function registerIpcHandlers(
         defaultId: 0,
         cancelId: 0,
       };
-      const { response } = window
-        ? await dialog.showMessageBox(window, prompt)
-        : await dialog.showMessageBox(prompt);
+      enablePrompt = window ? dialog.showMessageBox(window, prompt) : dialog.showMessageBox(prompt);
+      const { response } = await enablePrompt.finally(() => {
+        enablePrompt = null;
+      });
       if (response !== 1) return options.device.status();
     }
     await options.device.setEnabled(enabled);

@@ -198,7 +198,7 @@ describe("Rome Node Web UI", () => {
     const writes: boolean[] = [];
     globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/auth/session")
-        return jsonResponse({ authenticated: true, authRequired: true, canChangeExecution: false });
+        return jsonResponse({ authenticated: true, authRequired: true, canEnableExecution: false });
       if (String(input) === "/api/host/execution") {
         const { enabled } = JSON.parse(String(init?.body));
         writes.push(enabled);
@@ -233,7 +233,7 @@ describe("Rome Node Web UI", () => {
           authRequired: false,
           authenticated: true,
           passwordSource: "none",
-          canChangeExecution: true,
+          canEnableExecution: true,
         });
       }
       if (url === "/api/status") {
