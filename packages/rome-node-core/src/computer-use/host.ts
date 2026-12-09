@@ -48,6 +48,16 @@ function failure(code: string, details?: Record<string, unknown>, interrupted = 
   return { response: computerRefusal(code, details, interrupted), body: empty };
 }
 
+function windowResult(
+  session: string,
+  { binding: _, screenshot, ...result }: Awaited<ReturnType<Bridge["observe" | "act"]>>,
+): BinaryActionResult {
+  if (!screenshot) return success({ session, ...result });
+  const { png, ...descriptor } = screenshot;
+  if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
+  return success({ session, ...result, screenshot: descriptor }, png);
+}
+
 function errorCode(cause: unknown): ComputerUseError["code"] {
   return cause instanceof ComputerUseError ? cause.code : "internal_error";
 }
@@ -287,21 +297,14 @@ export class ComputerUseHost {
         if (screenshot && !binary) return failure("screenshot_requires_binary");
         return this.call(false, async (helper) =>
           this.withSession(id, owner, async (session) => {
-            const {
-              screenshot: capture,
-              binding: _,
-              ...observation
-            } = await helper.bridge.observe(session.binding, {
+            const result = await helper.bridge.observe(session.binding, {
               element,
               screenshot,
               owner,
               onTimeout,
             });
             this.check(helper);
-            if (!capture) return success({ session: id, ...observation });
-            const { png, ...descriptor } = capture;
-            if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
-            return success({ session: id, ...observation, screenshot: descriptor }, png);
+            return windowResult(id, result);
           }),
         );
       },
@@ -321,19 +324,12 @@ export class ComputerUseHost {
           this.withSession(id, owner, async (session) => {
             const remaining = Math.floor(deadline - this.deps.now());
             if (remaining <= 500) return failure("request_timeout");
-            const {
-              binding: _,
-              screenshot,
-              ...result
-            } = await helper.bridge.act(
+            const result = await helper.bridge.act(
               { ...action, binding: session.binding },
               { owner, onTimeout, timeoutMs: remaining, budgetMs: remaining - 500 },
             );
             this.check(helper);
-            if (!screenshot) return success({ session: id, ...result });
-            const { png, ...descriptor } = screenshot;
-            if (png.byteLength > PNG_LIMIT) return failure("output_too_large");
-            return success({ session: id, ...result, screenshot: descriptor }, png);
+            return windowResult(id, result);
           }),
         );
       },
