@@ -102,6 +102,12 @@ volume keeps the device credential, Web UI preferences, and the
 
 **Settings → Devices** shows the same Compose configuration and links to this section from its empty-state **Rome Node container** card and from **Link device → Rome Node container**.
 
+On a host with a public IPv4 address, the default mapping can make port 4310
+reachable from the internet. On Linux, Docker routes published traffic before
+ufw rules apply and adds its own forwarding policy when firewalld is enabled.
+For host-only access, use the loopback mapping below. See
+[Docker's firewall documentation](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
+
 ```yaml
 services:
   rome-node:
@@ -114,11 +120,22 @@ services:
       - "0.0.0.0:4310:4310"
       # For access from the Docker host only, replace the mapping above.
       # - "127.0.0.1:4310:4310"
-    # Set ROME_NODE_UI_PASSWORD before starting on a shared network.
-    # environment:
-    #   ROME_NODE_UI_PASSWORD: "your-custom-password"
-    #   ROME_NODE_NAME: "My Container"
-    #   TZ: "UTC"
+    environment:
+      ROME_NODE_UI_PASSWORD: "${ROME_NODE_UI_PASSWORD:?Set ROME_NODE_UI_PASSWORD before starting Rome Node}"
+      # ROME_NODE_NAME: "My Container"
+      # TZ: "UTC"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        # Compose accepts whitespace-only values. Reject them before starting the Web UI.
+        node -e 'if (!process.env.ROME_NODE_UI_PASSWORD?.trim()) {
+          console.error("ROME_NODE_UI_PASSWORD must contain a non-whitespace character.")
+          process.exit(1)
+        }'
+        exec rome-node "$$@"
+      - rome-node
+    command: ["web", "--host", "0.0.0.0"]
     volumes:
       - rome-node:/var/lib/rome-node
       # Optional: mount a host directory into the container.
@@ -127,16 +144,20 @@ volumes:
   rome-node: {}
 ```
 
-Set `ROME_NODE_UI_PASSWORD` before starting an unattended deployment or one on
-a shared network. Anyone who can reach the Web UI through an allowed host during
-the 10-minute setup window can set the first password. To limit access during
-browser setup, use the loopback mapping until you set the password.
+1. Set a unique `ROME_NODE_UI_PASSWORD` in a `.env` file next to `compose.yaml` or in your Docker Compose UI's environment settings. This Compose configuration requires a password at startup.
+2. Start the container with `docker compose up -d` or a Docker Compose UI (pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>` if you want fixed updates).
+3. Open `http://127.0.0.1:4310` on the Docker host or `http://<docker-host-ip>:4310` from another machine. Sign in with `ROME_NODE_UI_PASSWORD`.
+4. Click **Authorize device**, open the Rome Cloud verification link, confirm the user code, and approve the container with the same Rome Cloud account.
 
-1. Start the container with `docker compose up -d` or a Docker Compose UI (pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>` if you want fixed updates).
-2. Open `http://127.0.0.1:4310` on the Docker host or `http://<docker-host-ip>:4310` from another machine. On first run, if `ROME_NODE_UI_PASSWORD` is unset, set a password in the browser within 10 minutes of startup. The Web UI saves the password as an `scrypt` hash in `/var/lib/rome-node/web-auth.json`. If the setup window expires, restart the container or `rome-node web` process to reopen it, or set `ROME_NODE_UI_PASSWORD` and restart.
-3. Click **Authorize device**, open the Rome Cloud verification link, confirm the user code, and approve the container with the same Rome Cloud account.
+To change the Web UI password, update `ROME_NODE_UI_PASSWORD` and recreate the container.
 
 When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local access stays passwordless until you set a password.
+
+If you run `rome-node web` on a non-loopback address without a password, anyone
+who can reach an allowed host can claim the first password during the 10-minute
+setup window. That password lets them sign in and authorize the device. Remote
+execution is on by default. The Web UI stores a browser-set password as an
+`scrypt` hash in `web-auth.json` in its configuration directory.
 
 First-run browser setup accepts `localhost`, names ending in `.localhost`, and IP addresses by default. To block DNS rebinding, the Web UI rejects other hostnames during setup unless you list them in `ROME_NODE_UI_SETUP_HOSTS`. For a reverse proxy with custom domains, set this variable to a comma-separated list such as `rome.example.com,rome.lan` before starting Rome Node. Include any custom hostnames the proxy forwards in `X-Forwarded-Host`. Once you set a password, the Web UI accepts reverse-proxy domains without this list.
 
@@ -153,18 +174,15 @@ After approval, the container connects to the account Gateway and appears on
   including the 24-hour activity chart, status filters, command/folder search,
   request metadata, and bounded `stdin`/`stdout`/`stderr`/file previews — or
   jump to Rome **Settings → Devices** (or run `rome-node audit` inside the container).
-- Set or change the custom Web UI password, stored as an `scrypt` hash in
-  `/var/lib/rome-node/web-auth.json`. Removing a password is only permitted on
-  loopback-bound local servers.
 - Clear the local credential to re-authorize under another identity.
 
-Recreating the container with the same volume keeps the device identity,
-custom Web UI password, and audit log, and reconnects automatically without
-another approval. If the device is removed from the account, the container stays up so
-you can re-authorize from the Web UI.
+Recreating the container with the same volume keeps the device identity and
+audit log. The container reconnects without another approval. If the device is
+removed from the account, the container stays up so you can re-authorize from
+the Web UI.
 
-For headless CLI-only deployments without the Web UI, override the container
-command:
+For a headless deployment, remove the `ports` and `entrypoint` blocks and the
+`ROME_NODE_UI_PASSWORD` entry. Set the container command below.
 
 ```yaml
 command: ["connect", "--device-code", "--name", "My Container"]
