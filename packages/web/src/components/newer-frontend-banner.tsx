@@ -73,7 +73,7 @@ export function NewerFrontendBanner({
         className,
       )}
     >
-      <div className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 rounded-[1.375rem] border border-border/60 bg-surface/95 py-1 pr-1 pl-1 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80 md:max-w-2xl">
+      <div className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 rounded-full max-sm:rounded-16 border border-border/60 bg-surface/95 py-1 pr-1 pl-1 shadow-10 backdrop-blur-md supports-[backdrop-filter]:bg-surface/80 md:max-w-2xl">
         <RefreshCw aria-hidden className="ml-2 size-4 shrink-0 text-primary max-sm:hidden" />
         <p className="min-w-0 py-1 pl-2 text-ui text-foreground [text-wrap:pretty]">
           {version
