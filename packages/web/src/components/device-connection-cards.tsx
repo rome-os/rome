@@ -27,14 +27,25 @@ export const ROME_NODE_DOCKER_COMPOSE = `services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:4310:4310"
-      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
-      # - "<LAN-IP>:4310:4310"
-    # Optional environment variables:
-    # environment:
-    #   ROME_NODE_UI_PASSWORD: "your-custom-password"
-    #   ROME_NODE_NAME: "My Container"
-    #   TZ: "UTC"
+      - "0.0.0.0:4310:4310"
+      # For access from the Docker host only, replace the mapping above.
+      # - "127.0.0.1:4310:4310"
+    environment:
+      ROME_NODE_UI_PASSWORD: "\${ROME_NODE_UI_PASSWORD:?Set ROME_NODE_UI_PASSWORD before starting Rome Node}"
+      # ROME_NODE_NAME: "My Container"
+      # TZ: "UTC"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        # Compose accepts whitespace-only values. Reject them before starting the Web UI.
+        node -e 'if (!process.env.ROME_NODE_UI_PASSWORD?.trim()) {
+          console.error("ROME_NODE_UI_PASSWORD must contain a non-whitespace character.")
+          process.exit(1)
+        }'
+        exec rome-node "$$@"
+      - rome-node
+    command: ["web", "--host", "0.0.0.0"]
     volumes:
       - rome-node:/var/lib/rome-node
       # Optional: mount a host directory into the container.
@@ -55,7 +66,7 @@ function ContainerConnectionGuide() {
   return (
     <>
       <p className="text-ui text-muted-foreground">{t("containerHelp")}</p>
-      <pre className="select-text overflow-x-auto rounded-8 bg-muted p-4 font-mono text-aux text-foreground">
+      <pre className="max-h-64 select-text overflow-auto rounded-8 bg-muted p-4 font-mono text-aux text-foreground sm:max-h-96">
         <code>{ROME_NODE_DOCKER_COMPOSE}</code>
       </pre>
       <div className="flex flex-wrap items-center gap-2">

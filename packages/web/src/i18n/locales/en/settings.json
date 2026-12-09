@@ -1325,7 +1325,7 @@
       },
       "desktopHelp": "Sign in to the Rome app with the same Rome Cloud account. On iOS, open Settings → Connections and turn on Live access for the features you want Rome to use.",
       "desktopDownload": "Download Rome",
-      "containerHelp": "Run Rome Node in Docker with this Compose configuration, then open its Web UI and authorize it with the same Rome Cloud account. See the guide for initial password and LAN access.",
+      "containerHelp": "Set ROME_NODE_UI_PASSWORD in a .env file next to your Compose file before starting the container. Open the Web UI, sign in with that password, and authorize the device with the same Rome Cloud account.",
       "copyCompose": "Copy Compose",
       "copiedCompose": "Copied",
       "copyComposeRefused": "Could not copy. Select the configuration instead",

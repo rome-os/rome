@@ -1325,7 +1325,7 @@
       },
       "desktopHelp": "使用同一个 Rome Cloud 账户登录 Rome 应用。在 iOS 上，打开「设置 → 连接」，为希望 Rome 使用的功能开启实时访问。",
       "desktopDownload": "下载 Rome",
-      "containerHelp": "使用下方 Docker Compose 配置运行 Rome Node 容器，然后打开内置 Web UI 并用同一个 Rome Cloud 账户完成授权。初始密码与局域网访问说明请查看部署文档。",
+      "containerHelp": "启动容器前，在 Compose 文件同目录的 .env 文件中设置 ROME_NODE_UI_PASSWORD。打开 Web UI，用该密码登录，再用同一个 Rome Cloud 账户授权设备。",
       "copyCompose": "复制 Compose",
       "copiedCompose": "已复制",
       "copyComposeRefused": "无法复制，请直接选中配置",

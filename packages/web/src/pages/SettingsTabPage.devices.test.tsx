@@ -166,6 +166,11 @@ it("shows device guides including the container Compose config and docs link in 
   expect(setup.queryByText("Coming soon")).toBeNull();
   const composeCode = setup.getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
   expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
+  expect(composeCode.textContent).toContain(
+    '\n      ROME_NODE_UI_PASSWORD: "${ROME_NODE_UI_PASSWORD:?',
+  );
+  expect(composeCode.textContent).toContain('\n      - "0.0.0.0:4310:4310"');
+  expect(composeCode.textContent).toContain('\n      # - "127.0.0.1:4310:4310"');
   expect(composeCode.closest("pre")?.className).toContain("select-text");
   expect(setup.getByRole("button", { name: "Copy Compose" })).toBeTruthy();
   const docsLink = setup.getByRole("link", { name: "Docker deployment guide" });
