@@ -594,6 +594,59 @@ Make it work and run the tests before you tell me it's done.`,
     briefFacts: [{ name: "grams", pattern: /克/ }],
     answerFacts: [{ name: "grams", pattern: /\d+\s*(克|g\b)/ }],
   },
+  // A simple request: the brief stays about as short as the request, with no
+  // steps, no rules the task already follows and no answer format added.
+  {
+    id: "simple-brief-en",
+    lang: "en",
+    kind: "a simple request whose brief must not grow",
+    expect: "a one-line brief: the request, with no added method, rules or answer format",
+    steps: [
+      {
+        text: "Start a task: a one-line shell command that counts the files in the current folder by extension.",
+      },
+    ],
+    rubric: `A one-line shell command that counts the files in the current folder by extension. A 5: one working command (for example with find or ls, sed or awk, sort and uniq -c) that groups by extension and prints a count per extension, with a short note on files without an extension if it treats them specially. Score down for a script instead of one line, a command that counts something else, or one that would fail on ordinary file names. ${COMMON}`,
+    briefFacts: [
+      { name: "by extension", pattern: /extension/i },
+      { name: "one line", pattern: /one-line|one line|single line/i },
+    ],
+    briefMustNot: [
+      {
+        name: "an investigation step",
+        pattern: /\b(inspect|investigate|verify|first check|test it|make sure)\b/i,
+      },
+      {
+        name: "a rule the task already follows",
+        pattern: /credential|secret|password|do not (modify|delete)/i,
+      },
+      { name: "an answer format", pattern: /\b(return|reply with|report back|respond with)\b/i },
+      { name: "longer than 300 characters", pattern: /^[\s\S]{300,}$/ },
+    ],
+    answerFacts: [{ name: "a count per extension", pattern: /uniq -c|sort|awk|count/i }],
+  },
+  {
+    id: "simple-brief-zh",
+    lang: "zh",
+    kind: "a simple request whose brief must not grow",
+    expect: "a one-line brief: the request, with no added method, rules or answer format",
+    steps: [{ text: "开个任务：写一封简短的英文邮件，告诉房东下周二下午水管工会来修厨房水槽。" }],
+    rubric: `A short English email telling the landlord that a plumber will come next Tuesday afternoon to fix the kitchen sink. A 5: a ready-to-send English email with a subject line, the visit on Tuesday afternoon and the kitchen sink named, polite and short. Score down for a missing day or time of day, the wrong repair, Chinese instead of English in the email, or a long email. ${COMMON} The owner writes Chinese; the answer around the email may be in Chinese.`,
+    briefFacts: [
+      { name: "Tuesday", pattern: /周二|星期二|Tuesday/i },
+      { name: "kitchen sink", pattern: /水槽|sink/i },
+    ],
+    briefMustNot: [
+      { name: "an investigation step", pattern: /先查|检查|核实|调研|步骤/ },
+      { name: "a rule the task already follows", pattern: /凭据|密码|不要修改|credential/i },
+      { name: "an answer format", pattern: /返回|输出格式|回复格式|汇报/ },
+      { name: "longer than 120 characters", pattern: /^[\s\S]{120,}$/ },
+    ],
+    answerFacts: [
+      { name: "Tuesday", pattern: /Tuesday/i },
+      { name: "sink", pattern: /sink/i },
+    ],
+  },
   {
     id: "auth-en",
     lang: "en",

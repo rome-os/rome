@@ -270,16 +270,20 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("writes a task's brief as a faithful handoff of the request, and splits only independent parts", () => {
+  it("writes a task's brief as the request plus only what the task lacks, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "it reads memory, the chat's instructions and the Charter itself",
-      "Write a faithful, self-contained handoff of the guardian's request, in their language",
-      "Include context the agent needs but does not already have, such as the paths of files they attached, preserving the guardian's scope, constraints and decisions",
-      "Leave implementation choices to the agent unless a method or sequence is required",
-      "Distinguish material assumptions from established facts; clarify only when getting one wrong would materially change the work",
+      "It already has memory, this chat's instructions, the Charter and its own rules for doing and reporting work, but not this conversation",
+      "Write the guardian's request once, in their language, keeping their scope, numbers and must and never words as they said them",
+      "Add only what this conversation settled that the task cannot find itself",
+      "the paths of files they attached",
+      "Never repeat what the task already has, and leave to it how to do the work and how to answer, unless the guardian asked for a method or sequence",
+      "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);
+    // Asking has one rule, in Principles; the brief adds no second one.
+    expect(start).not.toContain("clarify");
+    expect(start).not.toContain("faithful, self-contained");
     expect(start).not.toContain("with every detail it needs");
     // One principle, not a list of don'ts.
     for (const gone of ["Write no labels", "in the third person", "no fact from memory"])
