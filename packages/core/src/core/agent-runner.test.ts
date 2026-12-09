@@ -3559,7 +3559,6 @@ describe("AgentRunner", () => {
       );
     });
 
-
     it("creates new session when no existing session found", async () => {
       const provider = new MockModelProvider([
         [
