@@ -5,6 +5,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { createRomeCreditsImageProvider } from "./rome-credits-provider.js";
 
 const IMAGE = "aGVsbG8=";
+// The 8-byte PNG signature, which is all the type check reads.
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function provider(response: Response | Error, caller: "signed-in" | "signed-out" = "signed-in") {
   const fetchImpl = rs.fn(async () => {
@@ -42,10 +44,10 @@ describe("createRomeCreditsImageProvider", () => {
     expect(JSON.parse(init.body as string)).toEqual({ prompt: "a red fox" });
   });
 
-  it("sends the input images with the prompt", async () => {
+  it("sends each input image under the type its bytes name, whatever its extension", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rome-credits-image-"));
     const path = join(dir, "photo.jpg");
-    await writeFile(path, "hello");
+    await writeFile(path, PNG);
     const { provider: images, fetchImpl } = provider(Response.json({ data: IMAGE }));
 
     await images.generate({ prompt: "make it night", inputImagePaths: [path] });
@@ -53,16 +55,26 @@ describe("createRomeCreditsImageProvider", () => {
     const [, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({
       prompt: "make it night",
-      images: [{ data: IMAGE, mimeType: "image/jpeg" }],
+      images: [{ data: PNG.toString("base64"), mimeType: "image/png" }],
     });
   });
 
-  it("fails an input image it cannot send, without asking Rome Cloud", async () => {
+  it.each([
+    ["an empty file", Buffer.alloc(0)],
+    ["a file that is not an image", Buffer.from("hello")],
+    ["a GIF", Buffer.from("GIF89a-rest-of-the-file")],
+  ])("fails %s as an input image, without asking Rome Cloud", async (_name, bytes) => {
+    const dir = await mkdtemp(join(tmpdir(), "rome-credits-image-"));
+    const path = join(dir, "input.png");
+    await writeFile(path, bytes);
     const { provider: images, fetchImpl } = provider(Response.json({ data: IMAGE }));
 
-    const result = await images.generate({ prompt: "p", inputImagePaths: ["/tmp/clip.gif"] });
+    const result = await images.generate({ prompt: "p", inputImagePaths: [path] });
 
-    expect(result.status).toBe("failed");
+    expect(result).toEqual({
+      status: "failed",
+      message: `input image must be a PNG, JPEG or WebP image: ${path}`,
+    });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
