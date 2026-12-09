@@ -80,8 +80,6 @@ function fakeHelper() {
   type Disconnect = Parameters<ComputerUseBridge["onDisconnect"]>[0];
   let disconnect: Disconnect | undefined;
   const helper = {
-    instanceId: randomUUID(),
-    helperPid: process.pid,
     closed: false,
     onDisconnect: (listener: Disconnect) => {
       disconnect = listener;
@@ -322,7 +320,7 @@ it("answers status without starting the shared helper", async () => {
     coldProbeWaitMs: 1_000,
   });
   cleanups.push(() => host.disconnect());
-  expect((await host.info(peer)).capability.state).toBe("on");
+  expect((await host.info()).capability.state).toBe("on");
   expect(probePermissions).toHaveBeenCalledTimes(1);
   expect(mock.launch).not.toHaveBeenCalled();
 });
@@ -378,7 +376,7 @@ it.each([
 });
 
 it("advertises only the window operations", async () => {
-  expect((await new ComputerUseHost().info(peer)).actions.sort()).toEqual(
+  expect((await new ComputerUseHost().info()).actions.sort()).toEqual(
     [
       "computer.act",
       "computer.bind",
@@ -787,7 +785,7 @@ it("shares and caches permission probes by helper path until the TTL expires", a
   let now = 0;
   const probePermissions = rs.fn(async () => true);
   const host = new ComputerUseHost({ probePermissions, now: () => now });
-  const info = () => host.info(peer).then(({ capability }) => capability.state);
+  const info = () => host.info().then(({ capability }) => capability.state);
   optIn.setComputerUseOptIn(true, { path: mock.path });
   expect(probePermissions).not.toHaveBeenCalled();
   expect(await Promise.all([info(), info()])).toEqual(["on", "on"]);
@@ -1136,7 +1134,7 @@ it("reports an unstaged bundled helper before opt-in without discovering or prob
   const probePermissions = rs.fn(async () => true);
   mock.installed.mockReturnValue(undefined);
   const host = new ComputerUseHost({ ensureHelper, helperAvailable: () => true, probePermissions });
-  expect(await host.info(peer)).toMatchObject({
+  expect(await host.info()).toMatchObject({
     capability: { state: "not_set_up", optedIn: false },
     actions: expect.arrayContaining(["computer.windows", "computer.act"]),
   });
@@ -1158,7 +1156,7 @@ it("bounds cold status while the permission probe is pending and coalesces refre
   optIn.setComputerUseOptIn(true, { path: mock.path });
   const host = new ComputerUseHost({ probePermissions, coldProbeWaitMs: 10 });
   cleanups.push(() => host.disconnect());
-  const info = () => host.info(peer).then(({ capability }) => capability.state);
+  const info = () => host.info().then(({ capability }) => capability.state);
   expect(
     await Promise.race([Promise.all([info(), info()]), delay(500, "timeout", { ref: false })]),
   ).toEqual(["needs_permission", "needs_permission"]);
@@ -1181,7 +1179,7 @@ it("returns stale permission status while revalidating and preserves it across r
   const host = new ComputerUseHost({ probePermissions, now: () => now });
   cleanups.push(() => host.disconnect());
   await runHost(host, "computer.windows");
-  const info = () => host.info(peer).then(({ capability }) => capability.state);
+  const info = () => host.info().then(({ capability }) => capability.state);
   expect(await info()).toBe("on");
   probePermissions.mockReturnValueOnce(revalidation);
   now += 30_001;
@@ -1202,7 +1200,7 @@ it("clears stale permission status when helper discovery fails signature verific
   optIn.setComputerUseOptIn(true, { path: mock.path });
   const probePermissions = rs.fn(async () => true);
   const host = new ComputerUseHost({ probePermissions, now: () => now });
-  const info = () => host.info(peer).then(({ capability }) => capability.state);
+  const info = () => host.info().then(({ capability }) => capability.state);
   expect(await info()).toBe("on");
   now += 30_001;
   mock.discover.mockRejectedValueOnce(new ComputerUseError("invalid_helper_bundle"));
@@ -1222,7 +1220,7 @@ it("does not schedule a permission probe when opt-out wins during discovery", as
   const probePermissions = rs.fn(async () => true);
   optIn.setComputerUseOptIn(true, { path: mock.path });
   const host = new ComputerUseHost({ probePermissions });
-  const info = host.info(peer);
+  const info = host.info();
   await settle();
   expect(mock.discover).toHaveBeenCalledTimes(1);
   optIn.setComputerUseOptIn(false, { path: mock.path });
@@ -1245,7 +1243,7 @@ it("preserves an opt-out that arrives during a permission probe", async () => {
   const host = new ComputerUseHost({ probePermissions });
   cleanups.push(() => host.disconnect());
   optIn.setComputerUseOptIn(true, { path: mock.path });
-  const info = host.info(peer);
+  const info = host.info();
   await settle();
   expect(probePermissions).toHaveBeenCalledTimes(1);
   const disabled = optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
@@ -1260,13 +1258,13 @@ it("retains the last definite permission state when a background probe times out
   optIn.setComputerUseOptIn(true, { path: mock.path });
   const host = new ComputerUseHost({ probePermissions, now: () => now });
   cleanups.push(() => host.disconnect());
-  await expect.poll(async () => (await host.info(peer)).capability.state).toBe("on");
+  await expect.poll(async () => (await host.info()).capability.state).toBe("on");
   now += 30_001;
   probePermissions.mockRejectedValueOnce(new ComputerUseError("request_timeout"));
-  expect((await host.info(peer)).capability.state).toBe("on");
+  expect((await host.info()).capability.state).toBe("on");
   await settle();
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect((await host.info(peer)).capability.state).toBe("on");
+  expect((await host.info()).capability.state).toBe("on");
   await settle();
   expect(probePermissions).toHaveBeenCalledTimes(2);
 });
@@ -1307,13 +1305,13 @@ it.each([
   await expect(permissionCache.check(app)).resolves.toBe(true);
   const cached = permissionCache.peek(app);
   now += 30_001;
-  expect((await host.info(peer)).capability.state).toBe("on");
+  expect((await host.info()).capability.state).toBe("on");
   await settle();
   expect(mock.codesign).toHaveBeenCalledTimes(1);
   expect(ensureHelper.mock.calls).toEqual([[]]);
   expect(probe).toHaveBeenCalledTimes(1);
   expect(permissionCache.peek(app)).toBe(cached);
-  expect((await host.info(peer)).capability.state).toBe("on");
+  expect((await host.info()).capability.state).toBe("on");
 });
 
 it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform) => {
