@@ -1736,7 +1736,11 @@ export class ConciergeService {
       this.followUpsWaiting.delete(inputId);
       const followed = this.deps.tasks.repo.liveLinkOf(waiting.taskId);
       if (!waiting.moveStart || followed?.messageKey !== waiting.messageKey) continue;
-      await this.deps.tasks.repo.setSourceMessage(waiting.taskId, waiting.chatId, waiting.messageKey);
+      await this.deps.tasks.repo.setSourceMessage(
+        waiting.taskId,
+        waiting.chatId,
+        waiting.messageKey,
+      );
     }
   }
 

@@ -9262,7 +9262,11 @@ describe("scheduled tasks", () => {
     await s.finish({ turnId: "task-turn-1", agentName: "core:main", chatId, text: "x" });
     await rs.advanceTimersByTimeAsync(3_000);
     // Its result replies to the follow-up; the schedule keeps its own start message.
-    console.log("DBGN", s.backendTurns.length, s.backendTurns.map((t) => t.prompt.slice(t.prompt.indexOf("<task_events>"))).join("\n####\n"));
+    console.log(
+      "DBGN",
+      s.backendTurns.length,
+      s.backendTurns.map((t) => t.prompt.slice(t.prompt.indexOf("<task_events>"))).join("\n####\n"),
+    );
     expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
     expect(await startKeyOf(s, taskId)).toBe(before);
   });

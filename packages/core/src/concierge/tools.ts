@@ -658,9 +658,7 @@ export async function buildConciergeTools(
   // Whether a follow-up that landed `landing` waits for its own turn behind
   // `running`, a turn it was not sent into, such as the task's own wake-up.
   const behindOtherTurn = (running: RunningTurn | null | undefined, landing?: SendLanding) =>
-    !!running &&
-    landing?.landed === "queued" &&
-    !running.turnIds.includes(landing.turnId);
+    !!running && landing?.landed === "queued" && !running.turnIds.includes(landing.turnId);
 
   // Where a follow-up waits before the task chat reads it, when it does:
   // queued behind a turn this send did not start, such as the task's own
