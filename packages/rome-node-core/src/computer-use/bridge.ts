@@ -433,10 +433,10 @@ export class ComputerUseBridge {
       timer = setTimeout(() => {
         const error = new ComputerUseError("request_timeout");
         if (options?.onTimeout) options.onTimeout(unanswered(error));
-        else if (queued && !started) this.#disconnect(error);
-        else pending.finish?.(unanswered(error));
+        else if (!queued || started) pending.finish?.(unanswered(error));
       }, timeoutMs);
-      if (options?.onTimeout) {
+      // The helper times its queue from receipt. Allow its queue_timeout to reach this socket.
+      if (queued || options?.onTimeout) {
         hardDeadline = setTimeout(
           () => this.#disconnect(new ComputerUseError("request_timeout")),
           Math.min(timeoutMs + HELPER_REPLY_GRACE_MS, 0x7fffffff),

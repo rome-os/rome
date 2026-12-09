@@ -1115,10 +1115,11 @@ it("expires an idle session even while the next call is held at its audit write"
     cleanups.push(() => host.disconnect());
     const bound = await runHost(host, "computer.bind", { window: 1 });
     if (!bound.ok) throw new Error(bound.error.code);
+    await rs.advanceTimersByTimeAsync(150_000);
     const pending = host.prepare("computer.observe", peer, {
       session: (bound.result as { session: string }).session,
     })!;
-    await rs.advanceTimersByTimeAsync(179_999);
+    await rs.advanceTimersByTimeAsync(29_999);
     expect(helper.closed).toBe(false);
     await rs.advanceTimersByTimeAsync(1);
     expect(helper.closed).toBe(true);
@@ -1141,6 +1142,150 @@ it("keeps a listing-only helper until three minutes after the last listing", asy
       expect(helper.closed).toBe(false);
     }
     await rs.advanceTimersByTimeAsync(80_000);
+    expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("expires a queued call at its deadline and preserves the order of later calls", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    helper.initialAccess = {
+      status: "needs_system_permission",
+      revision: 1,
+      missing: ["accessibility"],
+      guideOpened: false,
+    };
+    const auditing = host.prepare("computer.windows", peer, {})!;
+    const expired = rs.fn();
+    void runHost(host, "computer.windows").then(expired);
+    await rs.advanceTimersByTimeAsync(44_999);
+    expect(expired).not.toHaveBeenCalled();
+    const first = host.prepare("computer.bind", peer, { window: 1 })!;
+    const second = runHost(host, "computer.bind", { window: 2 });
+    await rs.advanceTimersByTimeAsync(1);
+    expect(expired.mock.calls).toMatchObject([[error("request_timeout")]]);
+    expect(mock.launch).not.toHaveBeenCalled();
+    expect((await auditing.run()).response).toMatchObject(error("request_timeout"));
+    auditing.release();
+    expect(helper.bind).not.toHaveBeenCalled();
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    helper.initialAccess = { status: "authorized", revision: 2 };
+    expect((await first.run()).response.ok).toBe(true);
+    first.release();
+    expect((await second).ok).toBe(true);
+    expect(helper.bind.mock.calls.map(([id]) => id)).toEqual([1, 2]);
+    expect(helper.windows).not.toHaveBeenCalled();
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it.each([
+  "discovery",
+  "launch",
+  "guide",
+])("bounds helper readiness while waiting for %s", async (phase) => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    helper.initialAccess = {
+      status: "needs_system_permission",
+      revision: 1,
+      missing: ["accessibility"],
+      guideOpened: false,
+    };
+    let finish!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    if (phase === "discovery")
+      mock.discover.mockImplementationOnce(async () => {
+        await promise;
+        return "/fake/Rome Computer Use.app";
+      });
+    mock.launch.mockImplementationOnce(async () => {
+      if (phase === "launch") await promise;
+      return helper;
+    });
+    helper.openPermissionGuide.mockImplementationOnce(async () => {
+      await promise;
+      return { status: "authorized", revision: 2 };
+    });
+    const first = host.prepare("computer.windows", peer, {})!;
+    const reply = rs.fn();
+    void runHost(host, "computer.windows").then(reply);
+    await rs.advanceTimersByTimeAsync(40_000);
+    first.release();
+    await rs.advanceTimersByTimeAsync(4_999);
+    expect(reply).not.toHaveBeenCalled();
+    await rs.advanceTimersByTimeAsync(1);
+    expect(reply.mock.calls).toMatchObject([[error("request_timeout")]]);
+    finish();
+    await rs.advanceTimersByTimeAsync(0);
+    expect(mock.launch).toHaveBeenCalledTimes(phase === "discovery" ? 0 : 1);
+    if (phase !== "discovery") expect(mock.launch.mock.calls[0][0].startupTimeoutMs).toBe(5_000);
+    expect(helper.openPermissionGuide).toHaveBeenCalledTimes(phase === "guide" ? 1 : 0);
+    expect(helper.windows).not.toHaveBeenCalled();
+    if (phase === "launch") expect(helper.closed).toBe(true);
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("keeps the permission guide closed when an action reports a missing grant after its deadline", async () => {
+  let now = 0;
+  const host = new ComputerUseHost({ now: () => now });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const bound = await runHost(host, "computer.bind", { window: 1 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const { session } = bound.result as { session: string };
+    helper.act.mockImplementationOnce(async () => {
+      now += 45_000;
+      throw new ComputerUseError("accessibility_permission_required", { completedSteps: 0 });
+    });
+    const reply = await runHost(host, "computer.act", input(session));
+    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    expect(reply).toMatchObject({ error: { details: { completedSteps: 0 } } });
+  } finally {
+    host.disconnect();
+  }
+});
+
+it("keeps the last listing's idle deadline across a background permission change", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    let update!: (access: Results["access_status"]) => void;
+    helper.accessStatus.mockReturnValueOnce(
+      new Promise((resolve) => {
+        update = resolve;
+      }),
+    );
+    mock.launch.mockResolvedValue(helper);
+    expect((await runHost(host, "computer.windows")).ok).toBe(true);
+    await rs.advanceTimersByTimeAsync(179_000);
+    update({
+      status: "needs_system_permission",
+      revision: 2,
+      missing: ["accessibility"],
+      guideOpened: false,
+    });
+    await rs.advanceTimersByTimeAsync(999);
+    expect(helper.closed).toBe(false);
+    await rs.advanceTimersByTimeAsync(1);
     expect(helper.closed).toBe(true);
   } finally {
     host.disconnect();

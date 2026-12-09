@@ -211,7 +211,7 @@ export class ComputerUseHost {
       usage: "{application?}. List windows, optionally filtered by application.",
       run: async (input, _binary, deadline, onTimeout) => {
         const args = requestParams("windows", input);
-        return this.call(true, async (helper) => {
+        return this.call(true, deadline, async (helper) => {
           const { windows } = await helper.bridge.windows(args?.application, {
             onTimeout,
             timeoutMs: this.remaining(deadline),
@@ -228,7 +228,7 @@ export class ComputerUseHost {
         "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
       run: async (input, _binary, deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
-        return this.call(true, async (helper) => {
+        return this.call(true, deadline, async (helper) => {
           const previousId = this.windowSessions.get(window);
           const previous = previousId ? this.sessions.get(previousId) : undefined;
           if (!previous && this.sessions.size >= MAX_SESSIONS)
@@ -264,7 +264,7 @@ export class ComputerUseHost {
       run: async (input, _binary, deadline, onTimeout) => {
         const { binding: id } = sessionParams("unbind", input);
         this.session(id);
-        return this.call(false, async (helper) => {
+        return this.call(false, deadline, async (helper) => {
           const session = this.session(id);
           await this.releaseSession(helper, id, session, onTimeout, deadline);
           return success({ session: id, released: true });
@@ -280,7 +280,7 @@ export class ComputerUseHost {
         const { binding: id, element, screenshot } = sessionParams("observe", input);
         this.session(id);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
-        return this.call(false, async (helper) =>
+        return this.call(false, deadline, async (helper) =>
           this.withSession(id, async (session) => {
             const {
               screenshot: capture,
@@ -313,7 +313,7 @@ export class ComputerUseHost {
         this.session(id);
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
           return failure("screenshot_requires_binary");
-        return this.call(false, async (helper) =>
+        return this.call(false, deadline, async (helper) =>
           this.withSession(id, async (session) => {
             const remaining = this.remaining(deadline);
             if (remaining <= 500) return failure("request_timeout");
@@ -407,18 +407,29 @@ export class ComputerUseHost {
     });
     // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
     this.queue = previous.then(() => slot);
+    // A stalled audit can release its reservation once its call can no longer start.
+    let auditExpired = false;
+    const auditTimer = setTimeout(
+      () => {
+        auditExpired = true;
+        finish();
+      },
+      Math.ceil(deadline - this.deps.now()),
+    ).unref();
     return {
       run: async (refusal) => {
+        clearTimeout(auditTimer);
         if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
         if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");
-        await previous;
+        if (auditExpired) return failure("request_timeout");
         try {
+          await this.beforeDeadline(deadline, () => previous);
           const result = await this.onHelper(async (onTimeout, deliver) => {
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
             return operation.run(input, body !== undefined, deadline, onTimeout, deliver);
-          });
+          }, deadline);
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
           return result;
@@ -427,17 +438,23 @@ export class ComputerUseHost {
             action === "computer.act" && Array.isArray(input.steps)
               ? input.steps.length
               : undefined;
-          return this.refusal(cause, connection, stepCount);
+          return this.refusal(cause, connection, deadline, stepCount);
         }
       },
-      release: finish,
+      release: () => {
+        clearTimeout(auditTimer);
+        finish();
+      },
     };
   }
 
   private onHelper<T>(
     run: (onTimeout: (error: ComputerUseError) => void, deliver: () => void) => Promise<T>,
+    deadline?: number,
   ): Promise<T> {
-    const work = this.helperQueue.then(async () => {
+    const previous = this.helperQueue;
+    const turn = deadline === undefined ? previous : this.beforeDeadline(deadline, () => previous);
+    const work = turn.then(async () => {
       // A reply during the grace period leaves the helper usable. A hard deadline loses its sessions.
       let timeout: ComputerUseError | undefined;
       let delivered = false;
@@ -452,11 +469,26 @@ export class ComputerUseHost {
       if (timeout && !delivered) throw timeout;
       return result;
     });
-    this.helperQueue = work.then(
+    const settled = work.then(
       () => {},
       () => {},
     );
+    // A wait can expire before the predecessor finishes. Later work still waits for both.
+    this.helperQueue = previous.then(() => settled);
     return work;
+  }
+
+  private async beforeDeadline<T>(deadline: number, start: () => Promise<T>): Promise<T> {
+    const ms = this.remaining(deadline);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ComputerUseError("request_timeout")), ms);
+    });
+    try {
+      return await Promise.race([start(), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private remaining(deadline: number): number {
@@ -498,6 +530,7 @@ export class ComputerUseHost {
   private async refusal(
     cause: unknown,
     connection: number,
+    deadline: number,
     stepCount?: number,
   ): Promise<BinaryActionResult> {
     if (cause instanceof Refused) return cause.result;
@@ -523,7 +556,9 @@ export class ComputerUseHost {
         code === "screen_recording_permission_required")
     ) {
       this.permissionCache.invalidate(helper.appPath);
-      const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      const access = await this.beforeDeadline(deadline, () =>
+        helper.bridge.openPermissionGuide(),
+      ).catch(() => undefined);
       if (this.helper === helper && access) {
         this.updateAccess(helper, access);
         if (access.status === "needs_system_permission")
@@ -541,39 +576,41 @@ export class ComputerUseHost {
 
   private async call(
     start: boolean,
+    deadline: number,
     run: (helper: Helper) => Promise<BinaryActionResult>,
   ): Promise<BinaryActionResult> {
     const connection = this.connection;
-    const helper = await this.ready(start, connection);
-    this.check(helper);
-    clearTimeout(helper.timer);
+    let helper: Helper | undefined;
     try {
+      helper = await this.beforeDeadline(deadline, () => this.ready(start, connection, deadline));
+      this.check(helper);
+      clearTimeout(helper.timer);
       return await run(helper);
     } catch (cause) {
-      if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
+      if (helper?.interruption) throw new Refused(failure(helper.interruption, undefined, true));
       throw cause;
     } finally {
-      if (this.helper === helper) this.idleHelper();
+      if (connection === this.connection) this.idleHelper();
     }
   }
 
   /** The running helper, ready for a window call, or a refusal saying why it is not. */
-  private async ready(start: boolean, connection: number): Promise<Helper> {
+  private async ready(start: boolean, connection: number, deadline: number): Promise<Helper> {
     if (this.helper?.bridge.closed) this.closeHelper();
     if (!this.helper) {
       if (!start) throw new ComputerUseError("session_expired");
-      await this.launch(connection);
+      await this.launch(connection, deadline);
     }
     const helper = this.helper;
     if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
     if (helper.access.status !== "authorized") {
-      // Bring the guide back when a window operation needs the missing grant.
+      this.remaining(deadline);
       const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      this.remaining(deadline);
       this.check(helper);
       if (access) this.updateAccess(helper, access);
     }
     if (helper.access.status !== "authorized") {
-      this.idleHelper();
       const { missing, guideOpened } = helper.access;
       throw new Refused(failure("needs_system_permission", { missing, guideOpened }));
     }
@@ -584,16 +621,21 @@ export class ComputerUseHost {
    * Joins the shared helper, starting it when none runs. A Rome connection that ended during a
    * wait closes only this late helper connection and publishes nothing.
    */
-  private async launch(connection: number): Promise<Helper> {
+  private async launch(connection: number, deadline: number): Promise<Helper> {
     const appPath = await this.findHelper();
     if (connection !== this.connection) throw new ComputerUseError("connection_closed");
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
       appPath,
-      startupTimeoutMs: STARTUP_TIMEOUT_MS,
+      startupTimeoutMs: Math.min(STARTUP_TIMEOUT_MS, this.remaining(deadline)),
       locale: this.deps.computerUseLocale?.(),
       includeAccess: true,
     });
+    // Readiness can expire while the launcher connects. Only the call that joined owns this bridge.
+    if (this.deps.now() >= deadline) {
+      bridge.close();
+      throw new ComputerUseError("request_timeout");
+    }
     const access = bridge.initialAccess;
     if (connection !== this.connection || !access) {
       bridge.close();
@@ -663,10 +705,11 @@ export class ComputerUseHost {
   private updateAccess(helper: Helper, access: HelperAccess): void {
     if (this.helper !== helper || access.revision <= helper.access.revision) return;
     // The helper revokes its bindings when a permission goes away.
-    if (access.status !== "authorized")
+    if (access.status !== "authorized" && this.sessions.size > 0) {
       for (const [id, session] of this.sessions) this.forget(id, session);
+      this.idleHelper();
+    }
     helper.access = access;
-    if (access.status !== "authorized") this.idleHelper();
     this.permissionCache.invalidate(helper.appPath);
   }
 

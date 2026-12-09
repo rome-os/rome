@@ -88,7 +88,8 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 9 or later, which charges shared-worker queue time to action budgets. It checks the signed bundle's build before startup and reports
+This host requires helper build 9 or later, which counts shared queue time toward
+an act's budget. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -129,6 +130,9 @@ those IDs report `stale`.
 Stopping a turn does not end its sessions. A later turn can reuse a session.
 Unbind it when done. The Rome Node and Rome Mac app hosts
 release a session after three minutes without a bind, observe or act on it.
+If the idle unbind fails, the host retries it once in the same queue before
+waiting another idle period. Background permission updates leave the idle
+deadline alone unless they end the last session.
 Same-UID clients connected directly to the native socket can hold a binding
 past three minutes of inactivity. The helper releases a client's bindings when
 it disconnects, even while a capture end is under way. For an idle exit, the
@@ -149,7 +153,8 @@ receive permission errors from individual window operations.
 | `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing. |
 
 `missing` contains `accessibility`, `screen_recording`, or both. Each helper
-connection keeps one outstanding watch. Renewing a watch returns the current snapshot to the previous request. Revoking a grant releases all
+connection keeps one outstanding watch. Renewing a watch returns the current
+snapshot to the previous request. Revoking a grant releases all
 bindings and starts a new five-minute deadline on the same connection.
 After the grant returns, bind the window again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
@@ -235,9 +240,10 @@ The binary length is zero. Omit `params` for methods without parameters.
 A window request can set `queueWaitMs` to an integer from 1 to 60000. The
 helper sends `{"v":1,"id":"r1","event":"started"}` when the worker takes
 that request. The host starts its reply timer when it sends the request. The
-helper deducts time spent in the queue from the act’s execution budget. If
+helper deducts time spent in the queue from the act's execution budget. If
 the queue wait expires first, the helper replies with `queue_timeout`
-and skips the request.
+and skips the request. The host allows two seconds for the reply to arrive
+before it closes a silent connection.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
