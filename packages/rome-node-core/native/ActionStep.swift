@@ -7,6 +7,10 @@ enum ScrollDirection: String, Decodable {
 }
 
 struct PageScroll {
+    static let accessibilityActions: [String: ScrollDirection] = [
+        "AXScrollDownByPage": .down, "AXScrollUpByPage": .up,
+        "AXScrollLeftByPage": .left, "AXScrollRightByPage": .right,
+    ]
     enum Target { case point(CGPoint), element(Int) }
 
     let direction: ScrollDirection

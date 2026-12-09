@@ -41,6 +41,7 @@ const unavailable: Record<string, string> = {
   capture_limit: "Observe a smaller part of the window or omit the screenshot.",
   message_too_large: "Reduce the request size before sending it again.",
   window_coordinate_out_of_bounds: "Observe the window and choose a point inside the target.",
+  action_rejected: "Observe the window again and choose another action the target supports.",
   action_unavailable: "Observe the element and choose an action it currently supports.",
   key_unavailable: "Choose a key supported by the Mac's keyboard layout.",
   invalid_value: "Check the value accepted by this element before sending it again.",

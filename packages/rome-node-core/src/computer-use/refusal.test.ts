@@ -23,6 +23,7 @@ it.each([
   ["computer_use_helper_missing", "unavailable", "install"],
   ["computer_use_unsupported_platform", "unavailable", "Choose a Mac"],
   ["invalid_helper_bundle", "unavailable", "reinstall"],
+  ["action_rejected", "unavailable", "Observe the window"],
   ["action_outcome_unknown", "unavailable", "Observe"],
   ["window_focus_unavailable", "unavailable", "click or set_value"],
   ["screenshot_requires_binary", "unavailable", "--output FILE"],

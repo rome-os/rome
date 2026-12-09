@@ -43,6 +43,7 @@ final class SelfTest {
         try test.pointerFeedback()
         try test.accessibilityPointerFrames()
         try test.accessibilityDispatch()
+        try test.performScrollByPage()
         try test.pointerDrag()
         try test.pointerPulseBursts()
         try test.pointerTarget()
@@ -581,6 +582,39 @@ final class SelfTest {
         for (dx, dy): (CGFloat, CGFloat) in [(-100, 0), (100, 0), (0, -100), (0, 100)] {
             try expect(feedback(window.offsetBy(dx: dx, dy: dy)) == nil, "edge contact has no pointer feedback")
             try expect(feedback(window.offsetBy(dx: dx * 2, dy: dy * 2)) == nil, "a disjoint AX frame has no pointer feedback")
+        }
+    }
+
+    private func performScrollByPage() throws {
+        let window = WindowRow(id: 47, pid: 605, bounds: CGRect(x: 10, y: 200, width: 480, height: 490))
+        let capture = TestCapture(starts: true, onEnd: {})
+        try capture.start(check: {})
+        let cases: [(String, ScrollDirection)] = [
+            ("AXScrollDownByPage", .down), ("AXScrollUpByPage", .up),
+            ("AXScrollLeftByPage", .left), ("AXScrollRightByPage", .right),
+        ]
+        for (action, expected) in cases {
+            var pages: [ScrollDirection] = []
+            let result = try Windows.dispatchAccessibilityAction(action, binding: "test", window: window,
+                capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
+                role: kAXScrollAreaRole, scrollPage: { direction in
+                    pages.append(direction)
+                    return ["dispatched": true]
+                }, live: {}, revalidate: { window }, perform: { .actionUnsupported })
+            try expect(result["dispatched"] as? Bool == true && pages == [expected],
+                       "the listed action scrolls one page on its axis")
+        }
+        var native = 0
+        _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
+            capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXButtonRole,
+            live: {}, revalidate: { window }) { native += 1; return .success }
+        try expect(native == 1, "other roles retain their native AX action")
+        capture.stop()
+        try rejects("binding_unavailable") {
+            _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
+                capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
+                role: kAXScrollAreaRole, scrollPage: { _ in throw Failure("unexpected_scroll") },
+                live: {}, revalidate: { window }, perform: { .actionUnsupported })
         }
     }
 

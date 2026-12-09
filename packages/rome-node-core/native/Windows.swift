@@ -1306,8 +1306,11 @@ final class Windows: @unchecked Sendable {
         let elementBounds = boundsOfElement(node)
         return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row, capture: value.capture,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
-                                                    approachUntil: value.context.expires - 0.1, live: live,
-                                                    revalidate: {
+                                                    approachUntil: value.context.expires - 0.1, role: role, scrollPage: { direction in
+            let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
+            let wheel = try WindowInput(scrollAt: point, direction: direction, viewport: viewport)
+            return try self.input(id, wheel, element: ref, pageAction: (axAction, direction))
+        }, live: live, revalidate: {
             let latest = try revalidate(value)
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
@@ -1338,6 +1341,9 @@ final class Windows: @unchecked Sendable {
     static func dispatchAccessibilityAction(_ action: String, binding id: String, window: WindowRow,
                                             capture: any ControlCapture, pointer: any PointerOverlayControlling,
                                             elementBounds: CGRect?, approachUntil limit: TimeInterval = .infinity,
+                                            role: String? = nil, scrollPage: (ScrollDirection) throws -> [String: Any] = { _ in
+                                                throw Failure("action_unavailable")
+                                            },
                                             live: () throws -> Void, revalidate: () throws -> WindowRow,
                                             perform: () throws -> AXError) throws -> [String: Any] {
         if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
@@ -1349,6 +1355,13 @@ final class Windows: @unchecked Sendable {
             }
         }
         let latest = try revalidate()
+        if role == kAXScrollAreaRole, let direction = PageScroll.accessibilityActions[action] {
+            // AppKit scroll areas can advertise page actions that they reject through AXPerformAction.
+            // The element scroll checks its capture again when it posts the wheel event.
+            try live()
+            guard capture.isActive else { throw Failure("binding_unavailable") }
+            return try scrollPage(direction)
+        }
         let status = try capture.whileActive {
             try live()
             return try perform()
@@ -1431,7 +1444,8 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    func input(_ id: String, _ action: WindowInput, element: Int? = nil) throws -> [String: Any] {
+    func input(_ id: String, _ action: WindowInput, element: Int? = nil,
+               pageAction: (name: String, direction: ScrollDirection)? = nil) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
         let row = match.row
@@ -1506,6 +1520,12 @@ final class Windows: @unchecked Sendable {
                 guard let surface = scope.scrollSurface(hit: hit, target: node),
                       target.id == row.id || (scope.popups.contains(surface) && boundsOfElement(surface) == target.bounds)
                 else { throw Failure("window_occluded") }
+                if let pageAction {
+                    guard let hit, text(node, kAXRoleAttribute) == kAXScrollAreaRole,
+                          Self.permits(pageAction.name, listed: value.context.listed[element] ?? [], current: nativeActions(node)),
+                          try scope.scrollPath(hit).first(where: { try isScrollArea($0, direction: pageAction.direction) }) == node
+                    else { throw Failure("action_unavailable") }
+                }
             }
             try requireAllowed(match)
         }

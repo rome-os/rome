@@ -63,7 +63,7 @@ struct WindowSurfaces<Node: Hashable> {
         }
     }
 
-    private func scrollPath(_ node: Node) -> ArraySlice<Node> {
+    func scrollPath(_ node: Node) -> ArraySlice<Node> {
         let ancestors = Self.ancestry(node, parent: parent, owns: owns)
         let boundary = ancestors.firstIndex { $0 == window || $0 == menuBar || popups.contains($0) }
         let path = ancestors.prefix(boundary.map { $0 + 1 } ?? ancestors.count)
