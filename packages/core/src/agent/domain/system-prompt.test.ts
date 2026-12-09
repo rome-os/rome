@@ -262,7 +262,9 @@ describe("the prompts and device connections", () => {
     expect(prompt).toContain("`--output <file>.png`");
     for (const term of [
       "3 minutes idle",
-      "`interrupted`, capture ended during this call",
+      "`interrupted`, a capture ended, or the helper exited or timed out, during this call",
+      "With `capture_ended`, the person may have chosen Stop Sharing: the session stays",
+      "Stopping a turn does not end its sessions",
       "decide whether to continue in chat or bind again",
       "the turn goes on",
       "`stale`",

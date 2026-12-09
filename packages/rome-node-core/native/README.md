@@ -82,16 +82,15 @@ The helper exits 10 seconds after the last host disconnects with no window
 bound. A cold status or permission probe never starts it: those use
 `--check-permissions` through LaunchServices.
 
-`hello` accepts optional `blockedPages`, the host's instance pages, and
-`build`, the `CFBundleVersion` of the host's staged copy. The helper
-protects every connected host's pages in every session. If `build` is
-higher than its own, the helper answers `helper_outdated`, refuses later
-hosts the same way, and exits once no window stays bound. Sessions that are
-open keep running until they end. The host then starts the staged upgrade.
+`hello` accepts an optional `build`, the `CFBundleVersion` of the host's
+staged copy. If `build` is higher than its own, the helper answers
+`helper_outdated`, refuses later hosts the same way, and exits once no
+window stays bound. Sessions that are open keep running until they end. The
+host then starts the staged upgrade.
 
-This host requires helper build 6 or later for execution notices. It checks
-the signed bundle's build before startup and reports `unsupported_version`
-with an update hint if the bundle cannot serve it. Update the host and
+This host requires helper build 8 or later, which keeps sessions across a
+capture end. It checks the signed bundle's build before startup and reports
+`unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
 new service can start alongside it. It neither adopts those sessions nor
@@ -105,30 +104,33 @@ both connections reach the same helper.
 
 ### Session
 
-`hello` requires `sessionApi: 5`. It accepts optional `locale`, `includeAccess`,
-`blockedPages` and `build` fields. The minimum helper build that the host
-accepts is `6`. The build and session API use independent
-version numbers. The macOS grants give permission to use the helper. A successful
-reply carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved
-`locale` and, with `includeAccess`, the permission snapshot in `access`.
+`hello` requires `sessionApi: 5`. It accepts optional `locale`,
+`includeAccess` and `build` fields. The minimum helper build that the host
+accepts is `8`. The build and session API use independent version numbers.
+The macOS grants give permission to use the helper. A successful reply
+carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
+and, with `includeAccess`, the permission snapshot in `access`.
 
 The CLI offers window actions only to callers configured by a Rome instance.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
-web UI, use **Allow remote execution**. While windows are bound, macOS
-shows its capture indicator. Choosing
-**Stop Sharing** ends every window session in the shared helper. If a window
-call was running when the host received `capture_ended`, that call reports
-`interrupted`. Later calls on those IDs report `stale`. A missed hard deadline
-interrupts the running call and releases the sessions on its host connection.
-A new bind starts a fresh capture group.
+web UI, use **Allow remote execution**. While a session's capture runs,
+macOS shows its capture indicator. Choosing **Stop Sharing**, or any other
+capture end, stops every capture in the shared helper. The window call
+running at that moment answers `capture_ended`, which the host reports as
+`interrupted`. Every binding stays. The next `bind`, `observe` or `act` on a
+binding starts its capture again in a fresh capture group before it reads or
+acts. A binding that no call used meanwhile gets no refusal. If the helper
+exits or misses a hard deadline, the running call reports `interrupted` and
+the host connection's sessions end. Later calls on those IDs report `stale`.
 
-A chat can reuse a session from an earlier turn that finished normally.
-Unbind it when done. The Rome Node and Rome Mac app hosts release a session
-after three minutes without a bind, observe or act on it. Same-UID clients connected directly to
-the native socket can hold a binding past three minutes of inactivity. The
-helper releases a client's bindings when it disconnects. For an idle exit, the
-helper waits until all connections, pending calls and bindings are gone.
+Stopping a turn does not end its sessions. A later turn of the same chat can
+reuse a session. Unbind it when done. The Rome Node and Rome Mac app hosts
+release a session after three minutes without a bind, observe or act on it.
+Same-UID clients connected directly to the native socket can hold a binding
+past three minutes of inactivity. The helper releases a client's bindings when
+it disconnects. For an idle exit, the helper waits until all connections,
+pending calls and bindings are gone.
 
 ### System permissions
 
@@ -254,7 +256,7 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `blockedPages`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
@@ -401,8 +403,10 @@ uses the stream to show its purple screen-sharing indicator during control.
 The helper retains the latest complete stream frame for preview consumers.
 
 If the user stops sharing in the macOS indicator, or ScreenCaptureKit reports
-an unexpected stream end, the helper seals the capture group and ends every
-binding across hosts. Subsequent binds use a fresh group.
+an unexpected stream end, the helper seals the capture group. The running call
+stops at its next read or input and answers `capture_ended`. Once no call
+runs, the helper stops every other stream. Bindings across hosts stay, and
+each binding's next call starts a stream in a fresh group.
 
 The optional screenshot descriptor is
 `{"mimeType":"image/png","width":640,"height":480,"bytes":12345}`. The binary
@@ -419,8 +423,8 @@ One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
 before it instead of failing. A window has at most one session, owned by the
 connection and caller that bound it, so another connection gets
 `window_in_use` and cannot use that session. A connection that closes ends
-only the sessions it bound. Any capture that ends ends every session, and each
-connection that held one receives a `capture_ended` notice with a null ID.
+only the sessions it bound. A capture end ends no session and sends no
+notice: only the call running at that moment answers `capture_ended`.
 `status` uses the socket reader and can reply out of order while a window
 operation runs. `kill -USR1 HELPER_PID` seals admission, sends
 `session_stopped` to every connection and exits. `SIGTERM` seals admission and exits. Locking the
@@ -446,7 +450,7 @@ that crossed the final check can still reach its destination.
 | `connection_closed` | A connection whose peer process changed or whose socket was replaced |
 | `helper_outdated` | A host staged a newer build. This helper exits once no window stays bound. |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
-| `capture_ended` | The system ended sharing. Every host with a binding receives a notice with a null ID. |
+| `capture_ended` | A capture ended while this call ran. Every binding stays, and its next call starts its capture again. |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `desktop_disabled` | Compile-only helper |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |

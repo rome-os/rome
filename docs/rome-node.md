@@ -1134,15 +1134,21 @@ Each step has a `type` and the fields for that type.
 | `perform` | `element, action`, using an action the tree lists for that element |
 
 Core sets `ROME_CHAT_ID` for a chat's agent. The CLI sends it with each call.
-Calls without the variable share one caller per instance. Stopping a turn
-releases that chat's windows. After a turn finishes normally, the next turn of
-the same chat can reuse the session ID. Unbind the window when done.
+Calls without the variable share one caller per instance. Stopping a turn does
+not end its sessions, so a later turn of the same chat can reuse a session ID.
+Unbind the window when done.
+
+While a session's capture runs, macOS shows its capture indicator. **Stop
+Sharing** there stops the captures. The call running at that moment answers
+`interrupted` with `details.code` set to `capture_ended`. Every session stays,
+and the next call on any session starts its capture again, so the indicator
+comes back.
 
 A refusal carries `error.kind`, a message and a specific code in `error.details.code`.
 
 | Kind | What to do |
 | --- | --- |
-| `interrupted` | Capture ended during this call, or the helper missed its hard deadline. The session is gone. Decide whether to continue in chat or bind again. After a timeout, check which steps ran before sending more input. |
+| `interrupted` | A capture ended, or the helper exited or timed out, during this call. After `capture_ended`, the session stays, so decide whether to call again or continue another way. After another code, the session is gone, so bind again or continue in chat. Check which steps ran before sending more input. |
 | `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
 | `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |

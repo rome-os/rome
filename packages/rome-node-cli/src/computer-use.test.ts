@@ -153,8 +153,10 @@ it.each([
   for (const term of [
     "when done",
     "3 minutes idle",
-    "interrupted   Capture ended during this call",
-    "Decide whether to bind again or go on another way",
+    "interrupted   A capture ended, or the helper exited or timed out, during this call",
+    "After capture_ended, such as Stop Sharing, the session stays",
+    "Decide whether to call again, bind again or go on another way",
+    "not end its sessions, so a later turn of this chat can reuse the session ID",
     "stale",
     "blocked",
     "unavailable",

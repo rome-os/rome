@@ -42,13 +42,15 @@ const windowCommands = `Window actions run only from a Rome instance. Choose a M
                      Use perform only for an action listed on the observed element.
   computer.unbind    Release {session} when done. Sessions also end after 3 minutes idle.
 
-  Core supplies the chat through ROME_CHAT_ID. Use this chat's session. After a turn finishes
-  normally, the next turn of this chat can reuse the session ID.
+  Core supplies the chat through ROME_CHAT_ID. Use this chat's session. Stopping a turn does
+  not end its sessions, so a later turn of this chat can reuse the session ID. Unbind when done.
   For a screenshot, set screenshot to true in observe and pass --output FILE for the PNG
   (at most 1568 pixels on its longest edge).
   Follow the refusal message. details.code gives the specific reason.
-    interrupted   Capture ended during this call or the helper timed out. The session is gone.
-                  Decide whether to bind again or go on another way.
+    interrupted   A capture ended, or the helper exited or timed out, during this call.
+                  After capture_ended, such as Stop Sharing, the session stays and its
+                  next call shares again. After another code, the session is gone.
+                  Decide whether to call again, bind again or go on another way.
     stale         Observe again for a current element or bind the window again.
     blocked       Choose an allowed window or ask the person to clear the obstruction.
     unavailable   Check the device or permissions named in the message.
