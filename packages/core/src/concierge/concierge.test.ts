@@ -9381,7 +9381,14 @@ describe("scheduled tasks", () => {
     const begun = Date.now();
     // An earlier check, set before g9, waits too.
     const pending = [
-      { id: "old", name: "old", at: begun + 60 * 60_000, waitingFor: null, taskId: null, createdAt: begun - 60_000 },
+      {
+        id: "old",
+        name: "old",
+        at: begun + 60 * 60_000,
+        waitingFor: null,
+        taskId: null,
+        createdAt: begun - 60_000,
+      },
     ];
     const later = begun + 20 * 60_000;
     s.deps.checks = {
@@ -9393,7 +9400,14 @@ describe("scheduled tasks", () => {
     await s.tool("chat_send", { chatId, text: "Watch the CI too" });
     await s.storedChats.recordUserInput("g9", CONCIERGE_CHAT, "[]");
     // g9's turn sets its own CI check.
-    pending.push({ id: "ci", name: "CI", at: later, waitingFor: null, taskId: null, createdAt: begun + 1_000 });
+    pending.push({
+      id: "ci",
+      name: "CI",
+      at: later,
+      waitingFor: null,
+      taskId: null,
+      createdAt: begun + 1_000,
+    });
     const finishAt = async (turnId: string, text: string) => {
       await s.finish({
         turnId,

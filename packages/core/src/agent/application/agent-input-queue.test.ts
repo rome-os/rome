@@ -434,7 +434,10 @@ describe("a turn that continues the chat's own work", () => {
     const wakeTurn = (await wake.turn).id;
     await s.queue.beforeSend(wakeTurn);
     s.queue.ready(wakeTurn);
-    const urgent = s.queue.submit({ inputId: "urgent", prompt: "stop and do this" }, { priority: "now" });
+    const urgent = s.queue.submit(
+      { inputId: "urgent", prompt: "stop and do this" },
+      { priority: "now" },
+    );
     s.queue.finish(wakeTurn);
     await tick();
     expect(s.started.at(-1)?.prompt).toBe("stop and do this");
