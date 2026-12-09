@@ -342,6 +342,54 @@ private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
     return validBounds(bounds) ? bounds : nil
 }
 
+// Notification Center hosts banners in a transparent window that can span a display.
+// Use geometry only. An incomplete or unfamiliar AX hierarchy keeps the Window Server bounds.
+func notificationBannerFrames(_ row: [String: Any], bounds: CGRect) -> [CGRect]? {
+    guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 21,
+          let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+          let process = try? ProcessIdentity.read(pid),
+          process.executable == "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+          WindowInput.activeDisplayBounds()?.contains(bounds) == true else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.04)
+    let limit = 32
+    guard let windows = elements(app, kAXWindowsAttribute, limit: limit + 1),
+          !windows.isEmpty, windows.count <= limit else { return nil }
+    let bannerRoles: Set<String> = ["AXNotificationCenterBanner", "AXNotificationCenterAlert",
+                                    "AXNotificationCenterBannerStack", "AXNotificationCenterAlertStack"]
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+    var remaining = limit
+    func frames(_ node: AXUIElement) -> [CGRect]? {
+        guard remaining > 0, ProcessInfo.processInfo.systemUptime < deadline, owner(node) == pid else { return nil }
+        remaining -= 1
+        AXUIElementSetMessagingTimeout(node, 0.04)
+        guard let role = attribute(node, kAXRoleAttribute) as? String else { return nil }
+        let frame = boundsOfElement(node)
+        if [role, attribute(node, kAXSubroleAttribute) as? String, attribute(node, kAXIdentifierAttribute) as? String]
+            .compactMap({ $0 }).contains(where: bannerRoles.contains), let frame, frame != bounds {
+            return [frame]
+        }
+        guard [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole, kAXListRole].contains(role),
+              let children = elements(node, kAXChildrenAttribute, limit: remaining + 1),
+              !children.isEmpty, children.count <= remaining else { return nil }
+        var result: [CGRect] = []
+        for child in children {
+            guard let childFrames = frames(child) else { return nil }
+            result += childFrames
+        }
+        return result
+    }
+    var result: [CGRect] = []
+    for window in windows {
+        guard let frame = boundsOfElement(window) else { return nil }
+        if !frame.intersects(bounds) { continue }
+        guard let banners = frames(window) else { return nil }
+        result += banners
+    }
+    guard !result.isEmpty, (try? process.verify()) != nil else { return nil }
+    return result
+}
+
 private func readable(_ node: AXUIElement, _ key: String) -> String? {
     (attribute(node, key) as? String).map { String($0.unicodeScalars.prefix(512)) }
 }

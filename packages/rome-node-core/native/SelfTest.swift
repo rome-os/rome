@@ -50,6 +50,7 @@ final class SelfTest {
             try test.noStatusItem()
         }
         try test.input()
+        try test.notificationBannerOcclusion()
         try test.dockInput()
         try test.activationPolicy()
         try test.permissionSetup()
@@ -1320,6 +1321,35 @@ final class SelfTest {
         [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid,
          kCGWindowLayer as String: layer, kCGWindowBounds as String: bounds.dictionaryRepresentation,
          kCGWindowOwnerName as String: owner, kCGWindowAlpha as String: alpha]
+    }
+
+    private func notificationBannerOcclusion() throws {
+        let display = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let banner = CGRect(x: 664, y: 46, width: 344, height: 89)
+        let overlay = stackRow(16, 475, display, layer: 21, owner: "Notification Center")
+        func verify(_ bounds: CGRect, point: CGPoint?, frames: [CGRect]? = [banner]) throws {
+            let target = WindowRow(id: 47, pid: 605, bounds: bounds)
+            let rows = [overlay, stackRow(target.id, target.pid, bounds)]
+            try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: { rows },
+                                        isWindowServer: { _ in false }, notificationFrames: { _, _ in frames })
+        }
+        let document = CGRect(x: 10, y: 200, width: 480, height: 490)
+        do {
+            try verify(document, point: CGPoint(x: 150, y: 440))
+            try verify(document, point: nil)
+        } catch {
+            throw Failure("self-test: notificationBannerOcclusion blocked the document outside the banner: \(error)")
+        }
+        try verify(display, point: CGPoint(x: 150, y: 440))
+        for point in [nil, CGPoint(x: 700, y: 80)] as [CGPoint?] {
+            do {
+                try verify(display, point: point)
+                throw Failure("self-test: expected the visible notification banner to block input")
+            } catch let failure as Failure where failure.code == "window_occluded" {
+                try expect(failure.occluder?.bounds == banner, "the occluder reports the visible banner frame")
+            }
+        }
+        try rejects("window_occluded") { try verify(document, point: nil, frames: nil) }
     }
 
     private func dockInput() throws {

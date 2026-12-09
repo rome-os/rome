@@ -206,6 +206,11 @@ pointer location or at a point within the overlap for keyboard input.
 Untrusted intersecting overlays block these actions even if they accept no
 clicks.
 
+For a display-sized Notification Center window, the helper reads banner and alert
+frames from Accessibility. Pointer input checks the requested point. Keyboard input
+checks the bound window. If it cannot identify the frames, the helper checks the
+whole overlay.
+
 Window input can also exempt the system Dock at the `.dockWindow` level.
 The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
 path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
