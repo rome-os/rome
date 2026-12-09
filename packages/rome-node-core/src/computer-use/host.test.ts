@@ -12,6 +12,7 @@ import type { OutboundEnvelope } from "../protocol.js";
 import type { ComputerUseBridge, RequestOptions } from "./bridge.js";
 import { discoverHelper } from "./discovery.js";
 import * as discovery from "./discovery.js" with { rstest: "importActual" };
+import { COMPUTER_USE_GUIDE } from "./guide.js";
 import { ComputerUseHost } from "./host.js";
 import { createHelperPermissionCache } from "./launch.js";
 import { ComputerUseError, PNG_LIMIT, type Results } from "./protocol.js";
@@ -375,8 +376,9 @@ it.each([
   expect(helper.unbind).not.toHaveBeenCalled();
 });
 
-it("advertises only the window operations", async () => {
-  expect((await new ComputerUseHost().info()).actions.sort()).toEqual(
+it("advertises only the window operations, with their usage and the guide", async () => {
+  const info = await new ComputerUseHost().info();
+  expect(info.actions.sort()).toEqual(
     [
       "computer.act",
       "computer.bind",
@@ -385,6 +387,15 @@ it("advertises only the window operations", async () => {
       "computer.windows",
     ].sort(),
   );
+  expect(Object.keys(info.usage).sort()).toEqual(info.actions);
+  expect(info.capability.guide).toBe(COMPUTER_USE_GUIDE);
+});
+
+it("publishes no usage or guide while the helper is missing", async () => {
+  mock.installed.mockReturnValue(undefined);
+  const info = await new ComputerUseHost().info();
+  expect(info).toMatchObject({ actions: [], usage: {}, capability: { state: "off" } });
+  expect(info.capability).not.toHaveProperty("guide");
 });
 
 it("runs calls from two Rome instances one after the other, with no busy", async () => {

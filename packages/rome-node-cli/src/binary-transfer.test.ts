@@ -398,6 +398,7 @@ it.skipIf(process.platform === "win32")(
             optedIn: false,
             personal: true,
             actions: expect.arrayContaining(["computer.observe"]),
+            guide: expect.stringContaining("needs_system_permission"),
           },
         ],
         usage: {

@@ -2690,7 +2690,7 @@ describe("AnthropicProvider", () => {
                 type: "tool_use",
                 id: known ? "call" : "other",
                 name: "mcp__actions__execute_action",
-                input: { action_name: "system:use_computer", json_args: { operation: "observe" } },
+                input: { action_name: "use_computer", json_args: { operation: "observe" } },
               },
             ],
           },

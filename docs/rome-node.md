@@ -1095,7 +1095,7 @@ access. The browser extension's `computer_use` connection serves
 browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
-2. Run `rome-node device describe <id>` to check its Window Control capability and read the arguments it accepts.
+2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
 3. List the windows and bind the one you need. Use the window ID from the list and the session ID from the bind reply.
 4. Observe the window. Use the latest tree's integer element numbers in the next act.
 5. Unbind the session when done. A session also ends after three minutes idle.
@@ -1173,7 +1173,12 @@ Turn on **Rome Computer Use** in each pane. If the app is missing from the list,
 drag it from the guide into System Settings.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
-`prefix: "computer"`, and `personal: true`. With a helper installed, the
+`prefix: "computer"`, and `personal: true`. With a helper installed, it also
+carries `guide`, the agent's instructions for window control, and `system.info`
+carries `usage` for each `computer.*` action. Both come from
+`packages/rome-node-core/src/computer-use/guide.ts`, which `rome-node help
+device run` also prints. Core's system prompt only points the agent to
+`rome-node device describe`. With a helper installed, the
 capability reports `not_set_up` until the Mac opts in. The host tries to record
 opt-in when a new helper connection provides its initial access state, even if
 macOS permissions are missing. Both `computer.windows` and `computer.bind` can
