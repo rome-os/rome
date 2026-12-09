@@ -345,14 +345,16 @@ it("counts an expired session against the host limit until the helper releases i
     await rs.advanceTimersByTimeAsync(500);
     for (let window = 2; window <= 8; window++)
       expect(await bind(window)).toMatchObject({ ok: true });
-    helper.unbind.mockRejectedValueOnce(new ComputerUseError("internal_error"));
+    const releaseFailure = new ComputerUseError("internal_error");
+    helper.unbind.mockRejectedValueOnce(releaseFailure).mockRejectedValueOnce(releaseFailure);
     await rs.advanceTimersByTimeAsync(500);
-    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    expect(helper.unbind).toHaveBeenCalledTimes(2);
     expect(await bind(9)).toMatchObject(error("too_many_sessions"));
     await rs.advanceTimersByTimeAsync(250);
     for (let window = 2; window <= 8; window++)
       expect(await bind(window)).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(750);
+    expect(helper.unbind).toHaveBeenCalledTimes(3);
     expect(await bind(10)).toMatchObject({ ok: true });
   } finally {
     host.disconnect();
