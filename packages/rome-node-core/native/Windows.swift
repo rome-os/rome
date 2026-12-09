@@ -1218,7 +1218,7 @@ final class Windows: @unchecked Sendable {
         }
         if covers.count > 8 { truncated = true }
         let area = covers.isEmpty ? [] : Covering.area(rows, window: match.row) { Covering.isProtected($0) && Covering.kind($0) == "app" }
-        let image = screenshot ? try capture(value, area: area) : nil
+        let image = screenshot ? try capture(value, area: area, window: match.row) : nil
         _ = try checkedMatch(value)
         value.context.refs = refs
         value.context.listed = listed
@@ -1654,8 +1654,8 @@ final class Windows: @unchecked Sendable {
     }
 
     /// With `area`, the image shows those windows as the person sees them, cropped to the bound
-    /// window, when the window lies within one display. Otherwise it shows the bound window alone.
-    private func capture(_ value: Binding, area: [CGWindowID] = []) throws -> Wire.Image {
+    /// window's current frame `window`, when it lies within one display. Otherwise it shows the bound window alone.
+    private func capture(_ value: Binding, area: [CGWindowID] = [], window: WindowRow? = nil) throws -> Wire.Image {
         try requireRecording()
         var filter = try captureFilter(for: value.context.match) { try live() }
         var source: CGRect?
@@ -1663,10 +1663,10 @@ final class Windows: @unchecked Sendable {
             let content: SCShareableContent = try captureCall(check: { try live() }) {
                 SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true, completionHandler: $0)
             }
-            let bounds = value.context.match.row.bounds
+            let bound = window ?? value.context.match.row, bounds = bound.bounds
             if let display = content.displays.first(where: { $0.frame.contains(bounds) }) {
                 let windows = content.windows.filter { area.contains($0.windowID) }
-                guard windows.contains(where: { $0.windowID == value.context.match.row.id }) else { throw Failure("window_unavailable") }
+                guard windows.contains(where: { $0.windowID == bound.id }) else { throw Failure("window_unavailable") }
                 filter = SCContentFilter(display: display, including: windows)
                 source = bounds.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
             }
