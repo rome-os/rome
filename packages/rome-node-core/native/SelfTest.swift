@@ -1122,14 +1122,16 @@ final class SelfTest {
         let panel = CGRect(x: 100, y: 80, width: 240, height: 180)
         let row = CGRect(x: 110, y: 90, width: 200, height: 40)
         let point = CGPoint(x: row.midX, y: row.midY)
-        let parents = ["row": "panel", "panel": "wrapper", "wrapper": "window"]
-        for (role, frame) in [(kAXGroupRole, CGRect(x: 100, y: 80, width: 240, height: 0)),
-                              (kAXGroupRole, CGRect(x: 110, y: 90, width: 110, height: 30)),
-                              (kAXScrollAreaRole, CGRect(x: 10, y: 20, width: 40, height: 50))] {
-            let frames = ["window": window, "wrapper": frame, "panel": panel, "row": row]
-            let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
+        let parents: [String: String] = ["row": "panel", "panel": "wrapper", "wrapper": "window"]
+        let wrappers: [(String, CGRect)] = [(kAXGroupRole, CGRect(x: 100, y: 80, width: 240, height: 0)),
+                                            (kAXGroupRole, CGRect(x: 110, y: 90, width: 110, height: 30)),
+                                            (kAXScrollAreaRole, CGRect(x: 10, y: 20, width: 40, height: 50))]
+        for (role, frame) in wrappers {
+            let frames: [String: CGRect] = ["window": window, "wrapper": frame, "panel": panel, "row": row]
+            let roleOf: (String) -> String? = { $0 == "wrapper" ? role : ($0 == "panel" ? kAXScrollAreaRole : nil) }
+            let scope = WindowSurfaces<String>(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
                                        owns: { _ in true }, parent: { parents[$0] }, windowOf: { _ in "window" },
-                                       role: { $0 == "wrapper" ? role : ($0 == "panel" ? kAXScrollAreaRole : nil) },
+                                       role: roleOf,
                                        modal: { _ in false }, attached: [])
             for target: PageScroll.Target in [.element(1), .point(point)] {
                 let result = try? WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, "row") },
@@ -1267,11 +1269,13 @@ final class SelfTest {
         let row = CGRect(x: 90, y: 110, width: 120, height: 100)
         let visible = row.intersection(sheet)
         let point = CGPoint(x: visible.midX, y: visible.midY)
-        let parents = ["row": "document", "document": "window", "sheet": "window"]
-        let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: ["sheet"], main: "window", focused: "window",
-                                   owns: { _ in true }, parent: { parents[$0] }, windowOf: { $0 == "row" ? "sheet" : "window" },
-                                   role: { $0 == "sheet" ? "AXSheet" : nil }, modal: { _ in false }, attached: ["sheet"])
-        let frames = ["window": window, "document": window, "sheet": sheet, "row": row]
+        let parents: [String: String] = ["row": "document", "document": "window", "sheet": "window"]
+        let windowOf: (String) -> String? = { $0 == "row" ? "sheet" : "window" }
+        let roleOf: (String) -> String? = { $0 == "sheet" ? "AXSheet" : nil }
+        let scope = WindowSurfaces<String>(window: "window", menuBar: nil, candidates: ["sheet"], main: "window", focused: "window",
+                                   owns: { _ in true }, parent: { parents[$0] }, windowOf: windowOf,
+                                   role: roleOf, modal: { _ in false }, attached: ["sheet"])
+        let frames: [String: CGRect] = ["window": window, "document": window, "sheet": sheet, "row": row]
         try expect(scope.scrollSurface(hit: "row", target: "sheet") == "sheet" &&
                    scope.scrollSurface(hit: "row", target: "document") == nil,
                    "the wheel event can reach the sheet through AXWindow and cannot reach the document behind it")
