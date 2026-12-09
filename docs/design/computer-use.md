@@ -6,7 +6,7 @@
 
 ## Concepts
 
-**What does a chat hold?** A **session** gives the chat access to one window and the app's menu bar, menus, popovers, sheets and alerts. An **observation** shows the window as a numbered accessibility tree. The agent can ask for a screenshot or send steps that act on what it sees.
+**What does a session hold?** A **session** gives access to one window and the app's menu bar, menus, popovers, sheets and alerts. An **observation** shows the window as a numbered accessibility tree. The agent can ask for a screenshot or send steps that act on what it sees.
 
 **Who controls access?** The **device switch** controls remote actions on the Mac. The helper needs **macOS permissions** to read the window and send input. While a session's capture runs, macOS shows a capture indicator. The person can choose **Stop Sharing** there to stop the call that runs at that moment. The indicator and Stop Sharing still need verification on a real Mac. Partly checked.
 
@@ -20,7 +20,7 @@
 
 ## Constraints
 
-- **One window belongs to at most one session.** A chat can hold several windows, and other chats can work on different windows at the same time.
+- **One window belongs to at most one session.** Several sessions can be open on different windows at the same time.
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act.
 - **Reading a window or sending input requires a running capture of that window.** Each session keeps its own capture running until the session ends or a capture end stops it. The next call on the session starts the capture again before it reads or acts. Tests cover the capture requirement. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
@@ -28,14 +28,14 @@
 
 ## Behavior at the edges
 
-1. **Window actions run only from a Rome instance.** The Rome Node caller daemon offers the window commands only when the credential it uses comes from `auth --server`. The CLI, the JavaScript client and `device describe` all go through that daemon. Any chat of that instance can hold a session, including a member's chat.
+1. **Any caller of the Mac can run window actions.** The device switch and the macOS permissions decide access, as they do for remote execution.
 2. **The device actions in Core direct agents to the Rome Node command for window control.** The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
-5. **Listing windows distinguishes free windows, this chat's windows and other callers' windows.** Binding the same window twice from one chat returns the same session.
-6. **A caller can use only its own sessions.** An attempt to use another chat's session ID returns `stale`. With no chat ID, calls from one instance share one caller.
+5. **Listing windows shows the eligible windows.** Binding a window that has a session returns that session.
+6. **A session belongs to no caller.** Any caller with its ID can use it.
 7. **An act runs its steps in order and can end with an observation.** The helper waits for about 0.3 seconds of stability, up to five seconds. The result says whether the window settled.
 8. **Unbinding releases the window.** In Rome Node and the Rome Mac app, a session also expires after three minutes without a bind, observe or act on it.
-9. **Stopping a turn leaves the chat's sessions open.** A later turn of the same chat can use a session ID from an earlier turn or unbind it. The agent unbinds a window when it is done.
+9. **Stopping a turn leaves its sessions open.** A later turn can use a session ID from an earlier turn or unbind it. The agent unbinds a window when it is done.
 10. **A capture end interrupts only the running call.** Stop Sharing, or any other capture end, stops the helper's captures. The call that the helper has taken from its queue at that moment answers `interrupted` with the code `capture_ended`. Every session stays, and the next call on any session starts its capture again, so the indicator comes back. A session that was idle gets no refusal. If its window is gone, the next call answers `stale`.
 11. **A helper that stops ends its sessions.** If the helper exits, stops on the Mac or misses a hard deadline, the running call answers `interrupted`. Later calls on that host connection's session IDs answer `stale`.
 12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. A protected or covered target gives `blocked`. A missing permission, occupied window or disabled device gives `unavailable`.
@@ -43,7 +43,7 @@
 ## What it uses
 
 - **macOS supplies window access and the capture indicator.** The helper reads accessibility elements and uses ScreenCaptureKit to keep the window capture running.
-- **Rome Node carries window calls over the device connection.** Core sets the chat ID for the caller. It keeps no Computer Use state and sends nothing to the Mac when a turn stops.
+- **Rome Node carries window calls over the device connection.** Core keeps no Computer Use state and sends nothing to the Mac when a turn stops.
 
 ## Design decisions
 
@@ -60,15 +60,18 @@
 - **Routing window calls through a Core tool would duplicate the device command.** A check on the chat, turn or role in that tool could be bypassed through the command. The command also supports binary output for screenshots.
 - **Deferring a turn until the Mac becomes available would leave it waiting for an event.** An offline Mac or a missing permission returns a refusal that the agent can handle in the current turn.
 
+- **Tying a session to the chat that bound it would not separate chats.** The agent's shell runs as Core's Unix user with the instance credentials, so code there can name any chat. A window session therefore carries no owner.
+- **Offering window actions only to instance callers would not narrow access.** A caller that may run programs on the Mac can start a local program that drives the helper.
+
 - **Asking the person to approve each chat or app would add a second approval on the Mac.** The device switch and macOS grants express the person's choice for remote access.
 - **A separate pause after capture ends would require another control to lift it.** Stop Sharing stops the call that runs at that moment. Stopping the turn and the device switch hold across later calls.
 
 ### Accepted limits
 
 - **Any program running as the same macOS user can drive the helper.** Its reach includes every accessible window outside the blocked list.
-- **Anyone with the instance credentials can use Computer Use while the device switch is on.** That reach includes window calls and local programs started through remote execution.
-- **The agent and Core share the same Unix user and instance credentials.** Chat ownership separates ordinary callers but cannot authenticate a chat against other code inside the instance.
+- **Any caller of the Mac can use Computer Use while the device switch is on.** That reach includes window calls and local programs started through remote execution.
+- **Any caller with a session ID can use that session.** One chat can use or unbind a session that another chat opened.
 - **A screenshot can remain in the agent's files and trace.** It has the same lifetime as other tool output.
-- **Stop Sharing does not hold.** The next call from any chat starts the capture again. Stopping the turn and the device switch hold.
-- **A stopped turn leaves its sessions open for up to three minutes.** The capture indicator can stay on meanwhile. Another chat that wants the same window gets `unavailable` until then.
+- **Stop Sharing does not hold.** The next call from any caller starts the capture again. Stopping the turn and the device switch hold.
+- **A stopped turn leaves its sessions open for up to three minutes.** The capture indicator can stay on meanwhile.
 - **An agent in a browser can reach Rome's own pages.** The person may be signed in there.

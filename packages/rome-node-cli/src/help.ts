@@ -32,9 +32,10 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
-const windowCommands = `Window actions run only from a Rome instance. Choose a Mac with Window Control.
-  computer.windows   List windows. Optional {application}. Ownership is free, mine or other.
+const windowCommands = `On a Mac with Window Control:
+  computer.windows   List windows. Optional {application}.
   computer.bind      Open a session with {window}. Returns {session, window}.
+                     Binding a window again returns its session.
   computer.observe   Read {session, element?, screenshot?}. Each tree line has an element number.
   computer.act       Send {session, steps, observe?}. Run 1–32 steps in order.
                      Set observe to true to wait for the window to settle and read it.
@@ -43,8 +44,8 @@ const windowCommands = `Window actions run only from a Rome instance. Choose a M
                      Use perform only for an action listed on the observed element.
   computer.unbind    Release {session} when done. Sessions also end after 3 minutes idle.
 
-  Core supplies the chat through ROME_CHAT_ID. Use this chat's session. Stopping a turn does
-  not end its sessions, so a later turn of this chat can reuse the session ID. Unbind when done.
+  Stopping a turn does not end its sessions, so a later turn can reuse the session ID.
+  Unbind when done.
   For a screenshot, set screenshot to true in observe and pass --output FILE for the PNG
   (at most 1568 pixels on its longest edge).
   Follow the refusal message. details.code gives the specific reason.
@@ -65,7 +66,7 @@ const windowExample = `  rome-node device run <device-id> computer.bind --args '
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 `;
 
-const commandTopics = (instance: boolean): Record<string, string> => ({
+const commands: Record<string, string> = {
   "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
 
 Open the Rome Computer Use permission guide on this Mac.
@@ -166,9 +167,9 @@ Cloud, and save it privately for device commands.
 Stop a running caller daemon before changing credentials.
 
 With --server, configure the instance caller. Use ROME_SIGNER_SOCKET when set.
-Otherwise, use ROME_INSTANCE_TOKEN to obtain a communication token from Cloud.
-An instance credential for this origin can be reused. For an older token file,
-Cloud checks that the instance and the saved credential have the same owner.
+Otherwise, reuse existing caller credentials for this Cloud origin. If missing,
+read ROME_INSTANCE_TOKEN from the environment, exchange it with Cloud, and save
+only the communication token. This does not start a daemon or read Rome's database.
 Transient Cloud failures get up to three attempts with delays of one and five seconds.
 An issued token is reused across validation retries. Existing credentials for
 another Cloud origin are preserved and require manual configuration.
@@ -260,7 +261,7 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-${instance ? windowCommands : ""}exec arguments:
+${windowCommands}exec arguments:
   command      Required nonempty executable name or path.
   args         Optional array of string arguments (default: []).
   cwd          Optional working directory on the target (default: executor cwd).
@@ -286,7 +287,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
-${instance ? windowExample : ""}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
+${windowExample}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:
   Success: {"type":"response","ok":true,"result":{...}}
@@ -400,14 +401,9 @@ Environment:
   ROME_NODE_DAEMON_PORT  Override the derived loopback port (1024-65535).
                         Use the same value for caller and daemon.
 `,
-});
+};
 
-export function commandHelp(
-  positionals: string[],
-  explicitTopic: boolean,
-  instance: boolean,
-): string {
-  const commands = commandTopics(instance);
+export function commandHelp(positionals: string[], explicitTopic: boolean): string {
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
   if (topic === "execution on" || topic === "execution off") return commands.execution;
