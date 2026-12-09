@@ -546,7 +546,7 @@ final class WindowBindings<Context> {
                        makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
                        onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> String {
         try requireAvailable(window)
-        // Each binding can run a capture. Leave room for four chats at their eight-window limit.
+        // Each binding can run a capture. Leave room for four hosts at their eight-session limit.
         guard bindings.count < 32 else { throw Failure("busy") }
         try check()
         let id = UUID().uuidString
