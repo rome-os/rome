@@ -1,8 +1,16 @@
 import Foundation
 
-enum ScrollDirection: String, Decodable { case up, down, left, right }
+enum ScrollDirection: String, Decodable {
+    case up, down, left, right
+
+    var isHorizontal: Bool { self == .left || self == .right }
+}
 
 struct PageScroll {
+    static let accessibilityActions: [String: ScrollDirection] = [
+        "AXScrollDownByPage": .down, "AXScrollUpByPage": .up,
+        "AXScrollLeftByPage": .left, "AXScrollRightByPage": .right,
+    ]
     enum Target { case point(CGPoint), element(Int) }
 
     let direction: ScrollDirection

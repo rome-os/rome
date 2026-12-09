@@ -284,6 +284,81 @@ it("returns the open session when a bound window is bound again", async () => {
   expect(helper.bind).toHaveBeenCalledTimes(2);
 });
 
+it("limits the host to eight sessions and rebinds an open window at the limit", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const bind = (window: number, from = peer) => f.json("computer.bind", { window }, from);
+  const first = await bind(1);
+  expect(first).toMatchObject({ ok: true });
+  for (let window = 2; window <= 8; window++)
+    expect(await bind(window)).toMatchObject({ ok: true });
+  expect(await bind(9)).toMatchObject(error("too_many_sessions"));
+  expect(await bind(1, other)).toMatchObject({ result: { session: first!.result.session } });
+  expect(await bind(9, other)).toMatchObject(error("too_many_sessions"));
+});
+
+it("gives a host with no sessions the shared helper's device-full refusal", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  helper.bind.mockRejectedValueOnce(new ComputerUseError("busy"));
+  const refused = await f.json("computer.bind", { window: 1 });
+  expect(refused).toMatchObject({
+    ok: false,
+    error: {
+      kind: "unavailable",
+      code: "device_sessions_full",
+      details: { code: "device_sessions_full" },
+      message: expect.stringMatching(/32 session slots.*continue in chat.*try again/i),
+    },
+  });
+  expect(refused!.error!.message).not.toMatch(/unbind/i);
+});
+
+it("suggests unbinding an open window when the shared helper is full", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  await f.bind();
+  helper.bind.mockRejectedValueOnce(new ComputerUseError("busy"));
+  expect(await f.json("computer.bind", { window: 2 }, other)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "unavailable",
+      code: "device_sessions_full",
+      details: { code: "device_sessions_full" },
+      message: expect.stringMatching(/unbind.*window.*no longer need.*try again/i),
+    },
+  });
+});
+
+it("counts an expired session against the host limit until the helper releases it", async () => {
+  rs.useFakeTimers();
+  const host = new ComputerUseHost({ idleMs: 1000 });
+  const bind = (window: number) => runHost(host, "computer.bind", { window });
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    expect(await bind(1)).toMatchObject({ ok: true });
+    await rs.advanceTimersByTimeAsync(500);
+    for (let window = 2; window <= 8; window++)
+      expect(await bind(window)).toMatchObject({ ok: true });
+    helper.unbind.mockRejectedValueOnce(new ComputerUseError("internal_error"));
+    await rs.advanceTimersByTimeAsync(500);
+    expect(helper.unbind).toHaveBeenCalledTimes(1);
+    expect(await bind(9)).toMatchObject(error("too_many_sessions"));
+    await rs.advanceTimersByTimeAsync(250);
+    for (let window = 2; window <= 8; window++)
+      expect(await bind(window)).toMatchObject({ ok: true });
+    await rs.advanceTimersByTimeAsync(750);
+    expect(await bind(10)).toMatchObject({ ok: true });
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
 it("lets any caller with a session ID use it and lists windows without ownership", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);

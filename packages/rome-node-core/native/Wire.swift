@@ -33,13 +33,15 @@ struct Request: Decodable {
     let budgetMs: Int?
     /// Set by the serving helper: the connection-scoped owner.
     let owner: String?
+    /// The serving helper copies this flag from the connection's hello.
+    let promptCode: Bool
     /// Set by the serving helper when its window worker takes the request: the system uptime
     /// from which a capture end interrupts it.
     let startedAt: TimeInterval?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, budgetMs, queueWaitMs, startedAt
+        case v, id, method, params, includeOccluder, owner, promptCode, budgetMs, queueWaitMs, startedAt
     }
 
     struct Field: CodingKey {
@@ -74,6 +76,7 @@ struct Request: Decodable {
         if let queueWaitMs, !(1...60_000).contains(queueWaitMs) { throw Failure("invalid_request") }
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
+        promptCode = try fields.decodeIfPresent(Bool.self, forKey: .promptCode) ?? false
         startedAt = try fields.decodeIfPresent(Double.self, forKey: .startedAt)
         if let startedAt, !startedAt.isFinite { throw Failure("invalid_request") }
         v = try fields.decode(Int.self, forKey: .v)
@@ -140,6 +143,7 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
+    let promptCode: Bool
     /** The lowest helper build the host's staged copy holds, if it read one. */
     let build: Int?
 
@@ -151,6 +155,7 @@ struct Hello {
         let sessionApi: Int?
         let locale: String?
         let includeAccess: Bool?
+        let promptCode: Bool?
         let build: Int?
     }
 
@@ -161,6 +166,7 @@ struct Hello {
         guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
+        promptCode = options.promptCode ?? false
         guard (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
         build = options.build
     }
@@ -219,8 +225,10 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
-        var error: [String: Any] = ["code": code]
+    static func failure(_ id: String?, _ code: String, promptCode: Bool = false, occluder: WindowOccluder? = nil,
+                        completedSteps: Int? = nil) throws -> Data {
+        let legacyPrompt = code == "security_prompt_active" && !promptCode
+        var error: [String: Any] = ["code": legacyPrompt ? "console_unavailable" : code]
         error["completedSteps"] = completedSteps
         error["occluder"] = occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
@@ -228,7 +236,8 @@ enum Wire {
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
+        try Wire.failure(request.id, failure.code, promptCode: request.promptCode,
+                         occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
     }
 
     struct Image {

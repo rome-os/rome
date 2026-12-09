@@ -127,7 +127,7 @@ struct WindowInput {
     }
 
     init(scrollAt point: CGPoint, direction: ScrollDirection, viewport: CGSize) throws {
-        let horizontal = direction == .left || direction == .right
+        let horizontal = direction.isHorizontal
         let extent = (horizontal ? viewport.width : viewport.height).rounded()
         guard let pixels = Int32(exactly: extent), pixels > 0 else { throw Failure("invalid_value") }
         let delta = direction == .up || direction == .left ? -pixels : pixels
@@ -234,6 +234,7 @@ struct WindowInput {
                             trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
                             trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
+                            notificationFrames: ([String: Any], CGRect) -> [CGRect]? = notificationBannerFrames,
                             displayBounds: () -> [CGRect]? = WindowInput.activeDisplayBounds) throws {
         guard target.pid > 0, target.pid != getpid(), target.id != 0, target.visible else {
             throw Failure("window_unavailable")
@@ -282,7 +283,13 @@ struct WindowInput {
         }
         func intersectingBounds(_ row: [String: Any]) throws -> CGRect? {
             guard let bounds = WindowServerRows.bounds(row) else { throw Failure("window_occluded") }
-            guard !bounds.isEmpty, point.map({ bounds.contains($0) }) ?? target.bounds.intersects(bounds) else { return nil }
+            func intersectsTarget(_ frame: CGRect) -> Bool {
+                !frame.isEmpty && (point.map(frame.contains) ?? target.bounds.intersects(frame))
+            }
+            guard intersectsTarget(bounds) else { return nil }
+            if let frames = notificationFrames(row, bounds), !frames.isEmpty {
+                return frames.first(where: intersectsTarget)
+            }
             return bounds
         }
         func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {

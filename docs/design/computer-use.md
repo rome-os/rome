@@ -20,25 +20,26 @@
 
 ## Constraints
 
-- **One window belongs to at most one session.** Several sessions can be open on different windows at the same time.
+- **One window belongs to at most one session.** Each host can hold eight sessions. The shared helper can hold 32 across all hosts. An expired session keeps its slot until the helper releases the window.
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act.
 - **Reading a window or sending input requires a running capture of that window.** Each session keeps its own capture running until the session ends or a capture end stops it. The next call on the session starts the capture again before it reads or acts. Tests cover the capture requirement. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
-- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Browsers are ordinary apps.
+- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps.
 
 ## Behavior at the edges
 
 1. **Any caller of the Mac can run window actions.** The device switch and the macOS permissions decide access, as they do for remote execution.
 2. **The device actions in Core direct agents to the Rome Node command for window control.** The [command reference](../rome-node.md#screen-control-on-macos) gives arguments and examples.
 3. **A screenshot goes to a PNG file through binary output.** The helper limits its longest edge to 1568 pixels so the agent can read it directly.
-5. **Listing windows shows the eligible windows.** Binding a window that has a session returns that session.
+5. **Listing windows shows the eligible windows.** Binding a window that has a session returns that session, even at either limit.
 6. **A session belongs to no caller.** Any caller with its ID can use it.
 7. **An act runs its steps in order and can end with an observation.** The helper waits for about 0.3 seconds of stability, up to five seconds. The result says whether the window settled.
 8. **Unbinding releases the window.** In Rome Node and the Rome Mac app, a session also expires after three minutes without a bind, observe or act on it.
 9. **Stopping a turn leaves its sessions open.** A later turn can use a session ID from an earlier turn or unbind it. The agent unbinds a window when it is done.
 10. **A capture end interrupts only the running call.** Stop Sharing, or any other capture end, stops the helper's captures. The call that the helper has taken from its queue at that moment answers `interrupted` with the code `capture_ended`. Every session stays, and the next call on any session starts its capture again, so the indicator comes back. A session that was idle gets no refusal. If its window is gone, the next call answers `stale`.
 11. **A helper that stops ends its sessions.** If the helper exits, stops on the Mac or misses a hard deadline, the running call answers `interrupted`. Later calls on that host connection's session IDs answer `stale`.
-12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. A protected or covered target gives `blocked`. A missing permission, occupied window or disabled device gives `unavailable`.
+12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. A protected or covered target gives `blocked`. A macOS password prompt gives `blocked` when the host requests a distinct prompt error at connection time. Other hosts receive `unavailable`. Once the person resolves it, the same session can send input again. A locked Mac gives `unavailable`. A notification banner covers only its visible frame when the helper can read it. A missing permission, occupied window or disabled device gives `unavailable`. At its limit, a host gets `too_many_sessions` for a new binding. Below that limit, it gets `device_sessions_full` if the helper has no free slots.
+13. **A scroll page uses the nearest scroll area's visible extent on the requested axis.** A listed page action on a scroll area runs through accessibility first. If the app rejects the action as unsupported or failed, the helper tries one page of wheel input. An unknown outcome stops the action. The helper checks the requested point or the center of the visible element. A hit without a matching area uses the visible window or popup frame. If accessibility finds no element in the bound window or its popups, or lacks hit testing, a point uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes stop the scroll.
 
 ## What it uses
 

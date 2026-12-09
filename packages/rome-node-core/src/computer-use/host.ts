@@ -245,7 +245,11 @@ export class ComputerUseHost {
           if (!previous && this.sessions.size >= MAX_SESSIONS)
             throw new ComputerUseError("too_many_sessions");
           // The helper revalidates the process and AX root even when the window number is known.
-          const bound = await helper.bridge.bind(window, { onTimeout });
+          const bound = await helper.bridge.bind(window, { onTimeout }).catch((cause: unknown) => {
+            if (errorCode(cause) === "busy")
+              throw new ComputerUseError("device_sessions_full", { cause });
+            throw cause;
+          });
           this.check(helper);
           if (previous && previousId) {
             if (previous.binding === bound.binding) {
@@ -491,6 +495,8 @@ export class ComputerUseHost {
               : { failedStep: cause.completedSteps }),
           }
         : undefined;
+    if (code === "device_sessions_full")
+      return failure(code, { hasOpenSessions: this.sessions.size > 0 });
     if (code === "window_occluded" && cause instanceof ComputerUseError && cause.occluder) {
       return failure(code, { occluder: cause.occluder, ...progress });
     }

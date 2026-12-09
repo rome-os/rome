@@ -182,6 +182,7 @@ export class ComputerUseBridge {
         {
           locale: options.locale,
           includeAccess: options.includeAccess,
+          promptCode: true,
           sessionApi: 5,
           ...(build !== undefined && { build }),
         },

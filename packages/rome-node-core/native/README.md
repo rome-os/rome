@@ -88,8 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 8 or later, which keeps sessions across a
-capture end. It checks the signed bundle's build before startup and reports
+This host requires helper build 9 or later for scroll area sizing and the shared session limit. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -105,8 +104,10 @@ both connections reach the same helper.
 ### Session
 
 `hello` requires `sessionApi: 5`. It accepts optional `locale`,
-`includeAccess` and `build` fields. The minimum helper build that the host
-accepts is `8`. The build and session API use independent version numbers.
+`includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
+the helper sends `security_prompt_active` to connections that set `promptCode` to true.
+Other connections receive `console_unavailable`. The minimum helper build that the host
+accepts is `9`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
@@ -207,6 +208,11 @@ pointer location or at a point within the overlap for keyboard input.
 Untrusted intersecting overlays block these actions even if they accept no
 clicks.
 
+For a display-sized Notification Center window, the helper reads banner and alert
+frames from Accessibility. Pointer input checks the requested point. Keyboard input
+checks the bound window. If it cannot identify the frames, the helper checks the
+whole overlay.
+
 Window input can also exempt the system Dock at the `.dockWindow` level.
 The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
 path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
@@ -259,7 +265,7 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
@@ -275,6 +281,7 @@ Window records have a numeric `window` ID, `appName`, `bundleName`,
 The application filter matches any of the three app names case-insensitively.
 The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
+Binding a visible window of a blocked app returns `app_blocked` on any window layer.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. A window ID has at most
 one active binding in the helper. Binding it again on the same connection
@@ -328,7 +335,13 @@ for the window to settle after the final step and reports the outcome as
 
 An element `click` invokes `AXPress`. For a menu item, it can use a listed
 `AXPick` when `AXPress` is absent. Use `perform` for named AX actions listed on
-the element, such as `AXIncrement` or `AXDecrement`. Use `set_value` on elements
+the element, such as `AXIncrement` or `AXDecrement`. On an `AXScrollArea`,
+the helper invokes a listed `AXScrollDownByPage`, `AXScrollUpByPage`,
+`AXScrollLeftByPage` or `AXScrollRightByPage` through accessibility first.
+If AX returns `actionUnsupported` or `failure`, the helper checks that the
+named area receives the scroll at the input point and sends one page of wheel
+input. A `cannotComplete` result ends the call with `action_outcome_unknown`.
+Use `set_value` on elements
 with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
 input, a Boolean for a checkbox, or a number within the slider's range.
 The helper checks membership and capabilities again before dispatch.
@@ -340,7 +353,17 @@ window. The left and top edges are inclusive. The right and bottom edges are
 exclusive. Buttons are `left`, `right`, and `middle`. Supply modifiers as an
 array of distinct names from `command`, `control`, `option`, and `shift`.
 Scroll `direction` is `up`, `down`, `left` or `right`. Pass 1–10 `pages`.
-Each page scrolls by the corresponding dimension of the target viewport.
+The helper hit-tests the requested point or the center of the element's visible frame.
+Starting at the hit element, it uses the nearest area that scrolls on the requested axis.
+Scroll bars identify the axes. An `AXScrollArea` that exposes neither bar qualifies on either axis.
+One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling.
+If the hit has no such area, one page uses the visible frame of its window or popup.
+Only scroll areas and window or popup surfaces clip an element or page. The helper ignores an ancestor frame that does not overlap it.
+A sheet identified by `AXWindow` clips the page even if the hit's `AXParent` chain skips the sheet.
+
+A point scroll uses the verified physical window or popup frame when the hit returns `noValue` or `notImplemented`, or succeeds without finding an element in the bound window or its popups.
+The helper allows 60 ms for the hit test, the same as the element check at dispatch. It retries a point or element hit once on `cannotComplete`. If that retry yields no usable hit, it returns `element_unavailable`.
+An element scroll requires a successful hit. If the helper cannot read a hit ancestor's role or scroll bars, either mode returns `element_unavailable` before dispatch.
 
 Use a key string such as `cmd+shift+s` for a shortcut. The modifier names
 are case-insensitive and accept `cmd`, `ctrl` and `opt` as aliases for
@@ -456,11 +479,13 @@ that crossed the final check can still reach its destination.
 | `capture_ended` | A capture ended while this call ran. Every binding stays, and its next call starts its capture again. |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `desktop_disabled` | Compile-only helper |
+| `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
 | `window_in_use`, `window_already_bound` | The requested window has an active binding |
+| `busy` | The shared helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests unbinding an unused window. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |
