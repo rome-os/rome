@@ -354,6 +354,7 @@ Starting at the hit element, it uses the nearest area that scrolls on the reques
 Scroll bars identify the axes. An `AXScrollArea` that exposes neither bar qualifies on either axis.
 One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling.
 If the hit has no such area, one page uses the visible frame of its window or popup.
+Only scroll areas and window or popup surfaces clip an element or page. The helper ignores an ancestor frame that does not overlap it.
 A sheet identified by `AXWindow` clips the page even if the hit's `AXParent` chain skips the sheet.
 
 A point scroll uses the verified physical window or popup frame when the hit returns `noValue`, `notImplemented` or success without an element.

@@ -29,6 +29,7 @@ final class SelfTest {
         try test.transientWindowChecks()
         try test.popupSurfaces()
         try test.scrollViewports()
+        try test.scrollViewportsWithLayoutWrappers()
         try test.nestedScrollViewports()
         try test.scrollHitFailures()
         try test.scrollAttributeFailures()
@@ -1095,7 +1096,7 @@ final class SelfTest {
         let parents = ["row": "panel", "panel": "clip", "clip": "content", "content": "window"]
         let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
                                    owns: { _ in true }, parent: { parents[$0] }, windowOf: { _ in "window" },
-                                   role: { _ in nil }, modal: { _ in false }, attached: [])
+                                   role: { $0 == "clip" ? kAXScrollAreaRole : nil }, modal: { _ in false }, attached: [])
         let point = CGPoint(x: row.minX + 1, y: row.midY)
         func resolve(_ node: String, at point: CGPoint? = nil, areas: Set<String>) throws -> (CGPoint, CGSize) {
             let target = point.map { PageScroll.Target.point(CGPoint(x: $0.x - window.minX, y: $0.y - window.minY)) } ?? .element(1)
@@ -1114,6 +1115,30 @@ final class SelfTest {
                    resolve("content", at: point, areas: ["content"]).1 == window.size, "a whole-window region scrolls a full page")
         try expect(try resolve("row", areas: []).1 == window.size && resolve("window", at: point, areas: []).1 == window.size,
                    "a target without a scroll area uses the window frame")
+    }
+
+    private func scrollViewportsWithLayoutWrappers() throws {
+        let window = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let panel = CGRect(x: 100, y: 80, width: 240, height: 180)
+        let row = CGRect(x: 110, y: 90, width: 200, height: 40)
+        let point = CGPoint(x: row.midX, y: row.midY)
+        let parents = ["row": "panel", "panel": "wrapper", "wrapper": "window"]
+        for (role, frame) in [(kAXGroupRole, CGRect(x: 100, y: 80, width: 240, height: 0)),
+                              (kAXGroupRole, CGRect(x: 110, y: 90, width: 110, height: 30)),
+                              (kAXScrollAreaRole, CGRect(x: 10, y: 20, width: 40, height: 50))] {
+            let frames = ["window": window, "wrapper": frame, "panel": panel, "row": row]
+            let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
+                                       owns: { _ in true }, parent: { parents[$0] }, windowOf: { _ in "window" },
+                                       role: { $0 == "wrapper" ? role : ($0 == "panel" ? kAXScrollAreaRole : nil) },
+                                       modal: { _ in false }, attached: [])
+            for target: PageScroll.Target in [.element(1), .point(point)] {
+                let result = try? WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, "row") },
+                    hitAt: { _ in (.success, "row") }, surfaceAt: { _, _ in (scope, window) }, bounds: { frames[$0] },
+                    scrollable: { $0 == "panel" || ($0 == "wrapper" && role == kAXScrollAreaRole) })
+                try expect(result?.0 == point && result?.1 == panel.size,
+                           "a layout wrapper or disjoint scroll ancestor must preserve the hit point and the panel's page size")
+            }
+        }
     }
 
     private func nestedScrollViewports() throws {

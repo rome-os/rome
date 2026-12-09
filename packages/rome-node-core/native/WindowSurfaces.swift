@@ -10,12 +10,14 @@ struct WindowSurfaces<Node: Hashable> {
     let owns: (Node) -> Bool
     let parent: (Node) -> Node?
     let windowOf: (Node) -> Node?
+    private let role: (Node) -> String?
 
     init(window: Node, menuBar: Node?, candidates: [Node], main: Node?, focused: Node?,
          owns: @escaping (Node) -> Bool, parent: @escaping (Node) -> Node?, windowOf: @escaping (Node) -> Node?,
-         role: (Node) -> String?, modal: (Node) -> Bool, attached: Set<Node>, lists: Set<Node> = []) {
+         role: @escaping (Node) -> String?, modal: (Node) -> Bool, attached: Set<Node>, lists: Set<Node> = []) {
         self.window = window
         self.menuBar = menuBar.flatMap { owns($0) ? $0 : nil }
+        self.role = role
         self.owns = owns
         self.parent = parent
         self.windowOf = windowOf
@@ -63,9 +65,13 @@ struct WindowSurfaces<Node: Hashable> {
         }
     }
 
+    private func isSurface(_ node: Node) -> Bool {
+        node == window || node == menuBar || popups.contains(node)
+    }
+
     func scrollPath(_ node: Node) -> ArraySlice<Node> {
         let ancestors = Self.ancestry(node, parent: parent, owns: owns)
-        let boundary = ancestors.firstIndex { $0 == window || $0 == menuBar || popups.contains($0) }
+        let boundary = ancestors.firstIndex(where: isSurface)
         let path = ancestors.prefix(boundary.map { $0 + 1 } ?? ancestors.count)
         guard !popups.isEmpty, let popup = windowOf(node), popups.contains(popup),
               !path.contains(where: popups.contains) else { return path }
@@ -78,9 +84,13 @@ struct WindowSurfaces<Node: Hashable> {
 
     private func clippedFrame(_ path: ArraySlice<Node>, bounds: (Node) -> CGRect?) throws -> CGRect {
         guard let first = path.first, var frame = bounds(first) else { throw Failure("element_unavailable") }
-        for ancestor in path.dropFirst() {
-            if let clip = bounds(ancestor) { frame = frame.intersection(clip) }
-            else if popups.contains(ancestor) { throw Failure("element_unavailable") }
+        for ancestor in path.dropFirst() where isSurface(ancestor) || role(ancestor) == kAXScrollAreaRole {
+            guard let clip = bounds(ancestor) else {
+                if popups.contains(ancestor) { throw Failure("element_unavailable") }
+                continue
+            }
+            let visible = frame.intersection(clip)
+            if !visible.isEmpty { frame = visible }
         }
         return frame
     }
@@ -132,7 +142,6 @@ struct WindowSurfaces<Node: Hashable> {
         guard let hit, contains(hit), contains(target) else { return nil }
         let path = scrollPath(hit)
         guard path.contains(target) else { return nil }
-        func isSurface(_ node: Node) -> Bool { node == window || node == menuBar || popups.contains(node) }
         if let hitWindow = windowOf(hit), hitWindow != target, let targetWindow = windowOf(target), hitWindow != targetWindow {
             return nil
         }
