@@ -6,7 +6,7 @@
 
 ## Concepts
 
-**What does a session hold?** A **session** gives access to one window and the app's menu bar, menus, popovers, sheets and alerts. An **observation** shows the window as a numbered accessibility tree. The agent can ask for a screenshot or send steps that act on what it sees.
+**What does a session hold?** A **session** gives access to one window and the app's menu bar, menus, popovers, sheets and alerts. An **observation** shows the window as a numbered accessibility tree. An observation also lists the **covering windows** of other apps and of macOS that lie over the window. Not yet true. The agent can ask for a screenshot or send steps that act on what it sees.
 
 **Who controls access?** The **device switch** controls remote actions on the Mac. The helper needs **macOS permissions** to read the window and send input. While a session's capture runs, macOS shows a capture indicator. The indicator is only a notice: the person can choose **Stop Sharing** there to hide it, and the agent's calls go on. The indicator and Stop Sharing still need verification on a real Mac. Partly checked.
 
@@ -14,6 +14,7 @@
 | --- | --- |
 | Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
+| Covering window | A window of another process, a system dialog included, that lies above the session's window and overlaps it. Not yet true. |
 | Device switch | The Mac app's **Computer use** setting or the host Web UI's **Allow remote execution** setting. |
 | macOS permissions | Accessibility and Screen Recording grants for the helper. |
 | Stop Sharing | The macOS control that stops the helper's captures and hides the indicator. Calls and sessions go on. |
@@ -22,9 +23,10 @@
 
 - **One window belongs to at most one session.** Each host can hold eight sessions. The shared helper can hold 32 across all hosts. An expired session keeps its slot until the helper releases the window.
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or observation, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
+- **Background idle release does not hold the host queue.** It uses a 60-second deadline and leaves the host queue once sent so it does not stall other calls. Binding the same window, or any window at the host limit, waits for that release within its 45-second deadline.
 - **The capture only shows the indicator.** Reading the accessibility tree, sending input, screenshots, waiting for the window to settle and occlusion checks never read the capture's frames and never stop when it ends. Each session keeps its own capture running until the session ends or a capture end stops it. A call on a session whose capture stopped starts it again first, so the indicator shows while the call runs. Tests cover calls that go on after a capture end. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
-- **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
-- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps.
+- **Only the person at the Mac can change the device switch.** Turning it off takes effect without a restart, ends active window sessions and signals active remote command process groups. While it is off, the host blocks remote window control and remote execution until the person turns it on.
+- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
 
 ## Behavior at the edges
 
@@ -40,6 +42,7 @@
 11. **A helper that stops ends its sessions.** If the helper exits, stops on the Mac or misses a hard deadline, the running call answers `interrupted`. Later calls on that host connection's session IDs answer `stale`.
 12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. Revoking a macOS permission ends the sessions. Calls using those IDs return `stale` without reopening the permission guide. A bind still waiting for its reply returns `unavailable` if the grant is missing or `stale` if it has returned. A protected or covered target gives `blocked`. A macOS password prompt gives `blocked` when the host requests a distinct prompt error at connection time. Other hosts receive `unavailable`. Once the person resolves it, the same session can send input again. A locked Mac gives `unavailable`. A notification banner covers only its visible frame when the helper can read it. A missing permission, occupied window or disabled device gives `unavailable`. At its limit, a host gets `too_many_sessions` for a new binding. Below that limit, it gets `device_sessions_full` if the helper has no free slots.
 13. **A scroll page uses the nearest scroll area's visible extent on the requested axis.** A listed page action on a scroll area runs through accessibility first. If the app rejects the action as unsupported or failed, the helper tries one page of wheel input. An unknown outcome stops the action. The helper checks the requested point or the center of the visible element. A hit without a matching area uses the visible window or popup frame. If accessibility finds no element in the bound window or its popups, or lacks hit testing, a point uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes stop the scroll.
+14. **The agent answers what covers its window.** Element actions work on the covering tree, and a click at a point inside the window that a covering window holds goes to that window. Keys go only to the session's window, and an alert over it refuses them. The Dock, notifications and other system-wide surfaces never cover, and input at a point they hold or under a screen shield is refused. Not yet true.
 
 ## What it uses
 
@@ -51,6 +54,8 @@
 ### Chosen
 
 - **The agent uses the same Rome Node command for window control as for other device actions.** Its shell can run that command directly. Core keeps no session table or approval cards. The Mac owns the window sessions.
+- **The Mac host publishes the Computer Use guide with its action usage.** The system prompt points agents to `rome-node device describe` only, so agents load the rules on demand and match the connected host.
+- **Window sessions stay scoped to one window instead of the whole desktop.** Global surfaces such as the Dock, menu bar extras, Spotlight and Notification Center stay out of reach. Agents open or switch apps through remote execution.
 
 - **One helper serves a macOS user.** The Mac app and Rome Node share a verified copy. Only a higher build replaces it, so starting an older host preserves the installed build.
 - **The host starts the helper on demand.** It uses `launchctl kickstart`. The helper exits once idle, so an unused host can stay connected without keeping the helper running.
@@ -65,15 +70,22 @@
 - **Offering window actions only to instance callers would not narrow access.** A caller that may run programs on the Mac can start a local program that drives the helper.
 
 - **Asking the person to approve each chat or app would add a second approval on the Mac.** The device switch and macOS grants express the person's choice for remote access.
+- **Admitting local callers by code signature or prompting the caller per app would not block same-user programs.** A signed runtime that runs arbitrary code passes signature checks, and a caller that receives an approval prompt can answer it. Any process of the same macOS user can also edit a user-writable approval file.
+- **Checking the device switch inside the helper would add no local boundary.** Any process of the same macOS user can edit a user-writable switch file until the helper and callers run under separate operating-system users.
 - **A separate pause after capture ends would require another control to lift it.** Stopping the turn and the device switch stop the agent and hold across later calls.
 - **Interrupting the running call at a capture end would make the notice a control.** The calls do not depend on the capture, so the interruption stopped only one call and the next call ran anyway. Stop Sharing hides the indicator and nothing else.
 
 ### Accepted limits
 
-- **Any program running as the same macOS user can drive the helper.** Its reach includes every accessible window outside the blocked list.
+- **Any program running as the same macOS user can drive the helper.** Its reach includes every accessible window outside the blocked list, even while the device switch is off. Revoking macOS permissions stops all local callers.
 - **Any caller of the Mac can use Computer Use while the device switch is on.** That reach includes window calls and local programs started through remote execution.
+- **Turning off the device switch does not stop detached local processes.** Signaling a remote command's process group stops ordinary background tasks, not a same-user process that detached into its own session or persisted through `launchd`.
 - **Any caller with a session ID can use that session.** One chat can use or unbind a session that another chat opened.
 - **A screenshot can remain in the agent's files and trace.** It has the same lifetime as other tool output.
+- **A screenshot shows the windows that cover the session's window.** Protected apps' windows stay out, except macOS's own prompts, which show secure fields without their content. Not yet true.
+- **macOS ignores synthetic input in password fields, Keychain prompts and authorization prompts.** The agent sees such a window and asks the person to answer it. Not yet true.
 - **Stop Sharing does not stop the agent.** The running call completes, and the next call from any caller starts the capture again. Stopping the turn and the device switch stop the agent.
 - **A stopped turn leaves its sessions open for up to three minutes.** The capture indicator can stay on meanwhile.
 - **An agent in a browser can reach Rome's own pages.** The person may be signed in there.
+- **The helper counts its queue and execution budgets from frame receipt, not from host send.** Delay before the helper reads the frame sits outside the helper's clock.
+- **Permission changes between polls can go unnoticed until the next check.** Opening the permission guide has no hard cancellation once started.
