@@ -164,7 +164,10 @@ export default function AppEmbeddedPage() {
   // user-facing.
   return (
     // A column, so the app chat box sits at the bottom of a short page too.
-    <div className="flex min-h-full flex-col bg-app-canvas">
+    // It must not shrink: in the Mac app the shell's <main> scrolls with a
+    // fixed height, and a column shrunk to one screen holds the sticky message
+    // box there while the app overflows past it.
+    <div className="flex min-h-full shrink-0 flex-col bg-app-canvas">
       <RomeAppHost
         appId={manifest.appId}
         appName={manifest.appName}
