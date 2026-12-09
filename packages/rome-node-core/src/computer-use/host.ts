@@ -25,7 +25,7 @@ import {
   type HelperAccess,
   type Results,
 } from "./protocol.js";
-import { classifyComputerResponse, computerRefusal } from "./refusal.js";
+import { computerRefusal } from "./refusal.js";
 
 // Design: docs/design/computer-use.md. Rome calls these actions with
 // `rome-node device run <device> computer.<operation>`. Nobody approves a call:
@@ -161,7 +161,7 @@ interface Operation {
 interface PreparedOperation {
   /** Resolves if the audit still holds this reservation at its deadline. */
   auditTimeout: Promise<ActionResponse>;
-  run(refusal?: ActionResponse): Promise<BinaryActionResult>;
+  run(): Promise<BinaryActionResult>;
   release(): void;
 }
 
@@ -441,9 +441,8 @@ export class ComputerUseHost {
     });
     return {
       auditTimeout,
-      run: async (refusal) => {
+      run: async () => {
         clearTimeout(auditTimer);
-        if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
         if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");

@@ -532,8 +532,8 @@ export function createExecutor(
       }
       const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
       let result: BinaryActionResult;
-      if (input) result = await input.run(refusal);
-      else if (refusal) result = { response: refusal, body: empty };
+      if (refusal) result = { response: refusal, body: empty };
+      else if (input) result = await input.run();
       else if (handler) {
         result = await handler(args, notes, peer, body).catch(() => ({
           response: actionError("exec_failed", "The action failed."),
