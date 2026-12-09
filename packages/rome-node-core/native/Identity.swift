@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Darwin.libproc
 import Darwin.sys.proc_info
@@ -8,6 +7,8 @@ import Security
 struct Failure: Error {
     let code: String
     let occluder: WindowOccluder?
+
+    var completedSteps: Int?
 
     init(_ code: String, occluder: WindowOccluder? = nil) {
         self.code = code
@@ -93,12 +94,13 @@ struct Peer {
     let audit: Data
     let signingSummary: SigningSummary?
 
-    static func authenticate(_ fd: Int32, expecting expected: ProcessIdentity, signed: Bool) throws -> Self {
+    static func authenticate(_ fd: Int32, expecting expected: ProcessIdentity, signed: Bool,
+                             credentials: (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid) throws -> Self {
         var uid: uid_t = 0, gid: gid_t = 0, pid: pid_t = 0
         var token = audit_token_t()
         var pidSize = socklen_t(MemoryLayout.size(ofValue: pid))
         var tokenSize = socklen_t(MemoryLayout.size(ofValue: token))
-        guard getpeereid(fd, &uid, &gid) == 0, uid == getuid(), uid == expected.uid,
+        guard credentials(fd, &uid, &gid) == 0, uid == getuid(), uid == expected.uid,
               getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0,
               pidSize == MemoryLayout.size(ofValue: pid), pid == expected.pid,
               getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenSize) == 0,
@@ -133,6 +135,19 @@ struct Peer {
         }
         return Self(identity: expected, audit: audit, signingSummary: signingSummary)
     }
+
+    /// Admits any process of this macOS user, as reported by the kernel for the connected socket.
+    static func sameUser(_ fd: Int32,
+                         credentials: (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid) throws -> Self {
+        var uid: uid_t = 0, gid: gid_t = 0, pid: pid_t = 0
+        var pidSize = socklen_t(MemoryLayout.size(ofValue: pid))
+        // Refuse another user before reading anything else about the peer.
+        guard credentials(fd, &uid, &gid) == 0, uid == getuid(),
+              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidSize) == 0,
+              pidSize == MemoryLayout.size(ofValue: pid), pid > 0,
+              let identity = try? ProcessIdentity.read(pid) else { throw Failure("peer_rejected") }
+        return try authenticate(fd, expecting: identity, signed: false, credentials: credentials)
+    }
 }
 
 func canonicalPath(_ path: String) -> String? {
@@ -146,24 +161,6 @@ struct FileIdentity: Equatable {
     let inode: ino_t
 
     init(_ info: stat) { device = info.st_dev; inode = info.st_ino }
-}
-
-private struct Bootstrap: Decodable {
-    let secret: String
-    let hostPid: pid_t
-    let hostExecutable: String
-
-    func key() throws -> SymmetricKey {
-        let hex = Array(secret.utf8)
-        guard hex.count == 64, hex.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-            throw Failure("authentication_failed")
-        }
-        func nibble(_ byte: UInt8) -> UInt8 { byte <= 57 ? byte - 48 : byte - 87 }
-        let bytes = stride(from: 0, to: hex.count, by: 2).map { index in
-            nibble(hex[index]) << 4 | nibble(hex[index + 1])
-        }
-        return SymmetricKey(data: bytes)
-    }
 }
 
 final class StateDirectory: Sendable {
@@ -195,34 +192,11 @@ final class StateDirectory: Sendable {
 
     private static func safe(_ path: String, identity: FileIdentity) -> Bool {
         var info = stat()
-        return lstat(path, &info) == 0 && info.st_uid == getuid() &&
-            info.st_mode & (S_IFMT | 0o7777) == S_IFDIR | 0o700 && FileIdentity(info) == identity
+        return lstat(path, &info) == 0 && userOwnsPrivateDirectory(info) && FileIdentity(info) == identity
     }
 
-    func consumeBootstrap() throws -> (host: ProcessIdentity, key: SymmetricKey) {
-        let name = "bootstrap.json"
-        let input = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard input >= 0 else { throw Failure("authentication_failed") }
-        defer { close(input) }
-        var opened = stat(), current = stat()
-        guard fstat(input, &opened) == 0,
-              opened.st_uid == getuid(), opened.st_mode & (S_IFMT | 0o7777) == S_IFREG | 0o600,
-              opened.st_nlink == 1,
-              fstatat(fd, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-              FileIdentity(current) == FileIdentity(opened) else { throw Failure("authentication_failed") }
-
-        // The open descriptor keeps the file readable after it is consumed.
-        guard unlinkat(fd, name, 0) == 0, (1...16384).contains(opened.st_size),
-              let data = try? readBytes(input, count: Int(opened.st_size)) else {
-            throw Failure("authentication_failed")
-        }
-        var extra: UInt8 = 0
-        guard read(input, &extra, 1) == 0, let bootstrap = try? JSONDecoder().decode(Bootstrap.self, from: data),
-              bootstrap.hostExecutable.hasPrefix("/"), !bootstrap.hostExecutable.utf8.contains(0),
-              let executable = canonicalPath(bootstrap.hostExecutable),
-              let host = try? ProcessIdentity.read(bootstrap.hostPid),
-              host.uid == getuid(), host.executable == executable else { throw Failure("authentication_failed") }
-        return (host, try bootstrap.key())
+    static func userOwnsPrivateDirectory(_ info: stat) -> Bool {
+        info.st_uid == getuid() && info.st_mode & (S_IFMT | 0o7777) == S_IFDIR | 0o700
     }
 
     func socketIdentity() -> FileIdentity? {

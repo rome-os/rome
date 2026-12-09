@@ -1,3 +1,4 @@
+import { classifyComputerResponse } from "./computer-use/refusal.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
@@ -450,7 +451,7 @@ export function createExecutor(
               )
               .catch(() => null);
       if (seq === null && !input) {
-        respond(refused());
+        respond(classifyComputerResponse(action, refused()));
         return;
       }
       if (current !== generation) {
@@ -506,7 +507,7 @@ export function createExecutor(
               ),
               body: empty,
             };
-      let response = result.response;
+      let response = classifyComputerResponse(action, result.response);
       let output = result.body;
       let meta = body === undefined ? undefined : encodeMeta(response);
       // An oversized frame would close the connection and stop every program and transfer.
@@ -515,6 +516,7 @@ export function createExecutor(
           "output_too_large",
           `The output does not fit in one ${MAX_FRAME_BYTES / 1024 / 1024} MiB frame and was discarded. The program ran. Use rome-node cp to copy large files.`,
         );
+        response = classifyComputerResponse(action, response);
         meta = encodeMeta(response);
         output = empty;
       }

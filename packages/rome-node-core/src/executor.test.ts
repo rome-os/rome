@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
@@ -32,6 +32,15 @@ const requestId = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const caller = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 const cleanups: (() => Promise<unknown>)[] = [];
+beforeEach(async () => {
+  const home = await mkdtemp(join(tmpdir(), "rome-executor-home-"));
+  rs.stubEnv("HOME", home);
+  rs.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", join(home, "missing.app"));
+  cleanups.push(async () => {
+    rs.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+});
 afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
 });

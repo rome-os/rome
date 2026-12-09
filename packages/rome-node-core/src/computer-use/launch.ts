@@ -1,58 +1,50 @@
 import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { addAbortListener, once } from "node:events";
 import {
   accessSync,
   type BigIntStats,
-  chmodSync,
-  closeSync,
   constants,
-  fchmodSync,
   lstatSync,
-  mkdtempSync,
-  openSync,
   readdirSync,
   readlinkSync,
   realpathSync,
-  rmSync,
-  writeFileSync,
 } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative as relativePath, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative as relativePath, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { isRecord } from "../actions.js";
+import { helperSocketPath, startHelperAgent } from "./launch-agent.js";
 import { isComputerUseOptedIn } from "./opt-in.js";
 import { ComputerUseError } from "./protocol.js";
+import { APP_NAME, stagedHelperPath } from "./shared-helper.js";
+export { APP_NAME, stagedHelperPath } from "./shared-helper.js";
 
-export const APP_NAME = "Rome Computer Use.app";
+export const MIN_AGENT_BUILD = 8;
 const EXECUTABLE = "Contents/MacOS/RomeComputerUse";
 export const RELEASE_SIGNING_REQUIREMENT =
   'anchor apple generic and identifier "com.rome.computer-use" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "4YWXB26F39"';
-const SOCKET_NAME = "helper.sock";
-const STATE_PREFIX = "rome-cu-";
 const SOCKET_PATH_LIMIT = 103;
 const POLL_INTERVAL_MS = 25;
 const run = promisify(execFile);
 
-export function stagedHelperPath(home = homedir()): string {
-  return join(home, ".rome-computer-use", APP_NAME);
-}
-
 interface LaunchContext {
   appPath?: string;
-  stateDir: string;
+  socketPath: string;
   signal: AbortSignal;
 }
 
 export interface LaunchOptions {
   appPath?: string;
   signal?: AbortSignal;
-  stateRoot?: string;
+  /** The shared helper socket. Defaults to the one of this Mac user. */
+  socketPath?: string;
   startupTimeoutMs?: number;
   verifyBundle?: (appPath: string, signal: AbortSignal) => void | Promise<void>;
+  /** Starts the helper when no helper answers. Defaults to kickstarting the launch agent. */
   launcher?: (context: LaunchContext) => void | Promise<void>;
 }
 
@@ -68,18 +60,6 @@ export interface PermissionSetupOptions {
   launcher?: (args: string[], signal: AbortSignal) => void | Promise<void>;
 }
 
-const exitCleanups = new Set<() => void>();
-
-function cleanOnExit(): void {
-  for (const cleanup of exitCleanups) {
-    try {
-      cleanup();
-    } catch {
-      // Attempt the other cleanups even when a directory cannot be removed.
-    }
-  }
-}
-
 function stat(path: string): BigIntStats | undefined {
   return lstatSync(path, { bigint: true, throwIfNoEntry: false });
 }
@@ -92,65 +72,24 @@ function privateMode(info: BigIntStats, uid: number, mode: bigint): boolean {
   return info.uid === BigInt(uid) && (info.mode & 0o7777n) === mode;
 }
 
-function prepareState(root: string, uid: number, secret: Buffer) {
-  const prefix = join(realpathSync(root), STATE_PREFIX);
-  if (Buffer.byteLength(join(`${prefix}XXXXXX`, SOCKET_NAME)) > SOCKET_PATH_LIMIT) {
-    throw new ComputerUseError("socket_path_limit");
-  }
-  const stateDir = mkdtempSync(prefix);
-  const identity = lstatSync(stateDir, { bigint: true });
-  const socketPath = join(stateDir, SOCKET_NAME);
-  const cleanup = () => {
-    exitCleanups.delete(cleanup);
-    if (exitCleanups.size === 0) process.off("exit", cleanOnExit);
-    if (sameInode(identity, stat(stateDir))) {
-      rmSync(stateDir, { force: true, recursive: true, maxRetries: 2, retryDelay: 10 });
-    }
-  };
-  if (exitCleanups.size === 0) process.on("exit", cleanOnExit);
-  exitCleanups.add(cleanup);
-
+/** Reads the signed bundle's numeric CFBundleVersion from an XML or binary Info.plist. */
+async function helperBuild(appPath: string, signal: AbortSignal): Promise<number | undefined> {
+  const path = join(appPath, "Contents", "Info.plist");
   try {
-    chmodSync(stateDir, 0o700);
-    const bootstrap = JSON.stringify({
-      secret: secret.toString("hex"),
-      hostPid: process.pid,
-      hostExecutable: realpathSync(process.execPath),
-    });
-    const fd = openSync(
-      join(stateDir, "bootstrap.json"),
-      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
-      0o600,
-    );
-    try {
-      fchmodSync(fd, 0o600);
-      writeFileSync(fd, bootstrap);
-    } finally {
-      closeSync(fd);
-    }
-  } catch (cause) {
-    cleanup();
-    throw cause;
+    const plist = await readFile(path, { signal });
+    const value =
+      plist.subarray(0, 8).toString() === "bplist00"
+        ? (
+            await run("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", path], {
+              signal,
+            })
+          ).stdout.trim()
+        : /<key>CFBundleVersion<\/key>\s*<string>(\d{1,15})<\/string>/.exec(plist.toString())?.[1];
+    return value && /^\d{1,15}$/.test(value) ? Number(value) : undefined;
+  } catch {
+    signal.throwIfAborted();
+    return undefined;
   }
-
-  const inspectSocket = () => {
-    const dir = stat(stateDir);
-    if (
-      !dir?.isDirectory() ||
-      !privateMode(dir, uid, 0o700n) ||
-      !sameInode(identity, dir) ||
-      realpathSync(stateDir) !== stateDir
-    ) {
-      throw new ComputerUseError("unsafe_state_directory");
-    }
-    const info = stat(socketPath);
-    if (info && (!info.isSocket() || !privateMode(info, uid, 0o600n))) {
-      throw new ComputerUseError("socket_unavailable");
-    }
-    return info;
-  };
-
-  return { stateDir, socketPath, cleanup, inspectSocket };
 }
 
 export async function untilAbort<T>(
@@ -194,7 +133,8 @@ export async function verifyHelperBundle(
     const executable = join(appPath, EXECUTABLE);
     if (
       // The staged path must not redirect LaunchServices back inside Rome.app.
-      (path === stagedHelperPath() && appPath !== stagedHelperPath(realpathSync(homedir()))) ||
+      (basename(dirname(path)) === ".rome-computer-use" &&
+        appPath !== stagedHelperPath(realpathSync(dirname(dirname(path))))) ||
       basename(appPath) !== APP_NAME ||
       !stat(appPath)?.isDirectory() ||
       !stat(executable)?.isFile() ||
@@ -582,18 +522,22 @@ async function connect(socketPath: string, signal: AbortSignal): Promise<Socket 
   }
 }
 
-export async function launchHelper(options: LaunchOptions) {
+/**
+ * Connects to this Mac user's one helper, starting it first when no helper answers.
+ *
+ * Any process of the user can reach the socket. Its folder must be the user's own with mode
+ * 0700 and the socket mode 0600, so another user cannot reach it or put another socket there.
+ */
+export async function launchHelper(options: LaunchOptions, kickstart = false) {
   const uid = process.getuid?.();
   if (uid === undefined || (!options.launcher && process.platform !== "darwin")) {
     throw new ComputerUseError("socket_unavailable");
   }
-  const secret = randomBytes(32);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), options.startupTimeoutMs ?? 10_000);
   const signal = options.signal
     ? AbortSignal.any([options.signal, deadline.signal])
     : deadline.signal;
-  let state: ReturnType<typeof prepareState> | undefined;
   let socket: Socket | undefined;
   try {
     signal.throwIfAborted();
@@ -602,37 +546,67 @@ export async function launchHelper(options: LaunchOptions) {
       : undefined;
     if (!appPath && !options.launcher) throw new ComputerUseError("invalid_helper_bundle");
     signal.throwIfAborted();
-    state = prepareState(
-      options.stateRoot ?? (process.platform === "darwin" ? "/private/tmp" : "/tmp"),
-      uid,
-      secret,
-    );
-    const { stateDir, socketPath, inspectSocket, cleanup } = state;
-    if (options.launcher) {
-      const launch = options.launcher;
-      await untilAbort(() => launch({ appPath, stateDir, signal }), signal);
-    } else {
-      await run("/usr/bin/open", ["-n", "-a", appPath!, "--args", "--serve", stateDir], {
-        signal,
-      });
+    const socketPath = options.socketPath ?? helperSocketPath();
+    if (Buffer.byteLength(socketPath) > SOCKET_PATH_LIMIT) {
+      throw new ComputerUseError("socket_path_limit");
     }
+    const directory = dirname(socketPath);
+    const inspectSocket = () => {
+      const dir = stat(directory);
+      // The helper makes its folder when it first starts.
+      if (!dir) return undefined;
+      if (
+        !dir.isDirectory() ||
+        !privateMode(dir, uid, 0o700n) ||
+        realpathSync(directory) !== directory
+      ) {
+        throw new ComputerUseError("unsafe_state_directory");
+      }
+      const info = stat(socketPath);
+      if (info && (!info.isSocket() || !privateMode(info, uid, 0o600n))) {
+        throw new ComputerUseError("socket_unavailable");
+      }
+      return info;
+    };
+    const start =
+      options.launcher ??
+      (async () => {
+        await startHelperAgent({});
+      });
+    const build = appPath ? await helperBuild(appPath, signal) : undefined;
 
+    if (appPath && (build ?? 0) < MIN_AGENT_BUILD)
+      throw new ComputerUseError("unsupported_version");
+    if (!options.launcher && appPath !== stagedHelperPath())
+      throw new ComputerUseError("invalid_helper_bundle");
+
+    // A running helper answers at once. Otherwise start it and retry while it comes up, or
+    // while a helper that was idling out exits.
+    let nextStart = 0;
+    if (kickstart) {
+      inspectSocket();
+      await untilAbort(() => start({ appPath, socketPath, signal }), signal);
+      nextStart = performance.now() + 1000;
+    }
     while (!signal.aborted) {
       const before = inspectSocket();
       if (before) {
         socket = await connect(socketPath, signal);
         if (socket) {
-          if (!sameInode(before, inspectSocket())) throw new ComputerUseError("socket_unavailable");
-          return { socket, secret, cleanup };
+          if (sameInode(before, inspectSocket())) return { socket, build };
+          socket.destroy();
+          socket = undefined;
         }
+      }
+      if (performance.now() >= nextStart) {
+        await untilAbort(() => start({ appPath, socketPath, signal }), signal);
+        nextStart = performance.now() + 1000;
       }
       await delay(POLL_INTERVAL_MS, undefined, { signal });
     }
     throw signal.reason;
   } catch (cause) {
     socket?.destroy();
-    secret.fill(0);
-    state?.cleanup();
     if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
     if (deadline.signal.aborted) throw new ComputerUseError("startup_timeout");
     if (cause instanceof ComputerUseError) throw cause;

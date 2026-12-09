@@ -1,5 +1,4 @@
 import CoreGraphics
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -30,44 +29,94 @@ struct Request: Decodable {
     let id: String
     let method: String
     let params: Parameters?
+    let queueWaitMs: Int?
+    let budgetMs: Int?
+    /// Set by the serving helper: the connection-scoped owner.
+    let owner: String?
+    /// Set by the serving helper when its window worker takes the request: the system uptime
+    /// from which a capture end interrupts it.
+    let startedAt: TimeInterval?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder
+        case v, id, method, params, includeOccluder, owner, budgetMs, queueWaitMs, startedAt
+    }
+
+    struct Field: CodingKey {
+        var stringValue: String
+        init?(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { return nil }
+    }
+    let parameterKeys: Set<String>
+
+    func validateWindowFields() throws {
+        let fields: Set<String>
+        switch method {
+        case "windows": fields = ["application"]
+        case "bind": fields = ["window"]
+        case "unbind": fields = ["binding"]
+        case "observe":
+            fields = ["binding", "element", "screenshot"]
+            if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
+        case "act":
+            fields = ["binding", "steps", "observe"]
+            guard let steps = params?.steps, (1...32).contains(steps.count),
+                  (1...60_000).contains(budgetMs ?? 9_500) else { throw Failure("invalid_request") }
+        default: return
+        }
+        guard parameterKeys.isSubset(of: fields) else { throw Failure("invalid_request") }
     }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        queueWaitMs = try fields.decodeIfPresent(Int.self, forKey: .queueWaitMs)
+        if let queueWaitMs, !(1...60_000).contains(queueWaitMs) { throw Failure("invalid_request") }
+        budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
+        owner = try fields.decodeIfPresent(String.self, forKey: .owner)
+        startedAt = try fields.decodeIfPresent(Double.self, forKey: .startedAt)
+        if let startedAt, !startedAt.isFinite { throw Failure("invalid_request") }
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)
         includeOccluder = try method == "act" && fields.decodeIfPresent(Bool.self, forKey: .includeOccluder) == true
         params = try fields.decodeIfPresent(Parameters.self, forKey: .params)
+        if params != nil {
+            let keys = try fields.nestedContainer(keyedBy: Field.self, forKey: .params)
+            guard try !keys.allKeys.contains(where: { try keys.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
+            parameterKeys = Set(keys.allKeys.map(\.stringValue))
+        } else { parameterKeys = [] }
     }
 
     struct Parameters: Decodable {
         let afterRevision: Int?
-        let nonce: String?
-        let proof: String?
         let application: String?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
-        let element: String?
-        let action: String?
-        let value: Value?
-        let x: Double?
-        let y: Double?
-        let toX: Double?
-        let toY: Double?
-        let button: String?
-        let clickCount: Int?
-        let steps: Int?
-        let deltaX: Double?
-        let deltaY: Double?
-        let modifiers: [String]?
-        let key: String?
-        let text: String?
+        let element: Int?
+        let steps: [ActionStep]?
+        let observe: ObserveOptions?
+    }
+
+    struct ObserveOptions: Decodable {
+        let element: Int?
+        let screenshot: Bool
+
+        init(from decoder: Decoder) throws {
+            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
+                guard flag else { throw Failure("invalid_request") }
+                element = nil
+                screenshot = false
+                return
+            }
+            let fields = try decoder.container(keyedBy: Field.self)
+            guard fields.allKeys.allSatisfy({ ["element", "screenshot"].contains($0.stringValue) }) else { throw Failure("invalid_request") }
+            guard try !fields.allKeys.contains(where: { try fields.decodeNil(forKey: $0) }) else { throw Failure("invalid_request") }
+            element = try fields.decodeIfPresent(Int.self, forKey: Field(stringValue: "element")!)
+            screenshot = try fields.decodeIfPresent(Bool.self, forKey: Field(stringValue: "screenshot")!) ?? false
+            if let element, element < 1 { throw Failure("invalid_request") }
+        }
     }
 
     enum Value: Decodable {
@@ -91,26 +140,29 @@ struct Request: Decodable {
 struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
-    /** Starts the helper stopped: it shows Resume and refuses every window call. */
-    let paused: Bool
+    /** The lowest helper build the host's staged copy holds, if it read one. */
+    let build: Int?
 
     private struct Envelope: Decodable {
         let params: Options
     }
 
     private struct Options: Decodable {
+        let sessionApi: Int?
         let locale: String?
         let includeAccess: Bool?
-        let paused: Bool?
+        let build: Int?
     }
 
     init(_ data: Data, preferred: [String]) throws {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
+        guard options.sessionApi == 5 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
-        paused = options.paused ?? false
+        guard (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
+        build = options.build
     }
 }
 
@@ -167,15 +219,16 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil) throws -> Data {
+    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
         var error: [String: Any] = ["code": code]
+        error["completedSteps"] = completedSteps
         error["occluder"] = occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
     }
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil)
+        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
     }
 
     struct Image {
@@ -199,24 +252,5 @@ enum Wire {
             self.width = width
             self.height = height
         }
-    }
-}
-
-struct Handshake {
-    let key: SymmetricKey
-    let host: pid_t
-
-    private func message(_ fields: [String]) -> Data {
-        Data((["rome-computer-use-v1"] + fields).joined(separator: "\n").utf8)
-    }
-
-    func verifyHost(_ proof: Data, nonce: Data) -> Bool {
-        nonce.count == 32 && proof.count == 32 && HMAC<SHA256>.isValidAuthenticationCode(
-            proof, authenticating: message(["host", String(host), nonce.base64EncodedString()]), using: key)
-    }
-
-    func helperProof(helper: pid_t, nonce: Data, instance: String) -> Data {
-        let payload = message(["helper", String(host), String(helper), nonce.base64EncodedString(), instance])
-        return Data(HMAC<SHA256>.authenticationCode(for: payload, using: key))
     }
 }

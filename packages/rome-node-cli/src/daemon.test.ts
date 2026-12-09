@@ -37,6 +37,7 @@ async function fixture(
     exchangeStatuses?: number[];
     validationFailures?: number;
     issuedToken?: string;
+    instanceRole?: "owner" | "visitor";
     listFailure?: boolean;
     /** Status and error code Cloud answers to device management requests. */
     manage?: { status: number; error?: string };
@@ -68,8 +69,16 @@ async function fixture(
       else res.end(JSON.stringify({ deviceToken: options.issuedToken ?? token }));
       return;
     }
+    if (req.url === "/api/instance/whoami") {
+      if (req.headers.authorization === `Bearer ${instanceToken}`)
+        res.end(JSON.stringify({ instanceId: "inst-1" }));
+      else res.writeHead(401).end(JSON.stringify({ error: "invalid_device_session" }));
+      return;
+    }
     if (req.headers.authorization !== `Bearer ${token}`) {
       res.writeHead(401).end(JSON.stringify({ error: "invalid_device_session" }));
+    } else if (req.url === "/v1/instances") {
+      res.end(JSON.stringify({ items: [{ id: "inst-1", role: options.instanceRole ?? "owner" }] }));
     } else if (req.url === "/v1/gateway/config") {
       configs++;
       if (configs <= (options.validationFailures ?? 0)) res.writeHead(503).end("{}");
@@ -216,7 +225,7 @@ describe("standalone CLI daemon processes", () => {
     expect(result.stdout + result.stderr).not.toContain(f.instanceToken);
     expect(result.stdout + result.stderr).not.toContain(f.token);
     const stored = await readFile(join(f.root, "caller.json"), "utf8");
-    expect(JSON.parse(stored)).toEqual({ cloudUrl: f.cloudUrl, token: f.token });
+    expect(JSON.parse(stored)).toEqual({ cloudUrl: f.cloudUrl, token: f.token, instance: true });
     expect(stored).not.toContain(f.instanceToken);
     expect(JSON.parse((await f.cli(["daemon", "status"])).stdout)).toEqual({ running: false });
     const started = await f.cli(["daemon", "start"]);
@@ -224,6 +233,37 @@ describe("standalone CLI daemon processes", () => {
     expect((await f.cli(["daemon", "status"])).stdout).toBe(started.stdout);
     expect(f.exchanges()).toBe(1);
     expect(f.configs()).toBe(1);
+  });
+
+  it("upgrades a matching legacy credential while its daemon is running", async () => {
+    const f = await fixture();
+    const path = join(f.root, "caller.json");
+    const legacy = { cloudUrl: f.cloudUrl, token: f.token };
+    await writePrivateJson(path, legacy);
+    const args = ["auth", "--server", "--cloud", f.cloudUrl];
+    const started = await f.cli(["daemon", "start"]);
+    expect(started.code).toBe(0);
+    expect((await f.cli(args)).code).toBe(1);
+    expect((await f.cli(args, undefined, { ROME_INSTANCE_TOKEN: "romeinst_invalid" })).code).toBe(
+      1,
+    );
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
+    expect((await f.cli(args, undefined, { ROME_INSTANCE_TOKEN: f.instanceToken })).code).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ ...legacy, instance: true });
+    expect((await f.cli(["daemon", "status"])).stdout).toBe(started.stdout);
+    expect(f.exchanges()).toBe(0);
+  });
+
+  it("leaves a visitor's legacy credential unmarked", async () => {
+    const f = await fixture({ instanceRole: "visitor" });
+    const path = join(f.root, "caller.json");
+    const legacy = { cloudUrl: f.cloudUrl, token: f.token };
+    await writePrivateJson(path, legacy);
+    const result = await f.cli(["auth", "--server", "--cloud", f.cloudUrl], undefined, {
+      ROME_INSTANCE_TOKEN: f.instanceToken,
+    });
+    expect(result.code).toBe(1);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
   });
 
   it("requires an instance token for initial server authorization", async () => {

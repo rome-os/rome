@@ -3,6 +3,16 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
+func occludingWindow(_ row: [String: Any], bounds: CGRect) -> Failure {
+    guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+          let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
+          let window = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value, window != 0,
+          let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else { return Failure("window_occluded") }
+    let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    return Failure("window_occluded", occluder: WindowOccluder(pid: pid, bundleId: bundleId, app: app,
+                                                              layer: layer, window: window, bounds: bounds))
+}
+
 struct WindowInput {
     enum Button: String, Sendable {
         case left, right, middle
@@ -26,7 +36,6 @@ struct WindowInput {
 
     enum Operation {
         case click(CGPoint, Button, Int)
-        case move(CGPoint)
         case drag(CGPoint, CGPoint, Button, Int)
         case scroll(CGPoint, Int32, Int32)
         case key(String)
@@ -54,9 +63,16 @@ struct WindowInput {
     }
 
     let operation: Operation
+    var startPoint: CGPoint? {
+        switch operation {
+        case .click(let point, _, _), .drag(let point, _, _, _), .scroll(let point, _, _): return point
+        case .key, .text: return nil
+        }
+    }
+
     let flags: CGEventFlags
 
-    init?(action: String, args: Request.Parameters) throws {
+    init?(action: String, args: ActionStep.Fields) throws {
         let modifiers: [String: CGEventFlags] = [
             "command": .maskCommand, "control": .maskControl, "option": .maskAlternate, "shift": .maskShift,
         ]
@@ -68,31 +84,33 @@ struct WindowInput {
             guard let button = Button(rawValue: args.button ?? "left") else { throw Failure("invalid_value") }
             return button
         }
-        func delta(_ value: Double?) throws -> Int32 {
-            guard let value, value.isFinite, abs(value) <= 2000 else { throw Failure("invalid_value") }
-            return Int32(value.rounded())
-        }
+        var names = args.modifiers ?? []
 
         switch action {
         case "click":
             let count = args.clickCount ?? 1
             guard (1...3).contains(count) else { throw Failure("invalid_value") }
             operation = .click(try point(args.x, args.y), try button(), count)
-        case "move":
-            operation = .move(try point(args.x, args.y))
         case "drag":
             let steps = args.steps ?? 12
             guard (1...60).contains(steps) else { throw Failure("invalid_value") }
             operation = .drag(try point(args.x, args.y), try point(args.toX, args.toY), try button(), steps)
-        case "scroll":
-            let x = try delta(args.deltaX), y = try delta(args.deltaY)
-            guard x != 0 || y != 0 else { throw Failure("invalid_value") }
-            operation = .scroll(try point(args.x, args.y), x, y)
         case "key_press":
-            guard let key = args.key,
+            guard let shortcut = args.key else { throw Failure("invalid_value") }
+            var parts = shortcut.components(separatedBy: "+")
+            if shortcut == "+" { parts = ["+"] }
+            else if shortcut.hasSuffix("++") {
+                parts = String(shortcut.dropLast(2)).components(separatedBy: "+") + ["+"]
+            }
+            guard let key = parts.popLast(), !key.isEmpty,
                   Self.keys[key.lowercased()] != nil || (key.count == 1 && key.utf16.count <= 16) else {
                 throw Failure("invalid_value")
             }
+            names = parts.map {
+                let part = $0.lowercased()
+                return ["cmd": "command", "ctrl": "control", "opt": "option"][part] ?? part
+            }
+            guard args.modifiers == nil else { throw Failure("invalid_value") }
             operation = .key(key)
         case "type_text":
             guard let text = args.text, (1...16_384).contains(text.utf8.count) else { throw Failure("invalid_value") }
@@ -101,12 +119,20 @@ struct WindowInput {
             return nil
         }
 
-        let names = args.modifiers ?? []
         guard args.element == nil, args.value == nil, names.count <= 4, Set(names).count == names.count,
               !names.contains(where: { modifiers[$0] == nil }), action != "type_text" || names.isEmpty else {
             throw Failure("invalid_value")
         }
         flags = names.reduce(into: CGEventFlags()) { $0.formUnion(modifiers[$1] ?? []) }
+    }
+
+    init(scrollAt point: CGPoint, direction: ScrollDirection, viewport: CGSize) throws {
+        let horizontal = direction == .left || direction == .right
+        let extent = (horizontal ? viewport.width : viewport.height).rounded()
+        guard let pixels = Int32(exactly: extent), pixels > 0 else { throw Failure("invalid_value") }
+        let delta = direction == .up || direction == .left ? -pixels : pixels
+        operation = .scroll(point, horizontal ? delta : 0, horizontal ? 0 : delta)
+        flags = []
     }
 
     private static let keys: [String: CGKeyCode] = [
@@ -222,16 +248,6 @@ struct WindowInput {
         func windowLayer(_ row: [String: Any]) -> Int32? {
             (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
         }
-        func occluded(by row: [String: Any], bounds: CGRect) -> Failure {
-            guard let pid = ownerPID(row), pid > 0, let layer = windowLayer(row),
-                  let window = windowID(row), window != 0,
-                  let app = row[kCGWindowOwnerName as String] as? String, !app.isEmpty else {
-                return Failure("window_occluded")
-            }
-            let bundleId = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-            return Failure("window_occluded", occluder: WindowOccluder(
-                pid: pid, bundleId: bundleId, app: app, layer: layer, window: window, bounds: bounds))
-        }
         func hasPositiveAlpha(_ row: [String: Any]) -> Bool {
             ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0
         }
@@ -241,7 +257,7 @@ struct WindowInput {
         func targetIndex(in snapshot: [[String: Any]]) -> Int? {
             let matches = matchingIndices(target.id, in: snapshot)
             guard matches.count == 1, let index = matches.first, ownerPID(snapshot[index]) == target.pid,
-                  windowLayer(snapshot[index]) == 0, hasPositiveAlpha(snapshot[index]),
+                  windowLayer(snapshot[index]) == target.layer, hasPositiveAlpha(snapshot[index]),
                   WindowServerRows.bounds(snapshot[index]) == target.bounds else { return nil }
             return index
         }
@@ -297,13 +313,13 @@ struct WindowInput {
             }
             guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
                   let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
-            else { throw occluded(by: row, bounds: bounds) }
+            else { throw occludingWindow(row, bounds: bounds) }
             let recheck: () -> Bool
             if let existing = verifiedDockPIDs[pid] {
                 guard existing() else { throw Failure("window_occluded") }
                 recheck = existing
             } else {
-                guard let verified = trustedDock(row) else { throw occluded(by: row, bounds: bounds) }
+                guard let verified = trustedDock(row) else { throw occludingWindow(row, bounds: bounds) }
                 verifiedDockPIDs[pid] = verified
                 recheck = verified
             }
@@ -324,7 +340,7 @@ struct WindowInput {
                     guard matches.count == 1, let hitIndex = matches.first, hitIndex < index,
                           let hitBounds = WindowServerRows.bounds(rows[hitIndex]), !hitBounds.isEmpty
                     else { throw Failure("window_occluded") }
-                    throw occluded(by: rows[hitIndex], bounds: hitBounds)
+                    throw occludingWindow(rows[hitIndex], bounds: hitBounds)
                 }
                 hits.append((probe, hitID))
             }
@@ -359,7 +375,7 @@ struct WindowInput {
                accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
                 continue
             }
-            throw occluded(by: row, bounds: bounds)
+            throw occludingWindow(row, bounds: bounds)
         }
     }
 
@@ -424,11 +440,6 @@ struct WindowInput {
                 onPointer(.click(point, button, index))
                 eventNumber += 1
             }
-        case .move(let local):
-            let point = try locate(local)
-            try approach(point)
-            try send(point, [mouse(.mouseMoved, at: point)])
-            onPointer(.move(point))
         case .drag(let from, let to, let button, let steps):
             let start = try locate(from), end = try locate(to)
             try approach(start)

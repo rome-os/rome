@@ -5,6 +5,11 @@ import { TurnUsageReporter } from "../app-host/turn-usage-reporter.js";
 import { agentFolders } from "../paths.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import type { ChildProcess } from "node:child_process";
+import { IpcRpc, createChildProcessTransport } from "../apps/actions/ipc.js";
+import { AgentSessionBridge } from "./agent-session-bridge.js";
+import { setImmediate as nextTick } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActionEngine } from "../apps/actions/engine.js";
@@ -44,6 +49,8 @@ describe("AgentSession events loop", () => {
   let repository: DrizzleSessionRepository;
   let nextRun: () => AsyncIterable<AgentEvent | ModelSessionEvent>;
   let opened: ModelSession[];
+  let openingGate: Promise<void> | undefined;
+  let toolChats: (string | undefined)[];
   let closeCalls: number;
   let codexManager: CodexAppServerManager | undefined;
   // Whether the provider's event stream throws after its first event.
@@ -71,6 +78,8 @@ describe("AgentSession events loop", () => {
     testDb = createTestDb();
     repository = new DrizzleSessionRepository(testDb.db);
     opened = [];
+    toolChats = [];
+    openingGate = undefined;
     closeCalls = 0;
     codexManager = undefined;
     streamBreaks = false;
@@ -78,6 +87,8 @@ describe("AgentSession events loop", () => {
       id: "openai",
       builtinTools: new Set<string>(),
       openSession: async (params) => {
+        toolChats.push(params.config.env?.ROME_CHAT_ID);
+        await openingGate;
         const bindingManager = codexManager;
         const thread = await bindingManager?.openThread(
           { model: params.config.model },
@@ -157,6 +168,121 @@ describe("AgentSession events loop", () => {
     testDb.close();
     await rm(directory, { recursive: true, force: true });
     rs.restoreAllMocks();
+  });
+
+  it("reopens a warm provider thread when the next opener changes or clears its chat", async () => {
+    for (const chat of ["first", "second", undefined]) {
+      const session = await manager.open(key, { toolEnv: { ROME_CHAT_ID: chat } });
+      session.release();
+    }
+    expect(toolChats).toEqual(["first", "second", undefined]);
+  });
+
+  it("waits for a running turn before opening its provider thread for a different chat", async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    nextRun = async function* () {
+      await gate;
+      yield { type: "result", content: "finished in A" };
+    };
+    const a = await manager.open(key, { toolEnv: { ROME_CHAT_ID: "A" } });
+    const active = await startAfter(a, { prompt: "first" });
+    await rs.waitFor(() => expect(a.runningTurn?.id).toBe(active.id));
+    const pending = manager.open(key, { toolEnv: { ROME_CHAT_ID: "B" } });
+    try {
+      await nextTick();
+      expect(toolChats).toEqual(["A"]);
+      expect(closeCalls).toBe(0);
+      expect(a.runningTurn?.id).toBe(active.id);
+    } finally {
+      finish();
+    }
+    const events = await collect(active.events());
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "result", content: "finished in A" }),
+    );
+    const b = await pending;
+    expect(b).not.toBe(a);
+    expect(toolChats).toEqual(["A", "B"]);
+    expect(closeCalls).toBe(1);
+    b.release();
+  });
+
+  it("holds a different chat behind the first in-flight provider open and its lease", async () => {
+    let finish!: () => void;
+    openingGate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const first = manager.open(key, { toolEnv: { ROME_CHAT_ID: "A" } });
+    await rs.waitFor(() => expect(toolChats).toEqual(["A"]));
+    const second = manager.open(key, { toolEnv: { ROME_CHAT_ID: "B" } });
+    try {
+      await nextTick();
+      expect(opened).toHaveLength(0);
+      expect(toolChats).toEqual(["A"]);
+    } finally {
+      finish();
+    }
+    const a = await first;
+    await nextTick();
+    expect(closeCalls).toBe(0);
+    expect(toolChats).toEqual(["A"]);
+    a.release();
+    const b = await second;
+    expect(b).not.toBe(a);
+    expect(toolChats).toEqual(["A", "B"]);
+    expect(closeCalls).toBe(1);
+    b.release();
+  });
+
+  it("opens a worker's first summon in the action chat it registers", async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    nextRun = async function* () {
+      await gate;
+      yield { type: "result", content: "done" };
+    };
+    const sent: unknown[] = [];
+    const child = Object.assign(new EventEmitter(), {
+      connected: true,
+      send: (message: unknown) => sent.push(message),
+    }) as unknown as ChildProcess;
+    new AgentSessionBridge(manager).attach(
+      new IpcRpc(createChildProcessTransport(child), "main"),
+      child,
+    );
+    child.emit("message", {
+      type: "rpc_request",
+      method: "agent.session.runTurn",
+      reqId: "summon",
+      params: {
+        key,
+        input: { prompt: "look up the window" },
+        actionContext: { actionName: "system:summon", executionId: "first" },
+      },
+    });
+    const chat = `action:first:${AGENT}`;
+    try {
+      await rs.waitFor(() =>
+        expect(sent).toContainEqual(
+          expect.objectContaining({
+            type: "rpc_response",
+            reqId: "summon",
+            result: expect.objectContaining({
+              romeSession: { _romeSessionId: chat, _type: "action" },
+            }),
+          }),
+        ),
+      );
+      await rs.waitFor(() => expect(manager.find(key)?.runningTurn).toBeDefined());
+      expect(toolChats).toEqual([chat]);
+    } finally {
+      finish();
+    }
   });
 
   it("closes the model session and ends the turn with the real error", async () => {

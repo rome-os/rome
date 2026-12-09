@@ -29,7 +29,8 @@ import type { WebChatRepository } from "../webchat/repository.js";
 import {
   AgentTraceRecorder,
   recordAgentTraceBestEffort,
-  resolveTurnConversation,
+  conversationForTurn,
+  resolveRomeSessionId,
   shouldPersistAgentTrace,
 } from "./agent-trace-recorder.js";
 import {
@@ -40,13 +41,7 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import type { ObservedTurn, TurnTyping } from "./connection-typing.js";
-import {
-  findSessionChat,
-  noteOpenerChat,
-  openedInChat,
-  openerChat,
-  withRomeSession,
-} from "./session-conversation.js";
+import { findSessionChat, openedInChat, withRomeSession } from "./session-conversation.js";
 
 const log = createLogger("agent-session-bridge");
 
@@ -59,7 +54,12 @@ export interface RunTurnRequest {
   key: AgentSessionKey;
   init?: Omit<
     SessionOpening,
-    "resetPolicy" | "drawsCards" | "takesWakeUps" | "toolEnv" | "spanAttributes"
+    | "resetPolicy"
+    | "drawsCards"
+    | "takesWakeUps"
+    | "toolEnv"
+    | "toolChatForSession"
+    | "spanAttributes"
   > & {
     /** The chat the caller names, which the bridge records as having the session. */
     romeSessionId?: string;
@@ -168,6 +168,14 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // construction. Mark it so `rome.session.acquire` labels these opens
         // `is_subagent=true`; the top-level manager itself is `isSubagent=false`.
         const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
+        const turnContext = {
+          agentName: req.key.agentName,
+          channelThreadKey: req.key.channelThreadKey,
+          romeSessionId: namedChat,
+          threadContext: sessionInit.threadContext,
+          actionContext: req.actionContext,
+        };
+        const conversationOf = conversationForTurn(this.webchatRepo, turnContext);
         const acquireStartedAt = Date.now();
         log.info("agent.session.manager.acquire started", baseLogFields);
 
@@ -179,11 +187,20 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           const openedKey = req.sessionId
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
-          const stated = await this.openingFor(openedKey ?? "", sessionInit.threadContext);
+          const chat =
+            namedChat ??
+            sessionInit.threadContext?.romeSessionId ??
+            (req.sessionId
+              ? (await findSessionChat(this.webchatRepo, req.sessionId))?.id
+              : undefined) ??
+            resolveRomeSessionId(turnContext);
+          const stated = await this.openingFor(openedKey ?? "", sessionInit.threadContext, chat);
           const opening = {
             ...sessionInit,
             // Stated here, never taken from the worker's request.
             ...stated,
+            toolChatForSession: (session: Pick<AgentSession, "key" | "sessionId">) =>
+              conversationOf(session).toolChatId,
             kind: sessionInit.threadContext ? ("conversation" as const) : ("action" as const),
             workingDir,
             isSubagent: true,
@@ -203,7 +220,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
                 },
               );
           acquired = session;
-          noteOpenerChat(session, namedChat);
           // An action's worker may only fill a link the session lacks, never
           // move one.
           await openedInChat(this.webchatRepo, session, namedChat, { replace: false });
@@ -224,19 +240,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         });
 
         const prepared = await (async () => {
-          const conversation = resolveTurnConversation({
-            agentName: req.key.agentName,
-            agentSessionId: session.sessionId,
-            romeSessionId: namedChat,
-            openerChat: openerChat(session),
-            sessionChat:
-              (openerChat(session) ?? namedChat)
-                ? undefined
-                : await findSessionChat(this.webchatRepo, session.sessionId),
-            channelThreadKey: req.key.channelThreadKey,
-            threadContext: req.init?.threadContext,
-            actionContext: req.actionContext,
-          });
+          const conversation = conversationOf(session);
           const { romeSessionId, romeSessionType } = conversation;
           const romeSession: RomeSessionRef = {
             _romeSessionId: romeSessionId,

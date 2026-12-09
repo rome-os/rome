@@ -50,92 +50,90 @@ To regenerate the shared icons for Desktop and the helper, run
 `swift packages/desktop/scripts/generate-macos-icons.swift` with full Xcode 26
 or later. Routine builds use the generated resources from the checkout.
 
-## Launch and authenticate
+## Launch and connect
 
-1. Create a fresh mode `0700` directory owned by the graphical session user.
-   Pass its absolute, canonical path to the helper. The path including
-   `/helper.sock` is at most 103 UTF-8 bytes.
-2. Create `STATE_DIR/bootstrap.json` exclusively as a regular, single-link
-   file with mode `0600`. Close it before launch. The fields are `secret` (32
-   cryptographically random bytes encoded as 64 lowercase hex digits),
-   `hostPid` (the connecting process's numeric PID), and `hostExecutable` (the
-   canonical absolute path to that process's executable). Generate a fresh key
-   for every launch and retain it in the host through the handshake.
-3. Start the signed app through LaunchServices.
+One helper serves every Rome host of a macOS user: the Rome Mac app and any
+number of `rome-node connect` processes. It runs as the launch agent
+`com.rome.computer-use.helper` in the user's `gui/<uid>` domain, from
+`~/Library/LaunchAgents/com.rome.computer-use.helper.plist`. Its program is
+the shared copy at `~/.rome-computer-use/Rome Computer Use.app` with the
+argument `--agent`. Both hosts resolve this path from the macOS account home.
+An explicit CLI helper path, a packaged bundle or an application found in
+Applications supplies a staging source. A verified higher build keeps its place. The plist has no `RunAtLoad` and no `KeepAlive`.
 
-   ```sh
-   open -n -a "/path/to/Rome Computer Use.app" --args --serve "$state_dir"
-   ```
+1. Connect to `~/.rome-computer-use/run/helper.sock`. The `run` folder must
+   belong to the user with mode `0700`, and the socket with mode `0600`.
+   Refuse a symlink or any other file in their place.
+2. If nothing answers, take the staging lock and inspect the loaded service.
+   When its program differs, recheck its state and unload it only while idle.
+   A failed unload leaves the plist in place. Write the shared plist,
+   bootstrap the service if needed, then kickstart it before releasing the lock.
+3. Send `hello`. If the helper exits during the handshake, kickstart and
+   retry the connection within the startup deadline.
 
-   LaunchServices starts the helper in the graphical session under
-   `launchd`. macOS attributes Accessibility and Screen Recording to
-   `com.rome.computer-use` as the responsible process. A native host can
-   use `NSWorkspace.openApplication` to launch the app and get its PID.
-   Add `-g`, or set the native launch configuration's `activates` property
-   to false, to keep the current app in front.
-4. Connect to `STATE_DIR/helper.sock` from the declared host process. The
-   helper exposes the socket with mode `0600`. It checks the peer UID and PID
-   with `getpeereid` and `LOCAL_PEERPID`, then validates the code associated
-   with `LOCAL_PEERTOKEN`. It matches the audit token's PID version against
-   the kernel process record. A native host can apply the same kernel checks
-   to the helper.
-5. Send `hello` with a fresh 32-byte random `nonce` and the host `proof`.
-   Encode both as standard Base64.
-   Use the returned `helperPid` and `instance` to verify `helperProof` with a
-   constant-time MAC comparison before sending any further requests.
+The helper creates the `run` folder, takes an exclusive `flock` on
+`run/helper.lock`, and replaces a socket a previous helper left behind. It
+admits any process of the same user. It reads the peer's UID with
+`getpeereid` and closes a connection from another user before reading
+from it. It then tracks the peer's process generation, so a same-path exec
+that keeps the socket loses the connection.
 
-The helper takes an exclusive `flock` on the pinned directory inode. It opens
-`bootstrap.json` without following symlinks and verifies its owner, type, mode,
-link count and inode. It unlinks the file before reading up to 16 KiB from the
-open descriptor. Invalid JSON, an unavailable host PID, or a mismatched UID
-or executable path fails launch. A valid file also disappears if handshake
-or socket setup fails.
+The helper exits 10 seconds after the last host disconnects with no window
+bound. A cold status or permission probe never starts it: those use
+`--check-permissions` through LaunchServices.
 
-Compute proofs with HMAC-SHA256 keyed by the decoded 32 bootstrap bytes. Encode the
-following fields as UTF-8, joined by one LF byte with no final newline.
+`hello` accepts an optional `build`, the `CFBundleVersion` of the host's
+staged copy. If `build` is higher than its own, the helper answers
+`helper_outdated`, refuses later hosts the same way, and exits once no
+window stays bound. Sessions that are open keep running until they end. The
+host then starts the staged upgrade.
 
-| Position | Host proof | Helper proof |
-| --- | --- | --- |
-| 1 | `rome-computer-use-v1` | `rome-computer-use-v1` |
-| 2 | `host` | `helper` |
-| 3 | Decimal host PID | Decimal host PID |
-| 4 | Standard Base64 nonce | Decimal helper PID |
-| 5 | | Standard Base64 nonce |
-| 6 | | Returned `instance` UUID |
+This host requires helper build 8 or later, which keeps sessions across a
+capture end. It checks the signed bundle's build before startup and reports
+`unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
+helper together. A private helper started by an older host keeps its own
+socket and sessions until that host disconnects or the helper exits. The
+new service can start alongside it. It neither adopts those sessions nor
+stops the private process. Once the shared bundle is upgraded, update
+older hosts before they need to start another private helper.
 
-The helper waits up to 10 seconds for the declared host and 5 seconds for
-`hello`.
-
-A socket or directory replacement, peer identity change or transport loss
-seals admission and ends the helper. The helper samples the kernel process
-unique ID and PID version every 100 ms and before window operations. A
-same-path exec can preserve the PID, start time and socket descriptor. A
-changed PID version still invalidates that connection. Start a fresh instance
-to reconnect. Remove the per-launch state directory after the helper exits.
-
-`scripts/computer-use.swift test` runs the native handshake tests against
-`--self-test-server STATE_DIR`. A separate launcher starts the helper so
-the tests cover the same bootstrap and socket flow with a non-parent host.
-The test server checks kernel peer identity and HMAC with desktop access disabled.
-A Node 24 client verifies the wire contract using the helper PID from the response.
+`scripts/computer-use.swift test` runs the native transport tests against
+`--self-test-server STATE_DIR`, which serves without a desktop and exits one
+second after it becomes idle. A Node 24 client joins it twice and checks that
+both connections reach the same helper.
 
 ### Session
 
-`hello` accepts optional `locale`, `includeAccess` and `paused` fields and
-ignores any other. The host proved itself with the launch secret, and the
-macOS permissions are the person's opt-in, so the helper asks nobody: its
-successful reply carries the helper proof, the resolved `locale`, and, with
-`includeAccess`, the permission snapshot in `access`. The menu bar then shows
-**Rome Computer Use** with the bound windows and **Stop Computer Use**.
+`hello` requires `sessionApi: 5`. It accepts optional `locale`,
+`includeAccess` and `build` fields. The minimum helper build that the host
+accepts is `8`. The build and session API use independent version numbers.
+The macOS grants give permission to use the helper. A successful reply
+carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
+and, with `includeAccess`, the permission snapshot in `access`.
 
-**Stop Computer Use** pauses Computer Use. The helper sends a `stopped` error
-with a null ID, then `session_stopped` once cleanup is confirmed, and exits.
-The host then starts a paused helper with `paused: true`. Its menu bar item
-shows that Computer Use is stopped and offers **Resume Computer Use**. A paused
-helper answers every request with `stopped`. Resume sends a `resumed` error
-with a null ID and exits, and the host starts a new session on its next call.
-Locking the Mac, sleep and session switching end a session without a
-`stopped` notice, so they never pause Computer Use.
+Rome Node offers window actions only to callers configured by a Rome instance.
+The device switch controls remote execution, including window calls. In
+the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
+web UI, use **Allow remote execution**. While a session's capture runs,
+macOS shows its capture indicator. Choosing **Stop Sharing**, or any other
+capture end, stops every capture in the shared helper. The window call
+running at that moment answers `capture_ended`, which the host reports as
+`interrupted`. A call runs from the moment the window worker takes it, before
+its host hears `started`. An `unbind` that has released its binding answers
+success. Every binding stays. The next `bind`, `observe` or `act` on a
+binding starts its capture again in a fresh capture group before it reads or
+acts. A binding that no call used meanwhile gets no refusal. If the helper
+exits, sends `session_stopped` or misses a hard deadline, the running call
+reports `interrupted` and the host connection's sessions end. Later calls on
+those IDs report `stale`.
+
+Stopping a turn does not end its sessions. A later turn of the same chat can
+reuse a session. Unbind it when done. The Rome Node and Rome Mac app hosts
+release a session after three minutes without a bind, observe or act on it.
+Same-UID clients connected directly to the native socket can hold a binding
+past three minutes of inactivity. The helper releases a client's bindings when
+it disconnects, even while a capture end is under way. For an idle exit, the
+helper waits until all connections, pending calls and bindings are gone.
 
 ### System permissions
 
@@ -157,8 +155,8 @@ bindings and starts a new five-minute deadline on the same connection.
 After the grant returns, bind the window again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
 ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
-the session locally seals input. A local Stop sends `stopped` at once. The
-helper sends `session_stopped` once cleanup is confirmed and closes the socket.
+the session locally seals input. The helper sends `session_stopped` once
+cleanup is confirmed and closes the socket.
 
 A fresh Screen Recording probe can see a grant before the serving process.
 In that case the serving helper starts another instance through LaunchServices.
@@ -169,7 +167,7 @@ helper closes the private socket or exits.
 
 ### Language
 
-The helper uses built-in text for the menu bar and the permission guide. It
+The helper uses built-in text for the permission guide. It
 accepts English (`en`), Japanese (`ja`), simplified Chinese (`zh-Hans`),
 and traditional Chinese (`zh-Hant`). It matches language tags without
 regard to case. It maps `zh`, `zh-CN`, `zh-SG`, and `zh-Hans` tags to
@@ -180,16 +178,23 @@ languages in order, then uses `en`.
 
 ## Threat model
 
-macOS grants Accessibility and Screen Recording to the helper as a separate
-TCC responsible process. A generic `node` binary can run arbitrary JavaScript,
+Grant attribution still needs verification in a disposable macOS VM with
+a signed release bundle. Check which process System Settings identifies
+for Accessibility and Screen Recording when the agent starts via launchd.
+Revoke and restore each grant, then check the LaunchServices guide,
+the execution handoff and a fresh bind. The headless tests cover the
+recovery protocol with injected grant results.
+
+A generic `node` binary can run arbitrary JavaScript,
 including package install scripts. Rome's Electron app disables library
 validation to load native modules. A valid process signature does not
-identify the code making the request, and a process running as the same user
-can create bootstrap files of its own.
+identify the code making the request.
 
-The per-launch secret and HMAC bind the Unix socket handshake to its host.
-Whoever drives that host can use the helper: the host serves its Rome
-instances, and nobody approves a session. System shields and unknown owners
+The helper therefore trusts every process of the same macOS user. The private
+socket folder and the peer UID keep other users out. Any program of the user
+can drive the helper, as with other computer-use agents on macOS, and macOS
+shows its capture indicator whenever a window is bound. Nobody approves a
+session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
 Server cursor is exempt.
 
@@ -215,10 +220,6 @@ A host can list eligible open windows and their titles.
 The authenticated host can hold bindings to several distinct windows at once.
 Each binding limits observation and actions to its own window. The helper
 checks the Accessibility root and element membership before dispatch.
-The **Rome Computer Use** menu shows the number of bound windows.
-**Stop Computer Use** clears every binding, ends the session and pauses
-Computer Use until the person presses Resume.
-
 ## Frames
 
 | Bytes | Field |
@@ -231,6 +232,12 @@ Computer Use until the person presses Resume.
 Requests use `{"v":1,"id":"r1","method":"status","params":{}}`. The ID is a
 nonempty string of at most 64 UTF-8 bytes, unique among outstanding requests.
 The binary length is zero. Omit `params` for methods without parameters.
+
+A window request can set `queueWaitMs` to an integer from 1 to 60000. The
+helper sends `{"v":1,"id":"r1","event":"started"}` when the worker takes
+that request. The host starts its execution deadline on this notice. If
+the queue wait expires first, the helper replies with `queue_timeout`
+and skips the request.
 
 An `act` request can set the optional Boolean `includeOccluder` to `true`
 at the top level, alongside `method` and `params`.
@@ -252,15 +259,16 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `nonce`, `proof`, optional `locale`, `includeAccess`, `paused` | `instance`, `helperPid`, `helperProof`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
-| `windows` | Optional `application` | `windows` array of eligible windows |
+| `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
-| `observe` | `binding`, optional element ref `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, `refTTLms`, optional `screenshot` |
-| `act` (Accessibility) | `binding`, `element` ref, `action`, optional `value` | `binding`, `dispatched:true` |
-| `act` (input) | `binding`, `action`, and the fields in the input table | `binding`, `dispatched:true` |
-| `stop`, `cancel` | | `stop` and `reason` |
+| `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
+| `act` | `binding`, `steps` array (1–32), optional `observe` (`true` or an object with optional `element` and `screenshot`) | `binding`, `dispatched:true`, `completedSteps`, plus `tree`, `truncated`, `settled` and optional `screenshot` when `observe` is supplied |
+
+The wire uses `binding` for the native UUID. The host maps it to a separate
+`session` ID for the [CLI](../../../docs/rome-node.md#screen-control-on-macos).
 
 Window records have a numeric `window` ID, `appName`, `bundleName`,
 `bundleId`, `title` and `bounds` as `[x,y,width,height]` in desktop points.
@@ -269,28 +277,25 @@ The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. A window ID has at most
-one active binding in the helper. Trying to bind it again returns
-`window_already_bound` and leaves its binding and refs intact. Bindings for
-different windows keep separate refs and capture streams. The host can pass
-distinct binding UUIDs to its callers over the same authenticated connection.
-`unbind` releases the named binding and stops its stream. It returns
-`binding_not_found` for an unknown, revoked, or released binding.
-A later bind of that window returns a fresh UUID.
+one active binding in the helper. Binding it again as the same owner on the
+same connection returns the existing binding. Another owner gets `window_in_use`.
+Bindings for different windows keep separate element numbers and capture streams.
+`unbind` releases the named binding and stops its stream. A later bind of
+that window returns a fresh UUID. A call with a missing or inactive binding
+can return `binding_unavailable`. Using another owner's binding returns
+`binding_not_found`.
 
-Tree nodes have `ref`, `role`, `actions`, `children` and optional `title`,
-`description` and `value`. A ref stays stable while a node remains present
-across successive observations within the 15-second TTL. If the tree is
-truncated, pass a current ref from that binding as `element` to observe
-its subtree. A shortened string value includes `valueTruncated: true`.
-A scoped observation expands its root's string value up to 16384 UTF-8 bytes
-when the response fits the frame limit. The screenshot still covers the whole window. Read `actions` to
-choose between `press`, `set_value`, `increment` and `decrement`.
-`set_value` takes a string of up to 16384 UTF-8 bytes for text input, a Boolean
-for a checkbox, or a number within the slider's range. Increment and decrement
-operate on AX scroll bars. The helper checks membership and capabilities again
-before dispatch. Secure text fields withhold values and value actions.
+The `tree` is an indented string with `window`, `menuBar` and `popups` sections
+for a full observation. Each element line contains its number, AX role and a
+JSON object with `actions` and optional `title`, `description`, `value` and
+`settable`. Element numbers expire 15 seconds after the observation and stay
+stable for elements present across successive observations within that time.
+Pass a current number from the same binding as `element` to observe its subtree.
+A shortened string value includes `valueTruncated: true`. A scoped observation
+expands its root's string value up to 16384 UTF-8 bytes when the response fits
+the frame limit. The screenshot still covers the whole window.
 
-For `press`, `set_value`, `increment` and `decrement`, the virtual cursor
+For an element `click` or `set_value`, the virtual cursor
 approaches the center of the element's frame clipped to the bound window.
 Successful dispatch shows a click ripple there unless the window moved during
 the approach. If the frame is unavailable or has no area inside the window, the
@@ -298,31 +303,48 @@ helper skips cursor feedback.
 
 ### Input actions
 
-Send these actions through `act` with the binding UUID and action name.
-For example, click 40 points from the left and 20 points from the top.
+Send steps through `act` with the binding UUID. This request clicks 40 points
+from the left and 20 points from the top, then observes the window.
 
 ```json
-{"v":1,"id":"r2","method":"act","params":{"binding":"<uuid>","action":"click","x":40,"y":20}}
+{"v":1,"id":"r2","method":"act","params":{"binding":"<uuid>","steps":[{"type":"click","x":40,"y":20}],"observe":true}}
 ```
 
-| Action | Required fields | Optional fields |
+| Step `type` | Required fields | Optional fields |
 | --- | --- | --- |
 | `click` | `x`, `y` | `button` (default `left`), `clickCount` (1–3, default 1), `modifiers` |
-| `move` | `x`, `y` | `modifiers` |
+| `click` | `element` | |
+| `perform` | `element`, `action` (name from `actions`) | |
+| `set_value` | `element`, `value` | |
 | `drag` | `x`, `y`, `toX`, `toY` | `button` (default `left`), `steps` (1–60, default 12), `modifiers` |
-| `scroll` | `x`, `y`, `deltaX`, `deltaY` | `modifiers` |
-| `key_press` | `key` | `modifiers` |
+| `scroll` | `direction`, `pages`, and either `element` or `x` and `y` | |
+| `key_press` | `key` | |
 | `type_text` | `text` | |
+
+Steps run in order and stop at the first failure. An error can include
+`completedSteps` for steps that finished. With `observe`, the helper waits
+for the window to settle after the final step and reports the outcome as
+`settled` alongside the observation.
+
+An element `click` invokes `AXPress`. For a menu item, it can use a listed
+`AXPick` when `AXPress` is absent. Use `perform` for named AX actions listed on
+the element, such as `AXIncrement` or `AXDecrement`. Use `set_value` on elements
+with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
+input, a Boolean for a checkbox, or a number within the slider's range.
+The helper checks membership and capabilities again before dispatch.
+Secure text fields withhold values and value actions.
 
 Pointer coordinates use logical points from the current window's top-left
 corner. Both drag endpoints and all intermediate points must lie inside the
 window. The left and top edges are inclusive. The right and bottom edges are
 exclusive. Buttons are `left`, `right`, and `middle`. Supply modifiers as an
 array of distinct names from `command`, `control`, `option`, and `shift`.
-Scroll deltas use pixels, with positive values scrolling right or down.
-Each delta is finite, within −2000 to 2000, and rounded to the nearest
-integer. At least one rounded delta must be nonzero.
+Scroll `direction` is `up`, `down`, `left` or `right`. Pass 1–10 `pages`.
+Each page scrolls by the corresponding dimension of the target viewport.
 
+Use a key string such as `cmd+shift+s` for a shortcut. The modifier names
+are case-insensitive and accept `cmd`, `ctrl` and `opt` as aliases for
+`command`, `control` and `option`.
 Named keys are case-insensitive. Use `return`, `enter`, `tab`, `escape`,
 `backspace`, `delete` (forward delete), `space`, `up`, `down`, `left`,
 `right`, `home`, `end`, `page_up`, `page_down`, or `f1` through `f12`.
@@ -338,7 +360,7 @@ window. Before the first key batch, the helper can set the main window
 inside a background app and check that its focused window now matches
 the binding. If the app keeps focus elsewhere, focus the bound window
 before sending keys, or use an Accessibility action such as `set_value`
-or `press`.
+or an element `click`.
 
 Normal windows can overlap the bound window during input. Higher layers
 can still block dispatch, including menus at pointer coordinates.
@@ -384,10 +406,10 @@ uses the stream to show its purple screen-sharing indicator during control.
 The helper retains the latest complete stream frame for preview consumers.
 
 If the user stops sharing in the macOS indicator, or ScreenCaptureKit reports
-an unexpected stream end, the helper immediately invalidates that stream's
-binding. Later calls require a fresh bind. Any other binding whose stream
-still runs remains active. If macOS stops every stream, every binding is
-revoked.
+an unexpected stream end, the helper seals the capture group. The running call
+stops at its next read or input and answers `capture_ended`. Once no call
+runs, the helper stops every other stream. Bindings across hosts stay, and
+each binding's next call starts a stream in a fresh group.
 
 The optional screenshot descriptor is
 `{"mimeType":"image/png","width":640,"height":480,"bytes":12345}`. The binary
@@ -400,11 +422,15 @@ binding's window.
 ## Stop and failures
 
 One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
-`act`. An overlapping request for that slot gets `busy` even when the
-requests target different windows. `status`, `stop` and `cancel` use the
-socket reader and can reply out of order while a window operation is busy.
-`kill -USR1 HELPER_PID` acts as **Stop Computer Use**: it seals admission,
-sends `stopped` and exits. `SIGTERM` seals admission and exits. Locking the
+`act` for every connection, in arrival order. A request waits for the one
+before it instead of failing. A window has at most one session, owned by the
+connection and caller that bound it, so another connection gets
+`window_in_use` and cannot use that session. A connection that closes ends
+only the sessions it bound. A capture end ends no session and sends no
+notice: only the call running at that moment answers `capture_ended`.
+`status` uses the socket reader and can reply out of order while a window
+operation runs. `kill -USR1 HELPER_PID` seals admission, sends
+`session_stopped` to every connection and exits. `SIGTERM` seals admission and exits. Locking the
 screen, session switching, sleep and the console guard seal admission. The
 console guard checks public session fields, display state, and the executable
 owners of high-layer system windows. For overlapping high-layer third-party
@@ -414,26 +440,28 @@ Keyboard dispatch still verifies the focused Accessibility root. The guard
 runs during window operations and once per second while a slot or binding
 is active.
 
-`stop` and `cancel` permanently seal admission and stop every binding's
-stream. `cancel_requested` means an admitted operation or binding cleanup
-is still pending. `stop_confirmed` means the slot has drained, the bindings
-have cleared, and the helper has requested all stream stops. A call or event
-batch that crossed the final check can still reach its destination.
+A sealed helper stops every binding's stream. In `status`,
+`cancel_requested` means an admitted operation or binding cleanup is still
+pending. `stop_confirmed` means the worker has drained, the bindings have
+cleared, and the helper has requested all stream stops. A call or event batch
+that crossed the final check can still reach its destination.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_frame`, `frame_limit` | The transport cannot use the frame. The helper closes the connection. |
 | `invalid_request`, `unsupported_version`, `method_unavailable` | Invalid request shape, version or method |
-| `authentication_failed`, `connection_closed` | Failed handshake or a connection that lost its authority |
+| `connection_closed` | A connection whose peer process changed or whose socket was replaced |
+| `helper_outdated` | A host staged a newer build. This helper exits once no window stays bound. |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
-| `stopped`, `resumed` | The person pressed Stop, or Resume on a paused helper. Sent with a null ID, and `stopped` also answers every request to a paused helper. |
+| `capture_ended` | A capture ended while this call ran. Every binding stays, and its next call starts its capture again. |
+| `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `desktop_disabled` | Compile-only helper |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
-| `session_stopped`, `busy` | Admission is closed or the window slot is occupied |
+| `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
-| `window_already_bound` | An active binding owns the requested window |
-| `binding_not_found` | `unbind` did not find an active binding with that UUID |
+| `window_in_use`, `window_already_bound` | The requested window has an active binding |
+| `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |
 | `window_focus_unavailable`, `window_occluded` | Keyboard focus does not match the binding, or an overlapping higher-layer window blocks input |
@@ -492,5 +520,4 @@ background, retains the last definite grant across probe timeouts, and keeps
 the cache across host disconnects. Session starts, stops, and permission errors
 invalidate the result. The host reports `on` when both are granted and
 `needs_permission` when either grant is missing. If the probe is unavailable,
-the host can report `on` from a live session with both grants. While Computer
-Use is paused, it reports `stopped`.
+the host can report `on` from a live session with both grants.

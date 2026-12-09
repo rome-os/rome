@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createExecutor } from "./executor.js";
 import * as executorModule from "./executor.js" with { rstest: "importActual" };
 import { connectHost } from "./connect.js";
@@ -52,6 +55,16 @@ const saved = {
   deviceId: "saved-device",
   name: "Saved computer",
 };
+let home: string;
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "rome-connect-home-"));
+  rs.stubEnv("HOME", home);
+  rs.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", join(home, "missing.app"));
+});
+afterAll(async () => {
+  rs.unstubAllEnvs();
+  await rm(home, { recursive: true, force: true });
+});
 beforeEach(() => {
   rs.clearAllMocks();
   rs.useFakeTimers();

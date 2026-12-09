@@ -351,76 +351,74 @@ func testNodeHandshake(_ app: URL, state: URL) throws {
     let source = #"""
         import assert from 'node:assert/strict';
         import { spawn } from 'node:child_process';
-        import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
         import { once } from 'node:events';
-        import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+        import { existsSync } from 'node:fs';
         import { createConnection } from 'node:net';
         import { setTimeout as delay } from 'node:timers/promises';
 
         const [executable, state] = process.argv.slice(1);
         const socketPath = state + '/helper.sock';
-        const key = randomBytes(32);
-        const nonce = randomBytes(32).toString('base64');
-        const mac = (...fields) => createHmac('sha256', key)
-          .update(['rome-computer-use-v1', ...fields].join('\n')).digest();
-        writeFileSync(state + '/bootstrap.json', JSON.stringify({
-          secret: key.toString('hex'), hostPid: process.pid, hostExecutable: realpathSync(process.execPath),
-        }), { flag: 'wx', mode: 0o600 });
-
         const helper = spawn(executable, ['--self-test-server', state], { stdio: 'inherit' });
         const exited = once(helper, 'exit');
         exited.catch(() => {});
-        let socket;
+        const sockets = [];
         const timeout = setTimeout(() => {
-          socket?.destroy(new Error('Node handshake timed out'));
+          for (const socket of sockets) socket.destroy(new Error('Node handshake timed out'));
           helper.kill('SIGKILL');
-        }, 6_000);
-        try {
+        }, 8_000);
+
+        async function connect() {
           for (let attempt = 0; attempt < 200; attempt++) {
             if (existsSync(socketPath)) {
-              socket = createConnection(socketPath);
+              const socket = createConnection(socketPath);
               try {
                 await once(socket, 'connect');
-                break;
+                sockets.push(socket);
+                return socket;
               } catch (error) {
                 socket.destroy();
-                socket = undefined;
                 if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED') throw error;
               }
             }
             await delay(10);
           }
-          assert(socket, 'Connect to helper.');
-          const body = Buffer.from(JSON.stringify({
-            v: 1, id: 'node-host', method: 'hello',
-            params: { nonce, proof: mac('host', process.pid, nonce).toString('base64') },
-          }));
+          assert.fail('Connect to helper.');
+        }
+
+        async function hello(socket, id) {
+          const body = Buffer.from(JSON.stringify({ v: 1, id, method: 'hello', params: { sessionApi: 5 } }));
           const header = Buffer.alloc(8);
           header.writeUInt32BE(body.length);
           socket.write(Buffer.concat([header, body]));
-
           let frame = Buffer.alloc(0);
-          for await (const chunk of socket) {
+          while (frame.length < 8 || frame.length < 8 + frame.readUInt32BE(0)) {
+            const [chunk] = await once(socket, 'data');
             frame = Buffer.concat([frame, chunk]);
-            if (frame.length >= 8 && frame.length >= 8 + frame.readUInt32BE(0)) break;
           }
-          assert(frame.length >= 8, 'Receive handshake frame.');
           assert.equal(frame.readUInt32BE(0), frame.length - 8);
           assert.equal(frame.readUInt32BE(4), 0);
-          const { v, id, ok, result } = JSON.parse(frame.subarray(8));
-          assert.equal(v, 1);
-          assert.equal(id, 'node-host');
-          assert.equal(ok, true);
-          const { instance, helperPid: pid, helperProof: proof } = result;
-          assert(Number.isSafeInteger(pid) && pid > 0);
-          assert.match(instance, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
-          assert(timingSafeEqual(Buffer.from(proof, 'base64'), mac('helper', process.pid, pid, nonce, instance)));
-          assert.equal(pid, helper.pid);
+          const reply = JSON.parse(frame.subarray(8));
+          assert.equal(reply.v, 1);
+          assert.equal(reply.id, id);
+          assert.equal(reply.ok, true);
+          return reply.result;
+        }
+
+        try {
+          const first = await hello(await connect(), 'node-host');
+          assert.equal(first.sessionApi, 5);
+          assert(Number.isSafeInteger(first.build) && first.build > 0);
+          assert.equal(first.helperProof, undefined);
+          assert.equal(first.helperPid, helper.pid);
+          assert.match(first.instance, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+          const second = await hello(await connect(), 'second-host');
+          assert.equal(second.instance, first.instance);
+          for (const socket of sockets) socket.destroy();
           assert.deepEqual(await exited, [0, null]);
-          console.log(`Node ${process.versions.node} completed the handshake without using the helper PID in the request.`);
+          console.log(`Node ${process.versions.node} hosts shared one helper with no launch secret, which exited once both left.`);
         } finally {
           clearTimeout(timeout);
-          socket?.destroy();
+          for (const socket of sockets) socket.destroy();
           if (helper.exitCode === null && helper.signalCode === null) helper.kill('SIGKILL');
           await exited.catch(() => {});
         }

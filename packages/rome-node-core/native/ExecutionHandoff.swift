@@ -33,35 +33,6 @@ extension Peer {
     }
 }
 
-extension Windows {
-    func response(to request: Request) throws -> Data {
-        let args = request.params
-        let result: [String: Any]
-        var image: Wire.Image?
-        switch request.method {
-        case "windows": result = try list(application: args?.application)
-        case "bind":
-            guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
-            result = try bind(id)
-        case "unbind":
-            guard let id = args?.binding else { throw Failure("invalid_request") }
-            result = try unbind(id)
-        case "observe":
-            guard let id = args?.binding else { throw Failure("invalid_request") }
-            (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
-        case "act":
-            guard let args, let id = args.binding, let action = args.action else { throw Failure("invalid_request") }
-            if let input = try WindowInput(action: action, args: args) { result = try self.input(id, input) }
-            else {
-                guard let ref = args.element else { throw Failure("invalid_request") }
-                result = try act(id, element: ref, action: action, input: args.value)
-            }
-        default: throw Failure("method_unavailable")
-        }
-        return try Wire.reply(request.id, result: result, image: image)
-    }
-}
-
 private final class ExitSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var claimed = false
@@ -92,8 +63,48 @@ private final class ExitSignal: @unchecked Sendable {
     }
 }
 
+// Only the window worker requests a reply.
+private final class ExecutionReplies: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var frame: (Data, Int)?
+    private var terminalReason: String?
+
+    func read(_ channel: Connection) {
+        defer {
+            condition.lock()
+            terminalReason = "connection_closed"
+            condition.broadcast()
+            condition.unlock()
+        }
+        do {
+            while true {
+                let count = Wire.integer(try readBytes(channel.fd, count: 4))
+                let header = try readBytes(channel.fd, count: 8)
+                let (metadata, binary) = try Wire.lengths(header, request: false)
+                let payload = try readBytes(channel.fd, count: metadata + binary)
+                condition.lock()
+                guard frame == nil else { condition.unlock(); return }
+                frame = (header + payload, count)
+                condition.signal()
+                condition.unlock()
+            }
+        } catch {}
+    }
+
+    func next() throws -> (Data, Int) {
+        condition.lock()
+        defer { condition.unlock() }
+        while frame == nil && terminalReason == nil { condition.wait() }
+        if let terminalReason { throw Failure(terminalReason) }
+        guard let result = frame else { throw Failure("connection_closed") }
+        frame = nil
+        return result
+    }
+}
+
 final class ExecutionHandoff: Sendable {
     static let greeting = Data("Rome approved execution v1\n".utf8)
+    private let replies = ExecutionReplies()
     private let channel: Connection
     private let listener: Listener
     private let childIdentity: ProcessIdentity
@@ -114,6 +125,7 @@ final class ExecutionHandoff: Sendable {
             exitSignal.runOnce(onExit)
         }
         exited.resume()
+        DispatchQueue.global(qos: .userInitiated).async { [replies] in replies.read(channel) }
     }
 
     deinit {
@@ -123,7 +135,7 @@ final class ExecutionHandoff: Sendable {
         if listener.state.intact { rmdir(listener.state.path) }
     }
 
-    static func start(admission: Admission, connection: Connection) throws -> ExecutionHandoff {
+    static func start(admission: Admission, live: @escaping @Sendable () throws -> Void) throws -> ExecutionHandoff {
         let path = "/private/tmp/rome-execution-" + UUID().uuidString
         guard mkdir(path, 0o700) == 0 else { throw Failure("socket_unavailable") }
         do {
@@ -138,7 +150,7 @@ final class ExecutionHandoff: Sendable {
                 let launched = DispatchSemaphore(value: 0)
                 var childPID: pid_t?
                 try admission.check()
-                try connection.verify()
+                try live()
                 NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, _ in
                     childPID = app?.processIdentifier
                     launched.signal()
@@ -150,7 +162,7 @@ final class ExecutionHandoff: Sendable {
                 let channel = try Connection(fd: fd, listener: listener, peer: peer, admission: admission)
                 try peer.requireSameHelper()
                 try admission.check()
-                try connection.verify()
+                try live()
                 try channel.sendNow(greeting)
                 var timeout = timeval(tv_sec: 3, tv_usec: 0)
                 guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
@@ -191,18 +203,16 @@ final class ExecutionHandoff: Sendable {
         // Losing the private peer must leave the host admission available for permission recovery.
         do { try channel.checkLive() } catch { throw Failure("connection_closed") }
         try sendBytes(channel.fd, withUnsafeBytes(of: &length) { Data($0) } + Data(count: 4) + body)
-        let count = Wire.integer(try readBytes(channel.fd, count: 4))
-        let header = try readBytes(channel.fd, count: 8)
-        let (metadata, binary) = try Wire.lengths(header, request: false)
-        let payload = try readBytes(channel.fd, count: metadata + binary)
+        let (frame, count) = try replies.next()
         if count == Int(UInt32.max) {
-            struct Reply: Decodable { let error: [String: String] }
-            guard let code = try JSONDecoder().decode(Reply.self, from: payload).error["code"] else {
-                throw Failure("invalid_frame")
-            }
-            throw Failure(code)
+            struct Reason: Decodable { let code: String; let completedSteps: Int? }
+            struct Reply: Decodable { let error: Reason }
+            let reason = try JSONDecoder().decode(Reply.self, from: frame.dropFirst(8)).error
+            var error = Failure(reason.code)
+            error.completedSteps = reason.completedSteps
+            throw error
         }
-        return (header + payload, count)
+        return (frame, count)
     }
 
     static func watchParent(_ channel: Connection, until finished: DispatchGroup) -> DispatchSourceTimer {
@@ -277,7 +287,7 @@ final class ExecutionHandoff: Sendable {
         let windows = Windows(worker: worker, access: access, live: {
             try admission.check()
             try channel.verify()
-        }, onRevocation: { count in admission.updateBindings(count != 0) })
+        })
         defer { worker.sync { windows.stopAll() } }
         while true {
             let request = try channel.next()
@@ -289,8 +299,14 @@ final class ExecutionHandoff: Sendable {
                 let frame: Data
                 var permissionFailure = false
                 do {
-                    try checkAccess(access)
-                    frame = try windows.response(to: request)
+                    if request.method == "release" {
+                        // A closed host's binding goes even while access or a capture end refuses window calls.
+                        windows.release(binding: request.params?.binding ?? "", owner: request.owner)
+                        frame = try Wire.reply(request.id, result: [:])
+                    } else {
+                        try checkAccess(access)
+                        frame = try windows.response(to: request)
+                    }
                 } catch let failure as Failure where failure.code == "console_unavailable" {
                     throw failure
                 } catch {
@@ -300,7 +316,7 @@ final class ExecutionHandoff: Sendable {
                 }
                 // The parent handles permission errors locally and forwards other frames unchanged.
                 var count = (permissionFailure ? UInt32.max : UInt32(windows.bindingCount)).bigEndian
-                try channel.sendNow(withUnsafeBytes(of: &count) { Data($0) } + frame)
+                try channel.send(withUnsafeBytes(of: &count) { Data($0) } + frame)
             }
         }
     }

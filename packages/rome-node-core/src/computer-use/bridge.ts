@@ -1,12 +1,11 @@
-import { randomBytes } from "node:crypto";
 import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import { type LaunchOptions, launchHelper, untilAbort } from "./launch.js";
+import { type LaunchOptions, launchHelper, MIN_AGENT_BUILD } from "./launch.js";
 import {
   type ActParams,
+  type Observation,
   ComputerUseError,
-  createProof,
   type JsonObject,
   type HelperAccess,
   makeRequest,
@@ -15,20 +14,23 @@ import {
   type RequestParams,
   type Results,
   type ScreenshotDescriptor,
-  verifyProof,
 } from "./protocol.js";
 
 const MAX_UNANSWERED_REQUESTS = 256;
+const HELPER_REPLY_GRACE_MS = 2_000;
+const QUEUE_WAIT_MS = 60_000;
+const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {
+  owner?: string;
   timeoutMs?: number;
+  /** Reports the caller's deadline while the request still waits for its reply or disconnect. */
+  onTimeout?: (error: ComputerUseError) => void;
   signal?: AbortSignal;
+  budgetMs?: number;
 }
 
-interface ObserveOptions extends RequestOptions {
-  element?: string;
-  screenshot?: boolean;
-}
+type ObserveOptions = RequestOptions & Observation;
 
 type ObserveResult = Omit<Results["observe"], "screenshot"> & {
   screenshot?: ScreenshotDescriptor & { png: Buffer };
@@ -39,8 +41,6 @@ interface BridgeOptions extends LaunchOptions {
   includeAccess?: boolean;
   requestTimeoutMs?: number;
   locale?: string;
-  /** Starts the helper stopped: it shows Resume and refuses every window call. */
-  paused?: boolean;
 }
 
 interface Reply<M extends Method> {
@@ -76,16 +76,14 @@ export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
   #helperPid = 0;
+  #build?: number;
   #failure?: ComputerUseError;
   #lastId = 0n;
   #requests = new Map<string, PendingRequest>();
   #listeners = new Set<(error: ComputerUseError) => void>();
-  #notices = new Set<"stopped" | "resumed">();
-  #onNotice?: (notice: "stopped" | "resumed") => void;
 
   private constructor(
     private readonly socket: Socket,
-    private readonly cleanup: () => void,
     private readonly timeoutMs: number,
   ) {
     const decoder = new FrameDecoder((message) => this.#receiveMetadata(message));
@@ -102,7 +100,9 @@ export class ComputerUseBridge {
       try {
         decoder.finish();
       } catch (cause) {
-        this.#disconnect(connectionError(cause));
+        // A helper that exits partway through a reply ends the connection. A complete
+        // malformed frame still fails in `data` as a protocol error.
+        this.#disconnect(new ComputerUseError("connection_closed", { cause }));
       }
       this.close();
     });
@@ -112,56 +112,102 @@ export class ComputerUseBridge {
     });
   }
 
+  /**
+   * Joins this Mac user's one helper, starting it when none runs. A helper older than the staged
+   * copy refuses new hosts and exits once no window stays bound, so the join retries until the
+   * staged build answers or startup runs out.
+   */
   static async launch(options: BridgeOptions): Promise<ComputerUseBridge> {
     const requestTimeout = options.requestTimeoutMs ?? 10_000;
     const handshakeTimeout = options.handshakeTimeoutMs ?? 4_000;
+    const startupTimeout = options.startupTimeoutMs ?? 10_000;
     if (
       !validTimeout(requestTimeout) ||
       !validTimeout(handshakeTimeout) ||
-      (options.startupTimeoutMs !== undefined && !validTimeout(options.startupTimeoutMs))
+      !validTimeout(startupTimeout)
     ) {
       throw new ComputerUseError("invalid_request");
     }
-    const { socket, secret, cleanup } = await launchHelper(options);
-    const bridge = new ComputerUseBridge(socket, cleanup, requestTimeout);
+    const deadline = performance.now() + startupTimeout;
+    let retry: ComputerUseError | undefined;
+    for (;;) {
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) throw retry ?? new ComputerUseError("startup_timeout");
+      try {
+        return await ComputerUseBridge.#join(options, {
+          requestTimeout,
+          handshakeTimeout,
+          deadline,
+          kickstart: retry?.code === "connection_closed",
+        });
+      } catch (cause) {
+        if (
+          !(cause instanceof ComputerUseError) ||
+          (cause.code !== "helper_outdated" && cause.code !== "connection_closed")
+        )
+          throw cause;
+        retry = cause;
+        if (performance.now() + RETIRING_RETRY_MS >= deadline) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, RETIRING_RETRY_MS));
+        if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
+      }
+    }
+  }
+
+  static async #join(
+    options: BridgeOptions,
+    timeouts: {
+      requestTimeout: number;
+      handshakeTimeout: number;
+      deadline: number;
+      kickstart: boolean;
+    },
+  ): Promise<ComputerUseBridge> {
+    const { socket, build } = await launchHelper(
+      {
+        ...options,
+        startupTimeoutMs: Math.max(1, Math.ceil(timeouts.deadline - performance.now())),
+      },
+      timeouts.kickstart,
+    );
+    const bridge = new ComputerUseBridge(socket, timeouts.requestTimeout);
     const abort =
       options.signal &&
       addAbortListener(options.signal, () => {
         bridge.#disconnect(new ComputerUseError("request_aborted"));
       });
-    const nonce = randomBytes(32);
-    const context = { secret, nonce, hostPid: process.pid };
     try {
       if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
       const { result } = await bridge.#request(
         "hello",
         {
-          nonce: nonce.toString("base64"),
-          proof: createProof(context, "host"),
           locale: options.locale,
           includeAccess: options.includeAccess,
-          paused: options.paused,
+          sessionApi: 5,
+          ...(build !== undefined && { build }),
         },
-        { timeoutMs: handshakeTimeout },
-        ({ instance, helperPid, helperProof }) => {
-          if (!verifyProof(helperProof, context, "helper", helperPid, instance))
-            throw new ComputerUseError("authentication_failed");
+        {
+          timeoutMs: Math.max(
+            1,
+            Math.min(timeouts.handshakeTimeout, Math.ceil(timeouts.deadline - performance.now())),
+          ),
         },
       );
-      secret.fill(0);
+      if (result.sessionApi !== 5 || (result.build ?? 0) < MIN_AGENT_BUILD)
+        throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
       if (bridge.#failure) throw bridge.#failure;
       bridge.#instanceId = result.instance;
       bridge.#helperPid = result.helperPid;
+      bridge.#build = result.build;
       return bridge;
     } catch (cause) {
       bridge.#disconnect(connectionError(cause));
       throw cause;
     } finally {
       abort?.[Symbol.dispose]();
-      secret.fill(0);
     }
   }
 
@@ -175,6 +221,11 @@ export class ComputerUseBridge {
 
   get helperPid(): number {
     return this.#helperPid;
+  }
+
+  /** The running helper's build, which can be newer than this host's staged copy. */
+  get build(): number | undefined {
+    return this.#build;
   }
 
   get closed(): boolean {
@@ -230,7 +281,7 @@ export class ComputerUseBridge {
       (observed) => {
         if (
           observed.binding !== binding ||
-          (element !== undefined && observed.tree.ref !== element) ||
+          (element !== undefined && !observed.tree.startsWith(`${element} `)) ||
           Boolean(observed.screenshot) !== (screenshot === true)
         ) {
           throw new ComputerUseError("invalid_frame");
@@ -243,12 +294,29 @@ export class ComputerUseBridge {
       : observation;
   }
 
-  async act(params: ActParams, options?: RequestOptions): Promise<Results["act"]> {
-    const binding = params?.binding;
-    const { result } = await this.#request("act", params, options, (acted) => {
-      if (acted.binding !== binding) throw new ComputerUseError("invalid_frame");
+  async act(
+    params: ActParams,
+    options?: RequestOptions,
+  ): Promise<
+    Omit<Results["act"], "screenshot"> & { screenshot?: ScreenshotDescriptor & { png: Buffer } }
+  > {
+    const { result, binary } = await this.#request("act", params, options, (acted) => {
+      const observe = params.observe;
+      if (
+        acted.binding !== params.binding ||
+        acted.completedSteps !== params.steps.length ||
+        Boolean(acted.tree) !== Boolean(observe) ||
+        Boolean(acted.screenshot) !==
+          (typeof observe === "object" && observe.screenshot === true) ||
+        (typeof observe === "object" &&
+          observe.element !== undefined &&
+          !acted.tree?.startsWith(`${observe.element} `))
+      ) {
+        throw new ComputerUseError("invalid_frame");
+      }
     });
-    return result;
+    const { screenshot, ...action } = result;
+    return screenshot ? { ...action, screenshot: { ...screenshot, png: binary } } : action;
   }
 
   close(): void {
@@ -263,12 +331,6 @@ export class ComputerUseBridge {
     };
   }
 
-  /** The person pressed Stop (`stopped`) or, on a helper started paused, Resume (`resumed`). */
-  onNotice(listener: (notice: "stopped" | "resumed") => void): void {
-    for (const notice of this.#notices) listener(notice);
-    this.#onNotice = listener;
-  }
-
   #disconnect(error: ComputerUseError): void {
     if (this.#failure) return;
     this.#failure = error;
@@ -277,11 +339,6 @@ export class ComputerUseBridge {
     this.#requests.clear();
     const listeners = [...this.#listeners];
     this.#listeners.clear();
-    try {
-      this.cleanup();
-    } catch {
-      // Filesystem cleanup must not escape a socket event handler.
-    }
     for (const listener of listeners) listener(error);
   }
 
@@ -289,13 +346,6 @@ export class ComputerUseBridge {
     if (this.#failure) throw this.#failure;
     if (message.id === null) {
       const error = parseResponse(message);
-      if (!error.ok && (error.error.code === "stopped" || error.error.code === "resumed")) {
-        const notice = error.error.code;
-        return () => {
-          this.#notices.add(notice);
-          this.#onNotice?.(notice);
-        };
-      }
       if (!error.ok) throw new ComputerUseError(error.error.code);
     }
     const pending = typeof message.id === "string" ? this.#requests.get(message.id) : undefined;
@@ -323,10 +373,45 @@ export class ComputerUseBridge {
 
     const id = String(++this.#lastId);
     const request = makeRequest(id, method, params);
-    const frame = encodeFrame(method === "act" ? { ...request, includeOccluder: true } : request);
+    const queued = ["windows", "bind", "unbind", "observe", "act"].includes(method);
+    const frame = encodeFrame({
+      ...request,
+      ...(queued && { queueWaitMs: QUEUE_WAIT_MS }),
+      ...(method === "act" && {
+        includeOccluder: true,
+        budgetMs: options?.budgetMs ?? Math.max(1, timeoutMs - 500),
+      }),
+      ...(options?.owner && { owner: options.owner }),
+    });
+    const unanswered = (error: ComputerUseError) =>
+      method === "act" ? new ComputerUseError("action_outcome_unknown", { cause: error }) : error;
     return new Promise((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined;
+      let hardDeadline: NodeJS.Timeout | undefined;
+      let started = false;
+      const startTimers = () => {
+        started = true;
+        timer = setTimeout(() => {
+          const error = unanswered(new ComputerUseError("request_timeout"));
+          if (options?.onTimeout) options.onTimeout(error);
+          else pending.finish?.(error);
+        }, timeoutMs);
+        if (options?.onTimeout) {
+          hardDeadline = setTimeout(
+            () => this.#disconnect(new ComputerUseError("request_timeout")),
+            Math.min(timeoutMs + HELPER_REPLY_GRACE_MS, 0x7fffffff),
+          );
+        }
+      };
       const pending: PendingRequest & { finish?: (reply: Reply<M> | ComputerUseError) => void } = {
         receiveMetadata: (message) => {
+          if (message.event === "started") {
+            if (!queued || started || message.v !== 1 || Object.keys(message).length !== 3)
+              throw new ComputerUseError("invalid_frame");
+            return () => {
+              if (pending.finish) startTimers();
+            };
+          }
           const response = parseResponse(message, method);
           if (response.ok) {
             validate?.(response.result);
@@ -337,6 +422,7 @@ export class ComputerUseBridge {
           }
           const error = new ComputerUseError(response.error.code, {
             occluder: response.error.occluder,
+            completedSteps: response.error.completedSteps,
           });
           if (closesConnection(error)) throw error;
           return () => {
@@ -344,24 +430,15 @@ export class ComputerUseBridge {
             pending.finish?.(error);
           };
         },
-        fail: (error) =>
-          pending.finish?.(
-            method === "act"
-              ? new ComputerUseError("action_outcome_unknown", { cause: error })
-              : error,
-          ),
+        fail: (error) => pending.finish?.(unanswered(error)),
       };
 
-      // A timed-out ID still owns its reply schema until the helper replies.
-      const timer = setTimeout(
-        () => pending.fail?.(new ComputerUseError("request_timeout")),
-        timeoutMs,
-      );
       const abort =
         signal &&
         addAbortListener(signal, () => pending.fail?.(new ComputerUseError("request_aborted")));
       pending.finish = (reply) => {
         clearTimeout(timer);
+        clearTimeout(hardDeadline);
         abort?.[Symbol.dispose]();
         pending.finish = undefined;
         pending.fail = undefined;
@@ -369,6 +446,7 @@ export class ComputerUseBridge {
         else resolve(reply);
       };
 
+      if (!queued) startTimers();
       this.#requests.set(id, pending);
       try {
         this.socket.write(frame);

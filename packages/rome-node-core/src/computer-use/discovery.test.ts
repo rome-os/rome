@@ -46,6 +46,7 @@ it("falls through to the platform package when the non-strict bundled and staged
   try {
     const stagedAppPath = stagedHelperPath(home);
     const platformApp = rs.fn(() => home);
+    const stage = rs.fn(async () => true);
     await expect(
       discoverHelper({
         platform: "darwin",
@@ -54,9 +55,27 @@ it("falls through to the platform package when the non-strict bundled and staged
         strictBundledAppPath: false,
         platformApp,
         applications: [],
+        stage,
       }),
-    ).resolves.toBe(home);
-    expect(platformApp).toHaveBeenCalledTimes(1);
+    ).resolves.toBe(stagedAppPath);
+    expect(stage).toHaveBeenCalledWith(
+      expect.objectContaining({ templatePath: home, stagedPath: stagedAppPath }),
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+it("reports a missing explicit source before resolving the shared destination", async () => {
+  const home = await mkdtemp(join(tmpdir(), "rome-cu-missing-"));
+  try {
+    const stage = rs.fn();
+    await expect(
+      discoverHelper({ platform: "darwin", envPath: join(home, "missing.app"), stage }),
+    ).rejects.toMatchObject({
+      code: "computer_use_helper_missing",
+    });
+    expect(stage).not.toHaveBeenCalled();
   } finally {
     await rm(home, { recursive: true, force: true });
   }

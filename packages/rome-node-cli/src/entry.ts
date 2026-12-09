@@ -1,8 +1,15 @@
 import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import { isRecord, cloudOrigin, validId, type ActionResponse } from "@rome-os/node-core";
+import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  isRecord,
+  cloudOrigin,
+  validId,
+  computerRefusal,
+  type ActionResponse,
+} from "@rome-os/node-core";
 import { authorizeServer, configureCaller, configureSignerCaller } from "@rome-os/node-core/auth";
 import {
   createNodeClient,
@@ -13,6 +20,7 @@ import {
   daemonStatus,
   startDaemon,
   stopDaemon,
+  type NodeConfig,
 } from "@rome-os/node-core/client";
 import { commandHelp } from "./help.js";
 import { copyRequest } from "./copy.js";
@@ -39,6 +47,21 @@ async function readInput(path: string): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
+}
+
+async function saveScreenshot(path: string, body: Uint8Array): Promise<void> {
+  const part = `${path}.${randomUUID()}.part`;
+  const file = await open(part, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(body);
+    } finally {
+      await file.close();
+    }
+    await rename(part, path);
+  } finally {
+    await rm(part, { force: true });
+  }
 }
 
 function write(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<void> {
@@ -80,6 +103,36 @@ async function withShutdown(run: (signal: AbortSignal) => Promise<void>): Promis
   }
 }
 
+/** Whether the saved caller is an instance's, for help text only. Any failure shows the generic help. */
+async function instanceHelp(): Promise<boolean> {
+  try {
+    // The daemon port does not change which credential is saved, so help ignores an invalid one.
+    const config = nodeConfigFromEnvironment({ ...process.env, ROME_NODE_DAEMON_PORT: undefined });
+    return (await readOptionalCallerCredential(config))?.instance === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the saved caller is an instance's. A fixed token saved before instance callers were
+ * marked is checked with ROME_INSTANCE_TOKEN, as `auth --server` does, and marked when Cloud
+ * confirms both belong to the instance's owner. A running daemon accepts it from then on.
+ */
+async function instanceCaller(config: NodeConfig): Promise<boolean> {
+  const credential = await readOptionalCallerCredential(config);
+  if (credential?.instance) return true;
+  const instanceToken = process.env.ROME_INSTANCE_TOKEN?.trim();
+  if (!credential?.token || !instanceToken) return false;
+  try {
+    // The command reports the refusal as JSON on stderr.
+    await authorizeServer(credential.cloudUrl, instanceToken, config, undefined, () => {});
+  } catch {
+    return false;
+  }
+  return (await readOptionalCallerCredential(config))?.instance === true;
+}
+
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -112,9 +165,9 @@ async function main(): Promise<void> {
   });
   if (values.help || positionals.length === 0 || positionals[0] === "help") {
     const explicitTopic = positionals[0] === "help";
-    process.stdout.write(
-      commandHelp(explicitTopic ? positionals.slice(1) : positionals, explicitTopic),
-    );
+    const topic = explicitTopic ? positionals.slice(1) : positionals;
+    const instance = topic[0] === "device" && topic[1] === "run" && (await instanceHelp());
+    process.stdout.write(commandHelp(topic, explicitTopic, instance));
     return;
   }
   if (positionals[0] === "computer-use") {
@@ -293,12 +346,23 @@ async function main(): Promise<void> {
     if (values.server) {
       const signerSocket = process.env.ROME_SIGNER_SOCKET?.trim();
       if (signerSocket) await configureSignerCaller(cloudUrl, signerSocket, config);
-      else
-        await authorizeServer(cloudUrl, process.env.ROME_INSTANCE_TOKEN, config, () => {
-          process.stderr.write(
-            "Rome Cloud is temporarily unavailable. Retrying server authorization.\n",
-          );
-        });
+      else {
+        let upgradeFailure: Error | undefined;
+        await authorizeServer(
+          cloudUrl,
+          process.env.ROME_INSTANCE_TOKEN,
+          config,
+          () => {
+            process.stderr.write(
+              "Rome Cloud is temporarily unavailable. Retrying server authorization.\n",
+            );
+          },
+          (error) => {
+            upgradeFailure = error;
+          },
+        );
+        if (upgradeFailure) throw upgradeFailure;
+      }
       process.stdout.write(`${JSON.stringify({ configured: true })}\n`);
       return;
     }
@@ -460,14 +524,44 @@ async function main(): Promise<void> {
     !(["run", "rename"].includes(command) && positionals.length === 4)
   )
     throw new Error("Invalid device command. Run rome-node --help.");
-  if (!listing && !validId(deviceId)) throw new Error("Invalid device ID.");
+  const computer = command === "run" && action.startsWith("computer.");
+  function refuse(code: string, message?: string, output: NodeJS.WriteStream = process.stderr) {
+    const response = computerRefusal(code);
+    if (message) response.error.message = message;
+    output.write(JSON.stringify(response) + "\n");
+    process.exitCode = 1;
+  }
+  if (computer && !(await instanceCaller(config))) return refuse("computer_use_local_caller");
+  if (!listing && !validId(deviceId)) {
+    if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
+    throw new Error("Invalid device ID.");
+  }
   let args: unknown = {};
   if (values.args) {
     try {
       args = JSON.parse(values.args);
     } catch {
+      if (computer) return refuse("invalid_request", "Pass a JSON object to --args.");
       throw new Error("--args must contain valid JSON.");
     }
+  }
+  if (computer) {
+    if (!isRecord(args) || Object.hasOwn(args, "chat"))
+      return refuse(
+        "invalid_request",
+        "Pass an argument object and let ROME_CHAT_ID supply the chat.",
+      );
+    const capture =
+      action === "computer.observe" ? args : action === "computer.act" ? args.observe : undefined;
+    if (
+      isRecord(capture) &&
+      capture.screenshot === true &&
+      (!values.output || values.output === "-")
+    ) {
+      return refuse("screenshot_requires_binary", undefined, process.stdout);
+    }
+    const chat = process.env.ROME_CHAT_ID;
+    if (chat) args = { ...args, chat };
   }
   const client = createNodeClient(config);
   try {
@@ -487,6 +581,13 @@ async function main(): Promise<void> {
       const { response, body } = await client.runBinary(deviceId, action, args, input);
       // A failed action leaves an existing output file unchanged.
       if (output === "-") await write(process.stdout, body);
+      else if (
+        response.ok &&
+        (action === "computer.observe" || action === "computer.act") &&
+        isRecord(response.result) &&
+        response.result.screenshot
+      )
+        await saveScreenshot(output, body);
       else if (response.ok) await writeFile(output, body);
       await write(
         output === "-" ? process.stderr : process.stdout,

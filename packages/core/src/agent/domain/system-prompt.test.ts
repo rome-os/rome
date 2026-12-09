@@ -260,19 +260,31 @@ describe("the prompts and device connections", () => {
       /`computer\.bind`.*`computer\.observe`.*`computer\.act`.*`computer\.unbind`/,
     );
     expect(prompt).toContain("`--output <file>.png`");
-    expect(prompt).toContain(
-      "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
-    );
     for (const term of [
-      "`stopped`",
-      "Resume",
+      "3 minutes idle",
+      "`interrupted`, a capture ended, or the helper exited or timed out, during this call",
+      "With `capture_ended`, the person may have chosen Stop Sharing: the session stays",
+      "Stopping a turn does not end its sessions",
+      "decide whether to continue in chat or bind again",
+      "the turn goes on",
+      "`stale`",
+      "`blocked`",
+      "`details.occluder`",
+      "`unavailable`",
+      "action_outcome_unknown`, observe",
       "needs_system_permission",
       "guideOpened",
       "rome-node computer-use setup",
-      "`busy`",
+      '"steps":[{"type":"click","element":3}]',
+      "computer.unbind` with the session when done",
     ])
       expect(prompt).toContain(term);
     for (const term of [
+      "`stopped`",
+      "Resume",
+      "`busy`",
+      "actionId",
+      '"binding"',
       "system:use_computer",
       "request_access",
       "computer.consent.changed",
@@ -280,9 +292,7 @@ describe("the prompts and device connections", () => {
       "requestId",
     ])
       expect(prompt).not.toContain(term);
-    expect(prompt).toContain(
-      "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
-    );
+    expect(prompt).toContain("Use element numbers from the latest tree");
     expect(prompt).toContain(
       "Do not show a `connect_service` card or ask for an external `computer_use`",
     );

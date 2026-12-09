@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -54,6 +54,8 @@ async function listen(server: ReturnType<typeof createServer>) {
 /** `prepare` runs on the configuration directory before the daemon starts. */
 async function fixture(prepare?: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "rome-node-daemon-"));
+  rs.stubEnv("HOME", directory);
+  cleanup.push(async () => rs.unstubAllEnvs());
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const token = `romedev_${"a".repeat(43)}`;
   const gateway = createServer();
@@ -86,6 +88,9 @@ async function fixture(prepare?: (directory: string) => Promise<void>) {
       }
       return true;
     },
+    undefined,
+    // Never discover the Mac's installed helper: starting it would reach the user's launchd domain.
+    { strictBundledAppPath: true },
   );
   cleanup.push(async () => executor.disconnect());
   sockets.on("connection", (socket) =>
@@ -512,14 +517,18 @@ describe("caller daemon observation", () => {
     expect(result.result.rows.map((row: { action: string }) => row.action)).toEqual(["exec"]);
   });
 
-  it("records computer operations by action id and kind, never their input", async () => {
-    const f = await fixture();
+  it("records computer operations by kind, never their input", async () => {
+    // Only an instance caller sends window operations to a device.
+    const f = await fixture(async (directory) => {
+      const path = join(directory, "caller.json");
+      await writePrivateJson(path, { ...JSON.parse(await readFile(path, "utf8")), instance: true });
+    });
     const raw = await observer(f);
     await f.client.run(device, "computer.windows", {});
     await f.client.runBinary(
       device,
       "computer.act",
-      { actionId: caller, binding: device, action: "type_text", text: "private words" },
+      { session: caller, steps: [{ type: "type_text", text: "private words" }] },
       new Uint8Array(),
     );
     const log = await raw.call({
@@ -535,6 +544,28 @@ describe("caller daemon observation", () => {
     const rows = JSON.stringify(log.result.rows);
     expect(rows).not.toContain("private words");
     expect(rows).toContain("type_text");
+  });
+
+  it("refuses a personal caller's window operations without sending or recording them", async () => {
+    const f = await fixture();
+    const raw = await observer(f);
+    for (const response of [
+      await f.client.run(device, "computer.windows", {}),
+      (await f.client.runBinary(device, "computer.act", { session: caller }, new Uint8Array()))
+        .response,
+    ])
+      expect(response).toMatchObject({
+        ok: false,
+        error: { code: "computer_use_local_caller", kind: "unavailable" },
+      });
+    const log = await raw.call({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "log.query",
+      params: { kind: "actions" },
+    });
+    expect(log.result.rows).toEqual([]);
+    expect(f.received).toEqual([]);
   });
 
   it("records unknown outcomes and copies", async () => {

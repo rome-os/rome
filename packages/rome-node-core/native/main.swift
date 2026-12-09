@@ -21,6 +21,17 @@ func signedApp() -> Bool {
         code.map { SecStaticCodeCheckValidity($0, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess } == true
 }
 
+// The verified copy can swap only itself into its installation directory.
+func publishStagedUpgrade(copy: URL, home: URL) throws {
+    let temporary = copy.deletingLastPathComponent()
+    let parent = home.appendingPathComponent(".rome-computer-use")
+    guard copy.lastPathComponent == "Rome Computer Use.app",
+          temporary.lastPathComponent.hasPrefix(".Rome Computer Use.staging-"),
+          temporary.deletingLastPathComponent().path == parent.path,
+          renamex_np(copy.path, parent.appendingPathComponent(copy.lastPathComponent).path, UInt32(RENAME_SWAP)) == 0
+    else { throw Failure("publish_failed") }
+}
+
 func requireAccessoryPolicy(current: () -> NSApplication.ActivationPolicy,
                             set: (NSApplication.ActivationPolicy) -> Bool) throws {
     guard current() != .accessory else { return }
@@ -43,13 +54,11 @@ func stopSignals(for admission: Admission) -> [any DispatchSourceSignal] {
     }
 }
 
+/// Serves the user's hosts until the helper idles out. launchd starts it again on the next kickstart.
 @MainActor
-func launch(path: String, desktop: Bool) throws -> Never {
-    let state = try StateDirectory(path)
-    // Serialize bootstrap consumption and socket ownership on the pinned directory inode.
-    guard flock(state.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("state_directory_busy") }
-    let (host, key) = try state.consumeBootstrap()
-    let handshake = Handshake(key: key, host: host.pid)
+func launch(path: String?, desktop: Bool, idleGrace: TimeInterval = 10) throws -> Never {
+    let (state, lock) = try RuntimeDirectory.prepare(path ?? RuntimeDirectory.agent(home: RuntimeDirectory.home()))
+    let listener = try Listener(state: state, backlog: 16)
     let admission = Admission()
     let signals = stopSignals(for: admission)
 
@@ -65,19 +74,12 @@ func launch(path: String, desktop: Bool) throws -> Never {
     }
 
     DispatchQueue.global(qos: .userInitiated).async {
-        let code: Int32
-        do {
-            try serve(listener: Listener(state: state), host: host, handshake: handshake,
-                      admission: admission, desktop: session)
-            code = 0
-        } catch {
-            let reason = (error as? Failure)?.code ?? "internal_error"
-            FileHandle.standardError.write(Data("\(reason)\n".utf8))
-            code = 1
-        }
+        let hub = HelperHub(listener: listener, admission: admission, desktop: session, idleGrace: idleGrace)
+        hub.run()
         signals.forEach { $0.cancel() }
-        if let session { DispatchQueue.main.async { session.finish(code) } }
-        else { exit(code) }
+        withExtendedLifetime(state) { _ = close(lock) }
+        if let session { DispatchQueue.main.async { session.finish(0) } }
+        else { exit(0) }
     }
 
     if let app { withExtendedLifetime(session) { app.run() } }
@@ -97,7 +99,7 @@ do {
         exit(0)
     }
     if arguments.count == 2, arguments[0] == "--self-test-server" {
-        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: false) }
+        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: false, idleGrace: 1) }
     }
     if arguments.count == 2, arguments[0] == "--self-test-exec-peer" {
         try SelfTest.execPeer(arguments[1])
@@ -112,6 +114,11 @@ do {
         ? PermissionSetupRequest(arguments, preferred: Locale.preferredLanguages) : nil
     if arguments == ["--check-permissions"] { alarm(2) }
     guard signedApp() else { throw Failure("desktop_disabled") }
+    if arguments == ["--publish-staged-upgrade"] {
+        try publishStagedUpgrade(copy: Bundle.main.bundleURL.resolvingSymlinksInPath(),
+                                 home: FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath())
+        exit(0)
+    }
     if let setup {
         try MainActor.assumeIsolated { try runPermissionSetup(setup) }
         exit(0)
@@ -127,8 +134,8 @@ do {
     if arguments.count == 3, arguments[0] == "--execute-approved", let parent = pid_t(arguments[2]), parent > 0 {
         try MainActor.assumeIsolated { try runApprovedExecution(path: arguments[1], parent: parent) }
     }
-    if arguments.count == 2, arguments[0] == "--serve" {
-        try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: true) }
+    if arguments == ["--agent"] {
+        try MainActor.assumeIsolated { try launch(path: nil, desktop: true) }
     }
     throw Failure("invalid_request")
     #endif

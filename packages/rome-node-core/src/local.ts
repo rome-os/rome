@@ -41,6 +41,7 @@ export const daemonStatePath = (config: NodeConfig) => join(config.directory, "d
  * each Cloud call and Gateway connection asks the signer for a fresh JWT.
  */
 export interface CallerCredential {
+  instance?: true;
   cloudUrl: string;
   token?: string;
   signerSocket?: string;
@@ -68,11 +69,15 @@ export async function readOptionalCallerCredential(
   if (!isRecord(value) || typeof value.cloudUrl !== "string") return null;
   if (value.version === 2)
     return typeof value.signerSocket === "string" && isAbsolute(value.signerSocket)
-      ? { cloudUrl: cloudOrigin(value.cloudUrl), signerSocket: value.signerSocket }
+      ? { cloudUrl: cloudOrigin(value.cloudUrl), signerSocket: value.signerSocket, instance: true }
       : null;
   if (typeof value.token !== "string" || !/^romedev_[A-Za-z0-9_-]{43}$/.test(value.token))
     return null;
-  return { cloudUrl: cloudOrigin(value.cloudUrl), token: value.token };
+  return {
+    cloudUrl: cloudOrigin(value.cloudUrl),
+    token: value.token,
+    ...(value.instance === true && { instance: true }),
+  };
 }
 
 export async function readCallerCredential(config: NodeConfig): Promise<CallerCredential> {

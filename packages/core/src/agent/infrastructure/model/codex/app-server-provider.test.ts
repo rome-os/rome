@@ -423,6 +423,25 @@ describe("CodexAppServerProvider", () => {
     expect(Object.fromEntries(policy)).toEqual(expected);
   });
 
+  it.each([
+    "first",
+    "second",
+    undefined,
+  ])("scopes shell commands on a resumed thread to chat %s", async (chat) => {
+    await new CodexAppServerProvider().openSession(
+      buildParams({
+        config: { env: { ROME_CHAT_ID: chat } },
+        thread: { kind: "resume", modelThreadId: "old-thread" },
+      }),
+    );
+    const { config } = threadRequest("thread/resume")!;
+    if (chat) expect(config["shell_environment_policy.set.ROME_CHAT_ID"]).toBe(chat);
+    else {
+      expect(config["shell_environment_policy.set.ROME_CHAT_ID"]).toBeUndefined();
+      expect(config["shell_environment_policy.exclude"]).toContain("ROME_CHAT_ID");
+    }
+  });
+
   it("applies the agent's builtins when it resumes a thread opened with more", async () => {
     await new CodexAppServerProvider().openSession(
       buildParams({

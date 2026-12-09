@@ -30,7 +30,9 @@ export function createNodeCallerProvisioner(): () => Promise<void> {
         } else {
           const token = await cloudBearer();
           if (token && origin) {
-            await authorizeServer(origin, token, config);
+            await authorizeServer(origin, token, config, undefined, (error) => {
+              log.warn("Could not upgrade the saved caller credential", { error: error.message });
+            });
             log.info("Node caller authorization ready");
           } else if (!(await readOptionalCallerCredential(config))) {
             return;

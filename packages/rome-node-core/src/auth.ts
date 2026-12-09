@@ -1,6 +1,7 @@
+import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord } from "./actions.js";
-import { CloudError, cloudOrigin, gatewayConfig } from "./cloud.js";
+import { CloudError, cloudOrigin, cloudRequest, gatewayConfig } from "./cloud.js";
 import { daemonStatus } from "./daemon-client.js";
 import {
   callerCredentialPath,
@@ -26,6 +27,15 @@ export async function configureCaller(
   token: string,
   config: NodeConfig,
 ): Promise<void> {
+  await saveCaller(origin, token, config, false);
+}
+
+async function saveCaller(
+  origin: string,
+  token: string,
+  config: NodeConfig,
+  instance: boolean,
+): Promise<void> {
   if (!communicationToken.test(token)) throw new Error("Invalid communication token.");
   if (await daemonStatus(config))
     throw new CallerConfigurationError(
@@ -33,18 +43,24 @@ export async function configureCaller(
       "Stop the caller daemon before changing credentials.",
     );
   await gatewayConfig(origin, token);
-  await writePrivateJson(callerCredentialPath(config), { cloudUrl: origin, token });
+  await writePrivateJson(callerCredentialPath(config), {
+    cloudUrl: origin,
+    token,
+    ...(instance && { instance }),
+  });
 }
 
 /**
  * Points the caller at the signer, so it holds no secret and needs no `gateway-credential`
- * call. Does nothing when the file already names this Cloud and socket.
+ * call. Does nothing when the file already names this Cloud and socket. Throws, and leaves the
+ * file as it was, when `signerSocket` is not an absolute path, which the caller could not read.
  */
 export async function configureSignerCaller(
   origin: string,
   signerSocket: string,
   config: NodeConfig,
 ): Promise<void> {
+  if (!isAbsolute(signerSocket)) throw new Error("ROME_SIGNER_SOCKET must be an absolute path.");
   const cloudUrl = cloudOrigin(origin);
   const existing = await readOptionalCallerCredential(config);
   if (existing?.cloudUrl === cloudUrl && existing.signerSocket === signerSocket) return;
@@ -55,6 +71,7 @@ export async function configureSignerCaller(
     );
   await writePrivateJson(callerCredentialPath(config), {
     version: 2,
+    instance: true,
     cloudUrl,
     signerSocket,
   });
@@ -88,11 +105,25 @@ async function exchangeInstanceToken(origin: string, token: string): Promise<str
   return body.deviceToken;
 }
 
+function requireInstanceToken(token: string | undefined): string {
+  const trimmed = token?.trim();
+  if (!trimmed || !/^romeinst_[A-Za-z0-9_-]+$/.test(trimmed))
+    throw new CallerConfigurationError(
+      "instance_token_required",
+      "Server authorization requires an Instance Token.",
+    );
+  return trimmed;
+}
+
+/** An unmarked caller gets one upgrade check. A failure reports a warning and keeps the credential usable. */
 export async function authorizeServer(
   origin: string,
   instanceToken: string | undefined,
   config: NodeConfig,
   onRetry?: () => void,
+  onUpgradeFailure: (error: Error) => void = (error) => {
+    console.warn("Could not upgrade the saved caller credential.", error.message);
+  },
 ): Promise<void> {
   const cloudUrl = cloudOrigin(origin);
   const existing = await readOptionalCallerCredential(config);
@@ -101,14 +132,39 @@ export async function authorizeServer(
       throw new Error(
         "Caller credentials belong to another Cloud origin. Configure auth manually.",
       );
+    if (existing.instance) return;
+    try {
+      if (existing.token) {
+        // Legacy files do not say who provisioned them. Check that both credentials belong to this instance's owner.
+        const identity = await cloudRequest(
+          cloudUrl,
+          "/api/instance/whoami",
+          requireInstanceToken(instanceToken),
+        );
+        const catalog = await cloudRequest(cloudUrl, "/v1/instances", existing.token);
+        if (
+          !isRecord(identity) ||
+          typeof identity.instanceId !== "string" ||
+          !identity.instanceId ||
+          !isRecord(catalog) ||
+          !Array.isArray(catalog.items) ||
+          !catalog.items.some(
+            (item) =>
+              isRecord(item) &&
+              item.id === identity.instanceId &&
+              (item.role === "owner" || item.role === undefined),
+          )
+        )
+          throw new Error("The saved caller credential does not belong to this instance's owner.");
+        await writePrivateJson(callerCredentialPath(config), { ...existing, instance: true });
+      }
+    } catch (error) {
+      onUpgradeFailure(error instanceof Error ? error : new Error(String(error)));
+    }
     return;
   }
-  const token = instanceToken?.trim();
-  if (!token || !/^romeinst_[A-Za-z0-9_-]+$/.test(token))
-    throw new CallerConfigurationError(
-      "instance_token_required",
-      "Server authorization requires an Instance Token.",
-    );
+
+  const token = requireInstanceToken(instanceToken);
   if (await daemonStatus(config))
     throw new CallerConfigurationError(
       "daemon_running",
@@ -122,7 +178,7 @@ export async function authorizeServer(
       // Reuse a minted token when validation fails transiently. Another POST
       // would leave an additional permanent credential at Cloud.
       deviceToken ??= await exchangeInstanceToken(cloudUrl, token);
-      await configureCaller(cloudUrl, deviceToken, config);
+      await saveCaller(cloudUrl, deviceToken, config, true);
       return;
     } catch (error) {
       const retryable =

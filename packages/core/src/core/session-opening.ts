@@ -1,7 +1,7 @@
 import type { ThreadContext } from "@rome-os/app-runtime";
 import type { ConnectionKindOfChannel } from "../db/repositories/channel-records.js";
 import { createLogger } from "../logger.js";
-import { sessionKeyChannel } from "./agent-session-key.js";
+import { sessionKeyChannel, webchatConversationOfKey } from "./agent-session-key.js";
 import type { SessionOpening } from "../agent/index.js";
 import { takesWakeUps } from "./wake-up-channels.js";
 
@@ -51,6 +51,7 @@ export interface SessionOpeningDeps {
 export type SessionOpeningFor = (
   continuityKey: string,
   threadContext?: ThreadContext,
+  chatId?: string,
 ) => Promise<
   Required<Pick<SessionOpening, "drawsCards" | "takesWakeUps" | "toolEnv" | "spanAttributes">>
 >;
@@ -62,7 +63,7 @@ export type SessionOpeningFor = (
  * falls back to the channel the continuity key names.
  */
 export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
-  return async (continuityKey, threadContext) => {
+  return async (continuityKey, threadContext, chatId) => {
     const keyChannel = sessionKeyChannel(continuityKey);
     const openingChannel = threadContext?.channel ?? keyChannel;
     if (keyChannel && openingChannel !== keyChannel && deps.channelSurface(keyChannel) !== null) {
@@ -79,7 +80,11 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
       // Shell tools such as the Discord CLI read it to act as that channel's
       // account. Set even when undefined, so a value Rome itself inherited
       // never leaks in.
-      toolEnv: { ROME_CHANNEL: keyChannel },
+      toolEnv: {
+        ROME_CHANNEL: keyChannel,
+        ROME_CHAT_ID:
+          chatId ?? threadContext?.romeSessionId ?? webchatConversationOfKey(continuityKey),
+      },
       spanAttributes: keyChannel ? { "channel.name": keyChannel } : {},
     };
   };

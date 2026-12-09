@@ -96,7 +96,13 @@ async function fixture(options: { pollError?: string; transientStatus?: number }
 
   function run(args: string[], env: NodeJS.ProcessEnv = {}) {
     const child = spawn(process.execPath, [resolve("bin/rome-node.js"), ...args], {
-      env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ...env },
+      env: {
+        ...process.env,
+        HOME: root,
+        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
+        ROME_NODE_CONFIG_DIR: root,
+        ...env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

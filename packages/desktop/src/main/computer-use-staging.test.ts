@@ -70,7 +70,10 @@ function fixture() {
     const path = args.at(-1)!;
     if (tool === "/usr/bin/ditto") await fs.cp(args[0], path, { recursive: true });
     else if (tool === "/usr/bin/codesign") {
-      const signature = await fs.readFile(join(path, binary), "utf8");
+      const signature = await fs.readFile(
+        path.endsWith(binary) ? path : join(path, binary),
+        "utf8",
+      );
       if (args[0] === "--display") {
         expect(args.slice(0, -1)).toEqual(["--display", "--verbose=3"]);
         return { stdout: "", stderr: `CDHash=${signature}\n` };
@@ -150,7 +153,7 @@ it("stages into ~/.rome-computer-use, coalesces calls, repairs modes on cache hi
   expect((await fs.lstat(join(stagedPath, plist))).mode & 0o777).toBe(0o644);
   expect((await fs.lstat(join(stagedPath, icon))).mode & 0o777).toBe(0o644);
   expect((await fs.lstat(join(stagedPath, assets))).mode & 0o777).toBe(0o644);
-  expect((await fs.readdir(parent)).sort()).toEqual([APP_NAME, "unrelated"]);
+  expect((await fs.readdir(parent)).sort()).toEqual([".staging.lock", APP_NAME, "unrelated"]);
 
   // Shared private ~/.rome state must remain completely untouched.
   expect((await fs.lstat(romeDir)).mode & 0o777).toBe(0o700);
@@ -183,20 +186,88 @@ it.each([
         JSON.stringify({ ...version, CFBundleShortVersionString: "1.1" }),
       ),
   ],
-])("atomically replaces the staged helper when template %s changes", async (_field, update) => {
+])("publishes a changed template %s only for a higher build", async (field, update) => {
   const options = fixture();
   expect(await stageComputerUseHelper(options)).toBe(true);
   const firstInode = (await fs.stat(stagedPath)).ino;
   await update();
   expect(await stageComputerUseHelper(options)).toBe(true);
-  expect((await fs.stat(stagedPath)).ino).not.toBe(firstInode);
-  expect(await fs.readFile(join(stagedPath, binary), "utf8")).toBe(
-    await fs.readFile(join(templatePath, binary), "utf8"),
-  );
-  expect(await fs.readFile(join(stagedPath, plist), "utf8")).toBe(
-    await fs.readFile(join(templatePath, plist), "utf8"),
-  );
-  expect(await fs.readdir(parent)).toEqual([APP_NAME]);
+  const upgraded = field === "build";
+  expect((await fs.stat(stagedPath)).ino === firstInode).toBe(!upgraded);
+  expect(await fs.readFile(join(stagedPath, binary), "utf8")).toBe(hash);
+  expect(JSON.parse(await fs.readFile(join(stagedPath, plist), "utf8"))).toEqual({
+    ...version,
+    CFBundleVersion: upgraded ? "2" : "1",
+  });
+  expect((await fs.readdir(parent)).sort()).toEqual([".staging.lock", APP_NAME]);
+});
+
+it("keeps the signed installed bundle when plutil cannot read its newer build", async () => {
+  const options = fixture();
+  await bundle(stagedPath, hash, { ...version, CFBundleVersion: "21" });
+  const before = await fs.stat(stagedPath);
+  const execFile: NonNullable<StagingOptions["execFile"]> = async (tool, args, opts) => {
+    if (tool === "/usr/bin/plutil" && args.at(-1) === join(stagedPath, plist))
+      throw new Error("plutil timed out");
+    return options.execFile(tool, args, opts);
+  };
+  expect(await stageComputerUseHelper({ ...options, execFile })).toBe(true);
+  expect((await fs.stat(stagedPath)).ino).toBe(before.ino);
+  expect(JSON.parse(await fs.readFile(join(stagedPath, plist), "utf8")).CFBundleVersion).toBe("21");
+  expect(options.log.warn).toHaveBeenCalledWith(expect.stringContaining("plutil timed out"));
+  expect(options.execFile.mock.calls.some(([tool]) => tool === "/usr/bin/ditto")).toBe(false);
+});
+
+it("refuses to replace a helper without Info.plist when its code directory differs", async () => {
+  const options = fixture();
+  await bundle(stagedPath, "b".repeat(40), { ...version, CFBundleVersion: "21" });
+  await fs.unlink(join(stagedPath, plist));
+  const before = await fs.stat(stagedPath);
+  expect(await stageComputerUseHelper(options)).toBe(false);
+  expect((await fs.stat(stagedPath)).ino).toBe(before.ino);
+  expect(options.log.error).toHaveBeenCalledWith(expect.stringContaining("installed helper build"));
+});
+
+it("queues different templates for the same destination before opening the lock file", async () => {
+  const options = fixture();
+  const other = join(home, "other", APP_NAME);
+  await bundle(other, hash, { ...version, CFBundleVersion: "2" });
+  let started!: () => void;
+  let resume!: () => void;
+  const copying = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const events: string[] = [];
+  const first = stageComputerUseHelper({
+    ...options,
+    async execFile(tool, args, opts) {
+      if (tool === "/usr/bin/ditto") {
+        started();
+        await paused;
+        events.push("first copy");
+      }
+      return options.execFile(tool, args, opts);
+    },
+  });
+  await copying;
+  const second = stageComputerUseHelper({
+    ...options,
+    templatePath: other,
+    fs: {
+      ...fs,
+      mkdir: ((...args) => {
+        events.push("second lock directory");
+        return fs.mkdir(...args);
+      }) as typeof fs.mkdir,
+    },
+  });
+  resume();
+  expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(events).toEqual(["first copy", "second lock directory"]);
+  expect(JSON.parse(await fs.readFile(join(stagedPath, plist), "utf8")).CFBundleVersion).toBe("2");
 });
 
 it("replaces a matching staged helper when an internal entry cannot be repaired in place", async () => {
@@ -246,6 +317,10 @@ it("still registers the published helper if cleaning up the swapped-out copy fai
   expect(await stageComputerUseHelper(options)).toBe(true);
   const nextHash = "b".repeat(40);
   await fs.writeFile(join(templatePath, binary), nextHash);
+  await fs.writeFile(
+    join(templatePath, plist),
+    JSON.stringify({ ...version, CFBundleVersion: "2" }),
+  );
   const rm = rs.fn(async () => {
     throw new Error("EACCES: cleanup failed");
   });
@@ -354,7 +429,7 @@ it("kills a hung staging command at the configured timeout", async () => {
     signal: "SIGKILL",
   });
   expect(options.log.error).toHaveBeenCalledTimes(1);
-  expect(await fs.readdir(parent)).toEqual([]);
+  expect(await fs.readdir(parent)).toEqual([".staging.lock"]);
   expect(await stageComputerUseHelper(options)).toBe(true);
 });
 
@@ -365,6 +440,7 @@ it("leaves fresh in-flight staging directories alone during stale cleanup", asyn
   expect(await stageComputerUseHelper(options)).toBe(true);
   expect((await fs.readdir(parent)).sort()).toEqual([
     ".Rome Computer Use.staging-active",
+    ".staging.lock",
     APP_NAME,
   ]);
 });
@@ -499,7 +575,14 @@ it("uses the development host's discovery order for Settings status, setup and r
   const override = join(home, "override", APP_NAME);
   await bundle(override);
   const settings = createComputerUseSettings(
-    () => findInstalledHelper({ platform: "darwin", bundledAppPath: templatePath }),
+    () =>
+      findInstalledHelper({
+        platform: "darwin",
+        bundledAppPath: templatePath,
+        applications: [],
+        platformApp: () => undefined,
+        stagedAppPath: stagedPath,
+      }),
     () => true,
   );
   rs.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", override);

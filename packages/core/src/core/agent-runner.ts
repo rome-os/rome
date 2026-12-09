@@ -24,7 +24,8 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import {
   AgentTraceRecorder,
   recordAgentTraceBestEffort,
-  resolveTurnConversation,
+  conversationForTurn,
+  type TurnConversation,
   shouldPersistAgentTrace,
 } from "./agent-trace-recorder.js";
 import {
@@ -233,8 +234,20 @@ export class AgentRunner {
     const openedKey = explicitSessionId
       ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
       : requestedChannelThreadKey;
+    const chat =
+      params.romeSessionId ??
+      threadContext?.romeSessionId ??
+      (explicitSessionId
+        ? (await findSessionChat(this.webchatRepo, explicitSessionId))?.id
+        : undefined);
+    const conversationOf = conversationForTurn(this.webchatRepo, {
+      romeSessionId: params.romeSessionId,
+      threadContext,
+    });
     const opening = {
-      ...(await this.openingFor(openedKey ?? "", threadContext)),
+      ...(await this.openingFor(openedKey ?? "", threadContext, chat)),
+      toolChatForSession: (session: Pick<AgentSession, "key" | "sessionId">) =>
+        conversationOf(session).toolChatId,
       kind: threadContext ? ("conversation" as const) : ("action" as const),
       workingDir: params.workingDir,
       threadContext,
@@ -260,7 +273,7 @@ export class AgentRunner {
     // this run lets it go: an early return or an error before the submit.
     const held = { submitted: false };
     try {
-      yield* this.runAcquired(session, params, threadContext, held);
+      yield* this.runAcquired(session, params, threadContext, conversationOf(session), held);
     } finally {
       if (!held.submitted) session.release();
     }
@@ -272,6 +285,7 @@ export class AgentRunner {
     session: AgentSession,
     params: RunParams,
     threadContext: ThreadContext | undefined,
+    conversation: TurnConversation,
     held: { submitted: boolean },
   ): AsyncIterable<AgentEvent> {
     await openedInChat(this.webchatRepo, session, params.romeSessionId);
@@ -281,19 +295,6 @@ export class AgentRunner {
     // to carry a duplicate channelThreadKey that can drift from it.
     const channelThreadKey = session.key.channelThreadKey;
 
-    const opened = openerChat(session);
-    const conversation = resolveTurnConversation({
-      agentName,
-      agentSessionId: session.sessionId,
-      romeSessionId: params.romeSessionId,
-      openerChat: opened,
-      sessionChat:
-        (opened ?? params.romeSessionId)
-          ? undefined
-          : await findSessionChat(this.webchatRepo, session.sessionId),
-      channelThreadKey,
-      threadContext,
-    });
     const { romeSessionId, romeSessionType } = conversation;
     // The line the run names by its platform id, which the turn answers, and
     // the one its reply quotes, as Chats holds them.

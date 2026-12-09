@@ -1,3 +1,4 @@
+import { classifyComputerResponse, computerRefusal } from "./computer-use/refusal.js";
 import type { DevicesStatus } from "./devices-status.js";
 import {
   actionError,
@@ -24,7 +25,7 @@ import {
   type RpcConnection,
 } from "./daemon-rpc.js";
 import { ensureDaemon, findDaemon } from "./daemon-control.js";
-import type { NodeConfig } from "./local.js";
+import { CallerConfigurationError, type NodeConfig } from "./local.js";
 
 export {
   createNodeConfig,
@@ -79,6 +80,23 @@ export interface NodeClientOptions {
 interface Observer {
   listener(event: ConnectionEvent): void;
   seen?: RpcConnection;
+}
+
+function callerRefusal(action: string, error: unknown): ActionResponse {
+  const computer = action.startsWith("computer.");
+  if (
+    computer &&
+    (error instanceof DaemonVersionError || (error instanceof RpcError && error.code === -32601))
+  )
+    return computerRefusal("gateway_unavailable", { code: "daemon_version_mismatch" });
+  if (computer && error instanceof CallerConfigurationError) return computerRefusal(error.code);
+  if (error instanceof DaemonRequestError)
+    return classifyComputerResponse(action, actionError(error.code, error.message));
+  if (error instanceof RpcError) {
+    const code = error.code === -32602 ? "invalid_request" : "gateway_unavailable";
+    return classifyComputerResponse(action, actionError(code, error.message));
+  }
+  throw error;
 }
 
 /** Owns one local WebSocket. Disconnecting never stops the shared daemon or cancels remote work. */
@@ -185,31 +203,23 @@ export function createNodeClient(config: NodeConfig, options: NodeClientOptions 
     args: unknown = {},
   ): Promise<ActionResponse> {
     assertOpen();
+    const refuse = (code: string, message: string) =>
+      classifyComputerResponse(action, actionError(code, message));
     if (!validId(deviceId) || typeof action !== "string" || !action || action.length > 128)
-      return actionError("invalid_request", "A device ID and action are required.");
+      return refuse("invalid_request", "A device ID and action are required.");
     let body: unknown;
     try {
       body = JSON.parse(JSON.stringify({ deviceId, action, args }));
     } catch {
-      return actionError("invalid_request", "Action arguments must be JSON.");
+      return refuse("invalid_request", "Action arguments must be JSON.");
     }
     try {
       const response = parseResponse(await call("devices.run", body));
-      return (
-        response ??
-        actionError(
-          "unknown_outcome",
-          "The action response was invalid. Do not automatically retry.",
-        )
-      );
+      return response
+        ? classifyComputerResponse(action, response)
+        : refuse("unknown_outcome", "The action response was invalid. Do not automatically retry.");
     } catch (error) {
-      if (error instanceof DaemonRequestError) return actionError(error.code, error.message);
-      if (error instanceof RpcError)
-        return actionError(
-          error.code === -32602 ? "invalid_request" : "gateway_unavailable",
-          error.message,
-        );
-      throw error;
+      return callerRefusal(action, error);
     }
   }
   /** Sends a device management request. Failures throw DeviceActionError. */
@@ -250,7 +260,7 @@ export function createNodeClient(config: NodeConfig, options: NodeClientOptions 
     assertOpen();
     const empty = new Uint8Array();
     const failure = (code: string, message: string) => ({
-      response: actionError(code, message),
+      response: classifyComputerResponse(action, actionError(code, message)),
       body: empty,
     });
     if (!isUuid(deviceId) || typeof action !== "string" || !action || action.length > 128)
@@ -280,15 +290,12 @@ export function createNodeClient(config: NodeConfig, options: NodeClientOptions 
           "unknown_outcome",
           "The action response was invalid. Do not automatically retry.",
         );
-      return { response, body: response.ok ? reply.body : empty };
+      return {
+        response: classifyComputerResponse(action, response),
+        body: response.ok ? reply.body : empty,
+      };
     } catch (error) {
-      if (error instanceof DaemonRequestError) return failure(error.code, error.message);
-      if (error instanceof RpcError)
-        return failure(
-          error.code === -32602 ? "invalid_request" : "gateway_unavailable",
-          error.message,
-        );
-      throw error;
+      return { response: callerRefusal(action, error), body: empty };
     }
   }
   async function copy(

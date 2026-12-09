@@ -1933,6 +1933,24 @@ describe("AnthropicProvider", () => {
       expect(queryMock.mock.calls[0]![0].options.env.ROME_CHANNEL).toBe(expected);
     });
 
+    it("sets each chat's shell environment even when the provider inherited another chat", async () => {
+      const provider = new AnthropicProvider({
+        env: { PATH: "/usr/bin", ROME_CHAT_ID: "inherited" },
+      });
+      for (const chat of ["one", "two", undefined]) {
+        const session = await provider.openSession(
+          buildParams({ config: { env: { ROME_CHAT_ID: chat } } }),
+        );
+        await collectEvents(session);
+        await session.close();
+      }
+      expect(queryMock.mock.calls.map(([{ options }]) => options.env.ROME_CHAT_ID)).toEqual([
+        "one",
+        "two",
+        undefined,
+      ]);
+    });
+
     it("turns the silent-turn reminder off for every session", async () => {
       const provider = new AnthropicProvider({ env: { PATH: "/usr/bin" } });
       const session = await provider.openSession(buildParams({ tools: {} }));

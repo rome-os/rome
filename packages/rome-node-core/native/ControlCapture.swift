@@ -9,11 +9,70 @@ protocol ControlCapture {
     func stop()
 }
 
+// The stream delegate seals every window before its end notification runs. A deliberate
+// release removes its ID first, so a late delegate callback cannot interrupt another session.
+final class CaptureGroup: @unchecked Sendable {
+    private let state = NSLock()
+    private let dispatch = NSLock()
+    private var members = Set<String>()
+    private let notification = DispatchGroup()
+    private var interrupted = false
+    private var sealedAt = TimeInterval.infinity
+
+    var ended: Bool { state.withLock { interrupted } }
+    /// The system uptime at which a capture end sealed this group, or nil while it runs.
+    var endedAt: TimeInterval? { state.withLock { interrupted ? sealedAt : nil } }
+
+    func check() throws {
+        try state.withLock {
+            guard !interrupted else { throw Failure("capture_ended") }
+        }
+    }
+
+    func whileRunning<T>(_ body: () throws -> T) throws -> T {
+        try dispatch.withLock {
+            try check()
+            return try body()
+        }
+    }
+
+    func register(_ id: String) throws {
+        try state.withLock {
+            guard !interrupted else { throw Failure("capture_ended") }
+            members.insert(id)
+        }
+    }
+
+    func release(_ id: String) { _ = state.withLock { members.remove(id) } }
+
+    func waitForNotification() { notification.wait() }
+
+    func interrupt(_ id: String, notify: () -> Void = {}) -> Bool {
+        let first = state.withLock {
+            guard !interrupted, members.contains(id) else { return false }
+            notification.enter()
+            interrupted = true
+            sealedAt = ProcessInfo.processInfo.systemUptime
+            return true
+        }
+        // Close admission before waiting for the dispatch already inside. Even a worker
+        // that wins the dispatch lock ahead of the delegate now sees the interruption.
+        if first {
+            dispatch.withLock {}
+            notify()
+            notification.leave()
+        }
+        return first
+    }
+}
+
 // Output serializes start completion, frame updates and revocation. Only the
 // successful start path can issue a stop request, and it issues at most one.
 final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
     final class Output: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sendable {
         private let lock = NSLock()
+        private let dispatch = NSLock()
+        private var ending = false
         private var started = false
         private var ended = false
         private var frame: CVPixelBuffer?
@@ -26,8 +85,8 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
 
         // Dispatch and delegate revocation share the lock to order their final checks.
         func whileActive<T>(_ body: () throws -> T) throws -> T {
-            try lock.withLock {
-                guard started, !ended, frame != nil else { throw Failure("binding_unavailable") }
+            try dispatch.withLock {
+                guard latestFrame != nil else { throw Failure("binding_unavailable") }
                 return try body()
             }
         }
@@ -35,25 +94,45 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
         // A successful start that completes after revocation still needs stopCapture.
         func didStart() -> Bool {
             lock.withLock {
-                if ended { return false }
+                if ending { return false }
                 started = true
                 return true
             }
         }
 
-        func end(notify: Bool) -> Bool {
-            let wasStarted: Bool? = lock.withLock {
-                guard !ended else { return nil }
-                ended = true
-                frame = nil
-                return started
+        enum EndReason { case release, failure, systemStop }
+
+        func end(_ reason: EndReason) -> Bool {
+            let notify: Bool? = lock.withLock {
+                guard !ending else { return nil }
+                ending = true
+                // A stream that ScreenCaptureKit confirmed ends every capture however it stops,
+                // even before its first complete frame. A start request that failed ends nothing.
+                return reason == .systemStop || (reason == .failure && started)
             }
-            if notify, wasStarted != nil { onEnd() }
-            return wasStarted == true
+            guard let notify else { return false }
+            // A worker may hold this stream's lock for input. Seal the group before
+            // waiting for that worker so another window cannot overtake the delegate.
+            if notify { onEnd() }
+            return dispatch.withLock {
+                lock.withLock {
+                    ended = true
+                    frame = nil
+                    return started
+                }
+            }
+        }
+
+        func failed(_ error: Error) {
+            let reason = error as NSError
+            var stopped = reason.domain == SCStreamErrorDomain && reason.code == SCStreamError.Code.userStopped.rawValue
+            if #available(macOS 15.0, *), reason.domain == SCStreamErrorDomain,
+               reason.code == SCStreamError.Code.systemStoppedStream.rawValue { stopped = true }
+            _ = end(stopped ? .systemStop : .failure)
         }
 
         func stream(_ stream: SCStream, didStopWithError error: Error) {
-            _ = end(notify: true)
+            failed(error)
         }
 
         func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -63,7 +142,7 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
                     as? [[SCStreamFrameInfo: Any]])?.first,
                   info[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
             lock.withLock {
-                if !ended { frame = image }
+                if !ending { frame = image }
             }
         }
     }
@@ -93,7 +172,7 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
         config.showsCursor = false
         config.capturesAudio = false
         config.ignoreShadowsSingleWindow = true
-        if #available(macOS 14.2, *) { config.includeChildWindows = false }
+        Windows.includeChildren(config)
         if #available(macOS 15.0, *) { config.captureMicrophone = false }
         return config
     }
@@ -106,11 +185,8 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
         controlQueue.async { [self] in
             guard !output.hasEnded else { ready.signal(); return }
             stream.startCapture { [self] error in
-                if error == nil {
-                    if !output.didStart() { stream.stopCapture() }
-                } else {
-                    _ = output.end(notify: true)
-                }
+                if let error { output.failed(error) }
+                else if !output.didStart() { stream.stopCapture() }
                 ready.signal()
             }
         }
@@ -132,7 +208,7 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
     }
 
     func stop() {
-        guard output.end(notify: false) else { return }
+        guard output.end(.release) else { return }
         stream.stopCapture()
     }
 

@@ -1,3 +1,4 @@
+import { classifyComputerResponse, computerRefusal } from "./computer-use/refusal.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
@@ -10,7 +11,13 @@ import { ObserveStore, QueryError, type ActionEnd, type ActionStart } from "./ob
 import type { LogQuery, LogStatsQuery, NodeEvent, NodeStatus } from "./observe-protocol.js";
 import { CloudError } from "./cloud.js";
 import { DeviceConnector } from "./connector.js";
-import { daemonStatePath, readCallerCredential, type NodeConfig } from "./local.js";
+import {
+  daemonStatePath,
+  readCallerCredential,
+  readOptionalCallerCredential,
+  type CallerCredential,
+  type NodeConfig,
+} from "./local.js";
 import { writePrivateJson } from "./storage.js";
 import {
   DAEMON_PROTOCOL_VERSION,
@@ -77,7 +84,7 @@ function actionStart(
   let text: string | null = null;
   if (action.startsWith("computer.")) {
     const metadata = computerUseAuditFields(action, args);
-    if (metadata.actionId) text = JSON.stringify(metadata);
+    if (metadata.operation) text = JSON.stringify(metadata);
   } else if (!exec)
     try {
       text = JSON.stringify(args ?? {});
@@ -123,6 +130,48 @@ function logQuery(params: Record<string, unknown>): LogQuery {
   return params as unknown as LogQuery;
 }
 
+/** Whether `action` is a window operation, which only an instance caller may run. */
+function windowAction(action: unknown): boolean {
+  return typeof action === "string" && action.startsWith("computer.");
+}
+
+/** A device's `system.info` result without the window operations, for a caller that cannot run them. */
+function withoutWindowActions(response: ActionResponse): ActionResponse {
+  if (!response.ok || !isRecord(response.result)) return response;
+  const result = { ...response.result };
+  if (Array.isArray(result.actions))
+    result.actions = result.actions.filter((action) => !windowAction(action));
+  if (isRecord(result.usage)) {
+    const usage = Object.entries(result.usage).filter(([action]) => !windowAction(action));
+    if (usage.length) result.usage = Object.fromEntries(usage);
+    else delete result.usage;
+  }
+  if (Array.isArray(result.capabilities))
+    result.capabilities = result.capabilities.filter(
+      (capability) => !(isRecord(capability) && capability.id === "computer_use"),
+    );
+  return { ...response, result };
+}
+
+/**
+ * Decides from the credential this daemon uses for Gateway whether it offers window operations.
+ * Only an instance credential does. Each check reads the caller file again, so a migration that
+ * marks this same credential as the instance's applies without a restart.
+ */
+function instanceCaller(config: NodeConfig, credential: CallerCredential) {
+  let instance = credential.instance === true;
+  return async (): Promise<boolean> => {
+    if (instance) return true;
+    const saved = await readOptionalCallerCredential(config).catch(() => null);
+    instance =
+      saved?.instance === true &&
+      saved.cloudUrl === credential.cloudUrl &&
+      saved.token === credential.token &&
+      saved.signerSocket === credential.signerSocket;
+    return instance;
+  };
+}
+
 /** A JSON-RPC response. A body makes it one binary message. */
 interface Reply {
   message: unknown;
@@ -132,6 +181,10 @@ interface Reply {
 export async function serveDaemon(config: NodeConfig, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   const credential = await readCallerCredential(config);
+  const runsWindows = instanceCaller(config, credential);
+  /** Whether this caller may not see or run `action`'s window operations. Reads the file only for those actions. */
+  const hidesWindows = async (action: string) =>
+    (windowAction(action) || action === "system.info") && !(await runsWindows());
   const peers = new Set<Peer>();
   const state = {
     port: config.port,
@@ -447,10 +500,19 @@ export async function serveDaemon(config: NodeConfig, signal: AbortSignal): Prom
             {
               const { deviceId, action } = params;
               const args = params.args ?? {};
-              result = await observed(
+              const hidden = await hidesWindows(action);
+              if (hidden && windowAction(action)) {
+                result = computerRefusal("computer_use_local_caller");
+                break;
+              }
+              const response = await observed(
                 actionStart(deviceId, action, args, "json"),
                 () => connector.run(deviceId, action, args),
                 (response) => actionEnd(response),
+              );
+              result = classifyComputerResponse(
+                action,
+                hidden ? withoutWindowActions(response) : response,
               );
             }
             break;
@@ -460,12 +522,21 @@ export async function serveDaemon(config: NodeConfig, signal: AbortSignal): Prom
             const { deviceId, action } = params;
             const args = params.args ?? {};
             const stdin = input ?? new Uint8Array();
+            const hidden = await hidesWindows(action);
+            if (hidden && windowAction(action)) {
+              result = computerRefusal("computer_use_local_caller");
+              body = new Uint8Array();
+              break;
+            }
             const reply = await observed(
               actionStart(deviceId, action, args, "binary", stdin.byteLength),
               () => connector.runBinary(deviceId, action, args, stdin),
               ({ response, body }) => actionEnd(response, body.byteLength),
             );
-            result = reply.response;
+            result = classifyComputerResponse(
+              action,
+              hidden ? withoutWindowActions(reply.response) : reply.response,
+            );
             body = reply.body;
             break;
           }

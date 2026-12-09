@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { isBounds, isWindowOccluder, type WindowOccluder } from "./occluder.js";
+export type { WindowOccluder } from "./occluder.js";
 import { isUuid } from "../frame.js";
 
 export const JSON_LIMIT = 256 * 1024;
@@ -25,14 +26,14 @@ const wireErrorCodes = [
   "accessibility_permission_required",
   "screen_recording_permission_required",
   "session_stopped",
-  "stopped",
-  "resumed",
   "busy",
   "window_unavailable",
   "window_already_bound",
+  "window_in_use",
   "window_coordinate_out_of_bounds",
   "window_focus_unavailable",
   "window_occluded",
+  "app_blocked",
   "process_identity_changed",
   "binding_unavailable",
   "binding_not_found",
@@ -42,8 +43,11 @@ const wireErrorCodes = [
   "invalid_value",
   "action_rejected",
   "action_outcome_unknown",
+  "capture_ended",
   "capture_failed",
   "capture_limit",
+  "helper_outdated",
+  "queue_timeout",
   "internal_error",
 ] as const;
 
@@ -58,29 +62,24 @@ type ErrorCode =
   | "socket_unavailable"
   | "startup_timeout"
   | "request_timeout"
-  | "request_aborted";
+  | "request_aborted"
+  | "session_expired"
+  | "too_many_sessions";
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 
-export interface WindowOccluder {
-  pid: number;
-  bundleId?: string;
-  app: string;
-  layer: number;
-  window: number;
-  bounds: [number, number, number, number];
-}
-
 export class ComputerUseError extends Error {
+  readonly completedSteps?: number;
   readonly occluder?: WindowOccluder;
 
   constructor(
     readonly code: ErrorCode,
-    options?: ErrorOptions & { occluder?: WindowOccluder },
+    options?: ErrorOptions & { occluder?: WindowOccluder; completedSteps?: number },
   ) {
     super(code, options);
     this.name = "ComputerUseError";
     this.occluder = options?.occluder;
+    this.completedSteps = options?.completedSteps;
   }
 
   get retryable(): boolean {
@@ -92,40 +91,43 @@ export class ComputerUseError extends Error {
   }
 }
 
-const actions = ["press", "set_value", "increment", "decrement"] as const;
-type Action = (typeof actions)[number];
 type Value = string | boolean | number;
-const actionNames = new Set<unknown>(actions);
-
-type AXAction = { element: string } & (
-  | { action: "set_value"; value: Value }
-  | { action: Exclude<Action, "set_value">; value?: never }
-);
-
 type Point = { x: number; y: number };
 type Button = "left" | "right" | "middle";
 type Modifiers = ("command" | "control" | "option" | "shift")[];
-type InputAction =
-  | ({ modifiers?: Modifiers } & (
-      | ({ action: "click"; button?: Button; clickCount?: number } & Point)
-      | ({ action: "move" } & Point)
-      | ({ action: "drag"; toX: number; toY: number; button?: Button; steps?: number } & Point)
-      | ({ action: "scroll"; deltaX: number; deltaY: number } & Point)
-      | { action: "key_press"; key: string }
-    ))
-  | { action: "type_text"; text: string };
-
-export type ActParams = { binding: string } & (AXAction | InputAction);
+export type Step =
+  | { type: "click"; element: number }
+  | ({ type: "click"; button?: Button; clickCount?: number; modifiers?: Modifiers } & Point)
+  | ({
+      type: "drag";
+      toX: number;
+      toY: number;
+      button?: Button;
+      steps?: number;
+      modifiers?: Modifiers;
+    } & Point)
+  | { type: "set_value"; element: number; value: Value }
+  | { type: "perform"; element: number; action: string }
+  | { type: "type_text"; text: string }
+  | { type: "key_press"; key: string }
+  | ({ type: "scroll"; direction: "up" | "down" | "left" | "right"; pages: number } & (
+      | Point
+      | { element: number }
+    ));
+export type Observation = { element?: number; screenshot?: boolean };
+export type ActParams = { binding: string; steps: Step[]; observe?: true | Observation };
 
 type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 
 interface HelperIdentity {
   instance: string;
   helperPid: number;
-  helperProof: string;
+  /** The running helper's CFBundleVersion. */
+  build?: number;
 }
 
 interface SessionGrant {
+  sessionApi?: number;
   access?: HelperAccess;
   locale: Locale;
 }
@@ -138,23 +140,13 @@ export interface ScreenshotDescriptor {
 }
 
 interface WindowRecord {
+  focused?: true;
   window: number;
   appName: string;
   bundleName: string;
   bundleId: string;
   title: string;
   bounds: [number, number, number, number];
-}
-
-interface TreeNode {
-  ref: string;
-  role: string;
-  actions: Action[];
-  children: TreeNode[];
-  title?: string;
-  description?: string;
-  value?: Value;
-  valueTruncated?: true;
 }
 
 export type MissingPermission = "accessibility" | "screen_recording";
@@ -165,19 +157,18 @@ export type HelperAccess = { revision: number } & (
 
 export interface RequestParams {
   hello: {
-    nonce: string;
-    proof: string;
+    sessionApi?: number;
     locale?: string;
     includeAccess?: boolean;
-    /** Starts the helper stopped: it shows Resume and refuses every window call. */
-    paused?: boolean;
+    /** The staged helper build. A running helper with a lower build retires. */
+    build?: number;
   };
   access_status: { afterRevision: number } | undefined;
   open_permission_guide: undefined;
   windows: { application?: string } | undefined;
   bind: { window: number };
   unbind: { binding: string };
-  observe: { binding: string; element?: string; screenshot?: boolean };
+  observe: { binding: string; element?: number; screenshot?: boolean };
   act: ActParams;
 }
 
@@ -185,17 +176,26 @@ export interface Results {
   hello: HelperIdentity & SessionGrant;
   access_status: HelperAccess;
   open_permission_guide: HelperAccess;
-  windows: { windows: WindowRecord[] };
+  windows: {
+    windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
+  };
   bind: { binding: string; window: WindowRecord };
   unbind: { binding: string; released: true };
   observe: {
     binding: string;
-    tree: TreeNode;
+    tree: string;
     truncated: boolean;
-    refTTLms: number;
     screenshot?: ScreenshotDescriptor;
   };
-  act: { binding: string; dispatched: true };
+  act: {
+    binding: string;
+    dispatched: true;
+    completedSteps: number;
+    tree?: string;
+    truncated?: boolean;
+    settled?: boolean;
+    screenshot?: ScreenshotDescriptor;
+  };
 }
 
 export type Method = keyof RequestParams;
@@ -206,7 +206,7 @@ type Response<M extends Method> =
       v: 1;
       id: string | null;
       ok: false;
-      error: { code: WireErrorCode; occluder?: WindowOccluder };
+      error: { code: WireErrorCode; occluder?: WindowOccluder; completedSteps?: number };
     };
 
 export type JsonObject = Record<string, unknown>;
@@ -255,12 +255,6 @@ function hasOnlyKeys(value: JsonObject, ...keys: string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
-function decodeBase64(value: unknown, size = 32): Buffer | undefined {
-  if (!isString(value) || value.length !== Math.ceil(size / 3) * 4) return;
-  const bytes = Buffer.from(value, "base64");
-  if (bytes.length === size && bytes.toString("base64") === value) return bytes;
-}
-
 const locales = new Set<unknown>(["en", "ja", "zh-Hans", "zh-Hant"]);
 
 const buttons = new Set<unknown>(["left", "right", "middle"]);
@@ -276,125 +270,138 @@ function isKey(value: unknown): boolean {
   );
 }
 
-function isDelta(value: unknown): value is number {
-  return isNumber(value) && Math.abs(value) <= 2000;
+function isShortcut(value: unknown): boolean {
+  if (!isNonemptyString(value)) return false;
+  if (value === "+") return true;
+  const parts = value.endsWith("++") ? [...value.slice(0, -2).split("+"), "+"] : value.split("+");
+  const key = parts.pop();
+  const canonical = parts.map(
+    (part) =>
+      ({ cmd: "command", ctrl: "control", opt: "option" })[part.toLowerCase()] ??
+      part.toLowerCase(),
+  );
+  return (
+    isKey(key) &&
+    canonical.every((name) => modifiers.has(name)) &&
+    new Set(canonical).size === canonical.length
+  );
 }
 
-function isAct(value: unknown): boolean {
-  if (!isObject(value) || !isUuid(value.binding)) return false;
-  const { action, element, x, y, button, clickCount, toX, toY, steps, deltaX, deltaY, key, text } =
+function isStep(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  const { type, element, x, y, button, clickCount, toX, toY, steps, direction, pages, key, text } =
     value;
-  if (actionNames.has(action)) {
-    return (
-      hasOnlyKeys(value, "binding", "action", "element", "value") &&
-      isNonemptyString(element) &&
-      (action === "set_value" ? isValue(value.value) : value.value === undefined)
-    );
-  }
-  if (action === "type_text") {
-    return (
-      hasOnlyKeys(value, "binding", "action", "text") &&
-      isNonemptyString(text) &&
-      Buffer.byteLength(text) <= VALUE_LIMIT
-    );
+  switch (type) {
+    case "perform":
+      return (
+        hasOnlyKeys(value, "type", "element", "action") &&
+        isPositiveInteger(element) &&
+        isNonemptyString(value.action) &&
+        Buffer.byteLength(value.action) <= 256
+      );
+    case "set_value":
+      return (
+        hasOnlyKeys(value, "type", "element", "value") &&
+        isPositiveInteger(element) &&
+        isValue(value.value)
+      );
+    case "type_text":
+      return (
+        hasOnlyKeys(value, "type", "text") &&
+        isNonemptyString(text) &&
+        Buffer.byteLength(text) <= VALUE_LIMIT
+      );
+    case "key_press":
+      return hasOnlyKeys(value, "type", "key") && isShortcut(key);
+    case "scroll":
+      return (
+        isPositiveInteger(pages, 10) &&
+        ["up", "down", "left", "right"].some((d) => d === direction) &&
+        (element !== undefined
+          ? hasOnlyKeys(value, "type", "element", "direction", "pages") &&
+            isPositiveInteger(element)
+          : hasOnlyKeys(value, "type", "x", "y", "direction", "pages") &&
+            isNumber(x) &&
+            isNumber(y))
+      );
+    case "click":
+      if (element !== undefined)
+        return hasOnlyKeys(value, "type", "element") && isPositiveInteger(element);
+      break;
+    case "drag":
+      break;
+    default:
+      return false;
   }
   const names = value.modifiers;
   if (
     names !== undefined &&
     (!Array.isArray(names) ||
-      names.length > 4 ||
-      !names.every((name) => modifiers.has(name)) ||
+      !names.every((n) => modifiers.has(n)) ||
       new Set(names).size !== names.length)
   )
     return false;
-  const keys = ["binding", "action", "modifiers"];
-  if (action === "key_press") return hasOnlyKeys(value, ...keys, "key") && isKey(key);
-  if (!isNumber(x) || !isNumber(y)) return false;
-  keys.push("x", "y");
-  switch (action) {
-    case "move":
-      return hasOnlyKeys(value, ...keys);
-    case "click":
-      return (
-        hasOnlyKeys(value, ...keys, "button", "clickCount") &&
-        (button === undefined || buttons.has(button)) &&
+  if (!isNumber(x) || !isNumber(y) || (button !== undefined && !buttons.has(button))) return false;
+  const keys = ["type", "x", "y", "button", "modifiers"];
+  return type === "click"
+    ? hasOnlyKeys(value, ...keys, "clickCount") &&
         (clickCount === undefined || isPositiveInteger(clickCount, 3))
-      );
-    case "drag":
-      return (
-        hasOnlyKeys(value, ...keys, "toX", "toY", "button", "steps") &&
+    : hasOnlyKeys(value, ...keys, "toX", "toY", "steps") &&
         isNumber(toX) &&
         isNumber(toY) &&
-        (button === undefined || buttons.has(button)) &&
-        (steps === undefined || isPositiveInteger(steps, 60))
-      );
-    case "scroll":
-      return (
-        hasOnlyKeys(value, ...keys, "deltaX", "deltaY") &&
-        isDelta(deltaX) &&
-        isDelta(deltaY) &&
-        (Math.abs(deltaX) >= 0.5 || Math.abs(deltaY) >= 0.5)
-      );
-    default:
-      return false;
-  }
+        (steps === undefined || isPositiveInteger(steps, 60));
+}
+
+function isObservation(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "element", "screenshot") &&
+    (value.element === undefined || isPositiveInteger(value.element)) &&
+    (value.screenshot === undefined || typeof value.screenshot === "boolean")
+  );
+}
+
+function isAct(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    hasOnlyKeys(value, "binding", "steps", "observe") &&
+    Array.isArray(value.steps) &&
+    value.steps.length > 0 &&
+    value.steps.length <= 32 &&
+    value.steps.every(isStep) &&
+    (value.observe === undefined || value.observe === true || isObservation(value.observe))
+  );
 }
 
 function isWindow(value: unknown): boolean {
   if (!isObject(value)) return false;
   const { window, appName, bundleName, bundleId, title, bounds } = value;
   return (
-    isWindowId(window) && [appName, bundleName, bundleId, title].every(isString) && isBounds(bounds)
-  );
-}
-
-function isBounds(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 4 &&
-    value.every(isNumber) &&
-    value[2] > 0 &&
-    value[3] > 0
-  );
-}
-
-function isWindowOccluder(value: unknown): value is WindowOccluder {
-  if (!isObject(value)) return false;
-  const { pid, bundleId, app, layer, window, bounds } = value;
-  return (
-    hasOnlyKeys(value, "pid", "bundleId", "app", "layer", "window", "bounds") &&
-    isPid(pid) &&
-    (bundleId === undefined || isNonemptyString(bundleId)) &&
-    isNonemptyString(app) &&
-    isNumber(layer) &&
-    Number.isInteger(layer) &&
-    layer >= -0x80000000 &&
-    layer <= 0x7fffffff &&
+    (value.focused === undefined || value.focused === true) &&
     isWindowId(window) &&
+    [appName, bundleName, bundleId, title].every(isString) &&
     isBounds(bounds)
   );
 }
 
 function isTree(value: unknown): boolean {
-  const nodes = [value];
-  while (nodes.length) {
-    const node = nodes.pop();
-    if (
-      !isObject(node) ||
-      !isNonemptyString(node.ref) ||
-      !isNonemptyString(node.role) ||
-      !Array.isArray(node.actions) ||
-      !node.actions.every((action) => actionNames.has(action)) ||
-      !Array.isArray(node.children) ||
-      (node.title !== undefined && !isString(node.title)) ||
-      (node.description !== undefined && !isString(node.description)) ||
-      (node.value !== undefined && !isValue(node.value)) ||
-      (node.valueTruncated !== undefined && (node.valueTruncated !== true || !isString(node.value)))
-    )
-      return false;
-    for (const child of node.children) nodes.push(child);
+  if (!isNonemptyString(value)) return false;
+  const ids = new Set<number>();
+  const sections = ["window", "menuBar", "popups"];
+  let section = 0;
+  for (const line of value.split("\n")) {
+    if (line === sections[section]) {
+      if (section === 0 && ids.size > 0) return false;
+      section++;
+      continue;
+    }
+    const match = /^ *(\d+) (\S+)/u.exec(line);
+    if (!match) return false;
+    const id = Number(match[1]);
+    if (!isPositiveInteger(id) || ids.has(id)) return false;
+    ids.add(id);
   }
-  return true;
+  return ids.size > 0 && ids.size <= 96 && (section === 0 || section === sections.length);
 }
 
 function isScreenshot(value: unknown): value is ScreenshotDescriptor {
@@ -429,35 +436,73 @@ function isHelperAccess(result: unknown): result is HelperAccess {
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
-    hasOnlyKeys(result, "instance", "helperPid", "helperProof", "locale", "access") &&
+    hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi", "build") &&
+    (result.sessionApi === undefined || isPositiveInteger(result.sessionApi)) &&
+    (result.build === undefined || isPositiveInteger(result.build)) &&
     isUuid(result.instance) &&
     isPid(result.helperPid) &&
-    !!decodeBase64(result.helperProof) &&
     locales.has(result.locale) &&
     (result.access === undefined || isHelperAccess(result.access)),
   access_status: isHelperAccess,
   open_permission_guide: isHelperAccess,
-  windows: ({ windows }) => Array.isArray(windows) && windows.every(isWindow),
+  windows: ({ windows }) =>
+    Array.isArray(windows) &&
+    windows.every(
+      (w) =>
+        isWindow(w) &&
+        isObject(w) &&
+        (w.ownership === "mine"
+          ? isUuid(w.binding)
+          : (w.ownership === undefined || w.ownership === "free" || w.ownership === "other") &&
+            w.binding === undefined),
+    ),
   bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
-  observe: ({ binding, tree, truncated, refTTLms, screenshot }) =>
+  observe: ({ binding, tree, truncated, screenshot }) =>
     isUuid(binding) &&
     isTree(tree) &&
     typeof truncated === "boolean" &&
-    isPositiveInteger(refTTLms) &&
     (screenshot === undefined || isScreenshot(screenshot)),
-  act: ({ binding, dispatched }) => isUuid(binding) && dispatched === true,
+  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot }) =>
+    isUuid(binding) &&
+    dispatched === true &&
+    isPositiveInteger(completedSteps, 32) &&
+    (tree === undefined
+      ? truncated === undefined && settled === undefined && screenshot === undefined
+      : isTree(tree) &&
+        typeof truncated === "boolean" &&
+        typeof settled === "boolean" &&
+        (screenshot === undefined || isScreenshot(screenshot))),
 };
+
+type WindowMethod = "unbind" | "observe" | "act";
+const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
+  unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding"),
+  observe: (params) =>
+    isObject(params) &&
+    hasOnlyKeys(params, "binding", "element", "screenshot") &&
+    (params.element === undefined || isPositiveInteger(params.element)) &&
+    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
+  act: isAct,
+};
+
+export function sessionParams<M extends WindowMethod>(method: M, input: unknown): RequestParams[M] {
+  if (!isObject(input) || !isId(input.session) || Object.hasOwn(input, "binding"))
+    throw new ComputerUseError("invalid_request");
+  const { session, ...fields } = input;
+  const params = { ...fields, binding: session };
+  if (!windowShapes[method](params)) throw new ComputerUseError("invalid_request");
+  return params as RequestParams[M];
+}
 
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "nonce", "proof", "locale", "includeAccess", "paused") &&
-    !!decodeBase64(params.nonce) &&
-    !!decodeBase64(params.proof) &&
+    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "build") &&
+    (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
+    (params.build === undefined || isPositiveInteger(params.build)) &&
     (params.locale === undefined || isString(params.locale)) &&
-    (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
-    (params.paused === undefined || typeof params.paused === "boolean"),
+    (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&
@@ -470,14 +515,9 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
       hasOnlyKeys(params, "application") &&
       (params.application === undefined || isString(params.application))),
   bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
-  unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding") && isUuid(params.binding),
-  observe: (params) =>
-    isObject(params) &&
-    hasOnlyKeys(params, "binding", "element", "screenshot") &&
-    isUuid(params.binding) &&
-    (params.element === undefined || isNonemptyString(params.element)) &&
-    (params.screenshot === undefined || typeof params.screenshot === "boolean"),
-  act: isAct,
+  unbind: (p) => isObject(p) && isUuid(p.binding) && windowShapes.unbind(p),
+  observe: (p) => isObject(p) && isUuid(p.binding) && windowShapes.observe(p),
+  act: (p) => isObject(p) && isUuid(p.binding) && windowShapes.act(p),
 };
 
 export function requestParams<M extends Method>(method: M, params: unknown): RequestParams[M] {
@@ -507,7 +547,13 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     (isId(id) || id === null) &&
     hasOnlyKeys(message, "v", "id", "ok", "error") &&
     isObject(error) &&
-    hasOnlyKeys(error, "code", "occluder") &&
+    hasOnlyKeys(error, "code", "occluder", "completedSteps") &&
+    (error.completedSteps === undefined ||
+      (method === "act" &&
+        Number.isInteger(error.completedSteps) &&
+        isNumber(error.completedSteps) &&
+        error.completedSteps >= 0 &&
+        error.completedSteps <= 32)) &&
     wireErrors.has(error.code) &&
     (error.occluder === undefined ||
       (method === "act" && error.code === "window_occluded" && isWindowOccluder(error.occluder)))
@@ -521,7 +567,7 @@ export function parseResponse<M extends Method>(message: JsonObject, method?: M)
     method &&
     hasOnlyKeys(message, "v", "id", "ok", "result") &&
     isObject(result) &&
-    (method === "observe" || !Object.hasOwn(result, "screenshot")) &&
+    (method === "observe" || method === "act" || !Object.hasOwn(result, "screenshot")) &&
     resultValidators[method](result)
   ) {
     return message as Response<M>;
@@ -560,38 +606,4 @@ export function checkPng(bytes: Buffer, { width, height }: ScreenshotDescriptor)
   ) {
     throw new ComputerUseError("invalid_frame");
   }
-}
-
-interface HandshakeContext {
-  secret: Buffer;
-  nonce: Buffer;
-  hostPid: number;
-}
-
-type ProofRole = ["host"] | ["helper", helperPid: number, instance: string];
-
-export function createProof(context: HandshakeContext, ...role: ProofRole): string {
-  const { secret, nonce, hostPid } = context;
-  const [name, helperPid, instance] = role;
-  if (
-    secret.length !== 32 ||
-    nonce.length !== 32 ||
-    !isPid(hostPid) ||
-    (name === "helper" && (!isPid(helperPid) || !isUuid(instance)))
-  ) {
-    throw new ComputerUseError("authentication_failed");
-  }
-  const fields = ["rome-computer-use-v1", name, hostPid];
-  const encodedNonce = nonce.toString("base64");
-  if (name === "host") fields.push(encodedNonce);
-  else fields.push(helperPid, encodedNonce, instance);
-  return createHmac("sha256", secret).update(fields.join("\n")).digest("base64");
-}
-
-export function verifyProof(proof: string, context: HandshakeContext, ...role: ProofRole): boolean {
-  const actual = decodeBase64(proof);
-  return (
-    actual !== undefined &&
-    timingSafeEqual(actual, Buffer.from(createProof(context, ...role), "base64"))
-  );
 }

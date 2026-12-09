@@ -64,6 +64,15 @@ final class SessionPermissions: @unchecked Sendable {
         fileprivate let generation: UInt64
         fileprivate let permissions: SessionPermissions
 
+        /// A caller can leave while queued. Only failures from the private socket affect shared permissions.
+        func forward(_ body: Data, caller: (() throws -> Void)?) throws -> (Data, Int)? {
+            guard let child else { return nil }
+            try caller?()
+            try whileCurrent {}
+            do { return try child.execute(body) }
+            catch let failure as Failure { throw permissions.windowFailure(failure, from: self) }
+        }
+
         // The capture lock may already be held. Only the final OS dispatch belongs under socketLock.
         // Admission can stop while a drag still needs its release in this permission generation.
         func whileCurrent<T>(_ dispatch: () throws -> T) throws -> T {
@@ -98,7 +107,9 @@ final class SessionPermissions: @unchecked Sendable {
     private var revision = 1
     private var deadline: DispatchTime = .distantFuture
     private var timer: DispatchSourceTimer?
-    private var waiter: (([String: Any]) throws -> Void)?
+    private var started = false
+    // One outstanding watch per connection, keyed by the connection's ID.
+    private var waiters: [UInt64: ([String: Any]) throws -> Void] = [:]
 
     init(checks: PermissionChecks, locale: HelperLocale, mayOpenGuide: Bool, live: @escaping @Sendable () throws -> Void,
          handoff: @escaping @Sendable () throws -> ExecutionHandoff, clearBindings: @escaping @Sendable () -> Void = {},
@@ -112,9 +123,12 @@ final class SessionPermissions: @unchecked Sendable {
         self.end = end
     }
 
+    /// Checks the grants for the first host and returns the current snapshot to any later one.
     func start() throws -> [String: Any] {
         try queue.sync {
             try live()
+            guard !started else { return result }
+            started = true
             setMissing(checks.missing())
             if !missing.isEmpty {
                 deadline = .now() + .seconds(300)
@@ -241,7 +255,7 @@ final class SessionPermissions: @unchecked Sendable {
         }
     }
 
-    func respond(_ request: Request, on connection: Connection) throws {
+    func respond(_ request: Request, on connection: Connection, watcher: UInt64 = 0) throws {
         try queue.sync {
             try live()
             if request.method == "open_permission_guide" {
@@ -254,8 +268,8 @@ final class SessionPermissions: @unchecked Sendable {
             } else if let after = request.params?.afterRevision {
                 guard after > 0, after <= revision else { throw Failure("invalid_request") }
                 if after == revision {
-                    guard waiter == nil else { throw Failure("busy") }
-                    waiter = { try connection.send(Wire.reply(request.id, result: $0)) }
+                    guard waiters[watcher] == nil else { throw Failure("invalid_request") }
+                    waiters[watcher] = { try connection.send(Wire.reply(request.id, result: $0)) }
                     return
                 }
             }
@@ -270,8 +284,15 @@ final class SessionPermissions: @unchecked Sendable {
 
     private func changed() throws {
         revision += 1
-        defer { waiter = nil }
-        try waiter?(result)
+        let current = waiters
+        waiters.removeAll()
+        // A watcher's own connection may have closed. Every other watcher still hears the change.
+        for waiter in current.values { try? waiter(result) }
+        try live()
+    }
+
+    func dropWatch(_ watcher: UInt64) {
+        queue.async { self.waiters[watcher] = nil }
     }
 
     private func refresh() {
@@ -359,7 +380,7 @@ final class SessionPermissions: @unchecked Sendable {
         released?.stop()
         queue.sync {
             timer?.cancel()
-            waiter = nil
+            waiters.removeAll()
         }
     }
 }
