@@ -475,7 +475,7 @@ that crossed the final check can still reach its destination.
 | `capture_ended` | A capture ended while this call ran. Every binding stays, and its next call starts its capture again. |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `desktop_disabled` | Compile-only helper |
-| `security_prompt_active` | A macOS authentication prompt blocks window access until the person resolves it |
+| `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |

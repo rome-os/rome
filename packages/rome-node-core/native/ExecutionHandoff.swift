@@ -277,9 +277,7 @@ final class ExecutionHandoff: Sendable {
         let accessWatchdog = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         accessWatchdog.setEventHandler {
             guard PermissionChecks.system.missing().isEmpty else { channel.end(); return }
-            if admission.needsAccessCheck {
-                do { try check() } catch { channel.end() }
-            }
+            do { try admission.checkAccessWhileInUse(check) } catch { channel.end() }
         }
         accessWatchdog.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1))
         accessWatchdog.resume()

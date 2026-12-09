@@ -563,7 +563,7 @@ final class HelperHub: @unchecked Sendable {
         guard desktop != nil || permissions != nil else { return }
         do {
             if let permissions, try !permissions.checkLocalAccess() { return }
-            if desktop != nil, admission.needsAccessCheck { try access.check() }
+            if desktop != nil { try admission.checkAccessWhileInUse { try access.check() } }
         } catch let failure as Failure where permissions != nil && failure.missingPermission != nil {
             _ = permissions?.windowFailure(failure, from: nil)
         } catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }

@@ -3898,6 +3898,9 @@ final class SelfTest {
         private var inputs = 0
         // Only the worker reads or writes the remaining fields.
         private var windowOf: [String: CGWindowID] = [:]
+        var consoleFailure: Failure?
+        func checkAccess() throws { try DesktopAccess.require(trusted: true, console: consoleFailure) }
+
         var holdAction: DispatchSemaphore?
         /// Signals once a held act has started its capture and waits.
         let holding = DispatchSemaphore(value: 0)
@@ -3990,6 +3993,7 @@ final class SelfTest {
                         throw Failure("binding_not_found")
                     }
                     if request.method == "act" {
+                        try checkAccess()
                         let value = try resume(id)
                         if let hold = holdAction {
                             holdAction = nil
@@ -4032,7 +4036,7 @@ final class SelfTest {
         }
         func connect() throws -> Int32 {
             let fd = try sessionSocket(path)
-            let hello = try rpc(fd, "hello", ["sessionApi": 5])
+            let hello = try rpc(fd, "hello", ["sessionApi": 5, "build": 9])
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
         }
@@ -4072,6 +4076,24 @@ final class SelfTest {
                    "a host cannot act through another host's session")
         try expect(rpc(first, "act", ["binding": mine, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "different windows run for different hosts")
+
+        let pressDuringPrompt: [[String: String]] = [["type": "key_press", "key": "a"]]
+        let action: [String: Any] = ["binding": mine, "steps": pressDuringPrompt]
+        let inputsBeforePrompt = windows.inputCount
+        try worker.sync {
+            windows.consoleFailure = Failure("security_prompt_active")
+            var checked = false
+            let keptRunning: Void? = try? admission.checkAccessWhileInUse {
+                checked = true
+                try windows.checkAccess()
+            }
+            try expect(checked && keptRunning != nil, "a password prompt keeps the watchdog running with a window bound")
+        }
+        try expect(code(rpc(first, "act", action)) == "security_prompt_active" && windows.inputCount == inputsBeforePrompt,
+                   "the prompt refuses input on the bound window")
+        worker.sync { windows.consoleFailure = nil }
+        try expect(rpc(first, "act", action)["ok"] as? Bool == true && windows.inputCount == inputsBeforePrompt + 1,
+                   "the same binding sends input once the password prompt clears")
 
         close(first)
         try expect(waitFor { worker.sync { windows.bindingCount } == 1 }, "a closed host releases its own session")

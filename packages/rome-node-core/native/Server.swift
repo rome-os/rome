@@ -32,6 +32,15 @@ final class Admission: @unchecked Sendable {
     }
 
     var needsAccessCheck: Bool { lock.withLock { reason == nil && (active > 0 || hasBinding) } }
+    func checkAccessWhileInUse(_ checkAccess: () throws -> Void) throws {
+        guard needsAccessCheck else { return }
+        do { try checkAccess() }
+        catch let failure as Failure where failure.code == "security_prompt_active" {
+            // Window calls still check the prompt before sending input. Keep their bindings until it clears.
+            return
+        }
+    }
+
     /** No window call runs or waits and no window is bound. */
     var idle: Bool { lock.withLock { active == 0 && !hasBinding } }
 
