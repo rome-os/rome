@@ -126,8 +126,8 @@ exits, sends `session_stopped` or misses a hard deadline, the running call
 reports `interrupted` and the host connection's sessions end. Later calls on
 those IDs report `stale`.
 
-Stopping a turn does not end its sessions. A later turn of the same chat can
-reuse a session. Unbind it when done. The Rome Node and Rome Mac app hosts
+Stopping a turn does not end its sessions. A later turn can reuse a session.
+Unbind it when done. The Rome Node and Rome Mac app hosts
 release a session after three minutes without a bind, observe or act on it.
 Same-UID clients connected directly to the native socket can hold a binding
 past three minutes of inactivity. The helper releases a client's bindings when
@@ -261,7 +261,7 @@ known. Window titles stay private.
 | --- | --- | --- |
 | `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
-| `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` or `other`) and a `binding` UUID for `mine` |
+| `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
 | `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
@@ -277,12 +277,12 @@ The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. A window ID has at most
-one active binding in the helper. Binding it again as the same owner on the
-same connection returns the existing binding. Another owner gets `window_in_use`.
+one active binding in the helper. Binding it again on the same connection
+returns the existing binding. Another connection gets `window_in_use`.
 Bindings for different windows keep separate element numbers and capture streams.
 `unbind` releases the named binding and stops its stream. A later bind of
 that window returns a fresh UUID. A call with a missing or inactive binding
-can return `binding_unavailable`. Using another owner's binding returns
+can return `binding_unavailable`. Using another connection's binding returns
 `binding_not_found`.
 
 The `tree` is an indented string with `window`, `menuBar` and `popups` sections

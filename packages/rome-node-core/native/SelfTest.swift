@@ -3680,8 +3680,8 @@ final class SelfTest {
             let (length, _) = try Wire.lengths(header, request: false)
             return try decode(header + readBytes(fd, count: length)).0
         }
-        func rpc(_ fd: Int32, _ method: String, _ params: [String: Any] = [:], owner: String = "chat") throws -> [String: Any] {
-            try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params, "owner": owner]))
+        func rpc(_ fd: Int32, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
+            try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params]))
             let answer = try reply(fd)
             try expect(answer["id"] as? String == method, "\(method) reply matches its request")
             return answer
@@ -3726,8 +3726,6 @@ final class SelfTest {
         let windows = try require(fake, "fake windows")
         let mine = try binding(rpc(first, "bind", ["window": 1]))
         try expect(code(rpc(second, "bind", ["window": 1])) == "window_in_use", "a window is exclusive across hosts")
-        try expect(code(rpc(second, "bind", ["window": 1], owner: "other")) == "window_in_use",
-                   "another chat of another host cannot take the window either")
         let theirs = try binding(rpc(second, "bind", ["window": 2]))
         try expect(try binding(rpc(first, "bind", ["window": 1])) == mine, "binding the same window again returns its session")
         try expect(code(rpc(second, "act", ["binding": mine, "steps": [["type": "key_press", "key": "a"]]])) == "binding_not_found",
@@ -3735,8 +3733,6 @@ final class SelfTest {
         try expect(rpc(first, "act", ["binding": mine, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "different windows run for different hosts")
 
-        try expect(code(rpc(first, "unbind", ["binding": mine], owner: "other")) == "binding_not_found",
-                   "refusing another chat on the same connection preserves the owner's cleanup")
         close(first)
         try expect(waitFor { worker.sync { windows.bindingCount } == 1 }, "a closed host releases its own session")
         try expect(windows.released() == ["1"], "only the closed host's window is released")
@@ -3747,7 +3743,7 @@ final class SelfTest {
         // A host that leaves while its bind runs gets nothing: its window is released at once.
         let late = try connect()
         worker.sync { windows.bindDelay = 300_000 }
-        try sendBytes(late, Wire.frame(["v": 1, "id": "bind", "method": "bind", "params": ["window": 3], "owner": "chat"]))
+        try sendBytes(late, Wire.frame(["v": 1, "id": "bind", "method": "bind", "params": ["window": 3]]))
         usleep(50_000)
         close(late)
         var undone: [String] = []
@@ -3758,8 +3754,6 @@ final class SelfTest {
         let idle = try connect()
         let other = try connect()
         let fresh = try binding(rpc(other, "bind", ["window": 4]))
-        try expect(code(rpc(other, "unbind", ["binding": fresh], owner: "other")) == "binding_not_found",
-                   "another chat cannot release this host's session")
         let idleBinding = try binding(rpc(idle, "bind", ["window": 6]))
         let press = [["type": "key_press", "key": "a"]]
         func act(_ fd: Int32, _ session: String) throws -> Bool { try rpc(fd, "act", ["binding": session, "steps": press])["ok"] as? Bool == true }
@@ -3778,7 +3772,7 @@ final class SelfTest {
         // Stop Sharing while a call runs: only that call is interrupted.
         let held = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = held }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "running", "method": "act", "owner": "chat",
+        try sendBytes(other, Wire.frame(["v": 1, "id": "running", "method": "act",
                                          "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply(other)["event"] as? String == "started", "the act runs on the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
@@ -3802,7 +3796,7 @@ final class SelfTest {
         let inputs = windows.inputCount
         let claimed = DispatchSemaphore(value: 0)
         worker.sync { windows.holdBeforeServe = claimed }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "claimed", "method": "act", "owner": "chat",
+        try sendBytes(other, Wire.frame(["v": 1, "id": "claimed", "method": "act",
                                          "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply(other)["event"] as? String == "started", "the worker takes the act")
         try expect(windows.waitingBeforeServe.wait(timeout: .now() + .seconds(2)) == .success,
@@ -3818,16 +3812,16 @@ final class SelfTest {
         try expect(windows.inputCount == inputs + 3, "each of those calls sends its input")
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act", "owner": "chat",
+        try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act",
                                          "params": ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]],
                                          "queueWaitMs": 2_000]))
         try expect(try reply(other)["event"] as? String == "started", "the other host's act owns the worker")
         func queue(_ fd: Int32, _ id: String, _ wait: Int, window: Int) throws {
-            try sendBytes(fd, Wire.frame(["v": 1, "id": id, "method": "bind", "owner": "chat",
+            try sendBytes(fd, Wire.frame(["v": 1, "id": id, "method": "bind",
                                           "params": ["window": window], "queueWaitMs": wait]))
             _ = try rpc(fd, "status")
         }
-        try sendBytes(second, Wire.frame(["v": 1, "id": "budget", "method": "act", "owner": "chat",
+        try sendBytes(second, Wire.frame(["v": 1, "id": "budget", "method": "act",
                                           "params": ["binding": theirs, "steps": press], "queueWaitMs": 2_000, "budgetMs": 2_000]))
         _ = try rpc(second, "status")
         try queue(idle, "expires", 100, window: 5)

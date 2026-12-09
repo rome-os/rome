@@ -98,11 +98,6 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private struct Owner: Equatable {
-        let link: UInt64
-        let owner: String
-    }
-
     let listener: Listener
     let admission: Admission
     let instance = UUID().uuidString
@@ -122,9 +117,10 @@ final class HelperHub: @unchecked Sendable {
     private var links: [UInt64: Link] = [:]
     private var pending = 0
     private var lastID: UInt64 = 0
-    private var bound: [String: Owner] = [:]
+    /// The connection that holds each binding.
+    private var bound: [String: UInt64] = [:]
     // Bindings of closed connections that the window worker has not confirmed released yet.
-    private var orphaned: [String: Owner] = [:]
+    private var orphaned: [String: UInt64] = [:]
     private var retiring = false
     private let threads = DispatchGroup()
 
@@ -342,7 +338,7 @@ final class HelperHub: @unchecked Sendable {
                     guard windowCalls else { throw Failure("desktop_disabled") }
                     try link.live()
                     try request.validateWindowFields()
-                    let scoped = try scope(body, owner: "\(link.id):\(request.owner ?? "")")
+                    let scoped = try scope(body, owner: String(link.id))
                     try admission.begin()
                     enqueue(scoped, request: request, from: link, execution: execution)
                 default:
@@ -443,7 +439,7 @@ final class HelperHub: @unchecked Sendable {
         }
         defer { admission.finish(hasBinding: lock.withLock { !bound.isEmpty || !orphaned.isEmpty }) }
         do {
-            let owner = Owner(link: link.id, owner: request.owner ?? "")
+            let owner = link.id
             try lock.withLock {
                 if let binding = request.params?.binding, let held = bound[binding], held != owner {
                     throw Failure("binding_not_found")
@@ -469,7 +465,7 @@ final class HelperHub: @unchecked Sendable {
         let ok = reply?["ok"] as? Bool == true
         let binding = ok ? (reply?["result"] as? [String: Any])?["binding"] as? String : request.params?.binding
         let code = (reply?["error"] as? [String: Any])?["code"] as? String
-        let owner = Owner(link: link.id, owner: request.owner ?? "")
+        let owner = link.id
         return lock.withLock {
             guard links[link.id] === link else { return ok && request.method == "bind" ? binding : nil }
             if count == 0 {
@@ -498,11 +494,11 @@ final class HelperHub: @unchecked Sendable {
         for (binding, owner) in pending {
             do {
                 let body = try JSONSerialization.data(withJSONObject: [
-                    "v": 1, "id": "release", "method": "release", "params": ["binding": binding], "owner": owner.owner,
+                    "v": 1, "id": "release", "method": "release", "params": ["binding": binding], "owner": String(owner),
                 ] as [String: Any])
                 if let forwarded = try execution?.forward(body, caller: nil) { count = forwarded.1 }
                 else {
-                    windows.release(binding: binding, owner: owner.owner)
+                    windows.release(binding: binding, owner: String(owner))
                     count = windows.bindingCount
                 }
             } catch { continue }
@@ -518,7 +514,7 @@ final class HelperHub: @unchecked Sendable {
             // A stopped helper ends every connection itself, after its local stop notice.
             guard admission.stopReason == nil, links[link.id] === link else { return nil }
             links[link.id] = nil
-            let owned = bound.filter { $0.value.link == link.id }
+            let owned = bound.filter { $0.value == link.id }
             for (binding, owner) in owned {
                 bound[binding] = nil
                 orphaned[binding] = owner

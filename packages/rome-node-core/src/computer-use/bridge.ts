@@ -22,7 +22,6 @@ const MAX_QUEUE_WAIT_MS = 60_000;
 const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {
-  owner?: string;
   timeoutMs?: number;
   /** Reports the caller's deadline while the request still waits for its reply or disconnect. */
   onTimeout?: (error: ComputerUseError) => void;
@@ -381,7 +380,6 @@ export class ComputerUseBridge {
         includeOccluder: true,
         budgetMs: options?.budgetMs ?? Math.max(1, timeoutMs - 500),
       }),
-      ...(options?.owner && { owner: options.owner }),
     });
     const unanswered = (error: ComputerUseError) =>
       method === "act" ? new ComputerUseError("action_outcome_unknown", { cause: error }) : error;

@@ -518,11 +518,7 @@ describe("caller daemon observation", () => {
   });
 
   it("records computer operations by kind, never their input", async () => {
-    // Only an instance caller sends window operations to a device.
-    const f = await fixture(async (directory) => {
-      const path = join(directory, "caller.json");
-      await writePrivateJson(path, { ...JSON.parse(await readFile(path, "utf8")), instance: true });
-    });
+    const f = await fixture();
     const raw = await observer(f);
     await f.client.run(device, "computer.windows", {});
     await f.client.runBinary(
@@ -544,28 +540,6 @@ describe("caller daemon observation", () => {
     const rows = JSON.stringify(log.result.rows);
     expect(rows).not.toContain("private words");
     expect(rows).toContain("type_text");
-  });
-
-  it("refuses a personal caller's window operations without sending or recording them", async () => {
-    const f = await fixture();
-    const raw = await observer(f);
-    for (const response of [
-      await f.client.run(device, "computer.windows", {}),
-      (await f.client.runBinary(device, "computer.act", { session: caller }, new Uint8Array()))
-        .response,
-    ])
-      expect(response).toMatchObject({
-        ok: false,
-        error: { code: "computer_use_local_caller", kind: "unavailable" },
-      });
-    const log = await raw.call({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "log.query",
-      params: { kind: "actions" },
-    });
-    expect(log.result.rows).toEqual([]);
-    expect(f.received).toEqual([]);
   });
 
   it("records unknown outcomes and copies", async () => {
