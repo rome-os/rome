@@ -299,8 +299,14 @@ final class ExecutionHandoff: Sendable {
                 let frame: Data
                 var permissionFailure = false
                 do {
-                    try checkAccess(access)
-                    frame = try windows.response(to: request)
+                    if request.method == "release" {
+                        // A closed host's binding goes even while access or a capture end refuses window calls.
+                        windows.release(binding: request.params?.binding ?? "", owner: request.owner)
+                        frame = try Wire.reply(request.id, result: [:])
+                    } else {
+                        try checkAccess(access)
+                        frame = try windows.response(to: request)
+                    }
                 } catch let failure as Failure where failure.code == "console_unavailable" {
                     throw failure
                 } catch {

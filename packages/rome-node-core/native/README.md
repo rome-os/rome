@@ -118,7 +118,9 @@ web UI, use **Allow remote execution**. While a session's capture runs,
 macOS shows its capture indicator. Choosing **Stop Sharing**, or any other
 capture end, stops every capture in the shared helper. The window call
 running at that moment answers `capture_ended`, which the host reports as
-`interrupted`. Every binding stays. The next `bind`, `observe` or `act` on a
+`interrupted`. A call runs from the moment the window worker takes it, before
+its host hears `started`. An `unbind` that has released its binding answers
+success. Every binding stays. The next `bind`, `observe` or `act` on a
 binding starts its capture again in a fresh capture group before it reads or
 acts. A binding that no call used meanwhile gets no refusal. If the helper
 exits or misses a hard deadline, the running call reports `interrupted` and
@@ -129,8 +131,8 @@ reuse a session. Unbind it when done. The Rome Node and Rome Mac app hosts
 release a session after three minutes without a bind, observe or act on it.
 Same-UID clients connected directly to the native socket can hold a binding
 past three minutes of inactivity. The helper releases a client's bindings when
-it disconnects. For an idle exit, the helper waits until all connections,
-pending calls and bindings are gone.
+it disconnects, even while a capture end is under way. For an idle exit, the
+helper waits until all connections, pending calls and bindings are gone.
 
 ### System permissions
 

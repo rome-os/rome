@@ -53,6 +53,9 @@ protocol WindowWorker: AnyObject {
     var bindingCount: Int { get }
     func stopAll()
     func respond(to request: Request, execution: SessionPermissions.Execution?, caller: (() throws -> Void)?) throws -> Data
+    /// Releases a binding of a closed connection, even while a capture end seals the group.
+    /// Does nothing when the binding is gone or another owner holds it.
+    func release(binding: String, owner: String?)
 }
 
 extension Windows: WindowWorker {
@@ -120,6 +123,8 @@ final class HelperHub: @unchecked Sendable {
     private var pending = 0
     private var lastID: UInt64 = 0
     private var bound: [String: Owner] = [:]
+    // Bindings of closed connections that the window worker has not confirmed released yet.
+    private var orphaned: [String: Owner] = [:]
     private var retiring = false
     private let threads = DispatchGroup()
 
@@ -162,7 +167,8 @@ final class HelperHub: @unchecked Sendable {
                 continue
             }
             let (empty, retire) = lock.withLock {
-                (links.isEmpty && pending == 0 && bound.isEmpty, retiring && pending == 0 && bound.isEmpty)
+                let unbound = bound.isEmpty && orphaned.isEmpty
+                return (links.isEmpty && pending == 0 && unbound, retiring && pending == 0 && unbound)
             }
             let idle = admission.idle
             if retire && idle {
@@ -348,15 +354,24 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    /// Stamps a window call with its connection-scoped owner.
+    /// Stamps a window call with its connection-scoped owner. Only the worker sets `startedAt`.
     private func scope(_ body: Data, owner: String) throws -> Data {
         guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw Failure("invalid_request")
         }
         object["owner"] = owner
+        object["startedAt"] = nil
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped
+    }
+
+    /// Stamps a window call with the moment the worker takes it. A capture end after that
+    /// moment interrupts the call, whether it runs here or in the approved process.
+    private func claimed(_ body: Data) -> Data {
+        guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return body }
+        object["startedAt"] = ProcessInfo.processInfo.systemUptime
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? body
     }
 
     // MARK: - The window worker
@@ -376,7 +391,7 @@ final class HelperHub: @unchecked Sendable {
 
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?) {
         guard let wait = request.queueWaitMs else {
-            worker.async { [self] in perform(body, from: link, execution: execution) }
+            worker.async { [self] in perform(claimed(body), from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
@@ -392,6 +407,8 @@ final class HelperHub: @unchecked Sendable {
             timer.cancel()
             guard slot.claim() else { admission.finish(); return }
             guard DispatchTime.now() < deadline else { refuse(); admission.finish(); return }
+            // The call runs from here, before its host hears `started`.
+            let body = claimed(body)
             do {
                 try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
             } catch { admission.finish(); return }
@@ -412,11 +429,12 @@ final class HelperHub: @unchecked Sendable {
     }
 
     private func perform(_ body: Data, from link: Link, execution: SessionPermissions.Execution?) {
+        releaseOrphans()
         guard let request = try? Wire.request(body) else {
             admission.finish(hasBinding: windows.bindingCount != 0)
             return
         }
-        defer { admission.finish(hasBinding: lock.withLock { !bound.isEmpty }) }
+        defer { admission.finish(hasBinding: lock.withLock { !bound.isEmpty || !orphaned.isEmpty }) }
         do {
             let owner = Owner(link: link.id, owner: request.owner ?? "")
             try lock.withLock {
@@ -425,7 +443,10 @@ final class HelperHub: @unchecked Sendable {
                 }
             }
             let (response, count) = try execute(body, execution: execution, caller: link.live)
-            if let late = deliver(request, response: response, count: count, from: link) { release(late, owner: owner) }
+            if let late = deliver(request, response: response, count: count, from: link) {
+                lock.withLock { orphaned[late] = owner }
+                releaseOrphans()
+            }
         } catch {
             let reason = error as? Failure ?? Failure("internal_error")
             try? link.connection.send(Wire.failure(request, reason))
@@ -444,7 +465,10 @@ final class HelperHub: @unchecked Sendable {
         let owner = Owner(link: link.id, owner: request.owner ?? "")
         return lock.withLock {
             guard links[link.id] === link else { return ok && request.method == "bind" ? binding : nil }
-            if count == 0 { bound.removeAll() }
+            if count == 0 {
+                bound.removeAll()
+                orphaned.removeAll()
+            }
             if let binding, ok && request.method == "bind" {
                 bound[binding] = owner
             } else if let binding, bound[binding] == owner && ((ok && request.method == "unbind") ||
@@ -456,43 +480,59 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private func release(_ binding: String, owner: Owner) {
-        lock.withLock {
-            if bound[binding] == owner { bound[binding] = nil }
-        }
-        guard let body = try? JSONSerialization.data(withJSONObject: [
-            "v": 1, "id": "release", "method": "unbind", "params": ["binding": binding], "owner": owner.owner,
-        ] as [String: Any]) else { return }
+    /// Releases the bindings of closed connections on the window worker that holds them, even
+    /// while a capture end seals the group. A binding stays recorded until that worker confirms
+    /// the release, and the next window call retries one that failed.
+    private func releaseOrphans() {
+        let pending = lock.withLock { orphaned }
+        guard !pending.isEmpty else { return }
         let execution = try? lock.withLock({ permissions })?.execution(for: "unbind")
-        let count = (try? execute(body, execution: execution, caller: nil))?.1 ?? windows.bindingCount
-        admission.updateBindings(count != 0)
+        var count = windows.bindingCount
+        for (binding, owner) in pending {
+            do {
+                let body = try JSONSerialization.data(withJSONObject: [
+                    "v": 1, "id": "release", "method": "release", "params": ["binding": binding], "owner": owner.owner,
+                ] as [String: Any])
+                if let forwarded = try execution?.forward(body, caller: nil) { count = forwarded.1 }
+                else {
+                    windows.release(binding: binding, owner: owner.owner)
+                    count = windows.bindingCount
+                }
+            } catch { continue }
+            lock.withLock { if orphaned[binding] == owner { orphaned[binding] = nil } }
+        }
+        admission.updateBindings(count != 0 || lock.withLock { !orphaned.isEmpty })
     }
 
     // MARK: - Connections and sessions ending
 
     private func ended(_ link: Link) {
-        let released: [(String, Owner)]? = lock.withLock {
+        let released: Bool? = lock.withLock {
             // A stopped helper ends every connection itself, after its local stop notice.
             guard admission.stopReason == nil, links[link.id] === link else { return nil }
             links[link.id] = nil
             let owned = bound.filter { $0.value.link == link.id }
-            for (binding, _) in owned { bound[binding] = nil }
-            return owned.map { ($0.key, $0.value) }
+            for (binding, owner) in owned {
+                bound[binding] = nil
+                orphaned[binding] = owner
+            }
+            return !owned.isEmpty
         }
         guard let released else { return }
         lock.withLock { permissions }?.dropWatch(link.id)
         link.connection.end()
-        guard !released.isEmpty else { return }
-        worker.async { [self] in
-            for (binding, owner) in released { release(binding, owner: owner) }
-        }
+        guard released else { return }
+        worker.async { [self] in releaseOrphans() }
     }
 
     private func clearBindings() {
         worker.async { [self] in
             windows.stopAll()
             admission.updateBindings(false)
-            lock.withLock { bound.removeAll() }
+            lock.withLock {
+                bound.removeAll()
+                orphaned.removeAll()
+            }
         }
     }
 

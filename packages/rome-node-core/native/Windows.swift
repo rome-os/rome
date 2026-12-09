@@ -367,6 +367,15 @@ func validBounds(_ bounds: CGRect) -> Bool {
         [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, bounds.size.width, bounds.size.height].allSatisfy(\.isFinite)
 }
 
+/// Stands in for a stream that a capture end stopped, so the binding's next read or action
+/// starts a new one.
+struct StoppedCapture: ControlCapture {
+    var isActive: Bool { false }
+    func start(check: () throws -> Void) throws { throw Failure("capture_failed") }
+    func whileActive<T>(_ body: () throws -> T) throws -> T { throw Failure("binding_unavailable") }
+    func stop() {}
+}
+
 // The window worker owns both indexes. Capture delegates invalidate their stream
 // before they enqueue cleanup, so a queued operation cannot use an ended stream.
 // A binding outlives its capture: after a capture end, the next read or action on
@@ -380,8 +389,18 @@ final class WindowBindings<Context> {
         var context: Context
     }
 
+    /// What one window request produced. `created` names a binding the request opened, and
+    /// `released` marks an unbind that committed.
+    struct Reply {
+        let frame: Data
+        var created: String?
+        var released = false
+    }
+
     private var bindings: [String: Binding] = [:]
     private var owners: [CGWindowID: String] = [:]
+    // The system uptime of the latest capture end whose group this registry replaced.
+    private var lastEnd = -TimeInterval.infinity
     let pointer: any PointerOverlayControlling
 
     init(pointer: any PointerOverlayControlling = VirtualPointer()) { self.pointer = pointer }
@@ -390,6 +409,34 @@ final class WindowBindings<Context> {
     var count: Int { bindings.count }
     var contexts: [Context] { bindings.values.map(\.context) }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
+
+    /// Runs one window request that its worker claimed at `startedAt`, in system uptime.
+    ///
+    /// A capture end after `startedAt` interrupts the request with `capture_ended`: before any
+    /// window code when the end came while the request waited, and otherwise at whichever exit
+    /// it reaches, keeping its completed steps. A missing permission keeps its own code. A
+    /// capture end before `startedAt` only stops the captures, and the request runs. A
+    /// committed unbind answers success whatever ends after it. A bind whose reply cannot go
+    /// out is undone, because its caller never learns the binding.
+    func serve(startedAt: TimeInterval, _ request: () throws -> Reply) throws -> Data {
+        clearEndedCaptures()
+        guard lastEnd < startedAt else { throw Failure("capture_ended") }
+        let reply: Reply
+        do { reply = try request() }
+        catch let failure as Failure where failure.missingPermission == nil && (lastEnd >= startedAt || captures.ended) {
+            var ended = Failure("capture_ended")
+            ended.completedSteps = failure.completedSteps
+            throw ended
+        }
+        if reply.released { return reply.frame }
+        let group = captures
+        if group.ended {
+            group.waitForNotification()
+            if let created = reply.created { remove(created) }
+            throw Failure("capture_ended")
+        }
+        return reply.frame
+    }
 
     func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
         guard let id = owners[window] else { return nil }
@@ -491,35 +538,61 @@ final class WindowBindings<Context> {
         }
     }
 
+    /// Releases the binding at one point under the group's dispatch lock. A capture end that
+    /// seals the group first keeps the binding and answers `capture_ended`. Once released, a
+    /// later capture end cannot bring the binding back.
     func unbind(_ id: String) throws {
-        try captures.whileRunning {}
-        guard bindings[id] != nil else { throw Failure("binding_not_found") }
+        let value = try captures.whileRunning { () throws -> Binding in
+            guard let value = detach(id) else { throw Failure("binding_not_found") }
+            return value
+        }
+        stop(value)
+    }
+
+    /// Releases a binding of a closed connection, even while a capture end seals the group.
+    /// Does nothing when the binding is gone or another owner holds it, so a retry is safe.
+    func release(_ id: String, owner: String?) {
+        guard let value = bindings[id], value.owner == owner else { return }
         remove(id)
     }
 
     func remove(_ id: String) {
-        guard let value = bindings.removeValue(forKey: id) else { return }
+        if let value = detach(id) { stop(value) }
+    }
+
+    private func detach(_ id: String) -> Binding? {
+        guard let value = bindings.removeValue(forKey: id) else { return nil }
         owners.removeValue(forKey: value.window)
         captures.release(id)
-        pointer.hide(binding: id)
+        return value
+    }
+
+    private func stop(_ value: Binding) {
+        pointer.hide(binding: value.id)
         value.capture.stop()
     }
 
-    /// After a capture end, stops every capture and opens a fresh group. Every binding stays.
-    /// A request that starts after the end calls this first, so only the request that was
-    /// running when the capture ended is interrupted.
+    /// After a capture end, stops every capture and opens a fresh group. Every binding stays,
+    /// holding a `StoppedCapture`, so its next read or action starts a new capture.
     func clearEndedCaptures() {
         let group = captures
-        guard group.ended else { return }
+        guard let endedAt = group.endedAt else { return }
         group.waitForNotification()
         guard captures === group else { return }
+        lastEnd = max(lastEnd, endedAt)
         pointer.hideAll()
         for value in bindings.values { group.release(value.id) }
-        for value in bindings.values { value.capture.stop() }
+        // The stream whose end sealed the group can still be clearing its frame on its delegate
+        // queue. A binding that kept that stream could pass for running until it finishes.
+        for id in Array(bindings.keys) {
+            bindings[id]?.capture.stop()
+            bindings[id]?.capture = StoppedCapture()
+        }
         captures = CaptureGroup()
     }
 
     func stopAll() {
+        if let endedAt = captures.endedAt { lastEnd = max(lastEnd, endedAt) }
         let previous = bindings
         bindings.removeAll()
         owners.removeAll()
@@ -572,17 +645,17 @@ final class Windows: @unchecked Sendable {
 
     func stopAll() { bindings.stopAll() }
 
-    /// Answers one window request. A request that starts after a capture end first stops the
-    /// remaining captures. A request running when a capture ends answers `capture_ended`, and its
-    /// session stays bound.
+    func release(binding id: String, owner: String?) { bindings.release(id, owner: owner) }
+
+    /// Answers one window request that its worker claimed at `request.startedAt`. Which capture
+    /// end interrupts it with `capture_ended` follows `WindowBindings.serve`, and its session stays bound.
     func response(to request: Request) throws -> Data {
         try request.validateWindowFields()
-        bindings.clearEndedCaptures()
         let args = request.params
-        var result: [String: Any] = [:]
-        var image: Wire.Image?
-        var created: String?
-        do {
+        return try bindings.serve(startedAt: request.startedAt ?? ProcessInfo.processInfo.systemUptime) {
+            var result: [String: Any] = [:]
+            var image: Wire.Image?
+            var created: String?
             switch request.method {
             case "windows": result = try list(application: args?.application, owner: request.owner)
             case "bind":
@@ -591,7 +664,7 @@ final class Windows: @unchecked Sendable {
             case "unbind":
                 guard let id = args?.binding else { throw Failure("invalid_request") }
                 try requireOwner(request.owner, binding: id)
-                result = try unbind(id)
+                return .init(frame: try Wire.reply(request.id, result: unbind(id)), released: true)
             case "observe":
                 guard let id = args?.binding else { throw Failure("invalid_request") }
                 try requireOwner(request.owner, binding: id)
@@ -602,28 +675,7 @@ final class Windows: @unchecked Sendable {
                 (result, image) = try batch(id, steps: steps, observe: args.observe, budgetMs: request.budgetMs ?? 9_500)
             default: throw Failure("method_unavailable")
             }
-        } catch let failure as Failure where failure.code == "binding_unavailable" && bindings.captures.ended {
-            // A capture end clears the frame after it seals the group, so a frame check can lose the race.
-            var ended = Failure("capture_ended")
-            ended.completedSteps = failure.completedSteps
-            throw ended
-        }
-        let frame = try Wire.reply(request.id, result: result, image: image)
-        do { try whileCaptureRunning {} }
-        catch {
-            // The caller never learns this session's ID, so it must not hold the window.
-            if let created { bindings.remove(created) }
-            throw error
-        }
-        return frame
-    }
-
-    private func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T {
-        let group = bindings.captures
-        do { return try group.whileRunning(body) }
-        catch let failure as Failure where failure.code == "capture_ended" {
-            group.waitForNotification()
-            throw failure
+            return .init(frame: try Wire.reply(request.id, result: result, image: image), created: created)
         }
     }
 

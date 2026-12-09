@@ -1140,9 +1140,9 @@ Unbind the window when done.
 
 While a session's capture runs, macOS shows its capture indicator. **Stop
 Sharing** there stops the captures. The call running at that moment answers
-`interrupted` with `details.code` set to `capture_ended`. Every session stays,
-and the next call on any session starts its capture again, so the indicator
-comes back.
+`interrupted` with `details.code` set to `capture_ended`. A call runs from the
+moment the Mac takes it from its queue. Every session stays, and the next call
+on any session starts its capture again, so the indicator comes back.
 
 A refusal carries `error.kind`, a message and a specific code in `error.details.code`.
 

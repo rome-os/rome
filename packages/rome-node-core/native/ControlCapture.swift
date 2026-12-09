@@ -17,8 +17,11 @@ final class CaptureGroup: @unchecked Sendable {
     private var members = Set<String>()
     private let notification = DispatchGroup()
     private var interrupted = false
+    private var sealedAt = TimeInterval.infinity
 
     var ended: Bool { state.withLock { interrupted } }
+    /// The system uptime at which a capture end sealed this group, or nil while it runs.
+    var endedAt: TimeInterval? { state.withLock { interrupted ? sealedAt : nil } }
 
     func check() throws {
         try state.withLock {
@@ -49,6 +52,7 @@ final class CaptureGroup: @unchecked Sendable {
             guard !interrupted, members.contains(id) else { return false }
             notification.enter()
             interrupted = true
+            sealedAt = ProcessInfo.processInfo.systemUptime
             return true
         }
         // Close admission before waiting for the dispatch already inside. Even a worker
@@ -102,7 +106,9 @@ final class ScreenControlCapture: ControlCapture, @unchecked Sendable {
             let notify: Bool? = lock.withLock {
                 guard !ending else { return nil }
                 ending = true
-                return reason == .systemStop || (reason == .failure && started && frame != nil)
+                // A stream that ScreenCaptureKit confirmed ends every capture however it stops,
+                // even before its first complete frame. A start request that failed ends nothing.
+                return reason == .systemStop || (reason == .failure && started)
             }
             guard let notify else { return false }
             // A worker may hold this stream's lock for input. Seal the group before

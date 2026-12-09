@@ -397,13 +397,20 @@ final class SelfTest {
         }
     }
 
-    private final class TestCapture: ControlCapture {
+    // Like the real stream, a system stop notifies the group before the stream stops passing for
+    // running. A test thread can end a capture while the worker reads `isActive`.
+    private final class TestCapture: ControlCapture, @unchecked Sendable {
         private let output: ScreenControlCapture.Output
         private(set) var startCount = 0
         private(set) var stopCount = 0
         private(set) var reentered = false
         private var inside = false
-        private var active = false
+        private let state = NSLock()
+        private var running = false
+        private var active: Bool {
+            get { state.withLock { running } }
+            set { state.withLock { running = newValue } }
+        }
         var isActive: Bool {
             if inside { reentered = true }
             return active
@@ -411,6 +418,8 @@ final class SelfTest {
         let starts: Bool
         let onEnd: @Sendable () -> Void
         var startError: SCStreamError.Code = .failedToStart
+        /// ScreenCaptureKit confirms the start, then the delegate reports an error before the first frame.
+        var failsBeforeFirstFrame = false
 
         init(starts: Bool, onEnd: @escaping @Sendable () -> Void) {
             self.starts = starts
@@ -425,7 +434,12 @@ final class SelfTest {
                 output.failed(NSError(domain: SCStreamErrorDomain, code: startError.rawValue))
                 throw Failure("capture_failed")
             }
-            active = output.didStart()
+            guard output.didStart() else { throw Failure("capture_failed") }
+            if failsBeforeFirstFrame {
+                output.failed(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.internalError.rawValue))
+                throw Failure("capture_failed")
+            }
+            active = true
         }
 
         // The real capture holds a non-recursive lock here, so reading isActive inside would deadlock.
@@ -436,16 +450,22 @@ final class SelfTest {
             return try body()
         }
 
+        // Like the real stream, a release while the delegate is still ending leaves the frame to the delegate.
         func stop() {
             stopCount += 1
-            active = false
-            _ = output.end(.release)
+            if output.end(.release) { active = false }
         }
 
         func systemStop() {
-            active = false
-            _ = output.end(.systemStop)
+            notifyEnd()
+            finishEnd()
         }
+
+        /// The first half of a system stop: the delegate seals the group, and the stream still holds its frame.
+        func notifyEnd() { _ = output.end(.systemStop) }
+
+        /// The second half: the delegate clears the frame.
+        func finishEnd() { active = false }
     }
 
     private final class PointerRecorder: PointerOverlayControlling {
@@ -832,6 +852,132 @@ final class SelfTest {
         try expect(ended.drain().count == 1, "Stop Sharing before the first frame interrupts every session")
         registry.stopAll()
         try concurrentCaptureEnd()
+        try captureEndOrderings()
+    }
+
+    /// Orders a capture end against the calls it interrupts and the calls after it.
+    private func captureEndOrderings() throws {
+        let pointer = PointerRecorder()
+        let registry = WindowBindings<Int>(pointer: pointer)
+        let ended = EndedBindings()
+        var captures: [TestCapture] = []
+        func make(failsBeforeFirstFrame: Bool = false) -> (@escaping @Sendable () -> Void) throws -> any ControlCapture {
+            { onEnd in
+                let capture = TestCapture(starts: true, onEnd: onEnd)
+                capture.failsBeforeFirstFrame = failsBeforeFirstFrame
+                captures.append(capture)
+                return capture
+            }
+        }
+        func bind(_ window: CGWindowID, failsBeforeFirstFrame: Bool = false) throws -> String {
+            try registry.bind(window: window, context: Int(window), owner: "chat",
+                              makeCapture: make(failsBeforeFirstFrame: failsBeforeFirstFrame),
+                              onEnd: { ended.record($0) }, check: {})
+        }
+        func restart(_ id: String) throws -> TestCapture {
+            let value = try registry.restart(id, context: 0, makeCapture: make(), onEnd: { ended.record($0) }, check: {})
+            return try require(value.capture as? TestCapture, "a test capture")
+        }
+        func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+        let done = WindowBindings<Int>.Reply(frame: Data([1]))
+
+        // The group hears the capture end before the ended stream clears its frame.
+        let first = try bind(1), second = try bind(2)
+        let ending = captures[0]
+        ending.notifyEnd()
+        try expect(ending.isActive && registry.captures.ended, "the sealed group's ended stream still passes for running")
+        registry.clearEndedCaptures()
+        let fresh = try restart(first)
+        try expect(fresh !== ending && fresh.isActive && captures.count == 3,
+                   "the next call starts a new capture rather than reuse the stream that is still ending")
+        ending.finishEnd()
+        try expect(try registry.current(first).capture as? TestCapture === fresh && registry.count == 2 &&
+                   !registry.captures.ended, "the old stream clearing its frame later leaves the session and its new capture alone")
+        try expect(try !registry.current(second).capture.isActive, "the other session waits for its next call")
+        try expect(ended.drain() == [first], "the capture end is heard once")
+
+        // The capture ends after the worker took a call and before the call's window code.
+        let claimed = now()
+        fresh.systemStop()
+        var ran = 0
+        try rejects("capture_ended") {
+            _ = try registry.serve(startedAt: claimed) {
+                ran += 1
+                return done
+            }
+        }
+        try expect(ran == 0 && registry.count == 2, "the started call runs no window code and every session stays")
+        try expect(try registry.serve(startedAt: now()) { ran += 1; return done } == done.frame && ran == 1,
+                   "a call that starts after the capture end runs")
+        _ = ended.drain()
+
+        // The person stops sharing while AX runs a step, and AX then reports a failure.
+        let row = WindowRow(id: 1, pid: 42, bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let acting = try restart(first), other = try restart(second)
+        let stopped = DispatchSemaphore(value: 0)
+        try rejects("capture_ended") {
+            _ = try registry.serve(startedAt: now()) {
+                _ = try Windows.dispatchAccessibilityAction("perform", binding: first, window: row, capture: acting,
+                                                            pointer: pointer, elementBounds: nil,
+                                                            live: { try registry.captures.whileRunning {} },
+                                                            revalidate: { row }) {
+                    try registry.captures.whileRunning {
+                        DispatchQueue.global().async {
+                            other.systemStop()
+                            stopped.signal()
+                        }
+                        let deadline = DispatchTime.now() + .seconds(2)
+                        while !registry.captures.ended, DispatchTime.now() < deadline { usleep(1_000) }
+                        return .cannotComplete
+                    }
+                }
+                return done
+            }
+        }
+        try expect(stopped.wait(timeout: .now() + .seconds(2)) == .success && ended.drain() == [second],
+                   "an AX failure after the capture end answers that the capture ended")
+        try expect(try registry.serve(startedAt: now()) { _ = try restart(second); return done } == done.frame &&
+                   registry.count == 2, "the next call on another session runs and every session stays")
+
+        // An unbind and the capture end of another window, in both orders.
+        try rejects("capture_ended") {
+            _ = try registry.serve(startedAt: now()) {
+                try restart(second).systemStop()
+                try registry.unbind(first)
+                return .init(frame: done.frame, released: true)
+            }
+        }
+        try expect(registry.count == 2 && (try registry.serve(startedAt: now()) { _ = try registry.current(first); return done }) == done.frame,
+                   "a capture end before the unbind commits keeps the session")
+        let released = try registry.serve(startedAt: now()) {
+            let running = try restart(second)
+            try registry.unbind(first)
+            running.systemStop()
+            return .init(frame: done.frame, released: true)
+        }
+        try expect(released == done.frame && registry.count == 1 && registry.captures.ended,
+                   "an unbind that committed before the capture end answers success")
+        registry.clearEndedCaptures()
+        try rejects("binding_not_found") { try registry.unbind(first) }
+        _ = ended.drain()
+
+        // A stream that ScreenCaptureKit started ends every capture when it fails before its first
+        // frame. A start that never succeeded ends none.
+        let started = ScreenControlCapture.Output { ended.record("started") }
+        try expect(started.didStart() && started.latestFrame == nil, "the stream started without a frame")
+        started.failed(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.internalError.rawValue))
+        let refused = ScreenControlCapture.Output { ended.record("refused") }
+        refused.failed(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStart.rawValue))
+        try expect(started.hasEnded && refused.hasEnded && ended.drain() == ["started"],
+                   "only the stream that started reports a capture end")
+        let survivor = try restart(second)
+        try rejects("capture_ended") { _ = try bind(3, failsBeforeFirstFrame: true) }
+        try expect(registry.captures.ended && registry.count == 1 && ended.drain().count == 1,
+                   "a bind whose stream fails before its first frame is interrupted, and no binding is added")
+        registry.clearEndedCaptures()
+        try expect(!survivor.isActive && survivor.stopCount == 1 && registry.count == 1,
+                   "the failed stream stops the other captures and their session stays")
+        registry.stopAll()
     }
 
     private func concurrentCaptureEnd() throws {
@@ -3393,7 +3539,8 @@ final class SelfTest {
     }
 
     /// Stands in for the desktop windows so the hub's session bookkeeping runs without a display.
-    /// Like `Windows`, it starts a session's capture again on its next act after a capture end.
+    /// Like `Windows`, it serves each call through `WindowBindings.serve` and starts a session's
+    /// capture again on its next act after a capture end.
     private final class FakeWindows: WindowWorker, @unchecked Sendable {
         private let bindings = WindowBindings<Int>(pointer: PointerRecorder())
         private let log = EndedBindings()
@@ -3403,9 +3550,18 @@ final class SelfTest {
         private var latest: [String: TestCapture] = [:]
         private var created: TestCapture?
         private var starts = 0
+        private var inputs = 0
+        // Only the worker reads or writes the remaining fields.
+        private var windowOf: [String: CGWindowID] = [:]
         var holdAction: DispatchSemaphore?
         /// Signals once a held act has started its capture and waits.
         let holding = DispatchSemaphore(value: 0)
+        /// Holds the next call after the worker took it and before any window code runs.
+        var holdBeforeServe: DispatchSemaphore?
+        /// Signals once a call waits at `holdBeforeServe`.
+        let waitingBeforeServe = DispatchSemaphore(value: 0)
+        /// Runs on the worker as a binding is released, before the release commits.
+        var whileReleasing: (() -> Void)?
         var bindDelay: useconds_t = 0
 
         init(worker: DispatchQueue) { self.worker = worker }
@@ -3413,10 +3569,22 @@ final class SelfTest {
         var bindingCount: Int { bindings.count }
         var activeCount: Int { bindings.activeContexts.count }
         var captureStarts: Int { streams.withLock { starts } }
-        func stopAll() { bindings.stopAll() }
+        /// Acts that sent input while the group and the session's capture both ran.
+        var inputCount: Int { streams.withLock { inputs } }
+        func stopAll() {
+            bindings.stopAll()
+            windowOf.removeAll()
+        }
         func released() -> [String] { log.drain() }
         /// Ends a session's capture from outside the worker, as Stop Sharing does.
         func endCapture(_ binding: String) { streams.withLock { latest[binding] }?.systemStop() }
+
+        func release(binding: String, owner: String?) {
+            whileReleasing?()
+            let before = bindings.count
+            bindings.release(binding, owner: owner)
+            if bindings.count < before, let window = windowOf.removeValue(forKey: binding) { log.record("\(window)") }
+        }
 
         private func makeCapture(_ onEnd: @escaping @Sendable () -> Void) -> any ControlCapture {
             let stream = TestCapture(starts: true, onEnd: onEnd)
@@ -3449,42 +3617,54 @@ final class SelfTest {
         func respond(to request: Request, execution: SessionPermissions.Execution?,
                      caller: (() throws -> Void)?) throws -> Data {
             try caller?()
-            bindings.clearEndedCaptures()
-            let params = request.params
-            switch request.method {
-            case "bind":
-                let window = try params?.window ?? { throw Failure("invalid_request") }()
-                if let held = bindings.bound(window, stillMatches: { _ in true }) {
-                    guard held.owner == request.owner else { throw Failure("window_in_use") }
-                    _ = try resume(held.id)
-                    return try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]])
-                }
-                // A host can leave while its bind runs, after its last check.
-                if bindDelay > 0 { usleep(bindDelay) }
-                let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
-                                           makeCapture: makeCapture, onEnd: captureEnded, check: {})
-                record(id)
-                return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
-            case "unbind", "act":
-                guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
-                    throw Failure("binding_not_found")
-                }
-                if request.method == "act" {
-                    let value = try resume(id)
-                    if let hold = holdAction {
-                        holdAction = nil
-                        holding.signal()
-                        _ = hold.wait(timeout: .now() + .seconds(3))
+            if let hold = holdBeforeServe {
+                holdBeforeServe = nil
+                waitingBeforeServe.signal()
+                _ = hold.wait(timeout: .now() + .seconds(3))
+            }
+            return try bindings.serve(startedAt: request.startedAt ?? ProcessInfo.processInfo.systemUptime) {
+                let params = request.params
+                switch request.method {
+                case "bind":
+                    let window = try params?.window ?? { throw Failure("invalid_request") }()
+                    if let held = bindings.bound(window, stillMatches: { _ in true }) {
+                        guard held.owner == request.owner else { throw Failure("window_in_use") }
+                        _ = try resume(held.id)
+                        return .init(frame: try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]]))
                     }
-                    // Input goes out only while the group and this session's capture both run.
-                    try bindings.captures.whileRunning { try value.capture.whileActive {} }
-                    return try Wire.reply(request.id, result: ["binding": id, "dispatched": true, "completedSteps": 1])
+                    // A host can leave while its bind runs, after its last check.
+                    if bindDelay > 0 { usleep(bindDelay) }
+                    let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                               makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                    record(id)
+                    windowOf[id] = window
+                    return .init(frame: try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]]),
+                                 created: id)
+                case "unbind", "act":
+                    guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
+                        throw Failure("binding_not_found")
+                    }
+                    if request.method == "act" {
+                        let value = try resume(id)
+                        if let hold = holdAction {
+                            holdAction = nil
+                            holding.signal()
+                            _ = hold.wait(timeout: .now() + .seconds(3))
+                        }
+                        // Input goes out only while the group and this session's capture both run.
+                        try bindings.captures.whileRunning {
+                            try value.capture.whileActive { streams.withLock { inputs += 1 } }
+                        }
+                        return .init(frame: try Wire.reply(request.id, result: ["binding": id, "dispatched": true, "completedSteps": 1]))
+                    }
+                    whileReleasing?()
+                    try bindings.unbind(id)
+                    windowOf[id] = nil
+                    log.record("\(held.window)")
+                    return .init(frame: try Wire.reply(request.id, result: ["binding": id, "released": true]), released: true)
+                default:
+                    return .init(frame: try Wire.reply(request.id, result: ["windows": []]))
                 }
-                try bindings.unbind(id)
-                log.record("\(held.window)")
-                return try Wire.reply(request.id, result: ["binding": id, "released": true])
-            default:
-                return try Wire.reply(request.id, result: ["windows": []])
             }
         }
     }
@@ -3612,6 +3792,25 @@ final class SelfTest {
         for fd in [second, other, idle] {
             try expect(rpc(fd, "status")["ok"] as? Bool == true, "no host hears a capture notice")
         }
+
+        // Stop Sharing after an act's host heard `started` and before its window code ran.
+        let inputs = windows.inputCount
+        let claimed = DispatchSemaphore(value: 0)
+        worker.sync { windows.holdBeforeServe = claimed }
+        try sendBytes(other, Wire.frame(["v": 1, "id": "claimed", "method": "act", "owner": "chat",
+                                         "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
+        try expect(try reply(other)["event"] as? String == "started", "the worker takes the act")
+        try expect(windows.waitingBeforeServe.wait(timeout: .now() + .seconds(2)) == .success,
+                   "the act waits before its window code")
+        windows.endCapture(theirs)
+        claimed.signal()
+        let beforeWindowCode = try reply(other)
+        try expect(beforeWindowCode["id"] as? String == "claimed" && code(beforeWindowCode) == "capture_ended",
+                   "an act that started before the capture end answers that it ended")
+        try expect(windows.inputCount == inputs, "the interrupted act sends no input")
+        try expect(try act(second, theirs) && act(other, fresh) && act(idle, idleBinding),
+                   "the next calls run, and only the started act was interrupted")
+        try expect(windows.inputCount == inputs + 3, "each of those calls sends its input")
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
         try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act", "owner": "chat",
@@ -3637,6 +3836,21 @@ final class SelfTest {
                    "queue contention keeps existing sessions usable")
         try expect(rpc(idle, "act", ["binding": idleBinding, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
                    "the host whose queued call timed out keeps its earlier session")
+
+        // A host leaves, and a capture end seals the group while its binding is released.
+        let leaving = try connect()
+        _ = try binding(rpc(leaving, "bind", ["window": 7]))
+        let holding = worker.sync { windows.bindingCount }
+        _ = windows.released()
+        worker.sync { windows.whileReleasing = { [unowned windows] in windows.endCapture(fresh) } }
+        close(leaving)
+        try expect(waitFor { worker.sync { windows.bindingCount } == holding - 1 },
+                   "the closed host's binding is released although a capture end sealed the group")
+        worker.sync { windows.whileReleasing = nil }
+        try expect(windows.released() == ["7"], "only the closed host's window is released")
+        try expect(try binding(rpc(other, "bind", ["window": 7])).isEmpty == false,
+                   "a host that stays connected binds the released window")
+        try expect(try act(other, fresh), "the session whose capture ended runs its next call")
         close(other)
         close(second)
         close(idle)
