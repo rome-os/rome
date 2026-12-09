@@ -9,6 +9,7 @@ function setup(
     app?: { status: number; body: unknown };
     installations?: { status: number; body: unknown };
     repositories?: { status: number; body: unknown };
+    appPermissions?: { status: number; body: unknown };
     token?: string | null;
   } = {},
 ) {
@@ -23,7 +24,9 @@ function setup(
       ? (options.app ?? { status: 200, body: { slug: "rome-os-dev", installUrl: INSTALL_URL } })
       : String(url).includes("/repositories")
         ? (options.repositories ?? { status: 200, body: PICKED })
-        : installations;
+        : String(url).includes("/apps/")
+          ? (options.appPermissions ?? { status: 200, body: { permissions: APP_PERMISSIONS } })
+          : installations;
     return new Response(JSON.stringify(answer.body), { status: answer.status });
   });
   const read = githubAppInstall({
@@ -42,6 +45,17 @@ function setup(
     setInstallations: (body: unknown) => void (installations = { status: 200, body }),
   };
 }
+
+const INSTALLATIONS = "https://api.github.com/user/installations";
+
+const APP_PERMISSIONS = {
+  actions: "write",
+  contents: "write",
+  emails: "read",
+  gists: "write",
+  members: "read",
+  metadata: "read",
+};
 
 const PICKED = {
   total_count: 5,
@@ -66,22 +80,32 @@ describe("githubAppInstall", () => {
   it("names the gateway's install page and counts the installations with the user's token", async () => {
     const { read, calls } = setup();
 
-    expect(await read(true)).toEqual({ url: INSTALL_URL, installations: 2, accounts: [] });
+    expect(await read(true)).toEqual({
+      url: INSTALL_URL,
+      installations: 2,
+      accounts: [],
+      accountPermissions: ["emails", "gists"],
+    });
 
-    const [[url, init]] = calls("https://api.github.com");
+    const [[url, init]] = calls(INSTALLATIONS);
     expect(String(url)).toBe("https://api.github.com/user/installations?per_page=100");
     expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer ghu_token");
   });
 
   it("reports no installation as 0, the case the dashboard warns about", async () => {
     const { read } = setup({ installations: { status: 200, body: { total_count: 0 } } });
-    expect(await read(true)).toEqual({ url: INSTALL_URL, installations: 0, accounts: [] });
+    expect(await read(true)).toMatchObject({ url: INSTALL_URL, installations: 0, accounts: [] });
   });
 
   it("does not ask GitHub when the connection is not working", async () => {
     const { read, calls } = setup();
-    expect(await read(false)).toEqual({ url: INSTALL_URL, installations: null, accounts: null });
-    expect(calls("https://api.github.com")).toHaveLength(0);
+    expect(await read(false)).toEqual({
+      url: INSTALL_URL,
+      installations: null,
+      accounts: null,
+      accountPermissions: null,
+    });
+    expect(calls(INSTALLATIONS)).toHaveLength(0);
   });
 
   it("reports the installations unknown when GitHub refuses or there is no token", async () => {
@@ -111,7 +135,7 @@ describe("githubAppInstall", () => {
     const { read, calls } = setup({ installations: { status: 502, body: {} } });
     expect((await read(true)).installations).toBeNull();
     await read(true);
-    expect(calls("https://api.github.com")).toHaveLength(2);
+    expect(calls(INSTALLATIONS)).toHaveLength(2);
   });
 
   it("asks GitHub once for looks that come while it has not answered yet", async () => {
@@ -120,7 +144,7 @@ describe("githubAppInstall", () => {
     const { read, calls } = setup({ installations: { status: 502, body: {} } });
     const answers = await Promise.all([read(true), read(true), read(true)]);
     expect(answers.map((answer) => answer.installations)).toEqual([null, null, null]);
-    expect(calls("https://api.github.com")).toHaveLength(1);
+    expect(calls(INSTALLATIONS)).toHaveLength(1);
   });
 
   it("keeps a count 15 seconds for one token, and asks again for a new token", async () => {
@@ -128,29 +152,40 @@ describe("githubAppInstall", () => {
     await read(true);
     tick(10_000);
     await read(true);
-    expect(calls("https://api.github.com")).toHaveLength(1);
+    expect(calls(INSTALLATIONS)).toHaveLength(1);
     tick(5_000);
     await read(true);
-    expect(calls("https://api.github.com")).toHaveLength(2);
+    expect(calls(INSTALLATIONS)).toHaveLength(2);
     setToken("ghu_renewed");
     await read(true);
-    expect(calls("https://api.github.com")).toHaveLength(3);
+    expect(calls(INSTALLATIONS)).toHaveLength(3);
   });
 
   it("names each installation's account, and the first picked repositories with their count", async () => {
     const { read, calls } = setup({ installations: { status: 200, body: TWO_INSTALLATIONS } });
 
     expect((await read(true)).accounts).toEqual([
-      { login: "Jessie-QingYu", allRepositories: true, repositories: null, repositoryCount: null },
+      {
+        login: "Jessie-QingYu",
+        allRepositories: true,
+        repositories: null,
+        repositoryCount: null,
+        organization: false,
+        settingsUrl: null,
+        newPermissions: null,
+      },
       {
         login: "rome-os",
         allRepositories: false,
         repositories: ["rome", "rome-cloud", "docs"],
         repositoryCount: 5,
+        organization: false,
+        settingsUrl: null,
+        newPermissions: null,
       },
     ]);
     // Only the installation on picked repositories is asked which.
-    expect(calls("https://api.github.com").map(([url]) => String(url))).toEqual([
+    expect(calls("https://api.github.com/user/").map(([url]) => String(url))).toEqual([
       "https://api.github.com/user/installations?per_page=100",
       "https://api.github.com/user/installations/2/repositories?per_page=3",
     ]);
@@ -186,7 +221,7 @@ describe("githubAppInstall", () => {
       installations: { status: 200, body: TWO_INSTALLATIONS },
       repositories: { status: 502, body: {} },
     });
-    expect((await read(true)).accounts?.[1]).toEqual({
+    expect((await read(true)).accounts?.[1]).toMatchObject({
       login: "rome-os",
       allRepositories: false,
       repositories: null,
@@ -205,5 +240,88 @@ describe("githubAppInstall", () => {
     setToken("ghu_other_user");
     await read(true);
     expect(calls("https://api.github.com/user/installations/2/")).toHaveLength(2);
+  });
+
+  describe("new permissions", () => {
+    function approved(
+      id: number,
+      login: string,
+      type: "User" | "Organization",
+      permissions: Record<string, string>,
+    ) {
+      return {
+        ...installation(id, login, "all"),
+        target_type: type,
+        html_url: `https://github.com/settings/installations/${id}`,
+        permissions,
+      };
+    }
+
+    it("names the permissions an installation has not approved, or holds at a lower level", async () => {
+      const { read } = setup({
+        installations: {
+          status: 200,
+          body: {
+            total_count: 1,
+            installations: [
+              approved(3, "rome-os", "Organization", { actions: "read", metadata: "read" }),
+            ],
+          },
+        },
+      });
+      expect((await read(true)).accounts?.[0]).toMatchObject({
+        organization: true,
+        settingsUrl: "https://github.com/settings/installations/3",
+        newPermissions: ["actions", "contents", "members"],
+      });
+    });
+
+    it("skips organization permissions on a person's own account, and account permissions everywhere", async () => {
+      const { read } = setup({
+        installations: {
+          status: 200,
+          body: {
+            total_count: 1,
+            installations: [
+              approved(4, "Jessie-QingYu", "User", {
+                actions: "write",
+                contents: "write",
+                metadata: "read",
+              }),
+            ],
+          },
+        },
+      });
+      const install = await read(true);
+      expect(install.accounts?.[0]).toMatchObject({ organization: false, newPermissions: [] });
+      expect(install.accountPermissions).toEqual(["emails", "gists"]);
+    });
+
+    it("knows no new permissions while GitHub does not name the app's, and asks again next time", async () => {
+      const { read, calls, tick } = setup({
+        installations: {
+          status: 200,
+          body: { total_count: 1, installations: [approved(5, "rome-os", "Organization", {})] },
+        },
+        appPermissions: { status: 502, body: {} },
+      });
+      const install = await read(true);
+      expect(install.accounts?.[0].newPermissions).toBeNull();
+      expect(install.accountPermissions).toBeNull();
+      tick(15_000);
+      await read(true);
+      expect(calls("https://api.github.com/apps/rome-os-dev")).toHaveLength(2);
+    });
+
+    it("keeps the app's permissions 10 minutes", async () => {
+      const { read, calls, tick } = setup();
+      await read(true);
+      tick(9 * 60_000);
+      await read(true);
+      expect(calls("https://api.github.com/apps/")).toHaveLength(1);
+      tick(60_000);
+      await read(true);
+      expect(calls("https://api.github.com/apps/")).toHaveLength(2);
+    });
   });
 });

@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { agentToolsOf, toolError } from "../apps/actions/agent-tool.js";
 import { disconnectConnection } from "./disconnect.js";
+import type { GithubAppInstall } from "./github-app/install.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { CapabilityStatus, ConnectionState } from "./types.js";
 
@@ -27,6 +28,8 @@ export interface ListedConnection {
   /** The agent linked to the connected account; null for none, absent for a
    *  kind whose accounts take no agent. */
   agent?: string | null;
+  /** Rome's GitHub App only: where it is installed, and what it asks for. */
+  install?: GithubAppInstall;
 }
 
 export interface ConnectionToolDeps {
@@ -42,7 +45,7 @@ const connectionId = z.string().describe("The connection's id, from read_connect
 export const readConnections = agentTool({
   name: "system:read_connections",
   description:
-    "See what is connected to Rome and whether each connection works, with the account each one reaches. Use it when someone asks what is connected, whether a service such as Slack or Google is connected, or why a connection is not working, and to find a connection's id before disconnecting it. To connect a kind listed under notConnected, call connect_service with that kind; for a kind connect_service does not take, the guardian connects it in Settings › Connections",
+    "See what is connected to Rome and whether each connection works, with the account each one reaches. Use it when someone asks what is connected, whether a service such as Slack or Google is connected, or why a connection is not working, and to find a connection's id before disconnecting it. To connect a kind listed under notConnected, call connect_service with that kind; for a kind connect_service does not take, the guardian connects it in Settings › Connections. GitHub (by repository) also lists githubApp: needsApproval names each installation that has not approved permissions Rome's GitHub App asks for, with the page where the account's owner approves them (null when unknown), and accountPermissions the account permissions the app asks for, such as gists, which a connection made before the app asked for them lacks until the guardian connects again",
   sideEffects: "read-only",
   input: z.object({}),
   run: async (_input, { deps }) => {
@@ -113,6 +116,27 @@ function forAgent(c: ListedConnection) {
       ...(c.agent !== undefined ? { agent: c.agent } : {}),
     },
     capabilities,
+    ...(c.install ? { githubApp: githubAppForAgent(c.install) } : {}),
+  };
+}
+
+/** What Rome's GitHub App waits on before a permission it asks for works:
+ *  an owner's approval on GitHub, or for an account permission, connecting
+ *  again. Null where GitHub did not answer. */
+function githubAppForAgent(install: GithubAppInstall) {
+  const known = install.accounts !== null && install.accountPermissions !== null;
+  return {
+    needsApproval: known
+      ? (install.accounts ?? [])
+          .filter((account) => account.newPermissions?.length)
+          .map((account) => ({
+            account: account.login,
+            organization: account.organization,
+            permissions: account.newPermissions,
+            approveAt: account.settingsUrl,
+          }))
+      : null,
+    accountPermissions: install.accountPermissions,
   };
 }
 

@@ -207,6 +207,11 @@
       },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
+        "newPermissions": {
+          "personal": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，去 GitHub 批准后才能用。",
+          "organization": "Rome 的 GitHub App 在 {{login}} 上申请了新权限，需要 {{login}} 的组织所有者在 GitHub 批准。",
+          "review": "去 GitHub 批准权限"
+        },
         "noRepositories": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
         "repositories": {
           "all": "{{login}}：全部",

@@ -10,6 +10,7 @@ import {
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   type ApiConnection,
   type ConnectHint,
+  type GithubAppInstallAccount,
   type GrantDisplay,
   type GrantState,
 } from "@/lib/connections-api";
@@ -89,7 +90,11 @@ function githubCard(
 const GITHUB_APP_INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
 
 /** A card for Rome's GitHub App, with the install page core sends on it. */
-function githubAppCard(state: GrantState, installations: number | null): ConnectionCard {
+function githubAppCard(
+  state: GrantState,
+  installations: number | null,
+  accounts?: GithubAppInstallAccount[],
+): ConnectionCard {
   const connection: ApiConnection = {
     id: state === "unauthorized" ? null : "conn-github-app",
     connectionKind: "github_app",
@@ -108,7 +113,7 @@ function githubAppCard(state: GrantState, installations: number | null): Connect
       unavailableReason: null,
     },
     setups: {},
-    install: { url: GITHUB_APP_INSTALL_URL, installations },
+    install: { url: GITHUB_APP_INSTALL_URL, installations, ...(accounts ? { accounts } : {}) },
   };
   const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
   if (!card) throw new Error("no github_app card");
@@ -484,6 +489,34 @@ describe("OAuthConnectionSection", () => {
     renderSection(githubAppCard("authorized", 0));
     fireEvent.click(screen.getByRole("button", { name: "Pick repositories on GitHub" }));
     expect(open).toHaveBeenCalledWith(GITHUB_APP_INSTALL_URL);
+  });
+
+  it("asks an installation's owner to approve the app's new permissions on GitHub", () => {
+    const assign = rs.fn();
+    rs.stubGlobal("location", { ...window.location, assign });
+    const installed = (login: string, organization: boolean, newPermissions: string[]) => ({
+      login,
+      allRepositories: true,
+      repositories: null,
+      repositoryCount: null,
+      organization,
+      settingsUrl: `https://github.com/settings/installations/${login}`,
+      newPermissions,
+    });
+    renderSection(
+      githubAppCard("authorized", 3, [
+        installed("Jessie-QingYu", false, ["actions"]),
+        installed("rome-os", true, ["members"]),
+        installed("rome-test", true, []),
+      ]),
+    );
+    expect(screen.getByText(/new permissions on Jessie-QingYu\. Approve them/)).toBeTruthy();
+    expect(screen.getByText(/An owner of rome-os approves them/)).toBeTruthy();
+    expect(screen.queryByText(/rome-test/)).toBeNull();
+    const review = screen.getAllByRole("button", { name: "Review permissions on GitHub" });
+    expect(review).toHaveLength(2);
+    fireEvent.click(review[1]);
+    expect(assign).toHaveBeenCalledWith("https://github.com/settings/installations/rome-os");
   });
 
   it("keeps the install page as a quiet button once the app is installed", () => {
