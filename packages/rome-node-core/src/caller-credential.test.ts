@@ -58,6 +58,17 @@ describe("caller.json", () => {
     expect(await callerToken(credential!)()).toBe(token);
   });
 
+  it("refuses a relative signer socket and keeps the saved credential", async () => {
+    const node = await config();
+    const saved = { cloudUrl: "https://cloud.example", token: `romedev_${"a".repeat(43)}` };
+    await writePrivateJson(join(node.directory, "caller.json"), saved);
+    await expect(
+      configureSignerCaller("https://cloud.example", "signer.sock", node),
+    ).rejects.toThrow("absolute path");
+    expect(JSON.parse(await readFile(join(node.directory, "caller.json"), "utf8"))).toEqual(saved);
+    expect(await readOptionalCallerCredential(node)).toEqual(saved);
+  });
+
   it("rejects a version 2 file without an absolute socket path", async () => {
     const node = await config();
     await writePrivateJson(join(node.directory, "caller.json"), {

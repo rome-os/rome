@@ -103,6 +103,17 @@ async function withShutdown(run: (signal: AbortSignal) => Promise<void>): Promis
   }
 }
 
+/** Whether the saved caller is an instance's, for help text only. Any failure shows the generic help. */
+async function instanceHelp(): Promise<boolean> {
+  try {
+    // The daemon port does not change which credential is saved, so help ignores an invalid one.
+    const config = nodeConfigFromEnvironment({ ...process.env, ROME_NODE_DAEMON_PORT: undefined });
+    return (await readOptionalCallerCredential(config))?.instance === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether the saved caller is an instance's. A fixed token saved before instance callers were
  * marked is checked with ROME_INSTANCE_TOKEN, as `auth --server` does, and marked when Cloud
@@ -154,11 +165,7 @@ async function main(): Promise<void> {
   if (values.help || positionals.length === 0 || positionals[0] === "help") {
     const explicitTopic = positionals[0] === "help";
     const topic = explicitTopic ? positionals.slice(1) : positionals;
-    const instance =
-      topic[0] === "device" &&
-      topic[1] === "run" &&
-      (await readOptionalCallerCredential(nodeConfigFromEnvironment(process.env)))?.instance ===
-        true;
+    const instance = topic[0] === "device" && topic[1] === "run" && (await instanceHelp());
     process.stdout.write(commandHelp(topic, explicitTopic, instance));
     return;
   }

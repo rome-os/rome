@@ -9,6 +9,7 @@ function run(
   discoveryError?: string,
   platform = process.platform,
   credential?: Record<string, unknown>,
+  env: Record<string, string> = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), "rome-cli-cu-"));
   if (credential) writeFileSync(join(home, "caller.json"), JSON.stringify(credential));
@@ -62,7 +63,7 @@ function run(
       {
         encoding: "utf8",
         timeout: 5000,
-        env: { ...process.env, HOME: home, ROME_NODE_CONFIG_DIR: home },
+        env: { ...process.env, HOME: home, ROME_NODE_CONFIG_DIR: home, ...env },
       },
     );
     return {
@@ -183,4 +184,24 @@ it.each([
     expect(JSON.parse(result.stdout).error.code).toBe("screenshot_requires_binary");
   }
   expect(help.stdout).not.toMatch(/actionId|binding|stopped|Resume|busy|30 minutes/);
+});
+
+it("shows device help whatever the daemon port, and reports the port when a command runs", () => {
+  const port = { ROME_NODE_DAEMON_PORT: "not-a-port" };
+  const generic = run(["help", "device", "run"], undefined, "darwin", personal, port);
+  expect(generic.status).toBe(0);
+  for (const term of ["exec", "fs.list", "--args"]) expect(generic.stdout).toContain(term);
+  expect(generic.stdout).not.toMatch(/\bcomputer\.[a-z_]+/);
+  const instance = run(["help", "device", "run"], undefined, "darwin", server, port);
+  expect(instance.status).toBe(0);
+  expect(instance.stdout).toContain("computer.bind");
+  const command = run(
+    ["device", "run", "device-id", "computer.windows"],
+    undefined,
+    "darwin",
+    server,
+    port,
+  );
+  expect(command.status).toBe(1);
+  expect(command.stderr).toContain("daemon port");
 });
