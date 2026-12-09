@@ -7,6 +7,7 @@ import { actionError, isRecord, type ActionResponse, type BinaryActionResult } f
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
 import { computerUseAuditFields } from "./computer-use/audit-fields.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
+import { ExecProcessTrees } from "./exec-process-tree.js";
 import {
   decodeMeta,
   encodeMeta,
@@ -207,6 +208,7 @@ export function createExecutor(
     ...helperOptions,
   });
   const children = new Set<ChildProcess>();
+  const trees = new ExecProcessTrees();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
   const info = async (): Promise<ActionResponse> => {
@@ -285,6 +287,7 @@ export function createExecutor(
           cwd,
           env: childEnvironment(),
           shell: false,
+          detached: process.platform !== "win32",
           windowsHide: true,
           stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
         });
@@ -293,6 +296,7 @@ export function createExecutor(
         return;
       }
       children.add(child);
+      trees.add(child);
       notes.fields.pid = child.pid ?? null;
       if (stdin && child.stdin) {
         // A child can exit without reading its input. EPIPE is not an action failure.
@@ -378,7 +382,7 @@ export function createExecutor(
     receive: (message: InboundEnvelope) => track(() => receive(message)),
     /** Handles request frames and replies with a response frame to the sender. Ignores other types. */
     receiveFrame: (frame: Frame) => track(() => receiveFrame(frame)),
-    /** Resolves once every request that has started is recorded as ended. */
+    /** Waits for requests to write their end records and for disconnect to finish stopping programs. */
     idle: () =>
       running ? new Promise<void>((resolve) => drained.push(resolve)) : Promise.resolve(),
     disconnect,
@@ -542,16 +546,7 @@ export function createExecutor(
     generation++;
     computer.disconnect();
     transfers.abortAll();
-    for (const child of children) {
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        // A descendant that inherited the pipes would delay `close` past the host's 3 s shutdown
-        // bound, and the interrupted end record would be lost.
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }, 1000);
-      timer.unref();
-    }
+    // A shell's close can finish the request while its descendants still need the grace timer.
+    void track(() => trees.terminate());
   }
 }
