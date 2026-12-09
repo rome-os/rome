@@ -1357,18 +1357,18 @@ final class Windows: @unchecked Sendable {
             }
         }
         let latest = try revalidate()
-        if role == kAXScrollAreaRole, let direction = PageScroll.accessibilityActions[action] {
-            // AppKit scroll areas can advertise page actions that they reject through AXPerformAction.
-            // The element scroll checks its capture again when it posts the wheel event.
-            try live()
-            guard capture.isActive else { throw Failure("binding_unavailable") }
-            return try scrollPage(direction)
-        }
         let status = try capture.whileActive {
             try live()
             return try perform()
         }
         if status == .cannotComplete { throw Failure("action_outcome_unknown") }
+        if status == .actionUnsupported || status == .failure,
+           role == kAXScrollAreaRole, let direction = PageScroll.accessibilityActions[action] {
+            // Some AppKit scroll areas list page actions that they reject when invoked.
+            try live()
+            guard capture.isActive else { throw Failure("binding_unavailable") }
+            return try scrollPage(direction)
+        }
         guard status == .success else { throw Failure("action_rejected") }
         // The frame was read before the wait, so a window that moved since then gets no ripple.
         if latest.bounds == window.bounds,

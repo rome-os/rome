@@ -335,9 +335,11 @@ for the window to settle after the final step and reports the outcome as
 An element `click` invokes `AXPress`. For a menu item, it can use a listed
 `AXPick` when `AXPress` is absent. Use `perform` for named AX actions listed on
 the element, such as `AXIncrement` or `AXDecrement`. On an `AXScrollArea`,
-a listed `AXScrollDownByPage`, `AXScrollUpByPage`, `AXScrollLeftByPage` or
-`AXScrollRightByPage` sends one page of wheel input to the area. The helper
-checks that the named area receives the scroll at the input point.
+the helper invokes a listed `AXScrollDownByPage`, `AXScrollUpByPage`,
+`AXScrollLeftByPage` or `AXScrollRightByPage` through accessibility first.
+If AX returns `actionUnsupported` or `failure`, the helper checks that the
+named area receives the scroll at the input point and sends one page of wheel
+input. A `cannotComplete` result ends the call with `action_outcome_unknown`.
 Use `set_value` on elements
 with `settable: true`. It takes a string of up to 16384 UTF-8 bytes for text
 input, a Boolean for a checkbox, or a number within the slider's range.

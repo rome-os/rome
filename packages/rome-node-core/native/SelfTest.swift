@@ -595,15 +595,29 @@ final class SelfTest {
             ("AXScrollLeftByPage", .left), ("AXScrollRightByPage", .right),
         ]
         for (action, expected) in cases {
-            var pages: [ScrollDirection] = []
-            let result = try Windows.dispatchAccessibilityAction(action, binding: "test", window: window,
-                capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
-                role: kAXScrollAreaRole, scrollPage: { direction in
-                    pages.append(direction)
-                    return ["dispatched": true]
-                }, live: {}, revalidate: { window }, perform: { .actionUnsupported })
-            try expect(result["dispatched"] as? Bool == true && pages == [expected],
-                       "the listed action scrolls one page on its axis")
+            for status: AXError in [.success, .failure, .actionUnsupported] {
+                var attempts = 0
+                var pages: [ScrollDirection] = []
+                let result = try Windows.dispatchAccessibilityAction(action, binding: "test", window: window,
+                    capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
+                    role: kAXScrollAreaRole, scrollPage: { direction in
+                        try expect(attempts == 1, "the native page action runs before the wheel fallback")
+                        pages.append(direction)
+                        return ["dispatched": true]
+                    }, live: {}, revalidate: { window }, perform: { attempts += 1; return status })
+                let expectedPages: [ScrollDirection] = status == .success ? [] : [expected]
+                try expect(attempts == 1 && result["dispatched"] as? Bool == true && pages == expectedPages,
+                           "only a rejected or unsupported page action needs wheel input")
+            }
+        }
+        let errors: [(AXError, String)] = [(.cannotComplete, "action_outcome_unknown"), (.invalidUIElement, "action_rejected")]
+        for (status, code) in errors {
+            try rejects(code) {
+                _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
+                    capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXScrollAreaRole,
+                    scrollPage: { _ in throw Failure("unexpected_scroll") }, live: {}, revalidate: { window },
+                    perform: { status })
+            }
         }
         var native = 0
         _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
