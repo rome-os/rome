@@ -84,7 +84,6 @@ type Bridge = Pick<
   | "initialAccess"
   | "accessStatus"
   | "openPermissionGuide"
-  | "instanceId"
   | "closed"
   | "windows"
   | "bind"
@@ -336,7 +335,7 @@ export class ComputerUseHost {
     },
   } satisfies Record<string, Operation>;
 
-  async info(_peer: string) {
+  async info() {
     let optedIn = this.isOptedIn();
     let presentPath = this.installedHelperPath();
     if (

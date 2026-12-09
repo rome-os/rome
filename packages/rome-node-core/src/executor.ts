@@ -209,8 +209,8 @@ export function createExecutor(
   const children = new Set<ChildProcess>();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
-  const info = async (peer: string): Promise<ActionResponse> => {
-    const { capability, actions, usage } = await computer.info(peer);
+  const info = async (): Promise<ActionResponse> => {
+    const { capability, actions, usage } = await computer.info();
     return {
       type: "response",
       ok: true,
@@ -339,7 +339,7 @@ export function createExecutor(
     string,
     (args: unknown, notes: Notes, peer: string, body?: Uint8Array) => Promise<BinaryActionResult>
   > = {
-    "system.info": async (_args, _notes, peer) => ({ response: await info(peer), body: empty }),
+    "system.info": async () => ({ response: await info(), body: empty }),
     exec: async (input, notes, _peer, body) => {
       const parsed = execInput(input);
       if (!parsed) return { response: invalidExec(), body: empty };
