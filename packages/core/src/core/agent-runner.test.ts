@@ -3539,7 +3539,26 @@ describe("AgentRunner", () => {
         { prompt: "wake up" },
         expect.objectContaining({ priority: "continue", initiatedBy: "system" }),
       );
+      // A Concierge's own wake-up stays apart from its owner's messages.
+      (session as { key: AgentSession["key"] }).key = {
+        agentName: "core:concierge",
+        channelThreadKey: "webchat:concierge",
+      };
+      await collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "wake up",
+          sessionId: "sess-1",
+          initiatedBy: "system",
+          continues: true,
+        }),
+      );
+      expect(submit).toHaveBeenLastCalledWith(
+        { prompt: "wake up" },
+        expect.objectContaining({ priority: "after" }),
+      );
     });
+
 
     it("creates new session when no existing session found", async () => {
       const provider = new MockModelProvider([

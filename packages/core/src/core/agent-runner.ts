@@ -19,6 +19,7 @@ import { createLogger } from "../logger.js";
 import { type ChatResetPolicy, resetPolicyOfMessage } from "./chat-reset-policy.js";
 import { type SessionOpeningFor, sessionOpeningFor } from "./session-opening.js";
 import type { WebChatRepository } from "../webchat/repository.js";
+import { isConciergeAgent } from "../webchat/privacy.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import {
@@ -313,7 +314,8 @@ export class AgentRunner {
         ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       },
       {
-        priority: params.continues ? "continue" : "after",
+        // The Concierge's own turns stay apart from its owner's messages.
+        priority: params.continues && !isConciergeAgent(agentName) ? "continue" : "after",
         threadContext,
         sharedContext: params.sharedContext,
         romeSessionId,

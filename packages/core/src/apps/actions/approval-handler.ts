@@ -1,5 +1,4 @@
 import type { ApprovalsRepository } from "../repositories/approvals.js";
-import { isConciergeAgent } from "../../webchat/privacy.js";
 import type { ExecutionJournalRepository } from "../repositories/execution-journal.js";
 import type { ActionEngine, ActionRunContext } from "./engine.js";
 import type { ActionResult } from "./types.js";
@@ -70,9 +69,9 @@ export function formatResultForAgent(result: ActionResult): string {
   return `The action you requested has been approved and executed successfully.\n\nResult: ${dataStr}`;
 }
 
-/** Whether an approval's turn in a chat carries on its work, so a message sent meanwhile is steered into it: a dashboard chat's, not a Concierge's. */
-function continuesChat(messaging: boolean, agentName: string): boolean {
-  return !messaging && !isConciergeAgent(agentName);
+/** Whether an approval's turn carries on its chat's work, so a message sent meanwhile is steered into it: a dashboard chat's, not a messaging channel's. */
+function continuesChat(messaging: boolean): boolean {
+  return !messaging;
 }
 
 export class ApprovalHandler {
@@ -308,8 +307,8 @@ export class ApprovalHandler {
           // reply that could not be said is not on record as said.
           ...(messaging ? { persistAnswer: false } : {}),
           // The approval's run carries on the chat's own work: a message
-          // sent meanwhile joins it, except in a Concierge chat.
-          ...(continuesChat(messaging, agentName) ? { continues: true as const } : {}),
+          // sent meanwhile joins it.
+          ...(continuesChat(messaging) ? { continues: true as const } : {}),
         })) {
           if (message.type === "turn_start") turnId = message.turnId;
           if (message.type === "result") reply = message.content;
@@ -405,7 +404,6 @@ export class ApprovalHandler {
             Boolean(
               payload.channelContext?.channel && payload.channelContext.channel !== "webchat",
             ),
-            agentName,
           )
             ? { continues: true as const }
             : {}),

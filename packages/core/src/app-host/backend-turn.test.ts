@@ -233,7 +233,7 @@ describe("backend turn delivery", () => {
     expect(await run()).not.toHaveProperty("pushLevel");
   });
 
-  it("lets a turn that continues a chat's work be steered into, but never a Concierge's", async () => {
+  it("hands on a turn that continues a chat's work", async () => {
     const run = async (agentName: string, continues?: true) => {
       const agentRunner = createMockAgentRunner([
         [
@@ -262,7 +262,6 @@ describe("backend turn delivery", () => {
     };
     expect(await run("core:main", true)).toMatchObject({ continues: true });
     expect(await run("core:main")).not.toHaveProperty("continues");
-    expect(await run("core:concierge", true)).not.toHaveProperty("continues");
   });
 
   it("keeps the input source and label the turn's resolving found, as a check that came due has", async () => {
