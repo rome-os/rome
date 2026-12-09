@@ -4,16 +4,7 @@ import {
   type TeamInviteResult,
 } from "@rome/api-types/dashboard-access";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Check,
-  Info,
-  Link2,
-  Mail,
-  MoreHorizontal,
-  RefreshCw,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { Check, Link2, Mail, MoreHorizontal, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -361,11 +352,6 @@ export function TeamSection() {
           </ul>
         </TeamCard>
       )}
-
-      <p className="flex items-center gap-2 text-aux text-muted-foreground">
-        <Info className="size-3.5 shrink-0" aria-hidden />
-        {t("team.members.description")}
-      </p>
 
       <RomeConfirmDialog
         open={removing !== null}

@@ -21,7 +21,7 @@ describe("DesktopPage", () => {
     render(<DesktopPage />);
 
     const iframe = screen.getByTitle("Rome Desktop");
-    expect(iframe.getAttribute("src")).toMatch(/^\/desktop-vnc\.html\?resize=scale&path=/);
+    expect(iframe.getAttribute("src")).toMatch(/^\/desktop-vnc\.html\?resize=remote&path=/);
     expect(socketPath(iframe)).toBe("desktop-proxy/websockify");
     expect(iframe.getAttribute("allow")).toBe("clipboard-read; clipboard-write");
   });

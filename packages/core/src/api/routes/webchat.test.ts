@@ -62,6 +62,7 @@ import { TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { guardianSeatCreated, memberContext } from "../../access/application/members.js";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { TURN_BRANCH_PROMPT_MAX_LENGTH } from "@rome/api-types/trace-segments";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import { reportOf } from "../../test/kit/model-accounts.js";
@@ -1043,17 +1044,13 @@ describe("Webchat API", () => {
       body: JSON.stringify({ name: "Uploads" }),
     });
     const { id } = (await created.json()) as { id: string };
-    const file = (data: string) => ({
-      name: "image.png",
-      mimeType: "image/png",
-      dataBase64: Buffer.from(data).toString("base64"),
-    });
-    const send = (files: unknown[]) =>
-      app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: "look", files }),
-      });
+    const file = (data: string) => new File([data], "image.png", { type: "image/png" });
+    const send = (files: File[]) => {
+      const form = new FormData();
+      form.set("text", "look");
+      for (const one of files) form.append("files", one);
+      return app.request(`/chat/sessions/${id}/turns`, { method: "POST", body: form });
+    };
     try {
       const res = await send([file("first"), file("second")]);
       expect(res.status).toBe(200);
@@ -1088,30 +1085,42 @@ describe("Webchat API", () => {
     }
   });
 
-  it("refuses an upload over the size cap with 413", async () => {
+  it("refuses files over what one message carries with 413", async () => {
     const home = mkdtempSync(join(tmpdir(), "rome-webchat-assets-"));
     rs.stubEnv("HOME", home);
     rs.stubEnv("ROME_PROFILE", "webchat-assets-test");
     const app = createWebchatRuntime(deps).routes;
     await deps.webchatRepo.createSession("big-upload", "Big");
     try {
-      // Over 100 MB of base64 text, refused before it is decoded.
+      const form = new FormData();
+      form.append("files", new File([new Uint8Array(MAX_MESSAGE_UPLOAD_BYTES + 1)], "big.bin"));
       const res = await app.request("/chat/sessions/big-upload/turns", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          files: [
-            { name: "big.bin", dataBase64: "A".repeat(Math.ceil((100 * 1024 * 1024 + 4) / 3) * 4) },
-          ],
-        }),
+        body: form,
       });
       expect(res.status).toBe(413);
-      expect(((await res.json()) as { error: string }).error).toMatch(/big\.bin.*100 MB/);
+      expect(((await res.json()) as { error: string }).error).toMatch(/90 MB/);
       expect(await deps.webchatRepo.getMessageCount("big-upload")).toBe(0);
     } finally {
       rs.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("refuses files in a JSON body, storing nothing", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("json-upload", "JSON");
+    const res = await app.request("/chat/sessions/json-upload/turns", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        text: "look",
+        files: [{ name: "image.png", mimeType: "image/png", dataBase64: "AAAA" }],
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/multipart/);
+    expect(await deps.webchatRepo.getMessageCount("json-upload")).toBe(0);
   });
 
   it("takes an agent's send into a chat it starts for the guardian, as that agent's account", async () => {
@@ -5811,50 +5820,6 @@ describe("Webchat API", () => {
       });
       expect((await press(older)).status).toBe(400);
       expect((await press(newer)).status).toBe(200);
-    });
-
-    it("keeps what a described question card holds beside answers a reader sent in their own shape", async () => {
-      const questions: Question[] = [
-        { id: "tone", question: "Which tone?", type: "single", options: ["Warm", "Plain"] },
-      ];
-      const ctl = mockScriptedManager();
-      ctl.setEvents(async function* () {
-        yield {
-          type: "tool_result",
-          toolUseId: "tu-ask-old",
-          tool: "ask_question",
-          output: askQuestionToolOutput(questions, true),
-        };
-        yield { type: "result", content: "" };
-      });
-      const app = createWebchatRuntime(deps).routes;
-      const sessionId = await newSession(app);
-      await drainTurn(
-        app,
-        await app.request(`/chat/sessions/${sessionId}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "help me write" }),
-        }),
-      );
-      expect(await findCard(sessionId, "tu-ask-old")).toBeDefined();
-      ctl.setEvents(async function* () {
-        yield { type: "result", content: "" };
-      });
-      const answers = { answers: [{ questionId: "tone", value: "Plain" }] };
-      await app.request(`/chat/sessions/${sessionId}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          parts: [{ type: "interaction_result", toolUseId: "tu-ask-old", output: answers }],
-        }),
-      });
-
-      expect(await userPartsIn(sessionId)).toContainEqual({
-        type: "interaction_result",
-        toolUseId: "tu-ask-old",
-        output: { ...answers, card: [{ values: ["Plain"], text: "" }] },
-      });
     });
 
     it("closes an open question card when the guardian types a reply instead", async () => {

@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
+import { resetVoiceCallForTests } from "@/lib/voice-conversation/call";
 import { ConciergeComposer } from "./ConciergeComposer";
 
 // The conversation itself: the test plays Rome.
@@ -47,6 +48,8 @@ beforeAll(async () => {
 });
 afterEach(() => {
   cleanup();
+  // The conversation belongs to the page, so it outlives a test's fields.
+  resetVoiceCallForTests();
   rs.restoreAllMocks();
   conversation.started = [];
   conversation.handlers = null;
@@ -107,18 +110,63 @@ describe("voice conversation in the Concierge's message field", () => {
   });
 
   it("offers the button in a new topic chat, which the conversation creates and stays in", async () => {
-    const startChat = async () => "topic-1";
+    const startChat = rs.fn(async () => "topic-1");
     const { rerender } = renderComposer(true, undefined, { chatId: null, startChat });
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
-    expect(conversation.started).toEqual([startChat]);
+    expect(conversation.started).toHaveLength(1);
+    const makeChat = conversation.started[0];
+    expect(typeof makeChat).toBe("function");
+    await act(async () => {
+      expect(await (makeChat as () => Promise<string>)()).toBe("topic-1");
+    });
+    expect(startChat).toHaveBeenCalledTimes(1);
 
     // The draft becomes the chat it created: the conversation carries on.
     rerender({ chatId: "topic-1", startChat });
     expect(conversation.ended).toBe(0);
     expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
+  });
 
-    // Moving to another chat ends it.
-    rerender({ chatId: "topic-2", startChat });
+  it("keeps the conversation going in its chat while another chat shows a plain field", async () => {
+    const sent: Array<[string, string | undefined]> = [];
+    const heard: string[] = [];
+    const turns: string[] = [];
+    const chat = (chatId: string) => ({
+      chatId,
+      onVoiceHeard: (text: string) => heard.push(text),
+      onVoiceTurn: (text: string) => turns.push(text),
+      onSend: (snapshot: ChatComposerSnapshot) => sent.push([snapshot.text, snapshot.priority]),
+    });
+    const { rerender } = renderComposer(true, undefined, chat("concierge"));
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+
+    // Another chat: the conversation goes on, but its controls stay with its chat.
+    rerender(chat("topic-2"));
+    expect(conversation.ended).toBe(0);
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "End voice conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mute" })).toBeNull();
+    // No second conversation, and no voice input: both would use the microphone.
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+    // Its words and turns stay out of this chat.
+    act(() => conversation.handlers?.onHeard?.("Book a"));
+    expect(heard.at(-1) ?? "").toBe("");
+    act(() => conversation.handlers?.onTurn?.("Book a table", "spoken-1"));
+    expect(turns).toEqual([]);
+    // Typed words go as an ordinary message.
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sent).toEqual([["hi", undefined]]);
+
+    // Back in its chat, the controls and the words not sent yet show again.
+    rerender(chat("concierge"));
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
+    act(() => conversation.handlers?.onHeard?.("Book a table for"));
+    expect(heard.at(-1)).toBe("Book a table for");
+    later();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(conversation.ended).toBe(1);
   });
 
@@ -220,15 +268,17 @@ describe("voice conversation in the Concierge's message field", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 
-  it("saves the words as the chat's draft when leaving the chat ends the conversation", async () => {
+  it("keeps the conversation when its chat's field goes away, and saves words it ends with as the chat's draft", async () => {
     const { unmount } = renderComposer(true);
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
     const field = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "Also" } });
 
-    conversation.unsent = "remind me at seven";
     unmount();
-    expect(conversation.ended).toBe(1);
+    expect(conversation.ended).toBe(0);
+    // Ended from elsewhere, as from the shell's line, with words not sent yet.
+    conversation.unsent = "remind me at seven";
+    act(() => conversation.handlers?.onEnded(null, conversation.unsent));
 
     renderComposer(true);
     const reopened = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
@@ -364,24 +414,41 @@ describe("voice conversation in the Concierge's message field", () => {
     expect(heard.at(-1)).toBe("");
   });
 
-  it("ends the conversation when the host hides the composer without unmounting it", async () => {
+  it("keeps the conversation when the host hides the composer without unmounting it", async () => {
     const ref = createRef<ChatComposerHandle>();
     renderComposer(true, ref);
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
     expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
 
-    // What the chat calls when sharing or a pane covers the composer.
+    // What the chat calls when sharing or a pane covers the composer: its
+    // controls come back with the composer.
     act(() => ref.current?.stopVoiceInput());
-    expect(conversation.ended).toBe(1);
-    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeNull();
+    expect(conversation.ended).toBe(0);
+    expect(document.querySelector("[data-voice-conversation-capsule]")).toBeTruthy();
   });
 
   it("says why a conversation ended on its own", async () => {
     renderComposer(true);
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
-    act(() => conversation.handlers?.onEnded("chat-refused"));
+    act(() => conversation.handlers?.onEnded("chat-refused", ""));
     expect(screen.getByRole("status").textContent).toBe(
       "This chat can't take a voice conversation",
+    );
+  });
+
+  it("says why in its own chat, not another, when it ended while that chat was away", async () => {
+    const { rerender } = renderComposer(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    rerender({ chatId: "topic-2" });
+    act(() => conversation.handlers?.onEnded("connection-lost", ""));
+    expect(screen.queryByRole("status")).toBeNull();
+    // A send in another chat leaves the notice for its own chat.
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    rerender({ chatId: "concierge" });
+    expect(screen.getByRole("status").textContent).toBe(
+      "Connection to Rome lost. The voice conversation ended",
     );
   });
 });

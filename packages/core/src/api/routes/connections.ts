@@ -21,7 +21,10 @@ import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
-import type { GithubAppInstall } from "../../connections/github-app/install.js";
+import {
+  type GithubAppInstall,
+  withGithubAppInstall,
+} from "../../connections/github-app/install.js";
 import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -408,17 +411,10 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    const views = await listConnectionViews(deps, { platform, accountId });
-    const install = deps.githubAppInstall;
-    const connections = install
-      ? await Promise.all(
-          views.map(async (view) =>
-            view.connectionKind === "github_app"
-              ? { ...view, install: await install(view.state === "working") }
-              : view,
-          ),
-        )
-      : views;
+    const connections = await withGithubAppInstall(
+      await listConnectionViews(deps, { platform, accountId }),
+      deps.githubAppInstall,
+    );
     c.header("Cache-Control", "no-store");
     return c.json({ connections });
   });

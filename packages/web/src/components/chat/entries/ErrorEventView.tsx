@@ -128,7 +128,7 @@ export function ErrorEventView({
             </div>
           </div>
           <Button asChild size="sm" className="w-full shadow-1 sm:w-auto">
-            <Link to="/settings/ai-tools">
+            <Link to="/settings/general">
               {copy.action}
               <ArrowRight data-icon="inline-end" />
             </Link>
@@ -144,7 +144,7 @@ export function ErrorEventView({
         <AlertDescription className="text-aux">
           <span className="block">{copy.description}</span>
           <Button asChild size="xs" className="mt-2 shadow-1">
-            <Link to="/settings/ai-tools">
+            <Link to="/settings/general">
               {copy.action}
               <ArrowRight data-icon="inline-end" />
             </Link>

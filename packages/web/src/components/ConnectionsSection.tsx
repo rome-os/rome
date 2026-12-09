@@ -23,6 +23,7 @@ import { slotCardCopy } from "@/lib/connection-capability-copy";
 import {
   accountRoute,
   buildConnectionCards,
+  cardAccounts,
   isConnectedCard,
   type ConnectionCard,
 } from "@/lib/connection-cards";
@@ -105,9 +106,14 @@ export function ConnectionsSection({
       : null;
     return bullet ? t(bullet.key, bullet.params) : "";
   };
+  // A card's name includes the accounts folded under it ("Discord bot").
   const matches = (card: ConnectionCard, withDescription: boolean) =>
     !needle ||
-    `${card.label} ${withDescription ? describe(card) : ""}`.toLocaleLowerCase().includes(needle);
+    `${cardAccounts(card)
+      .map((account) => account.label)
+      .join(" ")} ${withDescription ? describe(card) : ""}`
+      .toLocaleLowerCase()
+      .includes(needle);
   // Amber means the guardian has something to do, except on a connection
   // that still works and retries by itself.
   const needsAttention = (card: ConnectionCard) => {
@@ -239,17 +245,22 @@ export function ConnectionsSection({
   // does: Shopify's Reconnect is its install page, and a Composio service
   // reconnects from its pane.
   const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
-    const broken =
+    const brokenOf = (card: ConnectionCard) =>
+      card.slots.find((slot) => slot.state === "broken") ??
+      // The card does not say which account is unknown, so only a card of
+      // one account reconnects it from the tile.
+      (card.accountUnknown && card.slots.length === 1 && card.slots[0]!.state === "working"
+        ? card.slots[0]
+        : undefined);
+    // The account to give access again, the card's own or one folded under
+    // it (an own Discord bot).
+    const account =
       // A service the host cannot offer opens its detail, which says why.
       "route" in row && row.service !== "shopify" && row.connect?.available !== false
-        ? (row.slots.find((slot) => slot.state === "broken") ??
-          // The card does not say which account is unknown, so only a card of
-          // one account reconnects it from the tile.
-          (row.accountUnknown && row.slots.length === 1 && row.slots[0]!.state === "working"
-            ? row.slots[0]
-            : undefined))
+        ? cardAccounts(row).find((card) => brokenOf(card) !== undefined)
         : undefined;
-    if (!broken || !("route" in row)) return renderRow(row);
+    const broken = account ? brokenOf(account) : undefined;
+    if (!account || !broken || !("route" in row)) return renderRow(row);
     return cardSlot(
       row.route,
       <div className={ADD_TILE}>
@@ -267,7 +278,7 @@ export function ConnectionsSection({
         </button>
         <span className={TILE_ACTIONS}>
           <TileConnect
-            card={row}
+            card={account}
             slot={broken}
             again
             onRefresh={() => void onRefresh(true)}

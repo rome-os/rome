@@ -1298,14 +1298,14 @@ final class AppModel {
 
     // MARK: Cloud sign-in
 
-    /// A browser sign-in with `provider`: the page to open, and the request
+    /// A browser sign-in from `entry`: the page to open, and the request
     /// its callback goes to `finishSignIn` with.
-    func beginSignIn(with provider: CloudLoginProvider) -> (request: CloudSignInRequest, url: URL) {
+    func beginSignIn(with entry: CloudSignInEntry) -> (request: CloudSignInRequest, url: URL) {
         signInError = nil
         browserSignIn = nil
         phase = .signingIn
         let request = cloud.beginSignIn()
-        return (request, CloudAuth.providerSignInURL(origin: cloud.origin, provider: provider, request: request))
+        return (request, entry.url(origin: cloud.origin, request: request))
     }
 
     func finishSignIn(_ request: CloudSignInRequest, callback: Result<URL, Error>) async {

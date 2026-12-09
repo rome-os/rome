@@ -17,6 +17,11 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { UpgradeCountdownBanner } from "../components/upgrade-countdown-banner";
+import { endCall } from "@/lib/voice-conversation/call";
+import {
+  useVoiceConversationReturnShown,
+  VoiceConversationReturnBar,
+} from "../components/voice-conversation-return-bar";
 import { IconButton } from "../components/ui/icon-button";
 import { MobileBackdrop } from "../components/ui/mobile-backdrop";
 import { ScrollArea } from "../components/ui/scroll-area";
@@ -73,6 +78,8 @@ const RAIL_NAMED_REM = 12;
 const RAIL_BARE_REM = 4;
 /** The chat column's width in rem. */
 const CHATS_REM = 16;
+/** The phone's header with its row for the line back to a voice conversation (`h-14`). */
+const CALL_LINE_HEADER_HEIGHT = "calc(3rem + 3.5rem + var(--rome-safe-area-top))";
 /** Travel along the rail's edge that switches the names, so a drag snaps to
  *  one of the two widths instead of resizing freely. */
 const EDGE_SNAP_PX = 24;
@@ -164,6 +171,11 @@ export function RomeShellLayout() {
     else if (leadingSlot) setHeaderClaimed(true);
   }, [onMainChat, leadingSlot]);
   const conciergeHeader = leadingSlot || (onMainChat && !mainChat.failed && !headerClaimed);
+  // The phone's header grows by a row for the line back to a voice conversation.
+  const callLineInHeader = useVoiceConversationReturnShown() && !conciergeHeader;
+  // A page that replaces the shell, such as a full-page app or the sign-in
+  // page, has no line to end a voice conversation from, so leaving it ends it.
+  useEffect(() => endCall, []);
   const leadingButtons = (className?: string) => (
     <>
       {onChat ? (
@@ -521,6 +533,16 @@ export function RomeShellLayout() {
   const routed = (
     <div className="flex min-h-0 flex-1 flex-col">
       <Outlet />
+      {/* A voice conversation in a chat not on the page: floating under a
+          Concierge chat's floating header, or at the top of a wider page. On
+          a phone, another page's header takes it as a row of its own. */}
+      <VoiceConversationReturnBar
+        className={
+          conciergeHeader
+            ? "top-[calc(var(--rome-chat-top,0px)+var(--rome-concierge-header-offset)+0.5rem)]"
+            : "max-md:hidden md:top-[calc(var(--rome-chat-top,0px)+0.75rem)]"
+        }
+      />
     </div>
   );
 
@@ -667,7 +689,12 @@ export function RomeShellLayout() {
                     "--rome-mobile-header-height": "0px",
                     "--rome-mobile-content-height": "var(--rome-viewport-height)",
                   }
-                : {}),
+                : callLineInHeader && !hideSidebar
+                  ? {
+                      "--rome-mobile-header-height": CALL_LINE_HEADER_HEIGHT,
+                      "--rome-mobile-content-height": `calc(var(--rome-viewport-height) - ${CALL_LINE_HEADER_HEIGHT})`,
+                    }
+                  : {}),
             } as CSSProperties
           }
         >
@@ -680,22 +707,27 @@ export function RomeShellLayout() {
           ) : !hideSidebar ? (
             <header
               data-mobile-header
-              className="sticky top-0 z-10 flex h-[var(--rome-mobile-header-height)] shrink-0 items-center gap-2 border-b border-border-strong bg-background px-2 pt-safe md:hidden"
+              className="sticky top-0 z-10 flex h-[var(--rome-mobile-header-height)] shrink-0 flex-col border-b border-border-strong bg-background px-2 pt-safe md:hidden"
             >
-              <div className="flex shrink-0 items-center">{leadingButtons()}</div>
-              {/* The chat page fills this with the session's identity + app
+              <div className="flex h-12 shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center">{leadingButtons()}</div>
+                {/* The chat page fills this with the session's identity + app
                   tabs + actions, mirroring the desktop chat navbar. Other routes
                   leave it empty, so the Rome wordmark fallback shows. */}
-              <SlotOutlet
-                name="mobileHeader"
-                className="flex min-w-0 flex-1 items-center gap-2"
-                fallback={
-                  <Link to="/" className="flex items-center gap-2 min-h-[var(--control-min-h)]">
-                    <img src="/icon.svg" alt="" aria-hidden className="h-5 w-5" />
-                    <span className="text-ui text-foreground">{t("appName")}</span>
-                  </Link>
-                }
-              />
+                <SlotOutlet
+                  name="mobileHeader"
+                  className="flex min-w-0 flex-1 items-center gap-2"
+                  fallback={
+                    <Link to="/" className="flex items-center gap-2 min-h-[var(--control-min-h)]">
+                      <img src="/icon.svg" alt="" aria-hidden className="h-5 w-5" />
+                      <span className="text-ui text-foreground">{t("appName")}</span>
+                    </Link>
+                  }
+                />
+              </div>
+              {callLineInHeader ? (
+                <VoiceConversationReturnBar inline className="h-14 shrink-0 items-start" />
+              ) : null}
             </header>
           ) : null}
           {routed}

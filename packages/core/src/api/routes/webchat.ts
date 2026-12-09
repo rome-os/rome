@@ -80,8 +80,12 @@ import {
 } from "../../webchat/projects.js";
 import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../../webchat/constants.js";
 import { sessionTraceCutoff } from "../../webchat/trace-retention.js";
-import { AssetTooLargeError, MAX_ASSET_BYTES } from "../../assets/store.js";
-import { appendUploadPathsToPrompt, saveWebchatUploads } from "../../webchat/uploads.js";
+import { AssetTooLargeError } from "../../assets/store.js";
+import {
+  appendUploadPathsToPrompt,
+  saveWebchatUploads,
+  type WebchatIncomingUpload,
+} from "../../webchat/uploads.js";
 import {
   TURN_BRANCH_PROMPT_MAX_LENGTH,
   TURN_FEEDBACK_COMMENT_MAX_LENGTH,
@@ -173,7 +177,6 @@ import {
   answersFromQuestionCard,
   parseAskQuestionInput,
   type Question,
-  questionCardFromAnswers,
   questionCardUi,
 } from "../../agent/index.js";
 import {
@@ -1095,10 +1098,11 @@ function carriesWords(content: string): boolean {
   }
 }
 
-interface IncomingWebchatUpload {
-  name?: string;
-  mimeType?: string;
-  dataBase64?: string;
+/** A send whose JSON body carries files: they come only as multipart parts. */
+class FilesInJsonError extends Error {
+  constructor() {
+    super("Send files as multipart/form-data parts");
+  }
 }
 
 export interface WebchatRuntime {
@@ -4153,7 +4157,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     text?: string;
     largeModelSelection?: string;
     reasoningEffort?: string;
-    files?: IncomingWebchatUpload[];
+    /** The files of a multipart send. */
+    files?: WebchatIncomingUpload[];
     /**
      * structured skill invocation. Set when the guardian picked a
      * skill from the composer's slash menu (or the Skills app) — the name
@@ -4223,7 +4228,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         fileEntries.map(async (file) => ({
           name: file.name,
           mimeType: file.type || undefined,
-          dataBase64: Buffer.from(await file.arrayBuffer()).toString("base64"),
+          data: Buffer.from(await file.arrayBuffer()),
         })),
       );
       // `workspace` arrives as a JSON string field in multipart form data;
@@ -4256,7 +4261,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         comments: getString("comments"),
       };
     }
-    return await c.req.json<SendBody>().catch(() => ({}) as SendBody);
+    const body = await c.req.json<SendBody>().catch(() => ({}) as SendBody);
+    if (Array.isArray(body.files) && body.files.length > 0) throw new FilesInJsonError();
+    delete body.files;
+    return body;
   };
 
   const taskSourceChat = async (target: string): Promise<string | null> => {
@@ -4481,17 +4489,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const questions = resolution && openSuspensions.get(resolution.toolUseId)?.questions;
     if (resolution && questions && !resolution.dismissed) {
       const answers = answersFromQuestionCard(questions, resolution.output);
-      // A reader that draws its own question card sends the answers as they
-      // are; keep what the described card would have sent beside them, so
-      // every reader shows the same answered card.
-      const card = answers ? null : questionCardFromAnswers(questions, resolution.output);
-      if (card) {
-        for (const part of body.parts as Array<Record<string, unknown>>) {
-          if (part?.type === "interaction_result" && part.toolUseId === resolution.toolUseId) {
-            part.output = { ...(resolution.output as Record<string, unknown>), card };
-          }
-        }
-      }
       if (answers) {
         const sent = (resolution.output as { answers?: unknown } | null)?.answers;
         Object.assign(
@@ -4584,19 +4581,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     try {
       savedUploads = await saveWebchatUploads(
         uploadedFiles.map((file, index) => {
-          const fileName = typeof file.name === "string" ? file.name.trim() : "";
-          const dataBase64 = typeof file.dataBase64 === "string" ? file.dataBase64 : "";
-          if (!fileName) throw new Error(`Uploaded file ${index + 1} is missing a name`);
-          if (!dataBase64) throw new Error(`Uploaded file ${fileName} is empty`);
-          // Refuse before decoding: base64 is 4 bytes of text per 3 of data.
-          if ((dataBase64.length / 4) * 3 > MAX_ASSET_BYTES + 3) {
-            throw new AssetTooLargeError(`Uploaded file ${fileName}`, MAX_ASSET_BYTES);
-          }
-          return {
-            name: fileName,
-            mimeType: typeof file.mimeType === "string" ? file.mimeType : undefined,
-            data: Buffer.from(dataBase64, "base64"),
-          };
+          const name = file.name.trim();
+          if (!name) throw new Error(`Uploaded file ${index + 1} is missing a name`);
+          if (file.data.length === 0) throw new Error(`Uploaded file ${name} is empty`);
+          return { ...file, name };
         }),
       );
     } catch (err) {
@@ -5555,8 +5543,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let body: SendBody;
     try {
       body = await parseChatSendBody(c);
-    } catch {
-      return c.json({ error: "Invalid model identity or request body" }, 400);
+    } catch (err) {
+      const error =
+        err instanceof FilesInJsonError ? err.message : "Invalid model identity or request body";
+      return c.json({ error }, 400);
     }
     const sent = await handleChatSend(c.req.param("id"), body, {
       fromWidgetEvent: cameThroughWidgetEvent(c.env),

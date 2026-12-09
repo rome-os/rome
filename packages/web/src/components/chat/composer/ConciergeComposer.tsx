@@ -101,6 +101,12 @@ export interface ConciergeComposerProps {
   onVoiceStart?: () => void;
   /** Creates the chat a draft's voice conversation talks in, and answers its id. */
   startChat?: () => Promise<string>;
+  /**
+   * True while the host keeps the composer on the page but out of sight, as in
+   * share mode or under a pane: a voice conversation here goes on, and the
+   * shell's line shows it.
+   */
+  voiceControlsHidden?: boolean;
   /** The chat's own model pick. Unset hides the model row. */
   modelSelection?: { value: string; onChange: (next: string) => void };
   onSend: (
@@ -132,6 +138,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onVoiceStopped,
       onVoiceStart,
       startChat,
+      voiceControlsHidden = false,
       modelSelection,
       onSend,
     },
@@ -199,13 +206,15 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       onSend: () => void runSendRef.current(),
     });
     const runSendRef = useRef<() => Promise<void>>(async () => {});
-    // A voice conversation with the Concierge, in this chat. Its capsule sits
-    // above the box, and its mute and end take the place of send.
+    // The page's voice conversation with the Concierge, as this chat sees it.
+    // While it talks here, its capsule sits above the box, and its mute and
+    // end take the place of send. Leaving the chat does not end it.
     const conversation = useVoiceConversation({
       chatId,
       onTurn: onVoiceTurn,
       onStopped: onVoiceStopped,
       startChat,
+      hidden: voiceControlsHidden,
       // Words the conversation ended before sending wait in the field, for the
       // guardian to send or not. They are saved as the draft at once, as the
       // field may be going away with the chat.
@@ -384,15 +393,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             });
         },
         getMetadataSnapshot: () => ({ reasoningEffort }),
-        // A hidden composer hides the conversation's controls too, so it ends.
-        stopVoiceInput: () => {
-          voice.stop();
-          conversation.end();
-        },
+        // A hidden composer stops listening. A voice conversation goes on, as
+        // under any other page, and its controls are back with the composer.
+        stopVoiceInput: voice.stop,
       }),
       [
         voice.stop,
-        conversation.end,
         addPendingFiles,
         removeSentUploads,
         pendingUploads,
@@ -666,7 +672,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             ) : voice.active ? (
               <div aria-hidden className="flex-1" />
             ) : null}
-            {voice.available && !conversation.active && (voice.active || !uploadInFlight) ? (
+            {/* No new dictation while a conversation runs in any chat: both would use the
+                microphone. One already under way keeps its stop. */}
+            {voice.available && (voice.active || (!conversation.running && !uploadInFlight)) ? (
               <VoiceInputButton
                 state={voice.state}
                 // Send's place empties as a send clears the field, which can
