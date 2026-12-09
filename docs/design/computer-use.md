@@ -24,7 +24,7 @@
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act.
 - **Reading a window or sending input requires a running capture of that window.** Each session keeps its own capture running until the session ends or a capture end stops it. The next call on the session starts the capture again before it reads or acts. Tests cover the capture requirement. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
 - **Only the person at the Mac can change the device switch.** Turning it off blocks remote window control and remote execution until the person turns it on.
-- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Browsers are ordinary apps.
+- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, Privacy & Security settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps.
 
 ## Behavior at the edges
 

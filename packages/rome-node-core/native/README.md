@@ -279,6 +279,7 @@ Window records have a numeric `window` ID, `appName`, `bundleName`,
 The application filter matches any of the three app names case-insensitively.
 The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
+Binding a visible window of a blocked app returns `app_blocked` on any window layer.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. A window ID has at most
 one active binding in the helper. Binding it again as the same owner on the

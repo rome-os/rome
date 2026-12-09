@@ -22,6 +22,7 @@ final class SelfTest {
         let test = SelfTest()
         try test.identity()
         try test.blockedApps()
+        try test.protectedBindingLayers()
         try test.windows()
         try test.windowFocus()
         try test.transientWindowChecks()
@@ -94,6 +95,20 @@ final class SelfTest {
         ] {
             try rejects("process_identity_changed") { try fake.verify() }
         }
+    }
+
+    private func protectedBindingLayers() throws {
+        let frame = CGRect(x: 50, y: 50, width: 420, height: 250)
+        func candidates(_ layer: Int32, pid: pid_t, bundle: String) throws -> WindowRow {
+            var row = stackRow(168, pid, frame, layer: layer)
+            row[kCGWindowIsOnscreen as String] = true
+            return try Windows.bindingRows([row], for: 168, bundleID: { _ in bundle }).target
+        }
+        try rejects("app_blocked") { _ = try candidates(8, pid: 123, bundle: "com.apple.keychainaccess") }
+        try rejects("app_blocked") { _ = try candidates(3, pid: getpid(), bundle: bundleIdentifier) }
+        try rejects("app_blocked") { _ = try candidates(0, pid: 123, bundle: "com.apple.keychainaccess") }
+        try rejects("window_unavailable") { _ = try candidates(8, pid: 123, bundle: "com.apple.TextEdit") }
+        try expect(try candidates(0, pid: 123, bundle: "com.apple.TextEdit").id == 168, "standard window stays eligible")
     }
 
     private func windows() throws {

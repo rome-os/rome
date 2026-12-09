@@ -809,12 +809,16 @@ final class Windows: @unchecked Sendable {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     }
 
-    private func rows() throws -> [WindowRow] {
+    private func rawRows() throws -> [[String: Any]] {
         try live()
         try requireAccessibility()
         guard let raw = Self.onScreen() else { throw Failure("console_unavailable") }
         try access.check(rows: raw)
-        return raw.compactMap {
+        return raw
+    }
+
+    private static func standardRows(_ raw: [[String: Any]]) -> [WindowRow] {
+        raw.compactMap {
             guard $0[kCGWindowIsOnscreen as String] as? Bool == true,
                   ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                   let id = ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != 0,
@@ -894,7 +898,7 @@ final class Windows: @unchecked Sendable {
     }
 
     func list(application: String?, owner: String? = nil) throws -> [String: Any] {
-        let rows = try rows()
+        let rows = Self.standardRows(try rawRows())
         let deadline = ProcessInfo.processInfo.systemUptime + 0.7
         var windows: [[String: Any]] = []
         var seen = Set<pid_t>()
@@ -946,12 +950,23 @@ final class Windows: @unchecked Sendable {
         }, create: { try bindNew(id, owner: owner) })
     }
 
-    private func bindNew(_ id: CGWindowID, owner: String?) throws -> ([String: Any], String?) {
-        let rows = try rows()
-        try requireRecording()
+    static func bindingRows(_ raw: [[String: Any]], for id: CGWindowID,
+                            bundleID: (pid_t) -> String?) throws -> (target: WindowRow, rows: [WindowRow]) {
+        if let target = raw.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
+           target[kCGWindowIsOnscreen as String] as? Bool == true,
+           let pid = (target[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+           BlockedApps.hiddenFromList(bundleID: bundleID(pid), title: { target[kCGWindowName as String] as? String }) {
+            throw Failure("app_blocked")
+        }
+        let rows = standardRows(raw)
         guard let row = rows.first(where: { $0.id == id }) else { throw Failure("window_unavailable") }
-        if let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier,
-           BlockedApps.hiddenFromList(bundleID: bundle, title: { row.title }) { throw Failure("app_blocked") }
+        return (row, rows)
+    }
+
+    private func bindNew(_ id: CGWindowID, owner: String?) throws -> ([String: Any], String?) {
+        let raw = try rawRows()
+        try requireRecording()
+        let (row, rows) = try Self.bindingRows(raw, for: id) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         guard let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
         try requireAllowed(match)
@@ -1007,7 +1022,7 @@ final class Windows: @unchecked Sendable {
     }
 
     private func sameWindow(_ previous: Match) throws -> Match {
-        let rows = try rows()
+        let rows = Self.standardRows(try rawRows())
         try previous.identity.verify()
         let app = AXUIElementCreateApplication(previous.identity.pid)
         guard let roots = applicationRoots(app), roots.contains(where: { CFEqual($0, previous.root) }),
