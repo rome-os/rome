@@ -33,13 +33,15 @@ struct Request: Decodable {
     let budgetMs: Int?
     /// Set by the serving helper: the connection-scoped owner.
     let owner: String?
+    /// The serving helper forwards the host's hello build to the window worker.
+    let hostBuild: Int?
     /// Set by the serving helper when its window worker takes the request: the system uptime
     /// from which a capture end interrupts it.
     let startedAt: TimeInterval?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, budgetMs, queueWaitMs, startedAt
+        case v, id, method, params, includeOccluder, owner, hostBuild, budgetMs, queueWaitMs, startedAt
     }
 
     struct Field: CodingKey {
@@ -74,6 +76,7 @@ struct Request: Decodable {
         if let queueWaitMs, !(1...60_000).contains(queueWaitMs) { throw Failure("invalid_request") }
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
+        hostBuild = try fields.decodeIfPresent(Int.self, forKey: .hostBuild)
         startedAt = try fields.decodeIfPresent(Double.self, forKey: .startedAt)
         if let startedAt, !startedAt.isFinite { throw Failure("invalid_request") }
         v = try fields.decode(Int.self, forKey: .v)
@@ -219,8 +222,10 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
-        var error: [String: Any] = ["code": code]
+    static func failure(_ id: String?, _ code: String, hostBuild: Int? = nil, occluder: WindowOccluder? = nil,
+                        completedSteps: Int? = nil) throws -> Data {
+        let legacyPrompt = code == "security_prompt_active" && (hostBuild ?? 0) < 9
+        var error: [String: Any] = ["code": legacyPrompt ? "console_unavailable" : code]
         error["completedSteps"] = completedSteps
         error["occluder"] = occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
@@ -228,7 +233,8 @@ enum Wire {
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        try Wire.failure(request.id, failure.code, occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
+        try Wire.failure(request.id, failure.code, hostBuild: request.hostBuild,
+                         occluder: request.includeOccluder ? failure.occluder : nil, completedSteps: failure.completedSteps)
     }
 
     struct Image {

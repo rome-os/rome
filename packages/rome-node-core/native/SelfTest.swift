@@ -4034,9 +4034,9 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect() throws -> Int32 {
+        func connect(build: Int = 9) throws -> Int32 {
             let fd = try sessionSocket(path)
-            let hello = try rpc(fd, "hello", ["sessionApi": 5, "build": 9])
+            let hello = try rpc(fd, "hello", ["sessionApi": 5, "build": build])
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
         }
@@ -4066,7 +4066,7 @@ final class SelfTest {
             admission.terminate()
             _ = done.wait(timeout: .now() + .seconds(3))
         }
-        let first = try connect(), second = try connect()
+        let first = try connect(), second = try connect(build: 8)
         let windows = try require(fake, "fake windows")
         let mine = try binding(rpc(first, "bind", ["window": 1]))
         try expect(code(rpc(second, "bind", ["window": 1])) == "window_in_use", "a window is exclusive across hosts")
@@ -4091,6 +4091,9 @@ final class SelfTest {
         }
         try expect(code(rpc(first, "act", action)) == "security_prompt_active" && windows.inputCount == inputsBeforePrompt,
                    "the prompt refuses input on the bound window")
+        let legacyAction: [String: Any] = ["binding": theirs, "steps": pressDuringPrompt]
+        try expect(code(rpc(second, "act", legacyAction)) == "console_unavailable" && windows.inputCount == inputsBeforePrompt,
+                   "a build-8 host receives its known prompt refusal on the same helper as build 9")
         worker.sync { windows.consoleFailure = nil }
         try expect(rpc(first, "act", action)["ok"] as? Bool == true && windows.inputCount == inputsBeforePrompt + 1,
                    "the same binding sends input once the password prompt clears")

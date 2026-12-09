@@ -86,7 +86,8 @@ bound. A cold status or permission probe never starts it: those use
 staged copy. If `build` is higher than its own, the helper answers
 `helper_outdated`, refuses later hosts the same way, and exits once no
 window stays bound. Sessions that are open keep running until they end. The
-host then starts the staged upgrade.
+host then starts the staged upgrade. A host that sends a build below 9 or omits it receives
+`console_unavailable` when a password prompt blocks access. Build 9 and later receive `security_prompt_active`.
 
 This host requires helper build 9 or later for scroll area sizing and the shared session limit. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
