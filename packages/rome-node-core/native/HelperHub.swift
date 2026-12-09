@@ -81,13 +81,13 @@ final class HelperHub: @unchecked Sendable {
         let id: UInt64
         let connection: Connection
         let admission: Admission
-        let includeAccess: Bool
+        let hello: Hello
 
-        init(id: UInt64, connection: Connection, admission: Admission, includeAccess: Bool) {
+        init(id: UInt64, connection: Connection, admission: Admission, hello: Hello) {
             self.id = id
             self.connection = connection
             self.admission = admission
-            self.includeAccess = includeAccess
+            self.hello = hello
         }
 
         var live: @Sendable () throws -> Void {
@@ -255,8 +255,8 @@ final class HelperHub: @unchecked Sendable {
             connection.end()
             return
         }
-        if let desktop, !DispatchQueue.main.sync(execute: { desktop.consoleAvailable() }) {
-            try? connection.sendNow(Wire.failure(request.id, "console_unavailable"))
+        if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
+            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode))
             connection.end()
             return
         }
@@ -273,7 +273,7 @@ final class HelperHub: @unchecked Sendable {
         let link: Link? = lock.withLock {
             guard admission.stopReason == nil else { return nil }
             lastID += 1
-            let link = Link(id: lastID, connection: connection, admission: linkAdmission, includeAccess: hello.includeAccess)
+            let link = Link(id: lastID, connection: connection, admission: linkAdmission, hello: hello)
             links[link.id] = link
             pending -= 1
             registered = true
@@ -293,7 +293,8 @@ final class HelperHub: @unchecked Sendable {
             try connection.sendNow(Wire.reply(request.id, result: result))
             permissions?.monitor()
         } catch {
-            try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error"))
+            try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error",
+                                                 promptCode: hello.promptCode))
             return
         }
         let watchdog = repeating(.milliseconds(100)) { try? connection.verify() }
@@ -327,7 +328,7 @@ final class HelperHub: @unchecked Sendable {
                 guard request.v == 1 else { throw Failure("unsupported_version") }
                 switch request.method {
                 case "access_status", "open_permission_guide":
-                    guard link.includeAccess, let permissions = lock.withLock({ permissions }) else {
+                    guard link.hello.includeAccess, let permissions = lock.withLock({ permissions }) else {
                         throw Failure("method_unavailable")
                     }
                     try link.live()
@@ -348,7 +349,7 @@ final class HelperHub: @unchecked Sendable {
                     guard windowCalls else { throw Failure("desktop_disabled") }
                     try link.live()
                     try request.validateWindowFields()
-                    let scoped = try scope(body, owner: String(link.id))
+                    let scoped = try scope(body, from: link)
                     try admission.begin()
                     enqueue(scoped, request: request, from: link, execution: execution,
                             deadline: deadline, actDeadline: actDeadline)
@@ -357,17 +358,18 @@ final class HelperHub: @unchecked Sendable {
                 }
             } catch let failure as Failure {
                 if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
-                try? connection.send(Wire.failure(request.id, failure.code))
+                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode))
             } catch { return }
         }
     }
 
-    /// Stamps a window call with its connection-scoped owner. Only the worker sets `startedAt`.
-    private func scope(_ body: Data, owner: String) throws -> Data {
+    /// The hello determines who owns the call and which error codes its host understands.
+    private func scope(_ body: Data, from link: Link) throws -> Data {
         guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw Failure("invalid_request")
         }
-        object["owner"] = owner
+        object["owner"] = String(link.id)
+        object["promptCode"] = link.hello.promptCode
         object["startedAt"] = nil
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
@@ -582,7 +584,7 @@ final class HelperHub: @unchecked Sendable {
         guard desktop != nil || permissions != nil else { return }
         do {
             if let permissions, try !permissions.checkLocalAccess() { return }
-            if desktop != nil, admission.needsAccessCheck { try access.check() }
+            if desktop != nil { try admission.checkAccessWhileInUse { try access.check() } }
         } catch let failure as Failure where permissions != nil && failure.missingPermission != nil {
             _ = permissions?.windowFailure(failure, from: nil)
         } catch { admission.terminate((error as? Failure)?.code ?? "session_stopped") }

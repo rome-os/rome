@@ -23,6 +23,7 @@ const wireErrorCodes = [
   "connection_closed",
   "desktop_disabled",
   "console_unavailable",
+  "security_prompt_active",
   "accessibility_permission_required",
   "screen_recording_permission_required",
   "session_stopped",
@@ -64,7 +65,8 @@ type ErrorCode =
   | "request_timeout"
   | "request_aborted"
   | "session_expired"
-  | "too_many_sessions";
+  | "too_many_sessions"
+  | "device_sessions_full";
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 
@@ -160,6 +162,7 @@ export interface RequestParams {
     sessionApi?: number;
     locale?: string;
     includeAccess?: boolean;
+    promptCode?: boolean;
     /** The staged helper build. A running helper with a lower build retires. */
     build?: number;
   };
@@ -498,11 +501,12 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "build") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "sessionApi", "build") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     (params.build === undefined || isPositiveInteger(params.build)) &&
     (params.locale === undefined || isString(params.locale)) &&
-    (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
+    (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
+    (params.promptCode === undefined || typeof params.promptCode === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&

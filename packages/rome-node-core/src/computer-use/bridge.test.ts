@@ -23,7 +23,7 @@ import { DeviceConnector } from "../connector.js";
 import type { ActionRequest } from "../actions.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import { APP_NAME, stagedHelperPath } from "./launch.js";
+import { APP_NAME, MIN_AGENT_BUILD, stagedHelperPath } from "./launch.js";
 import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
 import { stageComputerUseHelper } from "./staging.js";
 
@@ -66,6 +66,7 @@ function fakeBundle(build: number): string {
 function mockHelper(
   options: {
     handshake?: HandshakeMode;
+    build?: number;
     socketMode?: number;
     autoStatus?: boolean;
     autoStart?: boolean;
@@ -127,7 +128,7 @@ function mockHelper(
               instance,
               helperPid: process.pid,
               locale: "en",
-              build: Math.max(9, params.build ?? 0),
+              build: options.build ?? Math.max(MIN_AGENT_BUILD, params.build ?? 0),
               ...(params.includeAccess && { access }),
             });
             break;
@@ -204,7 +205,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
-    expect(bridge.build).toBe(9);
+    expect(bridge.build).toBe(MIN_AGENT_BUILD);
     expect(bridge.closed).toBe(false);
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
@@ -237,10 +238,13 @@ describe("Computer Use Unix socket bridge", () => {
     expect(await second.accessStatus()).toEqual(access);
   });
 
-  it("sends the staged build so an older helper can retire", async () => {
+  it("sends promptCode alongside the staged build in hello", async () => {
     const helper = mockHelper();
     await helper.start({ appPath: fakeBundle(9), verifyBundle: () => {} });
-    expect(helper.received[0]).toMatchObject({ method: "hello", params: { build: 9 } });
+    expect(helper.received[0]).toMatchObject({
+      method: "hello",
+      params: { build: 9, promptCode: true },
+    });
   });
 
   it.runIf(process.platform === "darwin")(
@@ -261,7 +265,8 @@ describe("Computer Use Unix socket bridge", () => {
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    const outdatedBuilds = [3, 7, 8];
+    expect(MIN_AGENT_BUILD).toBeGreaterThan(8);
+    const outdatedBuilds = [3, 7, MIN_AGENT_BUILD - 1];
     for (const build of outdatedBuilds) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),
@@ -410,6 +415,14 @@ describe("Computer Use Unix socket bridge", () => {
     const helper = mockHelper({ handshake: "legacy" });
     await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
     expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+  });
+
+  it("refuses a running helper one build below the minimum", async () => {
+    const helper = mockHelper({ build: MIN_AGENT_BUILD - 1 });
+    await helper.listen();
+    await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
+    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(helper.launcher).not.toHaveBeenCalled();
   });
 
   it.each([

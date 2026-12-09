@@ -31,12 +31,14 @@ const unavailable: Record<string, string> = {
     "The Mac could not start this request in time. Try again when the other window calls finish.",
   helper_outdated:
     "The Mac is updating Computer Use while another session still holds a window. Continue in chat and try again in a few minutes.",
-  too_many_sessions: "Unbind a window you no longer need before opening another session.",
+  too_many_sessions:
+    "This host has 8 open sessions. Unbind a window you opened and no longer need, or continue in chat and try again later.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
   output_too_large: "Observe a smaller part of the window or omit the screenshot.",
   capture_limit: "Observe a smaller part of the window or omit the screenshot.",
   message_too_large: "Reduce the request size before sending it again.",
   window_coordinate_out_of_bounds: "Observe the window and choose a point inside the target.",
+  action_rejected: "Observe the window again and choose another action the target supports.",
   action_unavailable: "Observe the element and choose an action it currently supports.",
   key_unavailable: "Choose a key supported by the Mac's keyboard layout.",
   invalid_value: "Check the value accepted by this element before sending it again.",
@@ -56,6 +58,12 @@ function guidance(
   interrupted: boolean,
 ): [Kind, string] {
   switch (code) {
+    case "device_sessions_full": {
+      const advice = details.hasOpenSessions
+        ? "Unbind a window you opened and no longer need, or continue in chat and try again later."
+        : "Continue in chat and try again later.";
+      return ["unavailable", `All 32 session slots on this Mac are in use. ${advice}`];
+    }
     case "capture_ended":
       return [
         "interrupted",
@@ -90,6 +98,11 @@ function guidance(
       return [
         "stale",
         "Observe the window again if you have a session. If the window closed, list the available windows and bind the target.",
+      ];
+    case "security_prompt_active":
+      return [
+        "blocked",
+        "Ask the person to resolve the macOS password prompt before using the window.",
       ];
     case "blocked_app":
     case "app_blocked":
@@ -151,6 +164,8 @@ export function computerRefusal(
   if (code === "output_too_large" && details.code === "capture_limit") safe.code = details.code;
   if (code === "gateway_unavailable" && details.code === "daemon_version_mismatch")
     safe.code = details.code;
+  if (code === "device_sessions_full" && details.hasOpenSessions === true)
+    safe.hasOpenSessions = true;
   if (Array.isArray(details.missing))
     safe.missing = details.missing.filter((x) => x === "accessibility" || x === "screen_recording");
   if (typeof details.guideOpened === "boolean") safe.guideOpened = details.guideOpened;

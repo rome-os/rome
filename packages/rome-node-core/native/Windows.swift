@@ -215,7 +215,7 @@ final class DesktopAccess: @unchecked Sendable {
     private var screenGranted = false
 
     func check(rows: [[String: Any]]? = nil) throws {
-        try Self.require(trusted: PermissionChecks.accessibilityGranted(), console: Self.consoleAvailable(rows ?? Windows.onScreen()))
+        try Self.require(trusted: PermissionChecks.accessibilityGranted(), console: Self.consoleFailure(rows ?? Windows.onScreen()))
         try recording(granted: CGPreflightScreenCaptureAccess(), required: false)
     }
 
@@ -226,9 +226,9 @@ final class DesktopAccess: @unchecked Sendable {
         }
     }
 
-    static func require(trusted: Bool, console: @autoclosure () -> Bool) throws {
+    static func require(trusted: Bool, console: @autoclosure () -> Failure?) throws {
         guard trusted else { throw Failure("accessibility_permission_required") }
-        guard console() else { throw Failure("console_unavailable") }
+        if let failure = console() { throw failure }
     }
 
     static func consoleSessionAvailable(requireFrontmost: Bool = false) -> Bool {
@@ -241,28 +241,38 @@ final class DesktopAccess: @unchecked Sendable {
         return (!requireFrontmost || front != nil) && front?.bundleIdentifier != "com.apple.loginwindow"
     }
 
-    static func consoleAvailable(_ rows: [[String: Any]]?) -> Bool {
-        consoleSessionAvailable(requireFrontmost: true) && visibleLayersClear(rows)
-    }
+    private static let authAgents: Set<String> = [
+        "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha",
+        "/System/Library/Frameworks/LocalAuthentication.framework/Versions/A/Support/coreautha.bundle/Contents/MacOS/coreautha",
+    ]
 
-    static func visibleLayersClear(_ rows: [[String: Any]]?,
-                                   isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
-                                   executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
-                                   trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Bool {
-        guard let rows, !rows.isEmpty else { return false }
+    static func consoleFailure(_ rows: [[String: Any]]?, sessionAvailable: Bool = consoleSessionAvailable(requireFrontmost: true),
+                               isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
+                               executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
+                               trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Failure? {
+        let unavailable = Failure("console_unavailable")
+        guard sessionAvailable, let rows, !rows.isEmpty else { return unavailable }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
-        return rows.allSatisfy { row in
-            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return false }
-            if layer < screenSaver { return true }
-            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return false }
+        let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+        var prompt: Failure?
+        for row in rows {
+            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return unavailable }
+            if layer < screenSaver { continue }
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return unavailable }
             if layer == CGWindowLevelForKey(.cursorWindow),
-               row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { return true }
-            // Consent and input perform target-specific hit testing after this console check.
-            if layer >= CGShieldingWindowLevel() { return trustedOverlay(row) }
-            guard let path = executablePath(pid), path.hasPrefix("/") else { return false }
-            let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
-            return !systemPaths.contains { path.hasPrefix($0) }
+               row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { continue }
+            if layer >= CGShieldingWindowLevel() {
+                guard trustedOverlay(row) else { return unavailable }
+                continue
+            }
+            guard let path = executablePath(pid), path.hasPrefix("/") else { return unavailable }
+            if layer == screenSaver, authAgents.contains(path) {
+                prompt = Failure("security_prompt_active")
+            } else if systemPaths.contains(where: path.hasPrefix) {
+                return unavailable
+            }
         }
+        return prompt
     }
 
     @MainActor
@@ -301,6 +311,34 @@ private func focusedRoot(_ app: AXUIElement) -> AXUIElement? {
     return (root as! AXUIElement)
 }
 
+func isScrollArea(role: String?, horizontalBar: Bool, verticalBar: Bool, direction: ScrollDirection) -> Bool {
+    if horizontalBar || verticalBar { return direction.isHorizontal ? horizontalBar : verticalBar }
+    return role == kAXScrollAreaRole
+}
+
+private func isScrollArea(_ node: AXUIElement, direction: ScrollDirection) throws -> Bool {
+    let keys = [kAXRoleAttribute, kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute] as CFArray
+    var result: CFArray?
+    let status = AXUIElementCopyMultipleAttributeValues(node, keys, [], &result)
+    return try isScrollArea(status: status, values: result, direction: direction)
+}
+
+func isScrollArea(status: AXError, values: CFArray?, direction: ScrollDirection) throws -> Bool {
+    guard status == .success, let values = values as? [AnyObject], values.count == 3,
+          let role = values[0] as? String else { throw Failure("element_unavailable") }
+    // AX can return success for the batch and an error in an individual attribute's slot.
+    func hasBar(_ value: AnyObject) throws -> Bool {
+        let type = CFGetTypeID(value)
+        if type == AXUIElementGetTypeID() { return true }
+        if type == CFNullGetTypeID() { return false }
+        var error = AXError.success
+        guard type == AXValueGetTypeID(), AXValueGetValue(value as! AXValue, .axError, &error),
+              error == .attributeUnsupported || error == .noValue else { throw Failure("element_unavailable") }
+        return false
+    }
+    return try isScrollArea(role: role, horizontalBar: hasBar(values[1]), verticalBar: hasBar(values[2]), direction: direction)
+}
+
 private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
     let attributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
     var values: CFArray?
@@ -312,6 +350,54 @@ private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
           AXValueGetValue(values[1] as! AXValue, .cgSize, &dimensions) else { return nil }
     let bounds = CGRect(origin: point, size: dimensions)
     return validBounds(bounds) ? bounds : nil
+}
+
+// Notification Center hosts banners in a transparent window that can span a display.
+// Use geometry only. An incomplete or unfamiliar AX hierarchy keeps the Window Server bounds.
+func notificationBannerFrames(_ row: [String: Any], bounds: CGRect) -> [CGRect]? {
+    guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 21,
+          let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+          let process = try? ProcessIdentity.read(pid),
+          process.executable == "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+          WindowInput.activeDisplayBounds()?.contains(bounds) == true else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.04)
+    let limit = 32
+    guard let windows = elements(app, kAXWindowsAttribute, limit: limit + 1),
+          !windows.isEmpty, windows.count <= limit else { return nil }
+    let bannerRoles: Set<String> = ["AXNotificationCenterBanner", "AXNotificationCenterAlert",
+                                    "AXNotificationCenterBannerStack", "AXNotificationCenterAlertStack"]
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.15
+    var remaining = limit
+    func frames(_ node: AXUIElement) -> [CGRect]? {
+        guard remaining > 0, ProcessInfo.processInfo.systemUptime < deadline, owner(node) == pid else { return nil }
+        remaining -= 1
+        AXUIElementSetMessagingTimeout(node, 0.04)
+        guard let role = attribute(node, kAXRoleAttribute) as? String else { return nil }
+        let frame = boundsOfElement(node)
+        if [role, attribute(node, kAXSubroleAttribute) as? String, attribute(node, kAXIdentifierAttribute) as? String]
+            .compactMap({ $0 }).contains(where: bannerRoles.contains), let frame, frame != bounds {
+            return [frame]
+        }
+        guard [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole, kAXListRole].contains(role),
+              let children = elements(node, kAXChildrenAttribute, limit: remaining + 1),
+              !children.isEmpty, children.count <= remaining else { return nil }
+        var result: [CGRect] = []
+        for child in children {
+            guard let childFrames = frames(child) else { return nil }
+            result += childFrames
+        }
+        return result
+    }
+    var result: [CGRect] = []
+    for window in windows {
+        guard let frame = boundsOfElement(window) else { return nil }
+        if !frame.intersects(bounds) { continue }
+        guard let banners = frames(window) else { return nil }
+        result += banners
+    }
+    guard !result.isEmpty, (try? process.verify()) != nil else { return nil }
+    return result
 }
 
 private func readable(_ node: AXUIElement, _ key: String) -> String? {
@@ -449,10 +535,19 @@ final class WindowBindings<Context> {
         if bound(window, stillMatches: stillMatches) != nil { throw Failure("window_already_bound") }
     }
 
+    func bind<Result>(_ window: CGWindowID, owner: String?, stillMatches: (Context) -> Bool,
+                      reuse: (Binding) throws -> Result, create: () throws -> Result) throws -> Result {
+        guard let held = bound(window, stillMatches: stillMatches) else { return try create() }
+        guard held.owner == owner else { throw Failure("window_in_use") }
+        return try reuse(held)
+    }
+
     func bind(window: CGWindowID, context: Context, owner: String? = nil,
                        makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
                        onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> String {
         try requireAvailable(window)
+        // Each binding can run a capture. Leave room for four hosts at their eight-session limit.
+        guard bindings.count < 32 else { throw Failure("busy") }
         try check()
         let id = UUID().uuidString
         let capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
@@ -605,6 +700,8 @@ final class WindowBindings<Context> {
 
 // The serial window worker owns all mutable window state.
 final class Windows: @unchecked Sendable {
+    private static let hitTestTimeout: Float = 0.06
+
     private struct Match {
         let row: WindowRow
         let identity: ProcessIdentity
@@ -726,12 +823,16 @@ final class Windows: @unchecked Sendable {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     }
 
-    private func rows() throws -> [WindowRow] {
+    private func rawRows() throws -> [[String: Any]] {
         try live()
         try requireAccessibility()
         guard let raw = Self.onScreen() else { throw Failure("console_unavailable") }
         try access.check(rows: raw)
-        return raw.compactMap {
+        return raw
+    }
+
+    private static func standardRows(_ raw: [[String: Any]]) -> [WindowRow] {
+        raw.compactMap {
             guard $0[kCGWindowIsOnscreen as String] as? Bool == true,
                   ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                   let id = ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != 0,
@@ -811,7 +912,7 @@ final class Windows: @unchecked Sendable {
     }
 
     func list(application: String?, owner: String? = nil) throws -> [String: Any] {
-        let rows = try rows()
+        let rows = Self.standardRows(try rawRows())
         let deadline = ProcessInfo.processInfo.systemUptime + 0.7
         var windows: [[String: Any]] = []
         var seen = Set<pid_t>()
@@ -858,15 +959,28 @@ final class Windows: @unchecked Sendable {
     /// Opens a binding, or returns the caller's binding on the same window. The second value is the ID of a new binding.
     func bind(_ id: CGWindowID, owner: String? = nil) throws -> ([String: Any], String?) {
         try live()
-        if let bound = bindings.bound(id, stillMatches: { !windowGone($0.match) }) {
-            guard bound.owner == owner else { throw Failure("window_in_use") }
-            return (["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))], nil)
+        return try bindings.bind(id, owner: owner, stillMatches: { !windowGone($0.match) }, reuse: { bound in
+            (["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))], nil)
+        }, create: { try bindNew(id, owner: owner) })
+    }
+
+    static func bindingRows(_ raw: [[String: Any]], for id: CGWindowID,
+                            bundleID: (pid_t) -> String?) throws -> (target: WindowRow, rows: [WindowRow]) {
+        if let target = raw.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
+           target[kCGWindowIsOnscreen as String] as? Bool == true,
+           let pid = (target[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
+           BlockedApps.hiddenFromList(bundleID: bundleID(pid), title: { target[kCGWindowName as String] as? String }) {
+            throw Failure("app_blocked")
         }
-        let rows = try rows()
-        try requireRecording()
+        let rows = standardRows(raw)
         guard let row = rows.first(where: { $0.id == id }) else { throw Failure("window_unavailable") }
-        if let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier,
-           BlockedApps.hiddenFromList(bundleID: bundle, title: { row.title }) { throw Failure("app_blocked") }
+        return (row, rows)
+    }
+
+    private func bindNew(_ id: CGWindowID, owner: String?) throws -> ([String: Any], String?) {
+        let raw = try rawRows()
+        try requireRecording()
+        let (row, rows) = try Self.bindingRows(raw, for: id) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         guard let match = matches(rows, pid: row.pid, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
                 .first(where: { $0.row.id == id }) else { throw Failure("window_unavailable") }
         try requireAllowed(match)
@@ -922,7 +1036,7 @@ final class Windows: @unchecked Sendable {
     }
 
     private func sameWindow(_ previous: Match) throws -> Match {
-        let rows = try rows()
+        let rows = Self.standardRows(try rawRows())
         try previous.identity.verify()
         let app = AXUIElementCreateApplication(previous.identity.pid)
         guard let roots = applicationRoots(app), roots.contains(where: { CFEqual($0, previous.root) }),
@@ -1196,8 +1310,11 @@ final class Windows: @unchecked Sendable {
         let elementBounds = boundsOfElement(node)
         return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row, capture: value.capture,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
-                                                    approachUntil: value.context.expires - 0.1, live: live,
-                                                    revalidate: {
+                                                    approachUntil: value.context.expires - 0.1, role: role, scrollPage: { direction in
+            let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
+            let wheel = try WindowInput(scrollAt: point, direction: direction, viewport: viewport)
+            return try self.input(id, wheel, element: ref, pageAction: (axAction, direction))
+        }, live: live, revalidate: {
             let latest = try revalidate(value)
             guard value.context.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
@@ -1228,6 +1345,9 @@ final class Windows: @unchecked Sendable {
     static func dispatchAccessibilityAction(_ action: String, binding id: String, window: WindowRow,
                                             capture: any ControlCapture, pointer: any PointerOverlayControlling,
                                             elementBounds: CGRect?, approachUntil limit: TimeInterval = .infinity,
+                                            role: String? = nil, scrollPage: (ScrollDirection) throws -> [String: Any] = { _ in
+                                                throw Failure("action_unavailable")
+                                            },
                                             live: () throws -> Void, revalidate: () throws -> WindowRow,
                                             perform: () throws -> AXError) throws -> [String: Any] {
         if let feedback = accessibilityPointerFeedback(action: action, elementBounds: elementBounds, windowBounds: window.bounds) {
@@ -1244,6 +1364,13 @@ final class Windows: @unchecked Sendable {
             return try perform()
         }
         if status == .cannotComplete { throw Failure("action_outcome_unknown") }
+        if status == .actionUnsupported || status == .failure,
+           role == kAXScrollAreaRole, let direction = PageScroll.accessibilityActions[action] {
+            // Some AppKit scroll areas list page actions that they reject when invoked.
+            try live()
+            guard capture.isActive else { throw Failure("binding_unavailable") }
+            return try scrollPage(direction)
+        }
         guard status == .success else { throw Failure("action_rejected") }
         // The frame was read before the wait, so a window that moved since then gets no ripple.
         if latest.bounds == window.bounds,
@@ -1321,12 +1448,13 @@ final class Windows: @unchecked Sendable {
         }
     }
 
-    func input(_ id: String, _ action: WindowInput, element: Int? = nil) throws -> [String: Any] {
+    func input(_ id: String, _ action: WindowInput, element: Int? = nil,
+               pageAction: (name: String, direction: ScrollDirection)? = nil) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
         let row = match.row
         let app = AXUIElementCreateApplication(row.pid)
-        AXUIElementSetMessagingTimeout(app, 0.06)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
         var firstKeyboardBatch = true
 
         func global(_ local: CGPoint) -> CGPoint {
@@ -1396,6 +1524,12 @@ final class Windows: @unchecked Sendable {
                 guard let surface = scope.scrollSurface(hit: hit, target: node),
                       target.id == row.id || (scope.popups.contains(surface) && boundsOfElement(surface) == target.bounds)
                 else { throw Failure("window_occluded") }
+                if let pageAction {
+                    guard let hit, text(node, kAXRoleAttribute) == kAXScrollAreaRole,
+                          Self.permits(pageAction.name, listed: value.context.listed[element] ?? [], current: nativeActions(node)),
+                          try scope.scrollPath(hit).first(where: { try isScrollArea($0, direction: pageAction.direction) }) == node
+                    else { throw Failure("action_unavailable") }
+                }
             }
             try requireAllowed(match)
         }
@@ -1431,31 +1565,28 @@ final class Windows: @unchecked Sendable {
         return ["binding": id, "dispatched": true]
     }
 
-    private func scrollViewport(_ id: String, target: PageScroll.Target) throws -> (CGPoint, CGSize) {
+    private func scrollViewport(_ id: String, target: PageScroll.Target, direction: ScrollDirection) throws -> (CGPoint, CGSize) {
         let value = try bindings.current(id)
         let match = try revalidate(value)
-        var viewport = match.row.bounds
-        switch target {
-        case .point(let point):
-            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
-            let global = CGPoint(x: viewport.minX + point.x, y: viewport.minY + point.y)
-            return (point, try pointerTarget(at: global, match: match, rows: rows).bounds.size)
-        case .element(let ref):
+        let window = match.row.bounds
+        let app = AXUIElementCreateApplication(match.row.pid)
+        AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
+        let (anchor, size) = try WindowSurfaces<AXUIElement>.scrollTarget(target, windowFrame: window, element: { ref in
             let scope = surfaces(match)
             let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
                                            at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
-            guard let bounds = boundsOfElement(node) else { throw Failure("element_unavailable") }
-            let ancestors = WindowSurfaces.ancestry(node, parent: scope.parent, owns: scope.owns)
-            if let popup = ancestors.first(where: { scope.popups.contains($0) }), let surface = boundsOfElement(popup) {
-                viewport = surface
-            }
-            viewport = viewport.intersection(bounds)
-            for ancestor in ancestors where attribute(ancestor, kAXRoleAttribute) as? String == kAXScrollAreaRole {
-                if let bounds = boundsOfElement(ancestor) { viewport = viewport.intersection(bounds) }
-            }
-            guard validBounds(viewport) else { throw Failure("element_unavailable") }
-            return (CGPoint(x: viewport.midX - match.row.bounds.minX, y: viewport.midY - match.row.bounds.minY), viewport.size)
-        }
+            return (scope, node)
+        }, hitAt: { anchor in
+            var hit: AXUIElement?
+            let status = AXUIElementCopyElementAtPosition(app, Float(anchor.x), Float(anchor.y), &hit)
+            return (status, hit)
+        }, surfaceAt: { anchor, hit in
+            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
+            let scope = surfaces(match, near: hit)
+            let physical = try Self.pointerTarget(at: anchor, window: match.row, rows: rows) { scope.popups.compactMap(boundsOfElement) }
+            return (scope, physical.bounds)
+        }, bounds: boundsOfElement, scrollable: { try isScrollArea($0, direction: direction) })
+        return (CGPoint(x: anchor.x - window.minX, y: anchor.y - window.minY), size)
     }
 
     func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, deadline: TimeInterval) throws -> ([String: Any], Wire.Image?) {
@@ -1469,7 +1600,7 @@ final class Windows: @unchecked Sendable {
                 _ = try act(id, element: ref, action: action, input: value, native: native)
             case .input(let action): _ = try input(id, action)
             case .scroll(let scroll):
-                try scroll.run(resolve: { try scrollViewport(id, target: $0) }, send: { action in
+                try scroll.run(resolve: { try scrollViewport(id, target: $0, direction: scroll.direction) }, send: { action in
                     if case .element(let index) = scroll.target { _ = try input(id, action, element: index) }
                     else { _ = try input(id, action) }
                 })
