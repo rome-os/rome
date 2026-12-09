@@ -10,8 +10,12 @@ import type { AgentInputState } from "@rome-os/app-runtime";
  * How an input that arrives during a running turn is handled. `next` steers it
  * into that turn when the provider can, else queues it. `now` ends that turn
  * and starts a new one with it. Either starts a turn when none runs.
+ * `continue` is a turn the system runs on in the chat's own work, such as a
+ * wake-up it set or an approval's run: it waits for a turn of its own, never
+ * steered into another nor joined by one, and a `next` input that arrives
+ * while it runs is steered into it.
  */
-export type InputPriority = "now" | "next";
+export type InputPriority = "now" | "next" | "continue";
 
 /**
  * What a submit asks for. `after` starts a turn of its own that waits behind
@@ -23,6 +27,11 @@ export type SubmitPriority = InputPriority | "after";
 
 /** Where a submitted input landed: in a turn it started, queued for a later turn, or steered into the running turn. */
 export type Landing = "started" | "queued" | "steered";
+
+/** Whether an input may be steered into a running turn: a `continue` input runs a turn of its own. */
+export function isSteerable(input: { priority: InputPriority }): boolean {
+  return input.priority !== "continue";
+}
 
 /** Whether an input goes through the input queue: every priority but `after`. */
 export function isQueueInput(priority: SubmitPriority): priority is InputPriority {
@@ -89,6 +98,7 @@ export function arrive<T>(
 ): Arrival {
   if (!turn) return { landing: heldByOtherTurn ? "queued" : "started", supersede: false };
   if (priority === "now") return { landing: "queued", supersede: !turn.superseded };
+  if (priority === "continue") return { landing: "queued", supersede: false };
   return { landing: turn.ready && !turn.sealed ? "steered" : "queued", supersede: false };
 }
 

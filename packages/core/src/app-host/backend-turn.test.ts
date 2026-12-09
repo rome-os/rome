@@ -233,6 +233,38 @@ describe("backend turn delivery", () => {
     expect(await run()).not.toHaveProperty("pushLevel");
   });
 
+  it("lets a turn that continues a chat's work be steered into, but never a Concierge's", async () => {
+    const run = async (agentName: string, continues?: true) => {
+      const agentRunner = createMockAgentRunner([
+        [
+          { type: "turn_start", turnId: "turn-1", sessionId: "s", userPrompt: "Wake" },
+          { type: "result", content: "" },
+        ],
+      ]);
+      const webchat = {
+        name: "webchat",
+        send: { send: rs.fn(), direct: null, activity: null },
+      } as unknown as Channel;
+      const runner = createBackendTurnRunner({
+        agentRunner,
+        channel: (name) => (name === "webchat" ? webchat : null),
+      });
+      runner.setWebchatRuntime({
+        enqueueSessionTask: async (_sessionId, task) => {
+          await task({ emit: async () => undefined });
+        },
+      });
+      await runner.runAndDeliver(
+        { agentName, sessionId: "s", channel: "webchat", threadId: "chat", prompt: "Wake" },
+        continues ? { continues } : undefined,
+      );
+      return agentRunner.calls[0];
+    };
+    expect(await run("core:main", true)).toMatchObject({ continues: true });
+    expect(await run("core:main")).not.toHaveProperty("continues");
+    expect(await run("core:concierge", true)).not.toHaveProperty("continues");
+  });
+
   it("keeps the input source and label the turn's resolving found, as a check that came due has", async () => {
     const agentRunner = createMockAgentRunner([
       [

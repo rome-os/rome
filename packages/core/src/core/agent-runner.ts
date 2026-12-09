@@ -301,8 +301,10 @@ export class AgentRunner {
       ? await runLines(this.runLineDeps.lines, romeSessionId, params)
       : null;
 
-    // An action's turn waits behind the running one. Its id is allocated by
-    // AgentSession and surfaced on the stream's turn_start event.
+    // An action's turn waits behind the running one; one that carries on the
+    // chat's own work waits in its input queue, which steers messages into
+    // it. Its id is allocated by AgentSession and surfaced on the stream's
+    // turn_start event.
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
       {
@@ -311,7 +313,7 @@ export class AgentRunner {
         ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       },
       {
-        priority: "after",
+        priority: params.continues ? "continue" : "after",
         threadContext,
         sharedContext: params.sharedContext,
         romeSessionId,

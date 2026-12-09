@@ -1626,7 +1626,7 @@ export async function buildConciergeTools(
       description:
         "Send a follow-up to a task chat started from this Concierge chat: more detail, a correction, or the guardian's answer to its question. " +
         "A running task takes it as input, so it does not restart. " +
-        "It answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn of its own, such as a wake-up it set, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
+        "It answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn that takes no message, such as an app's or an action's, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
       inputSchema: {
         type: "object",
         required: ["chatId", "text"],
@@ -1713,8 +1713,10 @@ export async function buildConciergeTools(
               if (relayed) {
                 service.dropFollowUps(task.id);
                 // Queued behind any turn, even one of the queue that may not
-                // take it, it waits until a turn of the task does.
-                if (landing?.landed === "queued") {
+                // take it, it waits until a turn of the task does. So does
+                // any follow-up to a scheduled task, which keeps its start
+                // message: the turn that takes it is the one that answers it.
+                if (landing && (landing.landed === "queued" || scheduled)) {
                   if (!(await rowOwnedElsewhere(task.id))) {
                     service.followUpWhenTaken(landing.inputId, {
                       taskId: task.id,
@@ -1724,9 +1726,6 @@ export async function buildConciergeTools(
                     });
                   }
                 } else if (!scheduled) await pointTaskTo(chatId, relayed);
-                // A scheduled task keeps its start message, so the turn that
-                // took the follow-up says what its result answers.
-                else if (landing) await service.handTo(task.id, landing.turnId, relayed);
               }
             } else {
               await deliver();

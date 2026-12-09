@@ -306,7 +306,11 @@ export async function renderTaskEvents(
     // What the newest turn's result answers, as it stood when that turn
     // ended: a later turn may have taken a follow-up since.
     const replyTo = [...task.changes].reverse().find((change) => change.replyTo)?.replyTo;
-    const startMessageId = replyTo ?? found.sourceMessageId;
+    // Only a message the chat it reports to still holds, as for its start message.
+    const startMessageId =
+      replyTo && (await webchatRepo.getReplyTarget(key, replyTo))
+        ? replyTo
+        : found.sourceMessageId;
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
       startMessageId ? `start_message_id="${attr(startMessageId)}"` : null,
@@ -784,8 +788,6 @@ export function startConciergeEvents(
         event.turn.turnId,
       ),
     );
-    const replyTo =
-      (await service.replyTargetOf(taskId, event.turn.turnId).catch(() => null)) ?? undefined;
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under
     // the turn that answered it, so the turn is Concierge's when any of its
@@ -798,6 +800,10 @@ export function startConciergeEvents(
       carriesApproval ||
       userRows.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
     const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
+    const replyTo =
+      (await service
+        .replyTargetOf(taskId, event.turn.turnId, { wakeUp: by === "system" })
+        .catch(() => null)) ?? undefined;
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");

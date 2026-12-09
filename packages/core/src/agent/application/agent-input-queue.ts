@@ -5,6 +5,7 @@ import { sameActor } from "../domain/turn-facts.js";
 import {
   arrive,
   boundFollow,
+  isSteerable,
   canSteer,
   carryOver,
   defer,
@@ -177,12 +178,16 @@ export class AgentInputQueue {
     // The guardian asked for the turn when any of its inputs is theirs.
     const askedByGuardian = [first, ...joined].some((part) => part.options.askedByGuardian);
     const { actor: _firstActor, ...rest } = first.options;
+    const prompt = joinPrompts(
+      first.input,
+      turn.prompted.map((part) => part.input),
+      turn.interrupted.map((part) => part.input),
+    );
+    // A `continue` turn's prompt is the system's, no message of the chat: the
+    // id the queue keys it by is not sent on as one.
+    const { inputId: _queueKey, ...systemPrompt } = prompt;
     const handle = this.startTurn(
-      joinPrompts(
-        first.input,
-        turn.prompted.map((part) => part.input),
-        turn.interrupted.map((part) => part.input),
-      ),
+      first.priority === "continue" && turn.prompted.length === 1 ? systemPrompt : prompt,
       {
         ...(mixed ? rest : first.options),
         ...(askedByGuardian && { askedByGuardian: true as const }),
@@ -237,8 +242,10 @@ export class AgentInputQueue {
     const active = this.active;
     const provider = this.provider();
     if (!active || !canSteer(active.turn) || !provider.steerUserInput) return;
-    const entry = this.queued.shift();
-    if (!entry) return;
+    // A `continue` input waits for a turn of its own; one behind it may go in.
+    const index = this.queued.findIndex(isSteerable);
+    if (index < 0) return;
+    const [entry] = this.queued.splice(index, 1);
     if (!active.mixed && !sameActor(entry.options.actor, active.actor)) {
       active.mixed = true;
       active.actor = undefined;

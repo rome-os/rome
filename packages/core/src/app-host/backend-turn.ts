@@ -29,6 +29,7 @@ import type { AgentRunnerInterface, RunParams, ThreadContext } from "../core/typ
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { AgentEvent } from "../types.js";
 import { createLogger } from "../logger.js";
+import { isConciergeAgent } from "../webchat/privacy.js";
 import type {
   BackendEmitOptions,
   BackendSessionTask,
@@ -160,6 +161,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "actor"
       | "reasoningEffort"
       | "askedByGuardian"
+      | "continues"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -318,6 +320,10 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
             ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
             ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+            // The Concierge's own turns stay apart from its owner's messages.
+            ...(options?.continues && !isConciergeAgent(params.agentName)
+              ? { continues: true as const }
+              : {}),
           };
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
             if (msg.type === "turn_start") turnId = msg.turnId;

@@ -26,6 +26,13 @@ export interface RunParams extends SdkRunParams {
   reasoningEffort?: ModelReasoningEffort;
   /** The guardian asked for this turn just now (SendTurnOptions.askedByGuardian). */
   askedByGuardian?: true;
+  /**
+   * The turn carries on the chat's own work, such as a wake-up it set or an
+   * approval's run: it waits for a turn of its own, and a message sent while
+   * it runs is steered into it (priority `continue`). Absent, it is an `after`
+   * turn, which nothing joins.
+   */
+  continues?: true;
   /** Whether the runner saves the turn's trace. Defaults to every channel but
    *  webchat, whose chat route saves the trace of the turns it runs. */
   persistTrace?: boolean;

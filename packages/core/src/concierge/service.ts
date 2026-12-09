@@ -1757,12 +1757,10 @@ export class ConciergeService {
     }
   }
 
-  /**
-   * Turn `turnId` of task `taskId` took follow-up `messageKey`: its result
-   * answers it, while a report of an earlier turn answers the start message
-   * as it stands now.
-   */
-  async handTo(taskId: string, turnId: string, messageKey: string): Promise<void> {
+  // Turn `turnId` of task `taskId` took follow-up `messageKey`: its result
+  // answers it, while a report of an earlier turn answers the start message
+  // as it stands now.
+  private async handTo(taskId: string, turnId: string, messageKey: string): Promise<void> {
     const before = (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
     this.handoffs.set(taskId, [
       ...(this.handoffs.get(taskId) ?? []),
@@ -1776,16 +1774,37 @@ export class ConciergeService {
    * as it stood before a later turn took one. Read when the turn ends, so its
    * report keeps it whenever it is sent. Null when the task has none.
    */
-  async replyTargetOf(taskId: string, turnId: string): Promise<string | null> {
-    const handoffs = this.handoffs.get(taskId) ?? [];
-    const own = handoffs.filter((handoff) => handoff.turnId === turnId).at(-1);
-    const later = handoffs.find((handoff) => handoff.turnId !== turnId);
+  async replyTargetOf(
+    taskId: string,
+    turnId: string,
+    { wakeUp = false }: { wakeUp?: boolean } = {},
+  ): Promise<string | null> {
+    // A turn that ended without its handoffs read, as when its end failed to
+    // be told, runs no more: its handoffs are dropped, not held on to.
+    const running = new Set(this.dashboard.chats.activeTurns(taskId));
+    const handoffs = (this.handoffs.get(taskId) ?? []).filter(
+      (handoff) => handoff.turnId === turnId || running.has(handoff.turnId),
+    );
     this.handoffs.set(
       taskId,
       handoffs.filter((handoff) => handoff.turnId !== turnId),
     );
-    if (own) return own.messageKey;
+    const followed = this.deps.tasks.repo.liveLinkOf(taskId)?.messageKey;
+    // A newer follow-up steered into the same turn wins over the one it took first.
+    const own = handoffs.filter((handoff) => handoff.turnId === turnId).at(-1);
+    if (own && own.messageKey === followed) return own.messageKey;
+    const later = handoffs.find((handoff) => handoff.turnId !== turnId);
     if (later) return later.before;
+    // A scheduled task keeps its own start message for its runs, but a
+    // wake-up a follow-up's turn set carries on that follow-up's work.
+    if (
+      wakeUp &&
+      followed &&
+      !this.followUpWaiting(taskId) &&
+      (await this.deps.schedules?.of(taskId))
+    ) {
+      return followed;
+    }
     return (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
   }
 

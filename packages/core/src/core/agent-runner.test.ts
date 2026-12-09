@@ -2851,6 +2851,65 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("steers a next input into a turn that continues the chat's work, and never into an after turn", async () => {
+      for (const priority of ["continue", "after"] as const) {
+        const prompts: string[] = [];
+        const steered: string[] = [];
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const provider: ModelProvider = {
+          id: "anthropic",
+          builtinTools: new Set(),
+          async openSession(params) {
+            const model = createSessionFromRun(
+              "anthropic",
+              async function* ({ prompt }) {
+                prompts.push(prompt);
+                if (prompts.length === 1) await gate;
+                yield { type: "result", content: "ok" };
+              },
+              params,
+            );
+            return {
+              ...model,
+              async sendUserInput(input) {
+                void model.sendUserInput(input);
+              },
+              async steerUserInput(input) {
+                steered.push(input.text);
+                return "accepted" as const;
+              },
+            };
+          },
+        };
+        const manager = createSessions(
+          managerDeps(createTestModelResolver({ providers: [provider] })),
+          { keepAliveAcrossTurns: true },
+        );
+        const session = await manager.open({
+          agentName: "test-main",
+          channelThreadKey: `webchat:wake-${priority}`,
+        });
+        // The task's own wake-up runs; the owner's follow-up comes meanwhile.
+        const wake = session.submit({ prompt: "wake up" }, { priority });
+        const wakeMessages = collectMessages((await wake.turn).events());
+        await rs.waitFor(() => expect(prompts).toEqual(["wake up"]));
+        const follow = session.submit({ inputId: "follow", prompt: "also this" });
+        if (priority === "continue") {
+          expect(follow.landed).toBe("steered");
+          await rs.waitFor(() => expect(steered).toEqual(["also this"]));
+        } else {
+          expect(follow.landed).toBe("queued");
+          expect(steered).toEqual([]);
+        }
+        release();
+        await wakeMessages;
+        await manager.shutdown();
+      }
+    });
+
     it("lands a next input queued while an after turn holds the session", async () => {
       const prompts: string[] = [];
       let releaseFirst!: () => void;
@@ -3465,6 +3524,20 @@ describe("AgentRunner", () => {
       expect(submit).toHaveBeenCalledWith(
         { prompt: "<task_events/>" },
         expect.objectContaining({ priority: "after", initiatedBy: "system", pushLevel: "active" }),
+      );
+      // A turn that carries on the chat's own work waits in its input queue.
+      await collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "wake up",
+          sessionId: "sess-1",
+          initiatedBy: "system",
+          continues: true,
+        }),
+      );
+      expect(submit).toHaveBeenLastCalledWith(
+        { prompt: "wake up" },
+        expect.objectContaining({ priority: "continue", initiatedBy: "system" }),
       );
     });
 

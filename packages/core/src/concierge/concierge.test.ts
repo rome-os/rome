@@ -7574,6 +7574,46 @@ describe("Concierge tasks started for a guardian message", () => {
           expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g2"');
         });
 
+      it("to a follow-up steered into the turn that already took a queued one", async () => {
+        const s = setup({ said: false });
+        s.fakeTimers();
+        guardianSays(s, "g1");
+        const { chatId, taskId } = await started(s);
+        s.chats.runningTurn = rs.fn(() => ({
+          turnIds: ["wake"],
+          startedAt: Date.now() - 12 * 60_000,
+          tool: null,
+          toolStartedAt: null,
+        }));
+        landsNext(s, "queued");
+        s.inTurn("follow-up");
+        guardianSays(s, "g2", "follow-up");
+        await s.tool("chat_send", { chatId, text: "Make it Saturday" });
+        const queued = s.posted.at(-1)!;
+        // The next turn takes g2, then g3 is steered into that same turn.
+        s.chats.activeTurns = rs.fn((id: string) => (id === chatId ? ["follow-turn"] : []));
+        await s.service.inputsTaken([queued], "follow-turn");
+        s.chats.runningTurn = rs.fn(() => ({
+          turnIds: ["follow-turn"],
+          startedAt: Date.now(),
+          tool: null,
+          toolStartedAt: null,
+        }));
+        landsNext(s, "steered");
+        s.inTurn("second");
+        guardianSays(s, "g3", "second");
+        await s.tool("chat_send", { chatId, text: "And Sunday" });
+        for (const id of [queued, s.posted.at(-1)!]) {
+          const row = s.messages.get(chatId)?.find((message) => message.id === id);
+          row!.turnId = "follow-turn";
+        }
+        s.chats.activeTurns = rs.fn(() => []);
+        await s.finish({ turnId: "follow-turn", agentName: "core:main", chatId, text: "y" });
+        await rs.advanceTimersByTimeAsync(3_000);
+        expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g3"');
+        expect(await startKeyOf(s, taskId)).toBe("g3");
+      });
+
       it("to the newest follow-up, when one is steered in after a queued one", async () => {
         const s = setup({ said: false });
         guardianSays(s, "g1");
@@ -9318,6 +9358,55 @@ describe("scheduled tasks", () => {
       await rs.advanceTimersByTimeAsync(30_000);
       expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
     });
+
+  it("answers a scheduled task's follow-up from the wake-up its turn set, and a scheduled run from its own start", async () => {
+    const s = setup();
+    withSchedules(s, "every_run");
+    const { chatId, taskId } = await startScheduled(s);
+    const before = await startKeyOf(s, taskId);
+    const list = s.messages.get(CONCIERGE_CHAT) ?? [];
+    list.push({ id: "g9", role: "user", content: "[]", turnId: "concierge-turn-1" });
+    s.messages.set(CONCIERGE_CHAT, list);
+    const real = s.send.getMockImplementation()!;
+    s.send.mockImplementationOnce(async (...args) => {
+      const sent = await real(...args);
+      return sent.ok
+        ? {
+            ...sent,
+            landing: { landed: "started", turnId: "task-turn-1", inputId: s.posted.at(-1)! },
+          }
+        : sent;
+    });
+    s.fakeTimers();
+    await s.tool("chat_send", { chatId, text: "Watch the CI too" });
+    await s.storedChats.recordUserInput("g9", CONCIERGE_CHAT, "[]");
+    // The follow-up's turn set a CI check after g9; the schedule's next run is due too.
+    const later = Date.now() + 20 * 60_000;
+    s.deps.checks = {
+      laterOf: async () => new Map([[taskId, later]]),
+      recurringOf: async () => new Set([taskId]),
+      madeAtOf: async () => new Map([[taskId, [Date.now() + 1_000]]]),
+    } as never;
+    await s.finish({ turnId: "task-turn-1", agentName: "core:main", chatId, text: "x" });
+    await rs.advanceTimersByTimeAsync(3_000);
+    expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
+    // The check it set wakes it: that turn carries on g9's work.
+    await s.finish({ turnId: "wake", agentName: "core:main", chatId, text: "y" });
+    await rs.advanceTimersByTimeAsync(30_000);
+    expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g9"');
+    // A scheduled run answers the schedule's own start message.
+    const runList = s.messages.get(chatId) ?? [];
+    runList.push({
+      id: "run-brief",
+      role: "user",
+      content: "[]",
+      turnId: "run-turn",
+      senderId: CONCIERGE_ACCOUNT.id,
+    });
+    await s.finish({ turnId: "run-turn", agentName: "core:main", chatId, text: "z" });
+    await rs.advanceTimersByTimeAsync(30_000);
+    expect(s.backendTurns.at(-1)?.prompt).toContain(`start_message_id="${before}"`);
+  });
 
   it("keeps a scheduled task's follow-up while a one-off check it set for it waits", async () => {
     const s = setup();

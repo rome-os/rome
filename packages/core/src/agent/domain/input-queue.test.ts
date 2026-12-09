@@ -48,6 +48,12 @@ describe("arrive", () => {
     expect(arrive(undefined, "next")).toEqual({ landing: "started", supersede: false });
   });
 
+  it("queues a continuing turn behind a running one, superseding nothing", () => {
+    const { turn } = startTurn(input("a"), [], NOTHING_CARRIED);
+    expect(arrive(markReady(turn), "continue")).toEqual({ landing: "queued", supersede: false });
+    expect(arrive(undefined, "continue")).toEqual({ landing: "started", supersede: false });
+  });
+
   it("queues an input whose turn waits behind a turn outside the queue", () => {
     expect(arrive(undefined, "next", true)).toEqual({ landing: "queued", supersede: false });
     expect(arrive(undefined, "now", true)).toEqual({ landing: "queued", supersede: false });

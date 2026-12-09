@@ -10,6 +10,7 @@ import type { SendOutcome, SystemNotifyContent } from "../instance/notify-client
 import type { IpcCallContext } from "../apps/actions/ipc.js";
 import type { MainBackendTurnRunner } from "./backend-turn.js";
 import { actionCaller, sendForCaller } from "./caller-notify.js";
+import { RESUME_SESSION_ACTION } from "../routines/defer.js";
 
 const SessionContinueParams = z.object({
   agentName: z.string().min(1),
@@ -46,7 +47,15 @@ export function sessionWorkerCalls(
       // The woken turn acts for the person of the action that woke it, as the
       // IPC boundary captured them, such as the person whose reminder fired.
       const actor = context?.callerActionContext?.actor;
-      await deps.backendTurnRunner.runAndDeliver(turn, actor ? { actor } : undefined);
+      // A wake-up the chat set carries on its own work: a message sent
+      // meanwhile is steered into it.
+      const continues = context?.callerActionName === RESUME_SESSION_ACTION;
+      await deps.backendTurnRunner.runAndDeliver(
+        turn,
+        actor || continues
+          ? { ...(actor ? { actor } : {}), ...(continues ? { continues: true as const } : {}) }
+          : undefined,
+      );
       return { ok: true };
     },
     "notify.send": async (params, context) => {
