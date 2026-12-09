@@ -63,7 +63,7 @@ function guidance(
       return interrupted
         ? [
             "interrupted",
-            "The helper timed out and every session ended. Decide whether to bind the window again or continue another way.",
+            "The helper timed out and released this connection's windows. Input may already have run. Check the window before sending more input.",
           ]
         : [
             "unavailable",

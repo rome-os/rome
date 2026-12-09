@@ -719,12 +719,16 @@ describe("Computer Use Unix socket bridge", () => {
       await snapshot;
       const observe = run("computer.observe", { session });
       await rs.advanceTimersByTimeAsync(45_000);
-      expect(await act).toMatchObject({ error: { code: "action_outcome_unknown" } });
       expect(helper.open).toBe(true);
       await rs.advanceTimersByTimeAsync(2_000);
-      expect(await observe).toMatchObject({
-        error: { kind: "interrupted", code: "request_timeout" },
+      expect(await act).toMatchObject({
+        error: {
+          kind: "interrupted",
+          code: "request_timeout",
+          details: { code: "request_timeout" },
+        },
       });
+      expect(await observe).toMatchObject({ error: { kind: "stale", code: "session_expired" } });
       // Only this host's connection closes. The shared helper ends its sessions, not itself.
       await helper.closed();
       expect(await run("computer.observe", { session })).toMatchObject({

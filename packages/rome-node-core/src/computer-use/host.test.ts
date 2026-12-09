@@ -1001,9 +1001,7 @@ it("holds observe, end_chat and idle cleanup behind the native reply to a timed-
       });
       return { binding: nativeId, dispatched: true, completedSteps: 1 };
     });
-    expect(await runHost(host, "computer.act", { ...input(active), chat: "active" })).toMatchObject(
-      error("action_outcome_unknown"),
-    );
+    const act = runHost(host, "computer.act", { ...input(active), chat: "active" });
     await rs.advanceTimersByTimeAsync(500);
     const observe = runHost(host, "computer.observe", { session: active, chat: "active" });
     const end = runHost(host, "computer.end_chat", { chat: "stopping" });
@@ -1013,6 +1011,7 @@ it("holds observe, end_chat and idle cleanup behind the native reply to a timed-
     expect(helper.closed).toBe(false);
 
     reply();
+    expect(await act).toMatchObject(error("action_outcome_unknown"));
     expect(await observe).toMatchObject({ ok: true });
     expect(await end).toMatchObject({ result: { ended: 1 } });
     expect(helper.unbind).toHaveBeenCalledTimes(2);
@@ -1299,7 +1298,7 @@ it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform)
   }
 });
 
-it("reports capture revocation once and drops every owner's window without restarting", async () => {
+it("drops every owner's window after an idle capture ends without interrupting another call", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
@@ -1308,7 +1307,7 @@ it("reports capture revocation once and drops every owner's window without resta
   helper.close(new ComputerUseError("capture_ended"));
   expect(await f.json("computer.end_chat", { chat: "A" })).toMatchObject({ result: { ended: 0 } });
   expect(await f.binary("computer.observe", { session: second, screenshot: true })).toMatchObject({
-    response: { error: { kind: "interrupted" } },
+    response: { error: { kind: "stale" } },
     body: Buffer.alloc(0),
   });
   expect(await f.json("computer.act", input(first))).toMatchObject({ error: { kind: "stale" } });
@@ -1318,6 +1317,35 @@ it("reports capture revocation once and drops every owner's window without resta
   expect(helper.observe).not.toHaveBeenCalled();
   expect(helper.act).not.toHaveBeenCalled();
   expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "request_timeout",
+  "capture_ended",
+] as const)("reports %s to the running call and expires its session", async (code) => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const host = new ComputerUseHost();
+  try {
+    const bound = await runHost(host, "computer.bind", { window: 1 });
+    if (!bound.ok) throw new Error(bound.error.code);
+    const { session } = bound.result as { session: string };
+    helper.act.mockImplementationOnce(async (_params?: unknown, options?: RequestOptions) => {
+      const uncertain = new ComputerUseError("action_outcome_unknown");
+      if (code === "request_timeout") options!.onTimeout!(uncertain);
+      helper.close(new ComputerUseError(code));
+      throw uncertain;
+    });
+    expect(await runHost(host, "computer.act", input(session))).toMatchObject({
+      error: { kind: "interrupted", details: { code } },
+    });
+    expect(await runHost(host, "computer.observe", { session })).toMatchObject({
+      error: { kind: "stale", details: { code: "session_expired" } },
+    });
+    expect(helper.observe).not.toHaveBeenCalled();
+  } finally {
+    host.disconnect();
+  }
 });
 
 it("expires an audited batch before dispatch and preserves the index of a failing step", async () => {

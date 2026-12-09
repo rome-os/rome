@@ -321,9 +321,11 @@ ComputerUseBridge.launch = (options) => launch({
             break;
           }
           case "windows": if (params?.application === "simulate-stop") {
-            socket.write(encodeFrame({v:1,id,ok:true,result:{windows:[]}}));
             bindings.clear();
-            socket.write(encodeFrame({v:1,id:null,ok:false,error:{code:"capture_ended"}}));
+            socket.write(Buffer.concat([
+              encodeFrame({v:1,id,ok:true,result:{windows:[]}}),
+              encodeFrame({v:1,id:null,ok:false,error:{code:"capture_ended"}}),
+            ]));
             return;
           }
           result = {windows: [9, 10, 11].map(id => {
@@ -603,7 +605,7 @@ it.skipIf(process.platform === "win32")(
 
     const interrupted = (await run("bind", { window: 9 })).result.session;
     const sibling = (await run("bind", { window: 10 }, [], 0, "B")).result.session;
-    // The terminal notice can share a socket read with the response already in flight.
+    // A terminal notice can arrive in the same read as the window list.
     await f.cli([
       "device",
       "run",
@@ -613,7 +615,7 @@ it.skipIf(process.platform === "win32")(
       JSON.stringify({ application: "simulate-stop" }),
     ]);
     expect(await run("observe", { session: interrupted }, [], 1)).toMatchObject({
-      error: { kind: "interrupted" },
+      error: { kind: "stale" },
     });
     expect(await run("observe", { session: sibling }, [], 1, "B")).toMatchObject({
       error: { kind: "stale" },

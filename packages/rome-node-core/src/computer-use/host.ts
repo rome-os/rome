@@ -108,6 +108,7 @@ interface HostDeps extends HelperOptions {
  * or briefly before the first bind. The helper exits once no host stays connected.
  */
 interface Helper {
+  interruption?: "capture_ended" | "request_timeout";
   idleSince?: number;
   bridge: Bridge;
   appPath: string;
@@ -144,7 +145,6 @@ interface PreparedOperation {
 
 export class ComputerUseHost {
   private helper?: Helper;
-  private interrupted?: "capture_ended" | "request_timeout";
   private readonly waiting = new Set<{ owner: string; cancel(): void }>();
   private readonly windowSessions = new Map<number, string>();
   private readonly sessions = new Map<string, Session>();
@@ -430,11 +430,6 @@ export class ComputerUseHost {
             this.waiting.delete(pending);
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
             if (cancelled) throw new ComputerUseError("session_expired");
-            if (!endChat && this.interrupted) {
-              const code = this.interrupted;
-              this.interrupted = undefined;
-              return failure(code, undefined, true);
-            }
             return endChat
               ? this.endChat(owner, onTimeout)
               : operation.run(input, body !== undefined, owner, deadline, onTimeout);
@@ -460,11 +455,20 @@ export class ComputerUseHost {
   private onHelper<T>(
     run: (onTimeout: (error: ComputerUseError) => void) => Promise<T>,
   ): Promise<T> {
-    // A deadline answers the caller. Only the native reply or disconnect releases the FIFO.
-    return new Promise((resolve, reject) => {
-      const work = this.helperQueue.then(() => run(reject));
-      this.helperQueue = work.then(resolve, reject);
+    const work = this.helperQueue.then(async () => {
+      // A reply during the grace period leaves the helper usable. A hard deadline loses its sessions.
+      let timeout: ComputerUseError | undefined;
+      const result = await run((error) => {
+        timeout = error;
+      });
+      if (timeout) throw timeout;
+      return result;
     });
+    this.helperQueue = work.then(
+      () => {},
+      () => {},
+    );
+    return work;
   }
 
   private async releaseSession(
@@ -572,6 +576,9 @@ export class ComputerUseHost {
     clearTimeout(helper.timer);
     try {
       return await run(helper);
+    } catch (cause) {
+      if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
+      throw cause;
     } finally {
       if (this.helper === helper) this.idleHelper();
     }
@@ -628,8 +635,8 @@ export class ComputerUseHost {
     this.recordOptIn();
     bridge.onDisconnect((error) => {
       if (this.helper !== helper) return;
-      if (error.code === "capture_ended" || error.code === "request_timeout")
-        this.interrupted = error.code;
+      if (error.code === "request_timeout" || error.code === "capture_ended")
+        helper.interruption = error.code;
       this.closeHelper();
     });
     void this.watchAccess(helper);
