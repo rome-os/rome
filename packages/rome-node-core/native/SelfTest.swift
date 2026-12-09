@@ -352,24 +352,28 @@ final class SelfTest {
     }
 
     private func windowRequestDeadline() throws {
+        var submissions = 0
         var capture: (() throws -> Void)?
         let windows = Windows(worker: DispatchQueue(label: "deadline-test"), access: DesktopAccess(), live: {
             try capture?()
             throw Failure("unexpected window access")
         }, pointer: PointerRecorder())
-        let request = try Wire.request(JSONSerialization.data(withJSONObject: [
-            "v": 1, "id": "expired", "method": "windows", "startedAt": ProcessInfo.processInfo.systemUptime - 1,
-            "budgetMs": 10,
-        ]))
-        try rejects("request_timeout") { _ = try windows.response(to: request) }
-        var submissions = 0
         capture = {
+            Thread.sleep(forTimeInterval: 0.03)
             let _: Int = try windows.captureCall(check: {}) { _ in submissions += 1 }
         }
         defer { capture = nil }
+        let request = try Wire.request(JSONSerialization.data(withJSONObject: [
+            "v": 1, "id": "expired", "method": "windows", "budgetMs": 10,
+        ]))
+        try rejects("request_timeout") { _ = try windows.response(to: request) }
+        try expect(submissions == 0, "an expired budget refuses a capture before submitting it")
+        capture = {
+            let _: Int = try windows.captureCall(check: {}) { _ in submissions += 1 }
+        }
         let start = ProcessInfo.processInfo.systemUptime
         let started = try Wire.request(JSONSerialization.data(withJSONObject: [
-            "v": 1, "id": "started", "method": "windows", "startedAt": start, "budgetMs": 100,
+            "v": 1, "id": "started", "method": "windows", "budgetMs": 100,
         ]))
         try rejects("request_timeout") { _ = try windows.response(to: started) }
         try expect(submissions == 1 && ProcessInfo.processInfo.systemUptime - start < 2,
