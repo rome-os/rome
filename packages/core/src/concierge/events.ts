@@ -770,7 +770,9 @@ export function startConciergeEvents(
     if (!Array.isArray(events)) return null;
     const start = events.find(
       (item): item is { type: "turn_start"; userPrompt?: unknown } =>
-        typeof item === "object" && item !== null && (item as { type?: unknown }).type === "turn_start",
+        typeof item === "object" &&
+        item !== null &&
+        (item as { type?: unknown }).type === "turn_start",
     );
     const prompt = typeof start?.userPrompt === "string" ? start.userPrompt : "";
     return /<defer_note\b[^>]*\bturn_id="([^"]+)"/.exec(prompt)?.[1] ?? null;
