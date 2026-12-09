@@ -111,10 +111,10 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:4310:4310"
-      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
-      # - "<LAN-IP>:4310:4310"
-    # Optional environment variables:
+      - "0.0.0.0:4310:4310"
+      # For access from the Docker host only, replace the mapping above.
+      # - "127.0.0.1:4310:4310"
+    # Set ROME_NODE_UI_PASSWORD before starting on a shared network.
     # environment:
     #   ROME_NODE_UI_PASSWORD: "your-custom-password"
     #   ROME_NODE_NAME: "My Container"
@@ -127,19 +127,22 @@ volumes:
   rome-node: {}
 ```
 
+Set `ROME_NODE_UI_PASSWORD` before starting an unattended deployment or one on
+a shared network. Anyone who can reach the Web UI through an allowed host during
+the 10-minute setup window can set the first password. To limit access during
+browser setup, use the loopback mapping until you set the password.
+
 1. Start the container with `docker compose up -d` or a Docker Compose UI (pin a release tag such as `ghcr.io/rome-os/rome-node:0.1.12` or an immutable `@sha256:<manifest-digest>` if you want fixed updates).
-2. Open `http://127.0.0.1:4310` on that Docker host. On first run, if `ROME_NODE_UI_PASSWORD` is unset, set a password in the browser within 10 minutes of startup. The Web UI saves the password as an `scrypt` hash in `/var/lib/rome-node/web-auth.json`. If the setup window expires, restart the container or `rome-node web` process to reopen it, or set `ROME_NODE_UI_PASSWORD` and restart.
+2. Open `http://127.0.0.1:4310` on the Docker host or `http://<docker-host-ip>:4310` from another machine. On first run, if `ROME_NODE_UI_PASSWORD` is unset, set a password in the browser within 10 minutes of startup. The Web UI saves the password as an `scrypt` hash in `/var/lib/rome-node/web-auth.json`. If the setup window expires, restart the container or `rome-node web` process to reopen it, or set `ROME_NODE_UI_PASSWORD` and restart.
 3. Click **Authorize device**, open the Rome Cloud verification link, confirm the user code, and approve the container with the same Rome Cloud account.
 
-Before making the Web UI available on a trusted LAN, set `ROME_NODE_UI_PASSWORD` in Compose or finish first-run browser setup with access limited to the Docker host. Then replace `127.0.0.1:4310:4310` with `<LAN-IP>:4310:4310` and open `http://<LAN-IP>:4310` from another machine. When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local loopback access stays passwordless until a password is set.
+When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local access stays passwordless until you set a password.
 
 First-run browser setup accepts `localhost`, names ending in `.localhost`, and IP addresses by default. To block DNS rebinding, the Web UI rejects other hostnames during setup unless you list them in `ROME_NODE_UI_SETUP_HOSTS`. For a reverse proxy with custom domains, set this variable to a comma-separated list such as `rome.example.com,rome.lan` before starting Rome Node. Include any custom hostnames the proxy forwards in `X-Forwarded-Host`. Once you set a password, the Web UI accepts reverse-proxy domains without this list.
 
 A reverse proxy on the same host must forward the client address in `X-Forwarded-For`, `Forwarded`, or `X-Real-IP`.
 If the proxy omits the client address and sends a local Host header over loopback, its requests look local and can turn the device switch on.
 If a container bridge presents a non-loopback peer, run `docker compose exec rome-node rome-node execution on` from the Compose directory. With the optional `container_name: rome-node` above, use `docker exec rome-node rome-node execution on`.
-
-Set `ROME_NODE_UI_PASSWORD` before starting an unattended or internet-exposed deployment. Anyone who can reach the Web UI through an allowed host during the 10-minute setup window can set the first password.
 
 After approval, the container connects to the account Gateway and appears on
 **Settings → Devices** and in `rome-node device`. From the Web UI you can:

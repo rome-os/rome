@@ -27,10 +27,10 @@ export const ROME_NODE_DOCKER_COMPOSE = `services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:4310:4310"
-      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
-      # - "<LAN-IP>:4310:4310"
-    # Optional environment variables:
+      - "0.0.0.0:4310:4310"
+      # For access from the Docker host only, replace the mapping above.
+      # - "127.0.0.1:4310:4310"
+    # Set ROME_NODE_UI_PASSWORD before starting on a shared network.
     # environment:
     #   ROME_NODE_UI_PASSWORD: "your-custom-password"
     #   ROME_NODE_NAME: "My Container"
