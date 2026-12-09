@@ -1207,9 +1207,15 @@ A local timeout does not cancel it. Never automatically repeat an operation afte
 an unknown outcome. The protocol has no offline queue or automatic replay.
 To keep remote execution and window control off, turn off the device switch on the Mac.
 
-The executor attempts to terminate its direct child processes on connection loss,
-revocation, supersession, or shutdown. It escalates to forced termination after
-one second when needed. Detached descendants are not guaranteed to terminate.
+On connection loss, revocation, supersession, or shutdown, the executor stops
+the programs it started. On POSIX, it sends each program's process group
+`SIGTERM`, then `SIGKILL` one second later. This includes background processes
+in the group after the program exits. A descendant that starts its own group
+or session escapes these signals. On Windows, the executor uses `taskkill /T /F`
+to stop each running program and its descendants. It finds descendants through
+the running program, so a background process whose program has already exited
+keeps running. A program stopped this way is recorded with an exit code instead
+of a signal.
 Replies from an earlier connection cannot be sent through a replacement connection.
 
 Cloud device revocation closes the target through the existing durable Gateway
