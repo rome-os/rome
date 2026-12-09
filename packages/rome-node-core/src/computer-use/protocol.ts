@@ -162,6 +162,7 @@ export interface RequestParams {
     sessionApi?: number;
     locale?: string;
     includeAccess?: boolean;
+    promptCode?: boolean;
     /** The staged helper build. A running helper with a lower build retires. */
     build?: number;
   };
@@ -500,11 +501,12 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "sessionApi", "build") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "sessionApi", "build") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
     (params.build === undefined || isPositiveInteger(params.build)) &&
     (params.locale === undefined || isString(params.locale)) &&
-    (params.includeAccess === undefined || typeof params.includeAccess === "boolean"),
+    (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
+    (params.promptCode === undefined || typeof params.promptCode === "boolean"),
   access_status: (params) =>
     params === undefined ||
     (isObject(params) &&

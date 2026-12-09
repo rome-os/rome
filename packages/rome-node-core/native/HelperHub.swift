@@ -256,7 +256,7 @@ final class HelperHub: @unchecked Sendable {
             return
         }
         if let desktop, let failure = DispatchQueue.main.sync(execute: { desktop.consoleFailure() }) {
-            try? connection.sendNow(Wire.failure(request.id, failure.code, hostBuild: hello.build))
+            try? connection.sendNow(Wire.failure(request.id, failure.code, promptCode: hello.promptCode))
             connection.end()
             return
         }
@@ -293,7 +293,8 @@ final class HelperHub: @unchecked Sendable {
             try connection.sendNow(Wire.reply(request.id, result: result))
             permissions?.monitor()
         } catch {
-            try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error", hostBuild: hello.build))
+            try? connection.sendNow(Wire.failure(request.id, (error as? Failure)?.code ?? "internal_error",
+                                                 promptCode: hello.promptCode))
             return
         }
         let watchdog = repeating(.milliseconds(100)) { try? connection.verify() }
@@ -345,7 +346,7 @@ final class HelperHub: @unchecked Sendable {
                 }
             } catch let failure as Failure {
                 if failure.code == "connection_closed" || failure.code == "process_identity_changed" { return }
-                try? connection.send(Wire.failure(request.id, failure.code, hostBuild: link.hello.build))
+                try? connection.send(Wire.failure(request.id, failure.code, promptCode: link.hello.promptCode))
             } catch { return }
         }
     }
@@ -356,7 +357,7 @@ final class HelperHub: @unchecked Sendable {
             throw Failure("invalid_request")
         }
         object["owner"] = String(link.id)
-        object["hostBuild"] = link.hello.build
+        object["promptCode"] = link.hello.promptCode
         object["startedAt"] = nil
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)

@@ -4058,9 +4058,11 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect(build: Int = 9) throws -> Int32 {
+        func connect(build: Int = 9, promptCode: Bool? = nil) throws -> Int32 {
             let fd = try sessionSocket(path)
-            let hello = try rpc(fd, "hello", ["sessionApi": 5, "build": build])
+            var params: [String: Any] = ["sessionApi": 5, "build": build]
+            params["promptCode"] = promptCode
+            let hello = try rpc(fd, "hello", params)
             try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
             return fd
         }
@@ -4090,7 +4092,7 @@ final class SelfTest {
             admission.terminate()
             _ = done.wait(timeout: .now() + .seconds(3))
         }
-        let first = try connect(), second = try connect(build: 8)
+        let first = try connect(promptCode: true), second = try connect(build: 8)
         let windows = try require(fake, "fake windows")
         let mine = try binding(rpc(first, "bind", ["window": 1]))
         try expect(code(rpc(second, "bind", ["window": 1])) == "window_in_use", "a window is exclusive across hosts")
@@ -4103,6 +4105,9 @@ final class SelfTest {
 
         let pressDuringPrompt: [[String: String]] = [["type": "key_press", "key": "a"]]
         let action: [String: Any] = ["binding": mine, "steps": pressDuringPrompt]
+        let legacy = try connect(build: 9)
+        let legacyBinding = try binding(rpc(legacy, "bind", ["window": 3]))
+        let stagedAction: [String: Any] = ["binding": legacyBinding, "steps": pressDuringPrompt]
         let inputsBeforePrompt = windows.inputCount
         try worker.sync {
             windows.consoleFailure = Failure("security_prompt_active")
@@ -4117,10 +4122,15 @@ final class SelfTest {
                    "the prompt refuses input on the bound window")
         let legacyAction: [String: Any] = ["binding": theirs, "steps": pressDuringPrompt]
         try expect(code(rpc(second, "act", legacyAction)) == "console_unavailable" && windows.inputCount == inputsBeforePrompt,
-                   "a build-8 host receives its known prompt refusal on the same helper as build 9")
+                   "a host reporting staged build 8 receives its known prompt refusal")
+        try expect(code(rpc(legacy, "act", stagedAction)) == "console_unavailable" && windows.inputCount == inputsBeforePrompt,
+                   "a host reporting staged build 9 without promptCode receives console_unavailable")
         worker.sync { windows.consoleFailure = nil }
         try expect(rpc(first, "act", action)["ok"] as? Bool == true && windows.inputCount == inputsBeforePrompt + 1,
                    "the same binding sends input once the password prompt clears")
+        try expect(rpc(legacy, "unbind", ["binding": legacyBinding])["ok"] as? Bool == true && windows.released() == ["3"],
+                   "the host without promptCode can release its binding after the prompt clears")
+        close(legacy)
 
         close(first)
         try expect(waitFor { worker.sync { windows.bindingCount } == 1 }, "a closed host releases its own session")

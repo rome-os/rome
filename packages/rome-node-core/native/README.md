@@ -86,8 +86,7 @@ bound. A cold status or permission probe never starts it: those use
 staged copy. If `build` is higher than its own, the helper answers
 `helper_outdated`, refuses later hosts the same way, and exits once no
 window stays bound. Sessions that are open keep running until they end. The
-host then starts the staged upgrade. A host that sends a build below 9 or omits it receives
-`console_unavailable` when a password prompt blocks access. Build 9 and later receive `security_prompt_active`.
+host then starts the staged upgrade.
 
 This host requires helper build 9 or later for scroll area sizing and the shared session limit. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
@@ -105,7 +104,9 @@ both connections reach the same helper.
 ### Session
 
 `hello` requires `sessionApi: 5`. It accepts optional `locale`,
-`includeAccess` and `build` fields. The minimum helper build that the host
+`includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
+the helper sends `security_prompt_active` to connections that set `promptCode` to true.
+Other connections receive `console_unavailable`. The minimum helper build that the host
 accepts is `9`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
@@ -264,7 +265,7 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
 | `bind` | Numeric `window` | `binding` UUID and `window` record |

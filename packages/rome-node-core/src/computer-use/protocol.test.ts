@@ -38,6 +38,7 @@ const params: RequestParams = {
   hello: {
     locale: "ja-JP",
     includeAccess: true,
+    promptCode: true,
     sessionApi: 5,
     build: 4,
   },
@@ -76,6 +77,7 @@ const invalidParams = {
     { source: "Unverified" },
     { locale: 123 },
     { includeAccess: "true" },
+    { promptCode: "true" },
     { paused: 1 },
     { consentMode: "session_only" },
     { scope: { scopeId: "chat" } },

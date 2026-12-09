@@ -237,10 +237,13 @@ describe("Computer Use Unix socket bridge", () => {
     expect(await second.accessStatus()).toEqual(access);
   });
 
-  it("sends the staged build so an older helper can retire", async () => {
+  it("sends promptCode alongside the staged build in hello", async () => {
     const helper = mockHelper();
     await helper.start({ appPath: fakeBundle(9), verifyBundle: () => {} });
-    expect(helper.received[0]).toMatchObject({ method: "hello", params: { build: 9 } });
+    expect(helper.received[0]).toMatchObject({
+      method: "hello",
+      params: { build: 9, promptCode: true },
+    });
   });
 
   it.runIf(process.platform === "darwin")(
