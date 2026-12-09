@@ -31,8 +31,6 @@ const unavailable: Record<string, string> = {
     "The Mac could not start this request in time. Try again when the other window calls finish.",
   helper_outdated:
     "The Mac is updating Computer Use while another session still holds a window. Continue in chat and try again in a few minutes.",
-  device_sessions_full:
-    "All 32 session slots on this Mac are in use. Continue in chat and try again later.",
   too_many_sessions:
     "This host has 8 open sessions. Unbind a window you opened and no longer need, or continue in chat and try again later.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
@@ -60,6 +58,12 @@ function guidance(
   interrupted: boolean,
 ): [Kind, string] {
   switch (code) {
+    case "device_sessions_full": {
+      const advice = details.hasOpenSessions
+        ? "Unbind a window you opened and no longer need, or continue in chat and try again later."
+        : "Continue in chat and try again later.";
+      return ["unavailable", `All 32 session slots on this Mac are in use. ${advice}`];
+    }
     case "capture_ended":
       return [
         "interrupted",
@@ -160,6 +164,8 @@ export function computerRefusal(
   if (code === "output_too_large" && details.code === "capture_limit") safe.code = details.code;
   if (code === "gateway_unavailable" && details.code === "daemon_version_mismatch")
     safe.code = details.code;
+  if (code === "device_sessions_full" && details.hasOpenSessions === true)
+    safe.hasOpenSessions = true;
   if (Array.isArray(details.missing))
     safe.missing = details.missing.filter((x) => x === "accessibility" || x === "screen_recording");
   if (typeof details.guideOpened === "boolean") safe.guideOpened = details.guideOpened;

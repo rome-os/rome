@@ -481,7 +481,7 @@ that crossed the final check can still reach its destination.
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
 | `window_in_use`, `window_already_bound` | The requested window has an active binding |
-| `busy` | The shared helper holds 32 bindings. The host reports `device_sessions_full` when a new bind reaches this limit. |
+| `busy` | The shared helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests unbinding an unused window. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |

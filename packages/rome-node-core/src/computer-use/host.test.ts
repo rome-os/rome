@@ -303,13 +303,32 @@ it("gives a host with no sessions the shared helper's device-full refusal", asyn
   mock.launch.mockResolvedValue(helper);
   const f = executor();
   helper.bind.mockRejectedValueOnce(new ComputerUseError("busy"));
-  expect(await f.json("computer.bind", { window: 1 })).toMatchObject({
+  const refused = await f.json("computer.bind", { window: 1 });
+  expect(refused).toMatchObject({
     ok: false,
     error: {
       kind: "unavailable",
       code: "device_sessions_full",
       details: { code: "device_sessions_full" },
       message: expect.stringMatching(/32 session slots.*continue in chat.*try again/i),
+    },
+  });
+  expect(refused!.error!.message).not.toMatch(/unbind/i);
+});
+
+it("suggests unbinding an open window when the shared helper is full", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  await f.bind();
+  helper.bind.mockRejectedValueOnce(new ComputerUseError("busy"));
+  expect(await f.json("computer.bind", { window: 2 }, other)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "unavailable",
+      code: "device_sessions_full",
+      details: { code: "device_sessions_full" },
+      message: expect.stringMatching(/unbind.*window.*no longer need.*try again/i),
     },
   });
 });
