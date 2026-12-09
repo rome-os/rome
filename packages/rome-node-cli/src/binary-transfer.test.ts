@@ -260,7 +260,7 @@ async function headlessHelper(root: string) {
   await writeFile(executable, "");
   await writeFile(
     join(appPath, "Contents/Info.plist"),
-    "<plist><dict><key>CFBundleVersion</key><string>6</string></dict></plist>",
+    "<plist><dict><key>CFBundleVersion</key><string>8</string></dict></plist>",
   );
   await chmod(executable, 0o700);
   const preload = join(root, "headless-helper.mjs");
@@ -317,17 +317,10 @@ ComputerUseBridge.launch = (options) => launch({
         switch (method) {
           case "hello": {
             if (params.nonce !== undefined || params.proof !== undefined) throw new Error("hello carries no launch secret");
-            result = { sessionApi: 5, build: 6, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            result = { sessionApi: 5, build: 8, instance, helperPid: process.pid, locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
             break;
           }
-          case "windows": if (params?.application === "simulate-stop") {
-            bindings.clear();
-            socket.write(Buffer.concat([
-              encodeFrame({v:1,id,ok:true,result:{windows:[]}}),
-              encodeFrame({v:1,id:null,ok:false,error:{code:"capture_ended"}}),
-            ]));
-            return;
-          }
+          case "windows":
           result = {windows: [9, 10, 11].map(id => {
             const held = bindings.get(id);
             return {...window, window: id, ...(id === 9 && {focused:true}), ownership: !held ? "free" : held.owner === owner ? "mine" : "other",
@@ -357,6 +350,11 @@ ComputerUseBridge.launch = (options) => launch({
             break;
           }
           case "act": {
+            // Stop Sharing during the call: only this call hears it, and every binding stays.
+            if (params.steps.some(step => step.text === "simulate-stop")) {
+              socket.write(encodeFrame({v:1,id,ok:false,error:{code:"capture_ended",completedSteps:0}}));
+              return;
+            }
             const failed = params.steps.findIndex(step => step.type === "perform" &&
               !([2,4].includes(step.element) && step.action === "AXPress"));
             if (failed >= 0) {
@@ -594,20 +592,21 @@ it.skipIf(process.platform === "win32")(
 
     const interrupted = (await run("bind", { window: 9 })).result.session;
     const sibling = (await run("bind", { window: 10 }, [], 0, "B")).result.session;
-    // A terminal notice can arrive in the same read as the window list.
-    await f.cli([
-      "device",
-      "run",
-      f.deviceA,
-      "computer.windows",
-      "--args",
-      JSON.stringify({ application: "simulate-stop" }),
-    ]);
-    expect(await run("observe", { session: interrupted }, [], 1)).toMatchObject({
-      error: { kind: "stale" },
+    const stop = { session: interrupted, steps: [{ type: "type_text", text: "simulate-stop" }] };
+    expect(await run("act", stop, [], 1)).toMatchObject({
+      error: {
+        code: "capture_ended",
+        kind: "interrupted",
+        details: { code: "capture_ended", completedSteps: 0 },
+      },
     });
-    expect(await run("observe", { session: sibling }, [], 1, "B")).toMatchObject({
-      error: { kind: "stale" },
+    expect(await run("observe", { session: interrupted })).toMatchObject({
+      ok: true,
+      result: { session: interrupted },
+    });
+    expect(await run("observe", { session: sibling }, [], 0, "B")).toMatchObject({
+      ok: true,
+      result: { session: sibling },
     });
 
     const unavailable = await f.cli(["device", "run", f.deviceB, "computer.windows"]);

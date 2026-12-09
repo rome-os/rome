@@ -57,8 +57,15 @@ function guidance(
     case "capture_ended":
       return [
         "interrupted",
-        "Screen sharing ended every session. Decide whether to bind the window again or continue another way.",
+        "Screen sharing stopped during this call. The session stays, and its next call starts sharing again. Observe the window before deciding whether to call again or continue another way.",
       ];
+    case "connection_closed":
+      return interrupted
+        ? [
+            "interrupted",
+            "The Mac's helper stopped during this call and this connection's sessions ended. Input may already have run. List the windows and bind again, or continue another way.",
+          ]
+        : ["unavailable", unavailable.connection_closed];
     case "request_timeout":
       return interrupted
         ? [

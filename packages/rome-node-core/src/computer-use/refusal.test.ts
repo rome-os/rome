@@ -3,7 +3,8 @@ import { actionError, parseResponse } from "../actions.js";
 import { classifyComputerResponse, computerRefusal } from "./refusal.js";
 
 it.each([
-  ["capture_ended", "interrupted", "every session"],
+  ["capture_ended", "interrupted", "session stays"],
+  ["connection_closed", "unavailable", "Reconnect"],
   ["session_expired", "stale", "bind"],
   ["element_unavailable", "stale", "Observe"],
   ["window_unavailable", "stale", "bind"],
@@ -42,6 +43,15 @@ it("distinguishes a hard timeout that ended every session from an expired queued
   const terminal = computerRefusal("request_timeout", {}, true);
   expect(terminal.error.kind).toBe("interrupted");
   expect(classifyComputerResponse("computer.bind", terminal)).toEqual(terminal);
+});
+
+it("reports a helper that stopped during the call as an interruption", () => {
+  const stopped = computerRefusal("connection_closed", {}, true);
+  expect(stopped.error).toMatchObject({
+    kind: "interrupted",
+    message: expect.stringContaining("bind again"),
+  });
+  expect(classifyComputerResponse("computer.act", stopped)).toEqual(stopped);
 });
 
 it("carries only refusal metadata when reading an older device", () => {

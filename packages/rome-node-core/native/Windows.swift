@@ -403,13 +403,15 @@ func validBounds(_ bounds: CGRect) -> Bool {
 }
 
 // The window worker owns both indexes. Capture delegates invalidate their stream
-// before they enqueue removal, so a queued operation cannot use an ended stream.
+// before they enqueue cleanup, so a queued operation cannot use an ended stream.
+// A binding outlives its capture: after a capture end, the next read or action on
+// the binding starts a new capture in a fresh group.
 final class WindowBindings<Context> {
     struct Binding {
         let id: String
         let window: CGWindowID
         let owner: String?
-        let capture: any ControlCapture
+        var capture: any ControlCapture
         var context: Context
     }
 
@@ -421,11 +423,12 @@ final class WindowBindings<Context> {
 
     private(set) var captures = CaptureGroup()
     var count: Int { bindings.count }
+    var contexts: [Context] { bindings.values.map(\.context) }
     var activeContexts: [Context] { bindings.values.filter { $0.capture.isActive }.map(\.context) }
 
     func bound(_ window: CGWindowID, stillMatches: (Context) -> Bool) -> Binding? {
         guard let id = owners[window] else { return nil }
-        if let binding = bindings[id], binding.capture.isActive, stillMatches(binding.context) { return binding }
+        if let binding = bindings[id], stillMatches(binding.context) { return binding }
         remove(id)
         return nil
     }
@@ -440,6 +443,26 @@ final class WindowBindings<Context> {
         try requireAvailable(window)
         try check()
         let id = UUID().uuidString
+        let capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
+        bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture, context: context)
+        owners[window] = id
+        return id
+    }
+
+    /// Starts the binding's capture again when a capture end stopped it. A running capture is kept.
+    func restart(_ id: String, context: Context,
+                 makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
+                 onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> Binding {
+        var value = try current(id)
+        guard !value.capture.isActive else { return value }
+        value.capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
+        value.context = context
+        bindings[id] = value
+        return value
+    }
+
+    private func startCapture(_ id: String, makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
+                              onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> any ControlCapture {
         let group = captures
         let capture = try makeCapture { _ = group.interrupt(id) { onEnd(id) } }
         try group.register(id)
@@ -453,17 +476,13 @@ final class WindowBindings<Context> {
             try group.check()
             throw error
         }
-        bindings[id] = Binding(id: id, window: window, owner: owner, capture: capture, context: context)
-        owners[window] = id
-        return id
+        return capture
     }
 
+    /// The binding, whether or not its capture runs. Throws `capture_ended` while a capture end seals the group.
     func current(_ id: String) throws -> Binding {
         try captures.whileRunning {}
-        guard let value = bindings[id], value.capture.isActive else {
-            remove(id)
-            throw Failure("binding_unavailable")
-        }
+        guard let value = bindings[id] else { throw Failure("binding_unavailable") }
         return value
     }
 
@@ -493,7 +512,11 @@ final class WindowBindings<Context> {
                         remove(value.id)
                         throw Failure("binding_unavailable")
                     }
-                case "process_identity_changed", "app_blocked", "binding_unavailable",
+                case "binding_unavailable":
+                    // A capture end seals the group before it clears the frame. The window stays bound.
+                    try captures.check()
+                    remove(value.id)
+                case "process_identity_changed", "app_blocked",
                      "accessibility_permission_required", "screen_recording_permission_required":
                     remove(value.id)
                 default: break
@@ -505,10 +528,7 @@ final class WindowBindings<Context> {
 
     func unbind(_ id: String) throws {
         try captures.whileRunning {}
-        guard let value = bindings[id], value.capture.isActive else {
-            remove(id)
-            throw Failure("binding_not_found")
-        }
+        guard bindings[id] != nil else { throw Failure("binding_not_found") }
         remove(id)
     }
 
@@ -518,6 +538,20 @@ final class WindowBindings<Context> {
         captures.release(id)
         pointer.hide(binding: id)
         value.capture.stop()
+    }
+
+    /// After a capture end, stops every capture and opens a fresh group. Every binding stays.
+    /// A request that starts after the end calls this first, so only the request that was
+    /// running when the capture ended is interrupted.
+    func clearEndedCaptures() {
+        let group = captures
+        guard group.ended else { return }
+        group.waitForNotification()
+        guard captures === group else { return }
+        pointer.hideAll()
+        for value in bindings.values { group.release(value.id) }
+        for value in bindings.values { value.capture.stop() }
+        captures = CaptureGroup()
     }
 
     func stopAll() {
@@ -542,7 +576,7 @@ final class Windows: @unchecked Sendable {
 
     private struct Context {
         let match: Match
-        let filter: SCContentFilter
+        var filter: SCContentFilter
         var nextIndex = 1
         var refs: [Int: AXUIElement] = [:]
         var listed: [Int: [String]] = [:]
@@ -559,26 +593,71 @@ final class Windows: @unchecked Sendable {
     private var actionDeadline = TimeInterval.infinity
     private var execution: SessionPermissions.Execution?
     private let worker: DispatchQueue
-    private let onRevocation: @Sendable (Int) -> Void
     private var blockedPages: BlockedPages
     private let accessibilityGranted: () -> Bool
 
     init(worker: DispatchQueue, access: DesktopAccess, live: @escaping () throws -> Void,
          accessibilityGranted: @escaping () -> Bool = { PermissionChecks.accessibilityGranted() },
          blockedPages: BlockedPages = BlockedPages(),
-         pointer: any PointerOverlayControlling = VirtualPointer(),
-         onRevocation: @escaping @Sendable (Int) -> Void) {
+         pointer: any PointerOverlayControlling = VirtualPointer()) {
         self.worker = worker
         self.access = access
         self.blockedPages = blockedPages
         self.verifySession = live
         self.accessibilityGranted = accessibilityGranted
         bindings = WindowBindings(pointer: pointer)
-        self.onRevocation = onRevocation
     }
 
     func stopAll() { bindings.stopAll() }
-    func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T {
+
+    /// Answers one window request. A request that starts after a capture end first stops the
+    /// remaining captures. A request running when a capture ends answers `capture_ended`, and its
+    /// session stays bound.
+    func response(to request: Request) throws -> Data {
+        try request.validateWindowFields()
+        if let pages = request.blockedPages { protect(pages) }
+        bindings.clearEndedCaptures()
+        let args = request.params
+        var result: [String: Any] = [:]
+        var image: Wire.Image?
+        var created: String?
+        do {
+            switch request.method {
+            case "windows": result = try list(application: args?.application, owner: request.owner)
+            case "bind":
+                guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
+                (result, created) = try bind(id, owner: request.owner)
+            case "unbind":
+                guard let id = args?.binding else { throw Failure("invalid_request") }
+                try requireOwner(request.owner, binding: id)
+                result = try unbind(id)
+            case "observe":
+                guard let id = args?.binding else { throw Failure("invalid_request") }
+                try requireOwner(request.owner, binding: id)
+                (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
+            case "act":
+                guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
+                try requireOwner(request.owner, binding: id)
+                (result, image) = try batch(id, steps: steps, observe: args.observe, budgetMs: request.budgetMs ?? 9_500)
+            default: throw Failure("method_unavailable")
+            }
+        } catch let failure as Failure where failure.code == "binding_unavailable" && bindings.captures.ended {
+            // A capture end clears the frame after it seals the group, so a frame check can lose the race.
+            var ended = Failure("capture_ended")
+            ended.completedSteps = failure.completedSteps
+            throw ended
+        }
+        let frame = try Wire.reply(request.id, result: result, image: image)
+        do { try whileCaptureRunning {} }
+        catch {
+            // The caller never learns this session's ID, so it must not hold the window.
+            if let created { bindings.remove(created) }
+            throw error
+        }
+        return frame
+    }
+
+    private func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T {
         let group = bindings.captures
         do { return try group.whileRunning(body) }
         catch let failure as Failure where failure.code == "capture_ended" {
@@ -681,7 +760,7 @@ final class Windows: @unchecked Sendable {
             focused = verifiedRoots.firstIndex { CFEqual($0, root) }
         }
         var pinned: [CGWindowID: Int] = [:]
-        for context in bindings.activeContexts where context.match.identity == identity {
+        for context in bindings.contexts where context.match.identity == identity {
             if let index = verifiedRoots.firstIndex(where: { CFEqual($0, context.match.root) }) {
                 pinned[context.match.row.id] = index
             }
@@ -774,11 +853,12 @@ final class Windows: @unchecked Sendable {
         guard try bindings.current(id).owner == owner else { throw Failure("binding_not_found") }
     }
 
-    func bind(_ id: CGWindowID, owner: String? = nil) throws -> [String: Any] {
+    /// Opens a binding, or returns the caller's binding on the same window. The second value is the ID of a new binding.
+    func bind(_ id: CGWindowID, owner: String? = nil) throws -> ([String: Any], String?) {
         try live()
         if let bound = bindings.bound(id, stillMatches: { !windowGone($0.match) }) {
             guard bound.owner == owner else { throw Failure("window_in_use") }
-            return ["binding": bound.id, "window": metadata(try revalidate(bound))]
+            return (["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))], nil)
         }
         let rows = try rows()
         try requireRecording()
@@ -790,27 +870,41 @@ final class Windows: @unchecked Sendable {
         try requireAllowed(match)
         let metadata = metadata(match)
         let filter = try captureFilter(for: match, check: live)
-        let group = bindings.captures
-        let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner, makeCapture: {
-            try ScreenControlCapture(filter: filter, onEnd: $0)
-        }, onEnd: { [weak self, worker, onRevocation] _ in
-            // Queue cleanup before notifying hosts so a bind sent after the notice sees a fresh group.
-            worker.async { [weak self] in
-                group.waitForNotification()
-                guard let self, self.bindings.captures === group else { return }
-                self.stopAll()
-            }
-            onRevocation(0)
-        }, check: { [self] in
-            try checkCaptureAccess(match)
-        })
+        let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner,
+                                        makeCapture: { try ScreenControlCapture(filter: filter, onEnd: $0) },
+                                        onEnd: captureEnded, check: { [self] in try checkCaptureAccess(match) })
         do {
             _ = try revalidate(bindings.current(binding))
         } catch {
             bindings.remove(binding)
             throw error
         }
-        return ["binding": binding, "window": metadata]
+        return (["binding": binding, "window": metadata], binding)
+    }
+
+    /// Runs when a capture ends on its own. The worker stops the other captures once no request runs,
+    /// so the capture indicator goes away while every binding stays.
+    private var captureEnded: @Sendable (String) -> Void {
+        { [weak self, worker] _ in
+            worker.async { [weak self] in self?.bindings.clearEndedCaptures() }
+        }
+    }
+
+    /// The binding with a running capture. After a capture end, its next read or action starts a
+    /// new capture first: nothing reads or acts on a window without one. A window that is gone
+    /// ends the binding.
+    private func resume(_ id: String) throws -> Binding {
+        let value = try bindings.current(id)
+        if value.capture.isActive { return value }
+        return try bindings.validate(value, windowGone: { windowGone(value.context.match) }) {
+            let match = try sameWindow(value.context.match)
+            let filter = try captureFilter(for: value.context.match, check: live)
+            var context = value.context
+            context.filter = filter
+            return try bindings.restart(id, context: context,
+                                        makeCapture: { try ScreenControlCapture(filter: filter, onEnd: $0) },
+                                        onEnd: captureEnded, check: { [self] in try checkCaptureAccess(match) })
+        }
     }
 
     private func requireRecording() throws {
@@ -840,7 +934,11 @@ final class Windows: @unchecked Sendable {
 
     private func checkLive(_ binding: Binding) throws {
         try live()
-        guard binding.capture.isActive else { throw Failure("binding_unavailable") }
+        guard binding.capture.isActive else {
+            // A capture end seals the group before it clears the frame.
+            try bindings.captures.check()
+            throw Failure("binding_unavailable")
+        }
     }
 
     private func windowGone(_ match: Match) -> Bool {
@@ -953,7 +1051,7 @@ final class Windows: @unchecked Sendable {
     }
 
     func observe(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
-        let binding = try bindings.current(id)
+        let binding = try resume(id)
         return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
     }
 
@@ -1361,6 +1459,7 @@ final class Windows: @unchecked Sendable {
     func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, budgetMs: Int) throws -> ([String: Any], Wire.Image?) {
         actionDeadline = ProcessInfo.processInfo.systemUptime + Double(budgetMs) / 1000
         defer { actionDeadline = .infinity }
+        _ = try resume(id)
         try ActionStep.run(steps) { step in
             try live()
             switch step {

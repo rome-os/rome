@@ -52,7 +52,6 @@ enum RuntimeDirectory {
 protocol WindowWorker: AnyObject {
     var bindingCount: Int { get }
     func stopAll()
-    func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T
     func respond(to request: Request, execution: SessionPermissions.Execution?, caller: (() throws -> Void)?) throws -> Data
 }
 
@@ -66,8 +65,8 @@ extension Windows: WindowWorker {
 ///
 /// The hosts share one window worker, so their window calls run one at a time in arrival order.
 /// A window has at most one session, owned by the connection and caller that bound it. A
-/// connection that closes ends only its own sessions. When no host stays connected and no window
-/// stays bound, the helper exits after a short grace.
+/// connection that closes ends only its own sessions, and a capture end ends none. When no host
+/// stays connected and no window stays bound, the helper exits after a short grace.
 final class HelperHub: @unchecked Sendable {
     static let connectionLimit = 32
 
@@ -123,7 +122,6 @@ final class HelperHub: @unchecked Sendable {
     private var pending = 0
     private var lastID: UInt64 = 0
     private var bound: [String: Owner] = [:]
-    private var captureGeneration: UInt64 = 0
     private var retiring = false
     private let threads = DispatchGroup()
 
@@ -132,7 +130,7 @@ final class HelperHub: @unchecked Sendable {
          idleGrace: TimeInterval = 10,
          worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated),
          credentials: @escaping @Sendable (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid,
-         windows makeWindows: ((@escaping @Sendable () -> Void) -> any WindowWorker)? = nil) {
+         windows makeWindows: (() -> any WindowWorker)? = nil) {
         self.listener = listener
         self.admission = admission
         self.desktop = desktop
@@ -143,9 +141,7 @@ final class HelperHub: @unchecked Sendable {
         self.worker = worker
         self.credentials = credentials
         windowCalls = desktop != nil || makeWindows != nil
-        let onCaptureEnd: @Sendable () -> Void = { [weak self] in self?.captureEnded() }
-        windows = makeWindows?(onCaptureEnd) ?? Windows(worker: worker, access: access, live: { try admission.check() },
-                                                         onRevocation: { _ in onCaptureEnd() })
+        windows = makeWindows?() ?? Windows(worker: worker, access: access, live: { try admission.check() })
     }
 
     // MARK: - Serving
@@ -383,9 +379,8 @@ final class HelperHub: @unchecked Sendable {
     }
 
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?) {
-        let generation = lock.withLock { captureGeneration }
         guard let wait = request.queueWaitMs else {
-            worker.async { [self] in perform(body, from: link, execution: execution, generation: generation) }
+            worker.async { [self] in perform(body, from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
@@ -404,7 +399,7 @@ final class HelperHub: @unchecked Sendable {
             do {
                 try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
             } catch { admission.finish(); return }
-            perform(body, from: link, execution: execution, generation: generation)
+            perform(body, from: link, execution: execution)
         }
     }
 
@@ -420,7 +415,7 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private func perform(_ body: Data, from link: Link, execution: SessionPermissions.Execution?, generation: UInt64) {
+    private func perform(_ body: Data, from link: Link, execution: SessionPermissions.Execution?) {
         guard let request = try? Wire.request(body) else {
             admission.finish(hasBinding: windows.bindingCount != 0)
             return
@@ -429,26 +424,20 @@ final class HelperHub: @unchecked Sendable {
         do {
             let owner = Owner(link: link.id, owner: request.owner ?? "")
             try lock.withLock {
-                guard captureGeneration == generation else { throw Failure("capture_ended") }
                 if let binding = request.params?.binding, let held = bound[binding], held != owner {
                     throw Failure("binding_not_found")
                 }
             }
             let (response, count) = try execute(body, execution: execution, caller: link.live)
-            let (late, interrupted) = try windows.whileCaptureRunning {
-                deliver(request, response: response, count: count, from: link, generation: generation)
-            }
-            if let late { release(late, owner: owner) }
-            if interrupted { throw Failure("capture_ended") }
+            if let late = deliver(request, response: response, count: count, from: link) { release(late, owner: owner) }
         } catch {
             let reason = error as? Failure ?? Failure("internal_error")
             try? link.connection.send(Wire.failure(request, reason))
         }
     }
 
-    /// Publish ownership and enqueue the reply under the same lock as capture-end notices.
-    private func deliver(_ request: Request, response: Data, count: Int, from link: Link,
-                         generation: UInt64) -> (lateBind: String?, interrupted: Bool) {
+    /// Publishes ownership and enqueues the reply. Returns a bind whose connection closed before the reply.
+    private func deliver(_ request: Request, response: Data, count: Int, from link: Link) -> String? {
         let lengths = try? Wire.lengths(response.prefix(8), request: false)
         let reply = lengths.flatMap { lengths in
             try? JSONSerialization.jsonObject(with: response.dropFirst(8).prefix(lengths.0)) as? [String: Any]
@@ -458,10 +447,7 @@ final class HelperHub: @unchecked Sendable {
         let code = (reply?["error"] as? [String: Any])?["code"] as? String
         let owner = Owner(link: link.id, owner: request.owner ?? "")
         return lock.withLock {
-            let interrupted = generation != captureGeneration
-            guard !interrupted, links[link.id] === link else {
-                return (ok && request.method == "bind" ? binding : nil, interrupted)
-            }
+            guard links[link.id] === link else { return ok && request.method == "bind" ? binding : nil }
             if count == 0 { bound.removeAll() }
             if let binding, ok && request.method == "bind" {
                 bound[binding] = owner
@@ -470,7 +456,7 @@ final class HelperHub: @unchecked Sendable {
                 bound[binding] = nil
             }
             try? link.connection.send(response)
-            return (nil, false)
+            return nil
         }
     }
 
@@ -506,18 +492,6 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    /// Any capture that ends ends every session. Each connection that held one hears it once.
-    private func captureEnded() {
-        let affected = lock.withLock {
-            captureGeneration &+= 1
-            let ids = Set(bound.values.map(\.link))
-            bound.removeAll()
-            return ids.compactMap { links[$0] }
-        }
-        admission.updateBindings(false)
-        for link in affected { link.connection.notifyCaptureEnd() }
-    }
-
     private func clearBindings() {
         worker.async { [self] in
             windows.stopAll()
@@ -532,10 +506,7 @@ final class HelperHub: @unchecked Sendable {
             let admission = self.admission
             let created = SessionPermissions(checks: permissionChecks, locale: locale, mayOpenGuide: true,
                 live: { try admission.check() },
-                handoff: { [weak self] in
-                    try ExecutionHandoff.start(admission: admission, live: { try admission.check() },
-                                               onCaptureEnd: { [weak self] in self?.captureEnded() })
-                },
+                handoff: { try ExecutionHandoff.start(admission: admission, live: { try admission.check() }) },
                 clearBindings: { [weak self] in self?.clearBindings() },
                 end: { [weak self] reason in
                     if reason == "permissions_expired" { self?.broadcast(reason) }

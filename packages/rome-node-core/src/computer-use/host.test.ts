@@ -1221,53 +1221,83 @@ it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform)
   }
 });
 
-it("drops every owner's window after an idle capture ends without interrupting another call", async () => {
+it("keeps every session after a capture end and interrupts only the running call", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
   const first = await f.bind();
   const second = await f.bind(peer, 2);
-  helper.close(new ComputerUseError("capture_ended"));
+  const idle = await f.bind(other, 3);
+  helper.act.mockRejectedValueOnce(new ComputerUseError("capture_ended", { completedSteps: 1 }));
+  expect(await f.json("computer.act", input(first))).toMatchObject({
+    ok: false,
+    error: {
+      code: "capture_ended",
+      kind: "interrupted",
+      message: expect.stringContaining("session stays"),
+      details: { code: "capture_ended", completedSteps: 1 },
+    },
+  });
+  expect(helper.closed).toBe(false);
+  expect(await f.json("computer.act", input(first))).toMatchObject({
+    ok: true,
+    result: { session: first },
+  });
   expect(await f.binary("computer.observe", { session: second, screenshot: true })).toMatchObject({
-    response: { error: { kind: "stale" } },
-    body: Buffer.alloc(0),
+    response: { ok: true, result: { session: second } },
+    body: png,
   });
-  expect(await f.json("computer.act", input(first))).toMatchObject({ error: { kind: "stale" } });
-  expect(await f.json("computer.observe", { session: second })).toMatchObject({
-    error: { kind: "stale" },
+  expect(await f.json("computer.observe", { session: idle }, other)).toMatchObject({
+    ok: true,
+    result: { session: idle },
   });
-  expect(helper.observe).not.toHaveBeenCalled();
-  expect(helper.act).not.toHaveBeenCalled();
+  expect(helper.unbind).not.toHaveBeenCalled();
   expect(mock.launch).toHaveBeenCalledTimes(1);
 });
 
 it.each([
   "request_timeout",
-  "capture_ended",
-] as const)("reports %s to the running call and expires its session", async (code) => {
+  "connection_closed",
+] as const)("reports a helper lost to %s to the running call and expires every session", async (code) => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const host = new ComputerUseHost();
   try {
-    const bound = await runHost(host, "computer.bind", { window: 1 });
-    if (!bound.ok) throw new Error(bound.error.code);
-    const { session } = bound.result as { session: string };
+    const sessions: string[] = [];
+    for (const window of [1, 2]) {
+      const bound = await runHost(host, "computer.bind", { window });
+      if (!bound.ok) throw new Error(bound.error.code);
+      sessions.push((bound.result as { session: string }).session);
+    }
     helper.act.mockImplementationOnce(async (_params?: unknown, options?: RequestOptions) => {
       const uncertain = new ComputerUseError("action_outcome_unknown");
       if (code === "request_timeout") options!.onTimeout!(uncertain);
       helper.close(new ComputerUseError(code));
       throw uncertain;
     });
-    expect(await runHost(host, "computer.act", input(session))).toMatchObject({
+    expect(await runHost(host, "computer.act", input(sessions[0]!))).toMatchObject({
       error: { kind: "interrupted", details: { code } },
     });
-    expect(await runHost(host, "computer.observe", { session })).toMatchObject({
-      error: { kind: "stale", details: { code: "session_expired" } },
-    });
+    for (const session of sessions)
+      expect(await runHost(host, "computer.observe", { session })).toMatchObject({
+        error: { kind: "stale", details: { code: "session_expired" } },
+      });
     expect(helper.observe).not.toHaveBeenCalled();
   } finally {
     host.disconnect();
   }
+});
+
+it("reports an idle helper's exit as stale on the next call", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const session = await f.bind();
+  helper.close();
+  expect(await f.json("computer.act", input(session))).toMatchObject({
+    error: { kind: "stale", code: "session_expired" },
+  });
+  expect(helper.act).not.toHaveBeenCalled();
 });
 
 it("expires an audited batch before dispatch and preserves the index of a failing step", async () => {

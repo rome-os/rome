@@ -121,7 +121,7 @@ function mockHelper(
               instance,
               helperPid: process.pid,
               locale: "en",
-              build: Math.max(6, params.build ?? 0),
+              build: Math.max(8, params.build ?? 0),
               ...(params.includeAccess && { access }),
             });
             break;
@@ -199,7 +199,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
-    expect(bridge.build).toBe(6);
+    expect(bridge.build).toBe(8);
     expect(bridge.closed).toBe(false);
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
@@ -256,7 +256,7 @@ describe("Computer Use Unix socket bridge", () => {
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    for (const build of [3, 5]) {
+    for (const build of [3, 7]) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),
       ).rejects.toMatchObject({ code: "unsupported_version" });
@@ -408,7 +408,7 @@ describe("Computer Use Unix socket bridge", () => {
 
   it.each([
     "session_stopped",
-    "capture_ended",
+    "permissions_expired",
   ])("ends the connection on %s and reports an act in flight as unknown", async (code) => {
     const helper = mockHelper();
     const bridge = await helper.start();

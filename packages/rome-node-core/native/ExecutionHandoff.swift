@@ -33,38 +33,6 @@ extension Peer {
     }
 }
 
-extension Windows {
-    func response(to request: Request) throws -> Data {
-        try request.validateWindowFields()
-        if let pages = request.blockedPages { protect(pages) }
-        let args = request.params
-        let result: [String: Any]
-        var image: Wire.Image?
-        switch request.method {
-        case "windows": result = try list(application: args?.application, owner: request.owner)
-        case "bind":
-            guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
-            result = try bind(id, owner: request.owner)
-        case "unbind":
-            guard let id = args?.binding else { throw Failure("invalid_request") }
-            try requireOwner(request.owner, binding: id)
-            result = try unbind(id)
-        case "observe":
-            guard let id = args?.binding else { throw Failure("invalid_request") }
-            try requireOwner(request.owner, binding: id)
-            (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
-        case "act":
-            guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
-            try requireOwner(request.owner, binding: id)
-            (result, image) = try batch(id, steps: steps, observe: args.observe, budgetMs: request.budgetMs ?? 9_500)
-        default: throw Failure("method_unavailable")
-        }
-        let frame = try Wire.reply(request.id, result: result, image: image)
-        try whileCaptureRunning {}
-        return frame
-    }
-}
-
 private final class ExitSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var claimed = false
@@ -95,14 +63,13 @@ private final class ExitSignal: @unchecked Sendable {
     }
 }
 
-// Only the window worker requests a reply. The reader also receives capture notices
-// while that worker is idle, so Stop Sharing reaches the host without another RPC.
+// Only the window worker requests a reply.
 private final class ExecutionReplies: @unchecked Sendable {
     private let condition = NSCondition()
     private var frame: (Data, Int)?
     private var terminalReason: String?
 
-    func read(_ channel: Connection, interrupted: @escaping @Sendable () -> Void) {
+    func read(_ channel: Connection) {
         defer {
             condition.lock()
             terminalReason = "connection_closed"
@@ -112,12 +79,6 @@ private final class ExecutionReplies: @unchecked Sendable {
         do {
             while true {
                 let count = Wire.integer(try readBytes(channel.fd, count: 4))
-                if count == Int(UInt32.max - 1) {
-                    // The waiting act may lead to teardown. Write the host notice
-                    // before waking it, and keep this distinct from a lost child.
-                    interrupted()
-                    continue
-                }
                 let header = try readBytes(channel.fd, count: 8)
                 let (metadata, binary) = try Wire.lengths(header, request: false)
                 let payload = try readBytes(channel.fd, count: metadata + binary)
@@ -152,7 +113,7 @@ final class ExecutionHandoff: Sendable {
     var hasExited: Bool { exitSignal.hasExited }
 
     init(channel: Connection, listener: Listener, childIdentity: ProcessIdentity? = nil,
-         onCaptureEnd: @escaping @Sendable () -> Void = {}, onExit: @escaping @Sendable () -> Void) {
+         onExit: @escaping @Sendable () -> Void) {
         self.channel = channel
         self.listener = listener
         let identity = childIdentity ?? channel.peer.identity
@@ -164,7 +125,7 @@ final class ExecutionHandoff: Sendable {
             exitSignal.runOnce(onExit)
         }
         exited.resume()
-        DispatchQueue.global(qos: .userInitiated).async { [replies] in replies.read(channel, interrupted: onCaptureEnd) }
+        DispatchQueue.global(qos: .userInitiated).async { [replies] in replies.read(channel) }
     }
 
     deinit {
@@ -175,8 +136,7 @@ final class ExecutionHandoff: Sendable {
     }
 
     // Each forwarded request carries the connected hosts' protected pages, so the child starts with none.
-    static func start(admission: Admission, live: @escaping @Sendable () throws -> Void,
-                      onCaptureEnd: @escaping @Sendable () -> Void) throws -> ExecutionHandoff {
+    static func start(admission: Admission, live: @escaping @Sendable () throws -> Void) throws -> ExecutionHandoff {
         let path = "/private/tmp/rome-execution-" + UUID().uuidString
         guard mkdir(path, 0o700) == 0 else { throw Failure("socket_unavailable") }
         do {
@@ -213,7 +173,7 @@ final class ExecutionHandoff: Sendable {
                 else { throw Failure("socket_unavailable") }
                 // Closing the proxy seals input immediately. Stop confirmation also waits for the child to exit.
                 admission.setExecutionHelperRunning(true)
-                return ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: onCaptureEnd) {
+                return ExecutionHandoff(channel: channel, listener: listener) {
                     admission.setExecutionHelperRunning(false)
                 }
             } catch {
@@ -328,11 +288,7 @@ final class ExecutionHandoff: Sendable {
         let windows = Windows(worker: worker, access: access, live: {
             try admission.check()
             try channel.verify()
-        }, blockedPages: blockedPages, onRevocation: { _ in
-            admission.updateBindings(false)
-            var notice = (UInt32.max - 1).bigEndian
-            try? channel.sendNow(withUnsafeBytes(of: &notice) { Data($0) })
-        })
+        }, blockedPages: blockedPages)
         defer { worker.sync { windows.stopAll() } }
         while true {
             let request = try channel.next()
@@ -355,13 +311,7 @@ final class ExecutionHandoff: Sendable {
                 }
                 // The parent handles permission errors locally and forwards other frames unchanged.
                 var count = (permissionFailure ? UInt32.max : UInt32(windows.bindingCount)).bigEndian
-                let message = withUnsafeBytes(of: &count) { Data($0) } + frame
-                do { try windows.whileCaptureRunning { try channel.send(message) } }
-                catch let failure as Failure where failure.code == "capture_ended" {
-                    // The notice ends sessions. The per-request failure completes this call on the reusable channel.
-                    let rejected = try Wire.failure(request, failure)
-                    try channel.send(Data(repeating: 0xff, count: 4) + rejected)
-                }
+                try channel.send(withUnsafeBytes(of: &count) { Data($0) } + frame)
             }
         }
     }

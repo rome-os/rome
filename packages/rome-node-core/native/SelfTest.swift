@@ -647,7 +647,7 @@ final class SelfTest {
         try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
         try expect(ended.drain() == ["early"], "a stream notifies revocation once")
 
-        let sampler = Windows(worker: DispatchQueue(label: "capture-test"), access: DesktopAccess(), live: {}, onRevocation: { _ in })
+        let sampler = Windows(worker: DispatchQueue(label: "capture-test"), access: DesktopAccess(), live: {})
         let sampling = TestCapture(starts: true, onEnd: {})
         try sampling.start(check: {})
         var submissions = 0
@@ -772,18 +772,49 @@ final class SelfTest {
         try rejects("capture_ended") { _ = try registry.current(rebound) }
         try expect(inputCount == 0 && imageCount == 0, "revocation seals input and observation before worker cleanup")
         try expect(ended.drain() == [second], "the delegate signals all-window revocation once")
+        let sealed = registry.captures
+        registry.clearEndedCaptures()
+        try expect(registry.captures !== sealed && registry.count == 2 && pointer.hides == [first, "all"],
+                   "a capture end stops every capture and hides every pointer, and both bindings stay")
+        try expect(captures[2].stopCount == 1 && captures[3].stopCount == 1 && !captures[3].isActive, "both streams stop once")
+        registry.clearEndedCaptures()
+        try expect(captures[3].stopCount == 1 && registry.count == 2, "a running group is left alone")
+        try expect(try !registry.current(rebound).capture.isActive && registry.current(second).context == 2,
+                   "an idle binding keeps its state and gets no refusal")
+        try rejects("window_already_bound") { _ = try bind(1) }
+        func restart(_ id: String, starts: Bool = true) throws -> WindowBindings<Int>.Binding {
+            try registry.restart(id, context: 20, makeCapture: { onEnd in
+                let capture = TestCapture(starts: starts, onEnd: onEnd)
+                captures.append(capture)
+                return capture
+            }, onEnd: { ended.record($0) }, check: {})
+        }
+        try rejects("capture_failed") { _ = try restart(second, starts: false) }
+        try expect(try registry.current(second).context == 2 && registry.count == 2, "a failed restart keeps the binding as it was")
+        let resumed = try restart(second)
+        try expect(resumed.capture as? TestCapture === captures[5] && captures[5].isActive && (try registry.current(second).context == 20),
+                   "the next call on a session starts its capture again")
+        try expect(try !registry.current(rebound).capture.isActive, "starting one session's capture leaves the others stopped")
+        try expect(try restart(second).capture as? TestCapture === captures[5] && captures.count == 6, "a running capture is kept")
+        captures[5].systemStop()
+        try rejects("capture_ended") { _ = try restart(rebound) }
+        try expect(ended.drain() == [second] && captures.count == 6, "a restarted capture interrupts the running call when it ends")
+        registry.clearEndedCaptures()
+        let next = try restart(rebound)
+        try expect(next.capture as? TestCapture === captures[6] && next.capture.isActive && registry.count == 2,
+                   "the session whose call was interrupted starts its capture on the next call")
         registry.stopAll()
-        try expect(pointer.hides == [first, "all"] && registry.count == 0, "system stop clears every binding and pointer")
-        try expect(captures[2].stopCount == 1 && captures[3].stopCount == 1, "both streams stop once")
+        try expect(registry.count == 0 && captures[6].stopCount == 1, "stopping everything releases every binding")
 
         let fresh = try bind(1)
         captures[3].onEnd()
+        captures[5].onEnd()
         let active = try registry.current(fresh).capture
         try expect(active.isActive && ended.drain().isEmpty, "stale callback cannot revoke a newer binding")
         try registry.requireAvailable(1, stillMatches: { $0 == 2 })
         try rejects("binding_unavailable") { _ = try registry.current(fresh) }
         try expect(!active.isActive, "a replacement AX root releases an active capture")
-        try expect(pointer.hides == [first, "all", fresh], "replacement hides the stale binding's pointer")
+        try expect(pointer.hides == [first, "all", "all", "all", fresh], "replacement hides the stale binding's pointer")
         let replacement = try bind(1)
         try expect(replacement != fresh && (try registry.current(replacement).capture.isActive),
                    "a reused CG window ID can bind without an action on the stale binding")
@@ -1896,8 +1927,7 @@ final class SelfTest {
         var canPost = { true }
         let worker = DispatchQueue(label: "self-test.post")
         let windows = Windows(worker: worker, access: DesktopAccess(), live: {},
-                              accessibilityGranted: { PermissionChecks.accessibilityGranted(trusted: true, canPost: canPost()) },
-                              onRevocation: { _ in })
+                              accessibilityGranted: { PermissionChecks.accessibilityGranted(trusted: true, canPost: canPost()) })
         func run(_ action: WindowInput, limit: Int = .max, releaseIdentity: ProcessIdentity = identity,
                  afterBatch: () throws -> Void = {},
                  wait: () throws -> Void = {}) throws {
@@ -2756,39 +2786,6 @@ final class SelfTest {
         try execConnection(path, executable: me.executable)
         try sessionTransport(path)
         try sharedSessions(path)
-        try stopDuringHandoff(path + "-capture-end")
-    }
-
-    private func stopDuringHandoff(_ path: String) throws {
-        try expect(mkdir(path, 0o700) == 0, "create the handoff stop fixture")
-        let listener = try Listener(state: StateDirectory(path))
-        func pair() throws -> (Connection, Int32) {
-            var fds: [Int32] = [-1, -1]
-            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw Failure("socket_unavailable") }
-            let peer = try Peer.authenticate(fds[0], expecting: ProcessIdentity.read(getpid()), signed: false)
-            return (try Connection(fd: fds[0], listener: listener, peer: peer, admission: Admission()), fds[1])
-        }
-        let (host, receiver) = try pair(), (child, executor) = try pair()
-        defer { close(receiver); close(executor) }
-        let handoff = ExecutionHandoff(channel: child, listener: listener, onCaptureEnd: { host.notifyCaptureEnd() }, onExit: {})
-        let act = try Wire.frame(["v": 1, "id": "1", "method": "act", "params": [
-            "binding": "b", "steps": [["type": "key_press", "key": "cmd+s"]]]])
-        let notice = try Wire.failure(nil, "capture_ended")
-        DispatchQueue.global().async {
-            guard (try? readBytes(executor, count: act.count)) == act else { shutdown(executor, SHUT_RDWR); return }
-            var stop = (UInt32.max - 1).bigEndian
-            try? sendBytes(executor, withUnsafeBytes(of: &stop) { Data($0) })
-            if let refused = try? Wire.failure("1", "capture_ended") {
-                try? sendBytes(executor, Data(repeating: 0xff, count: 4) + refused)
-            }
-        }
-        try rejects("capture_ended") { _ = try handoff.execute(Data(act.dropFirst(8))) }
-        host.end()
-        let delivered = try readBytes(receiver, count: notice.count)
-        try expect(try Wire.lengths(Data(delivered.prefix(8)), request: false).1 == 0 &&
-                   (try JSONSerialization.jsonObject(with: delivered.dropFirst(8)) as? NSDictionary) ==
-                   (try JSONSerialization.jsonObject(with: notice.dropFirst(8)) as? NSDictionary),
-                   "the host receives the terminal capture notice before the interrupted act can close its socket")
     }
 
     func cachedScreenHandoff(_ path: String) throws {
@@ -2814,8 +2811,7 @@ final class SelfTest {
         try expect(poll(&ready, 1, 0) == 0, "the execution helper waits for both grants before signalling ready")
         try greet(trusted: true, recording: true)
         try expect(try readBytes(client, count: 1) == Data([1]), "the execution helper acknowledged both grants")
-        let captureNotice = DispatchSemaphore(value: 0)
-        let execution = ExecutionHandoff(channel: channel, listener: listener, onCaptureEnd: { captureNotice.signal() }, onExit: {})
+        let execution = ExecutionHandoff(channel: channel, listener: listener, onExit: {})
         let starts = EndedBindings()
         let checks = PermissionChecks(missing: { ["screen_recording"] },
                                       freshGrants: { PermissionGrants(accessibility: true, screenRecording: true) },
@@ -2848,9 +2844,11 @@ final class SelfTest {
         try sendBytes(client, Data(repeating: 0xff, count: 4) + denied)
         try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8))) }
         _ = try readBytes(client, count: request.count)
-        var endNotice = (UInt32.max - 1).bigEndian
-        try sendBytes(client, withUnsafeBytes(of: &endNotice) { Data($0) })
-        try expect(captureNotice.wait(timeout: .now() + .seconds(1)) == .success, "idle execution forwards a capture end")
+        let interrupted = try Wire.failure("test", "capture_ended")
+        try sendBytes(client, Data(count: 3) + Data([1]) + interrupted)
+        let (ended, held) = try execution.execute(Data(request.dropFirst(8)))
+        try expect(try readBytes(client, count: request.count) == request && ended == interrupted && held == 1,
+                   "a capture end in the child answers only the running call and leaves its binding")
         try sendBytes(client, Data(count: 4) + response)
         let resumed = try admitted.forward(Data(request.dropFirst(8)), caller: {})
         try expect(try readBytes(client, count: request.count) == request && resumed?.0 == response,
@@ -3441,57 +3439,91 @@ final class SelfTest {
     }
 
     /// Stands in for the desktop windows so the hub's session bookkeeping runs without a display.
+    /// Like `Windows`, it starts a session's capture again on its next act after a capture end.
     private final class FakeWindows: WindowWorker, @unchecked Sendable {
         private let bindings = WindowBindings<Int>(pointer: PointerRecorder())
         private let log = EndedBindings()
         private let worker: DispatchQueue
-        private let onCaptureEnd: @Sendable () -> Void
-        private var capture: TestCapture?
+        // The worker writes the streams. A test thread ends one as the capture indicator would.
+        private let streams = NSLock()
+        private var latest: [String: TestCapture] = [:]
+        private var created: TestCapture?
+        private var starts = 0
         var holdAction: DispatchSemaphore?
+        /// Signals once a held act has started its capture and waits.
+        let holding = DispatchSemaphore(value: 0)
         var bindDelay: useconds_t = 0
 
-        init(worker: DispatchQueue, onCaptureEnd: @escaping @Sendable () -> Void) {
-            self.worker = worker
-            self.onCaptureEnd = onCaptureEnd
-        }
+        init(worker: DispatchQueue) { self.worker = worker }
 
         var bindingCount: Int { bindings.count }
+        var activeCount: Int { bindings.activeContexts.count }
+        var captureStarts: Int { streams.withLock { starts } }
         func stopAll() { bindings.stopAll() }
-        func whileCaptureRunning<T>(_ body: () throws -> T) throws -> T { try bindings.captures.whileRunning(body) }
         func released() -> [String] { log.drain() }
-        func endCapture() { worker.sync { capture?.systemStop() } }
+        /// Ends a session's capture from outside the worker, as Stop Sharing does.
+        func endCapture(_ binding: String) { streams.withLock { latest[binding] }?.systemStop() }
+
+        private func makeCapture(_ onEnd: @escaping @Sendable () -> Void) -> any ControlCapture {
+            let stream = TestCapture(starts: true, onEnd: onEnd)
+            streams.withLock {
+                created = stream
+                starts += 1
+            }
+            return stream
+        }
+
+        private var captureEnded: @Sendable (String) -> Void {
+            { [weak self, worker] _ in worker.async { [weak self] in self?.bindings.clearEndedCaptures() } }
+        }
+
+        private func record(_ id: String) {
+            streams.withLock {
+                if let created { latest[id] = created }
+                created = nil
+            }
+        }
+
+        private func resume(_ id: String) throws -> WindowBindings<Int>.Binding {
+            let value = try bindings.current(id)
+            let resumed = try bindings.restart(id, context: value.context, makeCapture: makeCapture,
+                                               onEnd: captureEnded, check: {})
+            record(id)
+            return resumed
+        }
 
         func respond(to request: Request, execution: SessionPermissions.Execution?,
                      caller: (() throws -> Void)?) throws -> Data {
             try caller?()
+            bindings.clearEndedCaptures()
             let params = request.params
             switch request.method {
             case "bind":
                 let window = try params?.window ?? { throw Failure("invalid_request") }()
                 if let held = bindings.bound(window, stillMatches: { _ in true }) {
                     guard held.owner == request.owner else { throw Failure("window_in_use") }
+                    _ = try resume(held.id)
                     return try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]])
                 }
                 // A host can leave while its bind runs, after its last check.
                 if bindDelay > 0 { usleep(bindDelay) }
-                let id = try bindings.bind(window: window, context: Int(window), owner: request.owner, makeCapture: {
-                    let stream = TestCapture(starts: true, onEnd: $0)
-                    self.capture = stream
-                    return stream
-                }, onEnd: { [self] _ in
-                    worker.async { self.stopAll() }
-                    onCaptureEnd()
-                }, check: {})
+                let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                           makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                record(id)
                 return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
             case "unbind", "act":
                 guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
                     throw Failure("binding_not_found")
                 }
                 if request.method == "act" {
+                    let value = try resume(id)
                     if let hold = holdAction {
                         holdAction = nil
+                        holding.signal()
                         _ = hold.wait(timeout: .now() + .seconds(3))
                     }
+                    // Input goes out only while the group and this session's capture both run.
+                    try bindings.captures.whileRunning { try value.capture.whileActive {} }
                     return try Wire.reply(request.id, result: ["binding": id, "dispatched": true, "completedSteps": 1])
                 }
                 try bindings.unbind(id)
@@ -3541,8 +3573,8 @@ final class SelfTest {
         DispatchQueue.global(qos: .userInitiated).async {
             defer { done.leave() }
             HelperHub(listener: listener, admission: admission, desktop: nil, idleGrace: 0.3, worker: worker,
-                      windows: { end in
-                          let windows = FakeWindows(worker: worker, onCaptureEnd: end)
+                      windows: {
+                          let windows = FakeWindows(worker: worker)
                           fake = windows
                           return windows
                       }).run()
@@ -3586,21 +3618,46 @@ final class SelfTest {
 
         let idle = try connect()
         let other = try connect()
-        let fourth = try binding(rpc(other, "bind", ["window": 4]))
-        try expect(code(rpc(other, "unbind", ["binding": fourth], owner: "other")) == "binding_not_found",
-                   "another chat cannot drop this host's capture notification")
-        windows.endCapture()
-        try expect(code(reply(other)) == "capture_ended", "the second owner also receives the interruption")
-        let notice = try reply(second)
-        try expect(notice["id"] is NSNull && code(notice) == "capture_ended", "a host with sessions hears the capture end")
-        let status = try rpc(idle, "status")
-        try expect(status["ok"] as? Bool == true, "a host without sessions hears nothing")
-        try expect(worker.sync { windows.bindingCount } == 0 && code(rpc(second, "unbind", ["binding": reclaimed])) == "binding_not_found",
-                   "every session ended with the capture")
         let fresh = try binding(rpc(other, "bind", ["window": 4]))
-        try expect(rpc(other, "act", ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
-                   "a host can bind and act again with the real capture gate")
+        try expect(code(rpc(other, "unbind", ["binding": fresh], owner: "other")) == "binding_not_found",
+                   "another chat cannot release this host's session")
         let idleBinding = try binding(rpc(idle, "bind", ["window": 6]))
+        let press = [["type": "key_press", "key": "a"]]
+        func act(_ fd: Int32, _ session: String) throws -> Bool { try rpc(fd, "act", ["binding": session, "steps": press])["ok"] as? Bool == true }
+
+        // Stop Sharing while no call runs: every capture stops, and no host hears anything.
+        try expect(worker.sync { windows.activeCount } == 4, "each session runs its own capture")
+        windows.endCapture(reclaimed)
+        try expect(waitFor { worker.sync { windows.activeCount } == 0 }, "a capture end stops every capture")
+        try expect(worker.sync { windows.bindingCount } == 4, "every session stays bound")
+        var starts = windows.captureStarts
+        try expect(try act(second, reclaimed) && act(other, fresh), "the next calls on two sessions run")
+        try expect(windows.captureStarts == starts + 2 && worker.sync { windows.activeCount } == 2,
+                   "each of those calls starts only its own capture again")
+        try expect(try act(second, reclaimed) && windows.captureStarts == starts + 2, "a running capture is reused")
+
+        // Stop Sharing while a call runs: only that call is interrupted.
+        let held = DispatchSemaphore(value: 0)
+        worker.sync { windows.holdAction = held }
+        try sendBytes(other, Wire.frame(["v": 1, "id": "running", "method": "act", "owner": "chat",
+                                         "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
+        try expect(try reply(other)["event"] as? String == "started", "the act runs on the worker")
+        try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
+        windows.endCapture(reclaimed)
+        held.signal()
+        let interrupted = try reply(other)
+        try expect(interrupted["id"] as? String == "running" && code(interrupted) == "capture_ended",
+                   "the running act answers that the capture ended")
+        try expect(waitFor { worker.sync { windows.activeCount } == 0 } && worker.sync { windows.bindingCount } == 4,
+                   "the capture end stops every capture and keeps every session")
+        starts = windows.captureStarts
+        try expect(try act(other, fresh), "the interrupted session runs its next call")
+        try expect(try act(second, theirs), "another host's session runs its next call")
+        try expect(try act(idle, idleBinding), "a session that was idle gets no refusal")
+        try expect(windows.captureStarts == starts + 3, "each next call starts its session's capture again")
+        for fd in [second, other, idle] {
+            try expect(rpc(fd, "status")["ok"] as? Bool == true, "no host hears a capture notice")
+        }
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
         try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act", "owner": "chat",

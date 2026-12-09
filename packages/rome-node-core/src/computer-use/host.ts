@@ -108,7 +108,8 @@ interface HostDeps extends HelperOptions {
  * or briefly before the first bind. The helper exits once no host stays connected.
  */
 interface Helper {
-  interruption?: "capture_ended" | "request_timeout";
+  /** Why the helper connection dropped while a call ran. That call answers `interrupted`. */
+  interruption?: "connection_closed" | "request_timeout";
   idleSince?: number;
   bridge: Bridge;
   appPath: string;
@@ -589,7 +590,9 @@ export class ComputerUseHost {
     this.recordOptIn();
     bridge.onDisconnect((error) => {
       if (this.helper !== helper) return;
-      if (error.code === "request_timeout" || error.code === "capture_ended")
+      // The helper exited or missed a hard deadline: its sessions end with this connection.
+      // A capture end is a reply to the running call and leaves the connection open.
+      if (error.code === "request_timeout" || error.code === "connection_closed")
         helper.interruption = error.code;
       this.closeHelper();
     });

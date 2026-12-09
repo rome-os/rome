@@ -284,11 +284,6 @@ final class Connection: @unchecked Sendable {
         }
     }
 
-    func notifyCaptureEnd() {
-        do { try sendNow(Wire.failure(nil, "capture_ended")) }
-        catch { end() }
-    }
-
     func flush() { writer.sync {} }
 
     func send(_ frame: Data) throws {

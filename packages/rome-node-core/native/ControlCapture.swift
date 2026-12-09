@@ -9,14 +9,16 @@ protocol ControlCapture {
     func stop()
 }
 
-// The stream delegate seals every window before notifying the host. A deliberate release
-// removes its ID first, so a late delegate callback cannot interrupt another session.
+// The stream delegate seals every window before its end notification runs. A deliberate
+// release removes its ID first, so a late delegate callback cannot interrupt another session.
 final class CaptureGroup: @unchecked Sendable {
     private let state = NSLock()
     private let dispatch = NSLock()
     private var members = Set<String>()
     private let notification = DispatchGroup()
     private var interrupted = false
+
+    var ended: Bool { state.withLock { interrupted } }
 
     func check() throws {
         try state.withLock {
