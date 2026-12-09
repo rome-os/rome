@@ -64,11 +64,6 @@ function guidance(
         : "Continue in chat and try again later.";
       return ["unavailable", `All 32 session slots on this Mac are in use. ${advice}`];
     }
-    case "capture_ended":
-      return [
-        "interrupted",
-        "Screen sharing stopped during this call. The session stays, and its next call starts sharing again. Observe the window before deciding whether to call again or continue another way.",
-      ];
     case "connection_closed":
     case "session_stopped":
       return interrupted

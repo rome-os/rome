@@ -681,7 +681,7 @@ export class ComputerUseHost {
     bridge.onDisconnect((error) => {
       if (this.helper !== helper) return;
       // The helper exited, stopped locally or missed a hard deadline: its sessions end with
-      // this connection. A capture end is a reply to the running call and leaves it open.
+      // this connection.
       if (interruptions.has(error.code)) helper.interruption = error.code as Interruption;
       this.closeHelper();
     });

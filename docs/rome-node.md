@@ -1144,17 +1144,17 @@ A session belongs to no caller: any caller with its ID can use it. Stopping a
 turn does not end its sessions, so a later turn can reuse a session ID. Unbind
 the window when done.
 
-While a session's capture runs, macOS shows its capture indicator. **Stop
-Sharing** there stops the captures. The call running at that moment answers
-`interrupted` with `details.code` set to `capture_ended`. A call runs from the
-moment the Mac takes it from its queue. Every session stays, and the next call
-on any session starts its capture again, so the indicator comes back.
+While a session's capture runs, macOS shows its capture indicator. The capture
+is only a notice to the person at the Mac. **Stop Sharing** there stops the
+captures and hides the indicator. It does not stop the agent: the call running
+at that moment completes as usual. Every session stays, and the next call on
+any session starts its capture again, so the indicator comes back.
 
 A refusal carries `error.kind`, a message and a specific code in `error.details.code`.
 
 | Kind | What to do |
 | --- | --- |
-| `interrupted` | A capture ended, or the helper exited or timed out, during this call. After `capture_ended`, the session stays, so decide whether to call again or continue another way. After another code, the session is gone, so bind again or continue in chat. Check which steps ran before sending more input. |
+| `interrupted` | The helper exited or timed out during this call, and the session is gone. Bind again or continue in chat. Check which steps ran before sending more input. |
 | `stale` | Observe again for a current element. For a lost window or session, list the windows and bind again. |
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
 | `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |

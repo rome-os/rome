@@ -302,8 +302,8 @@ describe("Computer Use Unix socket bridge", () => {
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    expect(MIN_AGENT_BUILD).toBeGreaterThan(9);
-    const outdatedBuilds = [3, 7, 8, MIN_AGENT_BUILD - 1];
+    expect(MIN_AGENT_BUILD).toBeGreaterThan(10);
+    const outdatedBuilds = [3, 7, 8, 9, MIN_AGENT_BUILD - 1];
     for (const build of outdatedBuilds) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),

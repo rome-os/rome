@@ -404,7 +404,7 @@ final class SelfTest {
         let menu = WindowRow(id: 80, pid: row.pid, bounds: CGRect(x: 100, y: 0, width: 240, height: 450), layer: 8)
         let foreign = WindowRow(id: 90, pid: 43, bounds: row.bounds)
         var presses = 0
-        _ = try Windows.dispatchAccessibilityAction("perform", binding: id, window: row, capture: binding.capture,
+        _ = try Windows.dispatchAccessibilityAction("perform", binding: id, window: row,
                                                     pointer: windows.pointer, elementBounds: nil, live: {}, revalidate: { row }) {
             presses += 1
             return .success
@@ -441,7 +441,7 @@ final class SelfTest {
                     else { throw Failure("window_unavailable") }
                     try Windows.verifyKeyboardTarget(target, focused: focusReads == 2 || lastBatchReads == 1 ? sibling : target)
                 }
-                try binding.capture.whileActive { sent.append(events.count) }
+                sent.append(events.count)
             }, release: { _ in throw Failure("unexpected pointer input") })
         }
         try expect(sent == [2, 32, 2] && focusReads == 3 && lastBatchReads == 2, "the select-all and both text batches dispatch once")
@@ -461,7 +461,7 @@ final class SelfTest {
                                      onEnd: { _ in }, check: {})
         let rebound = try windows.current(fresh)
         var attempts = 0
-        try rejects("capture_ended") {
+        try rejects("window_focus_unavailable") {
             try windows.validate(rebound, windowGone: { false }, now: { time }, sleep: { delay in
                 time += delay
                 (rebound.capture as? TestCapture)?.systemStop()
@@ -470,7 +470,8 @@ final class SelfTest {
                 throw Failure("window_focus_unavailable")
             }
         }
-        try expect(attempts == 1, "stopping sharing during the retry delay prevents another read or dispatch")
+        try expect(attempts > 1 && windows.count == 1 && !rebound.capture.isActive,
+                   "stopping sharing during the retry delay stops only the capture, and the reads go on")
     }
 
     private final class EndedBindings: @unchecked Sendable {
@@ -487,24 +488,19 @@ final class SelfTest {
         }
     }
 
-    // Like the real stream, a system stop notifies the group before the stream stops passing for
-    // running. A test thread can end a capture while the worker reads `isActive`.
+    // Like the real stream, a system stop reports its end once. A test thread can end a capture
+    // while the worker reads `isActive`.
     private final class TestCapture: ControlCapture, @unchecked Sendable {
         private let output: ScreenControlCapture.Output
         private(set) var startCount = 0
         private(set) var stopCount = 0
-        private(set) var reentered = false
-        private var inside = false
         private let state = NSLock()
         private var running = false
         private var active: Bool {
             get { state.withLock { running } }
             set { state.withLock { running = newValue } }
         }
-        var isActive: Bool {
-            if inside { reentered = true }
-            return active
-        }
+        var isActive: Bool { active }
         let starts: Bool
         let onEnd: @Sendable () -> Void
         var startError: SCStreamError.Code = .failedToStart
@@ -532,30 +528,16 @@ final class SelfTest {
             active = true
         }
 
-        // The real capture holds a non-recursive lock here, so reading isActive inside would deadlock.
-        func whileActive<T>(_ body: () throws -> T) throws -> T {
-            guard active else { throw Failure("binding_unavailable") }
-            inside = true
-            defer { inside = false }
-            return try body()
-        }
-
-        // Like the real stream, a release while the delegate is still ending leaves the frame to the delegate.
         func stop() {
             stopCount += 1
-            if output.end(.release) { active = false }
+            _ = output.end(.release)
+            active = false
         }
 
         func systemStop() {
-            notifyEnd()
-            finishEnd()
+            _ = output.end(.systemStop)
+            active = false
         }
-
-        /// The first half of a system stop: the delegate seals the group, and the stream still holds its frame.
-        func notifyEnd() { _ = output.end(.systemStop) }
-
-        /// The second half: the delegate clears the frame.
-        func finishEnd() { active = false }
     }
 
     private final class PointerRecorder: PointerOverlayControlling {
@@ -632,8 +614,6 @@ final class SelfTest {
 
     private func performScrollByPage() throws {
         let window = WindowRow(id: 47, pid: 605, bounds: CGRect(x: 10, y: 200, width: 480, height: 490))
-        let capture = TestCapture(starts: true, onEnd: {})
-        try capture.start(check: {})
         let cases: [(String, ScrollDirection)] = [
             ("AXScrollDownByPage", .down), ("AXScrollUpByPage", .up),
             ("AXScrollLeftByPage", .left), ("AXScrollRightByPage", .right),
@@ -643,7 +623,7 @@ final class SelfTest {
                 var attempts = 0
                 var pages: [ScrollDirection] = []
                 let result = try Windows.dispatchAccessibilityAction(action, binding: "test", window: window,
-                    capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
+                    pointer: PointerRecorder(), elementBounds: window.bounds,
                     role: kAXScrollAreaRole, scrollPage: { direction in
                         try expect(attempts == 1, "the native page action runs before the wheel fallback")
                         pages.append(direction)
@@ -658,23 +638,16 @@ final class SelfTest {
         for (status, code) in errors {
             try rejects(code) {
                 _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
-                    capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXScrollAreaRole,
+                    pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXScrollAreaRole,
                     scrollPage: { _ in throw Failure("unexpected_scroll") }, live: {}, revalidate: { window },
                     perform: { status })
             }
         }
         var native = 0
         _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
-            capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXButtonRole,
+            pointer: PointerRecorder(), elementBounds: window.bounds, role: kAXButtonRole,
             live: {}, revalidate: { window }) { native += 1; return .success }
         try expect(native == 1, "other roles retain their native AX action")
-        capture.stop()
-        try rejects("binding_unavailable") {
-            _ = try Windows.dispatchAccessibilityAction("AXScrollDownByPage", binding: "test", window: window,
-                capture: capture, pointer: PointerRecorder(), elementBounds: window.bounds,
-                role: kAXScrollAreaRole, scrollPage: { _ in throw Failure("unexpected_scroll") },
-                live: {}, revalidate: { window }, perform: { .actionUnsupported })
-        }
     }
 
     private func accessibilityDispatch() throws {
@@ -685,10 +658,8 @@ final class SelfTest {
                                             binding: binding, window: window.id, pid: window.pid, bounds: window.bounds)
 
         for action in ["click", "set_value"] {
-            let capture = TestCapture(starts: true, onEnd: {})
-            try capture.start(check: {})
             let successPointer = PointerRecorder(arrival: 0)
-            let result = try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+            let result = try Windows.dispatchAccessibilityAction(action, binding: binding, window: window,
                                                                   pointer: successPointer, elementBounds: frame, live: {},
                                                                   revalidate: {
                 successPointer.record("revalidate")
@@ -707,7 +678,7 @@ final class SelfTest {
             let pointer = PointerRecorder()
             func dispatch(_ frame: CGRect?, live: () throws -> Void = {},
                           perform: () throws -> AXError) throws -> [String: Any] {
-                try Windows.dispatchAccessibilityAction(action, binding: binding, window: window, capture: capture,
+                try Windows.dispatchAccessibilityAction(action, binding: binding, window: window,
                                                          pointer: pointer, elementBounds: frame, live: live,
                                                          revalidate: { window }, perform: perform)
             }
@@ -734,43 +705,20 @@ final class SelfTest {
             try expect(pointer.shows.isEmpty, "\(action) with a liveness failure has no pointer feedback")
             try rejects("dispatch_failed") { _ = try dispatch(frame) { throw Failure("dispatch_failed") } }
             try expect(pointer.shows.isEmpty, "\(action) with a dispatch error has no pointer feedback")
-            capture.stop()
-            try rejects("binding_unavailable") { _ = try dispatch(frame) { throw Failure("unexpected dispatch") } }
-            try expect(pointer.shows.isEmpty, "\(action) with an inactive capture has no pointer feedback")
         }
 
-        let capture = TestCapture(starts: true, onEnd: {})
-        try capture.start(check: {})
         let pointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
         try rejects("session_stopped") {
-            _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
+            _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window,
                                                          pointer: pointer, elementBounds: frame, live: {
                 throw Failure("session_stopped")
             }, revalidate: { throw Failure("unexpected revalidation") }) { throw Failure("unexpected dispatch") }
         }
         try expect(pointer.events == ["approach \(expected.feedback.point)"], "AX cancellation during the wait skips dispatch")
 
-        let lost = TestCapture(starts: true, onEnd: {})
-        try lost.start(check: {})
-        let lostPointer = PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 1)
-        try rejects("binding_unavailable") {
-            _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: lost,
-                                                         pointer: lostPointer, elementBounds: frame, live: { lost.stop() },
-                                                         revalidate: { throw Failure("unexpected revalidation") }) {
-                throw Failure("unexpected dispatch")
-            }
-        }
-        try expect(lostPointer.events == ["approach \(expected.feedback.point)"], "AX capture loss during the wait skips dispatch")
-        let checked = TestCapture(starts: true, onEnd: {})
-        try checked.start(check: {})
-        _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: checked,
-                                                    pointer: PointerRecorder(arrival: ProcessInfo.processInfo.systemUptime + 0.05),
-                                                    elementBounds: frame, live: {}, revalidate: { window }) { .success }
-        try expect(!checked.reentered, "AX dispatch never reads capture state inside its capture lock")
-
         let moved = WindowRow(id: window.id, pid: window.pid, bounds: window.bounds.offsetBy(dx: 40, dy: 0))
         let movedPointer = PointerRecorder(arrival: 0)
-        let movedResult = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
+        let movedResult = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window,
                                                                   pointer: movedPointer, elementBounds: frame, live: {},
                                                                   revalidate: { moved }) { .success }
         try expect(movedResult["dispatched"] as? Bool == true && movedPointer.shows.isEmpty,
@@ -778,7 +726,7 @@ final class SelfTest {
 
         let start = ProcessInfo.processInfo.systemUptime
         let lateArrival = PointerRecorder(arrival: start + 10)
-        _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window, capture: capture,
+        _ = try Windows.dispatchAccessibilityAction("click", binding: binding, window: window,
                                                     pointer: lateArrival, elementBounds: frame, approachUntil: start,
                                                     live: {}, revalidate: { window }) { .success }
         try expect(ProcessInfo.processInfo.systemUptime - start < 0.1 && lateArrival.shows == [expected],
@@ -801,23 +749,17 @@ final class SelfTest {
         try expect(!early.end(.systemStop) && early.hasEnded, "stream can end before start completes")
         try expect(!early.didStart() && early.latestFrame == nil, "late start cannot restore an ended stream")
         _ = early.end(.systemStop)
-        try rejects("binding_unavailable") { try early.whileActive { throw Failure("unexpected dispatch") } }
-        try expect(ended.drain() == ["early"], "a stream notifies revocation once")
+        try expect(ended.drain() == ["early"], "a stream reports its end once")
 
         let sampler = Windows(worker: DispatchQueue(label: "capture-test"), access: DesktopAccess(), live: {})
         let sampling = TestCapture(starts: true, onEnd: {})
         try sampling.start(check: {})
         var submissions = 0
-        try rejects("binding_unavailable") {
-            let _: Int = try sampler.captureCall(capture: sampling, check: {
-                guard sampling.isActive else { throw Failure("unexpected inactive capture") }
-                sampling.systemStop()
-            }) { complete in
-                submissions += 1
-                complete(1, nil)
-            }
+        let sampled: Int = try sampler.captureCall(check: { sampling.systemStop() }) { complete in
+            submissions += 1
+            complete(1, nil)
         }
-        try expect(submissions == 0, "a stop after preflight prevents ScreenCaptureKit submission")
+        try expect(sampled == 1 && submissions == 1, "a capture end does not stop a screenshot")
 
         func steps(_ json: String) throws -> [ActionStep] {
             let data = Data(("{\"v\":1,\"id\":\"s\",\"method\":\"act\",\"params\":{\"binding\":\"b\",\"steps\":" + json + "}}").utf8)
@@ -917,25 +859,18 @@ final class SelfTest {
 
         let rebound = try bind(1)
         try expect(rebound != first, "released window receives a fresh binding")
-        captures[1].onEnd()
+        captures[1].systemStop()
         try expect(try registry.current(rebound).capture.isActive && ended.drain().isEmpty,
-                   "the released stream's late callback leaves its replacement running")
+                   "the released stream's late end leaves its replacement running")
         captures[2].systemStop()
         captures[2].systemStop()
-        try rejects("capture_ended") { _ = try registry.current(second) }
-        var inputCount = 0, imageCount = 0
-        try rejects("capture_ended") { try registry.captures.whileRunning { inputCount += 1 } }
-        try rejects("capture_ended") { try registry.captures.whileRunning { imageCount += 1 } }
-        try rejects("capture_ended") { _ = try registry.current(rebound) }
-        try expect(inputCount == 0 && imageCount == 0, "revocation seals input and observation before worker cleanup")
-        try expect(ended.drain() == [second], "the delegate signals all-window revocation once")
-        let sealed = registry.captures
-        registry.clearEndedCaptures()
-        try expect(registry.captures !== sealed && registry.count == 2 && pointer.hides == [first, "all"],
+        try expect(ended.drain() == [second], "the delegate reports a capture end once")
+        try expect(try registry.current(second).context == 2 && registry.current(rebound).capture.isActive,
+                   "a capture end refuses no call")
+        registry.stopCaptures()
+        try expect(registry.count == 2 && pointer.hides == [first, "all"],
                    "a capture end stops every capture and hides every pointer, and both bindings stay")
         try expect(captures[2].stopCount == 1 && captures[3].stopCount == 1 && !captures[3].isActive, "both streams stop once")
-        registry.clearEndedCaptures()
-        try expect(captures[3].stopCount == 1 && registry.count == 2, "a running group is left alone")
         try expect(try !registry.current(rebound).capture.isActive && registry.current(second).context == 2,
                    "an idle binding keeps its state and gets no refusal")
         try rejects("window_already_bound") { _ = try bind(1) }
@@ -954,152 +889,75 @@ final class SelfTest {
         try expect(try !registry.current(rebound).capture.isActive, "starting one session's capture leaves the others stopped")
         try expect(try restart(second).capture as? TestCapture === captures[5] && captures.count == 6, "a running capture is kept")
         captures[5].systemStop()
-        try rejects("capture_ended") { _ = try restart(rebound) }
-        try expect(ended.drain() == [second] && captures.count == 6, "a restarted capture interrupts the running call when it ends")
-        registry.clearEndedCaptures()
+        try expect(ended.drain() == [second], "a restarted capture reports its end")
         let next = try restart(rebound)
         try expect(next.capture as? TestCapture === captures[6] && next.capture.isActive && registry.count == 2,
-                   "the session whose call was interrupted starts its capture on the next call")
+                   "a call after a capture end runs and starts its session's capture")
         registry.stopAll()
         try expect(registry.count == 0 && captures[6].stopCount == 1, "stopping everything releases every binding")
 
         let fresh = try bind(1)
-        captures[3].onEnd()
-        captures[5].onEnd()
+        captures[3].systemStop()
+        captures[5].systemStop()
         let active = try registry.current(fresh).capture
-        try expect(active.isActive && ended.drain().isEmpty, "stale callback cannot revoke a newer binding")
+        try expect(active.isActive && ended.drain().isEmpty, "a stream that already ended reports nothing again")
         try registry.requireAvailable(1, stillMatches: { $0 == 2 })
         try rejects("binding_unavailable") { _ = try registry.current(fresh) }
         try expect(!active.isActive, "a replacement AX root releases an active capture")
-        try expect(pointer.hides == [first, "all", "all", "all", fresh], "replacement hides the stale binding's pointer")
+        try expect(pointer.hides == [first, "all", "all", fresh], "replacement hides the stale binding's pointer")
         let replacement = try bind(1)
         try expect(replacement != fresh && (try registry.current(replacement).capture.isActive),
                    "a reused CG window ID can bind without an action on the stale binding")
         try rejects("capture_failed") { _ = try bind(2, starts: false) }
         try expect(try registry.current(replacement).capture.isActive && ended.drain().isEmpty,
                    "an ordinary start failure leaves the running stream active")
-        try rejects("capture_ended") {
+        try rejects("capture_failed") {
             _ = try registry.bind(window: 2, context: 2, makeCapture: { callback in
                 let starting = TestCapture(starts: false, onEnd: callback)
                 starting.startError = .userStopped
                 return starting
             }, onEnd: { ended.record($0) }, check: {})
         }
-        try rejects("capture_ended") { _ = try registry.current(replacement) }
-        try expect(ended.drain().count == 1, "Stop Sharing before the first frame interrupts every session")
+        try expect(try registry.current(replacement).capture.isActive && registry.count == 1 && ended.drain().count == 1,
+                   "Stop Sharing before the first frame fails only that bind and reports the capture end")
         registry.stopAll()
-        try concurrentCaptureEnd()
-        try captureEndOrderings()
+        try captureEndKeepsCalls()
     }
 
-    /// Orders a capture end against the calls it interrupts and the calls after it.
-    private func captureEndOrderings() throws {
+    /// A capture end only stops the capture indicator. The call that runs goes on.
+    private func captureEndKeepsCalls() throws {
         let pointer = PointerRecorder()
         let registry = WindowBindings<Int>(pointer: pointer)
         let ended = EndedBindings()
         var captures: [TestCapture] = []
-        func make(failsBeforeFirstFrame: Bool = false) -> (@escaping @Sendable () -> Void) throws -> any ControlCapture {
-            { onEnd in
+        func bind(_ window: CGWindowID, failsBeforeFirstFrame: Bool = false) throws -> String {
+            try registry.bind(window: window, context: Int(window), makeCapture: { onEnd in
                 let capture = TestCapture(starts: true, onEnd: onEnd)
                 capture.failsBeforeFirstFrame = failsBeforeFirstFrame
                 captures.append(capture)
                 return capture
-            }
+            }, onEnd: { ended.record($0) }, check: {})
         }
-        func bind(_ window: CGWindowID, failsBeforeFirstFrame: Bool = false) throws -> String {
-            try registry.bind(window: window, context: Int(window), owner: "chat",
-                              makeCapture: make(failsBeforeFirstFrame: failsBeforeFirstFrame),
-                              onEnd: { ended.record($0) }, check: {})
-        }
-        func restart(_ id: String) throws -> TestCapture {
-            let value = try registry.restart(id, context: 0, makeCapture: make(), onEnd: { ended.record($0) }, check: {})
-            return try require(value.capture as? TestCapture, "a test capture")
-        }
-        func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
-        let done = WindowBindings<Int>.Reply(frame: Data([1]))
 
-        // The group hears the capture end before the ended stream clears its frame.
-        let first = try bind(1), second = try bind(2)
-        let ending = captures[0]
-        ending.notifyEnd()
-        try expect(ending.isActive && registry.captures.ended, "the sealed group's ended stream still passes for running")
-        registry.clearEndedCaptures()
-        let fresh = try restart(first)
-        try expect(fresh !== ending && fresh.isActive && captures.count == 3,
-                   "the next call starts a new capture rather than reuse the stream that is still ending")
-        ending.finishEnd()
-        try expect(try registry.current(first).capture as? TestCapture === fresh && registry.count == 2 &&
-                   !registry.captures.ended, "the old stream clearing its frame later leaves the session and its new capture alone")
-        try expect(try !registry.current(second).capture.isActive, "the other session waits for its next call")
-        try expect(ended.drain() == [first], "the capture end is heard once")
-
-        // The capture ends after the worker took a call and before the call's window code.
-        let claimed = now()
-        fresh.systemStop()
-        var ran = 0
-        try rejects("capture_ended") {
-            _ = try registry.serve(startedAt: claimed) {
-                ran += 1
-                return done
-            }
-        }
-        try expect(ran == 0 && registry.count == 2, "the started call runs no window code and every session stays")
-        try expect(try registry.serve(startedAt: now()) { ran += 1; return done } == done.frame && ran == 1,
-                   "a call that starts after the capture end runs")
-        _ = ended.drain()
-
-        // The person stops sharing while AX runs a step, and AX then reports a failure.
+        // The person stops sharing while AX runs a step.
         let row = WindowRow(id: 1, pid: 42, bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let acting = try restart(first), other = try restart(second)
-        let stopped = DispatchSemaphore(value: 0)
-        try rejects("capture_ended") {
-            _ = try registry.serve(startedAt: now()) {
-                _ = try Windows.dispatchAccessibilityAction("perform", binding: first, window: row, capture: acting,
-                                                            pointer: pointer, elementBounds: nil,
-                                                            live: { try registry.captures.whileRunning {} },
-                                                            revalidate: { row }) {
-                    try registry.captures.whileRunning {
-                        DispatchQueue.global().async {
-                            other.systemStop()
-                            stopped.signal()
-                        }
-                        let deadline = DispatchTime.now() + .seconds(2)
-                        while !registry.captures.ended, DispatchTime.now() < deadline { usleep(1_000) }
-                        return .cannotComplete
-                    }
-                }
-                return done
-            }
+        let first = try bind(1), second = try bind(2)
+        var performed = 0
+        let result = try Windows.dispatchAccessibilityAction("perform", binding: first, window: row, pointer: pointer,
+                                                             elementBounds: nil, live: {}, revalidate: { row }) {
+            captures[1].systemStop()
+            performed += 1
+            return .success
         }
-        try expect(stopped.wait(timeout: .now() + .seconds(2)) == .success && ended.drain() == [second],
-                   "an AX failure after the capture end answers that the capture ended")
-        try expect(try registry.serve(startedAt: now()) { _ = try restart(second); return done } == done.frame &&
-                   registry.count == 2, "the next call on another session runs and every session stays")
+        try expect(performed == 1 && result["dispatched"] as? Bool == true && ended.drain() == [second],
+                   "a capture end during an AX step lets the step complete")
+        registry.stopCaptures()
+        try registry.unbind(first)
+        try expect(registry.count == 1 && (try registry.current(second).context) == 2,
+                   "an unbind after a capture end answers success, and the other session stays")
 
-        // An unbind and the capture end of another window, in both orders.
-        try rejects("capture_ended") {
-            _ = try registry.serve(startedAt: now()) {
-                try restart(second).systemStop()
-                try registry.unbind(first)
-                return .init(frame: done.frame, released: true)
-            }
-        }
-        try expect(registry.count == 2 && (try registry.serve(startedAt: now()) { _ = try registry.current(first); return done }) == done.frame,
-                   "a capture end before the unbind commits keeps the session")
-        let released = try registry.serve(startedAt: now()) {
-            let running = try restart(second)
-            try registry.unbind(first)
-            running.systemStop()
-            return .init(frame: done.frame, released: true)
-        }
-        try expect(released == done.frame && registry.count == 1 && registry.captures.ended,
-                   "an unbind that committed before the capture end answers success")
-        registry.clearEndedCaptures()
-        try rejects("binding_not_found") { try registry.unbind(first) }
-        _ = ended.drain()
-
-        // A stream that ScreenCaptureKit started ends every capture when it fails before its first
-        // frame. A start that never succeeded ends none.
+        // A stream that ScreenCaptureKit started reports its end when it fails before its first
+        // frame. A start that never succeeded reports nothing.
         let started = ScreenControlCapture.Output { ended.record("started") }
         try expect(started.didStart() && started.latestFrame == nil, "the stream started without a frame")
         started.failed(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.internalError.rawValue))
@@ -1107,42 +965,10 @@ final class SelfTest {
         refused.failed(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStart.rawValue))
         try expect(started.hasEnded && refused.hasEnded && ended.drain() == ["started"],
                    "only the stream that started reports a capture end")
-        let survivor = try restart(second)
-        try rejects("capture_ended") { _ = try bind(3, failsBeforeFirstFrame: true) }
-        try expect(registry.captures.ended && registry.count == 1 && ended.drain().count == 1,
-                   "a bind whose stream fails before its first frame is interrupted, and no binding is added")
-        registry.clearEndedCaptures()
-        try expect(!survivor.isActive && survivor.stopCount == 1 && registry.count == 1,
-                   "the failed stream stops the other captures and their session stays")
+        try rejects("capture_failed") { _ = try bind(3, failsBeforeFirstFrame: true) }
+        try expect(registry.count == 1 && ended.drain().count == 1,
+                   "a bind whose stream fails before its first frame adds no binding")
         registry.stopAll()
-    }
-
-    private func concurrentCaptureEnd() throws {
-        let group = CaptureGroup()
-        try group.register("first")
-        try group.register("second")
-        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-        let drained = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            defer { drained.signal() }
-            try? group.whileRunning {
-                entered.signal()
-                _ = release.wait(timeout: .now() + .seconds(3))
-            }
-        }
-        defer { release.signal() }
-        try expect(entered.wait(timeout: .now() + .seconds(1)) == .success, "one dispatch holds the group")
-        let stopped = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            if group.interrupt("second") { stopped.signal() }
-        }
-        let deadline = DispatchTime.now() + .seconds(1)
-        while (try? group.check()) != nil && DispatchTime.now() < deadline { usleep(1000) }
-        try rejects("capture_ended") { try group.check() }
-        try expect(drained.wait(timeout: .now()) == .timedOut, "revocation is visible while dispatch still holds the gate")
-        release.signal()
-        try rejects("capture_ended") { try group.whileRunning { throw Failure("unexpected dispatch") } }
-        try expect(stopped.wait(timeout: .now() + .seconds(1)) == .success, "the current dispatch drains on stop")
     }
 
     private func scrollViewports() throws {
@@ -3357,15 +3183,15 @@ final class SelfTest {
         try sendBytes(client, Data(repeating: 0xff, count: 4) + denied)
         try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8))) }
         _ = try readBytes(client, count: request.count)
-        let interrupted = try Wire.failure("test", "capture_ended")
-        try sendBytes(client, Data(count: 3) + Data([1]) + interrupted)
-        let (ended, held) = try execution.execute(Data(request.dropFirst(8)))
-        try expect(try readBytes(client, count: request.count) == request && ended == interrupted && held == 1,
-                   "a capture end in the child answers only the running call and leaves its binding")
+        let occluded = try Wire.failure("test", "window_occluded")
+        try sendBytes(client, Data(count: 3) + Data([1]) + occluded)
+        let (refused, held) = try execution.execute(Data(request.dropFirst(8)))
+        try expect(try readBytes(client, count: request.count) == request && refused == occluded && held == 1,
+                   "a refusal in the child answers only the running call and leaves its binding")
         try sendBytes(client, Data(count: 4) + response)
         let resumed = try admitted.forward(Data(request.dropFirst(8)), caller: {})
         try expect(try readBytes(client, count: request.count) == request && resumed?.0 == response,
-                   "the same execution child answers the next call after a capture interruption")
+                   "the same execution child answers the next call after a refusal")
         admission.whenStopped { [weak permissions] in permissions?.stopExecution() }
         do {
             let child = Admission()
@@ -3955,8 +3781,7 @@ final class SelfTest {
     }
 
     /// Stands in for the desktop windows so the hub's session bookkeeping runs without a display.
-    /// Like `Windows`, it serves each call through `WindowBindings.serve` and starts a session's
-    /// capture again on its next act after a capture end.
+    /// Like `Windows`, it starts a session's capture again on its next act after a capture end.
     private final class FakeWindows: WindowWorker, @unchecked Sendable {
         private let bindings = WindowBindings<Int>(pointer: PointerRecorder())
         private let log = EndedBindings()
@@ -3976,9 +3801,9 @@ final class SelfTest {
         /// Signals once a held act has started its capture and waits.
         let holding = DispatchSemaphore(value: 0)
         /// Holds the next call after the worker took it and before any window code runs.
-        var holdBeforeServe: DispatchSemaphore?
-        /// Signals once a call waits at `holdBeforeServe`.
-        let waitingBeforeServe = DispatchSemaphore(value: 0)
+        var holdBeforeWindowCode: DispatchSemaphore?
+        /// Signals once a call waits at `holdBeforeWindowCode`.
+        let waitingBeforeWindowCode = DispatchSemaphore(value: 0)
         /// Runs on the worker as a binding is released, before the release commits.
         var whileReleasing: (() -> Void)?
         var lastActBudget: Int?
@@ -3991,7 +3816,7 @@ final class SelfTest {
         var bindingCount: Int { bindings.count }
         var activeCount: Int { bindings.activeContexts.count }
         var captureStarts: Int { streams.withLock { starts } }
-        /// Acts that sent input while the group and the session's capture both ran.
+        /// Acts that sent input.
         var inputCount: Int { streams.withLock { inputs } }
         func stopAll() {
             bindings.stopAll()
@@ -4018,7 +3843,7 @@ final class SelfTest {
         }
 
         private var captureEnded: @Sendable (String) -> Void {
-            { [weak self, worker] _ in worker.async { [weak self] in self?.bindings.clearEndedCaptures() } }
+            { [weak self, worker] _ in worker.async { [weak self] in self?.bindings.stopCaptures() } }
         }
 
         private func record(_ id: String) {
@@ -4039,68 +3864,62 @@ final class SelfTest {
         func respond(to request: Request, execution: SessionPermissions.Execution?,
                      caller: (() throws -> Void)?) throws -> Data {
             try caller?()
-            if let hold = holdBeforeServe {
-                holdBeforeServe = nil
-                waitingBeforeServe.signal()
+            if let hold = holdBeforeWindowCode {
+                holdBeforeWindowCode = nil
+                waitingBeforeWindowCode.signal()
                 _ = hold.wait(timeout: .now() + .seconds(3))
             }
-            return try bindings.serve(startedAt: request.startedAt ?? ProcessInfo.processInfo.systemUptime) {
-                let params = request.params
-                switch request.method {
-                case "bind":
-                    lastBindBudget = request.budgetMs
-                    let window = try params?.window ?? { throw Failure("invalid_request") }()
-                    return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
-                        _ = try resume(held.id)
-                        return .init(frame: try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]]))
-                    }, create: {
-                        // A host can leave while its bind runs, after its last check.
-                        if bindDelay > 0 { usleep(bindDelay) }
-                        let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
-                                                   makeCapture: makeCapture, onEnd: captureEnded, check: {})
-                        record(id)
-                        windowOf[id] = window
-                        return .init(frame: try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]]),
-                                     created: id)
-                    })
-                case "unbind", "act":
-                    guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
-                        throw Failure("binding_not_found")
-                    }
-                    if request.method == "act" {
-                        lastActBudget = request.budgetMs
-                        try checkAccess()
-                        let value = try resume(id)
-                        if let hold = holdAction {
-                            holdAction = nil
-                            holding.signal()
-                            _ = hold.wait(timeout: .now() + .seconds(3))
-                        }
-                        // Input goes out only while the group and this session's capture both run.
-                        try bindings.captures.whileRunning {
-                            try value.capture.whileActive { streams.withLock { inputs += 1 } }
-                        }
-                        var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": 1]
-                        if params?.observe != nil {
-                            let budget = Double(request.budgetMs ?? 9_500) / 1000
-                            var time = 3.0
-                            result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
-                                                              sleep: { time += $0 }, sample: { _ in time })
-                            time += 0.8
-                            result["tree"] = "window"
-                            result["truncated"] = false
-                            observationElapsedMs = Int((time * 1000).rounded())
-                        }
-                        return .init(frame: try Wire.reply(request.id, result: result))
-                    }
-                    whileReleasing?()
-                    try bindings.unbind(id)
-                    windowOf[id] = nil
-                    log.record("\(held.window)")
-                    return .init(frame: try Wire.reply(request.id, result: ["binding": id, "released": true]), released: true)
-                default:
-                    return .init(frame: try Wire.reply(request.id, result: ["windows": []]))
+            let params = request.params
+            switch request.method {
+            case "bind":
+                lastBindBudget = request.budgetMs
+                let window = try params?.window ?? { throw Failure("invalid_request") }()
+                return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
+                    _ = try resume(held.id)
+                    return try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]])
+                }, create: {
+                    // A host can leave while its bind runs, after its last check.
+                    if bindDelay > 0 { usleep(bindDelay) }
+                    let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                               makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                    record(id)
+                    windowOf[id] = window
+                    return try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]])
+                })
+            case "unbind", "act":
+                guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
+                    throw Failure("binding_not_found")
                 }
+                if request.method == "act" {
+                    lastActBudget = request.budgetMs
+                    try checkAccess()
+                    _ = try resume(id)
+                    if let hold = holdAction {
+                        holdAction = nil
+                        holding.signal()
+                        _ = hold.wait(timeout: .now() + .seconds(3))
+                    }
+                    streams.withLock { inputs += 1 }
+                    var result: [String: Any] = ["binding": id, "dispatched": true, "completedSteps": 1]
+                    if params?.observe != nil {
+                        let budget = Double(request.budgetMs ?? 9_500) / 1000
+                        var time = 3.0
+                        result["settled"] = waitForWindow(beforeObservationBy: budget, now: { time },
+                                                          sleep: { time += $0 }, sample: { _ in time })
+                        time += 0.8
+                        result["tree"] = "window"
+                        result["truncated"] = false
+                        observationElapsedMs = Int((time * 1000).rounded())
+                    }
+                    return try Wire.reply(request.id, result: result)
+                }
+                whileReleasing?()
+                try bindings.unbind(id)
+                windowOf[id] = nil
+                log.record("\(held.window)")
+                return try Wire.reply(request.id, result: ["binding": id, "released": true])
+            default:
+                return try Wire.reply(request.id, result: ["windows": []])
             }
         }
     }
@@ -4240,7 +4059,7 @@ final class SelfTest {
                    "each of those calls starts only its own capture again")
         try expect(try act(second, reclaimed) && windows.captureStarts == starts + 2, "a running capture is reused")
 
-        // Stop Sharing while a call runs: only that call is interrupted.
+        // Stop Sharing while a call runs: the call completes, and only the captures stop.
         let held = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = held }
         try sendBytes(other, Wire.frame(["v": 1, "id": "running", "method": "act",
@@ -4249,13 +4068,13 @@ final class SelfTest {
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
         windows.endCapture(reclaimed)
         held.signal()
-        let interrupted = try reply(other)
-        try expect(interrupted["id"] as? String == "running" && code(interrupted) == "capture_ended",
-                   "the running act answers that the capture ended")
+        let finished = try reply(other)
+        try expect(finished["id"] as? String == "running" && finished["ok"] as? Bool == true,
+                   "the running act completes")
         try expect(waitFor { worker.sync { windows.activeCount } == 0 } && worker.sync { windows.bindingCount } == 4,
                    "the capture end stops every capture and keeps every session")
         starts = windows.captureStarts
-        try expect(try act(other, fresh), "the interrupted session runs its next call")
+        try expect(try act(other, fresh), "the same session runs its next call")
         try expect(try act(second, theirs), "another host's session runs its next call")
         try expect(try act(idle, idleBinding), "a session that was idle gets no refusal")
         try expect(windows.captureStarts == starts + 3, "each next call starts its session's capture again")
@@ -4266,21 +4085,20 @@ final class SelfTest {
         // Stop Sharing after an act's host heard `started` and before its window code ran.
         let inputs = windows.inputCount
         let claimed = DispatchSemaphore(value: 0)
-        worker.sync { windows.holdBeforeServe = claimed }
+        worker.sync { windows.holdBeforeWindowCode = claimed }
         try sendBytes(other, Wire.frame(["v": 1, "id": "claimed", "method": "act",
                                          "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
         try expect(try reply(other)["event"] as? String == "started", "the worker takes the act")
-        try expect(windows.waitingBeforeServe.wait(timeout: .now() + .seconds(2)) == .success,
+        try expect(windows.waitingBeforeWindowCode.wait(timeout: .now() + .seconds(2)) == .success,
                    "the act waits before its window code")
         windows.endCapture(theirs)
         claimed.signal()
         let beforeWindowCode = try reply(other)
-        try expect(beforeWindowCode["id"] as? String == "claimed" && code(beforeWindowCode) == "capture_ended",
-                   "an act that started before the capture end answers that it ended")
-        try expect(windows.inputCount == inputs, "the interrupted act sends no input")
-        try expect(try act(second, theirs) && act(other, fresh) && act(idle, idleBinding),
-                   "the next calls run, and only the started act was interrupted")
-        try expect(windows.inputCount == inputs + 3, "each of those calls sends its input")
+        try expect(beforeWindowCode["id"] as? String == "claimed" && beforeWindowCode["ok"] as? Bool == true,
+                   "an act that started before the capture end completes")
+        try expect(windows.inputCount == inputs + 1, "that act sends its input")
+        try expect(try act(second, theirs) && act(other, fresh) && act(idle, idleBinding), "the next calls run")
+        try expect(windows.inputCount == inputs + 4, "each of those calls sends its input")
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
         try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act",
@@ -4361,7 +4179,7 @@ final class SelfTest {
                    "an act without queueWaitMs spends its budget from receipt")
         close(checking)
 
-        // A host leaves, and a capture end seals the group while its binding is released.
+        // A host leaves, and a capture ends while its binding is released.
         let leaving = try connect()
         _ = try binding(rpc(leaving, "bind", ["window": 7]))
         let holding = worker.sync { windows.bindingCount }
@@ -4369,7 +4187,7 @@ final class SelfTest {
         worker.sync { windows.whileReleasing = { [unowned windows] in windows.endCapture(fresh) } }
         close(leaving)
         try expect(waitFor { worker.sync { windows.bindingCount } == holding - 1 },
-                   "the closed host's binding is released although a capture end sealed the group")
+                   "the closed host's binding is released although a capture ended")
         worker.sync { windows.whileReleasing = nil }
         try expect(windows.released() == ["7"], "only the closed host's window is released")
         try expect(try binding(rpc(other, "bind", ["window": 7])).isEmpty == false,

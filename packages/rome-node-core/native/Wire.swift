@@ -35,13 +35,10 @@ struct Request: Decodable {
     let owner: String?
     /// The serving helper copies this flag from the connection's hello.
     let promptCode: Bool
-    /// Set by the serving helper when its window worker takes the request: the system uptime
-    /// from which a capture end interrupts it.
-    let startedAt: TimeInterval?
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, promptCode, budgetMs, queueWaitMs, startedAt
+        case v, id, method, params, includeOccluder, owner, promptCode, budgetMs, queueWaitMs
     }
 
     struct Field: CodingKey {
@@ -83,8 +80,6 @@ struct Request: Decodable {
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
         promptCode = try fields.decodeIfPresent(Bool.self, forKey: .promptCode) ?? false
-        startedAt = try fields.decodeIfPresent(Double.self, forKey: .startedAt)
-        if let startedAt, !startedAt.isFinite { throw Failure("invalid_request") }
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
         method = try fields.decode(String.self, forKey: .method)

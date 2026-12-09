@@ -88,8 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 10 or later for scroll area sizing, the shared session limit
-and act budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
+This host requires helper build 11 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, and build 11 adds act and window budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -118,14 +117,11 @@ use that session on the same host.
 The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,
-macOS shows its capture indicator. Choosing **Stop Sharing**, or any other
-capture end, stops every capture in the shared helper. The window call
-running at that moment answers `capture_ended`, which the host reports as
-`interrupted`. A call runs from the moment the window worker takes it, before
-its host hears `started`. An `unbind` that has released its binding answers
-success. Every binding stays. The next `bind`, `observe` or `act` on a
-binding starts its capture again in a fresh capture group before it reads or
-acts. A binding that no call used meanwhile gets no refusal. If the helper
+macOS shows its capture indicator. The capture is only a notice. Choosing
+**Stop Sharing**, or any other capture end, stops every capture in the shared
+helper once the running window call finishes. That call completes as usual.
+Every binding stays. The next `bind`, `observe` or `act` on a binding starts
+its capture again, so the indicator comes back. If the helper
 exits, sends `session_stopped` or misses a hard deadline, the running call
 reports `interrupted` and the host connection's sessions end. Later calls on
 those IDs report `stale`.
@@ -138,7 +134,7 @@ waiting another idle period. Background permission updates leave the idle
 deadline alone unless they end the last session.
 Same-UID clients connected directly to the native socket can hold a binding
 past three minutes of inactivity. The helper releases a client's bindings when
-it disconnects, even while a capture end is under way. For an idle exit, the
+it disconnects. For an idle exit, the
 helper waits until all connections, pending calls and bindings are gone.
 
 ### System permissions
@@ -450,13 +446,13 @@ ScreenCaptureKit stream for the verified window. The helper waits for a
 complete frame before it returns the binding. Each stream runs at up to
 one frame per second with a maximum frame size of 640 × 480 pixels. macOS
 uses the stream to show its purple screen-sharing indicator during control.
-The helper retains the latest complete stream frame for preview consumers.
+The stream is only that notice. Nothing reads its frames: Accessibility reads,
+input, screenshots, the settle wait and occlusion checks work without it.
 
 If the user stops sharing in the macOS indicator, or ScreenCaptureKit reports
-an unexpected stream end, the helper seals the capture group. The running call
-stops at its next read or input and answers `capture_ended`. Once no call
-runs, the helper stops every other stream. Bindings across hosts stay, and
-each binding's next call starts a stream in a fresh group.
+an unexpected stream end, the running call completes as usual. Once it
+finishes, the helper stops every other stream. Bindings across hosts stay, and
+each binding's next call starts a new stream.
 
 The optional screenshot descriptor is
 `{"mimeType":"image/png","width":640,"height":480,"bytes":12345}`. The binary
@@ -473,8 +469,8 @@ One serial window worker serves `windows`, `bind`, `unbind`, `observe` and
 before it instead of failing. The connection that binds a window holds its
 native binding. Another connection that tries to bind the same window gets
 `window_in_use`. A connection that closes ends
-only the sessions it bound. A capture end ends no session and sends no
-notice: only the call running at that moment answers `capture_ended`.
+only the sessions it bound. A capture end ends no session, refuses no call
+and sends no notice.
 `status` uses the socket reader and can reply out of order while a window
 operation runs. `kill -USR1 HELPER_PID` seals admission, sends
 `session_stopped` to every connection and exits. `SIGTERM` seals admission and exits. Locking the
@@ -500,7 +496,6 @@ that crossed the final check can still reach its destination.
 | `connection_closed` | A connection whose peer process changed or whose socket was replaced |
 | `helper_outdated` | A host staged a newer build. This helper exits once no window stays bound. |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
-| `capture_ended` | A capture ended while this call ran. Every binding stays, and its next call starts its capture again. |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `desktop_disabled` | Compile-only helper |
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |

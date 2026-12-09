@@ -53,8 +53,8 @@ protocol WindowWorker: AnyObject {
     var bindingCount: Int { get }
     func stopAll()
     func respond(to request: Request, execution: SessionPermissions.Execution?, caller: (() throws -> Void)?) throws -> Data
-    /// Releases a binding of a closed connection, even while a capture end seals the group.
-    /// Does nothing when the binding is gone or another owner holds it.
+    /// Releases a binding of a closed connection. Does nothing when the binding is gone or another
+    /// owner holds it.
     func release(binding: String, owner: String?)
 }
 
@@ -370,18 +370,15 @@ final class HelperHub: @unchecked Sendable {
         }
         object["owner"] = String(link.id)
         object["promptCode"] = link.hello.promptCode
-        object["startedAt"] = nil
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped
     }
 
-    /// Stamps a window call with the moment the worker takes it. A capture end after that
-    /// moment interrupts the call, whether it runs here or in the approved process.
-    private func claimed(_ body: Data, startedAt: TimeInterval, budgetMs: Int? = nil) -> Data {
-        guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return body }
-        object["startedAt"] = startedAt
-        if let budgetMs { object["budgetMs"] = budgetMs }
+    /// Stamps a window call with its remaining execution budget when the worker takes it.
+    private func claimed(_ body: Data, budgetMs: Int? = nil) -> Data {
+        guard let budgetMs, var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return body }
+        object["budgetMs"] = budgetMs
         return (try? JSONSerialization.data(withJSONObject: object)) ?? body
     }
 
@@ -403,7 +400,7 @@ final class HelperHub: @unchecked Sendable {
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?,
                          deadline: DispatchTime, runDeadline: DispatchTime?) {
         guard deadline != .distantFuture else {
-            worker.async { [self] in perform(claimed(body, startedAt: ProcessInfo.processInfo.systemUptime), from: link, execution: execution) }
+            worker.async { [self] in perform(body, from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
@@ -417,13 +414,11 @@ final class HelperHub: @unchecked Sendable {
         worker.async { [self] in
             timer.cancel()
             guard slot.claim() else { admission.finish(); return }
-            // The call runs from here, before its host hears `started`.
-            let startedAt = ProcessInfo.processInfo.systemUptime
             let now = DispatchTime.now()
             guard now < deadline else { refuse(); admission.finish(); return }
             let remaining = runDeadline.map { Int(($0.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000) }
             if let remaining, remaining <= 0 { refuse(); admission.finish(); return }
-            let body = claimed(body, startedAt: startedAt, budgetMs: remaining)
+            let body = claimed(body, budgetMs: remaining)
             if request.queueWaitMs != nil {
                 do {
                     try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
@@ -497,9 +492,9 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    /// Releases the bindings of closed connections on the window worker that holds them, even
-    /// while a capture end seals the group. A binding stays recorded until that worker confirms
-    /// the release, and the next window call retries one that failed.
+    /// Releases the bindings of closed connections on the window worker that holds them. A binding
+    /// stays recorded until that worker confirms the release, and the next window call retries one
+    /// that failed.
     private func releaseOrphans() {
         let pending = lock.withLock { orphaned }
         guard !pending.isEmpty else { return }
