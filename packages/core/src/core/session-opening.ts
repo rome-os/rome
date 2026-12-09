@@ -1,7 +1,7 @@
 import type { ThreadContext } from "@rome-os/app-runtime";
 import type { ConnectionKindOfChannel } from "../db/repositories/channel-records.js";
 import { createLogger } from "../logger.js";
-import { sessionKeyChannel, webchatConversationOfKey } from "./agent-session-key.js";
+import { sessionKeyChannel } from "./agent-session-key.js";
 import type { SessionOpening } from "../agent/index.js";
 import { takesWakeUps } from "./wake-up-channels.js";
 
@@ -79,10 +79,7 @@ export function sessionOpeningFor(deps: SessionOpeningDeps): SessionOpeningFor {
       // Shell tools such as the Discord CLI read it to act as that channel's
       // account. Set even when undefined, so a value Rome itself inherited
       // never leaks in.
-      toolEnv: {
-        ROME_CHANNEL: keyChannel,
-        ROME_CHAT_ID: threadContext?.romeSessionId ?? webchatConversationOfKey(continuityKey),
-      },
+      toolEnv: { ROME_CHANNEL: keyChannel },
       spanAttributes: keyChannel ? { "channel.name": keyChannel } : {},
     };
   };

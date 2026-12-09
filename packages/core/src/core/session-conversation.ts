@@ -14,12 +14,6 @@ export interface SessionChat {
 
 type ChatRow = { id: string; name: string; type: string } | null;
 
-function sessionChat(row: ChatRow): SessionChat | undefined {
-  if (!row) return undefined;
-  const { id, name, type } = row;
-  return { id, name, type: type as RomeSessionType };
-}
-
 async function readChat(
   read: () => Promise<ChatRow>,
   context: Record<string, string>,
@@ -35,7 +29,9 @@ async function readChat(
     });
     return undefined;
   }
-  return sessionChat(chat);
+  if (!chat) return undefined;
+  const { id, name, type } = chat;
+  return { id, name, type: type as RomeSessionType };
 }
 
 /**
@@ -49,19 +45,6 @@ export async function findSessionChat(
 ): Promise<SessionChat | undefined> {
   if (!webchatRepo) return undefined;
   return await readChat(() => webchatRepo.chatOfSession(sessionId), { sessionId });
-}
-
-/** Reads the chat while the manager decides synchronously whether it can lease an open provider. */
-export function boundSessionChat(
-  repo: Pick<WebChatRepository, "boundChat"> | undefined,
-  sessionId: string,
-): SessionChat | undefined {
-  try {
-    return sessionChat(repo?.boundChat(sessionId) ?? null);
-  } catch (err) {
-    log.warn("failed to read the chat that has a session", { sessionId, error: String(err) });
-    return undefined;
-  }
 }
 
 /** The chat with this id, while it still exists. A failed read counts as no chat. */

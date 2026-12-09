@@ -27,31 +27,9 @@ describe("sessionOpeningFor", () => {
     expect(await openingFor("webchat:chat-1", { channel: "webchat", threadId: "chat-1" })).toEqual({
       drawsCards: true,
       takesWakeUps: true,
-      toolEnv: { ROME_CHANNEL: "webchat", ROME_CHAT_ID: "chat-1" },
+      toolEnv: { ROME_CHANNEL: "webchat" },
       spanAttributes: { "channel.name": "webchat" },
     });
-  });
-
-  it("keeps concurrent chat environments separate and explicitly clears a chatless opener", async () => {
-    const openings = await Promise.all([
-      openingFor("telegram:123", {
-        channel: "telegram",
-        threadId: "123",
-        romeSessionId: "member-chat",
-      }),
-      openingFor("webchat:fallback", {
-        channel: "webchat",
-        threadId: "fallback",
-        romeSessionId: "named-chat",
-      }),
-      openingFor("action:key"),
-    ]);
-    expect(openings.map(({ toolEnv }) => toolEnv.ROME_CHAT_ID)).toEqual([
-      "member-chat",
-      "named-chat",
-      undefined,
-    ]);
-    expect(Object.hasOwn(openings[2]!.toolEnv, "ROME_CHAT_ID")).toBe(true);
   });
 
   it("takes cards from the opener's channel and the rest from the key", async () => {

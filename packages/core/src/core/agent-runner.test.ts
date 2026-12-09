@@ -678,31 +678,6 @@ describe("AgentRunner", () => {
     expect(await repo.getSession("action:exec-orphan:core:test-main")).toBeNull();
   });
 
-  it("reuses one provider session across action executions on a stable key", async () => {
-    const provider = new MockModelProvider([
-      [{ type: "result", content: "First" }],
-      [{ type: "result", content: "Second" }],
-    ]);
-    const runner = createRunner(provider, undefined, { keepAliveAcrossTurns: true });
-    for (const executionId of ["exec-1", "exec-2"]) {
-      await actionExecutionContext.run(
-        {
-          executionId,
-          rootExecutionId: executionId,
-          initiator: "system",
-          actionName: "some-app:research",
-        },
-        () =>
-          collectMessages(
-            runner.run({ agentName: "test-main", channelThreadKey: "stable", prompt: executionId }),
-          ),
-      );
-    }
-    expect(provider.calls).toHaveLength(2);
-    expect(provider.sessions).toHaveLength(1);
-    expect(provider.sessions[0]?.config.env?.ROME_CHAT_ID).toMatch(/^action:/);
-  });
-
   it("does not run a fork of a chat that is gone, and publishes no stream for it", async () => {
     const testDb = createTestDb();
     try {
@@ -935,7 +910,7 @@ describe("AgentRunner", () => {
           name: "researcher: Parent",
           agentName: "researcher",
         });
-        const { manager, turns, session, see } = await resumedSession(testDb.db, "child-chat");
+        const { manager, turns, see } = await resumedSession(testDb.db, "child-chat");
         const runner = new AgentRunner(manager, agentLoader, repo);
 
         see(
@@ -945,9 +920,6 @@ describe("AgentRunner", () => {
         );
 
         expect(turns).toEqual([{ romeSessionId: "child-chat", romeSessionType: "subagent" }]);
-        const [ref, opening] = rs.mocked(manager.resume).mock.calls[0]!;
-        expect(ref.id).toBe("agent-session");
-        expect(opening?.toolChatForSession?.(session)).toBe("child-chat");
         const roles = (await repo.getMessages("child-chat")).map((m) => m.role);
         expect(roles).toContain("user");
       } finally {
