@@ -479,6 +479,9 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
           const fileSlice = get().file;
           const saveSequence = ++fileSlice._nextSaveSequence;
           fileSlice.rememberSelfOriginatedWatchWrite(path);
+          // Every save, manual, automatic or flushed as the editor loses focus:
+          // a newer Rome must not reload over it.
+          const releaseReload = holdReload();
           try {
             const response = await fetch(`${apiBasePath}/file`, {
               body: JSON.stringify({ commit, content: contentToSave, path }),
@@ -513,6 +516,8 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
               return { aborted: true, success: false };
             }
             return { error: config.t("status.networkError"), success: false };
+          } finally {
+            releaseReload();
           }
         },
 
@@ -676,12 +681,9 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
             () => undefined,
             () => undefined,
           );
-          // A newer Rome must not reload over a save, as opening a folder would.
-          const releaseReload = holdReload();
           try {
             await savePromise;
           } finally {
-            releaseReload();
             fileSlice._manualSaveInFlight = null;
             set((s) => ({ file: { ...s.file, saving: false } }));
           }

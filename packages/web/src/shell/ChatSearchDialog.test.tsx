@@ -11,6 +11,7 @@ import i18n from "@/i18n";
 import type { AgentCatalogGroup, ChatSearchMessageMatch, ChatSession } from "@/lib/chat-types";
 import * as timestampModule from "@/lib/message-timestamp" with { rstest: "importActual" };
 import { formatMessageTimestamp } from "@/lib/message-timestamp";
+import { isReloadHeld } from "@/lib/reload-holds";
 import { chatSearchShortcutForPlatform, isChatSearchShortcut } from "@/lib/chat-search-shortcut";
 import { agentMentionQuery, ChatSearchDialog, matchRanges } from "./ChatSearchDialog";
 
@@ -1054,9 +1055,12 @@ describe("ChatSearchDialog agent messaging across openings", () => {
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The send outlives the dialog, and holds a newer Rome's reload off until it ends.
+    expect(isReloadHeld()).toBe(true);
     finishTurn(Response.json({ turnId: "turn-1", status: "running" }));
 
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1));
+    expect(isReloadHeld()).toBe(false);
     const [title, options] = toastSuccess.mock.calls[0] as [
       string,
       { description: string; action: { label: string; onClick: () => void } },

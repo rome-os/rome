@@ -340,6 +340,34 @@ describe("the store's limits", () => {
     expect(holdsUnsavedDrafts()).toBe(true);
   });
 
+  it("holds a reload off over edits made before the first read finishes", async () => {
+    rs.stubGlobal("indexedDB", { open: () => ({}) });
+    forgetChatDraftsForTests();
+    await loadChatDrafts();
+    expect(holdsUnsavedDrafts()).toBe(false);
+    save("chat-a", { text: "typed while the store said nothing" });
+    expect(holdsUnsavedDrafts()).toBe(true);
+  });
+
+  it("holds a reload off over a text draft whose write failed, until a write lands", async () => {
+    const put = IDBObjectStore.prototype.put;
+    const failing = rs.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "drafts") throw new Error("quota");
+      return put.apply(this, args);
+    });
+    save("chat-a", { text: "the words" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
+
+    failing.mockRestore();
+    save("chat-a", { text: "the words, saved" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
+  });
+
   it("starts the page after a second when IndexedDB does not answer", async () => {
     rs.stubGlobal("indexedDB", { open: () => ({}) });
     forgetChatDraftsForTests();

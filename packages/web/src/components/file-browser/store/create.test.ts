@@ -289,29 +289,32 @@ describe("file-browser upload progress", () => {
   });
 });
 
-describe("file-browser manual save", () => {
-  it("holds a newer Rome's reload off until the save ends", async () => {
-    const store = createTestStore();
-    let finish!: () => void;
-    const writeFileContent = rs.fn(
-      () =>
-        new Promise<{ success: true }>((resolve) => {
-          finish = () => resolve({ success: true });
-        }),
-    );
-    store.setState((state) => ({
-      selection: { ...state.selection, selectedPath: "/projects/current/a.md" },
-      file: {
-        ...state.file,
-        selectedFile: { ...state.file.selectedFile, editable: true } as never,
-        writeFileContent: writeFileContent as never,
-      },
-    }));
+describe("file-browser saves", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
 
-    const saved = store.getState().file.saveFile();
+  it("hold a newer Rome's reload off until the write ends, however the save started", async () => {
+    const store = createTestStore();
+    let answer!: (response: Response) => void;
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    );
+
+    const written = store.getState().file.writeFileContent({
+      commit: false,
+      contentToSave: "draft",
+      path: "/projects/current/a.md",
+    });
     expect(isReloadHeld()).toBe(true);
-    finish();
-    await saved;
+    answer(Response.json({ message: "Saved" }));
+    await written;
     expect(isReloadHeld()).toBe(false);
   });
 });
