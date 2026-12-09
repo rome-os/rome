@@ -799,10 +799,7 @@ export function startConciergeEvents(
     if (!turnedDownByRome && userRows.length > 0) await reopenAfterExpiry(taskId);
     // A follow-up that waited behind an earlier turn is the task's start
     // message from the turn that took it, so this turn's report answers it.
-    await guard(
-      "follow-up start message",
-      service.inputsTaken(userRows.map((row) => row.id)),
-    );
+    await guard("follow-up start message", service.inputsTaken(userRows.map((row) => row.id)));
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under
     // the turn that answered it, so the turn is Concierge's when any of its

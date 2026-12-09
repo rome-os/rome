@@ -18,8 +18,7 @@ export interface DashboardInbox {
     body: Body,
     as: Account,
   ): Promise<
-    | { ok: true; messageId: string; at: Date; landing?: SendLanding }
-    | { ok: false; error: string }
+    { ok: true; messageId: string; at: Date; landing?: SendLanding } | { ok: false; error: string }
   >;
 }
 

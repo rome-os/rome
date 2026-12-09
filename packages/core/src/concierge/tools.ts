@@ -674,7 +674,11 @@ export async function buildConciergeTools(
       running.toolStartedAt !== null &&
       now - running.toolStartedAt >= LONG_TOOL_CALL_MS
     ) {
-      return { behind: "tool", runningForMinutes: minutes(running.toolStartedAt), tool: running.tool };
+      return {
+        behind: "tool",
+        runningForMinutes: minutes(running.toolStartedAt),
+        tool: running.tool,
+      };
     }
     return null;
   };

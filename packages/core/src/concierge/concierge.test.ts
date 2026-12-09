@@ -7386,7 +7386,9 @@ describe("Concierge tasks started for a guardian message", () => {
             new Set(check.recurring ? ids.filter((id) => id === chatId) : []),
           madeAtOf: async (ids: readonly string[]) =>
             new Map(
-              check.recurring ? [] : ids.filter((id) => id === chatId).map((id) => [id, [check.madeAt]]),
+              check.recurring
+                ? []
+                : ids.filter((id) => id === chatId).map((id) => [id, [check.madeAt]]),
             ),
         } as never;
       };
@@ -7453,7 +7455,7 @@ describe("Concierge tasks started for a guardian message", () => {
       it("lets go of a follow-up told its result when the task waits only on earlier work", async () => {
         const s = setup({ said: false });
         guardianSays(s, "g1");
-        const { chatId, taskId } = await started(s);
+        const { chatId } = await started(s);
         await finishTask(s, chatId, "completed");
         // The task set a check for earlier work, then the guardian followed up.
         checks(s, chatId, { at: Date.now() + 20 * MIN, madeAt: Date.now() - 2 * MIN });
