@@ -239,17 +239,17 @@ describe("Computer Use Unix socket bridge", () => {
 
   it("sends promptCode alongside the staged build in hello", async () => {
     const helper = mockHelper();
-    await helper.start({ appPath: fakeBundle(9), verifyBundle: () => {} });
+    await helper.start({ appPath: fakeBundle(11), verifyBundle: () => {} });
     expect(helper.received[0]).toMatchObject({
       method: "hello",
-      params: { build: 9, promptCode: true },
+      params: { build: 11, promptCode: true },
     });
   });
 
   it.runIf(process.platform === "darwin")(
     "reads the staged build from a binary Info.plist",
     async () => {
-      const appPath = fakeBundle(9);
+      const appPath = fakeBundle(11);
       execFileSync("/usr/bin/plutil", [
         "-convert",
         "binary1",
@@ -257,14 +257,14 @@ describe("Computer Use Unix socket bridge", () => {
       ]);
       const helper = mockHelper();
       await helper.start({ appPath, verifyBundle: () => {} });
-      expect(helper.received[0]).toMatchObject({ params: { build: 9 } });
+      expect(helper.received[0]).toMatchObject({ params: { build: 11 } });
     },
   );
 
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    expect(MIN_AGENT_BUILD).toBeGreaterThan(8);
+    expect(MIN_AGENT_BUILD).toBeGreaterThan(9);
     for (const build of [3, 7, MIN_AGENT_BUILD - 1]) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),

@@ -53,8 +53,8 @@ protocol WindowWorker: AnyObject {
     var bindingCount: Int { get }
     func stopAll()
     func respond(to request: Request, execution: SessionPermissions.Execution?, caller: (() throws -> Void)?) throws -> Data
-    /// Releases a binding of a closed connection, even while a capture end seals the group.
-    /// Does nothing when the binding is gone or another owner holds it.
+    /// Releases a binding of a closed connection. Does nothing when the binding is gone or another
+    /// owner holds it.
     func release(binding: String, owner: String?)
 }
 
@@ -358,18 +358,9 @@ final class HelperHub: @unchecked Sendable {
         }
         object["owner"] = String(link.id)
         object["promptCode"] = link.hello.promptCode
-        object["startedAt"] = nil
         let scoped = try JSONSerialization.data(withJSONObject: object)
         _ = try Wire.request(scoped)
         return scoped
-    }
-
-    /// Stamps a window call with the moment the worker takes it. A capture end after that
-    /// moment interrupts the call, whether it runs here or in the approved process.
-    private func claimed(_ body: Data) -> Data {
-        guard var object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return body }
-        object["startedAt"] = ProcessInfo.processInfo.systemUptime
-        return (try? JSONSerialization.data(withJSONObject: object)) ?? body
     }
 
     // MARK: - The window worker
@@ -389,7 +380,7 @@ final class HelperHub: @unchecked Sendable {
 
     private func enqueue(_ body: Data, request: Request, from link: Link, execution: SessionPermissions.Execution?) {
         guard let wait = request.queueWaitMs else {
-            worker.async { [self] in perform(claimed(body), from: link, execution: execution) }
+            worker.async { [self] in perform(body, from: link, execution: execution) }
             return
         }
         let slot = QueueSlot()
@@ -405,8 +396,6 @@ final class HelperHub: @unchecked Sendable {
             timer.cancel()
             guard slot.claim() else { admission.finish(); return }
             guard DispatchTime.now() < deadline else { refuse(); admission.finish(); return }
-            // The call runs from here, before its host hears `started`.
-            let body = claimed(body)
             do {
                 try link.connection.sendNow(Wire.frame(["v": 1, "id": request.id, "event": "started"]))
             } catch { admission.finish(); return }
@@ -478,9 +467,9 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    /// Releases the bindings of closed connections on the window worker that holds them, even
-    /// while a capture end seals the group. A binding stays recorded until that worker confirms
-    /// the release, and the next window call retries one that failed.
+    /// Releases the bindings of closed connections on the window worker that holds them. A binding
+    /// stays recorded until that worker confirms the release, and the next window call retries one
+    /// that failed.
     private func releaseOrphans() {
         let pending = lock.withLock { orphaned }
         guard !pending.isEmpty else { return }

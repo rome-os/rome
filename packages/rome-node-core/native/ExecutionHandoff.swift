@@ -298,7 +298,7 @@ final class ExecutionHandoff: Sendable {
                 var permissionFailure = false
                 do {
                     if request.method == "release" {
-                        // A closed host's binding goes even while access or a capture end refuses window calls.
+                        // A closed host's binding goes even while access refuses window calls.
                         windows.release(binding: request.params?.binding ?? "", owner: request.owner)
                         frame = try Wire.reply(request.id, result: [:])
                     } else {

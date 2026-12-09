@@ -31,7 +31,7 @@ For example, with window 9, session s1 and element 3 from the tree (substitute t
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 The act clicks element 3 and reads the window after it settles.
 Follow the refusal message and check details.code.
-  interrupted  A capture ended, or the helper exited or timed out, during this call, and the turn goes on. With capture_ended, the person may have chosen Stop Sharing: the session stays, and its next call shows the capture indicator again. Decide whether to call again or continue another way. With another code, the session is gone: decide whether to continue in chat or bind again. If input may have run, check the window before sending more.
+  interrupted  The helper exited or timed out during this call, and the turn goes on. The session is gone: decide whether to continue in chat or bind again. If input may have run, check the window before sending more.
   stale        Observe again for a current element or bind the window again.
   blocked      Choose an allowed window or ask the person to clear the obstruction named in details.occluder.
   unavailable  Follow the message and continue in chat.

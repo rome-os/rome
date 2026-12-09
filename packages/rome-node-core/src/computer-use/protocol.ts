@@ -44,7 +44,6 @@ const wireErrorCodes = [
   "invalid_value",
   "action_rejected",
   "action_outcome_unknown",
-  "capture_ended",
   "capture_failed",
   "capture_limit",
   "helper_outdated",

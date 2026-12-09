@@ -3,7 +3,6 @@ import { actionError, parseResponse } from "../actions.js";
 import { classifyComputerResponse, computerRefusal } from "./refusal.js";
 
 it.each([
-  ["capture_ended", "interrupted", "session stays"],
   ["connection_closed", "unavailable", "Reconnect"],
   ["session_expired", "stale", "bind"],
   ["element_unavailable", "stale", "Observe"],
