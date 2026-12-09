@@ -107,10 +107,9 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("states the wait rule once, in the master list, and no wait example", () => {
+  it("states the wait rule once, in the master list", () => {
     expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
-    expect(section("## Results")).not.toContain("`waiting:` line");
-    expect(prompt).toContain("`waiting:` is a check the turn set that the task now waits on");
+    expect(prompt).not.toContain("`waiting:`");
   });
 
   it("speaks in a few principles: only for news, one thing per message, as short as it can", () => {

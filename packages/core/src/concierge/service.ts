@@ -489,6 +489,15 @@ export class ConciergeService {
    * Held in memory: after a restart the start message stays where it was.
    */
   private readonly followUpsWaiting = new Map<string, FollowUpWaiting>();
+  /**
+   * Per task, the follow-ups turns took that their reports have not used
+   * yet: the turn, the message it answers, and the task's start message
+   * before it, which a report of an earlier turn still answers.
+   */
+  private readonly handoffs = new Map<
+    string,
+    { turnId: string; before: string | null; messageKey: string }[]
+  >();
   /** Per Concierge chat, the task whose report a newer input took over. */
   private readonly carriedReports = new Map<string, readonly string[]>();
   /** Per Concierge chat, the guardian messages superseded turns handed on. */
@@ -1713,7 +1722,10 @@ export class ConciergeService {
     this.followUpsWaiting.set(inputId, waiting);
   }
 
-  /** A newer follow-up of task `taskId` came: the ones waiting before it are answered by it. */
+  /**
+   * A newer follow-up of task `taskId` came, or the task stopped: the ones
+   * waiting before it are answered by it, or by nothing.
+   */
   dropFollowUps(taskId: string): void {
     for (const [inputId, waiting] of this.followUpsWaiting) {
       if (waiting.taskId === taskId) this.followUpsWaiting.delete(inputId);
@@ -1726,22 +1738,52 @@ export class ConciergeService {
   }
 
   /**
-   * A turn of a task chat took inputs `inputIds`: each follow-up among them
-   * that its task still follows becomes what the task's results answer.
+   * Turn `turnId` of a task chat took inputs `inputIds`: each follow-up among
+   * them that its task still follows is what that turn's result answers, and
+   * the task's start message from now on unless the task is scheduled. A turn
+   * of the task that ended before still answers the message before it.
    */
-  async inputsTaken(inputIds: readonly string[]): Promise<void> {
+  async inputsTaken(inputIds: readonly string[], turnId: string): Promise<void> {
     for (const inputId of inputIds) {
       const waiting = this.followUpsWaiting.get(inputId);
       if (!waiting) continue;
       this.followUpsWaiting.delete(inputId);
-      const followed = this.deps.tasks.repo.liveLinkOf(waiting.taskId);
-      if (!waiting.moveStart || followed?.messageKey !== waiting.messageKey) continue;
-      await this.deps.tasks.repo.setSourceMessage(
-        waiting.taskId,
-        waiting.chatId,
-        waiting.messageKey,
-      );
+      const { taskId, chatId, messageKey } = waiting;
+      if (this.deps.tasks.repo.liveLinkOf(taskId)?.messageKey !== messageKey) continue;
+      await this.handTo(taskId, turnId, messageKey);
+      if (waiting.moveStart) {
+        await this.deps.tasks.repo.setSourceMessage(taskId, chatId, messageKey);
+      }
     }
+  }
+
+  /**
+   * Turn `turnId` of task `taskId` took follow-up `messageKey`: its result
+   * answers it, while a report of an earlier turn answers the start message
+   * as it stands now.
+   */
+  async handTo(taskId: string, turnId: string, messageKey: string): Promise<void> {
+    const before = (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
+    this.handoffs.set(taskId, [...(this.handoffs.get(taskId) ?? []), { turnId, before, messageKey }]);
+  }
+
+  /**
+   * The message the result of task `taskId`'s turn `turnId`, which just
+   * ended, answers: a follow-up that turn took, else the task's start message
+   * as it stood before a later turn took one. Read when the turn ends, so its
+   * report keeps it whenever it is sent. Null when the task has none.
+   */
+  async replyTargetOf(taskId: string, turnId: string): Promise<string | null> {
+    const handoffs = this.handoffs.get(taskId) ?? [];
+    const own = handoffs.filter((handoff) => handoff.turnId === turnId).at(-1);
+    const later = handoffs.find((handoff) => handoff.turnId !== turnId);
+    this.handoffs.set(
+      taskId,
+      handoffs.filter((handoff) => handoff.turnId !== turnId),
+    );
+    if (own) return own.messageKey;
+    if (later) return later.before;
+    return (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
   }
 
   /**
@@ -2256,6 +2298,7 @@ export class ConciergeService {
     await this.deps.tasks.repo.stop(taskId);
     // Its queued work stops with it: no follow-up of it waits any more.
     this.dropFollowUps(taskId);
+    this.handoffs.delete(taskId);
     return this.endTaskWork(taskId, by === "guardian" ? "stopped_by_owner" : null);
   }
 

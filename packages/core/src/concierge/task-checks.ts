@@ -86,26 +86,6 @@ function pendingCheckOf(routine: Routine, now: number, overdue = false): Pending
   };
 }
 
-/** How far off a task's check must be for its owner to hear what it waits for. */
-export const WAIT_WORTH_TELLING_MS = 5 * 60_000;
-
-/**
- * The `waiting:` line of a task event: what a check waits for and when it
- * looks again, in minutes from `now`, so the Concierge can tell how long its
- * owner waits.
- */
-export function waitingLine(check: PendingCheck, now: number): string {
-  const what = check.waitingFor
-    ? `"${check.name}" for event ${check.waitingFor}`
-    : `"${check.name}"`;
-  if (!Number.isFinite(check.at)) return `waiting: ${what}, no deadline`;
-  const minutes = Math.max(1, Math.round((check.at - now) / 60_000));
-  const when = new Date(check.at).toISOString();
-  return check.waitingFor
-    ? `waiting: ${what}, checks again by ${when} (in about ${minutes} min)`
-    : `waiting: ${what}, checks again at ${when} (in about ${minutes} min)`;
-}
-
 /** Where a task stands: the Concierge chat it reports to, and whose it is. */
 export interface TaskPlace {
   chatId: string;

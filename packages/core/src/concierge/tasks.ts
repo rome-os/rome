@@ -492,7 +492,7 @@ export class ConciergeTasks {
     // A result told for a follow-up whose task waits only on checks set
     // before it was said, for earlier work, is told: the wake-up is that
     // earlier work's and does not show the follow-up working again.
-    if (of.status === "later" && resultSaid && (await this.waitsOnlyForEarlier(row.id))) {
+    if (of.status === "later" && (await this.waitsOnlyForEarlier(row.id))) {
       of = taskStatus({ ...facts, laterAt: null }, this.now(), this.waitExpiryMs);
     }
     if (of.status !== "ended") return;

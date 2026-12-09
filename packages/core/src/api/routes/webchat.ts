@@ -331,6 +331,9 @@ export interface RouteAnswer {
   body: Record<string, unknown>;
 }
 
+/** How long a tool call runs before its end is logged with its length. */
+const LONG_TOOL_CALL_LOG_MS = 60_000;
+
 /** Where a send's input landed, from the route's answer; the wire says `steering` for `steered`. */
 export function landingOf(body: Record<string, unknown>): SendLanding | undefined {
   const { disposition, turnId, inputId } = body;
@@ -2644,6 +2647,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       block.toolUseId ??
       [...stream.openTools.keys()].reverse().find((open) => open.startsWith("anon:"));
     if (key === undefined) return false;
+    const startedAt = stream.toolStartedAt?.get(key);
+    if (startedAt !== undefined && Date.now() - startedAt >= LONG_TOOL_CALL_LOG_MS) {
+      log.info("long tool call ended", {
+        sessionId: stream.sessionId,
+        tool: stream.openTools.get(key),
+        durationMs: Date.now() - startedAt,
+      });
+    }
     stream.toolStartedAt?.delete(key);
     return stream.openTools.delete(key);
   };
@@ -2697,6 +2708,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const finishStream = (stream: ActiveWebchatStream): void => {
     if (stream.finished) return;
     stream.finished = true;
+    // How long turns run, a system turn's apart: the data a stall check's
+    // threshold is to be read from.
+    log.info("webchat turn finished", {
+      sessionId: stream.sessionId,
+      turnId: stream.agentTurnId ?? stream.turnId,
+      system: stream.turnId.startsWith("backend:"),
+      durationMs: Date.now() - Date.parse(stream.startedAt),
+    });
     const timed = stream.timing?.finish(stream.agentTurnId ?? stream.turnId);
     // A quiet turn that said nothing was housekeeping: nobody waited on it.
     if (timed && (!stream.quiet || timed.firstSayMs !== null)) reportConciergeTurn(timed);
@@ -5549,8 +5568,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         }
         // A follow-up the Concierge passed on that waited is what its task's
         // results answer once the model took it (docs/domains/chats.md#chat-thread).
-        if (status.state === "consumed" && session.triggerKind === TASK_CHAT_TRIGGER_KIND) {
-          await deps.concierge?.inputsTaken([status.inputId]).catch((error: unknown) =>
+        if (
+          status.state === "consumed" &&
+          status.turnId &&
+          session.triggerKind === TASK_CHAT_TRIGGER_KIND
+        ) {
+          await deps.concierge?.inputsTaken([status.inputId], status.turnId).catch((error: unknown) =>
             log.warn("failed to hand a task its waiting follow-up", {
               sessionId,
               error: error instanceof Error ? error.message : String(error),

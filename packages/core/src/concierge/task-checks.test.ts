@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
 import type { Routine } from "../routines/types.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
-import { TaskChecks, waitingLine } from "./task-checks.js";
+import { TaskChecks } from "./task-checks.js";
 
 const NOW = Date.UTC(2026, 10, 12, 9);
 const HOUR = 3_600_000;
@@ -213,29 +213,5 @@ describe("TaskChecks", () => {
     for (const listener of listeners) listener(id);
     await flush();
     expect(changed).toEqual(["task-1", "task-1"]);
-  });
-});
-
-describe("waitingLine", () => {
-  const check = { id: "r", name: "GitHub CI run", taskId: null, createdAt: 0 };
-
-  it("says what a check waits for and when it looks again, in minutes from now", () => {
-    expect(
-      waitingLine({ ...check, at: NOW + 20 * 60_000, waitingFor: "github.workflow_run" }, NOW),
-    ).toBe(
-      `waiting: "GitHub CI run" for event github.workflow_run, checks again by ${new Date(NOW + 20 * 60_000).toISOString()} (in about 20 min)`,
-    );
-    expect(waitingLine({ ...check, at: NOW + 90 * 60_000, waitingFor: null }, NOW)).toBe(
-      `waiting: "GitHub CI run", checks again at ${new Date(NOW + 90 * 60_000).toISOString()} (in about 90 min)`,
-    );
-  });
-
-  it("names no time for an event wait with no deadline", () => {
-    expect(
-      waitingLine(
-        { ...check, at: Number.POSITIVE_INFINITY, waitingFor: "github.pull_request" },
-        NOW,
-      ),
-    ).toBe('waiting: "GitHub CI run" for event github.pull_request, no deadline');
   });
 });

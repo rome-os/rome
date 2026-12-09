@@ -1724,6 +1724,9 @@ export async function buildConciergeTools(
                     });
                   }
                 } else if (!scheduled) await pointTaskTo(chatId, relayed);
+                // A scheduled task keeps its start message, so the turn that
+                // took the follow-up says what its result answers.
+                else if (landing) await service.handTo(task.id, landing.turnId, relayed);
               }
             } else {
               await deliver();
