@@ -250,8 +250,9 @@
     "dismiss": "关闭"
   },
   "newerFrontend": {
-    "title": "Rome 已更新",
-    "body": "此页面仍在运行旧版本。重新加载即可使用新版本。",
+    "updated": "{{name}} 已更新到 {{version}}。",
+    "updatedNoVersion": "{{name}} 已更新。",
+    "useLatest": "重新加载即可使用最新版本。",
     "reload": "重新加载",
     "dismiss": "关闭"
   },

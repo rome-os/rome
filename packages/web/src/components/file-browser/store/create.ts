@@ -856,6 +856,9 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
               },
             },
           }));
+          // Held by the upload, not the view: it goes on when the guardian leaves
+          // this page, and a newer Rome must not reload over it.
+          const releaseReload = holdReload();
           try {
             const formData = new FormData();
             formData.append("path", target);
@@ -927,6 +930,7 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
           } catch {
             toast.error(config.t("status.networkError"));
           } finally {
+            releaseReload();
             set((s) => ({ ui: { ...s.ui, uploadProgress: null } }));
           }
         },

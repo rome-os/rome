@@ -544,6 +544,15 @@ export function RomeShellLayout() {
             : "max-md:hidden md:top-[calc(var(--rome-chat-top,0px)+0.75rem)]"
         }
       />
+      {/* A newer Rome, in the same spot, under the phone's header elsewhere. */}
+      <NewerFrontendBanner
+        suppressed={upgradeBannerUp}
+        className={
+          conciergeHeader
+            ? "top-[calc(var(--rome-chat-top,0px)+var(--rome-concierge-header-offset)+0.5rem)]"
+            : "top-[calc(var(--rome-mobile-header-height)+0.5rem)] md:top-[calc(var(--rome-chat-top,0px)+0.75rem)]"
+        }
+      />
     </div>
   );
 
@@ -558,7 +567,6 @@ export function RomeShellLayout() {
     return (
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
-        <NewerFrontendBanner suppressed={upgradeBannerUp} />
         <DesktopTitlebar
           leadingWidth={contentLeft}
           sidebarToggle={
@@ -621,7 +629,6 @@ export function RomeShellLayout() {
   return (
     <div className="flex min-h-[var(--rome-viewport-height)] flex-col bg-background">
       <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
-      <NewerFrontendBanner suppressed={upgradeBannerUp} />
       <div
         ref={frameRef}
         className={`relative flex flex-1 ${clipped ? "max-md:overflow-x-clip" : ""}`}

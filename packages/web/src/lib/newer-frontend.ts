@@ -38,6 +38,22 @@ export async function fetchServedPage(signal?: AbortSignal): Promise<Document | 
   }
 }
 
+/** The release the server runs, or null on a build without one or no answer. */
+export async function fetchServedVersion(signal?: AbortSignal): Promise<string | null> {
+  try {
+    const res = await fetch("/api/build-info", {
+      cache: "no-store",
+      credentials: "include",
+      signal,
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { version?: unknown };
+    return typeof body.version === "string" && body.version ? body.version : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Claims the one reload for the frontend named by `scripts`. False when this
  * tab already reloaded for it and still runs the earlier one: another reload

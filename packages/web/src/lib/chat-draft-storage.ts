@@ -198,6 +198,10 @@ const editedBeforeLoad = new Map<string, Partial<ChatDraft>>();
 // Drafts removed before the first read, which it must not bring back.
 let removedBeforeLoad: Set<string> | "all" = new Set();
 let db: Promise<IDBDatabase | null> | null = null;
+// Writes queued and not landed yet: a reload now loses what they carry.
+let pendingWrites = 0;
+// IndexedDB did not open, so no draft here outlives the page.
+let storeMissing = false;
 // Writes go one after another, after the first read.
 let writes: Promise<unknown> = Promise.resolve();
 // Tells the other tabs which drafts changed, so none keeps a stale copy.
@@ -272,19 +276,27 @@ function enqueue(
   keys: string[] | "all",
   onFail?: () => void,
 ) {
+  pendingWrites += 1;
   writes = writes.then(async () => {
-    const opened = await openDb();
-    if (!opened) return;
     try {
-      await write(opened);
-    } catch {
-      // A full or broken store must not break typing.
-      onFail?.();
-      return;
+      const opened = await openDb();
+      if (!opened) {
+        storeMissing = true;
+        return;
+      }
+      try {
+        await write(opened);
+      } catch {
+        // A full or broken store must not break typing.
+        onFail?.();
+        return;
+      }
+      if (keys === "all") clearLegacy();
+      else for (const key of keys) clearLegacyRecord(key);
+      channel?.postMessage({ keys });
+    } finally {
+      pendingWrites -= 1;
     }
-    if (keys === "all") clearLegacy();
-    else for (const key of keys) clearLegacyRecord(key);
-    channel?.postMessage({ keys });
   });
 }
 
@@ -433,11 +445,13 @@ function persist(key: string) {
 }
 
 /**
- * Whether a draft holds a file IndexedDB does not, as one past the storage
- * limits or before the first read: a reload would lose it.
+ * Whether a reload would lose part of a draft: a write has not landed yet,
+ * IndexedDB did not open, or a draft holds a file past the storage limits.
  */
-export function holdsUnstoredDraftFiles(): boolean {
+export function holdsUnsavedDrafts(): boolean {
+  if (pendingWrites > 0) return true;
   for (const { draft } of drafts.values()) {
+    if (storeMissing && !isEmpty(draft)) return true;
     if (draft.uploads.some((upload) => !storedFiles.has(upload.id))) return true;
   }
   return false;
@@ -827,6 +841,7 @@ export function forgetChatDraftsForTests() {
   db = null;
   drafts.clear();
   storedFiles.clear();
+  storeMissing = false;
   loading = null;
   loaded = false;
 }
@@ -851,6 +866,7 @@ export async function resetChatDraftsForTests() {
   opened?.close();
   forgetChatDraftsForTests();
   writes = Promise.resolve();
+  pendingWrites = 0;
   loaded = typeof indexedDB === "undefined";
   memoryEpoch = currentAuthEpoch();
   if (typeof indexedDB !== "undefined" && typeof indexedDB.deleteDatabase === "function") {

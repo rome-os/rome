@@ -4,6 +4,7 @@ import {
   claimFrontendReload,
   FRONTEND_RELOAD_KEY,
   fetchServedPage,
+  fetchServedVersion,
   newerFrontend,
 } from "./newer-frontend";
 
@@ -68,6 +69,17 @@ describe("fetchServedPage", () => {
       throw new TypeError("Failed to fetch");
     });
     expect(await fetchServedPage()).toBeNull();
+  });
+});
+
+describe("fetchServedVersion", () => {
+  it("reads the release the server runs, and null without one", async () => {
+    rs.stubGlobal("fetch", async () => Response.json({ version: "1.1.257", sha: "abc" }));
+    expect(await fetchServedVersion()).toBe("1.1.257");
+    rs.stubGlobal("fetch", async () => Response.json({ version: null }));
+    expect(await fetchServedVersion()).toBeNull();
+    rs.stubGlobal("fetch", async () => new Response("", { status: 503 }));
+    expect(await fetchServedVersion()).toBeNull();
   });
 });
 

@@ -1,7 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, renderHook } from "@testing-library/react";
-import { isReloadHeld } from "@/lib/reload-holds";
 import { useBeforeUnloadGuard } from "./useBeforeUnloadGuard";
 
 const { state, store } = rs.hoisted(() => {
@@ -64,16 +63,6 @@ describe("useBeforeUnloadGuard", () => {
     rerender();
     unmount();
     expect(tryLeaving()).toBe(false);
-  });
-
-  it("holds a newer Rome's reload off while an upload runs", () => {
-    const { rerender, unmount } = renderHook(() => useBeforeUnloadGuard());
-    expect(isReloadHeld()).toBe(false);
-    state.ui.uploadProgress = ACTIVE_UPLOAD;
-    rerender();
-    expect(isReloadHeld()).toBe(true);
-    unmount();
-    expect(isReloadHeld()).toBe(false);
   });
 
   it("does not let an editor navigation exemption bypass upload protection", () => {

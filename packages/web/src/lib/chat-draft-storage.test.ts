@@ -8,7 +8,7 @@ import {
   clearSentChatDraft,
   currentAuthEpoch,
   forgetChatDraftsForTests,
-  holdsUnstoredDraftFiles,
+  holdsUnsavedDrafts,
   invalidateChatDrafts,
   loadChatDraft,
   loadChatDrafts,
@@ -315,14 +315,29 @@ describe("the store's limits", () => {
     expect(loadChatDraft("chat-a")).toBeNull();
   });
 
-  it("tells a reload apart when a draft holds a file it cannot keep", async () => {
+  it("holds a reload off while a draft would not survive it", async () => {
     save("chat-a", { uploads: [{ id: "u1", file: new File(["x"], "a.txt") }] });
-    expect(holdsUnstoredDraftFiles()).toBe(false);
+    // Queued, not landed yet.
+    expect(holdsUnsavedDrafts()).toBe(true);
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
+
     const huge = new File([new Uint8Array(MAX_STORED_ATTACHMENT_BYTES + 1)], "huge.bin");
     save("chat-b", { uploads: [{ id: "u2", file: huge }] });
-    expect(holdsUnstoredDraftFiles()).toBe(true);
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
     clearChatDraft("chat-b");
-    expect(holdsUnstoredDraftFiles()).toBe(false);
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
+  });
+
+  it("holds a reload off over any draft when IndexedDB does not open", async () => {
+    rs.stubGlobal("indexedDB", undefined);
+    forgetChatDraftsForTests();
+    await loadChatDrafts();
+    save("chat-a", { text: "half a thought" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
   });
 
   it("starts the page after a second when IndexedDB does not answer", async () => {

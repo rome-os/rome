@@ -190,6 +190,16 @@ describe("file-browser upload progress", () => {
     expect(store.getState().ui.uploadProgress).toBeNull();
   });
 
+  it("holds a newer Rome's reload off until the upload ends, wherever the guardian goes", async () => {
+    const store = createTestStore();
+    rs.spyOn(store.getState().tree, "loadRoot").mockResolvedValue([]);
+    const pending = store.getState().ui.uploadFiles(entries);
+    expect(isReloadHeld()).toBe(true);
+    MockUploadRequest.instances[0].respond(200, { message: "Uploaded" });
+    await pending;
+    expect(isReloadHeld()).toBe(false);
+  });
+
   it("keeps unknown totals indeterminate and finishes when the request body is sent", async () => {
     const store = createTestStore();
     const loadRoot = rs.spyOn(store.getState().tree, "loadRoot").mockResolvedValue([]);

@@ -250,8 +250,9 @@
     "dismiss": "Dismiss"
   },
   "newerFrontend": {
-    "title": "Rome was updated",
-    "body": "This page still runs the earlier version. Reload to use the new one.",
+    "updated": "{{name}} was updated to {{version}}.",
+    "updatedNoVersion": "{{name}} was updated.",
+    "useLatest": "Reload to use the latest version.",
     "reload": "Reload",
     "dismiss": "Dismiss"
   },

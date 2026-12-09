@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import i18n from "@/i18n";
@@ -7,14 +8,22 @@ import * as draftStorage from "@/lib/chat-draft-storage" with { rstest: "importA
 import { useHoldReload } from "@/lib/reload-holds";
 import { NewerFrontendBanner } from "./newer-frontend-banner";
 
-const status = { scripts: null as string | null, inCall: false, unstored: false };
+const status = {
+  scripts: null as string | null,
+  inCall: false,
+  unstored: false,
+  version: "1.1.257" as string | null,
+};
 
+rs.mock("@/hooks/use-concierge", () => ({
+  useConciergeName: () => "JessieRome",
+}));
 rs.mock("@/hooks/use-newer-frontend", () => ({
   useNewerFrontend: () => status.scripts,
 }));
 rs.mock("@/lib/chat-draft-storage", () => ({
   ...draftStorage,
-  holdsUnstoredDraftFiles: () => status.unstored,
+  holdsUnsavedDrafts: () => status.unstored,
 }));
 rs.mock("@/lib/voice-conversation/call", () => ({
   useVoiceCallSelect: (pick: (call: { active: boolean }) => unknown) =>
@@ -45,12 +54,26 @@ function Page({ held = false, suppressed = false }: { held?: boolean; suppressed
   );
 }
 
+const UPDATED = "JessieRome was updated to 1.1.257.";
+
 function open(props: { held?: boolean; suppressed?: boolean } = {}) {
-  return render(
-    <MemoryRouter initialEntries={["/chat"]}>
-      <Page {...props} />
-    </MemoryRouter>,
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (page: { held?: boolean; suppressed?: boolean }) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/chat"]}>
+        <Page {...page} />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
+  const view = render(tree(props));
+  return {
+    ...view,
+    rerender: (next: { held?: boolean; suppressed?: boolean }) => view.rerender(tree(next)),
+  };
+}
+
+function notice() {
+  return screen.queryByRole("status");
 }
 
 function go(name: string) {
@@ -65,8 +88,10 @@ beforeEach(() => {
   status.scripts = null;
   status.inCall = false;
   status.unstored = false;
+  status.version = "1.1.257";
   reload = rs.fn();
   rs.stubGlobal("location", { ...window.location, reload });
+  rs.stubGlobal("fetch", async () => Response.json({ version: status.version }));
 });
 
 afterEach(() => {
@@ -79,16 +104,25 @@ describe("NewerFrontendBanner", () => {
   it("shows nothing and leaves navigation alone while the page is current", () => {
     open();
     go("Memory");
-    expect(screen.queryByText("Rome was updated")).toBeNull();
+    expect(notice()).toBeNull();
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("offers a reload once a newer frontend is served", () => {
+  it("names the agent and the version, and offers a reload", async () => {
     status.scripts = "/static/js/index.3c.js";
     open();
-    expect(screen.getByText("Rome was updated")).toBeTruthy();
+    expect((await screen.findByText(UPDATED, { exact: false })).textContent).toBe(
+      `${UPDATED} Reload to use the latest version.`,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("says only that the agent was updated when the server has no version", async () => {
+    status.scripts = "/static/js/index.3c.js";
+    status.version = null;
+    open();
+    expect(await screen.findByText("JessieRome was updated.", { exact: false })).toBeTruthy();
   });
 
   it("loads the newer frontend with the next page, once", () => {
@@ -100,7 +134,7 @@ describe("NewerFrontendBanner", () => {
     // A reload that still brought the earlier frontend: the banner stays, no loop.
     go("Projects");
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Rome was updated")).toBeTruthy();
+    expect(notice()).toBeTruthy();
   });
 
   it("waits while a reload would cut something short", () => {
@@ -108,11 +142,7 @@ describe("NewerFrontendBanner", () => {
     const page = open({ held: true });
     go("Memory");
     expect(reload).not.toHaveBeenCalled();
-    page.rerender(
-      <MemoryRouter initialEntries={["/chat"]}>
-        <Page />
-      </MemoryRouter>,
-    );
+    page.rerender({});
     go("Projects");
     expect(reload).toHaveBeenCalledTimes(1);
   });
@@ -135,22 +165,22 @@ describe("NewerFrontendBanner", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("waits while a voice conversation goes on", () => {
+  it("waits while a voice conversation goes on, and leaves the spot to its capsule", () => {
     status.scripts = "/static/js/index.3c.js";
     status.inCall = true;
     open();
     go("Memory");
     expect(reload).not.toHaveBeenCalled();
-    expect(screen.getByText("Rome was updated")).toBeTruthy();
+    expect(notice()).toBeNull();
   });
 
   it("can be dismissed, and steps aside for the upgrade banner", () => {
     status.scripts = "/static/js/index.3c.js";
     const page = open();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText("Rome was updated")).toBeNull();
+    expect(notice()).toBeNull();
     page.unmount();
     open({ suppressed: true });
-    expect(screen.queryByText("Rome was updated")).toBeNull();
+    expect(notice()).toBeNull();
   });
 });

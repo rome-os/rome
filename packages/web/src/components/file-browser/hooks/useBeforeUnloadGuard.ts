@@ -1,12 +1,9 @@
 import { useEffect } from "react";
-import { useHoldReload } from "@/lib/reload-holds";
 import { useFileBrowserStore, useFileBrowserStoreApi } from "../store/context";
 
 export function useBeforeUnloadGuard() {
   const store = useFileBrowserStoreApi();
   const uploading = useFileBrowserStore((state) => state.ui.uploadProgress !== null);
-  // Opening a folder changes the address; a newer Rome must not reload over the upload.
-  useHoldReload(uploading);
 
   // Upload protection must not inherit the editor's one-shot navigation exemption.
   useEffect(() => {
