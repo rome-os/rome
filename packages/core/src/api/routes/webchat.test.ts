@@ -833,6 +833,110 @@ describe("Webchat API", () => {
     }
   });
 
+  it("keeps one stream for a backend continuation a message is steered into", async () => {
+    let finish!: () => void;
+    const terminal = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const steerUserInput = rs.fn().mockResolvedValue("accepted" as const);
+    const start = rs.fn(
+      (): AgentTurnHandle =>
+        testTurnHandle({
+          turnId: "wake-turn",
+          turnContext: otelContext.active(),
+          events: (async function* () {
+            await terminal;
+            yield { type: "result" as const, content: "" };
+          })(),
+        }),
+    );
+    const queue = new AgentInputQueue(
+      start,
+      () => ({ steerUserInput }),
+      (error) => {
+        throw error;
+      },
+    );
+    const agent: AgentSession = {
+      selectModel: () => {},
+      release: () => {},
+      key: { agentName: "main", channelThreadKey: "webchat:test" },
+      sessionId: "agent-session",
+      status: "running",
+      submit: (input, { priority, ...options } = {}) => {
+        if (priority === "after") throw new Error("a continuation runs in the queue");
+        return queue.submit(
+          { ...input, inputId: input.inputId ?? "wake" },
+          { ...options, priority },
+        );
+      },
+      fork: () => {
+        throw new Error("not forked");
+      },
+      onStatusChange: () => () => {},
+      stop: async () => {},
+      close: async () => {},
+    };
+    deps.agentSessionManager = {
+      open: rs.fn(async () => agent),
+      resume: rs.fn(async () => agent),
+      find: () => agent,
+      findWorkingDirBySessionId: () => undefined,
+      turn: () => undefined,
+      shutdown: async () => {},
+    };
+    const { runtime, routes: app } = createWebchatRuntime(deps);
+    const created = await runWithSessionActor(
+      { kind: "guardian", userId: "seat", via: "cookie" },
+      () =>
+        app.request("/chat/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "Wake" }),
+        }),
+    );
+    const { id } = (await created.json()) as { id: string };
+    // The task's own wake-up runs as a backend task that streams its turn.
+    let wakeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      wakeStarted = resolve;
+    });
+    const backend = runtime.enqueueSessionTask(id, async ({ emit }) => {
+      const receipt = agent.submit({ prompt: "wake up" }, { priority: "continue" });
+      const handle = await receipt.turn;
+      await emit({ type: "turn_start", turnId: handle.id, sessionId: id, userPrompt: "wake up" });
+      wakeStarted();
+      await terminal;
+      await emit({ type: "result", content: "done" });
+    });
+    await started;
+    queue.ready("wake-turn");
+    const followId = "00000000-0000-4000-8000-000000000003";
+    try {
+      const sent = await runWithSessionActor(
+        { kind: "guardian", userId: "seat", via: "cookie" },
+        () =>
+          app.request(`/chat/sessions/${id}/turns`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ inputId: followId, text: "also this" }),
+          }),
+      );
+      expect(await sent.json()).toMatchObject({ disposition: "steering", turnId: "wake-turn" });
+      await rs.waitFor(() => expect(steerUserInput).toHaveBeenCalledOnce());
+      await queue.observe(
+        { type: "input_status", inputId: followId, state: "consumed" },
+        "wake-turn",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      // The backend task's stream is the turn's only one: no second stream says its reply again.
+      expect(await (await app.request(`/chat/sessions/${id}/turns`)).json()).toHaveLength(1);
+    } finally {
+      finish();
+      await backend;
+    }
+  });
+
   it("records the owner's messages a Concierge turn takes, so a stopped turn can be told to the next one", async () => {
     let finish!: () => void;
     const terminal = new Promise<void>((resolve) => {

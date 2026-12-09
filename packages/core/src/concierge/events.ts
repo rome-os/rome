@@ -800,8 +800,15 @@ export function startConciergeEvents(
     const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
     const replyTo =
       (await service
-        .replyTargetOf(taskId, event.turn.turnId, { wakeUp: by === "system" })
+        .replyTargetOf(taskId, event.turn.turnId, {
+          wakeUp: userRows.length === 0,
+          approvalRun: carriesApproval,
+        })
         .catch(() => null)) ?? undefined;
+    await guard(
+      "follow-up work",
+      service.noteFollowUpWork(taskId, replyTo ?? null, Date.parse(event.timing.startedAt) || 0),
+    );
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");

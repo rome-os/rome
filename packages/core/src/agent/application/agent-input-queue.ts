@@ -72,6 +72,8 @@ interface Entry {
   /** The turn the input lands in, resolved once. */
   turn: Promise<AgentTurnHandle>;
   land(handle: AgentTurnHandle): void;
+  /** Its turn will never run: a `continue` input's caller, which waits on it, hears so. */
+  fail(error: Error): void;
 }
 
 /** The running turn: its handle, its inputs under the domain rules, and its steer in flight. */
@@ -128,9 +130,13 @@ export class AgentInputQueue {
       };
     }
     let land!: (handle: AgentTurnHandle) => void;
-    const turn = new Promise<AgentTurnHandle>((resolve) => {
+    let fail!: (error: Error) => void;
+    const turn = new Promise<AgentTurnHandle>((resolve, reject) => {
       land = resolve;
+      fail = reject;
     });
+    // Only a `continue` input's turn rejects, and its caller awaits it.
+    void turn.catch(() => undefined);
     const entry: Entry = {
       input,
       options,
@@ -140,6 +146,7 @@ export class AgentInputQueue {
       writes: Promise.resolve(),
       turn,
       land,
+      fail,
     };
     this.entries.set(input.inputId, entry);
     const active = this.active;
@@ -307,7 +314,14 @@ export class AgentInputQueue {
     active.turn = sealTurn(active.turn);
     this.active = undefined;
     if (active.turn.superseded) {
-      this.carried = carryOver(active.turn, this.queued, completed);
+      // A continuation's prompt is the system's, which the model already
+      // acted on: a turn that supersedes it hands none of it on, as an
+      // `after` turn's never was.
+      const carried = carryOver(active.turn, this.queued, completed);
+      this.carried = {
+        inputs: carried.inputs.filter(isSteerable),
+        interrupted: carried.interrupted.filter(isSteerable),
+      };
     } else {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
         // An input sent but never confirmed is never replayed, so it stays in this turn.
@@ -339,7 +353,11 @@ export class AgentInputQueue {
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
     for (const entry of [active.turn.pending, ...this.queued, ...this.carried.inputs]) {
-      if (entry) void this.update(entry, "cancelled").catch(this.reportError);
+      if (!entry) continue;
+      void this.update(entry, "cancelled").catch(this.reportError);
+      // A continuation that never ran ends its caller's wait, as an `after`
+      // turn's caller gets a turn that fails.
+      if (!isSteerable(entry)) entry.fail(new Error("The session closed before this turn ran"));
     }
     this.queued = [];
     this.carried = NOTHING_CARRIED;

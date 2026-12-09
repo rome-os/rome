@@ -5613,7 +5613,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A turn that already has a stream, such as a continuation a backend
       // task runs and a message was steered into, saves and says its reply
       // there: a second stream would say it twice.
-      if (attachedTurns.has(handle.id) || streamsByTurnId.has(handle.id)) return undefined;
+      if (attachedTurns.has(handle.id)) return undefined;
       attachedTurns.add(handle.id);
       void handle.ended().then(() => attachedTurns.delete(handle.id));
       return attachTurn(handle);
@@ -5772,6 +5772,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           streamsByTurnId.set(msg.turnId, stream);
           emitToStream(stream, "turn_id", { turnId: msg.turnId }, "turn_id");
         }
+      }
+      // A backend task streams its turn itself: a message steered into it
+      // must not attach a second stream, recorded or not (as an approval's
+      // run is not).
+      if (msg.type === "turn_start" && !attachedTurns.has(msg.turnId)) {
+        const turnId = msg.turnId;
+        attachedTurns.add(turnId);
+        void stream.onFinish.then(() => attachedTurns.delete(turnId));
       }
       if (msg.type === "turn_start" && stream.channelThreadKey) {
         const owner = deps.agentSessionManager.find({

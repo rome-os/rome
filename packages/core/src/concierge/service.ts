@@ -490,6 +490,14 @@ export class ConciergeService {
    */
   private readonly followUpsWaiting = new Map<string, FollowUpWaiting>();
   /**
+   * Per scheduled task, the follow-up its checks and approval are the work
+   * of, with the ids of those checks and whether an approval waits.
+   */
+  private readonly followUpWork = new Map<
+    string,
+    { messageKey: string; checkIds: Set<string>; approval: boolean }
+  >();
+  /**
    * Per task, the follow-ups turns took that their reports have not used
    * yet: the turn, the message it answers, and the task's start message
    * before it, which a report of an earlier turn still answers.
@@ -1777,7 +1785,7 @@ export class ConciergeService {
   async replyTargetOf(
     taskId: string,
     turnId: string,
-    { wakeUp = false }: { wakeUp?: boolean } = {},
+    { wakeUp = false, approvalRun = false }: { wakeUp?: boolean; approvalRun?: boolean } = {},
   ): Promise<string | null> {
     // A turn that ended without its handoffs read, as when its end failed to
     // be told, runs no more: its handoffs are dropped, not held on to.
@@ -1796,16 +1804,57 @@ export class ConciergeService {
     const later = handoffs.find((handoff) => handoff.turnId !== turnId);
     if (later) return later.before;
     // A scheduled task keeps its own start message for its runs, but a
-    // wake-up a follow-up's turn set carries on that follow-up's work.
+    // wake-up of a check a follow-up's turn set, or the run of an approval it
+    // asked for, carries on that follow-up's work.
+    // Its link may have ended while the approval was decided; a newer
+    // follow-up's link takes over.
+    const work = this.followUpWork.get(taskId);
     if (
-      wakeUp &&
-      followed &&
-      !this.followUpWaiting(taskId) &&
-      (await this.deps.schedules?.of(taskId))
+      work &&
+      (followed === undefined || followed === work.messageKey) &&
+      !this.followUpWaiting(taskId)
     ) {
-      return followed;
+      if (approvalRun && work.approval) {
+        work.approval = false;
+        return work.messageKey;
+      }
+      if (wakeUp && work.checkIds.size > 0) {
+        const pending = new Set((await this.deps.checks?.inChat(taskId))?.map((check) => check.id));
+        const fired = [...work.checkIds].filter((id) => !pending.has(id));
+        for (const id of fired) work.checkIds.delete(id);
+        if (fired.length > 0) return work.messageKey;
+      }
     }
     return (await this.deps.tasks.repo.getWithChat(taskId))?.sourceMessageId ?? null;
+  }
+
+  /**
+   * Turn `turnId` of task `taskId`, which began at `since` and just ended,
+   * answered `replyTo`. When that is a scheduled task's follow-up, the checks
+   * the turn set and the approval it waits on are that follow-up's work: their
+   * wake-up or run answers it too, while the schedule's runs and earlier checks
+   * answer the schedule's start message.
+   */
+  async noteFollowUpWork(taskId: string, replyTo: string | null, since: number): Promise<void> {
+    const followed = this.deps.tasks.repo.liveLinkOf(taskId)?.messageKey;
+    if (!replyTo || replyTo !== followed || !(await this.deps.schedules?.of(taskId))) {
+      // A newer follow-up's work replaces it.
+      if (followed && followed !== this.followUpWork.get(taskId)?.messageKey) {
+        this.followUpWork.delete(taskId);
+      }
+      return;
+    }
+    const work = this.followUpWork.get(taskId);
+    const current =
+      work?.messageKey === replyTo
+        ? work
+        : { messageKey: replyTo, checkIds: new Set<string>(), approval: false };
+    for (const check of (await this.deps.checks?.inChat(taskId)) ?? []) {
+      if (!check.recurring && (check.createdAt ?? 0) >= since) current.checkIds.add(check.id);
+    }
+    const waits = (await this.deps.webchatRepo.openWaitsOf([taskId])).get(taskId) ?? [];
+    if (waits.some((item) => item.kind === "approval")) current.approval = true;
+    this.followUpWork.set(taskId, current);
   }
 
   /**
@@ -2321,6 +2370,7 @@ export class ConciergeService {
     // Its queued work stops with it: no follow-up of it waits any more.
     this.dropFollowUps(taskId);
     this.handoffs.delete(taskId);
+    this.followUpWork.delete(taskId);
     return this.endTaskWork(taskId, by === "guardian" ? "stopped_by_owner" : null);
   }
 
