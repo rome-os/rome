@@ -166,6 +166,8 @@ function mockHelper(
     socketPath,
     stateDir,
     write: (bytes: Buffer) => client?.write(bytes),
+    /** Writes the last bytes and closes the helper's side, as a helper that exits does. */
+    end: (bytes: Buffer) => client?.end(bytes),
     disconnect: () => client?.destroy(),
     started: (request: JsonObject) =>
       sockets.get(request)?.write(encodeFrame({ v: 1, id: request.id, event: "started" })),
@@ -739,6 +741,90 @@ describe("Computer Use Unix socket bridge", () => {
       rs.useRealTimers();
       host.disconnect();
     }
+  });
+
+  it.each([
+    {
+      ending: "sends its local stop notice during an act",
+      kind: "interrupted",
+      code: "session_stopped",
+      method: "act",
+      end: () => encodeFrame({ v: 1, id: null, ok: false, error: { code: "session_stopped" } }),
+    },
+    {
+      ending: "exits partway through a screenshot reply",
+      kind: "interrupted",
+      code: "connection_closed",
+      method: "observe",
+      end: (id: unknown) => {
+        const png = Buffer.alloc(33);
+        Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
+        png.writeUInt32BE(1, 16);
+        png.writeUInt32BE(1, 20);
+        const screenshot = { mimeType: "image/png", width: 1, height: 1, bytes: png.length };
+        const frame = encodeFrame(
+          { v: 1, id, ok: true, result: { ...observation, screenshot } },
+          png,
+        );
+        return frame.subarray(0, frame.length - 10);
+      },
+    },
+    {
+      ending: "sends a complete malformed frame",
+      kind: "unavailable",
+      code: "invalid_frame",
+      method: "observe",
+      end: () => {
+        const json = Buffer.from("{not json}");
+        const header = Buffer.alloc(8);
+        header.writeUInt32BE(json.length, 0);
+        return Buffer.concat([header, json]);
+      },
+    },
+  ] as const)("answers $kind when the helper $ending, then stale", async ({
+    kind,
+    code,
+    method,
+    end,
+  }) => {
+    const helper = mockHelper();
+    const host = new ComputerUseHost({
+      discover: async () => "/mock.app",
+      isOptedIn: () => true,
+      setOptedIn: () => {},
+      launch: (options) => helper.start({ includeAccess: options.includeAccess }),
+    });
+    cleanups.push(() => host.disconnect());
+    async function run(operation: string, params: JsonObject, body?: Uint8Array) {
+      const slot = host.prepare(operation, instance, params, body)!;
+      try {
+        return (await slot.run()).response;
+      } finally {
+        slot.release();
+      }
+    }
+    const nextBind = helper.next("bind");
+    const bound = run("computer.bind", { window: 1 });
+    helper.reply(await nextBind, {
+      binding,
+      window: {
+        window: 1,
+        appName: "Notes",
+        bundleName: "Notes",
+        bundleId: "com.apple.Notes",
+        title: "Notes",
+        bounds: [0, 0, 10, 10],
+      },
+    });
+    const session = ((await bound) as { result: { session: string } }).result.session;
+    const next = helper.next(method);
+    const running =
+      method === "act"
+        ? run("computer.act", { session, steps: action.steps })
+        : run("computer.observe", { session, screenshot: true }, new Uint8Array());
+    helper.end(end((await next).id));
+    expect(await running).toMatchObject({ ok: false, error: { kind, code, details: { code } } });
+    expect(await run("computer.observe", { session })).toMatchObject({ error: { kind: "stale" } });
   });
 
   it("aborts independently before or after writing without replaying the action", async () => {

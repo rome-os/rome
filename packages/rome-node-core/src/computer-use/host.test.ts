@@ -1024,6 +1024,42 @@ it("holds observe and idle cleanup behind the native reply to a timed-out act", 
   }
 });
 
+it("delivers a new session whose bind reply came after the deadline, and leaves the others alone", async () => {
+  const host = new ComputerUseHost();
+  try {
+    const helper = fakeHelper();
+    mock.launch.mockResolvedValue(helper);
+    const session = async (window: number) => {
+      const result = await runHost(host, "computer.bind", { window });
+      if (!result.ok) throw new Error(result.error.code);
+      return (result.result as { session: string }).session;
+    };
+    const other = await session(2);
+    const reused = await session(3);
+    const late = async (id: number, options?: RequestOptions) => {
+      options!.onTimeout!(new ComputerUseError("request_timeout"));
+      return { binding: nativeId, window: { ...window, window: id, bounds: [...window.bounds] } };
+    };
+    helper.bind.mockImplementationOnce(late);
+    const created = await runHost(host, "computer.bind", { window: 1 });
+    expect(created).toMatchObject({ ok: true, result: { session: expect.stringMatching(/^s/) } });
+    const fresh = (created as { result: { session: string } }).result.session;
+    expect(fresh).not.toBe(other);
+    expect(await runHost(host, "computer.observe", { session: fresh })).toMatchObject({ ok: true });
+
+    helper.bind.mockImplementationOnce(late);
+    expect(await runHost(host, "computer.bind", { window: 3 })).toMatchObject(
+      error("request_timeout"),
+    );
+    for (const id of [reused, other])
+      expect(await runHost(host, "computer.observe", { session: id })).toMatchObject({ ok: true });
+    expect(helper.unbind).not.toHaveBeenCalled();
+    expect(helper.closed).toBe(false);
+  } finally {
+    host.disconnect();
+  }
+});
+
 it("retries an expired window's failed unbind without ending another chat's session", async () => {
   rs.useFakeTimers();
   const host = new ComputerUseHost({ idleMs: 1000 });

@@ -62,6 +62,13 @@ class Refused extends Error {
 /** Helper codes that mean the helper no longer holds the session's window. */
 const endedBinding = new Set<unknown>(["binding_not_found", "binding_unavailable"]);
 
+/**
+ * Why a helper connection can end while a call runs: the helper exited or stopped locally, or
+ * it missed a hard deadline. That call answers `interrupted` with this code.
+ */
+type Interruption = "connection_closed" | "request_timeout" | "session_stopped";
+const interruptions = new Set<string>(["connection_closed", "request_timeout", "session_stopped"]);
+
 type Bridge = Pick<
   ComputerUseBridge,
   | "initialAccess"
@@ -108,7 +115,7 @@ interface HostDeps extends HelperOptions {
  */
 interface Helper {
   /** Why the helper connection dropped while a call ran. That call answers `interrupted`. */
-  interruption?: "connection_closed" | "request_timeout";
+  interruption?: Interruption;
   idleSince?: number;
   bridge: Bridge;
   appPath: string;
@@ -129,12 +136,18 @@ interface Session {
 
 interface Operation {
   usage: string;
+  /**
+   * `onTimeout` receives the deadline error of a helper request still waiting for its reply.
+   * A call whose result names state the helper created calls `deliver`, so the result reaches
+   * the caller even when the reply came after that deadline.
+   */
   run: (
     args: unknown,
     binary: boolean,
     owner: string,
     deadline: number,
     onTimeout: (error: ComputerUseError) => void,
+    deliver: () => void,
   ) => Promise<BinaryActionResult>;
 }
 
@@ -222,7 +235,7 @@ export class ComputerUseHost {
     "computer.bind": {
       usage:
         "{window}. Open a session on a window by its numeric ID. Binding a bound window again returns its session.",
-      run: async (input, _binary, owner, _deadline, onTimeout) => {
+      run: async (input, _binary, owner, _deadline, onTimeout, deliver) => {
         const { window } = requestParams("bind", input);
         return this.call(true, async (helper) => {
           const previousId = this.windowSessions.get(window);
@@ -247,6 +260,8 @@ export class ComputerUseHost {
           this.sessions.set(id, session);
           this.windowSessions.set(window, id);
           this.touch(id, session);
+          // Only this answer names the new session. Without it the window would stay held.
+          deliver();
           return success({ session: id, window: bound.window });
         });
       },
@@ -412,9 +427,9 @@ export class ComputerUseHost {
         if (connection !== this.connection) return failure("connection_closed");
         await previous;
         try {
-          const result = await this.onHelper(async (onTimeout) => {
+          const result = await this.onHelper(async (onTimeout, deliver) => {
             if (connection !== this.connection) throw new ComputerUseError("connection_closed");
-            return operation.run(input, body !== undefined, owner, deadline, onTimeout);
+            return operation.run(input, body !== undefined, owner, deadline, onTimeout, deliver);
           });
           if (Buffer.byteLength(JSON.stringify(result.response)) > JSON_LIMIT)
             return failure("output_too_large");
@@ -432,15 +447,21 @@ export class ComputerUseHost {
   }
 
   private onHelper<T>(
-    run: (onTimeout: (error: ComputerUseError) => void) => Promise<T>,
+    run: (onTimeout: (error: ComputerUseError) => void, deliver: () => void) => Promise<T>,
   ): Promise<T> {
     const work = this.helperQueue.then(async () => {
       // A reply during the grace period leaves the helper usable. A hard deadline loses its sessions.
       let timeout: ComputerUseError | undefined;
-      const result = await run((error) => {
-        timeout = error;
-      });
-      if (timeout) throw timeout;
+      let delivered = false;
+      const result = await run(
+        (error) => {
+          timeout = error;
+        },
+        () => {
+          delivered = true;
+        },
+      );
+      if (timeout && !delivered) throw timeout;
       return result;
     });
     this.helperQueue = work.then(
@@ -586,10 +607,9 @@ export class ComputerUseHost {
     this.recordOptIn();
     bridge.onDisconnect((error) => {
       if (this.helper !== helper) return;
-      // The helper exited or missed a hard deadline: its sessions end with this connection.
-      // A capture end is a reply to the running call and leaves the connection open.
-      if (error.code === "request_timeout" || error.code === "connection_closed")
-        helper.interruption = error.code;
+      // The helper exited, stopped locally or missed a hard deadline: its sessions end with
+      // this connection. A capture end is a reply to the running call and leaves it open.
+      if (interruptions.has(error.code)) helper.interruption = error.code as Interruption;
       this.closeHelper();
     });
     void this.watchAccess(helper);

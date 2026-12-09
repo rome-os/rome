@@ -123,8 +123,9 @@ its host hears `started`. An `unbind` that has released its binding answers
 success. Every binding stays. The next `bind`, `observe` or `act` on a
 binding starts its capture again in a fresh capture group before it reads or
 acts. A binding that no call used meanwhile gets no refusal. If the helper
-exits or misses a hard deadline, the running call reports `interrupted` and
-the host connection's sessions end. Later calls on those IDs report `stale`.
+exits, sends `session_stopped` or misses a hard deadline, the running call
+reports `interrupted` and the host connection's sessions end. Later calls on
+those IDs report `stale`.
 
 Stopping a turn does not end its sessions. A later turn of the same chat can
 reuse a session. Unbind it when done. The Rome Node and Rome Mac app hosts

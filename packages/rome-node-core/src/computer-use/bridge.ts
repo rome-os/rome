@@ -100,11 +100,9 @@ export class ComputerUseBridge {
       try {
         decoder.finish();
       } catch (cause) {
-        this.#disconnect(
-          this.#instanceId
-            ? connectionError(cause)
-            : new ComputerUseError("connection_closed", { cause }),
-        );
+        // A helper that exits partway through a reply ends the connection. A complete
+        // malformed frame still fails in `data` as a protocol error.
+        this.#disconnect(new ComputerUseError("connection_closed", { cause }));
       }
       this.close();
     });

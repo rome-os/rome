@@ -48,6 +48,9 @@ const unavailable: Record<string, string> = {
   instance_token_required: "Configure the instance credentials before using the device.",
 };
 
+const checkMac =
+  "Continue in chat and ask the person to check the Mac before using the window again.";
+
 function guidance(
   code: string,
   details: Record<string, unknown>,
@@ -60,12 +63,13 @@ function guidance(
         "Screen sharing stopped during this call. The session stays, and its next call starts sharing again. Observe the window before deciding whether to call again or continue another way.",
       ];
     case "connection_closed":
+    case "session_stopped":
       return interrupted
         ? [
             "interrupted",
             "The Mac's helper stopped during this call and this connection's sessions ended. Input may already have run. List the windows and bind again, or continue another way.",
           ]
-        : ["unavailable", unavailable.connection_closed];
+        : ["unavailable", unavailable[code] ?? checkMac];
     case "request_timeout":
       return interrupted
         ? [
@@ -134,12 +138,7 @@ function guidance(
       ];
     }
     default:
-      return [
-        "unavailable",
-        Object.hasOwn(unavailable, code)
-          ? unavailable[code]
-          : "Continue in chat and ask the person to check the Mac before using the window again.",
-      ];
+      return ["unavailable", Object.hasOwn(unavailable, code) ? unavailable[code] : checkMac];
   }
 }
 
