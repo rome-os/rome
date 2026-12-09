@@ -175,6 +175,18 @@ describe("ChatsWebChatRepository", () => {
     expect((await repo.getUserMessageActors("chat-1", ["in-1"])).size).toBe(1);
   });
 
+  it("loads an old message that holds a Computer Use card, as it was stored", async () => {
+    await repo.createSession("chat-1", "Mac");
+    // A card the removed per-chat approval wrote. Nothing writes one now.
+    const card = JSON.stringify([
+      { type: "computer_access", deviceId: "mac", requestId: "r1", status: "pending_consent" },
+    ]);
+    await repo.addMessage("card-1", "chat-1", "assistant", card, "turn-1");
+    expect((await repo.getMessages("chat-1")).map((line) => [line.id, line.content])).toEqual([
+      ["card-1", card],
+    ]);
+  });
+
   it("pages a chat's transcript by message, newest first, with each page's turns' traces", async () => {
     await repo.createSession("chat-1", "Plans");
     await repo.addMessage("in-1", "chat-1", "user", text("One"), "turn-1");

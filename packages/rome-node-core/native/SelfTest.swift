@@ -12,18 +12,6 @@ import os
 import Security
 
 final class SelfTest {
-    private static let certificateDate = Date(timeIntervalSince1970: 1_800_000_000)
-
-    static func cloudTrust(trustFixtureRoots: Bool) throws -> RomeCloudTrust {
-        var roots = RomeCloudTrust.productionRoots
-        if trustFixtureRoots {
-            guard let old = RomeCloudTrust.fixtures["rootA"], let new = RomeCloudTrust.fixtures["rootB"] else {
-                throw Failure("invalid_certificate")
-            }
-            roots = [old, new]
-        }
-        return RomeCloudTrust(roots: roots, verifyDate: certificateDate)
-    }
     private var assertions = 0
     private static let verifiedRemoteSigning = TrustedRemoteOverlay.SigningIdentity(
         teamID: "PU9BNSBJW7", identifier: "com.netease.uuremote.server", flags: SecCodeSignatureFlags.runtime.rawValue
@@ -52,12 +40,9 @@ final class SelfTest {
         }
         try test.input()
         try test.dockInput()
-        try test.consent()
         try test.activationPolicy()
         try test.permissionSetup()
-        try test.authorizationOptions()
-        try test.cloudCertificates()
-        try test.trustedKeyStorage()
+        try test.locales()
         try test.frames()
         try test.admission()
         try test.transport()
@@ -1889,261 +1874,6 @@ final class SelfTest {
         }
     }
 
-    private func consent() throws {
-        let modeButtons: [(ConsentMode, [HelperLocale.Text])] = [
-            (.sessionOnly, [.deny, .allowSession]),
-            (.persistentOnly, [.deny, .allowPersistent]),
-            (.sessionOrPersistent, [.deny, .allowSession, .allowPersistent]),
-        ]
-        for (mode, titles) in modeButtons {
-            try expect(mode.choices.map(\.buttonTitle) == titles,
-                       "\(mode.rawValue) maps each decision to a response button with Deny first")
-        }
-        let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
-        let deadline = start + .seconds(180)
-        try expect(ConsentCountdown.seconds(until: deadline, now: start) == 180, "show the full consent period at presentation")
-        try expect(ConsentCountdown.seconds(until: deadline, now: start + .milliseconds(999)) == 180,
-                   "a fraction of a second rounds up so zero is never shown before expiration")
-        try expect(ConsentCountdown.seconds(until: deadline, now: start + .seconds(1)) == 179,
-                   "the countdown changes only across a whole-second boundary")
-        try expect(ConsentCountdown.seconds(until: deadline, now: deadline - .milliseconds(1)) == 1,
-                   "one remains visible until the actual deadline")
-        try expect(ConsentCountdown.seconds(until: deadline, now: deadline) == 0 &&
-                   ConsentCountdown.seconds(until: deadline, now: deadline + .seconds(1)) == 0,
-                   "consent expires at the server deadline without negative time")
-        for (locale, title) in [(HelperLocale.en, "Deny (179s)"), (.zhHans, "拒绝 (179s)"),
-                                (.zhHant, "拒絕 (179s)"), (.ja, "拒否 (179s)")] {
-            try expect(ConsentCountdown.title(locale, seconds: 179) == title, "localize Deny with the remaining time")
-        }
-
-        var poll = ConsentPoll()
-        try expect(poll.begin() == nil, "do not sample a modal that has not begun")
-        poll.start()
-        let stale = try require(poll.begin(), "start an asynchronous visibility sample")
-        try expect(poll.begin() == nil, "coalesce timer ticks while WindowServer sampling is in flight")
-        poll.invalidate()
-        try expect(poll.begin() == nil && !poll.finish(stale), "discard a result after focus or layout changes without queueing more work")
-        let current = try require(poll.begin(), "start a fresh visibility sample after invalidation")
-        try expect(poll.finish(current), "apply the current sample")
-        let closed = try require(poll.begin(), "sample before the modal exits")
-        poll.stop()
-        poll.start()
-        try expect(!poll.finish(closed), "a newly presented modal cannot consume a previous modal's sample")
-
-        var state = ConsentUnlock()
-        try expect(state.state(focused: false, raised: true, at: 0) == .needsFocus, "consent prompts for a click when inactive")
-        try expect(state.state(focused: true, raised: true, at: 0.05) == .checking, "consent shows its initial focused wait")
-        try expect(state.state(focused: true, raised: true, at: 0.5) == .checking, "consent remains waiting before the dwell ends")
-        try expect(state.state(focused: true, raised: true, at: 0.55) == .ready, "consent becomes ready after a full focused half-second")
-        try expect(state.state(focused: true, raised: false, at: 0.6) == .occluded, "a temporary cover pauses consent")
-        try expect(state.state(focused: false, raised: false, at: 0.625) == .occluded,
-                   "a covering window can also take focus without ending consent")
-        try expect(!state.revalidate(clear: false, focused: false, eligible: true, at: 0.625),
-                   "approval is rejected under a covering window")
-        try expect(state.state(focused: true, raised: true, at: 0.65) == .checking, "consent waits again after being raised")
-        try expect(state.state(focused: true, raised: true, at: 1.145) == .checking, "clearing a cover starts a full half-second of dwell")
-        try expect(state.state(focused: true, raised: true, at: 1.155) == .ready, "consent unlocks after the full uncovered dwell")
-        try expect(!state.revalidate(clear: false, focused: true, eligible: true, at: 1.16),
-                   "a stale enabled button cannot approve under a new overlay")
-        try expect(state.state(focused: false, raised: true, at: 1.2) == .needsFocus, "consent prompts again on focus loss")
-        let host = Admission()
-        _ = host.stop("host_disconnected")
-        let hostLive = (try? host.check()) != nil
-        try expect(state.state(eligible: hostLive, focused: true, raised: false, at: 1.5) == nil,
-                   "host shutdown ends consent even while covered")
-        let consoleAvailable = false
-        try expect(state.state(eligible: consoleAvailable, focused: true, raised: true, at: 2) == nil,
-                   "loss of the console ends consent even with an unobstructed window")
-        let prompt = CGRect(x: 140, y: 260, width: 320, height: 220)
-        let helper: pid_t = 42
-        let server: pid_t = 43
-        let other: pid_t = 44
-        let cursor = CGWindowLevelForKey(.cursorWindow)
-        let layerKey = kCGWindowLayer as String
-        func row(_ pid: pid_t, _ bounds: CGRect, layer: Int32 = 0, owner: String = "Other App",
-                 alpha: Double = 1) -> [String: Any] {
-            [kCGWindowOwnerPID as String: pid, kCGWindowBounds as String: bounds.dictionaryRepresentation,
-             layerKey: layer, kCGWindowOwnerName as String: owner, kCGWindowAlpha as String: alpha]
-        }
-        func clear(_ above: ArraySlice<[String: Any]>?, bounds: CGRect? = prompt, verifiedOverlay: Bool = false) -> Bool {
-            ConsentOcclusion.clear(alertBounds: bounds, above: above, helperPID: helper, isWindowServer: { $0 == server },
-                                   allowsOverlay: { row in
-                TrustedRemoteOverlay.matches(row) { verifiedOverlay && $0 == other ? Self.verifiedRemoteSigning : nil }
-            })
-        }
-        try expect(ConsentOcclusion.alertLevel > Int(CGWindowLevelForKey(.statusWindow)) &&
-                   ConsentOcclusion.alertLevel > Int(CGWindowLevelForKey(.popUpMenuWindow)) &&
-                   DesktopAccess.visibleLayersClear([[layerKey: ConsentOcclusion.alertLevel]]),
-                   "consent is above menus and status windows without blocking the console")
-        try expect(!clear([row(other, prompt)]), "overlapping window from another process blocks consent")
-        try expect(!clear([row(other, prompt, layer: CGWindowLevelForKey(.screenSaverWindow) + 100)]),
-                   "a high third-party overlay blocks consent at overlapping bounds")
-        var remoteCover = row(other, prompt.insetBy(dx: -100, dy: -100), layer: CGWindowLevelForKey(.maximumWindow))
-        remoteCover[kCGWindowSharingState as String] = 0
-        try expect(!clear([remoteCover]) && clear([remoteCover], verifiedOverlay: true),
-                   "a private remote overlay at the maximum level requires a verified input path")
-        try expect(!clear([remoteCover, row(other, prompt)], verifiedOverlay: true),
-                   "a verified remote overlay never overrides an ordinary foreground cover")
-        var titleCover = row(other + 1, CGRect(x: prompt.minX, y: prompt.minY + 10, width: prompt.width, height: 20),
-                             layer: CGWindowLevelForKey(.maximumWindow))
-        titleCover[kCGWindowSharingState as String] = 0
-        try expect(!clear([titleCover], verifiedOverlay: true),
-                   "an untrusted strip over the title blocks consent even when dialog and button centers remain clear")
-        var shareableCover = remoteCover
-        shareableCover[kCGWindowSharingState as String] = 1
-        try expect(!clear([shareableCover], verifiedOverlay: true),
-                   "a signed remote process's shareable window still blocks consent")
-        try expect(!clear([row(other, prompt, alpha: 0)]), "transparent click-through window blocks consent")
-        try expect(clear([row(other, prompt.offsetBy(dx: 400, dy: 0))]), "nonoverlapping window leaves consent clear")
-        try expect(clear([row(other, .zero), row(helper, prompt)]), "empty and helper-owned windows leave consent clear")
-        try expect(clear([row(server, prompt, layer: cursor, owner: "Window Server")]), "system cursor leaves consent clear")
-        try expect(!clear([row(server, prompt, owner: "Window Server")]), "other Window Server layers block consent")
-        try expect(!clear([row(other, prompt, layer: cursor, owner: "Window Server")]), "cursor exemption requires the Window Server PID")
-        try expect(!clear(nil) && !clear([], bounds: nil) && !clear([[kCGWindowOwnerPID as String: other]]),
-                   "missing window data fails closed")
-        let numberKey = kCGWindowNumber as String
-        let onScreenKey = kCGWindowIsOnscreen as String
-        let realSurface: [[String: Any]] = [[numberKey: 22, onScreenKey: true]]
-        try expect(ConsentOcclusion.isHiddenParent(21, surfaces: [21, 22], info: [numberKey: 21], onScreen: realSurface),
-                   "the offscreen AppKit backing window does not block checks of its visible child")
-        try expect(!ConsentOcclusion.isHiddenParent(21, surfaces: [21], info: nil, onScreen: []),
-                   "an offscreen root alone does not qualify for consent")
-        try expect(!ConsentOcclusion.isHiddenParent(22, surfaces: [21, 22], info: nil, onScreen: []),
-                   "a reported child must always pass visibility checks")
-        try expect(!ConsentOcclusion.isHiddenParent(21, surfaces: [21, 22], info: [onScreenKey: true], onScreen: realSurface) &&
-                   !ConsentOcclusion.isHiddenParent(21, surfaces: [21, 22], info: nil, onScreen: [[numberKey: 21]]),
-                   "a parent reported on screen by either snapshot must be checked")
-        let ownerKey = kCGWindowOwnerPID as String
-        let backingRow: [String: Any] = [numberKey: 21, ownerKey: helper, layerKey: ConsentOcclusion.alertLevel]
-        try expect(ConsentOcclusion.ownsAlertSurface(backingRow, id: 21, pid: helper) &&
-                   !ConsentOcclusion.ownsAlertSurface(backingRow, id: 21, pid: other) &&
-                   !ConsentOcclusion.ownsAlertSurface(backingRow, id: 23, pid: helper),
-                   "a backing window must match both the known AppKit ID and the helper owner")
-        try expect(!ConsentOcclusion.ownsAlertSurface([numberKey: 21, ownerKey: helper, layerKey: 0], id: 21, pid: helper),
-                   "an alert backing window must remain at the alert level")
-        let visibleWithBacking = ConsentVisibility(surfaces: [22], backingWindow: 21, needsHitTest: true)
-        try expect(visibleWithBacking.acceptsHit(21, backingIsCurrent: true) &&
-                   visibleWithBacking.acceptsHit(22, backingIsCurrent: false),
-                   "AppKit mouse hits can land on the verified parent or the rendered child")
-        try expect(!visibleWithBacking.acceptsHit(21, backingIsCurrent: false),
-                   "the reported backing ID still has to resolve to the current alert in AppKit")
-        try expect(!visibleWithBacking.acceptsHit(23, backingIsCurrent: true) &&
-                   !visibleWithBacking.acceptsHit(nil, backingIsCurrent: true) &&
-                   !ConsentVisibility(surfaces: [], backingWindow: 21, needsHitTest: true).acceptsHit(21, backingIsCurrent: true),
-                   "an unrelated surface, missing hit or backing window alone cannot unlock the alert")
-        var remote = ConsentUnlock()
-        let clearRemoteHit = clear([remoteCover], verifiedOverlay: visibleWithBacking.acceptsHit(21, backingIsCurrent: true))
-        try expect(remote.state(focused: true, raised: clearRemoteHit, at: 1) == .checking &&
-                   remote.state(focused: true, raised: clearRemoteHit, at: 1.5) == .ready,
-                   "a verified backing-window hit under a remote overlay still requires a full dwell")
-        remote.mouseDown(at: 1.625, clickCount: 0, enabled: true)
-        try expect(remote.revalidate(clear: clearRemoteHit, focused: true, eligible: true, at: 1.625) &&
-                   remote.accept(currentClickCount: 0, doubleClickInterval: 0.5),
-                   "a zero-count click can approve through the verified backing window")
-
-        var unlock = ConsentUnlock()
-        try expect(!unlock.update(focused: true, at: 0), "consent starts locked")
-        try expect(!unlock.update(focused: true, at: 0.495), "consent stays locked for the first half-second")
-        try expect(unlock.update(focused: true, at: 0.5), "consent unlocks after one focused half-second")
-        try expect(!unlock.update(focused: false, at: 0.55), "focus loss relocks consent immediately")
-        unlock = ConsentUnlock()
-        try expect(!unlock.update(focused: true, at: 0), "a new confirmation starts locked")
-        try expect(!unlock.update(focused: false, at: 0.4), "focus loss clears the partial delay")
-        try expect(!unlock.update(focused: true, at: 0.5), "regaining focus restarts the delay")
-        try expect(!unlock.update(focused: true, at: 0.6), "prior focus time does not count")
-        try expect(unlock.update(focused: true, at: 1), "consent unlocks after a full half-second of renewed focus")
-
-        unlock = ConsentUnlock()
-        try expect(!unlock.update(focused: true, at: 0), "consent starts locked before repeated clicks")
-        for timestamp in stride(from: 0.125, through: 0.625, by: 0.125) {
-            let enabled = unlock.update(focused: true, at: timestamp)
-            try expect(!enabled, "repeated clicks keep consent locked past one focused half-second")
-            unlock.mouseDown(at: timestamp, clickCount: 1, enabled: enabled)
-        }
-        try expect(!unlock.update(focused: true, at: 0.625), "the last click restarts the delay")
-        try expect(!unlock.update(focused: true, at: 1.12), "consent needs a full quiet half-second")
-        try expect(unlock.update(focused: true, at: 1.125), "one focused half-second without clicks unlocks consent")
-
-        unlock.mouseDown(at: 1.125, clickCount: 0, enabled: true)
-        try expect(unlock.accept(currentClickCount: 0, doubleClickInterval: 0.5),
-                   "a remote single click can approve after a full dwell following a disabled focus click")
-        try expect(unlock.update(focused: true, at: 1.625), "approval consumes the gesture without changing the dwell")
-
-        unlock.mouseDown(at: 1.625, clickCount: 2, enabled: true)
-        try expect(!unlock.accept(currentClickCount: nil, doubleClickInterval: 0.5),
-                   "a recorded double-click is rejected even when the current event has changed")
-        try expect(!unlock.update(focused: true, at: 1.625), "rejecting a double-click relocks consent")
-        try expect(unlock.update(focused: true, at: 2.125), "consent unlocks after a quiet half-second")
-
-        unlock.mouseDown(at: 2.125, clickCount: 1, enabled: true)
-        unlock.mouseDown(at: 2.25, clickCount: 1, enabled: true)
-        try expect(!unlock.accept(currentClickCount: 1, doubleClickInterval: 0.5),
-                   "a single click too close to another unlocked click is rejected")
-        try expect(!unlock.update(focused: true, at: 2.25), "the close single click relocks consent")
-        try expect(unlock.update(focused: true, at: 2.75), "consent unlocks after the final quiet half-second")
-        unlock.mouseDown(at: 2.875, clickCount: 1, enabled: true)
-        try expect(unlock.accept(currentClickCount: 1, doubleClickInterval: 0.5),
-                   "a single click past the double-click interval approves consent")
-
-        unlock = ConsentUnlock()
-        unlock.mouseDown(at: 0, clickCount: 0, enabled: true)
-        try expect(!unlock.accept(currentClickCount: 0, doubleClickInterval: 0.5),
-                   "invalid clock samples cannot record a gesture")
-        unlock.mouseDown(at: 1, clickCount: 0, enabled: true)
-        unlock.mouseDown(at: 0.75, clickCount: 0, enabled: true)
-        try expect(!unlock.accept(currentClickCount: 0, doubleClickInterval: 0.5),
-                   "a backward clock sample clears any pending gesture")
-        unlock.mouseDown(at: 1.5, clickCount: 0, enabled: true)
-        try expect(!unlock.accept(currentClickCount: 0, doubleClickInterval: 0.5),
-                   "a backward sample cannot shorten a prior enabled click interval")
-        unlock.mouseDown(at: 2.125, clickCount: 0, enabled: true)
-        try expect(!unlock.accept(currentClickCount: 2, doubleClickInterval: 0.5),
-                   "an AppKit double-click on release cannot approve a recorded single click")
-        unlock.mouseDown(at: 2.75, clickCount: 0, enabled: true)
-        try expect(unlock.accept(currentClickCount: nil, doubleClickInterval: 0.5),
-                   "a recorded remote single click survives an AppKit change of current event")
-
-        unlock = ConsentUnlock()
-        try expect(!unlock.update(focused: true, at: 0), "consent starts locked before typing")
-        for timestamp in stride(from: 0.125, through: 0.625, by: 0.125) {
-            let enabled = unlock.update(focused: true, at: timestamp)
-            try expect(!enabled, "key presses keep consent locked past one focused half-second")
-            unlock.keyDown(enabled: enabled)
-        }
-        try expect(!unlock.update(focused: true, at: 0.625), "the last key press restarts the delay")
-        try expect(!unlock.update(focused: true, at: 1.12), "typing requires a full quiet half-second")
-        try expect(unlock.update(focused: true, at: 1.125), "one focused half-second without typing unlocks consent")
-        unlock.keyDown(enabled: true)
-        try expect(unlock.update(focused: true, at: 1.15), "keyboard navigation remains available after unlocking")
-
-        for choice in ConsentMode.sessionOrPersistent.choices.dropFirst() {
-            var shared = ConsentUnlock()
-            try expect(!shared.update(focused: true, at: 0), "\(choice) starts locked")
-            shared.mouseDown(at: 0.495, clickCount: 1, enabled: false)
-            try expect(!shared.update(focused: true, at: 0.5), "a locked click restarts both choices")
-            try expect(shared.update(focused: true, at: 1), "\(choice) shares the full quiet half-second")
-            shared.keyDown(enabled: true, isRepeat: true)
-            try expect(!shared.accept(currentClickCount: nil, doubleClickInterval: 0.5), "a held key cannot approve")
-            try expect(!shared.update(focused: true, at: 1.125), "a repeat relocks both choices")
-            try expect(shared.update(focused: true, at: 1.625), "both choices unlock after a quiet half-second")
-            shared.keyDown(enabled: true)
-            try expect(shared.accept(currentClickCount: nil, doubleClickInterval: 0.5), "fresh keyboard approval works")
-            try expect(shared.revalidate(clear: true, focused: true, eligible: true, at: 1.625), "approval still qualifies")
-            shared.mouseDown(at: 1.75, clickCount: 2, enabled: true)
-            try expect(!shared.accept(currentClickCount: nil, doubleClickInterval: 0.5), "\(choice) rejects a double-click")
-            try expect(!shared.update(focused: true, at: 2) && shared.update(focused: true, at: 2.5),
-                       "double-click rejection relocks both choices")
-            var uptime = 2.5
-            for (clear, focused, eligible) in [(false, true, true), (true, false, true), (true, true, false)] {
-                try expect(!shared.revalidate(clear: clear, focused: focused, eligible: eligible, at: uptime),
-                           "approval rechecks visibility, focus and eligibility")
-                try expect(!shared.update(focused: true, at: uptime), "failed recheck relocks all approval choices")
-                uptime += 0.5
-                try expect(shared.update(focused: true, at: uptime), "approval can be checked again after refocusing")
-            }
-        }
-    }
-
     private func activationPolicy() throws {
         var setCalled = false
         try requireAccessoryPolicy(current: { .accessory }, set: { _ in
@@ -2467,7 +2197,7 @@ final class SelfTest {
                    "macOS 14+ uses Screen & System Audio Recording label")
     }
 
-    private func authorizationOptions() throws {
+    private func locales() throws {
         for (tag, locale) in [
             ("zh-CN", HelperLocale.zhHans), ("zh-SG", .zhHans), ("zh-Hans-CN", .zhHans), ("zh", .zhHans),
             ("zh-TW", .zhHant), ("zh-HK", .zhHant), ("zh-MO", .zhHant), ("ZH-hANT-TW", .zhHant),
@@ -2486,363 +2216,6 @@ final class SelfTest {
                 try expect(!locale[text].isEmpty, "\(locale.rawValue) translates \(text)")
             }
         }
-        try expect(sanitizeLabel("  Desk\u{0000}\u{0007}\n\t  \u{202E}\u{2066}\u{061C}取引\u{200F}\u{2069}  ") == "Desk 取引",
-                   "remove control and bidi scalars and collapse whitespace")
-        try expect(sanitizeLabel(String(repeating: "界", count: 70)) == String(repeating: "界", count: 64),
-                   "labels are limited to 64 characters")
-        try expect(sanitizeLabel(" \t\n\u{202E}\u{200B}\u{0301}") == nil, "invisible labels are rejected")
-        try expect(sanitizeLabel(String(repeating: "x", count: 63) + " a") == String(repeating: "x", count: 63),
-                   "clipping leaves no trailing space")
-        let combining = try require(sanitizeLabel("a" + String(repeating: "\u{0301}", count: 300)), "combining label")
-        try expect(combining.unicodeScalars.count == 256 && sanitizeLabel(combining) == combining,
-                   "a single grapheme has bounded storage and idempotent sanitation")
-
-        let encoded = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
-        let key = try ControllerKey(encoded)
-        try expect(key.fingerprint == "21FE-31DF-A154-A261-626B-F854-046F-D227" && ControllerKey.validFingerprint(key.fingerprint),
-                   "fingerprint matches the first 16 SHA-256 bytes")
-        try expect(try ControllerKey(encoded).fingerprint == key.fingerprint, "fingerprinting is deterministic")
-        for malformed in ["21FE-31DF-A154", key.fingerprint.lowercased(), String(key.fingerprint.dropLast()),
-                          key.fingerprint.replacingOccurrences(of: "D227", with: "ZZZZ"),
-                          key.fingerprint.replacingOccurrences(of: "-", with: "")] {
-            try expect(!ControllerKey.validFingerprint(malformed), "fingerprint syntax rejects \(malformed)")
-        }
-        for encoded in [
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            "JuiVj8KyJ7BFw/SJ8u+Y8NXfrAXTxjM5sTgCiG1T/IU=", "xxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=",
-            "7P///////////////////////////////////////38=", "7f///////////////////////////////////////38=",
-        ] {
-            try rejects("invalid_request") { _ = try ControllerKey(encoded) }
-        }
-        try expect(ConsentMode.sessionOnly.choices == [.deny, .allowSession], "session-only choices")
-        try expect(ConsentMode.persistentOnly.choices == [.deny, .allowPersistent], "persistent-only choices")
-        try expect(ConsentMode.sessionOrPersistent.choices == [.deny, .allowSession, .allowPersistent],
-                   "both approval choices follow deny")
-
-        let host = ProcessIdentity(pid: 456, uid: 501, seconds: 1, microseconds: 0, executable: "/opt/Example/Rome",
-                                   generation: ProcessGeneration(uniqueID: 1, idVersion: 0))
-        let signing = Peer.SigningSummary(identifier: "com.example.rome", teamID: "ABCDEFG123", isAdHoc: false)
-        for locale in HelperLocale.allCases {
-            let claim = ControllerClaim(key: key, label: "Controller", scope: .remote)
-            let prompt = ConsentPrompt(locale: locale, mode: .sessionOrPersistent,
-                                       controller: claim, host: host, signingSummary: signing, deadline: .now())
-            try expect(prompt.claimedSource == claim.label, "the consent identifies the proven controller's display claim")
-            try expect(prompt.accessText == locale[.access] &&
-                       prompt.persistentNotice?.contains(locale[.persistentAccess]) == true &&
-                       prompt.persistentNotice?.contains(locale[.remoteRisk]) == true &&
-                       !prompt.accessText.contains(host.executable) && !prompt.accessText.contains(claim.label),
-                       "the system explanation stays distinct from the declared source and audit fields")
-            let fingerprint = [locale.keyFingerprint("21FE-31DF-A154-A261"),
-                               locale.keyFingerprint("626B-F854-046F-D227")].joined(separator: "\n")
-            try expect(prompt.fingerprintLines == fingerprint, "consent displays all 128 fingerprint bits across two lines")
-            try expect(prompt.verifiedExecutable == host.executable && prompt.verifiedSigningIdentifier == signing.identifier &&
-                       prompt.verifiedTeam == "ABCDEFG123",
-                       "full verified identity and fingerprint are directly available in \(locale.rawValue)")
-        }
-        let unsigned = ConsentPrompt(locale: .en, mode: .sessionOnly,
-                                     controller: nil, host: host, signingSummary: nil, deadline: .now())
-        try expect(unsigned.accessText == HelperLocale.en[.access] && unsigned.fingerprintLines == nil &&
-                   unsigned.claimedSource == nil, "consent without a controller omits both the claim and the fingerprint")
-        try expect(unsigned.verifiedExecutable == host.executable &&
-                   unsigned.verifiedSigningIdentifier == unsigned.locale[.signingUnavailable] && unsigned.verifiedTeam == unsigned.locale[.noTeamID],
-                   "missing signing metadata is visible without inventing a signer")
-        try expect(auditDisplayValue("/tmp/Desk\n\u{202E}App") == "/tmp/Desk\\u{a}\\u{202e}App" &&
-                   auditDisplayValue("/tmp/Desk\\u{a}") == "/tmp/Desk\\\\u{a}",
-                   "audit fields visibly distinguish controls from literal escape sequences")
-        let longPath = "/opt/" + String(repeating: "very-long-install-directory/", count: 8) + "bin/node"
-        let longHost = ProcessIdentity(pid: host.pid, uid: host.uid, seconds: host.seconds, microseconds: host.microseconds,
-                                       executable: longPath, generation: host.generation)
-        let adHoc = Peer.SigningSummary(identifier: "node", teamID: nil, isAdHoc: true)
-        let local = ConsentPrompt(locale: .zhHans, mode: .persistentOnly,
-                                  controller: ControllerClaim(key: key, label: "Controller", scope: .local),
-                                  host: longHost, signingSummary: adHoc, deadline: .now())
-        try expect(local.persistentNotice == local.locale[.localRisk] && local.fingerprintLines != nil,
-                   "persistent-only consent displays the local-key risk and fingerprint")
-        try expect(local.verifiedExecutable == longPath && local.verifiedTeam == local.locale[.adHoc],
-                   "consent preserves the full long path and distinguishes ad hoc signing")
-        let translations: [(HelperLocale, String, String)] = [
-            (.en, "Claimed by requester", "Always Allow This Source"),
-            (.zhHans, "请求方声称", "总是允许该来源"),
-            (.zhHant, "請求方聲稱", "一律允許此來源"),
-            (.ja, "要求元の申告", "この接続元を常に許可"),
-        ]
-        for (locale, claimed, approval) in translations {
-            try expect(locale[.claimedSource] == claimed &&
-                       locale[ConsentDecision.allowPersistent.buttonTitle] == approval,
-                       "consent separates the display claim from approval in \(locale.rawValue)")
-        }
-
-        func claimedSource(_ options: [String: Any]) throws -> String? {
-            try Hello(JSONSerialization.data(withJSONObject: ["params": options]), preferred: []).controller?.label
-        }
-        try expect(try claimedSource(["source": "Rome Desktop"]) == nil && claimedSource(["source": 42]) == nil,
-                   "legacy source fields never name an unauthenticated requester")
-        for mode in [ConsentMode.sessionOnly, .persistentOnly, .sessionOrPersistent] {
-            let label = try claimedSource(["consentMode": mode.rawValue,
-                                           "controller": ["label": " Rome\n\u{202E} App ", "publicKey": encoded, "scope": "local"],
-                                           "source": "Rome Desktop"])
-            try expect(label == "Rome App", "only the sanitized controller label supplies a display claim in \(mode.rawValue)")
-        }
-
-        let privateKey = Curve25519.Signing.PrivateKey()
-        let claim = ControllerClaim(key: try ControllerKey(privateKey.publicKey.rawRepresentation.base64EncodedString()),
-                                    label: "Controller", scope: .remote)
-        let start = DispatchTime(uptimeNanoseconds: 1)
-        let challenge = ControllerChallenge(instance: "instance", helper: 123, host: 456, controller: claim,
-                                            mode: .sessionOnly, now: start)
-        let message = Data(["rome-computer-use-auth-v1", "instance", "123", "456", challenge.base64,
-                            claim.key.base64, "remote", "session_only"].joined(separator: "\n").utf8)
-        let signature = try privateKey.signature(for: message).base64EncodedString()
-        try expect(challenge.verifies(signature, now: start + .seconds(59)), "proof works before expiration")
-        try expect(!challenge.verifies(signature, now: start + .seconds(60)), "proof expires at the deadline")
-    }
-
-    private func cloudCertificates() throws {
-        let certs = RomeCloudTrust.fixtures
-        func cert(_ name: String) throws -> String { try require(certs[name], "certificate fixture " + name) }
-        let key = try ControllerKey("11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=")
-        let roots = try [cert("rootA"), cert("rootB")]
-        let direct = try cert("direct")
-        let intermediate = try cert("intermediate")
-        let chained = try cert("chained")
-        let date = SelfTest.certificateDate
-        func verify(_ chain: [String], _ pins: [String], at time: Date = date) throws -> OriginCertificate {
-            try RomeCloudTrust(roots: pins, verifyDate: time).verify(chain, key: key)
-        }
-        let proof = try verify([direct], roots)
-        try expect(proof.origin == .romeCloud && proof.digest.count == 64, "direct leaf binds Rome Cloud and its digest")
-        try expect(try verify([chained, intermediate], roots).origin == .romeCloud, "rotated root verifies the intermediate")
-        let rotation = try [chained, intermediate, cert("crossSignedRootB")]
-        try expect(try verify(rotation, [roots[0]]).origin == .romeCloud, "the old pin verifies the cross-signed root")
-        try expect(try verify(rotation, roots).origin == .romeCloud, "both pins allow the shorter path to the new root")
-        try rejects("invalid_certificate") { _ = try verify([chained], roots) }
-        let path = try [chained, intermediate, roots[1]].map { encoded in
-            let der = try require(Data(base64Encoded: encoded), "path fixture DER")
-            return try require(SecCertificateCreateWithData(nil, der as CFData), "path fixture certificate")
-        }
-        try expect(!RomeCloudTrust.accepts(path: path, supplied: [path[0]], anchors: [path[2]]),
-                   "an evaluated path cannot borrow its intermediate from the Keychain")
-        try rejects("invalid_certificate") { _ = try verify([direct], [direct]) }
-        try rejects("invalid_certificate") { _ = try verify([cert("longLived")], roots) }
-        try rejects("invalid_certificate") { _ = try SelfTest.cloudTrust(trustFixtureRoots: false).verify([direct], key: key) }
-        try expect(try verify([cert("yearBoundary")], roots, at: Date(timeIntervalSince1970: 2_524_564_800)).origin == .romeCloud,
-                   "leaf validity can span UTCTime and GeneralizedTime")
-        func time(_ tag: UInt8, _ value: String) -> Data { Data([tag, UInt8(value.utf8.count)] + value.utf8) }
-        let start = time(0x17, "270115000000Z")
-        for end in [start, time(0x17, "270114235959Z"), time(0x17, "270122000001Z"), time(0x17, "2701150100Z"),
-                    time(0x17, "270115010000+0100"), time(0x17, "270115006000Z"), time(0x17, "27011501000xZ"),
-                    time(0x18, "20270230000000Z"), time(0x18, "20270115010000.0Z"), time(0x16, "270115010000Z")] {
-            try rejects("invalid_certificate") { try RomeCloudTrust.checkValidity(start + end) }
-        }
-        try RomeCloudTrust.checkValidity(time(0x17, "500101000000Z") + time(0x18, "19500102000000Z"))
-        try rejects("invalid_certificate") { _ = try verify([chained, intermediate], [roots[0]]) }
-        try rejects("invalid_certificate") { _ = try verify([direct], []) }
-        try rejects("invalid_certificate") { _ = try verify([direct], roots, at: Date(timeIntervalSince1970: 1_500_000_000)) }
-        try rejects("invalid_certificate") { _ = try verify([cert("expired")], roots) }
-        let random = try ControllerKey(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
-        try rejects("invalid_certificate") { _ = try RomeCloudTrust(roots: roots, verifyDate: date).verify([direct], key: random) }
-        let foreign = try [cert("foreignLeaf"), cert("foreignRoot")]
-        for chain in [foreign, [try cert("caLeaf")], [try cert("missingSAN")], [try cert("wrongSAN")],
-                      [direct, intermediate], [direct, direct, direct, direct, direct], [], [""], ["AAAA"],
-                      [Data(repeating: 1, count: 16_385).base64EncodedString()]] {
-            try rejects("invalid_certificate") { _ = try verify(chain, roots) }
-        }
-        var damaged = try require(Data(base64Encoded: direct), "leaf DER")
-        damaged[damaged.count - 1] ^= 1
-        try rejects("invalid_certificate") { _ = try verify([damaged.base64EncodedString()], roots) }
-
-        let certified = CertifiedController(leaf: proof, nodeId: "target-node", peerId: "requesting-peer")
-        let host = try ProcessIdentity.read(getpid())
-        try MainActor.assumeIsolated {
-            try statusMenuSources(key: key, proof: certified, host: host)
-            @MainActor func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-            for (locale, title) in [(HelperLocale.en, "Verified source"), (.zhHans, "已验证来源"),
-                                    (.zhHant, "已驗證來源"), (.ja, "確認済みの接続元")] {
-                for certificate in [nil, certified] {
-                    let controller = ControllerClaim(key: key, label: "Untrusted label", scope: .remote, certified: certificate)
-                    let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
-                                               host: host, signingSummary: nil, deadline: .now())
-                    func chatScope(_ id: String) throws -> ConsentScope {
-                        let data = try JSONSerialization.data(withJSONObject: [
-                            "scopeId": id, "instanceId": "instance-a",
-                            "chatName": "Design\n\u{202E}\u{01} " + String(repeating: "x", count: 75),
-                            "instanceName": "  Rome\u{202E}  CLOUD ",
-                        ])
-                        return try JSONDecoder().decode(ConsentScope.self, from: data)
-                    }
-                    var scoped = prompt
-                    scoped.scope = try chatScope("first-sharedid")
-                    let rows = scoped.scope!.claimedRows(locale)
-                    try expect(rows != chatScope("other-sharedid").claimedRows(locale),
-                               "same-name chats with the same ID suffix have distinct claimed rows")
-                    for instance in [["instanceName": " rome cloud "], ["instanceName": "\u{202E}"], ["instanceId": ""]] {
-                        let data = try JSONSerialization.data(withJSONObject: ["scopeId": "chat-a"].merging(instance) { $1 })
-                        try expect(JSONDecoder().decode(ConsentScope.self, from: data).claimedRows(locale).count == 1,
-                                   "an instance claim with nothing left to show omits its row")
-                    }
-                    let chat = locale.sourceLabel("Design " + String(repeating: "x", count: 57))
-                    try expect(rows.count == 2 && rows[0] == String(format: locale[.claimedChat], chat + " · #19e1c3d8") &&
-                               rows[1] == String(format: locale[.claimedInstance], "#69856ec0"),
-                               "claimed names are localized, bounded and stripped of controls, direction overrides and the reserved source")
-                    let menu = DesktopSession(admission: Admission(), store: MemoryKeychainItems().store)
-                        .makeStatusMenu(SessionAuthorization(prompt: scoped))
-                    let views = descendants(ConsentAccessory(prompt: scoped).view)
-                    for row in rows + [locale[.claimedNote]] {
-                        try expect(views.contains { ($0 as? NSTextField)?.stringValue == row } &&
-                                   menu.items.contains { $0.title == row }, "consent and the menu show the same claimed identity and note")
-                    }
-                    try expect(!descendants(ConsentAccessory(prompt: prompt).view).contains {
-                        ($0 as? NSTextField)?.stringValue == locale[.claimedNote]
-                    }, "legacy consent omits the requester note")
-                    let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
-                    let icons = views.compactMap { ($0 as? NSImageView)?.image }
-                    try expect(text.contains(prompt.fingerprintLines!), "both dialogs render the key fingerprint")
-                    try expect(text.contains(title + ": Rome Cloud") == (certificate != nil), "localized authoritative source row")
-                    try expect(text.contains { $0.contains("Untrusted label") && $0.contains(locale[.claimedSource]) } == (certificate == nil),
-                               "only the unverified dialog shows the controller label")
-                    try expect(icons.count == (certificate == nil ? 1 : 2), "verified source renders its seal")
-                }
-                for label in ["Rome Cloud", "  rome   cloud  "] {
-                    let controller = ControllerClaim(key: key, label: label, scope: .remote)
-                    let prompt = ConsentPrompt(locale: locale, mode: .sessionOnly, controller: controller,
-                                               host: host, signingSummary: nil, deadline: .now())
-                    let views = descendants(ConsentAccessory(prompt: prompt).view)
-                    let text = views.compactMap { ($0 as? NSTextField)?.stringValue }
-                    try expect(prompt.claimedSource == nil && !text.contains { $0.contains(locale[.claimedSource]) || $0.contains("Rome Cloud") },
-                               "unverified consent omits a claim to the reserved name")
-                    try expect(text.contains(prompt.fingerprintLines!) && views.compactMap { ($0 as? NSImageView)?.image }.count == 1,
-                               "unverified consent keeps the fingerprint and omits the seal")
-                }
-            }
-        }
-    }
-
-    @MainActor private func statusMenuSources(key: ControllerKey, proof: CertifiedController, host: ProcessIdentity) throws {
-        let translations: [(HelperLocale, String, String)] = [
-            (.en, "Verified Source", "Unverified Source"), (.zhHans, "已验证来源", "未验证来源"),
-            (.zhHant, "已驗證來源", "未驗證來源"), (.ja, "確認済みの接続元", "未確認の接続元"),
-        ]
-        for (locale, verified, unverified) in translations {
-            let store = MemoryKeychainItems().store
-            func session(_ label: String, _ certificate: CertifiedController?, _ decision: ConsentDecision) throws -> SessionAuthorization {
-                let claim = ControllerClaim(key: key, label: label, scope: .remote, certified: certificate)
-                let prompt = ConsentPrompt(locale: locale, mode: .sessionOrPersistent, controller: claim,
-                                           host: host, signingSummary: nil, deadline: .now() + .seconds(60))
-                return try authorize(prompt, store: store, consent: { _, _ in decision }, canContinue: { true })
-            }
-            func checkMenu(_ authorization: SessionAuthorization, source: String, label: String = "Rome Cloud",
-                           excluding otherLabel: String = "Fake Label") throws {
-                let desktop = DesktopSession(admission: Admission(), store: store)
-                let menu = desktop.makeStatusMenu(authorization)
-                desktop.menuNeedsUpdate(menu)
-                let name = locale.sourceLabel(label)
-                let fingerprint = locale.keyFingerprint(key.fingerprint)
-                let active = try require(menu.items.first?.title, "active source menu item")
-                let revoke = try require(menu.items.first { $0.action == NSSelectorFromString("revokeCurrent") }?.title,
-                                         "revoke current source menu item")
-                try expect(authorization.result["label"] as? String == label, "\(locale) authorization returns the displayed label")
-                try expect(active.hasPrefix(source) && active.contains(name), "\(locale) active source shows its verification status")
-                try expect(menu.items.contains { $0.title == fingerprint }, "\(locale) active source shows the entire fingerprint")
-                try expect(revoke.contains(active) && revoke.contains(fingerprint), "\(locale) revoke identifies the same source and key")
-                try expect(!menu.items.contains { $0.title.contains(otherLabel) }, "\(locale) menu omits the hostile label")
-            }
-            let desk = try session("Desk Controller", nil, .allowPersistent)
-            try expect(desk.enrolled, "the user enrolled the unverified controller")
-            try checkMenu(session("Rome Cloud", nil, .deny), source: unverified, label: "Desk Controller", excluding: "Rome Cloud")
-            try store.revokeAll()
-            let fallback = URL(fileURLWithPath: host.executable).lastPathComponent
-            for label in ["Rome Cloud", "  rome   cloud  "] {
-                try checkMenu(session(label, nil, .allowPersistent), source: unverified, label: fallback, excluding: "Rome Cloud")
-                try store.revokeAll()
-            }
-            let enrolled = try session("Fake Label", proof, .allowPersistent)
-            try expect(enrolled.enrolled && (try store.lookup(publicKey: key.base64))?.label == "Rome Cloud",
-                       "verified enrollment stores the source shown at consent")
-            try checkMenu(enrolled, source: verified)
-            let reused = try session("Rome Cloud", nil, .deny)
-            try expect(reused.persistent != nil && !reused.enrolled, "the unverified session reuses the enrolled key")
-            try checkMenu(reused, source: unverified, label: fallback, excluding: "Rome Cloud")
-            try store.enroll(TrustedKeyRecord(key: key, label: "Fake Label", scope: .remote))
-            try checkMenu(session("Fake Label", proof, .deny), source: verified)
-        }
-    }
-
-    private func trustedKeyStorage() throws {
-        func key() throws -> ControllerKey {
-            try ControllerKey(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
-        }
-        let first = try key()
-        let other = try key()
-        let remote = TrustedKeyRecord(key: first, label: "Remote", scope: .remote)
-        let local = TrustedKeyRecord(key: first, label: "Local", scope: .local)
-        let unrelated = TrustedKeyRecord(key: other, label: "Other", scope: .remote)
-        let items = MemoryKeychainItems()
-        let store = items.store
-
-        try expect(try store.list().isEmpty && store.lookup(publicKey: first.base64) == nil, "empty service and missing account")
-        try store.enroll(remote)
-        try store.enroll(unrelated)
-        let beforeLookup = items.calls.count
-        try expect(try store.lookup(publicKey: first.base64) == remote, "lookup returns one account's JSON record")
-        try expect(Array(items.calls.dropFirst(beforeLookup)) == [.copy(first.base64)], "lookup issues one account-scoped read")
-        try store.enroll(local)
-        try expect(Array(items.calls.suffix(2)) == [.add(first.base64), .update(first.base64)],
-                   "duplicate enrollment updates the existing account")
-        try expect(try store.lookup(publicKey: first.base64) == local && store.lookup(publicKey: other.base64) == unrelated,
-                   "scope replacement leaves the other key intact")
-
-        items.seed(account: "v1", data: try JSONEncoder().encode([remote]))
-        items.seed(account: try key().base64, data: try JSONEncoder().encode(unrelated))
-        try expect(try store.list().count == 2, "the list skips legacy or mismatched records")
-        try store.revoke(fingerprint: local.fingerprint)
-        try expect(items.calls.last == .delete(first.base64), "fingerprint revocation deletes only its full-key account")
-        try store.revoke(fingerprint: local.fingerprint)
-        try store.revoke(.publicKey(first.base64))
-        try expect(try store.lookup(publicKey: first.base64) == nil && store.lookup(publicKey: other.base64) == unrelated,
-                   "revoking a missing grant is idempotent")
-
-        let beforeDelete = items.calls.count
-        try store.revokeAll()
-        try expect(Array(items.calls.dropFirst(beforeDelete)) == [.delete(nil)], "revoke-all uses one service-wide delete")
-        try expect(try store.list().isEmpty, "revoke-all clears every account")
-        try store.revokeAll()
-        try expect(items.calls.last == .delete(nil), "revoke-all on an empty service succeeds")
-
-        let missingEntitlement = KeychainTrustedKeyStore(accessGroup: nil, items: items)
-        let beforeMissingEntitlement = items.calls.count
-        try rejects("key_store_unavailable") { try missingEntitlement.revokeAll() }
-        try expect(items.calls.count == beforeMissingEntitlement, "a missing access group never uses a wildcard")
-        let readFailure = MemoryKeychainItems(copyError: errSecInteractionNotAllowed).store
-        try rejects("key_store_unavailable") { _ = try readFailure.lookup(publicKey: first.base64) }
-        try rejects("key_store_unavailable") { _ = try readFailure.list() }
-
-        let revokedDuringUpdate = MemoryKeychainItems(removeOnUpdate: true)
-        try revokedDuringUpdate.store.enroll(remote)
-        try rejects("key_store_unavailable") { try revokedDuringUpdate.store.enroll(local) }
-        try expect(try revokedDuringUpdate.store.lookup(publicKey: first.base64) == nil, "a revoked duplicate is never added again")
-
-        let deleteFailure = MemoryKeychainItems(deleteError: errSecNotAvailable).store
-        try deleteFailure.enroll(remote)
-        try rejects("key_store_unavailable") { _ = try manageKeys(["--revoke-key", remote.fingerprint], store: deleteFailure) }
-        try rejects("key_store_unavailable") { _ = try manageKeys(["--revoke-keys"], store: deleteFailure) }
-        let admission = Admission()
-        var feedback: String?
-        var admissionSealed = false
-        var terminatingAtFeedback = true
-        revokeTrustedKeys(admission: admission, persistent: true, remove: {
-            admissionSealed = admission.status()["stop"] as? String == "stop_confirmed"
-            try deleteFailure.revokeAll()
-        }, reportFailure: {
-            feedback = $0
-            terminatingAtFeedback = admission.terminating
-        })
-        try expect(admissionSealed && feedback == "key_store_unavailable" && !terminatingAtFeedback && !admission.terminating,
-                   "menu revocation seals admission and reports a failed delete without exiting")
-        try expect(try deleteFailure.lookup(publicKey: first.base64) == remote, "failed revocation leaves the grant in the store")
-        let successfulRevocation = Admission()
-        revokeTrustedKeys(admission: successfulRevocation, persistent: true, remove: { try store.revokeAll() },
-                          reportFailure: { feedback = $0 })
-        try expect(successfulRevocation.terminating, "a successful menu revocation ends the persistent session")
     }
 
     private func require<T>(_ value: T?, _ message: String) throws -> T {
@@ -2897,8 +2270,9 @@ final class SelfTest {
         try rejects("frame_limit") { _ = try Wire.lengths(Data([0, 0, 0, 1, 0, 128, 0, 1]), request: false) }
         try rejects("capture_limit") { _ = try Wire.Image(png: png, width: 2, height: 1) }
         try rejects("capture_limit") { _ = try Wire.Image(png: Data(count: Wire.imageLimit + 1), width: 1, height: 1) }
-        try rejects("capture_limit") { try Wire.Image.checkSize(2049, 1) }
-        try rejects("capture_limit") { try Wire.Image.checkSize(2048, 1537) }
+        try Wire.Image.checkSize(1568, 1568)
+        try rejects("capture_limit") { try Wire.Image.checkSize(1569, 1) }
+        try rejects("capture_limit") { try Wire.Image.checkSize(1, 1569) }
         try rejects("capture_limit") { try Wire.Image.checkSize(0, 1) }
         let request = try Wire.request(Data(#"{"v":1,"id":"a","method":"act","params":{"value":true}}"#.utf8))
         if case .checked(true) = request.params?.value { assertions += 1 }
@@ -2989,13 +2363,9 @@ final class SelfTest {
         try runServer(path, socket: socket, mode: .replaceSocket)
         try runServer(path, socket: socket, mode: .disconnect)
         try runServer(path, socket: socket, mode: .terminate)
-        try runServer(path, socket: socket, mode: .consentExpired)
-        try runServer(path, socket: socket, mode: .consentDenied)
-        try runServer(path, socket: socket, mode: .consentDisconnect)
-        try runServer(path, socket: socket, mode: .consentTerminate)
-        try runServer(path, socket: socket, mode: .consentStop)
+        try runServer(path, socket: socket, mode: .paused)
         try execConnection(path, executable: me.executable)
-        try controllerTransport(path)
+        try sessionTransport(path)
     }
 
     func cachedScreenHandoff(_ path: String) throws {
@@ -3278,20 +2648,6 @@ final class SelfTest {
         connection.flush()
     }
 
-    private final class ConsentProbe: @unchecked Sendable {
-        private let lock = NSLock()
-        private var received: [ConsentPrompt] = []
-
-        var prompts: [ConsentPrompt] { lock.withLock { received } }
-
-        func provider(_ decision: ConsentDecision) -> ConsentProvider {
-            { prompt, _ in
-                self.lock.withLock { self.received.append(prompt) }
-                return decision
-            }
-        }
-    }
-
     private func revokedHandoff(_ path: String, lostGrant: String, probeTimesOut: Bool = false,
                                 childDetectsRevocation: Bool = false) throws {
         try expect(mkdir(path, 0o700) == 0, "create the handoff revocation fixture")
@@ -3400,17 +2756,17 @@ final class SelfTest {
         }
     }
 
-    private func withControllerSocket(_ path: String, store: KeychainTrustedKeyStore, consent: @escaping ConsentProvider,
-                                      permissions: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
-                                      worker: DispatchQueue = DispatchQueue(label: "self-test.window"),
-                                      _ test: (Int32, Admission, SymmetricKey) throws -> Void) throws {
+    private func withSessionSocket(_ path: String,
+                                   permissions: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
+                                   worker: DispatchQueue = DispatchQueue(label: "self-test.window"),
+                                   _ test: (Int32, Admission, SymmetricKey) throws -> Void) throws {
         let listener = try Listener(state: StateDirectory(path))
         defer { listener.removeSocket() }
         let host = try ProcessIdentity.read(getpid())
         let key = SymmetricKey(size: .bits256)
         let admission = Admission()
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure("self-test: controller socket") }
+        guard fd >= 0 else { throw Failure("self-test: session socket") }
         let done = DispatchGroup()
         defer {
             _ = shutdown(fd, SHUT_RDWR)
@@ -3422,15 +2778,14 @@ final class SelfTest {
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         try expect(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 &&
                    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
-                   "controller fixture has a bounded read")
-        try expect(try socketAddress(path + "/helper.sock", { connect(fd, $0, $1) }) == 0, "connect controller socket")
-        let trust = try SelfTest.cloudTrust(trustFixtureRoots: true)
+                   "session fixture has a bounded read")
+        try expect(try socketAddress(path + "/helper.sock", { connect(fd, $0, $1) }) == 0, "connect session socket")
         done.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             defer { done.leave() }
             do {
                 try serve(listener: listener, host: host, handshake: Handshake(key: key, host: host.pid),
-                          admission: admission, desktop: nil, store: store, consent: consent, cloudTrust: trust, permissionChecks: permissions,
+                          admission: admission, desktop: nil, permissionChecks: permissions,
                           accessWatchdogInterval: accessWatchdogInterval, worker: worker)
             } catch {
                 _ = admission.stop((error as? Failure)?.code ?? "internal_error")
@@ -3438,20 +2793,10 @@ final class SelfTest {
         }
         try test(fd, admission, key)
         _ = shutdown(fd, SHUT_RDWR)
-        try expect(done.wait(timeout: .now() + .seconds(3)) == .success, "controller helper drains after disconnect")
+        try expect(done.wait(timeout: .now() + .seconds(3)) == .success, "session helper drains after disconnect")
     }
 
-    private func controllerTransport(_ path: String) throws {
-        let keychain = MemoryKeychainItems()
-        let store = keychain.store
-        let privateKey = Curve25519.Signing.PrivateKey()
-        let publicKey = privateKey.publicKey.rawRepresentation.base64EncodedString()
-        let fingerprint = try ControllerKey(publicKey).fingerprint
-        let controller = ["publicKey": publicKey, "label": "  Desk\n\u{202E} Controller  ", "scope": "remote"]
-        let mode = ConsentMode.sessionOrPersistent
-        var replay: String?
-        var priorChallenge: String?
-
+    private func sessionTransport(_ path: String) throws {
         func reply(_ fd: Int32, _ method: String) throws -> [String: Any] {
             let header = try readBytes(fd, count: 8)
             let (length, binary) = try Wire.lengths(header, request: false)
@@ -3466,19 +2811,19 @@ final class SelfTest {
         }
 
         func result(_ reply: [String: Any]) throws -> [String: Any] {
-            try expect(reply["ok"] as? Bool == true, "successful controller RPC")
-            return try require(reply["result"] as? [String: Any], "controller result")
+            try expect(reply["ok"] as? Bool == true, "successful session RPC")
+            return try require(reply["result"] as? [String: Any], "session result")
         }
 
         func failed(_ reply: [String: Any], _ code: String) throws {
             try expect(reply["ok"] as? Bool == false && (reply["error"] as? [String: String])?["code"] == code,
-                       "controller RPC fails with \(code)")
+                       "session RPC fails with \(code)")
         }
 
         func closed(_ fd: Int32, line: UInt = #line) throws {
             var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             var byte: UInt8 = 0
-            try expect(poll(&event, 1, 2_000) > 0 && recv(fd, &byte, 1, MSG_DONTWAIT) == 0, "controller socket closes at line \(line)")
+            try expect(poll(&event, 1, 2_000) > 0 && recv(fd, &byte, 1, MSG_DONTWAIT) == 0, "session socket closes at line \(line)")
         }
 
         func notice(_ fd: Int32, _ code: String) throws {
@@ -3508,41 +2853,6 @@ final class SelfTest {
             return reply
         }
 
-        func challenge(_ fd: Int32, _ key: SymmetricKey, _ consentMode: ConsentMode = .sessionOrPersistent,
-                       claim: [String: String]? = nil, includeAccess: Bool = false) throws -> [String: Any] {
-            let reply = try result(hello(fd, key, ["controller": claim ?? controller, "consentMode": consentMode.rawValue,
-                                                   "locale": "zh-CN", "includeAccess": includeAccess]))
-            let encoded = try require(reply["challenge"] as? String, "challenge")
-            try expect(reply["status"] as? String == "challenge_required" && reply["locale"] as? String == "zh-Hans",
-                       "hello requests proof of possession in the resolved locale")
-            try expect(Data(base64Encoded: encoded)?.count == 32 && encoded != priorChallenge &&
-                       reply["fingerprint"] as? String == fingerprint, "each challenge has 32 fresh bytes and a fingerprint")
-            priorChallenge = encoded
-            return reply
-        }
-
-        func sign(_ reply: [String: Any], mode: ConsentMode = .sessionOrPersistent, scope: String = "remote",
-                  signer: Curve25519.Signing.PrivateKey? = nil) throws -> Data {
-            let instance = try require(reply["instance"] as? String, "sign the helper instance")
-            let pid = try require(reply["helperPid"] as? pid_t, "sign the helper PID")
-            let nonce = try require(reply["challenge"] as? String, "sign the challenge")
-            let message = Data(["rome-computer-use-auth-v1", instance, String(pid), String(getpid()),
-                                nonce, publicKey, scope, mode.rawValue].joined(separator: "\n").utf8)
-            return try (signer ?? privateKey).signature(for: message)
-        }
-
-        func answer(_ fd: Int32, _ signature: Data) throws -> [String: Any] {
-            try rpc(fd, "authorize", ["signature": signature.base64EncodedString()])
-        }
-
-        func granted(_ reply: [String: Any], auth: String, enrolled: Bool, scope: String = "remote") throws {
-            let grant = try result(reply)
-            try expect(grant["auth"] as? String == auth && grant["enrolled"] as? Bool == enrolled &&
-                       grant["label"] as? String == "Desk Controller" && grant["scope"] as? String == scope &&
-                       grant["fingerprint"] as? String == fingerprint && grant["locale"] as? String == "zh-Hans",
-                       "controller grant records its source, scope and locale")
-        }
-
         final class Grants: @unchecked Sendable {
             let lock = NSLock()
             var missing = ["accessibility", "screen_recording"]
@@ -3567,11 +2877,7 @@ final class SelfTest {
         }, freshGrants: { nil }, openGuide: { _ in
             grants.lock.withLock { grants.opens += 1; return grants.opens > 1 }
         })
-        try withControllerSocket(path, store: store, consent: { _, _ in .deny }, permissions: permissions) { fd, _, key in
-            try failed(hello(fd, key, [:]), "consent_denied")
-        }
-        try expect(grants.lock.withLock { grants.opens == 0 && grants.checks == 0 }, "denial never probes TCC or opens the guide")
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: permissions) { fd, _, key in
+        try withSessionSocket(path, permissions: permissions) { fd, _, key in
             let grant = try result(hello(fd, key, ["includeAccess": true]))
             let first = try require(grant["access"] as? [String: Any], "initial permission snapshot")
             try expect(first["status"] as? String == "needs_system_permission" && first["revision"] as? Int == 1 &&
@@ -3593,8 +2899,7 @@ final class SelfTest {
         }
         for viaGuide in [true, false] {
             let worker = DispatchQueue(label: "self-test.revoked.window")
-            try withControllerSocket(path, store: store, consent: { _, _ in .allowSession },
-                                     permissions: permissions, accessWatchdogInterval: viaGuide ? .never : .seconds(1),
+            try withSessionSocket(path, permissions: permissions, accessWatchdogInterval: viaGuide ? .never : .seconds(1),
                                      worker: worker) { fd, admission, key in
                 let grant = try result(hello(fd, key, ["includeAccess": true]))
                 try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized", "start with both grants")
@@ -3632,7 +2937,7 @@ final class SelfTest {
         let allGranted = PermissionGrants(accessibility: true, screenRecording: true)
         let fresh = OSAllocatedUnfairLock<PermissionGrants?>(initialState: allGranted)
         let laggingChecks = PermissionChecks(missing: { [] }, freshGrants: { fresh.withLock { $0 } }, openGuide: { _ in true })
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: laggingChecks) { fd, _, key in
+        try withSessionSocket(path, permissions: laggingChecks) { fd, _, key in
             let grant = try result(hello(fd, key, ["includeAccess": true]))
             try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized",
                        "the direct session starts authorized")
@@ -3658,331 +2963,67 @@ final class SelfTest {
         }
         grants.lock.withLock { grants.missing = ["accessibility"] }
         let opensBeforeLegacy = grants.lock.withLock { grants.opens }
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: permissions) { fd, _, key in
+        try withSessionSocket(path, permissions: permissions) { fd, _, key in
             let grant = try result(hello(fd, key, [:]))
-            try expect(grant["access"] == nil, "legacy consent keeps its original reply")
+            try expect(grant["access"] == nil, "a session without includeAccess omits the access snapshot")
             try failed(rpc(fd, "open_permission_guide"), "method_unavailable")
             try failed(rpc(fd, "windows"), "desktop_disabled")
-            try expect(grants.lock.withLock { grants.opens == opensBeforeLegacy }, "legacy approval never opens the guide")
+            try expect(grants.lock.withLock { grants.opens == opensBeforeLegacy }, "a session without includeAccess never opens the guide")
         }
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, permissions: permissions) { fd, _, key in
+        try withSessionSocket(path, permissions: permissions) { fd, _, key in
             let grant = try result(hello(fd, key, ["includeAccess": true]))
             let first = try require(grant["access"] as? [String: Any], "initial permission snapshot")
             try expect(first["status"] as? String == "needs_system_permission" && first["guideOpened"] as? Bool == true,
                        "the handshake reports a successful first guide launch")
         }
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }) { fd, admission, key in
+        try withSessionSocket(path) { fd, admission, key in
             let grant = try result(hello(fd, key, ["includeAccess": true]))
             try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized", "host receives authorization")
             admission.terminate("console_unavailable")
-            try notice(fd, "cancel_requested")
             try notice(fd, "session_stopped")
             try closed(fd)
         }
         let worker = DispatchQueue(label: "self-test.busy-window")
-        try withControllerSocket(path, store: store, consent: { _, _ in .allowSession }, worker: worker) { fd, admission, key in
+        try withSessionSocket(path, worker: worker) { fd, admission, key in
             _ = try result(hello(fd, key, ["includeAccess": true]))
             try admission.begin()
             let release = DispatchSemaphore(value: 0)
             worker.async { release.wait(); admission.finish(hasBinding: false) }
             defer { release.signal() }
             admission.terminate("local_stop")
-            try notice(fd, "cancel_requested")
+            try notice(fd, "stopped")
             try expect(admission.status()["stop"] as? String == "cancel_requested", "host sees revocation while cleanup is blocked")
             release.signal()
             try notice(fd, "session_stopped")
             try closed(fd)
         }
-        let legacy = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: legacy.provider(.allowSession)) { fd, admission, key in
-            let grant = try result(hello(fd, key, ["locale": "ja-JP"]))
-            try expect(grant["auth"] as? String == "session" && grant["locale"] as? String == "ja" &&
-                       grant["challenge"] == nil, "hello without a controller directly grants a session")
+        try withSessionSocket(path) { fd, admission, key in
+            let grant = try result(hello(fd, key, ["locale": "ja-JP", "consentMode": "persistent_only", "source": "Desk"]))
+            try expect(grant["locale"] as? String == "ja" && grant["auth"] == nil && grant["challenge"] == nil,
+                       "hello starts a session at once and ignores fields of the old approval")
             admission.terminate("local_stop")
-            let header = try readBytes(fd, count: 8)
-            let (length, _) = try Wire.lengths(header, request: false)
-            let (reply, _) = try decode(header + readBytes(fd, count: length))
-            try expect(reply["id"] is NSNull && (reply["error"] as? [String: String])?["code"] == "session_stopped",
-                       "a local stop sends a terminal error before the socket closes")
+            try notice(fd, "stopped")
+            try notice(fd, "session_stopped")
             try closed(fd)
         }
-        try expect(legacy.prompts.count == 1 && legacy.prompts.first?.controller == nil &&
-                   legacy.prompts.first?.mode == .sessionOnly, "hello without a controller uses session-only consent")
-        try expect(try legacy.prompts.first?.host == ProcessIdentity.read(getpid()), "session consent receives the authenticated host")
-        let introduced = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: introduced.provider(.allowSession)) { fd, _, key in
-            let grant = try result(hello(fd, key, ["source": "Desk\n Helper"]))
-            try expect(grant["auth"] as? String == "session" && grant["label"] == nil,
-                       "an ignored legacy source preserves the session-only reply")
+        try withSessionSocket(path) { fd, admission, key in
+            let grant = try result(hello(fd, key, ["paused": true]))
+            try expect(grant["access"] == nil, "a paused helper reports no access")
+            for method in ["windows", "bind", "observe", "act", "unbind", "access_status", "open_permission_guide"] {
+                try failed(rpc(fd, method), "stopped")
+            }
+            admission.terminate("resumed")
+            try notice(fd, "resumed")
+            try closed(fd)
         }
-        try expect(introduced.prompts.first?.claimedSource == nil &&
-                   introduced.prompts.first?.label == legacy.prompts.first?.label,
-                   "an unauthenticated source cannot replace the authenticated host's display identity")
-
-        let invalid = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: invalid.provider(.allowSession)) { fd, _, key in
+        try withSessionSocket(path) { fd, _, key in
             try failed(hello(fd, key, [:], method: "handshake"), "authentication_failed")
             try closed(fd)
         }
-        for options: [String: Any] in [
-            ["consentMode": "persistent_only"], ["consentMode": "session_or_persistent"],
-            ["controller": controller, "consentMode": "always"], ["controller": NSNull()],
-            ["controller": controller, "consentMode": NSNull()], ["locale": 8],
-            ["controller": controller.merging(["publicKey": "AAAA"]) { _, new in new }],
-            ["controller": controller.merging(["scope": "other"]) { _, new in new }],
-            ["controller": controller.merging(["label": "\n\u{202E}"]) { _, new in new }],
-        ] {
-            try withControllerSocket(path, store: store, consent: invalid.provider(.allowPersistent)) { fd, _, key in
-                try failed(hello(fd, key, options), "invalid_request")
-                try closed(fd)
-            }
-        }
-        try expect(invalid.prompts.isEmpty && (try store.list()).isEmpty, "invalid hellos never prompt or enroll")
-
-        for chain: Any in [NSNull(), [], ["AAAA"], [try require(RomeCloudTrust.fixtures["direct"], "leaf for a different key")]] {
-            var claim: [String: Any] = controller
-            claim["nodeId"] = "target-node"
-            claim["peerId"] = "requesting-peer"
-            claim["certificateChain"] = chain
-            try withControllerSocket(path, store: store, consent: invalid.provider(.allowSession)) { fd, _, key in
-                try failed(hello(fd, key, ["controller": claim]), "invalid_certificate")
-                try closed(fd)
-            }
-        }
-        try expect(invalid.prompts.isEmpty, "invalid certificates close the socket before consent")
-
-        // RFC 8032 test vector 1 signs the transcript with the key named in the leaf SAN.
-        let seed = Data([0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
-                         0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60])
-        let signer = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
-        let certifiedKey = signer.publicKey.rawRepresentation.base64EncodedString()
-        let leaf = try require(RomeCloudTrust.fixtures["direct"], "certified controller leaf")
-        let digest = SHA256.hash(data: try require(Data(base64Encoded: leaf), "leaf DER")).map { String(format: "%02x", $0) }.joined()
-        let certified: [String: Any] = ["publicKey": certifiedKey, "label": "Cloud", "scope": "remote", "certificateChain": [leaf],
-                                         "nodeId": "target-node", "peerId": "requesting-peer"]
-        for (field, value): (String, Any?) in [("nodeId", nil), ("peerId", nil), ("nodeId", "node\n"), ("peerId", "a\rb"),
-                                              ("nodeId", ""), ("peerId", "a\u{7f}"), ("nodeId", String(repeating: "x", count: 129)),
-                                              ("peerId", "é"), ("scope", "local")] {
-            var claim = certified
-            claim[field] = value
-            try withControllerSocket(path, store: store, consent: invalid.provider(.allowSession)) { fd, _, key in
-                try failed(hello(fd, key, ["controller": claim]), "invalid_request")
-                try closed(fd)
-            }
-        }
-        let approved = ConsentProbe()
-        for changedField: Int? in [0, 8, 9, 10, 11, nil] {
-            try withControllerSocket(path, store: store, consent: approved.provider(.allowSession)) { fd, _, key in
-                let reply = try result(hello(fd, key, ["controller": certified]))
-                try expect(reply["authVersion"] as? Int == 2 && reply["nodeId"] as? String == "target-node" &&
-                           reply["peerId"] as? String == "requesting-peer", "v2 echoes both recipient IDs")
-                let instance = try require(reply["instance"] as? String, "v2 instance")
-                let nonce = try require(reply["challenge"] as? String, "v2 challenge")
-                var fields = ["rome-computer-use-auth-v2", instance, String(getpid()), String(getpid()), nonce, certifiedKey,
-                              "remote", "session_only", "rome_cloud", digest, "target-node", "requesting-peer"]
-                if let changedField { fields[changedField] += "x" }
-                let signature = try signer.signature(for: Data(fields.joined(separator: "\n").utf8))
-                let grant = try answer(fd, signature)
-                if changedField != nil {
-                    try failed(grant, "auth_failed")
-                    try closed(fd)
-                } else {
-                    try expect(try result(grant)["verifiedOrigin"] as? String == "rome_cloud", "v2 grants the verified source")
-                }
-            }
-        }
-        try expect(invalid.prompts.isEmpty && approved.prompts.count == 1, "only the matching v2 signature reaches consent")
-
-        let unavailable = KeychainTrustedKeyStore(accessGroup: nil, items: MemoryKeychainItems())
-        let once = ConsentProbe()
-        for mode in [ConsentMode.sessionOnly, .persistentOnly, .sessionOrPersistent] {
-            try withControllerSocket(path, store: unavailable, consent: once.provider(.allowSession)) { fd, _, key in
-                let pending = try challenge(fd, key, mode)
-                let reply = try answer(fd, sign(pending, mode: mode))
-                if mode == .sessionOnly { try granted(reply, auth: "session", enrolled: false) }
-                else { try failed(reply, "key_store_unavailable") }
-            }
-        }
-        try expect(once.prompts.map(\.mode) == [.sessionOnly], "only session consent works without a Keychain entitlement")
-
-        let denied = ConsentProbe()
-        for scenario in ["tampered", "wrong-key", "wrong-mode", "wrong-scope", "malformed"] {
-            try withControllerSocket(path, store: store, consent: denied.provider(.allowPersistent)) { fd, _, key in
-                let pending = try challenge(fd, key)
-                var signature: Data
-                switch scenario {
-                case "wrong-key": signature = try sign(pending, signer: .init())
-                case "wrong-mode": signature = try sign(pending, mode: .sessionOnly)
-                case "wrong-scope": signature = try sign(pending, scope: "local")
-                case "malformed": signature = Data(count: 63)
-                default:
-                    signature = try sign(pending)
-                    signature[0] ^= 1
-                    for method in ["windows", "bind", "unbind", "observe", "act", "input", "status", "access_status", "open_permission_guide", "cancel", "hello"] {
-                        try failed(rpc(fd, method), "auth_required")
-                    }
-                    try expect(denied.prompts.isEmpty, "preauthorization calls never prompt")
-                }
-                try failed(answer(fd, signature), "auth_failed")
-                try closed(fd)
-            }
-        }
-        try withControllerSocket(path, store: store, consent: denied.provider(.allowPersistent)) { fd, _, key in
-            _ = try challenge(fd, key)
-            try failed(rpc(fd, "authorize", ["signature": 1]), "auth_failed")
+        try withSessionSocket(path) { fd, _, key in
+            try failed(hello(fd, key, ["locale": 8]), "invalid_request")
             try closed(fd)
         }
-        try withControllerSocket(path, store: store, consent: denied.provider(.allowPersistent)) { fd, _, key in
-            _ = try challenge(fd, key)
-            try expect(try result(rpc(fd, "stop"))["stop"] as? String == "stop_confirmed", "pending authorization accepts stop")
-            try closed(fd)
-        }
-        try expect(denied.prompts.isEmpty && (try store.list()).isEmpty, "failed or stopped proofs never prompt or enroll")
-
-        let ephemeral = ConsentProbe()
-        for choice in [ConsentMode.sessionOnly, .sessionOrPersistent] {
-            try withControllerSocket(path, store: store, consent: ephemeral.provider(.allowSession)) { fd, _, key in
-                let pending = try challenge(fd, key, choice)
-                let signature = try sign(pending, mode: choice)
-                try granted(answer(fd, signature), auth: "session", enrolled: false)
-                try failed(rpc(fd, "windows"), "desktop_disabled")
-                try failed(answer(fd, signature), "auth_failed")
-                replay = signature.base64EncodedString()
-                try closed(fd)
-            }
-        }
-        try expect(ephemeral.prompts.map(\.mode) == [.sessionOnly, .sessionOrPersistent] && (try store.list()).isEmpty,
-                   "session approval never enrolls and a new connection prompts again")
-        try withControllerSocket(path, store: store, consent: denied.provider(.allowPersistent)) { fd, _, key in
-            _ = try challenge(fd, key)
-            try failed(rpc(fd, "authorize", ["signature": try require(replay, "previous signature")]), "auth_failed")
-            try closed(fd)
-        }
-        try expect(denied.prompts.isEmpty, "a proof replayed on a new connection never prompts")
-
-        let incompatible = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: incompatible.provider(.allowSession)) { fd, _, key in
-            let pending = try challenge(fd, key, .persistentOnly)
-            try failed(answer(fd, sign(pending, mode: .persistentOnly)), "consent_denied")
-            try closed(fd)
-        }
-        try expect(incompatible.prompts.first?.mode == .persistentOnly && (try store.list()).isEmpty,
-                   "a provider cannot return a choice missing from the dialog")
-
-        let enrollment = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: enrollment.provider(.allowPersistent), permissions: permissions) { fd, _, key in
-            let pending = try challenge(fd, key, .persistentOnly, includeAccess: true)
-            let reply = try answer(fd, sign(pending, mode: .persistentOnly))
-            try granted(reply, auth: "persistent", enrolled: true)
-            let access = try require(result(reply)["access"] as? [String: Any], "newly enrolled access")
-            try expect(access["guideOpened"] as? Bool == true, "interactive enrollment opens the guide")
-        }
-        let enrolled = try require(store.lookup(publicKey: publicKey), "saved record")
-        try expect(enrollment.prompts.count == 1 && enrolled.label == "Desk Controller" && enrolled.scope == .remote,
-                   "the first persistent approval stores the sanitized claim")
-        let summary = try require(manageKeys(["--list-keys"], store: store), "key list output")
-        let entries = try require(JSONSerialization.jsonObject(with: summary) as? [[String: Any]], "key list JSON")
-        try expect(entries.count == 1 && Set(entries[0].keys) == Set(["fingerprint", "label", "scope", "enrolledAt"]),
-                   "key list only exposes summary fields")
-        try rejects("invalid_request") { _ = try manageKeys(["--revoke-key", "invalid"], store: store) }
-        try rejects("invalid_request") { _ = try manageKeys(["--enroll-key", publicKey], store: store) }
-
-        for scoped in [false, true] {
-            let probe = ConsentProbe()
-            let before = keychain.calls
-            try withControllerSocket(path, store: store, consent: probe.provider(.deny)) { fd, _, key in
-                var options: [String: Any] = ["controller": controller, "consentMode": "session_only"]
-                if scoped {
-                    let info = try result(hello(fd, key, [:], method: "scope_info"))
-                    try expect(info["scopedConsent"] as? Bool == true && probe.prompts.isEmpty,
-                               "the helper negotiates scope before asking for consent")
-                    options["scope"] = ["scopeId": "chat-a", "chatName": "Planning"]
-                }
-                let pending = try result(hello(fd, key, options))
-                try failed(answer(fd, sign(pending, mode: .sessionOnly)), "consent_denied")
-            }
-            try expect(probe.prompts.count == 1 && keychain.calls == before,
-                       "session-only consent asks again without looking up an enrolled key")
-            try expect(probe.prompts.first?.scope?.scopeId == (scoped ? "chat-a" : nil),
-                       "the consent provider receives the original chat scope")
-        }
-
-        try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
-            _ = try result(hello(fd, key, [:], method: "scope_info"))
-            try failed(hello(fd, key, [:], method: "scope_info"), "authentication_failed")
-        }
-        let scope = ["scopeId": "chat-a"]
-        for options: [String: Any] in [
-            [:],
-            ["scope": scope, "consentMode": "persistent_only"],
-            ["scope": scope, "consentMode": "session_or_persistent"],
-            ["scope": ["scopeId": 1]],
-            ["scope": ["scopeId": "chat-a", "chatName": true] as [String: Any]],
-            ["scope": ["scopeId": "chat-a", "unknown": "value"]],
-            ["scope": ["scopeId": ""]],
-            ["scope": ["scopeId": " \t\n"]],
-        ] {
-            try withControllerSocket(path, store: store, consent: { _, _ in .deny }) { fd, _, key in
-                _ = try result(hello(fd, key, [:], method: "scope_info"))
-                let params: [String: Any] = ["controller": controller, "consentMode": "session_only"]
-                try failed(hello(fd, key, params.merging(options) { _, supplied in supplied }), "invalid_request")
-            }
-        }
-
-        let silent = ConsentProbe()
-        let opensBeforeReuse = grants.lock.withLock { grants.opens }
-        try withControllerSocket(path, store: store, consent: silent.provider(.deny), permissions: permissions) { fd, admission, key in
-            let renamed = controller.merging(["label": "Supplied display name"]) { _, new in new }
-            let pending = try challenge(fd, key, .sessionOrPersistent, claim: renamed, includeAccess: true)
-            let reply = try answer(fd, sign(pending, mode: .sessionOrPersistent))
-            try granted(reply, auth: "persistent", enrolled: false)
-            let access = try require(result(reply)["access"] as? [String: Any], "silent grant access")
-            try expect(access["status"] as? String == "needs_system_permission" && access["missing"] as? [String] == ["accessibility"]
-                       && access["guideOpened"] as? Bool == false, "silent Keychain reuse reports missing permissions")
-            let reopened = try result(rpc(fd, "open_permission_guide"))
-            try expect(reopened["guideOpened"] as? Bool == false && grants.lock.withLock { grants.opens == opensBeforeReuse },
-                       "the silent connection cannot launch or refocus the guide")
-            try expect(silent.prompts.isEmpty, "matching key and scope bypass the consent provider")
-            try expect(try store.list() == [enrolled], "using a matching key preserves its original label and timestamp")
-            _ = try manageKeys(["--revoke-key", fingerprint], store: store)
-            try closed(fd)
-            try expect(admission.status()["reason"] as? String == "key_revoked", "revoking the key stops an active persistent session")
-        }
-        let afterRevocation = ConsentProbe()
-        try withControllerSocket(path, store: store, consent: afterRevocation.provider(.deny)) { fd, _, key in
-            try failed(answer(fd, sign(challenge(fd, key))), "consent_denied")
-            try closed(fd)
-        }
-        try expect(afterRevocation.prompts.count == 1 && (try store.list()).isEmpty, "the revoked key prompts again")
-
-        let scopeChange = ConsentProbe()
-        let local = controller.merging(["scope": "local"]) { _, new in new }
-        try store.enroll(enrolled)
-        try withControllerSocket(path, store: store, consent: scopeChange.provider(.allowPersistent)) { fd, admission, key in
-            let pending = try challenge(fd, key, mode, claim: local)
-            try granted(answer(fd, sign(pending, scope: "local")), auth: "persistent", enrolled: true, scope: "local")
-            try expect(scopeChange.prompts.first?.controller?.scope == .local && (try store.list()).first?.scope == .local,
-                       "a scope change requires explicit approval and replaces the record")
-            _ = try manageKeys(["--revoke-keys"], store: store)
-            try closed(fd)
-            try expect(admission.status()["reason"] as? String == "key_revoked", "revoke all stops a persistent session")
-        }
-        try withControllerSocket(path, store: store, consent: afterRevocation.provider(.deny)) { fd, _, key in
-            try failed(answer(fd, sign(challenge(fd, key, mode, claim: local), scope: "local")), "consent_denied")
-            try closed(fd)
-        }
-        try expect(afterRevocation.prompts.count == 2 && (try store.list()).isEmpty, "all revoked keys require consent")
-
-        for _ in 0..<32 {
-            let rawKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
-            let other = try ControllerKey(rawKey.base64EncodedString())
-            try store.enroll(TrustedKeyRecord(key: other, label: "Other", scope: .local))
-        }
-        try withControllerSocket(path, store: store, consent: enrollment.provider(.allowPersistent)) { fd, _, key in
-            try failed(answer(fd, sign(challenge(fd, key))), "trusted_key_limit")
-            try closed(fd)
-        }
-        try expect(try store.list().count == 32, "a failed persistent write closes the session without changing the store")
     }
 
     private func execConnection(_ path: String, executable: String) throws {
@@ -4109,33 +3150,8 @@ final class SelfTest {
         try rejects("authentication_failed") { _ = try state.consumeBootstrap() }
     }
 
-    static func consentProvider(_ mode: String, path: String) throws -> ConsentProvider {
-        switch mode {
-        case "allow": return { _, _ in .allowSession }
-        case "deny": return { _, _ in .deny }
-        case "unexpected": return { _, _ in exit(99) }
-        case "wait":
-            return { _, canContinue in
-                if !FileManager.default.createFile(atPath: path + "/consent-waiting", contents: Data()) { return .deny }
-                while canContinue() { usleep(10_000) }
-                return .allowSession
-            }
-        default: throw Failure("self-test: invalid consent fixture")
-        }
-    }
-
     private enum Mode {
-        case wrongProof, localStop, replaceSocket, disconnect, terminate
-        case consentDenied, consentExpired, consentDisconnect, consentTerminate, consentStop
-
-        var provider: String {
-            switch self {
-            case .wrongProof: "unexpected"
-            case .consentDenied: "deny"
-            case .consentExpired, .consentDisconnect, .consentTerminate, .consentStop: "wait"
-            default: "allow"
-            }
-        }
+        case wrongProof, localStop, replaceSocket, disconnect, terminate, paused
     }
 
     private func runServer(_ path: String, socket: String, mode: Mode) throws {
@@ -4150,7 +3166,7 @@ final class SelfTest {
         let pidOutput = Pipe()
         child.executableURL = URL(fileURLWithPath: "/bin/sh")
         child.arguments = ["-c", #""$@" >/dev/null & server=$!; printf '%s\n' "$server"; exec >&-; wait "$server""#,
-                           "rome-native-test", host.executable, "--self-test-server", path, mode.provider]
+                           "rome-native-test", host.executable, "--self-test-server", path]
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = pidOutput
         try child.run()
@@ -4219,33 +3235,11 @@ final class SelfTest {
         let nonceText = nonce.base64EncodedString()
         let proof = mode == .wrongProof ? Data(count: 32) : mac(["host", String(host.pid), nonceText])
         try sendBytes(fd, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": [
-            "nonce": nonceText, "proof": proof.base64EncodedString(), "consentTimeoutMs": mode == .consentExpired ? 300 : 180_000,
+            "nonce": nonceText, "proof": proof.base64EncodedString(), "paused": mode == .paused,
         ]]))
-        if mode.provider == "wait" {
-            let marker = path + "/consent-waiting"
-            let deadline = DispatchTime.now() + .seconds(2)
-            while !FileManager.default.fileExists(atPath: marker), DispatchTime.now() < deadline { usleep(10_000) }
-            try expect(unlink(marker) == 0, "provider waits after authentication")
-            if mode == .consentDisconnect {
-                var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                try expect(poll(&event, 1, 5_100) == 0, "consent can outlast the five-second handshake deadline")
-                try expect(shutdown(fd, SHUT_WR) == 0, "disconnect while retaining the receive side")
-            } else if mode != .consentExpired {
-                try expect(kill(pid, mode == .consentStop ? SIGUSR1 : SIGTERM) == 0, "signal during consent")
-            }
-        }
         let reply = try response("hello")
         if mode == .wrongProof {
             try expect((reply["error"] as? [String: String])?["code"] == "authentication_failed", "refuse invalid proof")
-        } else if mode.provider != "allow" {
-            let expected = mode == .consentExpired ? "consent_expired" : mode == .consentDenied ? "consent_denied" : "cancelled"
-            try expect(reply["v"] as? Int == 1 && reply["ok"] as? Bool == false &&
-                       (reply["error"] as? [String: String])?["code"] == expected, "reject session after \(mode)")
-            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            var byte: UInt8 = 0
-            try expect(poll(&event, 1, 2_000) > 0 && recv(fd, &byte, 1, MSG_DONTWAIT) == 0,
-                       "consent denial seals and closes the session")
-            print("Consent denial and shutdown verified for \(mode).")
         } else {
             let result = reply["result"] as? [String: Any]
             guard let instance = result?["instance"] as? String, let proofString = result?["helperProof"] as? String,
@@ -4254,17 +3248,19 @@ final class SelfTest {
             try expect(proof == mac(["helper", String(host.pid), String(pid), nonceText, instance]), "helper proof")
             try expect(proof != mac(["host", String(host.pid), nonceText]), "proofs are role separated")
             for method in ["windows", "bind", "unbind", "observe", "act"] {
-                let disabled = try rpc(method)
-                try expect((disabled["error"] as? [String: String])?["code"] == "desktop_disabled",
-                           "test helper cannot contact desktop via \(method)")
+                let refused = try rpc(method)
+                try expect((refused["error"] as? [String: String])?["code"] == (mode == .paused ? "stopped" : "desktop_disabled"),
+                           "test helper refuses \(method) (\(mode))")
             }
             if mode == .localStop {
                 try expect(kill(pid, SIGUSR1) == 0, "send local stop signal")
-                let header = try readBytes(fd, count: 8)
-                let (length, _) = try Wire.lengths(header, request: false)
-                let (notice, _) = try decode(header + readBytes(fd, count: length))
-                try expect(notice["id"] is NSNull && (notice["error"] as? [String: String])?["code"] == "session_stopped",
-                           "local stop signals the host without a status request")
+                for code in ["stopped", "session_stopped"] {
+                    let header = try readBytes(fd, count: 8)
+                    let (length, _) = try Wire.lengths(header, request: false)
+                    let (notice, _) = try decode(header + readBytes(fd, count: length))
+                    try expect(notice["id"] is NSNull && (notice["error"] as? [String: String])?["code"] == code,
+                               "local stop sends \(code) without a status request")
+                }
             } else if mode == .terminate {
                 try expect(kill(pid, SIGTERM) == 0, "send terminate signal")
                 var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -4300,95 +3296,4 @@ final class SelfTest {
     }
 }
 
-final class MemoryKeychainItems: KeychainItems, @unchecked Sendable {
-    enum Call: Equatable {
-        case copy(String?), add(String), update(String), delete(String?)
-    }
-
-    private static let group = "TESTTEAMID.com.rome.computer-use"
-    // The lock covers the item data and operation log shared by server and test threads.
-    private let lock = NSLock()
-    private var records: [String: Data] = [:]
-    private var log: [Call] = []
-    private let copyError: OSStatus?
-    private let deleteError: OSStatus?
-    private let removeOnUpdate: Bool
-
-    init(copyError: OSStatus? = nil, deleteError: OSStatus? = nil, removeOnUpdate: Bool = false) {
-        self.copyError = copyError
-        self.deleteError = deleteError
-        self.removeOnUpdate = removeOnUpdate
-    }
-
-    var store: KeychainTrustedKeyStore { KeychainTrustedKeyStore(accessGroup: Self.group, items: self) }
-    var calls: [Call] { lock.withLock { log } }
-
-    func seed(account: String, data: Data) { lock.withLock { records[account] = data } }
-
-    private func scoped(_ query: [String: Any]) -> Bool {
-        query[kSecClass as String] as? String == kSecClassGenericPassword as String &&
-            query[kSecAttrService as String] as? String == "com.rome.computer-use.authorized-keys" &&
-            query[kSecAttrAccessGroup as String] as? String == Self.group &&
-            query[kSecUseDataProtectionKeychain as String] as? Bool == true &&
-            query[kSecAttrSynchronizable as String] as? Bool == false
-    }
-
-    func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
-        lock.withLock {
-            guard scoped(query), query[kSecReturnData as String] as? Bool == true else { return (errSecParam, nil) }
-            let account = query[kSecAttrAccount as String] as? String
-            log.append(.copy(account))
-            if let copyError { return (copyError, nil) }
-            if let account {
-                guard let data = records[account] else { return (errSecItemNotFound, nil) }
-                return (errSecSuccess, data)
-            }
-            guard query[kSecMatchLimit as String] as? String == kSecMatchLimitAll as String,
-                  query[kSecReturnAttributes as String] as? Bool == true else { return (errSecParam, nil) }
-            if records.isEmpty { return (errSecItemNotFound, nil) }
-            let entries: [[String: Any]] = records.map { account, data in
-                [kSecAttrAccount as String: account, kSecValueData as String: data]
-            }
-            return (errSecSuccess, entries)
-        }
-    }
-
-    func add(_ item: [String: Any]) -> OSStatus {
-        lock.withLock {
-            guard scoped(item), let account = item[kSecAttrAccount as String] as? String,
-                  let data = item[kSecValueData as String] as? Data,
-                  item[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
-            else { return errSecParam }
-            log.append(.add(account))
-            guard records[account] == nil else { return errSecDuplicateItem }
-            records[account] = data
-            return errSecSuccess
-        }
-    }
-
-    func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
-        lock.withLock {
-            guard scoped(query), let account = query[kSecAttrAccount as String] as? String,
-                  values.count == 1, let data = values[kSecValueData as String] as? Data else { return errSecParam }
-            log.append(.update(account))
-            if removeOnUpdate { records.removeValue(forKey: account) }
-            guard records[account] != nil else { return errSecItemNotFound }
-            records[account] = data
-            return errSecSuccess
-        }
-    }
-
-    func delete(_ query: [String: Any]) -> OSStatus {
-        lock.withLock {
-            guard scoped(query) else { return errSecParam }
-            let account = query[kSecAttrAccount as String] as? String
-            log.append(.delete(account))
-            if let deleteError { return deleteError }
-            if let account { return records.removeValue(forKey: account) == nil ? errSecItemNotFound : errSecSuccess }
-            guard !records.isEmpty else { return errSecItemNotFound }
-            records.removeAll()
-            return errSecSuccess
-        }
-    }
-}
 #endif

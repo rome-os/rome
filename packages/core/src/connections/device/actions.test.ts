@@ -91,10 +91,10 @@ describe("device actions", () => {
       ...context,
     });
 
-  it("reserves Computer Use for the scoped tool", async () => {
-    expect(await run(DEVICE_RUN_ACTION, { operation: "computer.cancel" })).toMatchObject({
+  it("directs Computer Use to rome-node in a shell", async () => {
+    expect(await run(DEVICE_RUN_ACTION, { operation: "computer.windows" })).toMatchObject({
       status: "error",
-      error: expect.stringContaining("system:use_computer"),
+      error: expect.stringContaining("rome-node device run"),
     });
     expect(calls).toEqual([]);
   });

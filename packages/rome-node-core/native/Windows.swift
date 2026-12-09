@@ -245,8 +245,8 @@ final class DesktopAccess: @unchecked Sendable {
     }
 
     static func visibleLayersClear(_ rows: [[String: Any]]?,
-                                   isWindowServer: (pid_t) -> Bool = ConsentOcclusion.isWindowServer,
-                                   executablePath: (pid_t) -> String? = ConsentOcclusion.executablePath,
+                                   isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
+                                   executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
                                    trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Bool {
         guard let rows, !rows.isEmpty else { return false }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
@@ -897,7 +897,7 @@ final class Windows: @unchecked Sendable {
                 }
             }
             try WindowInput.verifyStack(rows, target: row, point: point, refreshRows: Self.onScreen,
-                                        isWindowServer: ConsentOcclusion.isWindowServer,
+                                        isWindowServer: WindowServerRows.isWindowServer,
                                         windowHit: { point in
                 DispatchQueue.main.sync { DesktopAccess.windowHit(at: point) }
             })
@@ -962,7 +962,8 @@ final class Windows: @unchecked Sendable {
         let config = SCStreamConfiguration()
         let rect = filter.contentRect
         guard validBounds(rect) else { throw Failure("capture_limit") }
-        let scale = min(Double(filter.pointPixelScale), 2048 / rect.width, 1536 / rect.height)
+        let edge = Double(Wire.dimensionLimit)
+        let scale = min(Double(filter.pointPixelScale), edge / rect.width, edge / rect.height)
         guard scale.isFinite, scale > 0 else { throw Failure("capture_limit") }
         config.width = max(1, Int((rect.width * scale).rounded(.down)))
         config.height = max(1, Int((rect.height * scale).rounded(.down)))

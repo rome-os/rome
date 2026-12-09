@@ -49,9 +49,9 @@ async function listen(server: Server) {
   return address.port;
 }
 
-async function until(check: () => boolean) {
+async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 10_000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("Condition timed out");
     await delay(20);
   }
@@ -260,7 +260,7 @@ async function headlessHelper(root: string) {
     `
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -292,17 +292,33 @@ ComputerUseBridge.launch = (options) => launch({
     const png = Buffer.from(${JSON.stringify(png.toString("base64"))}, "base64");
     const window = { window: 9, title: "private-window-name", appName: "Fake", bundleName: "Fake", bundleId: "test.fake", bounds: [0, 0, 1, 1] };
     const tree = { ref: "ref", title: "private-ax-text", role: "AXWindow", actions: [], children: [] };
-    let stopped = false;
+    let paused = false;
     const server = createServer((socket) => {
       socket.on("close", () => server.close());
+      const notice = (code) => socket.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
       const decoder = new FrameDecoder(({ id, method, params }) => () => {
         let result;
         let body;
+        if (paused && method !== "hello") {
+          socket.write(encodeFrame({ v: 1, id, ok: false, error: { code: "stopped" } }));
+          return;
+        }
         switch (method) {
           case "hello": {
             const context = { secret: Buffer.from(bootstrap.secret, "hex"), nonce: Buffer.from(params.nonce, "base64"), hostPid: bootstrap.hostPid };
             if (!verifyProof(params.proof, context, "host")) throw new ComputerUseError("authentication_failed");
-            result = { instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", auth: "session", access: { status: "authorized", revision: 1 } };
+            paused = params.paused === true;
+            result = { instance, helperPid: process.pid, helperProof: createProof(context, "helper", process.pid, instance), locale: "en", ...(params.includeAccess && { access: { status: "authorized", revision: 1 } }) };
+            if (paused) {
+              // The person presses Resume once the test writes this file.
+              const resume = ${JSON.stringify(join(root, "resume"))};
+              const timer = setInterval(() => {
+                if (!existsSync(resume)) return;
+                clearInterval(timer);
+                notice("resumed");
+              }, 10);
+              socket.on("close", () => clearInterval(timer));
+            }
             break;
           }
           case "windows": result = { windows: [window] }; break;
@@ -317,11 +333,16 @@ ComputerUseBridge.launch = (options) => launch({
             break;
           }
           case "act": result = { binding, dispatched: true }; break;
-          case "cancel": stopped = true; result = { stop: "cancel_requested", reason: "session_stopped" }; break;
-          case "status": result = { instance, ...(stopped ? { stop: "stop_confirmed", reason: "session_stopped" } : { stop: "running" }) }; break;
           default: throw new Error(method);
         }
         socket.write(encodeFrame({ v: 1, id, ok: true, result }, body));
+        // The person presses Stop in the menu bar.
+        if (method === "act" && params.text === "press-stop") {
+          setTimeout(() => {
+            notice("stopped");
+            socket.end();
+          }, 50);
+        }
       });
       socket.on("data", (data) => decoder.push(data));
     });
@@ -337,7 +358,7 @@ ComputerUseBridge.launch = (options) => launch({
 }
 
 it.skipIf(process.platform === "win32")(
-  "serves Computer Use by default and transfers PNG over Gateway frames without desktop access",
+  "serves Computer Use with no approval and transfers PNG over Gateway frames without desktop access",
   async () => {
     const f = await fixture(true);
     const optInPath = join(f.root, "host-a", ".rome-computer-use", "opt-in.json");
@@ -357,21 +378,21 @@ it.skipIf(process.platform === "win32")(
           },
         ],
         usage: {
-          "computer.observe": expect.stringContaining("requires a binary request frame"),
+          "computer.observe": expect.stringContaining("--output FILE"),
           "computer.act": expect.stringContaining("actionId"),
         },
         actions: expect.arrayContaining([
-          "computer.request_access",
-          "computer.status",
           "computer.windows",
           "computer.bind",
           "computer.unbind",
           "computer.observe",
           "computer.act",
-          "computer.cancel",
         ]),
       },
     });
+    expect(JSON.parse(describe.stdout.toString()).result.actions).not.toContain(
+      "computer.request_access",
+    );
     await expect(access(optInPath)).rejects.toMatchObject({ code: "ENOENT" });
     const run = async (action: string, args: unknown = {}, flags: string[] = [], code = 0) => {
       const reply = await f.cli([
@@ -386,39 +407,13 @@ it.skipIf(process.platform === "win32")(
       expect(reply.code).toBe(code);
       return JSON.parse(reply.stdout.toString());
     };
-    expect(await run("windows", {}, [], 1)).toMatchObject({
-      error: { code: "consent_required" },
-    });
-    async function authorize() {
-      const access = await run("request_access");
-      expect(access).toMatchObject({
-        ok: true,
-        result: {
-          status: expect.stringMatching(/^(pending_consent|authorized)$/),
-          requestId: expect.any(String),
-        },
-      });
-      const requestId = access.result.requestId;
-      if (access.result.status !== "authorized") {
-        let authorized = false;
-        for (let i = 0; i < 50; i++) {
-          const current = await run("status", { requestId });
-          if (current.result?.status === "authorized") {
-            authorized = true;
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        expect(authorized).toBe(true);
-      }
-    }
-    await authorize();
+    // The first window call starts the helper. Nobody approves it.
+    expect(await run("windows")).toMatchObject({ result: { windows: [{ window: 9 }] } });
     expect(JSON.parse(await readFile(optInPath, "utf8"))).toMatchObject({
       version: 1,
       optedIn: true,
       source: "request_access",
     });
-    expect(await run("windows")).toMatchObject({ result: { windows: [{ window: 9 }] } });
     const {
       result: { binding },
     } = await run("bind", { window: 9 });
@@ -428,6 +423,9 @@ it.skipIf(process.platform === "win32")(
     });
     expect(await run("observe", { binding })).toMatchObject({
       result: { binding, tree: { title: "private-ax-text" } },
+    });
+    expect(await run("observe", { binding, screenshot: true }, [], 1)).toMatchObject({
+      error: { code: "screenshot_requires_binary" },
     });
     expect(
       await run("observe", { binding, screenshot: true }, ["--output", "window.png"]),
@@ -443,10 +441,25 @@ it.skipIf(process.platform === "win32")(
     const actionId = randomUUID();
     const act = { binding, actionId, action: "type_text", text: "private-input-text" };
     expect(await run("act", act)).toMatchObject({ result: { actionId, dispatched: true } });
-    expect(await run("cancel")).toMatchObject({ result: { stop: "cancel_requested" } });
-    expect(await run("cancel")).toMatchObject({ result: { stop: "stop_confirmed" } });
-    expect(await run("act", act, [], 1)).toMatchObject({ error: { code: "session_stopped" } });
-    const unavailable = await f.cli(["device", "run", f.deviceB, "computer.request_access"]);
+
+    // Stop on the Mac pauses Computer Use until the person presses Resume.
+    const stop = { binding, actionId: randomUUID(), action: "type_text", text: "press-stop" };
+    expect(await run("act", stop)).toMatchObject({ result: { dispatched: true } });
+    await until(async () => (await run("windows", {}, [], 1)).error?.code === "stopped");
+    expect(await run("bind", { window: 9 }, [], 1)).toMatchObject({
+      error: { code: "stopped", message: expect.stringContaining("Resume") },
+    });
+    const stopped = await f.cli(["device", "describe", f.deviceA]);
+    expect(JSON.parse(stopped.stdout.toString())).toMatchObject({
+      result: { capabilities: [{ id: "computer_use", state: "stopped" }] },
+    });
+    await writeFile(join(f.root, "resume"), "");
+    await until(
+      async () => (await f.cli(["device", "run", f.deviceA, "computer.windows"])).code === 0,
+    );
+    await rm(join(f.root, "resume"));
+
+    const unavailable = await f.cli(["device", "run", f.deviceB, "computer.windows"]);
     expect(unavailable.code).toBe(1);
     expect(JSON.parse(unavailable.stdout.toString())).toMatchObject({
       error: {
@@ -480,11 +493,11 @@ it.skipIf(process.platform === "win32")(
       audit.close();
       activity.close();
     }
+    // A new connection starts a new session on its next window call.
     await f.reconnect();
-    expect(await run("bind", { window: 9 }, [], 1)).toMatchObject({
-      error: { code: "consent_required" },
+    expect(await run("observe", { binding }, [], 1)).toMatchObject({
+      error: { code: "binding_not_found" },
     });
-    await authorize();
     const rebound = await run("bind", { window: 9 });
     expect(rebound.result.binding).not.toBe(binding);
     const stateDir = await readFile(join(f.root, "helper-state-path"), "utf8");

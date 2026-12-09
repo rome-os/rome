@@ -6,7 +6,6 @@ import { interactionResultKey } from "@/components/chat/chat-view";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { TranscriptEntry } from "@/components/chat/TranscriptEntry";
 import { ApprovalCard } from "../approval/ApprovalCard";
-import { ComputerAccessCard } from "../computer-access/ComputerAccessCard";
 import { AgentCallView } from "./AgentCallView";
 import { SystemInputView } from "./SystemInputView";
 import { AiToolsCard } from "./AiToolsCard";
@@ -342,10 +341,6 @@ export function renderSingleEntry(
           resolvedBy={block.resolvedBy}
           onResolved={onApprovalResolved ?? (() => {})}
         />
-      );
-    case "computer_access":
-      return (
-        <ComputerAccessCard key={key} part={block} sessionId={sessionId} messageId={messageId} />
       );
     case "task_chat":
       return <TaskChatEntry key={key} block={block} />;
