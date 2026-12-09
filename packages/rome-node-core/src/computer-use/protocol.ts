@@ -64,7 +64,8 @@ type ErrorCode =
   | "request_timeout"
   | "request_aborted"
   | "session_expired"
-  | "too_many_sessions";
+  | "too_many_sessions"
+  | "device_sessions_full";
 
 const wireErrors = new Set<unknown>(wireErrorCodes);
 

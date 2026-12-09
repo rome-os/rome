@@ -33,6 +33,8 @@ const unavailable: Record<string, string> = {
     "The Mac could not start this request in time. Try again when the other window calls finish.",
   helper_outdated:
     "The Mac is updating Computer Use while another chat still holds a window. Continue in chat and try again in a few minutes.",
+  device_sessions_full:
+    "Other chats are using this Mac's session slots. Continue in chat and try again later.",
   too_many_sessions: "Unbind a window you no longer need before opening another session.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
   output_too_large: "Observe a smaller part of the window or omit the screenshot.",

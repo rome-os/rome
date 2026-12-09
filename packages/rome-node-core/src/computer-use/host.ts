@@ -35,7 +35,7 @@ import {
 
 /** A session with no call for this long ends. A host with no session leaves the shared helper after it too. */
 const IDLE_MS = 3 * 60_000;
-const MAX_SESSIONS = 8;
+const MAX_SESSIONS_PER_OWNER = 8;
 const COLD_PROBE_WAIT_MS = 1500;
 const STARTUP_TIMEOUT_MS = 8000;
 const empty = new Uint8Array();
@@ -240,10 +240,21 @@ export class ComputerUseHost {
         return this.call(true, async (helper) => {
           const previousId = this.windowSessions.get(window);
           const previous = previousId ? this.sessions.get(previousId) : undefined;
-          if (!previous && this.sessions.size >= MAX_SESSIONS)
-            throw new ComputerUseError("too_many_sessions");
+          if (previous?.owner !== owner) {
+            const held = Array.from(this.sessions.values()).filter(
+              (session) => session.owner === owner,
+            );
+            if (held.length >= MAX_SESSIONS_PER_OWNER)
+              throw new ComputerUseError("too_many_sessions");
+          }
           // The helper revalidates the process and AX root even when the window number is known.
-          const bound = await helper.bridge.bind(window, { owner, onTimeout });
+          const bound = await helper.bridge
+            .bind(window, { owner, onTimeout })
+            .catch((cause: unknown) => {
+              if (errorCode(cause) === "busy")
+                throw new ComputerUseError("device_sessions_full", { cause });
+              throw cause;
+            });
           this.check(helper);
           if (previous && previousId) {
             if (previous.binding === bound.binding) {

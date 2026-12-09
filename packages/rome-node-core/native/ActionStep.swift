@@ -1,6 +1,10 @@
 import Foundation
 
-enum ScrollDirection: String, Decodable { case up, down, left, right }
+enum ScrollDirection: String, Decodable {
+    case up, down, left, right
+
+    var isHorizontal: Bool { self == .left || self == .right }
+}
 
 struct PageScroll {
     enum Target { case point(CGPoint), element(Int) }

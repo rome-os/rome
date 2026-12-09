@@ -1122,7 +1122,7 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 | Operation | Arguments and reply |
 | --- | --- |
 | `computer.windows` | An optional `application` filters the list. Each window has an ownership value of `free`, `mine` or `other`. |
-| `computer.bind` | `{window}` returns the session ID and window. Binding a window this chat holds returns the same session. |
+| `computer.bind` | `{window}` returns the session ID and window. Binding a window this chat holds returns the same session, even at the [chat or Mac session limit](design/computer-use.md#constraints). |
 | `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
 | `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the five-second limit. |
 | `computer.unbind` | `{session}` releases the window and returns `released: true`. |
@@ -1138,6 +1138,10 @@ Each step has a `type` and the fields for that type.
 | `scroll` | `direction, pages` and either `element` or a point `x, y` |
 | `drag` | Start point `x, y` and end point `toX, toY` |
 | `perform` | `element, action`, using an action the tree lists for that element |
+
+The helper targets the requested point or the center of the element's visible frame. It finds the nearest scroll area there for the requested direction. One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling. If the hit has no such area, the helper uses the visible frame of the window or popup.
+
+If accessibility reports no element at a point or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
 
 Core sets `ROME_CHAT_ID` for a chat's agent. The CLI sends it with each call.
 Calls without the variable share one caller per instance. Stopping a turn does

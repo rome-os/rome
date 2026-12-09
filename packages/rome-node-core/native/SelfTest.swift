@@ -26,6 +26,12 @@ final class SelfTest {
         try test.windowFocus()
         try test.transientWindowChecks()
         try test.popupSurfaces()
+        try test.scrollViewports()
+        try test.nestedScrollViewports()
+        try test.scrollHitFailures()
+        try test.scrollAttributeFailures()
+        try test.sheetScrollViewports()
+        try test.deviceSessionLimit()
         try test.bindings()
         try test.dockIdentity()
         try test.pointerMotion()
@@ -1008,6 +1014,200 @@ final class SelfTest {
         try expect(stopped.wait(timeout: .now() + .seconds(1)) == .success, "the current dispatch drains on stop")
     }
 
+    private func scrollViewports() throws {
+        let window = CGRect(x: 100, y: 80, width: 600, height: 800)
+        let panel = CGRect(x: 120, y: 140, width: 280, height: 200)
+        let clip = CGRect(x: 115, y: 132, width: 240, height: 160)
+        let row = CGRect(x: 120, y: 170, width: 220, height: 20)
+        let frames = ["window": window, "clip": clip, "panel": panel, "row": row, "content": window]
+        let parents = ["row": "panel", "panel": "clip", "clip": "content", "content": "window"]
+        let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
+                                   owns: { _ in true }, parent: { parents[$0] }, windowOf: { _ in "window" },
+                                   role: { _ in nil }, modal: { _ in false }, attached: [])
+        let point = CGPoint(x: row.minX + 1, y: row.midY)
+        func resolve(_ node: String, at point: CGPoint? = nil, areas: Set<String>) throws -> (CGPoint, CGSize) {
+            let target = point.map { PageScroll.Target.point(CGPoint(x: $0.x - window.minX, y: $0.y - window.minY)) } ?? .element(1)
+            return try WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, node) },
+                                                   hitAt: { _ in (.success, node) }, surfaceAt: { _, _ in (scope, window) },
+                                                   bounds: { frames[$0] }, scrollable: areas.contains)
+        }
+        let areas: Set<String> = ["panel", "content"]
+        let element = try resolve("row", areas: areas)
+        let hit = try resolve("row", at: point, areas: areas)
+        let expected = panel.intersection(clip).size
+        try expect(element.1 == expected && row.contains(element.0), "a row scrolls one visible page of its list")
+        try expect(hit.1 == expected && hit.0 == point, "a point in a panel scrolls one visible page of that panel")
+        try expect(hit.1 == element.1, "the point and element use the same nested scroll area")
+        try expect(try resolve("content", areas: ["content"]).1 == window.size &&
+                   resolve("content", at: point, areas: ["content"]).1 == window.size, "a whole-window region scrolls a full page")
+        try expect(try resolve("row", areas: []).1 == window.size && resolve("window", at: point, areas: []).1 == window.size,
+                   "a target without a scroll area uses the window frame")
+    }
+
+    private func nestedScrollViewports() throws {
+        let window = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let outer = CGRect(x: 40, y: 50, width: 500, height: 680)
+        let inner = CGRect(x: 200, y: 350, width: 180, height: 80)
+        let frames = ["window": window, "outer": outer, "inner": inner]
+        let parents = ["inner": "outer", "outer": "window"]
+        let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: [], main: "window", focused: "window",
+                                   owns: { frames[$0] != nil }, parent: { parents[$0] }, windowOf: { _ in "window" },
+                                   role: { _ in nil }, modal: { _ in false }, attached: [])
+        let center = CGPoint(x: outer.midX, y: outer.midY)
+        func page(_ target: PageScroll.Target, _ direction: ScrollDirection, innerVertical: Bool,
+                  hitStatus: AXError = .success, missingHit: Bool = false) throws -> (CGPoint, CGSize) {
+            try WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, "outer") },
+                                            hitAt: { point in (hitStatus, missingHit ? nil : (inner.contains(point) ? "inner" : "outer")) },
+                                            surfaceAt: { _, _ in (scope, window) }, bounds: { frames[$0] }, scrollable: { node in
+                isScrollArea(role: node == "window" ? kAXWindowRole : kAXScrollAreaRole, horizontalBar: node == "inner",
+                             verticalBar: node == "outer" || (node == "inner" && innerVertical), direction: direction)
+            })
+        }
+        let element = try page(.element(1), .down, innerVertical: true)
+        let point = try page(.point(element.0), .down, innerVertical: true)
+        try expect(element.0 == center && element.1 == inner.size && point.1 == element.1,
+                   "an outer element whose center hits an inner scroll area uses the same inner page as that point")
+        for target: PageScroll.Target in [.element(1), .point(center)] {
+            for direction: ScrollDirection in [.up, .down, .left, .right] {
+                let (anchor, size) = try page(target, direction, innerVertical: false)
+                let input = try WindowInput(scrollAt: anchor, direction: direction, viewport: size)
+                guard case .scroll(_, let dx, let dy) = input.operation else { throw Failure("expected scroll") }
+                switch direction {
+                case .up: try expect(dx == 0 && dy == -680, "up uses the vertical document height")
+                case .down: try expect(dx == 0 && dy == 680, "down uses the vertical document height")
+                case .left: try expect(dx == -180 && dy == 0, "left uses the horizontal panel width")
+                case .right: try expect(dx == 180 && dy == 0, "right uses the horizontal panel width")
+                }
+            }
+            try rejects("element_unavailable") { _ = try page(target, .down, innerVertical: true, hitStatus: .cannotComplete) }
+            try rejects("element_unavailable") { _ = try page(target, .down, innerVertical: true, hitStatus: .invalidUIElement, missingHit: true) }
+        }
+        for direction: ScrollDirection in [.down, .right] {
+            try expect(isScrollArea(role: kAXScrollAreaRole, horizontalBar: false, verticalBar: false, direction: direction),
+                       "a scroll area that exposes neither bar remains eligible on both axes")
+            try expect(!isScrollArea(role: kAXGroupRole, horizontalBar: false, verticalBar: false, direction: direction),
+                       "a group without scroll bars leaves the page to its ancestors")
+        }
+    }
+
+    private func scrollHitFailures() throws {
+        let window = CGRect(x: 20, y: 30, width: 500, height: 400)
+        let popup = CGRect(x: 40, y: 60, width: 80, height: 90)
+        let local = CGPoint(x: 30, y: 50)
+        let scope = WindowSurfaces(window: 1, menuBar: nil, candidates: [2], main: 1, focused: 1,
+                                   owns: { _ in true }, parent: { _ in nil }, windowOf: { _ in nil },
+                                   role: { $0 == 2 ? "AXPopover" : "AXWindow" }, modal: { _ in false }, attached: [2])
+        var attempts = 0
+        func page(_ target: PageScroll.Target, _ hits: [(AXError, Int?)], physical: CGRect? = popup) throws -> CGSize {
+            attempts = 0
+            return try WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, 2) },
+                hitAt: { _ in
+                    defer { attempts += 1 }
+                    return hits[min(attempts, hits.count - 1)]
+                }, surfaceAt: { _, _ in
+                    guard let physical else { throw Failure("window_occluded") }
+                    return (scope, physical)
+                }, bounds: { $0 == 2 ? popup : window }, scrollable: { $0 == 2 }).1
+        }
+        for status: AXError in [.noValue, .notImplemented, .success] {
+            for frame in [window, popup] {
+                try expect(try page(.point(local), [(status, nil)], physical: frame) == frame.size && attempts == 1,
+                           "a point without an AX hit uses the verified physical surface")
+            }
+            try rejects("element_unavailable") { _ = try page(.element(1), [(status, nil)]) }
+            try rejects("window_occluded") { _ = try page(.point(local), [(status, nil)], physical: nil) }
+        }
+        try expect(try page(.point(local), [(.cannotComplete, nil), (.success, 2)], physical: window) == popup.size && attempts == 2,
+                   "a point hit retries a timeout once and uses the recovered scroll area")
+        for status: AXError in [.cannotComplete, .noValue, .success] {
+            try rejects("element_unavailable") { _ = try page(.point(local), [(.cannotComplete, nil), (status, nil)]) }
+            try expect(attempts == 2, "an unsuccessful point hit retry ends the scroll")
+        }
+    }
+
+    private func scrollAttributeFailures() throws {
+        let frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let scope = WindowSurfaces(window: 3, menuBar: nil, candidates: [], main: 3, focused: 3, owns: { _ in true },
+                                   parent: { $0 < 3 ? $0 + 1 : nil }, windowOf: { _ in 3 }, role: { _ in nil },
+                                   modal: { _ in false }, attached: [])
+        var timeout = AXError.cannotComplete, absent = AXError.attributeUnsupported
+        let failed = try require(AXValueCreate(.axError, &timeout), "AX timeout")
+        let unsupported = try require(AXValueCreate(.axError, &absent), "unsupported AX attribute")
+        let noBars = [kAXScrollAreaRole as CFString, unsupported, kCFNull!] as CFArray
+        try expect(try isScrollArea(status: .success, values: noBars, direction: .down),
+                   "unsupported and empty AX scroll bars leave a barless scroll area eligible")
+        let failures: [(AXError, CFArray?)] = [
+            (.cannotComplete, nil),
+            (.success, [failed, kCFNull!, kCFNull!] as CFArray),
+            (.success, [kCFNull!, kCFNull!, kCFNull!] as CFArray),
+            (.success, [kAXScrollAreaRole as CFString, failed, kCFNull!] as CFArray),
+            (.success, [kAXScrollAreaRole as CFString, kCFNull!, failed] as CFArray),
+        ]
+        for target: PageScroll.Target in [.element(1), .point(CGPoint(x: frame.midX, y: frame.midY))] {
+            for (status, values) in failures {
+                var sent = false
+                try rejects("element_unavailable") {
+                    try PageScroll(direction: .down, pages: 1, target: target).run(resolve: { target in
+                        try WindowSurfaces.scrollTarget(target, windowFrame: frame, element: { _ in (scope, 1) },
+                            hitAt: { _ in (.success, 1) }, surfaceAt: { _, _ in (scope, frame) }, bounds: { _ in frame },
+                            scrollable: { node in
+                                if node == 2 { return try isScrollArea(status: status, values: values, direction: .down) }
+                                return node == 3
+                            })
+                    }, send: { _ in sent = true })
+                }
+                try expect(!sent, "an unreadable ancestor stops the wheel event before it reaches the outer area")
+            }
+        }
+    }
+
+    private func sheetScrollViewports() throws {
+        let window = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let sheet = CGRect(x: 50, y: 60, width: 120, height: 100)
+        let row = CGRect(x: 90, y: 110, width: 120, height: 100)
+        let visible = row.intersection(sheet)
+        let point = CGPoint(x: visible.midX, y: visible.midY)
+        let parents = ["row": "document", "document": "window", "sheet": "window"]
+        let scope = WindowSurfaces(window: "window", menuBar: nil, candidates: ["sheet"], main: "window", focused: "window",
+                                   owns: { _ in true }, parent: { parents[$0] }, windowOf: { $0 == "row" ? "sheet" : "window" },
+                                   role: { $0 == "sheet" ? "AXSheet" : nil }, modal: { _ in false }, attached: ["sheet"])
+        let frames = ["window": window, "document": window, "sheet": sheet, "row": row]
+        try expect(scope.scrollSurface(hit: "row", target: "sheet") == "sheet" &&
+                   scope.scrollSurface(hit: "row", target: "document") == nil,
+                   "the wheel event can reach the sheet through AXWindow and cannot reach the document behind it")
+        for target: PageScroll.Target in [.element(1), .point(point)] {
+            for rowScrolls in [false, true] {
+                let (anchor, size) = try WindowSurfaces.scrollTarget(target, windowFrame: window, element: { _ in (scope, "row") },
+                    hitAt: { _ in (.success, "row") }, surfaceAt: { _, _ in (scope, window) }, bounds: { frames[$0] },
+                    scrollable: { $0 == "document" || (rowScrolls && $0 == "row") })
+                try expect(anchor == point && size == (rowScrolls ? visible.size : sheet.size),
+                           "AXWindow clips the row and keeps the document behind its sheet out of the scroll path")
+            }
+        }
+    }
+
+    private func deviceSessionLimit() throws {
+        let windows = FakeWindows(worker: DispatchQueue(label: "self-test.full-device"))
+        defer { windows.stopAll() }
+        func request(_ method: String, _ params: [String: Any], owner: String) throws -> [String: Any] {
+            let json: [String: Any] = ["v": 1, "id": method, "method": method, "params": params, "owner": owner]
+            let req = try Wire.request(JSONSerialization.data(withJSONObject: json))
+            let frame = try windows.respond(to: req, execution: nil, caller: nil)
+            return try require(decode(frame).0["result"] as? [String: Any], method)
+        }
+        func bind(_ window: Int) throws -> String {
+            try require(request("bind", ["window": window], owner: "host-\(window % 5)")["binding"] as? String, "binding")
+        }
+        let first = try bind(1)
+        for window in 2...32 { _ = try bind(window) }
+        try rejects("busy") { _ = try bind(33) }
+        try expect(try bind(1) == first && windows.bindingCount == 32 && windows.captureStarts == 32,
+                   "at the shared limit a bind request from the same owner reuses the binding and capture")
+        _ = try request("unbind", ["binding": first], owner: "host-1")
+        _ = try bind(33)
+        try expect(windows.bindingCount == 32, "a released capture frees a slot for any host")
+    }
+
     private func popupSurfaces() throws {
         let roles: [Int: String] = [1: "AXWindow", 2: "AXMenuBar", 3: "AXMenuBarItem", 4: "AXMenu", 5: "AXMenuItem",
                      6: "AXPopover", 7: "AXSheet", 8: "AXWindow", 9: "AXWindow", 10: "AXSheet",
@@ -1045,6 +1245,18 @@ final class SelfTest {
         }
         try rejects("window_coordinate_out_of_bounds") {
             _ = try Windows.pointerTarget(at: point, window: window, rows: Array(rows.reversed())) { [popup] }
+        }
+        let sheet = CGRect(x: 50, y: 60, width: 40, height: 48)
+        for physical in [rect, sheet] {
+            func resolve(_ target: PageScroll.Target) throws -> (CGPoint, CGSize) {
+                try WindowSurfaces.scrollTarget(target, windowFrame: rect, element: { _ in (scope, 7) },
+                                                hitAt: { _ in (.success, 7) }, surfaceAt: { _, _ in (scope, physical) },
+                                                bounds: { $0 == 7 ? sheet : rect }, scrollable: { $0 == 1 })
+            }
+            let (anchor, size) = try resolve(.element(1))
+            let local = CGPoint(x: anchor.x - rect.minX, y: anchor.y - rect.minY)
+            try expect(try size == sheet.intersection(physical).size && resolve(.point(local)).1 == size,
+                       "element and point scrolling stop at the sheet and clip to its physical window")
         }
         let record = Windows.metadata(window, appName: "App", bundleId: "test", bundleName: "App", title: "", focused: true)
         try expect(record["focused"] as? Bool == true, "the AX focused window is marked in the window list")
@@ -3627,19 +3839,19 @@ final class SelfTest {
                 switch request.method {
                 case "bind":
                     let window = try params?.window ?? { throw Failure("invalid_request") }()
-                    if let held = bindings.bound(window, stillMatches: { _ in true }) {
-                        guard held.owner == request.owner else { throw Failure("window_in_use") }
+                    return try bindings.bind(window, owner: request.owner, stillMatches: { _ in true }, reuse: { held in
                         _ = try resume(held.id)
                         return .init(frame: try Wire.reply(request.id, result: ["binding": held.id, "window": ["window": window]]))
-                    }
-                    // A host can leave while its bind runs, after its last check.
-                    if bindDelay > 0 { usleep(bindDelay) }
-                    let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
-                                               makeCapture: makeCapture, onEnd: captureEnded, check: {})
-                    record(id)
-                    windowOf[id] = window
-                    return .init(frame: try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]]),
-                                 created: id)
+                    }, create: {
+                        // A host can leave while its bind runs, after its last check.
+                        if bindDelay > 0 { usleep(bindDelay) }
+                        let id = try bindings.bind(window: window, context: Int(window), owner: request.owner,
+                                                   makeCapture: makeCapture, onEnd: captureEnded, check: {})
+                        record(id)
+                        windowOf[id] = window
+                        return .init(frame: try Wire.reply(request.id, result: ["binding": id, "window": ["window": window]]),
+                                     created: id)
+                    })
                 case "unbind", "act":
                     guard let id = params?.binding, let held = try? bindings.current(id), held.owner == request.owner else {
                         throw Failure("binding_not_found")

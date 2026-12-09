@@ -88,8 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 8 or later, which keeps sessions across a
-capture end. It checks the signed bundle's build before startup and reports
+This host requires helper build 9 or later for scroll area sizing and the shared session limit. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -106,7 +105,7 @@ both connections reach the same helper.
 
 `hello` requires `sessionApi: 5`. It accepts optional `locale`,
 `includeAccess` and `build` fields. The minimum helper build that the host
-accepts is `8`. The build and session API use independent version numbers.
+accepts is `9`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
@@ -340,7 +339,16 @@ window. The left and top edges are inclusive. The right and bottom edges are
 exclusive. Buttons are `left`, `right`, and `middle`. Supply modifiers as an
 array of distinct names from `command`, `control`, `option`, and `shift`.
 Scroll `direction` is `up`, `down`, `left` or `right`. Pass 1–10 `pages`.
-Each page scrolls by the corresponding dimension of the target viewport.
+The helper hit-tests the requested point or the center of the element's visible frame.
+Starting at the hit element, it uses the nearest area that scrolls on the requested axis.
+Scroll bars identify the axes. An `AXScrollArea` that exposes neither bar qualifies on either axis.
+One page uses the area's visible height for vertical scrolling or its visible width for horizontal scrolling.
+If the hit has no such area, one page uses the visible frame of its window or popup.
+A sheet identified by `AXWindow` clips the page even if the hit's `AXParent` chain skips the sheet.
+
+A point scroll uses the verified physical window or popup frame when the hit returns `noValue`, `notImplemented` or success without an element.
+The helper retries a point hit once on `cannotComplete`. If that retry yields no usable hit, it returns `element_unavailable`.
+An element scroll requires a successful hit. If the helper cannot read a hit ancestor's role or scroll bars, either mode returns `element_unavailable` before dispatch.
 
 Use a key string such as `cmd+shift+s` for a shortcut. The modifier names
 are case-insensitive and accept `cmd`, `ctrl` and `opt` as aliases for
@@ -461,6 +469,7 @@ that crossed the final check can still reach its destination.
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
 | `window_in_use`, `window_already_bound` | The requested window has an active binding |
+| `busy` | The shared helper holds 32 bindings. The host reports `device_sessions_full` when a new bind reaches this limit. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |

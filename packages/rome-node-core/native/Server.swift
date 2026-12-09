@@ -10,7 +10,7 @@ final class Admission: @unchecked Sendable {
     private var exiting = false
     private var onStop: (@Sendable () -> Void)?
 
-    /// Window calls from every connection wait their turn on the window worker, so none is refused as busy.
+    /// Window calls from every connection wait their turn on the window worker.
     func begin() throws {
         try lock.withLock {
             if let reason { throw Failure(reason) }

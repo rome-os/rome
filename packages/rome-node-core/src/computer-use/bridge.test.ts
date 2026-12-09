@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ComputerUseBridge } from "./bridge.js";
 import { ComputerUseHost } from "./host.js";
+import { MIN_AGENT_BUILD } from "./launch.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
 import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
 
@@ -60,6 +61,7 @@ function fakeBundle(build: number): string {
 function mockHelper(
   options: {
     handshake?: HandshakeMode;
+    build?: number;
     socketMode?: number;
     autoStatus?: boolean;
     autoStart?: boolean;
@@ -121,7 +123,7 @@ function mockHelper(
               instance,
               helperPid: process.pid,
               locale: "en",
-              build: Math.max(8, params.build ?? 0),
+              build: options.build ?? Math.max(MIN_AGENT_BUILD, params.build ?? 0),
               ...(params.includeAccess && { access }),
             });
             break;
@@ -198,7 +200,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
-    expect(bridge.build).toBe(8);
+    expect(bridge.build).toBe(MIN_AGENT_BUILD);
     expect(bridge.closed).toBe(false);
     expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
@@ -255,12 +257,13 @@ describe("Computer Use Unix socket bridge", () => {
   it("refuses a signed private helper before starting it and gives the caller an update hint", async () => {
     const helper = mockHelper();
     const verifyBundle = rs.fn();
-    for (const build of [3, 7]) {
+    expect(MIN_AGENT_BUILD).toBeGreaterThan(8);
+    for (const build of [3, 7, MIN_AGENT_BUILD - 1]) {
       await expect(
         helper.start({ appPath: fakeBundle(build), verifyBundle }),
       ).rejects.toMatchObject({ code: "unsupported_version" });
     }
-    expect(verifyBundle).toHaveBeenCalledTimes(2);
+    expect(verifyBundle).toHaveBeenCalledTimes(3);
     expect(helper.launcher).not.toHaveBeenCalled();
     expect(computerRefusal("unsupported_version")).toMatchObject({
       error: { kind: "unavailable", message: expect.stringMatching(/update/i) },
@@ -403,6 +406,14 @@ describe("Computer Use Unix socket bridge", () => {
     const helper = mockHelper({ handshake: "legacy" });
     await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
     expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+  });
+
+  it("refuses a running helper one build below the minimum", async () => {
+    const helper = mockHelper({ build: MIN_AGENT_BUILD - 1 });
+    await helper.listen();
+    await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
+    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
+    expect(helper.launcher).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -301,6 +301,34 @@ private func focusedRoot(_ app: AXUIElement) -> AXUIElement? {
     return (root as! AXUIElement)
 }
 
+func isScrollArea(role: String?, horizontalBar: Bool, verticalBar: Bool, direction: ScrollDirection) -> Bool {
+    if horizontalBar || verticalBar { return direction.isHorizontal ? horizontalBar : verticalBar }
+    return role == kAXScrollAreaRole
+}
+
+private func isScrollArea(_ node: AXUIElement, direction: ScrollDirection) throws -> Bool {
+    let keys = [kAXRoleAttribute, kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute] as CFArray
+    var result: CFArray?
+    let status = AXUIElementCopyMultipleAttributeValues(node, keys, [], &result)
+    return try isScrollArea(status: status, values: result, direction: direction)
+}
+
+func isScrollArea(status: AXError, values: CFArray?, direction: ScrollDirection) throws -> Bool {
+    guard status == .success, let values = values as? [AnyObject], values.count == 3,
+          let role = values[0] as? String else { throw Failure("element_unavailable") }
+    // AX can return success for the batch and an error in an individual attribute's slot.
+    func hasBar(_ value: AnyObject) throws -> Bool {
+        let type = CFGetTypeID(value)
+        if type == AXUIElementGetTypeID() { return true }
+        if type == CFNullGetTypeID() { return false }
+        var error = AXError.success
+        guard type == AXValueGetTypeID(), AXValueGetValue(value as! AXValue, .axError, &error),
+              error == .attributeUnsupported || error == .noValue else { throw Failure("element_unavailable") }
+        return false
+    }
+    return try isScrollArea(role: role, horizontalBar: hasBar(values[1]), verticalBar: hasBar(values[2]), direction: direction)
+}
+
 private func boundsOfElement(_ element: AXUIElement) -> CGRect? {
     let attributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
     var values: CFArray?
@@ -449,10 +477,19 @@ final class WindowBindings<Context> {
         if bound(window, stillMatches: stillMatches) != nil { throw Failure("window_already_bound") }
     }
 
+    func bind<Result>(_ window: CGWindowID, owner: String?, stillMatches: (Context) -> Bool,
+                      reuse: (Binding) throws -> Result, create: () throws -> Result) throws -> Result {
+        guard let held = bound(window, stillMatches: stillMatches) else { return try create() }
+        guard held.owner == owner else { throw Failure("window_in_use") }
+        return try reuse(held)
+    }
+
     func bind(window: CGWindowID, context: Context, owner: String? = nil,
                        makeCapture: (@escaping @Sendable () -> Void) throws -> any ControlCapture,
                        onEnd: @escaping @Sendable (String) -> Void, check: () throws -> Void) throws -> String {
         try requireAvailable(window)
+        // Each binding can run a capture. Leave room for four chats at their eight-window limit.
+        guard bindings.count < 32 else { throw Failure("busy") }
         try check()
         let id = UUID().uuidString
         let capture = try startCapture(id, makeCapture: makeCapture, onEnd: onEnd, check: check)
@@ -856,10 +893,12 @@ final class Windows: @unchecked Sendable {
     /// Opens a binding, or returns the caller's binding on the same window. The second value is the ID of a new binding.
     func bind(_ id: CGWindowID, owner: String? = nil) throws -> ([String: Any], String?) {
         try live()
-        if let bound = bindings.bound(id, stillMatches: { !windowGone($0.match) }) {
-            guard bound.owner == owner else { throw Failure("window_in_use") }
-            return (["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))], nil)
-        }
+        return try bindings.bind(id, owner: owner, stillMatches: { !windowGone($0.match) }, reuse: { bound in
+            (["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))], nil)
+        }, create: { try bindNew(id, owner: owner) })
+    }
+
+    private func bindNew(_ id: CGWindowID, owner: String?) throws -> ([String: Any], String?) {
         let rows = try rows()
         try requireRecording()
         guard let row = rows.first(where: { $0.id == id }) else { throw Failure("window_unavailable") }
@@ -1429,31 +1468,28 @@ final class Windows: @unchecked Sendable {
         return ["binding": id, "dispatched": true]
     }
 
-    private func scrollViewport(_ id: String, target: PageScroll.Target) throws -> (CGPoint, CGSize) {
+    private func scrollViewport(_ id: String, target: PageScroll.Target, direction: ScrollDirection) throws -> (CGPoint, CGSize) {
         let value = try bindings.current(id)
         let match = try revalidate(value)
-        var viewport = match.row.bounds
-        switch target {
-        case .point(let point):
-            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
-            let global = CGPoint(x: viewport.minX + point.x, y: viewport.minY + point.y)
-            return (point, try pointerTarget(at: global, match: match, rows: rows).bounds.size)
-        case .element(let ref):
+        let window = match.row.bounds
+        let app = AXUIElementCreateApplication(match.row.pid)
+        AXUIElementSetMessagingTimeout(app, 0.04)
+        let (anchor, size) = try WindowSurfaces<AXUIElement>.scrollTarget(target, windowFrame: window, element: { ref in
             let scope = surfaces(match)
             let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
                                            at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
-            guard let bounds = boundsOfElement(node) else { throw Failure("element_unavailable") }
-            let ancestors = WindowSurfaces.ancestry(node, parent: scope.parent, owns: scope.owns)
-            if let popup = ancestors.first(where: { scope.popups.contains($0) }), let surface = boundsOfElement(popup) {
-                viewport = surface
-            }
-            viewport = viewport.intersection(bounds)
-            for ancestor in ancestors where attribute(ancestor, kAXRoleAttribute) as? String == kAXScrollAreaRole {
-                if let bounds = boundsOfElement(ancestor) { viewport = viewport.intersection(bounds) }
-            }
-            guard validBounds(viewport) else { throw Failure("element_unavailable") }
-            return (CGPoint(x: viewport.midX - match.row.bounds.minX, y: viewport.midY - match.row.bounds.minY), viewport.size)
-        }
+            return (scope, node)
+        }, hitAt: { anchor in
+            var hit: AXUIElement?
+            let status = AXUIElementCopyElementAtPosition(app, Float(anchor.x), Float(anchor.y), &hit)
+            return (status, hit)
+        }, surfaceAt: { anchor, hit in
+            guard let rows = Self.onScreen() else { throw Failure("console_unavailable") }
+            let scope = surfaces(match, near: hit)
+            let physical = try Self.pointerTarget(at: anchor, window: match.row, rows: rows) { scope.popups.compactMap(boundsOfElement) }
+            return (scope, physical.bounds)
+        }, bounds: boundsOfElement, scrollable: { try isScrollArea($0, direction: direction) })
+        return (CGPoint(x: anchor.x - window.minX, y: anchor.y - window.minY), size)
     }
 
     func batch(_ id: String, steps: [ActionStep], observe options: Request.ObserveOptions?, budgetMs: Int) throws -> ([String: Any], Wire.Image?) {
@@ -1467,7 +1503,7 @@ final class Windows: @unchecked Sendable {
                 _ = try act(id, element: ref, action: action, input: value, native: native)
             case .input(let action): _ = try input(id, action)
             case .scroll(let scroll):
-                try scroll.run(resolve: { try scrollViewport(id, target: $0) }, send: { action in
+                try scroll.run(resolve: { try scrollViewport(id, target: $0, direction: scroll.direction) }, send: { action in
                     if case .element(let index) = scroll.target { _ = try input(id, action, element: index) }
                     else { _ = try input(id, action) }
                 })

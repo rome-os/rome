@@ -127,7 +127,7 @@ struct WindowInput {
     }
 
     init(scrollAt point: CGPoint, direction: ScrollDirection, viewport: CGSize) throws {
-        let horizontal = direction == .left || direction == .right
+        let horizontal = direction.isHorizontal
         let extent = (horizontal ? viewport.width : viewport.height).rounded()
         guard let pixels = Int32(exactly: extent), pixels > 0 else { throw Failure("invalid_value") }
         let delta = direction == .up || direction == .left ? -pixels : pixels
