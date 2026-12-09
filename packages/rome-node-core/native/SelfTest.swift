@@ -4063,7 +4063,7 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect(build: Int = 9, promptCode: Bool? = nil, includeAccess: Bool = false) throws -> Int32 {
+        func connect(build: Int = HelperHub.ownBuild, promptCode: Bool? = nil, includeAccess: Bool = false) throws -> Int32 {
             let fd = try sessionSocket(path)
             var params: [String: Any] = ["sessionApi": 5, "build": build]
             params["promptCode"] = promptCode

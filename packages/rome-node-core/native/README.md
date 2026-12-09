@@ -88,7 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 9 or later for scroll area sizing, the shared session limit
+This host requires helper build 10 or later for scroll area sizing, the shared session limit
 and act budgets that include time in the shared queue. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
@@ -108,7 +108,7 @@ both connections reach the same helper.
 `includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. The minimum helper build that the host
-accepts is `9`. The build and session API use independent version numbers.
+accepts is `10`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
