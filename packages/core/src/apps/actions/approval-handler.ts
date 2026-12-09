@@ -69,6 +69,11 @@ export function formatResultForAgent(result: ActionResult): string {
   return `The action you requested has been approved and executed successfully.\n\nResult: ${dataStr}`;
 }
 
+/** Whether an approval's turn carries on its chat's work, so a message sent meanwhile is steered into it: a dashboard chat's, not a messaging channel's. */
+function continuesChat(messaging: boolean): boolean {
+  return !messaging;
+}
+
 export class ApprovalHandler {
   /** Tail of each root's approval replays, so they run one at a time. */
   private replayChains = new Map<string, Promise<unknown>>();
@@ -301,6 +306,9 @@ export class ApprovalHandler {
           // The reply is recorded as it is said below, never twice, and a
           // reply that could not be said is not on record as said.
           ...(messaging ? { persistAnswer: false } : {}),
+          // The approval's run carries on the chat's own work: a message
+          // sent meanwhile joins it.
+          ...(continuesChat(messaging) ? { continues: true as const } : {}),
         })) {
           if (message.type === "turn_start") turnId = message.turnId;
           if (message.type === "result") reply = message.content;
@@ -392,6 +400,13 @@ export class ApprovalHandler {
           workingDir,
           threadContext: payload.channelContext,
           initiatedBy: "system" as const,
+          ...(continuesChat(
+            Boolean(
+              payload.channelContext?.channel && payload.channelContext.channel !== "webchat",
+            ),
+          )
+            ? { continues: true as const }
+            : {}),
         };
         // The resumed turn runs outside the rejecting guardian's request.
         await withoutSessionActor(async () => {

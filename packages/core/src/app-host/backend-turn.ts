@@ -160,6 +160,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "actor"
       | "reasoningEffort"
       | "askedByGuardian"
+      | "continues"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -318,6 +319,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
             ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
             ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+            ...(options?.continues ? { continues: true as const } : {}),
           };
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
             if (msg.type === "turn_start") turnId = msg.turnId;

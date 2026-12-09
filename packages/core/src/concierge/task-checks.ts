@@ -195,6 +195,18 @@ export class TaskChecks {
     return later;
   }
 
+  /** When each of `taskIds`' pending one-off checks was scheduled, epoch milliseconds. */
+  async madeAtOf(taskIds: readonly string[]): Promise<Map<string, number[]>> {
+    const wanted = new Set(taskIds);
+    const made = new Map<string, number[]>();
+    if (wanted.size === 0) return made;
+    for (const check of await this.pending()) {
+      if (check.recurring || !check.forTask || !wanted.has(check.forTask)) continue;
+      made.set(check.forTask, [...(made.get(check.forTask) ?? []), check.createdAt ?? 0]);
+    }
+    return made;
+  }
+
   /** The tasks of `taskIds` with a repeating schedule's next run pending, not a one-off check. */
   async recurringOf(taskIds: readonly string[]): Promise<Set<string>> {
     const wanted = new Set(taskIds);

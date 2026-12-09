@@ -19,7 +19,12 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { widgetEventRoutes } from "./widget-events.js";
-import { createWebchatRuntime as createRuntime, openToolOf } from "./webchat.js";
+import {
+  createWebchatRuntime as createRuntime,
+  landingOf,
+  openToolOf,
+  runningTurnOf,
+} from "./webchat.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
 import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
@@ -825,6 +830,110 @@ describe("Webchat API", () => {
       expect(await (await app.request(`/chat/sessions/${id}/turns`)).json()).toHaveLength(1);
     } finally {
       finish();
+    }
+  });
+
+  it("keeps one stream for a backend continuation a message is steered into", async () => {
+    let finish!: () => void;
+    const terminal = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const steerUserInput = rs.fn().mockResolvedValue("accepted" as const);
+    const start = rs.fn(
+      (): AgentTurnHandle =>
+        testTurnHandle({
+          turnId: "wake-turn",
+          turnContext: otelContext.active(),
+          events: (async function* () {
+            await terminal;
+            yield { type: "result" as const, content: "" };
+          })(),
+        }),
+    );
+    const queue = new AgentInputQueue(
+      start,
+      () => ({ steerUserInput }),
+      (error) => {
+        throw error;
+      },
+    );
+    const agent: AgentSession = {
+      selectModel: () => {},
+      release: () => {},
+      key: { agentName: "main", channelThreadKey: "webchat:test" },
+      sessionId: "agent-session",
+      status: "running",
+      submit: (input, { priority, ...options } = {}) => {
+        if (priority === "after") throw new Error("a continuation runs in the queue");
+        return queue.submit(
+          { ...input, inputId: input.inputId ?? "wake" },
+          { ...options, priority },
+        );
+      },
+      fork: () => {
+        throw new Error("not forked");
+      },
+      onStatusChange: () => () => {},
+      stop: async () => {},
+      close: async () => {},
+    };
+    deps.agentSessionManager = {
+      open: rs.fn(async () => agent),
+      resume: rs.fn(async () => agent),
+      find: () => agent,
+      findWorkingDirBySessionId: () => undefined,
+      turn: () => undefined,
+      shutdown: async () => {},
+    };
+    const { runtime, routes: app } = createWebchatRuntime(deps);
+    const created = await runWithSessionActor(
+      { kind: "guardian", userId: "seat", via: "cookie" },
+      () =>
+        app.request("/chat/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "Wake" }),
+        }),
+    );
+    const { id } = (await created.json()) as { id: string };
+    // The task's own wake-up runs as a backend task that streams its turn.
+    let wakeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      wakeStarted = resolve;
+    });
+    const backend = runtime.enqueueSessionTask(id, async ({ emit }) => {
+      const receipt = agent.submit({ prompt: "wake up" }, { priority: "continue" });
+      const handle = await receipt.turn;
+      await emit({ type: "turn_start", turnId: handle.id, sessionId: id, userPrompt: "wake up" });
+      wakeStarted();
+      await terminal;
+      await emit({ type: "result", content: "done" });
+    });
+    await started;
+    queue.ready("wake-turn");
+    const followId = "00000000-0000-4000-8000-000000000003";
+    try {
+      const sent = await runWithSessionActor(
+        { kind: "guardian", userId: "seat", via: "cookie" },
+        () =>
+          app.request(`/chat/sessions/${id}/turns`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ inputId: followId, text: "also this" }),
+          }),
+      );
+      expect(await sent.json()).toMatchObject({ disposition: "steering", turnId: "wake-turn" });
+      await rs.waitFor(() => expect(steerUserInput).toHaveBeenCalledOnce());
+      await queue.observe(
+        { type: "input_status", inputId: followId, state: "consumed" },
+        "wake-turn",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      // The backend task's stream is the turn's only one: no second stream says its reply again.
+      expect(await (await app.request(`/chat/sessions/${id}/turns`)).json()).toHaveLength(1);
+    } finally {
+      finish();
+      await backend;
     }
   });
 
@@ -9042,6 +9151,47 @@ describe("Webchat API", () => {
       const queued = { finished: false, openTools: new Map<string, string>() };
       expect(openToolOf([running, queued])).toBe("WebSearch");
       expect(openToolOf([{ ...running, finished: true }, queued])).toBeNull();
+    });
+
+    it("reads the running turn as the oldest unfinished stream, with the tool it is in since when", () => {
+      const running = {
+        finished: false,
+        turnId: "backend:1",
+        agentTurnId: "turn-1",
+        startedAt: "2026-12-09T03:00:00.000Z",
+        openTools: new Map([["bash-1", "Bash"]]),
+        toolStartedAt: new Map([["bash-1", 1_000]]),
+      };
+      const queued = {
+        finished: false,
+        turnId: "turn-2",
+        startedAt: "2026-12-09T03:05:00.000Z",
+        openTools: new Map<string, string>(),
+      };
+      expect(runningTurnOf([running, queued])).toEqual({
+        turnIds: ["backend:1", "turn-1"],
+        startedAt: Date.parse("2026-12-09T03:00:00.000Z"),
+        tool: "Bash",
+        toolStartedAt: 1_000,
+      });
+      expect(runningTurnOf([{ ...running, finished: true }, queued])).toMatchObject({
+        turnIds: ["turn-2"],
+        tool: null,
+        toolStartedAt: null,
+      });
+      expect(runningTurnOf([])).toBeNull();
+    });
+
+    it("reads where a send landed from the route's answer, steering as steered", () => {
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "queued" })).toEqual({
+        landed: "queued",
+        turnId: "t",
+        inputId: "i",
+      });
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "steering" })?.landed).toBe(
+        "steered",
+      );
+      expect(landingOf({ inputId: "i", turnId: null, disposition: "system_turn" })).toBeUndefined();
     });
 
     it("tells an open chat how its turn shows the typing dots: exact on Claude, while a message is written", async () => {

@@ -18,6 +18,7 @@ import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
 import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
   type ConciergeService,
+  type RunningTurn,
   isConciergeChat,
   privateOwnerOf,
   isMainConciergeChat,
@@ -139,6 +140,7 @@ import {
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
+import type { SendLanding } from "../../chats/send.js";
 import type { DashboardInbox } from "../../webchat/send.js";
 import {
   admitTaskInput,
@@ -327,6 +329,20 @@ type SessionLookupResult = { session: StoredWebchatSession } | { response: Respo
 export interface RouteAnswer {
   status: ContentfulStatusCode;
   body: Record<string, unknown>;
+}
+
+/** How long a tool call runs before its end is logged with its length. */
+const LONG_TOOL_CALL_LOG_MS = 60_000;
+
+/** Where a send's input landed, from the route's answer; the wire says `steering` for `steered`. */
+export function landingOf(body: Record<string, unknown>): SendLanding | undefined {
+  const { disposition, turnId, inputId } = body;
+  if (typeof turnId !== "string" || typeof inputId !== "string") return undefined;
+  if (disposition === "started" || disposition === "queued") {
+    return { landed: disposition, turnId, inputId };
+  }
+  if (disposition === "steering") return { landed: "steered", turnId, inputId };
+  return undefined;
 }
 
 function answer(body: Record<string, unknown>, status: ContentfulStatusCode = 200): RouteAnswer {
@@ -1000,6 +1016,27 @@ export function openToolOf(
   return [...(running?.openTools.values() ?? [])].at(-1) ?? null;
 }
 
+/**
+ * The turn a session runs now: its oldest unfinished stream, since the
+ * streams behind it wait their turn. With the tool it is in, and since when.
+ */
+export function runningTurnOf(
+  streams: readonly Pick<
+    ActiveWebchatStream,
+    "finished" | "openTools" | "toolStartedAt" | "turnId" | "agentTurnId" | "startedAt"
+  >[],
+): RunningTurn | null {
+  const running = streams.find((stream) => !stream.finished);
+  if (!running) return null;
+  const open = [...running.openTools.entries()].at(-1);
+  return {
+    turnIds: [running.turnId, ...(running.agentTurnId ? [running.agentTurnId] : [])],
+    startedAt: Date.parse(running.startedAt),
+    tool: open?.[1] ?? null,
+    toolStartedAt: open ? (running.toolStartedAt?.get(open[0]) ?? null) : null,
+  };
+}
+
 /** The plan of a chat's running turn, as its Plan card shows it: the latest
  *  unfinished stream that has one. A send queued behind it has none yet. */
 export function turnPlanOf(
@@ -1062,6 +1099,8 @@ interface ActiveWebchatStream {
    * and closes at the next result without one.
    */
   openTools: Map<string, string>;
+  /** When each of `openTools` started, epoch milliseconds, by the same key. */
+  toolStartedAt?: Map<string, number>;
   subscribers: Map<string, StreamSubscriber>;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   onFinish: Promise<void>;
@@ -1185,6 +1224,8 @@ export interface WebchatRuntime {
   openTool(sessionId: string): string | null;
   /** The plan of the chat's running turn, as its Plan card shows it, or null for none. */
   turnPlan(sessionId: string): AgentPlan | null;
+  /** The turn the chat runs now and the tool it is in, or null when none runs. */
+  runningTurn(sessionId: string): RunningTurn | null;
   /**
    * Calls `listener` with the chat's id whenever it starts or stops running a
    * turn, or its running turn enters or leaves a tool; the latter alone comes
@@ -1412,6 +1453,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     openToolOf(activeStreams.get(sessionId) ?? []);
   const turnPlan = (sessionId: string): AgentPlan | null =>
     turnPlanOf(activeStreams.get(sessionId) ?? []);
+  const runningTurn = (sessionId: string): RunningTurn | null =>
+    runningTurnOf(activeStreams.get(sessionId) ?? []);
   deps.agentTurnStreamRegistry.onSessionChange(notifyRunning);
   // A task that ended closes its chat's cards, so the chat waits on no one:
   // a stop's `session_running` is every client's cue to read the list again,
@@ -2594,13 +2637,26 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     block: ReturnType<typeof toTraceEvent>,
   ): boolean => {
     if (block.type === "tool_use") {
-      stream.openTools.set(block.id ?? `anon:${stream.openTools.size}`, block.tool);
+      const key = block.id ?? `anon:${stream.openTools.size}`;
+      stream.openTools.set(key, block.tool);
+      stream.toolStartedAt?.set(key, Date.now());
       return true;
     }
     if (block.type !== "tool_result") return false;
-    if (block.toolUseId) return stream.openTools.delete(block.toolUseId);
-    const anon = [...stream.openTools.keys()].reverse().find((key) => key.startsWith("anon:"));
-    return anon ? stream.openTools.delete(anon) : false;
+    const key =
+      block.toolUseId ??
+      [...stream.openTools.keys()].reverse().find((open) => open.startsWith("anon:"));
+    if (key === undefined) return false;
+    const startedAt = stream.toolStartedAt?.get(key);
+    if (startedAt !== undefined && Date.now() - startedAt >= LONG_TOOL_CALL_LOG_MS) {
+      log.info("long tool call ended", {
+        sessionId: stream.sessionId,
+        tool: stream.openTools.get(key),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    stream.toolStartedAt?.delete(key);
+    return stream.openTools.delete(key);
   };
 
   // Push an AgentEvent through the segment builder and emit segment_upsert
@@ -2652,6 +2708,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const finishStream = (stream: ActiveWebchatStream): void => {
     if (stream.finished) return;
     stream.finished = true;
+    // How long turns run, a system turn's apart: the data a stall check's
+    // threshold is to be read from.
+    log.info("webchat turn finished", {
+      sessionId: stream.sessionId,
+      turnId: stream.agentTurnId ?? stream.turnId,
+      system: stream.turnId.startsWith("backend:"),
+      durationMs: Date.now() - Date.parse(stream.startedAt),
+    });
     const timed = stream.timing?.finish(stream.agentTurnId ?? stream.turnId);
     // A quiet turn that said nothing was housekeeping: nobody waited on it.
     if (timed && (!stream.quiet || timed.firstSayMs !== null)) reportConciergeTurn(timed);
@@ -2706,6 +2770,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       tracePersistPromise: null,
       segmentBuilder,
       openTools: new Map(),
+      toolStartedAt: new Map(),
       subscribers: new Map(),
       cleanupTimer: null,
       onFinish,
@@ -5484,6 +5549,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               }),
             );
         }
+        // A follow-up the Concierge passed on that waited is what its task's
+        // results answer once the model took it (docs/domains/chats.md#chat-thread).
+        if (
+          status.state === "consumed" &&
+          status.turnId &&
+          session.triggerKind === TASK_CHAT_TRIGGER_KIND
+        ) {
+          await deps.concierge
+            ?.inputsTaken([status.inputId], status.turnId)
+            .catch((error: unknown) =>
+              log.warn("failed to hand a task its waiting follow-up", {
+                sessionId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+        }
         const stream = status.turnId ? streamsByTurnId.get(status.turnId) : undefined;
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
       },
@@ -5512,6 +5593,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
     const attached = receipt.turn.then((handle) => {
+      // A turn that already has a stream, such as a continuation a backend
+      // task runs and a message was steered into, saves and says its reply
+      // there: a second stream would say it twice.
       if (attachedTurns.has(handle.id)) return undefined;
       attachedTurns.add(handle.id);
       void handle.ended().then(() => attachedTurns.delete(handle.id));
@@ -5671,6 +5755,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           streamsByTurnId.set(msg.turnId, stream);
           emitToStream(stream, "turn_id", { turnId: msg.turnId }, "turn_id");
         }
+      }
+      // A backend task streams its turn itself: a message steered into it
+      // must not attach a second stream, recorded or not (as an approval's
+      // run is not).
+      if (msg.type === "turn_start" && !attachedTurns.has(msg.turnId)) {
+        const turnId = msg.turnId;
+        attachedTurns.add(turnId);
+        void stream.onFinish.then(() => attachedTurns.delete(turnId));
       }
       if (msg.type === "turn_start" && stream.channelThreadKey) {
         const owner = deps.agentSessionManager.find({
@@ -5894,7 +5986,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           error: routeError(sent),
         });
       }
-      return { ok: true, messageId: inputId, at: new Date() };
+      const landing = landingOf(sent.body);
+      return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, reasoningEffort, ...input }, ownerKey) {
       // A task chat is the owner's whose Concierge started it.
@@ -6035,6 +6128,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     isBusy: isSessionBusy,
     openTool,
     turnPlan,
+    runningTurn,
     onTurnChange(listener) {
       turnListeners.add(listener);
       return () => {
