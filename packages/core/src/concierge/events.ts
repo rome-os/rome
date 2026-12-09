@@ -762,6 +762,20 @@ export function startConciergeEvents(
     await tasks.repo.clearWaitExpired(taskId);
   };
 
+  // The turn that set the check a wake-up turn `turnId` of chat `chatId`
+  // runs for, as its prompt's defer note names it; null when it names none.
+  const wakeOriginOf = async (chatId: string, turnId: string): Promise<string | null> => {
+    const trace = await webchatRepo.getTraceContentByTurn(chatId, turnId);
+    const events: unknown = trace?.content ? JSON.parse(trace.content) : null;
+    if (!Array.isArray(events)) return null;
+    const start = events.find(
+      (item): item is { type: "turn_start"; userPrompt?: unknown } =>
+        typeof item === "object" && item !== null && (item as { type?: unknown }).type === "turn_start",
+    );
+    const prompt = typeof start?.userPrompt === "string" ? start.userPrompt : "";
+    return /<defer_note\b[^>]*\bturn_id="([^"]+)"/.exec(prompt)?.[1] ?? null;
+  };
+
   const onTaskChatTurnHeld = async (
     event: AgentTurnFinishedEvent,
     chatId: string,
@@ -798,17 +812,17 @@ export function startConciergeEvents(
       carriesApproval ||
       userRows.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
     const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
+    // A turn with no input of anyone's is a wake-up: its prompt names the
+    // turn that set its check.
+    const wakeOf =
+      userRows.length === 0 && !carriesApproval
+        ? await wakeOriginOf(chatId, event.turn.turnId).catch(() => null)
+        : null;
     const replyTo =
       (await service
-        .replyTargetOf(taskId, event.turn.turnId, {
-          wakeUp: userRows.length === 0,
-          approvalRun: carriesApproval,
-        })
+        .replyTargetOf(taskId, event.turn.turnId, { wakeOf, approvalRun: carriesApproval })
         .catch(() => null)) ?? undefined;
-    await guard(
-      "follow-up work",
-      service.noteFollowUpWork(taskId, replyTo ?? null, Date.parse(event.timing.startedAt) || 0),
-    );
+    await guard("approval asked", service.noteApprovalAsked(taskId, event.turn.turnId));
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");

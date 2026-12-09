@@ -7470,7 +7470,7 @@ describe("Concierge tasks started for a guardian message", () => {
       });
 
       /** The next send lands `landed` in a turn of its own, as the dashboard answers it. */
-      const landsNext = (s: ReturnType<typeof setup>, landed: "queued" | "steered") => {
+      const landsNext = (s: ReturnType<typeof setup>, landed: "queued" | "steered" | "started") => {
         const real = s.send.getMockImplementation()!;
         s.send.mockImplementationOnce(async (...args) => {
           const sent = await real(...args);
@@ -7479,7 +7479,7 @@ describe("Concierge tasks started for a guardian message", () => {
                 ...sent,
                 landing: {
                   landed,
-                  turnId: landed === "queued" ? "follow-turn" : "running-turn",
+                  turnId: landed === "steered" ? "running-turn" : "follow-turn",
                   inputId: s.posted.at(-1)!,
                 },
               }
@@ -7506,8 +7506,6 @@ describe("Concierge tasks started for a guardian message", () => {
         );
         expect(result.waits).toEqual({ behind: "turn", runningForMinutes: 12, tool: "Bash" });
         expect(await startKeyOf(s, taskId)).toBe("g1");
-        // Rome holds the move for the input the task has not taken yet.
-        expect(s.service.followUpWaiting(taskId)).toBe(true);
         // The wake-up's end is the earlier work's: its report answers g1.
         await s.finish({ turnId: "wake", agentName: "core:main", chatId });
         expect(await startKeyOf(s, taskId)).toBe("g1");
@@ -7536,7 +7534,6 @@ describe("Concierge tasks started for a guardian message", () => {
         // The task chat's input status says the model consumed it.
         await s.service.inputsTaken([s.posted.at(-1)!], "follow-turn");
         expect(await startKeyOf(s, taskId)).toBe("g2");
-        expect(s.service.followUpWaiting(taskId)).toBe(false);
       });
 
       for (const order of ["after the turn ahead ended", "before the turn ahead ended"] as const)
@@ -7614,6 +7611,44 @@ describe("Concierge tasks started for a guardian message", () => {
         await rs.advanceTimersByTimeAsync(3_000);
         expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g3"');
         expect(await startKeyOf(s, taskId)).toBe("g3");
+      });
+
+      it("but a wake-up of a check set before it still answers the message before", async () => {
+        const s = setup({ said: false });
+        s.fakeTimers();
+        guardianSays(s, "g1");
+        const { chatId, taskId } = await started(s);
+        // g1's turn sets a CI check and ends; the task waits.
+        s.deps.checks = {
+          inChat: async () => [],
+          laterOf: async () => new Map([[taskId, Date.now() + 20 * 60_000]]),
+          madeAtOf: async () => new Map([[taskId, [Date.now() - 60_000]]]),
+        } as never;
+        await s.finish({ turnId: "task-turn-1", agentName: "core:main", chatId, text: "waiting" });
+        await rs.advanceTimersByTimeAsync(30_000);
+        // g2 follows up and is answered by a turn of its own.
+        landsNext(s, "started");
+        s.inTurn("follow-up");
+        guardianSays(s, "g2", "follow-up");
+        await s.tool("chat_send", { chatId, text: "Make it Saturday" });
+        const input = s.posted.at(-1)!;
+        const row = s.messages.get(chatId)?.find((message) => message.id === input);
+        row!.turnId = "follow-turn";
+        await s.finish({ turnId: "follow-turn", agentName: "core:main", chatId, text: "y" });
+        await rs.advanceTimersByTimeAsync(30_000);
+        expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g2"');
+        // The CI check g1's turn set wakes it: its result answers g1, not g2.
+        s.traces.set(`${chatId}:wake-ci`, [
+          {
+            type: "turn_start",
+            turnId: "wake-ci",
+            userPrompt:
+              '⏰ Time\'s up: CI\n<defer_note scheduled_at="2026-12-09T00:00:00.000Z" turn_id="task-turn-1">\ncheck CI\n</defer_note>',
+          },
+        ]);
+        await s.finish({ turnId: "wake-ci", agentName: "core:main", chatId, text: "CI passed" });
+        await rs.advanceTimersByTimeAsync(30_000);
+        expect(s.backendTurns.at(-1)?.prompt).toContain('start_message_id="g1"');
       });
 
       it("to the newest follow-up, when one is steered in after a queued one", async () => {
@@ -9380,53 +9415,35 @@ describe("scheduled tasks", () => {
         : sent;
     });
     s.fakeTimers();
-    const begun = Date.now();
-    // An earlier check, set before g9, waits too.
-    const pending = [
-      {
-        id: "old",
-        name: "old",
-        at: begun + 60 * 60_000,
-        waitingFor: null,
-        taskId: null,
-        createdAt: begun - 60_000,
-      },
-    ];
-    const later = begun + 20 * 60_000;
-    s.deps.checks = {
-      inChat: async () => [...pending],
-      laterOf: async () => new Map([[taskId, later]]),
-      recurringOf: async () => new Set([taskId]),
-      madeAtOf: async () => new Map([[taskId, pending.map((check) => check.createdAt)]]),
-    } as never;
     await s.tool("chat_send", { chatId, text: "Watch the CI too" });
-    // g9's turn sets its own CI check.
-    pending.push({
-      id: "ci",
-      name: "CI",
-      at: later,
-      waitingFor: null,
-      taskId: null,
-      createdAt: begun + 1_000,
-    });
-    const finishAt = async (turnId: string, text: string) => {
-      await s.finish({
-        turnId,
-        agentName: "core:main",
-        chatId,
-        text,
-        startedAt: new Date(begun).toISOString(),
-      });
+    // The task keeps checks pending, so the follow-up's link stays.
+    s.deps.checks = {
+      inChat: async () => [],
+      laterOf: async () => new Map([[taskId, Date.now() + 20 * 60_000]]),
+      recurringOf: async () => new Set([taskId]),
+      madeAtOf: async () => new Map([[taskId, [Date.now() + 1_000]]]),
+    } as never;
+    const finish = async (turnId: string, text: string) => {
+      await s.finish({ turnId, agentName: "core:main", chatId, text });
       await rs.advanceTimersByTimeAsync(30_000);
       return s.backendTurns.at(-1)?.prompt ?? "";
     };
-    expect(await finishAt("task-turn-1", "x")).toContain('start_message_id="g9"');
-    // The earlier check wakes it: that work is the schedule's.
-    pending.splice(0, 1);
-    expect(await finishAt("wake-old", "y")).toContain(`start_message_id="${before}"`);
-    // g9's check wakes it: that turn carries on g9's work.
-    pending.splice(0, 1);
-    expect(await finishAt("wake-ci", "z")).toContain('start_message_id="g9"');
+    // A wake-up's prompt names the turn that set its check.
+    const wakeUp = (turnId: string, setIn: string) =>
+      s.traces.set(`${chatId}:${turnId}`, [
+        {
+          type: "turn_start",
+          turnId,
+          userPrompt: `⏰ Time's up: CI\n<defer_note scheduled_at="2026-12-09T00:00:00.000Z" turn_id="${setIn}">\ncheck CI\n</defer_note>`,
+        },
+      ]);
+    expect(await finish("task-turn-1", "x")).toContain('start_message_id="g9"');
+    // A check a scheduled run set earlier wakes it: that work is the schedule's.
+    wakeUp("wake-old", "run-0");
+    expect(await finish("wake-old", "y")).toContain(`start_message_id="${before}"`);
+    // g9's own check wakes it: that turn carries on g9's work.
+    wakeUp("wake-ci", "task-turn-1");
+    expect(await finish("wake-ci", "z")).toContain('start_message_id="g9"');
     // A scheduled run answers the schedule's own start message.
     (s.messages.get(chatId) ?? []).push({
       id: "run-brief",
@@ -9435,7 +9452,7 @@ describe("scheduled tasks", () => {
       turnId: "run-turn",
       senderId: CONCIERGE_ACCOUNT.id,
     });
-    expect(await finishAt("run-turn", "w")).toContain(`start_message_id="${before}"`);
+    expect(await finish("run-turn", "w")).toContain(`start_message_id="${before}"`);
   });
 
   it("answers a scheduled task's follow-up from the run of an approval its turn asked for", async () => {
