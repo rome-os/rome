@@ -2524,7 +2524,7 @@ class AgentSessionImpl implements AgentSession {
   private toolCount: number;
   private subagentToolNames: Set<string>;
   private readonly turnMutex = new Mutex();
-  private readonly inputs = new AgentInputQueue(
+  private readonly inputs: AgentInputQueue = new AgentInputQueue(
     (input, options) => this.startTurn(input, options),
     () => this.steering(),
     (error) =>
@@ -2537,6 +2537,11 @@ class AgentSessionImpl implements AgentSession {
         this.taskInputEpoch++;
         this.currentSink.actor = undefined;
       }
+    },
+    // A system turn, such as an `after` input's, runs outside the queue.
+    (): boolean => {
+      const sink = this.currentSink;
+      return !!sink && !sink.done && !this.inputs.owns(sink.turnId);
     },
   );
   private keepAlive: boolean;

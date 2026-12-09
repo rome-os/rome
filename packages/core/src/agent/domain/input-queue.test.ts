@@ -48,6 +48,11 @@ describe("arrive", () => {
     expect(arrive(undefined, "next")).toEqual({ landing: "started", supersede: false });
   });
 
+  it("queues an input whose turn waits behind a turn outside the queue", () => {
+    expect(arrive(undefined, "next", true)).toEqual({ landing: "queued", supersede: false });
+    expect(arrive(undefined, "now", true)).toEqual({ landing: "queued", supersede: false });
+  });
+
   it("steers a next input into a ready turn and queues it otherwise", () => {
     const { turn } = startTurn(input("a"), [], NOTHING_CARRIED);
     expect(arrive(turn, "next").landing).toBe("queued");

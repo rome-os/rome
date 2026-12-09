@@ -107,6 +107,8 @@ export class AgentInputQueue {
     private readonly reportError: (error: unknown) => void,
     /** Another person's input joined running turn `turnId`: from now on it acts for no one. */
     private readonly mixActors: (turnId: string) => void = () => {},
+    /** A turn outside the queue holds the session now, so a turn the queue starts waits behind it. */
+    private readonly sessionHeld: () => boolean = () => false,
   ) {}
 
   get busy(): boolean {
@@ -140,7 +142,7 @@ export class AgentInputQueue {
     };
     this.entries.set(input.inputId, entry);
     const active = this.active;
-    const arrival = arrive(active?.turn, entry.priority);
+    const arrival = arrive(active?.turn, entry.priority, !active && this.sessionHeld());
     if (!active) {
       this.start(entry);
       return { inputId: input.inputId, turnId: entry.turnId, landed: arrival.landing, turn };

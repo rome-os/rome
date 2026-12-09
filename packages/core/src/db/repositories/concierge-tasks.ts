@@ -24,6 +24,7 @@ import { ownerOf } from "../../webchat/owner.js";
 import {
   conciergeMessageTasks,
   conciergeMessageTurns,
+  romeAgentMessages,
   romeSessions,
   taskChats,
 } from "../schema.js";
@@ -1128,6 +1129,47 @@ export class ConciergeTasksRepository {
       }
     });
     this.messageChanged([target, ...undo.superseded]);
+  }
+
+  /**
+   * The message task `taskId` follows now, its live link, with when it was
+   * said, epoch milliseconds, when the chat stores it; null when it follows none.
+   */
+  liveLinkOf(taskId: string): (MessageTarget & { saidAt: number | null }) | null {
+    const row = this.db
+      .select({
+        chatId: conciergeMessageTasks.chatId,
+        messageKey: conciergeMessageTasks.messageKey,
+        saidAt: romeAgentMessages.createdAt,
+      })
+      .from(conciergeMessageTasks)
+      .leftJoin(romeAgentMessages, eq(romeAgentMessages.id, conciergeMessageTasks.messageKey))
+      .where(
+        and(eq(conciergeMessageTasks.taskChatId, taskId), isNull(conciergeMessageTasks.endedAs)),
+      )
+      .get();
+    if (!row) return null;
+    return {
+      chatId: row.chatId,
+      messageKey: row.messageKey,
+      saidAt: row.saidAt ? row.saidAt.getTime() : null,
+    };
+  }
+
+  /** The tasks that follow message `messageKey` of chat `chatId` now, by their live link. */
+  tasksFollowing(chatId: string, messageKey: string): string[] {
+    return this.db
+      .select({ taskId: conciergeMessageTasks.taskChatId })
+      .from(conciergeMessageTasks)
+      .where(
+        and(
+          eq(conciergeMessageTasks.chatId, chatId),
+          eq(conciergeMessageTasks.messageKey, messageKey),
+          isNull(conciergeMessageTasks.endedAs),
+        ),
+      )
+      .all()
+      .map((row) => row.taskId);
   }
 
   /** The order of task `taskId`'s live link, or null when it has none. */

@@ -29,6 +29,7 @@ import { type DirtyTask, TaskEventCoalescer, type TaskEventDelivery } from "./ta
 import { ConciergeActivityTracker } from "./activity.js";
 import { stopHolds, type TaskStatusView } from "./tasks.js";
 import { WaitExpiry } from "./wait-expiry.js";
+import { WAIT_WORTH_TELLING_MS, waitingLine } from "./task-checks.js";
 import { isConciergeChat } from "../webchat/privacy.js";
 import { openQuestion } from "./transcript.js";
 import { answerBody, recurringOf } from "./conclusion.js";
@@ -303,9 +304,16 @@ export async function renderTaskEvents(
       );
     }
     lines.push(...answer);
+    // A scheduled task keeps its start message for its runs, and a
+    // follow-up given to it gets its result as a reply of its own.
+    const followed = (await service.deps.schedules?.of(row.id))
+      ? store.repo.liveLinkOf(row.id)
+      : null;
+    const startMessageId =
+      followed && followed.chatId === key ? followed.messageKey : found.sourceMessageId;
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
-      found.sourceMessageId ? `start_message_id="${attr(found.sourceMessageId)}"` : null,
+      startMessageId ? `start_message_id="${attr(startMessageId)}"` : null,
       `title="${attr(row.title)}"`,
       status ? `status="${status.status}"` : null,
       status?.endReason ? `end_reason="${status.endReason}"` : null,
@@ -756,6 +764,25 @@ export function startConciergeEvents(
     await tasks.repo.clearWaitExpired(taskId);
   };
 
+  // The `waiting:` line of task `taskId` whose turn that began at `since`
+  // ended with nothing else to run: the soonest check its chat set in that
+  // turn, when its owner waits on the task, nothing waits on them and the
+  // check is far enough off to be worth a word. Null otherwise. Read while
+  // the turn's end holds the task running, so from the facts, not its status.
+  const waitingOf = async (taskId: string, chatId: string, since: number) => {
+    const checks = service.deps.checks;
+    if (!checks || tasks.repo.liveLinkOf(taskId) === null) return null;
+    const row = await tasks.repo.get(taskId);
+    if (!row || row.stoppedAt !== null) return null;
+    if (((await webchatRepo.openWaitsOf([chatId])).get(chatId)?.length ?? 0) > 0) return null;
+    const now = Date.now();
+    const check = (await checks.inChat(chatId)).find(
+      (pending) => !pending.recurring && (pending.createdAt ?? 0) >= since,
+    );
+    if (!check || check.at - now < WAIT_WORTH_TELLING_MS) return null;
+    return waitingLine(check, now);
+  };
+
   const onTaskChatTurnHeld = async (
     event: AgentTurnFinishedEvent,
     chatId: string,
@@ -770,6 +797,12 @@ export function startConciergeEvents(
     // wait is over, it ends as its new work does. Rome's own turn-down of an
     // approval, and the turn that carries on from it, reopen nothing.
     if (!turnedDownByRome && userRows.length > 0) await reopenAfterExpiry(taskId);
+    // A follow-up that waited behind an earlier turn is the task's start
+    // message from the turn that took it, so this turn's report answers it.
+    await guard(
+      "follow-up start message",
+      service.inputsTaken(userRows.map((row) => row.id)),
+    );
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under
     // the turn that answered it, so the turn is Concierge's when any of its
@@ -836,7 +869,21 @@ export function startConciergeEvents(
     const { failure, error } = event.output;
     const cause = event.status === "error" ? (failure?.message ?? error) : undefined;
     const why = cause ? `error: ${excerpt(cause, DETAIL_EXCERPT_CHARS)}` : null;
-    const detail = [said, why].filter(Boolean);
+    // A turn that carried a request and left the task waiting on a check it
+    // set says what it waits for, once: its own wake-ups say it no more.
+    const waiting =
+      event.status === "completed" && by !== "system" && stillRunning.length === 0
+        ? await waitingOf(taskId, chatId, Date.parse(event.timing.startedAt)).catch(
+            (error: unknown) => {
+              log.warn("failed to read what a task waits for", {
+                taskId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              return null;
+            },
+          )
+        : null;
+    const detail = [said, why, waiting].filter(Boolean);
     coalescer.mark({
       taskId,
       kind: `turn_end:${event.status} by=${by}`,
@@ -1145,6 +1192,7 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
     laterOf: async (taskIds) => (await service.deps.checks?.laterOf(taskIds)) ?? new Map(),
     recurringOf: async (taskIds) =>
       (await service.deps.checks?.recurringOf?.(taskIds)) ?? new Set<string>(),
+    checksMadeAt: async (taskIds) => (await service.deps.checks?.madeAtOf(taskIds)) ?? new Map(),
   });
   // What a restart lost from memory, such as a running turn, may have ended a task.
   void guard(tasks.keepEndedAll());

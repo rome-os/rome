@@ -19,7 +19,12 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { widgetEventRoutes } from "./widget-events.js";
-import { createWebchatRuntime as createRuntime, openToolOf } from "./webchat.js";
+import {
+  createWebchatRuntime as createRuntime,
+  landingOf,
+  openToolOf,
+  runningTurnOf,
+} from "./webchat.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
 import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
@@ -9039,6 +9044,47 @@ describe("Webchat API", () => {
       const queued = { finished: false, openTools: new Map<string, string>() };
       expect(openToolOf([running, queued])).toBe("WebSearch");
       expect(openToolOf([{ ...running, finished: true }, queued])).toBeNull();
+    });
+
+    it("reads the running turn as the oldest unfinished stream, with the tool it is in since when", () => {
+      const running = {
+        finished: false,
+        turnId: "backend:1",
+        agentTurnId: "turn-1",
+        startedAt: "2026-12-09T03:00:00.000Z",
+        openTools: new Map([["bash-1", "Bash"]]),
+        toolStartedAt: new Map([["bash-1", 1_000]]),
+      };
+      const queued = {
+        finished: false,
+        turnId: "turn-2",
+        startedAt: "2026-12-09T03:05:00.000Z",
+        openTools: new Map<string, string>(),
+      };
+      expect(runningTurnOf([running, queued])).toEqual({
+        turnIds: ["backend:1", "turn-1"],
+        startedAt: Date.parse("2026-12-09T03:00:00.000Z"),
+        tool: "Bash",
+        toolStartedAt: 1_000,
+      });
+      expect(runningTurnOf([{ ...running, finished: true }, queued])).toMatchObject({
+        turnIds: ["turn-2"],
+        tool: null,
+        toolStartedAt: null,
+      });
+      expect(runningTurnOf([])).toBeNull();
+    });
+
+    it("reads where a send landed from the route's answer, steering as steered", () => {
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "queued" })).toEqual({
+        landed: "queued",
+        turnId: "t",
+        inputId: "i",
+      });
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "steering" })?.landed).toBe(
+        "steered",
+      );
+      expect(landingOf({ inputId: "i", turnId: null, disposition: "system_turn" })).toBeUndefined();
     });
 
     it("tells an open chat how its turn shows the typing dots: exact on Claude, while a message is written", async () => {

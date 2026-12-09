@@ -250,6 +250,8 @@ export interface TaskChats {
   openTool(chatId: string): string | null;
   /** The plan of the chat's running turn, as its Plan card shows it, or null for none. */
   turnPlan(chatId: string): AgentPlan | null;
+  /** The turn the chat runs now and the tool it is in, or null when none runs. */
+  runningTurn?(chatId: string): RunningTurn | null;
   /**
    * Calls `listener` with the chat's id whenever it starts or stops running
    * a turn, or its running turn enters or leaves a tool; the latter alone
@@ -261,6 +263,16 @@ export interface TaskChats {
   /** Ids of the chat's turns whose streams have not ended, running or queued. */
   activeTurns(chatId: string): string[];
   interruptTurn(turnId: string): Promise<void>;
+}
+
+/** A chat's running turn as `chat_send` reads it. Times are epoch milliseconds. */
+export interface RunningTurn {
+  /** The ids it answers to: the turn's own, and its agent's for a backend turn. */
+  turnIds: string[];
+  startedAt: number;
+  /** The latest tool call whose result has not come back, or null. */
+  tool: string | null;
+  toolStartedAt: number | null;
 }
 
 /** The dashboard as Concierge reaches it. The API layer builds it after
@@ -460,6 +472,16 @@ export class ConciergeService {
   /** The one watch on message statuses while anyone listens, and its stop. */
   private stopStatusWatch: (() => void) | null = null;
   private readonly inputListeners = new Set<(event: InputsSettledEvent) => void>();
+  /**
+   * Follow-ups queued behind a task chat's running turn, by their input id,
+   * each with the task and the guardian message it becomes the start message
+   * of once a turn of the task takes it. Held in memory: after a restart the
+   * start message stays where it was.
+   */
+  private readonly startsWhenTaken = new Map<
+    string,
+    { taskId: string; chatId: string; messageKey: string }
+  >();
   /** Per Concierge chat, the task whose report a newer input took over. */
   private readonly carriedReports = new Map<string, readonly string[]>();
   /** Per Concierge chat, the guardian messages superseded turns handed on. */
@@ -1681,6 +1703,28 @@ export class ConciergeService {
    * Only a Stop of that report turn reads it, so the result is not shown as
    * never told.
    */
+  /**
+   * Follow-up `inputId`, queued behind its task chat's running turn, makes
+   * `messageKey` of Concierge chat `chatId` task `taskId`'s start message once
+   * a turn of the task takes it (docs/domains/chats.md#chat-thread).
+   */
+  startWhenTaken(
+    inputId: string,
+    target: { taskId: string; chatId: string; messageKey: string },
+  ): void {
+    this.startsWhenTaken.set(inputId, target);
+  }
+
+  /** A turn of a task chat took inputs `inputIds`: the follow-ups among them move their task's start message, in order. */
+  async inputsTaken(inputIds: readonly string[]): Promise<void> {
+    for (const inputId of inputIds) {
+      const target = this.startsWhenTaken.get(inputId);
+      if (!target) continue;
+      this.startsWhenTaken.delete(inputId);
+      await this.deps.tasks.repo.setSourceMessage(target.taskId, target.chatId, target.messageKey);
+    }
+  }
+
   noteSaid(taskId: string): void {
     this.taskEvents?.said(taskId);
   }

@@ -76,12 +76,18 @@ export interface Arrival {
 }
 
 /**
- * An input starts a turn when none runs. During a turn a `now` input waits and
- * supersedes the turn, once. A `next` input is steered in while the turn is
- * ready and not sealed, and waits otherwise.
+ * An input starts a turn when none runs. That turn waits behind a turn outside
+ * the queue that holds the session, such as an `after` turn, so the input
+ * lands queued then. During a turn a `now` input waits and supersedes the
+ * turn, once. A `next` input is steered in while the turn is ready and not
+ * sealed, and waits otherwise.
  */
-export function arrive<T>(turn: InputTurn<T> | undefined, priority: InputPriority): Arrival {
-  if (!turn) return { landing: "started", supersede: false };
+export function arrive<T>(
+  turn: InputTurn<T> | undefined,
+  priority: InputPriority,
+  heldByOtherTurn = false,
+): Arrival {
+  if (!turn) return { landing: heldByOtherTurn ? "queued" : "started", supersede: false };
   if (priority === "now") return { landing: "queued", supersede: !turn.superseded };
   return { landing: turn.ready && !turn.sealed ? "steered" : "queued", supersede: false };
 }
