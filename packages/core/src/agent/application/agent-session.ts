@@ -199,8 +199,6 @@ export interface SessionOpening {
    * with Rome's own environment, so every opener states it.
    */
   toolEnv?: Record<string, string | undefined>;
-  /** Resolves the tools' chat when a turn needs the acquired session's identity to name it. */
-  toolChatForSession?: (session: Pick<AgentSession, "key" | "sessionId">) => string;
   /** Attributes stamped on the spans of every turn. The session passes them through. */
   spanAttributes?: Attributes;
 }
@@ -208,19 +206,6 @@ export interface SessionOpening {
 /** What a resume states. It carries no reset policy, since a session named by
  *  id is resumed as it is. */
 export type ResumeOpening = Omit<SessionOpening, "resetPolicy">;
-
-function openingChat(
-  init: SessionOpening | undefined,
-  child: boolean,
-  session: Pick<AgentSession, "key" | "sessionId">,
-) {
-  // A summoned child has a chat minted under its own session id.
-  return child
-    ? session.sessionId
-    : (init?.toolChatForSession?.(session) ??
-        init?.toolEnv?.ROME_CHAT_ID ??
-        init?.threadContext?.romeSessionId);
-}
 
 /** An open as `Sessions` serves it: what the opener states, and the stored
  *  session it names by id, if any. */
@@ -749,24 +734,12 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
         isSubagent: isSubagentForMetric,
       });
     };
-    const changesChat = (session: AgentSessionImpl) =>
-      (init?.toolChatForSession !== undefined ||
-        init?.threadContext?.romeSessionId !== undefined ||
-        Object.hasOwn(init?.toolEnv ?? {}, "ROME_CHAT_ID")) &&
-      session.toolChatId !== openingChat(init, isSubagent, session);
     let existing = sessions.get(k);
     // A session whose close has begun is never handed out: the next turn
     // opens cold once that close has finished.
     if (existing?.closing) {
       await existing.closeSettled();
       existing = undefined;
-    }
-    if (existing && changesChat(existing)) {
-      // The provider fixes its shell environment at open. Let earlier users of
-      // this session finish before reopening its thread for a different chat.
-      await waitUntilQuiescent(existing);
-      if (existing.isQuiescentForRotation) await existing.close("idle");
-      return acquireInner(key, span, init);
     }
     let explicitResume = init?.resumeSessionId;
     // A cold open renewed the chat since the resume named its session: a
@@ -822,7 +795,6 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     const current = sessions.get(k);
     if (current?.closing) await current.closeSettled();
     if (current && !current.closing) {
-      if (changesChat(current)) return acquireInner(key, span, init);
       if (init?.selectionId !== undefined) current.selectModel(init.selectionId);
       recordAcquire("reuse");
       current.lease();
@@ -832,7 +804,6 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
     if (inflight) {
       recordAcquire("coalesced");
       const shared = await inflight;
-      if (changesChat(shared)) return acquireInner(key, span, init);
       shared.lease();
       return shared;
     }
@@ -1550,10 +1521,7 @@ async function openSession(
                 chatId: init.threadContext?.romeSessionId,
                 systemPrompt: active.systemPrompt(),
                 workingDir,
-                env: {
-                  ...init.toolEnv,
-                  ROME_CHAT_ID: openingChat(init, false, { key, sessionId: resumed.id }),
-                },
+                env: { ...init.toolEnv },
               },
               {
                 handoffs: deps.handoffs,
@@ -1590,10 +1558,6 @@ async function openSession(
       setup: setupNow,
     });
   const sessionId = session.id;
-  const toolEnv = {
-    ...init.toolEnv,
-    ROME_CHAT_ID: openingChat(init, opts.isSubagent, { key, sessionId }),
-  };
   const isNewSession = !resumed;
   // A session that replaced one of an agent renewed on setup changes
   // continues its chat with none of it in context, until a turn of its own
@@ -1796,7 +1760,7 @@ async function openSession(
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
       externalMcpServers: setup.source.externalMcpServers,
-      env: { ...toolEnv },
+      env: { ...init.toolEnv },
       maxTurns: setup.source.definition.maxTurns,
     },
     tools,
@@ -1870,7 +1834,6 @@ async function openSession(
    */
   const buildForkOpenParams: BuildForkOpenParams = async (fork) => {
     const { opening } = fork;
-    const forkEnv = { ...toolEnv, ROME_CHAT_ID: fork.forkSessionId };
     // A continuable fork's model thread is its own; a one-shot one is closed after its turn.
     const thread: ThreadStart = {
       kind: "branch",
@@ -1888,7 +1851,7 @@ async function openSession(
             outputSchema: active.source.definition.outputSchema,
             workingDir: impl.workingDirectory,
             // A fork's tools run with its source's.
-            env: forkEnv,
+            env: { ...init.toolEnv },
           },
           thread,
           tools: NO_ROME_TOOLS,
@@ -1969,7 +1932,7 @@ async function openSession(
       params: {
         ...liveOpenParams,
         thread,
-        config: { ...liveOpenParams.config, model: fork.model, env: forkEnv },
+        config: { ...liveOpenParams.config, model: fork.model },
         // The same catalog as the live session, run through fresh fork-bound
         // callbacks, never the source's per-turn closures.
         tools: romeTools(refs, {
@@ -2142,7 +2105,6 @@ async function openSession(
         : undefined,
     previousModel: resumed?.model ?? undefined,
     openModelSession,
-    toolChatId: toolEnv.ROME_CHAT_ID,
     modelProvider: initialResolution?.modelProvider,
     toolCount:
       (initialResolution
@@ -2184,7 +2146,6 @@ async function openSession(
 }
 
 interface ImplArgs {
-  toolChatId?: string;
   key: AgentSessionKey;
   /** The facts the session's own turns hand the ports behind its tools. */
   liveTurn: TurnFacts;
@@ -2468,7 +2429,6 @@ class AgentSessionImpl implements AgentSession {
   private get log(): AgentLog {
     return this.deps.log;
   }
-  readonly toolChatId?: string;
   private config: AgentDefinition;
   private structuredOutputValidator?: AnswerShape;
   private systemPrompt: string;
@@ -2586,7 +2546,6 @@ class AgentSessionImpl implements AgentSession {
   private closingPromise?: Promise<void>;
 
   constructor(args: ImplArgs) {
-    this.toolChatId = args.toolChatId;
     this.key = args.key;
     this.session = args.session;
     this.sessionId = args.session.id;

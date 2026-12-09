@@ -478,11 +478,9 @@ exchanges the Instance Token through Cloud and saves the returned communication
 token. It does not persist the Instance Token or send it to Gateway.
 The CLI invokes the same library API for `auth --server`.
 
-A caller already marked as an instance reuses its credential on the same Cloud
-origin. For an older token file, server authorization asks Cloud to identify the
-instance and checks that its owner holds the saved credential. It then marks the
-file in place, including while the daemon runs. A different Cloud origin
-requires manual configuration.
+Existing caller credentials for the configured Cloud origin are reused without
+a network check or a new token. A different Cloud origin requires manual
+configuration.
 Transient failures get up to three attempts, with delays of one and five seconds.
 An issued token is reused across validation retries. After retries fail, the library
 returns an error. Rome logs the failure and retries on the next
@@ -1089,17 +1087,11 @@ replacement connection.
 
 ## Screen control on macOS
 
-Window commands run only from a Rome instance. On every platform,
-`rome-node auth --server` sets up the instance caller. The caller daemon checks
-the credential it uses, so the CLI, the JavaScript client and `device describe`
-agree. With a pasted communication token, help and `device describe` omit the
-window commands, and running one returns `unavailable` without reaching the
-device. If an older `rome-node auth --server` saved the token, the first window
-command checks it once with `ROME_INSTANCE_TOKEN` from the environment and marks
-it as the instance's.
-
-The [Computer Use design](design/computer-use.md) describes window ownership,
-capture and access. The browser extension's `computer_use` connection serves
+Full Rome Node hosts on macOS register the `computer.*` actions for window
+control. Any caller runs them like other device actions, with
+`rome-node device run`, and nobody approves a call. The
+[Computer Use design](design/computer-use.md) describes sessions, capture and
+access. The browser extension's `computer_use` connection serves
 browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
@@ -1121,8 +1113,8 @@ rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 
 | Operation | Arguments and reply |
 | --- | --- |
-| `computer.windows` | An optional `application` filters the list. Each window has an ownership value of `free`, `mine` or `other`. |
-| `computer.bind` | `{window}` returns the session ID and window. Binding a window this chat holds returns the same session. |
+| `computer.windows` | An optional `application` filters the list. |
+| `computer.bind` | `{window}` returns the session ID and window. Binding a window that has a session returns that session. |
 | `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
 | `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the five-second limit. |
 | `computer.unbind` | `{session}` releases the window and returns `released: true`. |
@@ -1139,10 +1131,9 @@ Each step has a `type` and the fields for that type.
 | `drag` | Start point `x, y` and end point `toX, toY` |
 | `perform` | `element, action`, using an action the tree lists for that element |
 
-Core sets `ROME_CHAT_ID` for a chat's agent. The CLI sends it with each call.
-Calls without the variable share one caller per instance. Stopping a turn does
-not end its sessions, so a later turn of the same chat can reuse a session ID.
-Unbind the window when done.
+A session belongs to no caller: any caller with its ID can use it. Stopping a
+turn does not end its sessions, so a later turn can reuse a session ID. Unbind
+the window when done.
 
 While a session's capture runs, macOS shows its capture indicator. **Stop
 Sharing** there stops the captures. The call running at that moment answers
