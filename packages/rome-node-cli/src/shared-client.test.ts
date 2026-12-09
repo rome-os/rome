@@ -106,6 +106,7 @@ async function fixture(
   await writePrivateJson(join(root, "caller.json"), {
     cloudUrl: `http://127.0.0.1:${cloudAddress.port}`,
     token,
+    instance: true,
   });
   cleanup.push(() => stopDaemon(config));
 
@@ -146,16 +147,7 @@ async function fixture(
       },
     );
   }
-  const cli = (...args: string[]) => {
-    const linuxCaller =
-      "data:text/javascript," +
-      encodeURIComponent('Object.defineProperty(process, "platform", { value: "linux" })');
-    const platform =
-      args[0] === "device" && args[1] === "run" && args[3]?.startsWith("computer.")
-        ? ["--import", linuxCaller]
-        : [];
-    return run([...platform, resolve("bin/rome-node.js"), ...args]);
-  };
+  const cli = (...args: string[]) => run([resolve("bin/rome-node.js"), ...args]);
   const api = (body: string) =>
     run([
       "--input-type=module",

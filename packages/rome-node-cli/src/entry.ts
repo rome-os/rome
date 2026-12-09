@@ -134,9 +134,13 @@ async function main(): Promise<void> {
   });
   if (values.help || positionals.length === 0 || positionals[0] === "help") {
     const explicitTopic = positionals[0] === "help";
-    process.stdout.write(
-      commandHelp(explicitTopic ? positionals.slice(1) : positionals, explicitTopic),
-    );
+    const topic = explicitTopic ? positionals.slice(1) : positionals;
+    const instance =
+      topic[0] === "device" &&
+      topic[1] === "run" &&
+      (await readOptionalCallerCredential(nodeConfigFromEnvironment(process.env)))?.instance ===
+        true;
+    process.stdout.write(commandHelp(topic, explicitTopic, instance));
     return;
   }
   if (positionals[0] === "computer-use") {
@@ -489,11 +493,12 @@ async function main(): Promise<void> {
     output.write(JSON.stringify(response) + "\n");
     process.exitCode = 1;
   }
+  if (computer && !(await readOptionalCallerCredential(config))?.instance)
+    return refuse("computer_use_local_caller");
   if (!listing && !validId(deviceId)) {
     if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
     throw new Error("Invalid device ID.");
   }
-  if (computer && process.platform === "darwin") return refuse("computer_use_local_caller");
   let args: unknown = {};
   if (values.args) {
     try {

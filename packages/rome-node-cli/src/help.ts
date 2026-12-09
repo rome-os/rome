@@ -31,10 +31,7 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
-const windowCommands =
-  process.platform === "darwin"
-    ? ""
-    : `From the Rome instance, control windows on a Mac with Window Control:
+const windowCommands = `From the Rome instance, control windows on a Mac with Window Control:
   computer.windows   List windows. Optional {application}. Ownership is free, mine or other.
   computer.bind      Open a session with {window}. Returns {session, window}.
   computer.observe   Read {session, element?, screenshot?}. Each tree line has an element number.
@@ -57,16 +54,13 @@ const windowCommands =
   After action_outcome_unknown, observe before deciding whether to send more input.
 
 `;
-const windowExample =
-  process.platform === "darwin"
-    ? ""
-    : `  rome-node device run <device-id> computer.bind --args '{"window":9}'
+const windowExample = `  rome-node device run <device-id> computer.bind --args '{"window":9}'
   rome-node device run <device-id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
   rome-node device run <device-id> computer.act --args '{"session":"s1","steps":[{"type":"key_press","key":"cmd+s"}],"observe":true}'
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 `;
 
-const commands: Record<string, string> = {
+const commandTopics = (instance: boolean): Record<string, string> => ({
   "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
 
 Open the Rome Computer Use permission guide on this Mac.
@@ -255,7 +249,7 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-${windowCommands}exec arguments:
+${instance ? windowCommands : ""}exec arguments:
   command      Required nonempty executable name or path.
   args         Optional array of string arguments (default: []).
   cwd          Optional working directory on the target (default: executor cwd).
@@ -281,7 +275,7 @@ Examples below use POSIX caller-shell quoting:
   rome-node device run <device-id> exec --args '{"command":"git","args":["status"],"cwd":"/workspace"}'
   rome-node device run <device-id> exec --args '{"command":"cat","args":["/workspace/README.md"]}'
   rome-node device run <device-id> exec --args '{"command":"sh","args":["-c","ls /workspace | head"]}'
-${windowExample}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
+${instance ? windowExample : ""}  rome-node device run <device-id> exec --args '{"command":"powershell.exe","args":["-NoProfile","-Command","Get-ChildItem -LiteralPath C:/Work"]}'
 
 Output:
   Success: {"type":"response","ok":true,"result":{...}}
@@ -395,9 +389,14 @@ Environment:
   ROME_NODE_DAEMON_PORT  Override the derived loopback port (1024-65535).
                         Use the same value for caller and daemon.
 `,
-};
+});
 
-export function commandHelp(positionals: string[], explicitTopic: boolean): string {
+export function commandHelp(
+  positionals: string[],
+  explicitTopic: boolean,
+  instance: boolean,
+): string {
+  const commands = commandTopics(instance);
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
   if (topic === "computer-use") return commands["computer-use setup"];

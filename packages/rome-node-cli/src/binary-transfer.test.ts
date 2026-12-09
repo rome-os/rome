@@ -217,13 +217,14 @@ async function fixture(computerUse = false) {
   await until(() => online.has(deviceA) && online.has(deviceB));
 
   const caller = join(root, "caller");
-  await writePrivateJson(join(caller, "caller.json"), { cloudUrl, token: tokenFor("c") });
+  await writePrivateJson(join(caller, "caller.json"), {
+    cloudUrl,
+    token: tokenFor("c"),
+    ...(computerUse && { instance: true }),
+  });
   cleanup.push(() => stopDaemon(createNodeConfig({ directory: caller, port })));
   const cli = async (args: string[], input?: Buffer, env?: NodeJS.ProcessEnv) => {
-    const callerPlatform =
-      "data:text/javascript," +
-      encodeURIComponent('Object.defineProperty(process, "platform", { value: "linux" })');
-    const run = spawnCli(args, caller, root, input, computerUse ? callerPlatform : undefined, env);
+    const run = spawnCli(args, caller, root, input, undefined, env);
     const code = await run.exited;
     return { code, stdout: run.stdout(), stderr: run.stderr() };
   };

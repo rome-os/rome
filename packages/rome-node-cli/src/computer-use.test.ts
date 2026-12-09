@@ -1,11 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "@rstest/core";
 
-function run(args: string[], discoveryError?: string, platform = process.platform) {
+function run(
+  args: string[],
+  discoveryError?: string,
+  platform = process.platform,
+  credential?: Record<string, unknown>,
+) {
   const home = mkdtempSync(join(tmpdir(), "rome-cli-cu-"));
+  if (credential) writeFileSync(join(home, "caller.json"), JSON.stringify(credential));
   const path = join(home, ".rome-computer-use", "opt-in.json");
   const hooks = `
     Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
@@ -53,7 +59,11 @@ function run(args: string[], discoveryError?: string, platform = process.platfor
         "bin/rome-node.js",
         ...args,
       ],
-      { encoding: "utf8", timeout: 5000, env: { ...process.env, HOME: home } },
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        env: { ...process.env, HOME: home, ROME_NODE_CONFIG_DIR: home },
+      },
     );
     return {
       ...result,
@@ -106,13 +116,24 @@ it.each([
   expect(result.optIn).toBeUndefined();
 });
 
-it("omits window actions from Mac caller help and refuses them before connecting", () => {
-  const help = run(["help", "device", "run"], undefined, "darwin");
+const personal = { cloudUrl: "https://cloud.example", token: `romedev_${"a".repeat(43)}` };
+const server = { ...personal, instance: true };
+
+it.each([
+  "darwin",
+  "linux",
+] as const)("hides and refuses window actions for a personal caller on %s", (platform) => {
+  const help = run(["help", "device", "run"], undefined, platform, personal);
   expect(help.status).toBe(0);
   expect(help.stdout).not.toMatch(/\bcomputer\.[a-z_]+/);
   expect(help.stdout).toContain("fs.list");
   expect(help.stdout).toContain("exec");
-  const result = run(["device", "run", "device-id", "computer.windows"], undefined, "darwin");
+  const result = run(
+    ["device", "run", "device-id", "computer.windows"],
+    undefined,
+    platform,
+    personal,
+  );
   expect(result.status).toBe(1);
   expect(JSON.parse(result.stderr).error).toMatchObject({
     kind: "unavailable",
@@ -121,8 +142,11 @@ it("omits window actions from Mac caller help and refuses them before connecting
   });
 });
 
-it("explains window sessions in instance caller help", () => {
-  const help = run(["help", "device", "run"], undefined, "linux");
+it.each([
+  "darwin",
+  "linux",
+] as const)("explains and accepts instance window commands on %s", (platform) => {
+  const help = run(["help", "device", "run"], undefined, platform, server);
   expect(help.status).toBe(0);
   for (const op of ["windows", "bind", "observe", "act", "unbind"])
     expect(help.stdout).toContain(`computer.${op}`);
@@ -139,5 +163,22 @@ it("explains window sessions in instance caller help", () => {
     '"steps":[{"type":"key_press","key":"cmd+s"}]',
   ])
     expect(help.stdout).toContain(term);
+  // This error comes after caller admission and before any device connection.
+  const args = [
+    "device",
+    "run",
+    "device-id",
+    "computer.observe",
+    "--args",
+    '{"session":"s1","screenshot":true}',
+  ];
+  for (const credential of [
+    server,
+    { version: 2, cloudUrl: personal.cloudUrl, signerSocket: "/run/rome.sock" },
+  ]) {
+    const result = run(args, undefined, platform, credential);
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).error.code).toBe("screenshot_requires_binary");
+  }
   expect(help.stdout).not.toMatch(/actionId|binding|stopped|Resume|busy|30 minutes/);
 });

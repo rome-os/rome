@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord } from "./actions.js";
-import { CloudError, cloudOrigin, gatewayConfig } from "./cloud.js";
+import { CloudError, cloudOrigin, cloudRequest, gatewayConfig } from "./cloud.js";
 import { daemonStatus } from "./daemon-client.js";
 import {
   callerCredentialPath,
@@ -26,6 +26,15 @@ export async function configureCaller(
   token: string,
   config: NodeConfig,
 ): Promise<void> {
+  await saveCaller(origin, token, config, false);
+}
+
+async function saveCaller(
+  origin: string,
+  token: string,
+  config: NodeConfig,
+  instance: boolean,
+): Promise<void> {
   if (!communicationToken.test(token)) throw new Error("Invalid communication token.");
   if (await daemonStatus(config))
     throw new CallerConfigurationError(
@@ -33,7 +42,11 @@ export async function configureCaller(
       "Stop the caller daemon before changing credentials.",
     );
   await gatewayConfig(origin, token);
-  await writePrivateJson(callerCredentialPath(config), { cloudUrl: origin, token });
+  await writePrivateJson(callerCredentialPath(config), {
+    cloudUrl: origin,
+    token,
+    ...(instance && { instance }),
+  });
 }
 
 /**
@@ -55,6 +68,7 @@ export async function configureSignerCaller(
     );
   await writePrivateJson(callerCredentialPath(config), {
     version: 2,
+    instance: true,
     cloudUrl,
     signerSocket,
   });
@@ -101,7 +115,7 @@ export async function authorizeServer(
       throw new Error(
         "Caller credentials belong to another Cloud origin. Configure auth manually.",
       );
-    return;
+    if (existing.instance) return;
   }
   const token = instanceToken?.trim();
   if (!token || !/^romeinst_[A-Za-z0-9_-]+$/.test(token))
@@ -109,7 +123,7 @@ export async function authorizeServer(
       "instance_token_required",
       "Server authorization requires an Instance Token.",
     );
-  if (await daemonStatus(config))
+  if (!existing && (await daemonStatus(config)))
     throw new CallerConfigurationError(
       "daemon_running",
       "Stop the caller daemon before configuring credentials.",
@@ -119,10 +133,31 @@ export async function authorizeServer(
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await delay(attempt === 1 ? 1000 : 5000);
     try {
+      if (existing?.token) {
+        // Legacy files do not say who provisioned them. Check that both credentials belong to this instance's owner.
+        const identity = await cloudRequest(cloudUrl, "/api/instance/whoami", token);
+        const catalog = await cloudRequest(cloudUrl, "/v1/instances", existing.token);
+        if (
+          !isRecord(identity) ||
+          typeof identity.instanceId !== "string" ||
+          !identity.instanceId ||
+          !isRecord(catalog) ||
+          !Array.isArray(catalog.items) ||
+          !catalog.items.some(
+            (item) =>
+              isRecord(item) &&
+              item.id === identity.instanceId &&
+              (item.role === "owner" || item.role === undefined),
+          )
+        )
+          throw new Error("The saved caller credential does not belong to this instance's owner.");
+        await writePrivateJson(callerCredentialPath(config), { ...existing, instance: true });
+        return;
+      }
       // Reuse a minted token when validation fails transiently. Another POST
       // would leave an additional permanent credential at Cloud.
       deviceToken ??= await exchangeInstanceToken(cloudUrl, token);
-      await configureCaller(cloudUrl, deviceToken, config);
+      await saveCaller(cloudUrl, deviceToken, config, true);
       return;
     } catch (error) {
       const retryable =

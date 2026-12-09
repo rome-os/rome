@@ -26,11 +26,13 @@ describe("caller.json", () => {
       version: 2,
       cloudUrl: "https://cloud.example",
       signerSocket: "/run/rome-signer/signer.sock",
+      instance: true,
     });
     if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(await readOptionalCallerCredential(node)).toEqual({
       cloudUrl: "https://cloud.example",
       signerSocket: "/run/rome-signer/signer.sock",
+      instance: true,
     });
   });
 
