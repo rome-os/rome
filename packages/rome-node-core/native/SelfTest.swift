@@ -832,13 +832,17 @@ final class SelfTest {
     }
 
     private func popupSurfaces() throws {
-        let roles = [1: "AXWindow", 2: "AXMenuBar", 3: "AXMenuBarItem", 4: "AXMenu", 5: "AXMenuItem",
+        let roles: [Int: String] = [1: "AXWindow", 2: "AXMenuBar", 3: "AXMenuBarItem", 4: "AXMenu", 5: "AXMenuItem",
                      6: "AXPopover", 7: "AXSheet", 8: "AXWindow", 9: "AXWindow", 10: "AXSheet",
                      11: "AXButton", 12: "AXMenu", 13: "AXButton", 14: "AXList"]
-        let parents = [3: 2, 4: 3, 5: 4, 7: 1, 10: 9, 11: 8, 13: 12]
-        let scope = WindowSurfaces(window: 1, menuBar: 2, candidates: [4, 6, 7, 8, 9, 10, 12, 14], main: 1, focused: 1,
-                                   owns: { $0 < 12 || $0 == 14 }, parent: { parents[$0] }, windowOf: { _ in nil },
-                                   role: { roles[$0] }, modal: { $0 == 8 || $0 == 10 }, attached: [7], lists: [14])
+        let parents: [Int: Int] = [3: 2, 4: 3, 5: 4, 7: 1, 10: 9, 11: 8, 13: 12]
+        let candidates: [Int] = [4, 6, 7, 8, 9, 10, 12, 14]
+        let owns: (Int) -> Bool = { $0 < 12 || $0 == 14 }
+        let modal: (Int) -> Bool = { $0 == 8 || $0 == 10 }
+        let scope = WindowSurfaces<Int>(
+            window: 1, menuBar: 2, candidates: candidates, main: 1, focused: 1,
+            owns: owns, parent: { parents[$0] }, windowOf: { _ in nil as Int? },
+            role: { roles[$0] }, modal: modal, attached: [7], lists: [14])
         try expect(scope.menuBar == 2 && scope.popups == [4, 6, 7, 8, 14], "the menu, popover, sheet, modal and combo list share the bound scope")
         try expect([1,2,3,4,5,6,7,8,11,14].allSatisfy(scope.contains), "refs on each bound surface remain actionable")
         try expect([9,10,12,13].allSatisfy { !scope.contains($0) }, "a sibling document, its sheet and foreign menus have no refs")
@@ -847,7 +851,7 @@ final class SelfTest {
         try expect(scope.scrollSurface(hit: 5, target: 5) == 4 && scope.scrollSurface(hit: 5, target: 4) == 4,
                    "a menu element and its descendant resolve to the same scroll surface")
         try expect(scope.scrollSurface(hit: 5, target: 6) == nil && scope.scrollSurface(hit: 10, target: 1) == nil &&
-                   scope.scrollSurface(hit: nil, target: 1) == nil, "an unrelated or missing hit blocks element scroll")
+                   scope.scrollSurface(hit: nil as Int?, target: 1) == nil, "an unrelated or missing hit blocks element scroll")
         let rect = CGRect(x: 40, y: 50, width: 80, height: 50)
         let popup = CGRect(x: 20, y: 70, width: 30, height: 50)
         let window = WindowRow(id: 1, pid: 20, bounds: rect)
