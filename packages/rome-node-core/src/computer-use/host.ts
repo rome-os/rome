@@ -149,6 +149,8 @@ interface PreparedOperation {
 }
 
 export class ComputerUseHost {
+  // Disconnect detaches a pending launch before the next connection can start a session.
+  private connectionGeneration = 0;
   private session?: Session;
   private starting?: { peer: string; session: Promise<Session> };
   /** Set by Stop on the Mac, cleared by Resume there. */
@@ -387,6 +389,7 @@ export class ComputerUseHost {
 
   /** The Rome instances' connection ended: every session ends with it. A Stop still holds. */
   disconnect(): void {
+    this.connectionGeneration++;
     this.refreshing = undefined;
     if (this.session) this.end(this.session);
     this.starting = undefined;
@@ -429,6 +432,7 @@ export class ComputerUseHost {
     run: (session: Session) => Promise<BinaryActionResult>,
   ): Promise<BinaryActionResult> {
     const session = await this.ready(peer, start);
+    this.check(session);
     return this.run(session, () => run(session));
   }
 
@@ -476,6 +480,7 @@ export class ComputerUseHost {
     if (session.access.status !== "authorized" && start) {
       // Bring the permission guide back for a call that would start work.
       const access = await session.bridge.openPermissionGuide().catch(() => undefined);
+      this.check(session);
       if (access) this.updateAccess(session, access);
     }
     if (session.access.status !== "authorized") {
@@ -507,7 +512,9 @@ export class ComputerUseHost {
   }
 
   private async start(peer: string): Promise<Session> {
+    const generation = this.connectionGeneration;
     const appPath = await this.findHelper();
+    if (generation !== this.connectionGeneration) throw new ComputerUseError("connection_closed");
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
       appPath,
@@ -515,6 +522,10 @@ export class ComputerUseHost {
       locale: this.deps.computerUseLocale?.(),
       includeAccess: true,
     });
+    if (generation !== this.connectionGeneration) {
+      bridge.close();
+      throw new ComputerUseError("connection_closed");
+    }
     const access = bridge.initialAccess;
     if (!access || this.paused) {
       bridge.close();

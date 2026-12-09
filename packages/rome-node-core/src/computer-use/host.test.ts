@@ -284,6 +284,80 @@ it("answers another Rome with busy while a session runs, and serves it once that
   expect(await f.json("computer.windows")).toMatchObject(error("busy"));
 });
 
+function holdLaunch() {
+  let finish!: (helper: ReturnType<typeof fakeHelper>) => void;
+  mock.launch.mockReturnValueOnce(
+    new Promise<ReturnType<typeof fakeHelper>>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  return finish;
+}
+
+it("closes a helper launched after disconnect and refuses every call waiting for it", async () => {
+  const finish = holdLaunch();
+  const stale = fakeHelper();
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const windows = runHost(host, "computer.windows");
+  const bind = runHost(host, "computer.bind", { window: 1 });
+  await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
+  host.disconnect();
+  finish(stale);
+
+  for (const result of await Promise.all([windows, bind]))
+    expect(result).toMatchObject(error("connection_closed"));
+  expect(stale.close).toHaveBeenCalledTimes(1);
+  expect(stale.windows).not.toHaveBeenCalled();
+  expect(stale.bind).not.toHaveBeenCalled();
+  expect(stale.accessStatus).not.toHaveBeenCalled();
+  expect(await runHost(host, "computer.observe", { binding: nativeId }, other)).toMatchObject(
+    error("binding_not_found"),
+  );
+});
+
+it("keeps the reconnected session when the previous connection's launch finishes", async () => {
+  const finish = holdLaunch();
+  const stale = fakeHelper();
+  const fresh = fakeHelper();
+  mock.launch.mockResolvedValueOnce(fresh);
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const windows = runHost(host, "computer.windows");
+  await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
+  host.disconnect();
+  const bound = await runHost(host, "computer.bind", { window: 1 }, other);
+  if (!bound.ok) throw new Error(bound.error.code);
+  const { binding } = bound.result as { binding: string };
+  finish(stale);
+
+  expect(await windows).toMatchObject(error("connection_closed"));
+  expect(stale.close).toHaveBeenCalledTimes(1);
+  expect(stale.windows).not.toHaveBeenCalled();
+  expect(await runHost(host, "computer.observe", { binding }, other)).toMatchObject({ ok: true });
+  expect(fresh.observe).toHaveBeenCalledTimes(1);
+  expect(fresh.closed).toBe(false);
+  expect(mock.launch).toHaveBeenCalledTimes(2);
+});
+
+it("stops before launch when the connection ends during helper discovery", async () => {
+  let finish!: (path: string) => void;
+  mock.discover.mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const host = new ComputerUseHost();
+  cleanups.push(() => host.disconnect());
+  const windows = runHost(host, "computer.windows");
+  await expect.poll(() => mock.discover.mock.calls.length).toBe(1);
+  host.disconnect();
+  finish("/fake/Rome Computer Use.app");
+
+  expect(await windows).toMatchObject(error("connection_closed"));
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
 it("refuses a window call before the helper started with binding_not_found", async () => {
   const f = executor();
   expect(await f.json("computer.observe", { binding: nativeId })).toMatchObject(
