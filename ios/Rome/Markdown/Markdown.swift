@@ -1067,6 +1067,7 @@ struct MarkdownText: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
         }
+        .noScrollEdgeEffect()
         .background(Palette.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
@@ -1186,6 +1187,7 @@ struct MarkdownTable: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .noScrollEdgeEffect()
         // VoiceOver reads a row at a time, each cell under its header.
         .accessibilityRepresentation {
             VStack(alignment: .leading) {
