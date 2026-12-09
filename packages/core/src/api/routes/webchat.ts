@@ -5610,7 +5610,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
     const attached = receipt.turn.then((handle) => {
-      if (attachedTurns.has(handle.id)) return undefined;
+      // A turn that already has a stream, such as a continuation a backend
+      // task runs and a message was steered into, saves and says its reply
+      // there: a second stream would say it twice.
+      if (attachedTurns.has(handle.id) || streamsByTurnId.has(handle.id)) return undefined;
       attachedTurns.add(handle.id);
       void handle.ended().then(() => attachedTurns.delete(handle.id));
       return attachTurn(handle);
