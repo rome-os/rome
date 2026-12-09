@@ -22,6 +22,7 @@ import {
   stopDaemon,
   type NodeConfig,
 } from "@rome-os/node-core/client";
+import { readHostConfig, updateHostConfig, WEB_CONFIG_FILE } from "./host-config.js";
 import { commandHelp } from "./help.js";
 import { copyRequest } from "./copy.js";
 import { CLI_AUDIT_HINT, cliAuditPath, runAudit } from "./audit.js";
@@ -272,6 +273,19 @@ async function main(): Promise<void> {
     throw new Error(
       `--${auditOptions.find((option) => values[option] !== undefined)} is only supported by rome-node audit.`,
     );
+  if (positionals[0] === "execution") {
+    const [, mode] = positionals;
+    if (positionals.length > 2 || (mode !== undefined && mode !== "on" && mode !== "off")) {
+      throw new Error("Usage: rome-node execution [on|off]");
+    }
+    const path = join(config.directory, WEB_CONFIG_FILE);
+    if (mode !== undefined) await updateHostConfig(path, { executionEnabled: mode === "on" });
+    const { executionEnabled, diagnostic } = readHostConfig(path);
+    process.stdout.write(
+      (diagnostic ?? `Remote execution is ${executionEnabled ? "on" : "off"}.`) + "\n",
+    );
+    return;
+  }
   if (positionals[0] === "web") {
     if (positionals.length !== 1) throw new Error("Usage: rome-node web [options]");
     const host = values.host ?? process.env.ROME_NODE_WEB_HOST ?? "127.0.0.1";
@@ -438,7 +452,6 @@ async function main(): Promise<void> {
       loginDeviceCode,
       createFileCredentialStore,
     } = await import("@rome-os/node-core/host");
-    const { WEB_CONFIG_FILE } = await import("./host-config.js");
     const { connectWithDeviceSwitch } = await import("./device-switch.js");
     const name = values.name ?? defaultDeviceName();
     const audit = await AuditStore.open({

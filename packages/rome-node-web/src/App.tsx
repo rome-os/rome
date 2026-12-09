@@ -298,7 +298,7 @@ export function App() {
                   snapshot={snapshot}
                   onSnapshot={setSnapshot}
                   passwordSource={session?.passwordSource ?? "none"}
-                  canChangeExecution={session?.canChangeExecution === true}
+                  canEnableExecution={session?.canChangeExecution === true}
                   canRemovePassword={session?.canRemovePassword ?? false}
                   onSessionChange={setSession}
                 />

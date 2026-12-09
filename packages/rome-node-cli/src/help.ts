@@ -6,6 +6,7 @@ Usage:
 
 Commands:
   connect          Keep this computer online as a remote executor.
+  execution [on|off]  Show or change whether this computer accepts remote actions.
   computer-use setup  Open the macOS permission guide for Rome Computer Use.
   web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
@@ -84,6 +85,11 @@ Reconnection restores the subscription and emits a fresh snapshot, not missed hi
 A watcher does not restart an explicitly stopped daemon. Another command can start it.
 Ctrl+C exits the watcher without stopping the daemon or remote operations.
 These events do not indicate whether individual remote devices are online.
+`,
+  execution: `Usage: rome-node execution [on|off]
+
+Show the current device switch for this computer. An unreadable config reports why execution is off.
+Use off to stop remote execution or on to allow it. The change applies to running hosts.
 `,
   connect: `Usage: rome-node connect [--device-code] [--cloud <origin>] [--name <name>]
 
@@ -404,6 +410,7 @@ export function commandHelp(
   const commands = commandTopics(instance);
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
+  if (topic === "execution on" || topic === "execution off") return commands.execution;
   if (topic === "computer-use") return commands["computer-use setup"];
   if (Object.hasOwn(commands, topic)) return commands[topic];
   if (

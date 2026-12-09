@@ -1,6 +1,6 @@
-import { classifyComputerResponse, computerRefusal } from "./refusal.js";
+import { computerRefusal } from "./refusal.js";
 import { randomBytes } from "node:crypto";
-import { isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
+import { isRecord, type BinaryActionResult } from "../actions.js";
 import { isUuid } from "../frame.js";
 import { ComputerUseBridge } from "./bridge.js";
 import { discoverHelper, findInstalledHelper } from "./discovery.js";
@@ -153,7 +153,7 @@ interface Operation {
 }
 
 interface PreparedOperation {
-  run(refusal?: ActionResponse): Promise<BinaryActionResult>;
+  run(): Promise<BinaryActionResult>;
   release(): void;
 }
 
@@ -425,8 +425,7 @@ export class ComputerUseHost {
     // Reserve before the audit write. Releasing a refused call still waits for its predecessor.
     this.queue = previous.then(() => slot);
     return {
-      run: async (refusal) => {
-        if (refusal) return { response: classifyComputerResponse(action, refusal), body: empty };
+      run: async () => {
         if (body?.byteLength) return failure("invalid_request");
         if (!valid) return failure("invalid_request");
         if (connection !== this.connection) return failure("connection_closed");

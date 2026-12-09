@@ -62,25 +62,6 @@ afterEach(() => {
 });
 
 describe("preload bridge", () => {
-  it("requires a local user gesture to enable the device from the Rome page", async () => {
-    type Bridge = { setEnabled(value: boolean): Promise<unknown> };
-    ipcRenderer.invoke.mockResolvedValue(undefined);
-    const remote = (await load("https:", "darwin")).device as Bridge;
-    setUserActivation(false);
-    await expect(remote.setEnabled(true)).rejects.toThrow(/click/i);
-    expect(ipcRenderer.invoke).not.toHaveBeenCalled();
-    await remote.setEnabled(false);
-    setUserActivation(true);
-    await remote.setEnabled(true);
-    setUserActivation(false);
-    await ((await load("file:", "darwin")).device as Bridge).setEnabled(true);
-    expect(ipcRenderer.invoke.mock.calls).toEqual([
-      ["device:setEnabled", false],
-      ["device:setEnabled", true],
-      ["device:setEnabled", true],
-    ]);
-  });
-
   it("gives remote pages the limited bridge, including locale writes but no audit access", async () => {
     const remote = await load("https:");
     expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale"]);

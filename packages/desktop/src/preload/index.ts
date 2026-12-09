@@ -44,16 +44,8 @@ const macPermissions = {
  */
 const device = {
   get: (): Promise<DeviceStatus> => ipcRenderer.invoke("device:get"),
-  setEnabled: async (enabled: boolean): Promise<DeviceStatus> => {
-    if (
-      enabled &&
-      location.protocol !== "file:" &&
-      !globalThis.navigator?.userActivation?.isActive
-    ) {
-      throw new Error("A user click is required to turn on Computer use");
-    }
-    return ipcRenderer.invoke("device:setEnabled", enabled);
-  },
+  setEnabled: (enabled: boolean): Promise<DeviceStatus> =>
+    ipcRenderer.invoke("device:setEnabled", enabled),
   /** A folder on this computer from the system dialog, or null when the user cancels. */
   pickFolder: (defaultPath?: string): Promise<{ path: string; home: string } | null> =>
     ipcRenderer.invoke("device:pickFolder", defaultPath),

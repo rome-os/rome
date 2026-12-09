@@ -560,15 +560,15 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
       }
 
       if (pathname === "/api/host/execution" && method === "POST") {
-        if (!auth.isLoopbackRequest(req)) {
-          sendJson(res, 403, {
-            error: "Allow remote execution can only be changed on this machine.",
-          });
-          return;
-        }
         const body = await readJsonBody(req);
         if (typeof body.enabled !== "boolean") {
           throw new ControllerInputError("enabled must be a boolean.");
+        }
+        if (body.enabled && !auth.isLoopbackRequest(req)) {
+          sendJson(res, 403, {
+            error: "Turn on Allow remote execution from this machine.",
+          });
+          return;
         }
         sendJson(res, 200, await controller.setExecutionEnabled(body.enabled));
         return;

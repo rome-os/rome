@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from "electron";
+import { BrowserWindow, dialog, ipcMain, type MessageBoxOptions } from "electron";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import type { CloudInstance } from "@rome-os/libs/native-auth";
@@ -13,6 +13,7 @@ import {
   handleTrusted,
   isInstanceSender,
   isOnboardingSender,
+  isTrustedSender,
 } from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
@@ -178,8 +179,24 @@ export function registerIpcHandlers(
     options.openAuditWindow();
   });
 
-  handleFromAppOrInstance("device:setEnabled", instanceOrigin, async (_event, value) => {
-    await options.device.setEnabled(z.boolean().parse(value));
+  handleFromAppOrInstance("device:setEnabled", instanceOrigin, async (event, value) => {
+    const enabled = z.boolean().parse(value);
+    if (enabled && !isTrustedSender(event)) {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const prompt: MessageBoxOptions = {
+        type: "question",
+        message: "Turn on Computer use?",
+        detail: "Rome will be able to run programs and read or change files on this computer.",
+        buttons: ["Cancel", "Turn On"],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const { response } = window
+        ? await dialog.showMessageBox(window, prompt)
+        : await dialog.showMessageBox(prompt);
+      if (response !== 1) return options.device.status();
+    }
+    await options.device.setEnabled(enabled);
     return options.device.status();
   });
 

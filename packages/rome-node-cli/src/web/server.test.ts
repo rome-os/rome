@@ -559,7 +559,7 @@ describe("rome-node web server", () => {
     }
   });
 
-  it("keeps the switch read-only for authenticated remote sessions", async () => {
+  it("lets authenticated remote sessions turn execution off and only loopback turn it on", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rome-switch-"));
     cleanup.push(() => rm(dir, { force: true, recursive: true }));
     const mock = await createMockCloudAndGateway();
@@ -573,7 +573,7 @@ describe("rome-node web server", () => {
       }),
     );
     const path = join(dir, "web-config.json");
-    await writeFile(path, JSON.stringify({ executionEnabled: false }));
+    await writeFile(path, JSON.stringify({ executionEnabled: true }));
     const running = await startWebServer({
       host: "127.0.0.1",
       port: 0,
@@ -590,7 +590,23 @@ describe("rome-node web server", () => {
       body: JSON.stringify({ password: "test-password" }),
     });
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    const initialSocket = mock.getSocket();
+    const off = await fetch(running.url + "/api/host/execution", {
+      method: "POST",
+      headers: { cookie, "x-forwarded-for": "192.0.2.1", "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toMatchObject({ executionEnabled: false });
     const before = await readFile(path, "utf8");
+    expect(JSON.parse(before).executionEnabled).toBe(false);
+    await until(() => !!mock.getSocket() && mock.getSocket() !== initialSocket);
+    expect(await mock.sendRpc("system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
     const connections = mock.getConnections();
     for (const forwarding of [
       { "x-forwarded-for": "192.0.2.1" },

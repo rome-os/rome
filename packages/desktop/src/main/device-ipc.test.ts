@@ -7,8 +7,8 @@ const store = rs.hoisted(() => new Map<string, string>());
 
 rs.mock("electron", () => ({
   ipcMain: { handle: rs.fn() },
-  BrowserWindow: class {},
-  dialog: {},
+  BrowserWindow: { fromWebContents: rs.fn() },
+  dialog: { showMessageBox: rs.fn() },
   app: { getVersion: () => "0.0.0", isPackaged: false },
   shell: {},
 }));
@@ -39,7 +39,7 @@ rs.mock("./db/database", () => ({
 }));
 rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
-import { ipcMain } from "electron";
+import { BrowserWindow, dialog, ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
 import {
   desktopSettings,
@@ -101,6 +101,49 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
 }
 
 const from = (url: string, parent: unknown = null) => ({ senderFrame: { url, parent } });
+
+describe("Computer use confirmation", () => {
+  it.each([
+    { response: 0, confirm: false },
+    { response: 1, confirm: true },
+  ])("requires an explicit local confirmation for an instance request (confirm=$confirm)", async ({
+    response,
+    confirm,
+  }) => {
+    const { device, handlers } = register();
+    const sender = {};
+    const window = {} as BrowserWindow;
+    rs.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window);
+    rs.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response, checkboxChecked: false });
+    const result = await handlers.get("device:setEnabled")!({ ...from(ORIGIN), sender }, true);
+    expect(BrowserWindow.fromWebContents).toHaveBeenCalledWith(sender);
+    expect(dialog.showMessageBox).toHaveBeenCalledWith(
+      window,
+      expect.objectContaining({
+        message: expect.stringMatching(/turn on Computer use/i),
+        buttons: ["Cancel", "Turn On"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    if (confirm) expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(true);
+    else {
+      expect(device.setEnabled).not.toHaveBeenCalled();
+      expect(result).toEqual(status);
+    }
+  });
+
+  it.each([
+    { url: "file:///Rome.app/settings.html", enabled: true },
+    { url: ORIGIN, enabled: false },
+  ])("applies $enabled from $url without a dialog", async ({ url, enabled }) => {
+    rs.mocked(dialog.showMessageBox).mockClear();
+    const { device, handlers } = register();
+    await handlers.get("device:setEnabled")!(from(url), enabled);
+    expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(enabled);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
 
 const macSetupKey = "onboarding.macSetup";
 const signInFrame = (url: string) => {

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { platform as osPlatform } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,10 +23,14 @@ import {
   type HostCredential,
   type HostEvent,
 } from "@rome-os/node-core/host";
-import { writePrivateJson } from "@rome-os/node-core/storage";
 import { CLI_AUDIT_HINT, cliAuditPath } from "../audit.js";
 import { connectWithDeviceSwitch } from "../device-switch.js";
-import { readHostConfig, WEB_CONFIG_FILE } from "../host-config.js";
+import {
+  readHostConfig,
+  updateHostConfig,
+  WEB_CONFIG_FILE,
+  type WebHostSettings,
+} from "../host-config.js";
 
 const DEVICE_TOKEN_PATTERN = /^(?:romedev|romemob)_[A-Za-z0-9_-]{43}$/;
 
@@ -47,13 +50,6 @@ export interface PendingAuthorization {
   verificationUriComplete: string;
   userCode: string;
   expiresAt: number;
-}
-
-export interface WebHostConfig {
-  cloudUrl: string;
-  name: string;
-  autoConnect: boolean;
-  executionEnabled: boolean;
 }
 
 export interface HostSnapshot {
@@ -151,8 +147,8 @@ function parseStoredCredential(value: unknown): HostCredential | null {
   };
 }
 
-function parseWebConfig(path: string, fallback: WebHostConfig): WebHostConfig {
-  const { fields: value, executionEnabled } = readHostConfig(path);
+function parseWebConfig(path: string, fallback: WebHostSettings): WebHostSettings {
+  const { fields: value } = readHostConfig(path);
   let nextCloud = fallback.cloudUrl;
   if (typeof value.cloudUrl === "string") {
     try {
@@ -172,7 +168,6 @@ function parseWebConfig(path: string, fallback: WebHostConfig): WebHostConfig {
     cloudUrl: nextCloud,
     name: nextName,
     autoConnect: typeof value.autoConnect === "boolean" ? value.autoConnect : fallback.autoConnect,
-    executionEnabled,
   };
 }
 
@@ -188,7 +183,7 @@ export class HostController {
   private readonly listeners = new Set<(event: HostControllerEvent) => void>();
 
   private auditStore: AuditStore | null = null;
-  private config: WebHostConfig;
+  private config: WebHostSettings;
   private phase: HostPhase = "unconfigured";
   private since: number;
   private configured = false;
@@ -229,7 +224,6 @@ export class HostController {
       cloudUrl: cloudOrigin(options.cloudUrl ?? "https://romeos.cc"),
       name: validateDeviceName(options.name ?? defaultDeviceName()),
       autoConnect: true,
-      executionEnabled: true,
     };
   }
 
@@ -268,18 +262,13 @@ export class HostController {
     this.emit({ type: "status", snapshot: this.snapshot() });
   }
 
-  private async updateConfig(updater: (current: WebHostConfig) => WebHostConfig): Promise<void> {
+  private async updateConfig(
+    updater: (current: WebHostSettings) => WebHostSettings,
+  ): Promise<void> {
     const run = this.configQueue.then(async () => {
-      this.config = await writePrivateJson(this.configPath, () => {
-        const saved = readHostConfig(this.configPath);
-        const nextConfig = updater({ ...this.config, executionEnabled: saved.executionEnabled });
-        // A host can miss both rename events for OFF then ON. A new generation still ends its old work.
-        const executionGeneration =
-          !saved.executionEnabled && nextConfig.executionEnabled
-            ? randomUUID()
-            : saved.executionGeneration;
-        return { ...nextConfig, executionGeneration };
-      });
+      const next = updater(this.config);
+      await updateHostConfig(this.configPath, next);
+      this.config = next;
       await this.refreshSwitch?.();
     });
     this.configQueue = run.then(
@@ -691,7 +680,8 @@ export class HostController {
         await this.refreshSwitch?.();
         return this.snapshot();
       }
-      await this.updateConfig((current) => ({ ...current, executionEnabled: enabled }));
+      await updateHostConfig(this.configPath, { executionEnabled: enabled });
+      await this.refreshSwitch?.();
       if (this.disposed) return this.snapshot();
       this.emit({ type: "status", snapshot: this.snapshot() });
       return this.snapshot();

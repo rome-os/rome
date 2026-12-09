@@ -318,6 +318,78 @@ describe("connect authorization modes", () => {
     expect(f.requests.some((r) => r.path.startsWith("/oauth2"))).toBe(false);
   });
 
+  it("switches a running standalone host off and on with the execution command", async () => {
+    const f = await fixture();
+    const path = join(f.root, "web-config.json");
+    const fields = { name: "Saved", autoConnect: false, extra: 42, executionGeneration: "old" };
+    await writeFile(path, JSON.stringify(fields));
+    const host = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    const initial = f.socket();
+    expect(await f.run(["execution", "off"]).exited).toBe(0);
+    await until(() => f.socket() !== initial && f.socket()?.readyState === 1);
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({ result: { actions: [] } });
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      ...fields,
+      executionEnabled: false,
+    });
+    const limited = f.socket();
+    expect(await f.run(["execution", "on"]).exited).toBe(0);
+    await until(() => f.socket() !== limited && f.socket()?.readyState === 1);
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved).toEqual({
+      ...fields,
+      executionEnabled: true,
+      executionGeneration: expect.any(String),
+    });
+    expect(saved.executionGeneration).not.toBe("old");
+    expect(await f.run(["execution", "on"]).exited).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(saved);
+  });
+
+  it.each(["on", "off"])("repairs a corrupt config with execution %s", async (value) => {
+    const f = await fixture();
+    const path = join(f.root, "web-config.json");
+    for (const contents of ["{", '{"executionEnabled":1,"name":"Saved","extra":42}']) {
+      await writeFile(path, contents);
+      const status = f.run(["execution"]);
+      expect(await status.exited).toBe(0);
+      expect(status.output()).toMatch(/off.*web-config\.json/i);
+      expect(await readFile(path, "utf8")).toBe(contents);
+      expect(await f.run(["execution", value]).exited).toBe(0);
+      const saved = JSON.parse(await readFile(path, "utf8"));
+      expect(saved.executionEnabled).toBe(value === "on");
+      if (value === "on") expect(saved.executionGeneration).toEqual(expect.any(String));
+      if (contents !== "{") expect(saved).toMatchObject({ name: "Saved", extra: 42 });
+      const repaired = f.run(["execution"]);
+      expect(await repaired.exited).toBe(0);
+      expect(repaired.output().trim()).toBe(`Remote execution is ${value}.`);
+    }
+  });
+
+  it("documents the execution command and rejects invalid arguments without writing", async () => {
+    const f = await fixture();
+    for (const args of [["help"], ["execution", "--help"], ["help", "execution"]]) {
+      const help = f.run(args);
+      expect(await help.exited).toBe(0);
+      expect(help.output()).toContain("execution [on|off]");
+    }
+    for (const args of [
+      ["execution", "yes"],
+      ["execution", "on", "off"],
+    ]) {
+      const invalid = f.run(args);
+      expect(await invalid.exited).toBe(1);
+      expect(invalid.output()).toContain("execution [on|off]");
+    }
+    await expect(readFile(join(f.root, "web-config.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("stops active work and follows atomic device switch changes without a Web controller", async () => {
     const f = await fixture();
     const host = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
