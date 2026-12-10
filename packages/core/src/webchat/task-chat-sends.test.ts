@@ -27,9 +27,9 @@ describe("webchatMessageTarget", () => {
   it("names the dashboard chat a send_message puts a message in", () => {
     const args = { channel: "webchat", threadId: "task-1", text: "Now." };
     expect(webchatMessageTarget("system:send_message", args)).toBe("task-1");
-    expect(webchatMessageTarget("send_message", { ...args, channel: undefined, platform: "webchat" })).toBe(
-      "task-1",
-    );
+    expect(
+      webchatMessageTarget("send_message", { ...args, channel: undefined, platform: "webchat" }),
+    ).toBe("task-1");
   });
 
   it("names none for a send that starts a turn, or one on another channel", () => {

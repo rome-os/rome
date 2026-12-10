@@ -106,7 +106,10 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
                   at: { type: "string", description: 'Local time "HH:MM", such as "11:00".' },
                   days: {
                     type: "array",
-                    items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+                    items: {
+                      type: "string",
+                      enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                    },
                     description: "The weekdays it wakes on. Omit for every day.",
                   },
                   tzid: {

@@ -190,9 +190,7 @@ export function parseDeferInput(
     // A task repeats by its own schedule, which a task chat runs.
     if (chatId) return { ok: false, error: EVERY_WITH_TASK };
     const [hour, minute] = every.at.split(":");
-    const days = every.days
-      ? DEFER_WEEKDAYS.filter((day) => every.days?.includes(day))
-      : undefined;
+    const days = every.days ? DEFER_WEEKDAYS.filter((day) => every.days?.includes(day)) : undefined;
     return {
       ok: true,
       wakeUp: {

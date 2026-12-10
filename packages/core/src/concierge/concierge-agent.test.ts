@@ -203,7 +203,9 @@ describe("the Concierge agent", () => {
     expect(rule).toContain("`defer` with no `chatId`, at that time");
     expect(rule).toContain("`defer` with `every`");
     expect(rule).toContain("a wake-up that needs work starts a task, as a request does");
-    expect(rule).toContain("Work to do at that time, such as summing up the day's PRs: recurring work below");
+    expect(rule).toContain(
+      "Work to do at that time, such as summing up the day's PRs: recurring work below",
+    );
     expect(rule).toContain("When a task's answer asks to tell them something at a later time");
     // A reminder is no task, so the task model rule names none.
     expect(line("- Pick `model` and `effort`")).not.toContain("reminder");
@@ -213,7 +215,7 @@ describe("the Concierge agent", () => {
       }
     ).systemPromptPrefix;
     expect(main).toContain(
-      'In a task chat the Concierge started, this does not hold for a reminder or anything else that tells the guardian something at a later time',
+      "In a task chat the Concierge started, this does not hold for a reminder or anything else that tells the guardian something at a later time",
     );
   });
 

@@ -255,7 +255,12 @@ describe("runDefer", () => {
     const createRoutine = rs.fn().mockResolvedValue({ routineId: "r-rep" });
     const timezoneOf = rs.fn().mockResolvedValue("Asia/Shanghai");
     const result = await runDefer(
-      { kind: "repeat", name: "Drink water", note: "Tell the guardian to drink water.", at: "11:00" },
+      {
+        kind: "repeat",
+        name: "Drink water",
+        note: "Tell the guardian to drink water.",
+        at: "11:00",
+      },
       { context: { ...baseContext, ownerKey: "guardian" }, createRoutine, timezoneOf },
     );
 

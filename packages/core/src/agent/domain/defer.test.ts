@@ -206,7 +206,11 @@ describe("parseDeferInput with every", () => {
       wakeUp: { kind: "repeat", name: "Drink water", note: "n", at: "09:05" },
     });
     const weekly = parseDeferInput(
-      { name: "Report", note: "n", every: { at: "09:00", days: ["fri", "mon"], tzid: "Asia/Taipei" } },
+      {
+        name: "Report",
+        note: "n",
+        every: { at: "09:00", days: ["fri", "mon"], tzid: "Asia/Taipei" },
+      },
       NOW,
       taskChecks,
     );
@@ -239,11 +243,18 @@ describe("parseDeferInput with every", () => {
         taskChecks,
       ),
     ).toMatchObject({ ok: false, error: expect.stringContaining("a task's schedule") });
-    for (const every of [{ at: "25:00" }, { at: "11:00", tzid: "+08:00" }, { at: "11:00", days: [] }])
+    for (const every of [
+      { at: "25:00" },
+      { at: "11:00", tzid: "+08:00" },
+      { at: "11:00", days: [] },
+    ])
       expect(parseDeferInput({ name: "x", note: "n", every }, NOW, taskChecks).ok).toBe(false);
     expect(
-      parseDeferInput({ name: "x", note: "n", every: { at: "11:00" }, afterMinutes: 5 }, NOW, taskChecks)
-        .ok,
+      parseDeferInput(
+        { name: "x", note: "n", every: { at: "11:00" }, afterMinutes: 5 },
+        NOW,
+        taskChecks,
+      ).ok,
     ).toBe(false);
   });
 });
