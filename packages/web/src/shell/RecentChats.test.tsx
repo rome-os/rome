@@ -103,7 +103,9 @@ function mockSessions(sessions: MockSession[], settings?: Record<string, unknown
   ) => {
     const url = String(input);
     const method = init?.method ?? "GET";
-    if (url === "/api/settings" && settings) return Response.json(settings);
+    if (url === "/api/settings") {
+      return Response.json({ chatListLayout: "chat_and_agent", ...settings });
+    }
     const one = url.match(/^\/api\/chat\/sessions\/([^/?]+)$/)?.[1];
     if (one && method === "GET") {
       const found = sessions.find((s) => s.id === one);

@@ -64,6 +64,15 @@
       "dark": "深色"
     }
   },
+  "chatList": {
+    "title": "对话",
+    "layout": {
+      "title": "对话列表",
+      "description": "“仅 Agent”会隐藏“对话”和切换到它的开关。对这个 Rome 上的所有人生效。",
+      "chatAndAgent": "对话和 Agent",
+      "agentOnly": "仅 Agent"
+    }
+  },
   "shortcuts": {
     "title": "快捷键",
     "quickStart": {

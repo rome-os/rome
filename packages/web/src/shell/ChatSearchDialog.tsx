@@ -33,6 +33,7 @@ import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { useAppsList } from "@/hooks/use-apps";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useChatSessions } from "@/hooks/use-chat-sessions";
 import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { filterAgentCatalog } from "@/lib/agent-catalog-filter";
@@ -487,7 +488,10 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     [normalizedQuery, t],
   );
   // New chat is offered when the query names it, as a command beside the
-  // pages. It is the palette's way to a common chat, besides Cmd+Shift+O.
+  // pages. It is the palette's way to a common chat, besides Cmd+Shift+O, so
+  // only a Rome whose chat list has Chat mode offers it. A closed dialog
+  // reads nothing.
+  const offersNewChat = useChatListLayout(open) === "chat_and_agent";
   const newChatLabel = t("recentChats.newChat");
   const newChatMatches = useMemo(
     () =>
@@ -704,7 +708,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
   const isSearching = normalizedQuery.length > 0;
   const chatLoading = sessions === null && !loadError;
   const contentPending = isSearching && contentSearchQuery !== trimmedQuery;
-  const showNewChatResult = isSearching && newChatMatches;
+  const showNewChatResult = isSearching && offersNewChat && newChatMatches;
   const resultCount =
     Number(showNewChatResult) +
     matchingPageEntries.length +

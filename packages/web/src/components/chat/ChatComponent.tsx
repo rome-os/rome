@@ -22,6 +22,7 @@ import {
   NEW_TOPIC_DRAFT,
   saveChatDraft,
 } from "@/lib/chat-draft-storage";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import type { AppChatState } from "@/lib/app-chat";
@@ -243,6 +244,7 @@ export function ChatComponent({
   ]);
 
   const hideSidebar = new URLSearchParams(location.search).get("hideSidebar") === "1";
+  const agentOnly = useChatListLayout() === "agent_only";
   const handleSessionNotFound = useCallback(
     (missingSessionId: string) => {
       if (missingSessionId !== sessionId) return;
@@ -250,15 +252,17 @@ export function ChatComponent({
         onSessionNotFound();
         return;
       }
-      // In Agent mode, or for the Concierge chat last opened, a missing chat
-      // lands on the main chat, so the list stays in Agent mode; in Chat mode
-      // it lands on a blank chat.
+      // On a Rome with Agent only, in Agent mode, or for the Concierge chat
+      // last opened, a missing chat lands on the main chat, so the list stays
+      // in Agent mode; in Chat mode it lands on a blank chat.
       const concierge =
-        readChatListMode() === "concierge" || readLastConciergeChatId() === missingSessionId;
+        agentOnly ||
+        readChatListMode() === "concierge" ||
+        readLastConciergeChatId() === missingSessionId;
       const home = concierge ? MAIN_CHAT_PATH : "/chat";
       navigate(hideSidebar ? `${home}?hideSidebar=1` : home, { replace: true });
     },
-    [sessionId, onSessionNotFound, navigate, hideSidebar],
+    [sessionId, onSessionNotFound, navigate, hideSidebar, agentOnly],
   );
   const [cloudQuickEntryDefinitions, setCloudQuickEntryDefinitions] = useState<
     RomeNewsDefinition[]

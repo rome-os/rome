@@ -59,6 +59,16 @@ describe("Settings API", () => {
     }
   });
 
+  it("stores a known chat list layout and refuses any other value", async () => {
+    expect((await putSettings(app, { chatListLayout: "chat" })).status).toBe(400);
+    expect((await putSettings(app, { chatListLayout: null })).status).toBe(400);
+    expect(await deps.settingsRepo.get("chatListLayout")).toBeNull();
+    for (const layout of ["agent_only", "chat_and_agent"]) {
+      expect((await putSettings(app, { chatListLayout: layout })).status).toBe(200);
+      expect(await deps.settingsRepo.get("chatListLayout")).toBe(layout);
+    }
+  });
+
   it("defaults agent reports ON, reads the current boolean and leaves guardian reports enabled", async () => {
     expect(
       await deps.feedback.send({

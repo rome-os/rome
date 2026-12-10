@@ -64,6 +64,15 @@
       "dark": "Dark"
     }
   },
+  "chatList": {
+    "title": "Chats",
+    "layout": {
+      "title": "Chat list",
+      "description": "Agent only hides Chat and the switch to it. Applies to everyone on this Rome.",
+      "chatAndAgent": "Chat and Agent",
+      "agentOnly": "Agent only"
+    }
+  },
   "shortcuts": {
     "title": "Shortcuts",
     "quickStart": {

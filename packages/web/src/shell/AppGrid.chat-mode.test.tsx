@@ -3,7 +3,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { LAST_CHAT_KEY, MODE_KEY, seedChatListMode } from "@/test/chat-list-mode";
+import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
+import {
+  LAST_CHAT_KEY,
+  MODE_KEY,
+  seedChatListMode,
+  withChatListLayout,
+} from "@/test/chat-list-mode";
 import i18n from "@/i18n";
 import { deleteSession } from "@/lib/chat-api";
 import { AppGrid, STORAGE_KEY } from "./AppGrid";
@@ -29,8 +35,15 @@ afterEach(() => {
   seedChatListMode();
 });
 
-function mountRail(sessions?: Array<{ id: string }>, key: readonly string[] = SESSIONS_KEY) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mountRail(
+  sessions?: Array<{ id: string }>,
+  key: readonly string[] = SESSIONS_KEY,
+  layout: ChatListLayout = "chat_and_agent",
+) {
+  const queryClient = withChatListLayout(
+    layout,
+    new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   if (sessions) queryClient.setQueryData(key, sessions);
   render(
     <QueryClientProvider client={queryClient}>
@@ -54,6 +67,15 @@ describe("the rail's Chat entry", () => {
 
   it("opens a blank chat on a device that has not shown a mode", () => {
     expect(chatTile().getAttribute("href")).toBe("/chat");
+  });
+
+  it("opens the main chat on a Rome with Agent only, whatever the device stored", () => {
+    seedChatListMode({ mode: "chat", lastChat: "mine" });
+    expect(
+      mountRail([{ id: "mine" }], SESSIONS_KEY, "agent_only")
+        .tile()
+        .getAttribute("href"),
+    ).toBe("/message");
   });
 
   it("opens the last ordinary chat in Chat mode", () => {

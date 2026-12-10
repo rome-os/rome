@@ -20,6 +20,7 @@
     "./concierge-task-status": "./src/concierge-task-status.ts",
     "./computer-use": "./src/computer-use.ts",
     "./chat-settings": "./src/chat-settings.ts",
+    "./chat-list-layout": "./src/chat-list-layout.ts",
     "./chat-rules": "./src/chat-rules.ts",
     "./trace-segments": "./src/trace-segments.ts",
     "./app-manager-errors": "./src/app-manager-errors.ts",

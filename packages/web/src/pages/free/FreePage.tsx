@@ -8,10 +8,14 @@ import {
   EmptyStateIcon,
   EmptyStateTitle,
 } from "@/components/ui/empty-state";
-import { useLastOrdinaryChatId, useStoredChatListMode } from "@/hooks/use-chat-list-mode";
+import {
+  useChatListLayout,
+  useLastOrdinaryChatId,
+  useStoredChatListMode,
+} from "@/hooks/use-chat-list-mode";
 import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { useConciergeChat } from "@/hooks/use-concierge";
-import { railChatHref } from "@/lib/chat-list-mode";
+import { chatListModeOf, railChatHref } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { FreeGrid } from "./FreeGrid";
 
@@ -23,20 +27,19 @@ export function MainChatRedirect() {
 
 /**
  * The home address opens the chat the rail's Chat entry would: the main chat
- * in Concierge mode, else, as on a device with no stored mode, the last
- * ordinary chat. The chat list follows the open chat, so opening the main chat
- * here would put a guardian who left the list in Chat mode back in Concierge
- * mode.
+ * in Concierge mode, else the last ordinary chat. The chat list follows the
+ * open chat, so opening the main chat here would put a guardian who left the
+ * list in Chat mode back in Concierge mode. It waits for the chat list's
+ * layout, so a Rome with Agent only never opens a blank ordinary chat first.
  */
 export function HomeRedirect() {
-  const mode = useStoredChatListMode();
+  const layout = useChatListLayout();
+  const stored = useStoredChatListMode();
   const lastOrdinaryChatId = useLastOrdinaryChatId();
   const lastOrdinaryChatExists = useChatSessionMayExist(lastOrdinaryChatId);
-  const to =
-    mode === "concierge"
-      ? MAIN_CHAT_PATH
-      : railChatHref("chat", lastOrdinaryChatId, lastOrdinaryChatExists);
-  return <Navigate to={to} replace />;
+  if (layout === null) return null;
+  const mode = chatListModeOf({ layout, conciergeAvailable: true, stored });
+  return <Navigate to={railChatHref(mode, lastOrdinaryChatId, lastOrdinaryChatExists)} replace />;
 }
 
 function MainChatUnavailable({ onRetry }: { onRetry: () => void }) {

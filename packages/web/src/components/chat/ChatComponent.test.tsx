@@ -575,6 +575,21 @@ describe("ChatComponent missing sessions", () => {
     expect(localStorage.getItem(LAST_CONCIERGE_KEY)).toBe("session-1");
   });
 
+  it("lands a missing chat on the main chat on a Rome with Agent only", async () => {
+    seedChatListMode({ mode: "chat" });
+    renderChatComponent(
+      { sessionId: "session-1" },
+      { sessions: [], projects: [], settings: { chatListLayout: "agent_only" } },
+      "/chat/session-1",
+    );
+    // The settings are read once the agent's name shows.
+    await waitFor(() => expect(screen.getByTestId("session-chat").textContent).toBe("Atlas"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
+
+    expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE");
+  });
+
   it("keeps the chat open when another session is missing", () => {
     const onSessionNotFound = rs.fn();
     renderChatComponent(

@@ -76,14 +76,18 @@ const topic = (id: string, name: string) => chat(id, name, { agentName: CONCIERG
 const task = (id: string, name: string, extra: Partial<Row> = {}) =>
   chat(id, name, { triggerKind: "concierge", ...extra });
 
+/** What `/api/settings` answers: Chat and Agent unless a test says otherwise. */
+let served: Record<string, unknown> = {};
+
 function serve(rows: Row[], settings: Record<string, unknown> = {}) {
+  served = { chatListLayout: "chat_and_agent", ...settings };
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
   ) => {
     const url = String(input);
     if (init?.method === "DELETE") return Response.json({ ok: true });
-    if (url === "/api/settings") return Response.json(settings);
+    if (url === "/api/settings") return Response.json(served);
     if (url.startsWith("/api/chat/sessions")) {
       return Response.json(
         rows.map((row) => ({
@@ -113,11 +117,15 @@ function Probe() {
   );
 }
 
-function open(entry: InitialEntry) {
+/**
+ * Renders the list at `entry`. The settings are already read, as the shell
+ * reads them before the list shows, unless `settingsRead` is false.
+ */
+function open(entry: InitialEntry, { settingsRead = true } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (settingsRead) client.setQueryData(["settings"], served);
   return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[entry]}>
         <RecentChats />
         <Probe />
@@ -180,6 +188,42 @@ describe("the Chat / Concierge switch", () => {
     expect(screen.queryByRole("link", { name: "New topic" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
     expect(screen.getByText("Chats")).toBeTruthy();
+  });
+
+  describe("on a Rome with Agent only", () => {
+    it("shows the Concierge's chats with no switch, whatever the device stored", async () => {
+      seedChatListMode({ mode: "chat", lastChat: "mine" });
+      serve([mainChat(), chat("mine", "My chat")], { chatListLayout: "agent_only" });
+      open("/message");
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(screen.getByText("Chats")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "New topic" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "My chat" })).toBeNull();
+    });
+
+    it("stays on the Concierge's chats while a common chat is open", async () => {
+      serve([mainChat(), chat("mine", "My chat")], { chatListLayout: "agent_only" });
+      open("/chat/mine");
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+    });
+
+    it("shows the list's own chats without a Concierge", async () => {
+      concierge.chatId = null;
+      serve([chat("mine", "My chat")], { chatListLayout: "agent_only" });
+      open("/chat/mine");
+      await screen.findByRole("link", { name: "My chat" });
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+    });
+  });
+
+  it("shows neither switch nor title until the layout is known, then the switch", async () => {
+    serve([mainChat(), chat("mine", "My chat")]);
+    open("/message", { settingsRead: false });
+    await screen.findByRole("link", { name: "Main chat" });
+    expect(screen.queryByText("Chats")).toBeNull();
+    expect(await screen.findByRole("radiogroup", { name: "Chat list mode" })).toBeTruthy();
   });
 
   describe("which mode shows", () => {

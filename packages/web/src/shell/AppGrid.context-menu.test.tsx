@@ -42,7 +42,8 @@ const fetchMock = rs.fn(async (input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
   if (url === "/api/settings" && (!init?.method || init.method === "GET")) {
-    return new Response(JSON.stringify({}), {
+    // Chat and Agent, so the Chat pin opens /chat on a device with no mode.
+    return new Response(JSON.stringify({ chatListLayout: "chat_and_agent" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

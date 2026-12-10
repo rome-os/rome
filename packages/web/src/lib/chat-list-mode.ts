@@ -1,3 +1,4 @@
+import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
 import { type ChatKind, isProjectChat, MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { isApplePlatform } from "@/lib/platform";
 import { readStored, writeStored } from "@/lib/stored-preference";
@@ -77,6 +78,26 @@ export function writeLastConciergeChatId(id: string): void {
   if (state.lastConciergeId === id) return;
   state.lastConciergeId = id;
   for (const listener of listeners) listener();
+}
+
+/**
+ * The mode the chat list shows. Without a Concierge it is Chat, the only list
+ * there is. With the `agent_only` layout it is Concierge. With `chat_and_agent`
+ * it is the device's stored mode, else Chat. While the layout is still loading
+ * (null) it is the stored mode, else Concierge, the default layout's.
+ */
+export function chatListModeOf({
+  layout,
+  conciergeAvailable,
+  stored,
+}: {
+  layout: ChatListLayout | null;
+  conciergeAvailable: boolean;
+  stored: ChatListMode | null;
+}): ChatListMode {
+  if (!conciergeAvailable) return "chat";
+  if (layout === "agent_only") return "concierge";
+  return stored ?? (layout === null ? "concierge" : "chat");
 }
 
 /** The mode a chat of this kind belongs to. */
