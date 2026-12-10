@@ -3486,16 +3486,16 @@ describe("Concierge tools", () => {
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
   });
 
-  it("chat_start asks for a faithful, self-contained handoff of the request", async () => {
+  it("chat_start asks for the request plus only what the task cannot find", async () => {
     const s = setup();
     const tools = await buildConciergeTools(s.service, s.context());
     const start = tools.find((candidate) => candidate.name === "chat_start")!;
     const brief = (start.inputSchema as { properties: { brief: { description: string } } })
       .properties.brief.description;
-    expect(brief).toContain("A faithful, self-contained handoff of the guardian's request");
     expect(brief).toContain(
-      "The agent reads memory, the chat's instructions and the Charter itself",
+      "plus only what this conversation settled that the task cannot find itself",
     );
+    expect(brief).toContain("The task does not see this conversation");
     expect(brief).not.toContain("delivery form");
   });
 

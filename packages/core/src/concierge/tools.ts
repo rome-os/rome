@@ -1397,7 +1397,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "A faithful, self-contained handoff of the guardian's request, in their language, for the other agent, which does not see this conversation: the context it needs but does not already have, with the guardian's scope, constraints and decisions kept. The agent reads memory, the chat's instructions and the Charter itself.",
+              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation.",
           },
           skill: {
             type: "string",
