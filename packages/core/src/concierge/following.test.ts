@@ -292,6 +292,7 @@ function setup(
     providers: () => [
       {
         appId: "connector",
+        firstParty: true,
         actions: {
           sources: "connector:connector_watch_sources",
           ensure: "connector:connector_watch_ensure",
@@ -1283,7 +1284,7 @@ describe("watchProvidersOf", () => {
     expect(
       watchProvidersOf(
         [
-          { appId: "connector", manifest: { watchProvider: actions } },
+          { appId: "connector", firstParty: true, manifest: { watchProvider: actions } },
           { appId: "notes", manifest: {} },
           { appId: "mail", manifest: { watchProvider: actions } },
         ],
@@ -1292,6 +1293,7 @@ describe("watchProvidersOf", () => {
     ).toEqual([
       {
         appId: "connector",
+        firstParty: true,
         actions: {
           sources: "connector:s",
           ensure: "connector:e",
@@ -2147,6 +2149,23 @@ describe("a source that replaces another", () => {
     const s = setup(options);
     await s.following().follow({ source: "gmail" });
     expect(follows(s).map((f) => [f.source, f.target])).toEqual([["google", "me@example.com"]]);
+    s.stop();
+  });
+
+  it("lets only a provider shipped with Rome take over a gone source's follows", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
+    const google = movedToGoogle().watch.find((w) => w.service === "google")!;
+    // Gmail's source is gone, and another app claims to replace it.
+    options.catalog = { ...sources(), watch: sources().watch.filter((w) => w.service !== "gmail") };
+    options.second = { services: [], watch: [{ ...google, service: "other" }] };
+
+    await s.following().reconcile();
+    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
+    await expect(s.following().follow({ source: "gmail" })).rejects.toThrow(
+      /cannot follow "gmail"/,
+    );
     s.stop();
   });
 });

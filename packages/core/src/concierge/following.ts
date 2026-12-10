@@ -111,6 +111,8 @@ type WatchTrigger = { eventName: string; filter?: { field: string; equals: strin
 export interface WatchProvider {
   appId: string;
   actions: { sources: string; ensure: string; normalize: string; release: string };
+  /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
+  firstParty?: boolean;
 }
 
 /**
@@ -120,7 +122,11 @@ export interface WatchProvider {
  * app whose four names are not all its own actions provides nothing.
  */
 export function watchProvidersOf(
-  apps: readonly { appId: string; manifest: { watchProvider?: WatchProvider["actions"] } }[],
+  apps: readonly {
+    appId: string;
+    firstParty?: boolean;
+    manifest: { watchProvider?: WatchProvider["actions"] };
+  }[],
   /** Who registered an action, as the action registry says. */
   ownerOf: (action: string) => { ownerType: string; ownerId: string } | undefined,
 ): WatchProvider[] {
@@ -142,7 +148,7 @@ export function watchProvidersOf(
       log.warn("watch provider names actions it does not have", { appId: app.appId, foreign });
       return [];
     }
-    return [{ appId: app.appId, actions }];
+    return [{ appId: app.appId, actions, ...(app.firstParty ? { firstParty: true } : {}) }];
   });
 }
 
@@ -601,13 +607,21 @@ export function startConciergeFollowing(
   };
   const readSources = async (fresh = false): Promise<WatchSource[]> =>
     (await readProviders(fresh)).watch;
+  /**
+   * The gone sources whose follows this source takes over. Only a provider
+   * shipped with Rome may claim them: another app's claim would take the
+   * guardian's follows, with their preferences, into that app.
+   */
+  const replacedBy = (source: WatchSource) =>
+    source.provider.firstParty ? (source.replaces ?? []) : [];
+
   const sourceOf = async (name: string, fresh = false) => {
     const sources = await readSources(fresh);
     // A service the list names under another source (`github_app`) follows through it,
     // and a source that is gone (`gmail`) through the one that replaced it.
     const found =
       sources.find((s) => s.source === watchSourceOf(name)) ??
-      sources.find((s) => s.replaces?.includes(name));
+      sources.find((s) => replacedBy(s).includes(name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -1080,7 +1094,7 @@ export function startConciergeFollowing(
     const stored = await readStored();
     const successorOf = (follow: FollowRecord) => {
       if (sources.some((s) => s.source === follow.source)) return undefined;
-      const source = sources.find((s) => s.replaces?.includes(follow.source));
+      const source = sources.find((s) => replacedBy(s).includes(follow.source));
       // Until it reads an account, a source with no target cannot say which one to follow.
       return source && (source.target !== null || source.account) ? source : undefined;
     };
