@@ -2,7 +2,7 @@ import { EventEmitter } from "events";
 import { type CloudInstance, NativeAuthError } from "@rome-os/libs/native-auth";
 import type { CloudAccount } from "../cloud/account";
 import { createLogger } from "../logger";
-import type { RuntimeAction, RuntimePhase, RuntimeStatus } from "./provider";
+import type { RuntimeAction, RuntimePhase, RuntimeStatus, RuntimeView } from "./provider";
 import type { Runtime } from "./runtime";
 import type { RemoteInstanceRef } from "./target";
 
@@ -112,7 +112,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
   }
 
   reportLoadFailure(detail: string): void {
-    this.fail(`Can't reach ${this.instance?.name ?? "your Rome"}`, detail);
+    this.fail(`Can't reach ${this.instance?.name ?? "your Rome"}`, detail, "unreachable");
   }
 
   private async connect(background: boolean): Promise<void> {
@@ -127,6 +127,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
           "sign_in",
           "Welcome to Rome",
           "Sign in with your Rome Cloud account to open your Rome.",
+          "sign_in",
         );
         return;
       }
@@ -158,6 +159,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
         "open_cloud",
         "You don't have a Rome yet",
         "Create one in Rome Cloud. Rome opens it here as soon as it is ready.",
+        "no_rome",
       );
       this.schedule(WAITING_POLL_MS);
       return null;
@@ -167,6 +169,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
       "choose_instance",
       "Choose a Rome",
       "Your Rome Cloud account has more than one. Pick the one to open.",
+      "choose",
     );
     return null;
   }
@@ -179,6 +182,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
         `Setting up ${name}`,
         "Rome Cloud is preparing your Rome. This takes a few minutes.",
         "none",
+        "provisioning",
       );
       this.schedule(PROVISIONING_POLL_MS);
       return;
@@ -188,20 +192,33 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
         "open_cloud",
         `${name} is ${instance.status}`,
         "Start it from your Rome Cloud dashboard. Rome opens it here as soon as it is running.",
+        "stopped",
       );
       this.schedule(WAITING_POLL_MS);
       return;
     }
     await this.deps.account.openSession(instance);
     if (this.disposed) return;
-    this.setPhase("waiting_for_health", `Connecting to ${name}`, "Waiting for your Rome.", "none");
+    this.setPhase(
+      "waiting_for_health",
+      `Connecting to ${name}`,
+      "Waiting for your Rome.",
+      "none",
+      "connecting",
+    );
     const healthy = await this.probeHealth(instance.origin);
     if (this.disposed) return;
     if (!healthy) {
-      this.fail(`Can't reach ${name}`, `${instance.origin} did not answer.`);
+      this.fail(`Can't reach ${name}`, `${instance.origin} did not answer.`, "unreachable");
       return;
     }
-    this.setPhase("ready", `Connected to ${name}`, `Using ${instance.origin}.`, "open_dashboard");
+    this.setPhase(
+      "ready",
+      `Connected to ${name}`,
+      `Using ${instance.origin}.`,
+      "open_dashboard",
+      "ready",
+    );
   }
 
   private select(instance: CloudInstance): void {
@@ -233,14 +250,25 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
           "sign_in",
           "Sign in to Rome Cloud",
           "Your Rome Cloud sign-in has ended. Sign in again to open your Rome.",
+          "sign_in_ended",
         );
         return;
       case "instance_not_ready":
-        this.setPhase("starting_rome", `${name} is starting`, "Waiting for it to finish.", "none");
+        this.setPhase(
+          "starting_rome",
+          `${name} is starting`,
+          "Waiting for it to finish.",
+          "none",
+          "starting",
+        );
         this.schedule(PROVISIONING_POLL_MS);
         return;
       case "network":
-        this.fail(`Can't reach ${name}`, "Check your internet connection, then try again.");
+        this.fail(
+          `Can't reach ${name}`,
+          "Check your internet connection, then try again.",
+          "unreachable",
+        );
         return;
       default:
         this.fail(`Can't sign in to ${name}`, err.message);
@@ -278,15 +306,21 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
       this.instance ? `Connecting to ${this.instance.name}` : "Connecting to Rome Cloud",
       "Signing in to your Rome.",
       "none",
+      "connecting",
     );
   }
 
-  private waitForUser(action: RuntimeAction, title: string, detail: string): void {
-    this.setPhase("waiting_for_user", title, detail, action);
+  private waitForUser(
+    action: RuntimeAction,
+    title: string,
+    detail: string,
+    view: RuntimeView,
+  ): void {
+    this.setPhase("waiting_for_user", title, detail, action, view);
   }
 
-  private fail(title: string, detail: string): void {
-    this.setPhase("failed", title, detail, "retry");
+  private fail(title: string, detail: string, view: RuntimeView = "failed"): void {
+    this.setPhase("failed", title, detail, "retry", view);
   }
 
   private createStatus(
@@ -294,6 +328,7 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
     title: string,
     detail: string,
     primaryAction: RuntimeAction,
+    view: RuntimeView,
   ): RuntimeStatus {
     return {
       phase,
@@ -302,6 +337,8 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
       primaryAction,
       dashboardUrl: this.getDashboardUrl(),
       lastError: phase === "failed" ? detail : null,
+      view,
+      ...(this.instance ? { instanceName: this.instance.name } : {}),
     };
   }
 
@@ -310,8 +347,9 @@ export class RemoteRuntime extends EventEmitter implements Runtime {
     title: string,
     detail: string,
     primaryAction: RuntimeAction,
+    view: RuntimeView,
   ): void {
-    this.setStatus(this.createStatus(phase, title, detail, primaryAction));
+    this.setStatus(this.createStatus(phase, title, detail, primaryAction, view));
     log.info(`${title}: ${detail}`);
   }
 

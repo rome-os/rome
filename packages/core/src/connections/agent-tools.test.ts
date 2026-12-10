@@ -98,6 +98,56 @@ describe("reading the connections", () => {
       expect(text).not.toContain(field);
     }
   });
+  it("says what Rome's GitHub App waits on: an owner's approval, or connecting again", async () => {
+    const githubApp = {
+      id: "conn-github-app",
+      connectionKind: "github_app",
+      label: "github_app",
+      kindLabel: "GitHub (by repository)",
+      state: "working",
+      display: { oauth: { displayName: "Jessie-QingYu", handle: null, email: null } },
+      capabilities: { chat: unsupported, act: unlocked, watch: unlocked },
+      install: {
+        url: "https://github.com/apps/rome-os/installations/new",
+        installations: 2,
+        accounts: [
+          {
+            login: "Jessie-QingYu",
+            allRepositories: true,
+            repositories: null,
+            repositoryCount: null,
+            organization: false,
+            settingsUrl: "https://github.com/settings/installations/1",
+            newPermissions: [],
+          },
+          {
+            login: "rome-os",
+            allRepositories: true,
+            repositories: null,
+            repositoryCount: null,
+            organization: true,
+            settingsUrl: "https://github.com/organizations/rome-os/settings/installations/2",
+            newPermissions: ["actions", "members"],
+          },
+        ],
+        accountPermissions: ["emails", "gists"],
+      },
+    } as ListedConnection;
+    const { ops } = operations({ connections: async () => [githubApp] });
+
+    const read = (await ops.read({})) as { data: { connections: Record<string, unknown>[] } };
+    expect(read.data.connections[0].githubApp).toEqual({
+      needsApproval: [
+        {
+          account: "rome-os",
+          organization: true,
+          permissions: ["actions", "members"],
+          approveAt: "https://github.com/organizations/rome-os/settings/installations/2",
+        },
+      ],
+      accountPermissions: ["emails", "gists"],
+    });
+  });
 });
 
 describe("disconnecting a connection", () => {

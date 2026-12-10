@@ -88,9 +88,6 @@ enum TranscriptRow: Identifiable, Hashable {
     /// Under a Concierge reply to nobody's message: where its turn came from
     /// ("Routine · Daily summary"). Faint, not tappable.
     case sourceLabel(id: String, text: String)
-    /// A faint centered line where the chat's agent session was renewed,
-    /// with why; `sessionId` is the new session, whose handoff a tap opens.
-    case sessionRenewal(id: String, reason: String, sessionId: String?)
     /// "New messages": above the first message that was unread when the
     /// Concierge chat opened.
     case unreadDivider
@@ -108,7 +105,7 @@ enum TranscriptRow: Identifiable, Hashable {
         case .separator(let id, _), .userText(let id, _, _, _), .agentText(let id, _, _, _, _),
              .taskCard(let id, _, _, _, _), .taskAsk(let id, _, _, _, _), .approval(let id, _, _), .question(let id, _, _, _),
              .webOnly(let id, _, _), .aiTools(let id, _, _, _), .routineDraft(let id, _), .connect(let id, _, _), .widgetUI(let id, _, _, _), .error(let id, _), .notice(let id, _), .providerFailure(let id, _, _), .providerOutage(let id, _), .tools(let id, _, _),
-             .sourceLabel(let id, _), .sessionRenewal(let id, _, _):
+             .sourceLabel(let id, _):
             return id
         case .unreadDivider:
             return "unread-divider"
@@ -151,8 +148,8 @@ enum TranscriptBuilder {
     struct Options {
         /// Task chats show their tool summaries; Concierge has none.
         var showTools = false
-        /// Concierge chats show a line for automated input and for a renewed
-        /// session, where the turn they belong to starts.
+        /// Concierge chats label replies to automated input, and draw no
+        /// automated message of their own.
         var showNotices = false
         var typing = false
         /// The message the unread line goes above; it ends the run before it.
@@ -173,15 +170,13 @@ enum TranscriptBuilder {
             let rows: [TranscriptRow]
             /// Rows that are text bubbles take part in the corner shapes.
             let bubbleIndexes: [Int]
-            /// A faint line of its own, which ends a run of bubbles.
-            var notice = false
             /// The message the Concierge's message replies to, by its quote.
             var replyTarget: String? = nil
 
             /// Whether this entry goes on the run `previous` is in: both the
             /// Concierge's, replying to the same message.
             func continues(_ previous: Entry?) -> Bool {
-                guard let previous, !guardian, !notice, !previous.guardian, !previous.notice else { return false }
+                guard let previous, !guardian, !previous.guardian else { return false }
                 return replyTarget != nil && replyTarget == previous.replyTarget
             }
         }
@@ -221,23 +216,6 @@ enum TranscriptBuilder {
             }
         }
 
-        // A turn's lines stand before its first message; a turn that shows
-        // nothing else, as an automated input the Concierge answers with
-        // silence, gets them where its trace sits.
-        var summaries: [String: TraceSummary] = [:]
-        if options.showNotices {
-            for message in messages where message.isTrace {
-                if let turn = message.turnId, let summary = message.traceSummary { summaries[turn] = summary }
-            }
-        }
-        var noticed = Set<String>()
-        func notices(for message: ChatMessage) {
-            guard options.showNotices, let turn = message.turnId, let summary = summaries[turn], noticed.insert(turn).inserted else { return }
-            for row in Self.noticeRows(turn: turn, summary: summary) {
-                entries.append(Entry(id: row.id, date: message.date, guardian: false, rows: [row], bubbleIndexes: [], notice: true))
-            }
-        }
-
         // The turns someone else made the Concierge speak in, with who: by the
         // turn's trace, or, from before, by an automated message that began it.
         // A turn that took one of the guardian's own messages is never one of
@@ -262,7 +240,6 @@ enum TranscriptBuilder {
 
         // Messages come in the store's order, which follows the server's turns.
         for (position, message) in messages.enumerated() {
-            notices(for: message)
             // A Concierge chat holds no automated messages: one from before that
             // rule, said on the owner's behalf or not, draws nothing. What the
             // Concierge answers it with shows as it always did.
@@ -477,15 +454,6 @@ enum TranscriptBuilder {
         // "Didn't finish: <text>".
         let summary = trace.traceSummary
         return TurnError(text: text, code: summary?.terminalErrorCode, provider: summary?.terminalErrorProvider, reason: summary?.terminalErrorReason, didntFinish: true)
-    }
-
-    /// The lines a turn's trace summary asks for: the session it renewed.
-    static func noticeRows(turn: String, summary: TraceSummary) -> [TranscriptRow] {
-        var rows: [TranscriptRow] = []
-        if let renewal = summary.sessionRenewal, let reason = renewal.reason, !reason.isEmpty {
-            rows.append(.sessionRenewal(id: "renewal-\(turn)", reason: reason, sessionId: renewal.sessionId))
-        }
-        return rows
     }
 
     /// A message a routine, an app or an agent sent in, in the guardian's

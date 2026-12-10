@@ -1,5 +1,5 @@
 import { runHostConnection, type HostConnectionOptions } from "./host-connection.js";
-import { createLimitedResponder } from "./limited.js";
+import { createLimitedResponder, REMOTE_EXECUTION_OFF } from "./limited.js";
 
 export type LimitedHostOptions = HostConnectionOptions;
 
@@ -10,6 +10,11 @@ export type LimitedHostOptions = HostConnectionOptions;
  */
 export function connectLimitedHost(options: LimitedHostOptions): Promise<void> {
   return runHostConnection(options, (session, send, sendFrame) =>
-    createLimitedResponder(session.name, send, sendFrame),
+    createLimitedResponder(
+      session.name,
+      send,
+      sendFrame,
+      options.remoteExecutionEnabled === undefined ? undefined : REMOTE_EXECUTION_OFF,
+    ),
   );
 }

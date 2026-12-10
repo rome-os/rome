@@ -375,10 +375,7 @@ export class SessionRecords {
         .get();
       if (!row || row.chatId === chatId) return null;
       if (row.chatId !== null && options.replace === false) return null;
-      tx.update(sessions)
-        .set({ chatId, chatBindingVersion: sql`${sessions.chatBindingVersion} + 1` })
-        .where(eq(sessions.id, sessionId))
-        .run();
+      tx.update(sessions).set({ chatId }).where(eq(sessions.id, sessionId)).run();
       return row.chatId;
     });
   }

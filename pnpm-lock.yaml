@@ -491,9 +491,6 @@ importers:
         specifier: ^4.3.6
         version: 4.3.6
     devDependencies:
-      '@electron/asar':
-        specifier: 3.4.1
-        version: 3.4.1
       '@electron/fuses':
         specifier: 1.8.0
         version: 1.8.0
@@ -660,10 +657,6 @@ importers:
       ws:
         specifier: ^8.18.0
         version: 8.21.3(bufferutil@4.1.0)(utf-8-validate@5.0.10)
-    optionalDependencies:
-      '@rome-os/node-core-darwin-arm64':
-        specifier: workspace:*
-        version: link:../rome-node-core-darwin-arm64
     devDependencies:
       '@rstest/core':
         specifier: ^0.11.11
@@ -677,8 +670,6 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
-
-  packages/rome-node-core-darwin-arm64: {}
 
   packages/rome-node-ui:
     dependencies:

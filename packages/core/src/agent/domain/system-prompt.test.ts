@@ -249,44 +249,32 @@ describe("the prompts and device connections", () => {
     );
   });
 
-  it("discovers macOS Window Control and uses the bound window workflow", () => {
+  it("points macOS Window Control to rome-node device describe with no approval or wait", () => {
     const { systemPromptPrefix, actions, policy } = definition("main");
     const prompt = buildPromptPrefix(
       { name: "main", owner: "core", systemPromptPrefix, actions, policy },
       { ...material, charter: "", identity: "" },
     );
-    expect(prompt).toContain("call system:use_computer through execute_action");
-    expect(prompt).toMatch(/`windows`.*`bind`.*`observe`.*`act`.*`unbind`/);
-    expect(prompt).toContain("`screenshot: true` to see the PNG inline");
     expect(prompt).toContain(
-      "On `window_occluded`, follow `message`. When present, `details.occluder` identifies the window in the way.",
+      "To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first",
     );
+    // The usage, refusals and permissions live in the host's describe reply.
+    for (const term of ["computer.windows", "3 minutes idle", "`stale`", "Grant access"])
+      expect(prompt).not.toContain(term);
     for (const term of [
-      "operation request_access",
-      "scopeId",
-      "consent_required",
-      "pending_consent",
-      "needs_system_permission",
-      "guideOpened",
-      "rome-node computer-use setup",
+      "`stopped`",
+      "Resume",
+      "`busy`",
+      "actionId",
+      '"binding"',
+      "system:use_computer",
+      "request_access",
       "computer.consent.changed",
-      "deviceId",
+      "pending_consent",
       "requestId",
-      "event.afterRevision",
-      "event.expiresInMs",
-      "authorized",
-      "consent_denied",
-      "consent_expired",
-      "permissions_expired",
-      "cancelled",
-      "not_found",
+      "a later turn of this chat",
+      "Window actions run only from a Rome instance",
     ])
-      expect(prompt).toContain(term);
-    expect(prompt).toContain(
-      "prefer an observed `element` with `press`, `set_value`, `increment` or `decrement`",
-    );
-    expect(prompt).toContain(
-      "Do not show a `connect_service` card or ask for an external `computer_use`",
-    );
+      expect(prompt).not.toContain(term);
   });
 });

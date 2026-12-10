@@ -10,7 +10,10 @@ import {
 } from "./notifications";
 import type { RuntimeStatus } from "./runtime/provider";
 
-const MAC_SETUP_KEY = "onboarding.macSetup";
+// "done" once this Mac's step has been finished or skipped. Rome Cloud sign-out
+// clears it, so the next account sees the step again. The key replaces
+// `onboarding.macSetup`, so a Mac set up by an earlier build sees it once.
+const MAC_SETUP_KEY = "onboarding.thisMac";
 const log = createLogger("mac-onboarding");
 const completionArgs = z.tuple([z.enum(["skip", "open"])]);
 
@@ -25,15 +28,10 @@ export function createMacOnboarding(
   platform: NodeJS.Platform,
   settings: SettingsAccess & { remove(key: string): void },
 ) {
-  const isDue = () => platform === "darwin" && settings.read(MAC_SETUP_KEY) === "pending";
+  const isDue = () => platform === "darwin" && settings.read(MAC_SETUP_KEY) !== "done";
   let pendingDestination: string | undefined;
 
   return {
-    signedInFromWelcome() {
-      if (platform === "darwin" && settings.read(MAC_SETUP_KEY) !== "done") {
-        settings.write(MAC_SETUP_KEY, "pending");
-      }
-    },
     status(status: RuntimeStatus): RuntimeStatus {
       return onboardingStep(status.phase, isDue()) === "macSetup"
         ? { ...status, macSetup: true }
@@ -42,7 +40,7 @@ export function createMacOnboarding(
     isDue,
     signedOut() {
       pendingDestination = undefined;
-      if (isDue()) settings.remove(MAC_SETUP_KEY);
+      if (platform === "darwin") settings.remove(MAC_SETUP_KEY);
     },
     deferNavigation(url: string): boolean {
       if (!isDue()) return false;

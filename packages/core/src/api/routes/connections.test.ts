@@ -409,6 +409,7 @@ describe("GET /connections, Rome's GitHub App", () => {
         url: "https://github.com/apps/rome-os/installations/new",
         installations: 0,
         accounts: [],
+        accountPermissions: ["emails"],
       };
     };
 
@@ -421,6 +422,7 @@ describe("GET /connections, Rome's GitHub App", () => {
       url: "https://github.com/apps/rome-os/installations/new",
       installations: 0,
       accounts: [],
+      accountPermissions: ["emails"],
     });
     expect(byKind("github").install).toBeUndefined();
     // Asked once, for the working connection.

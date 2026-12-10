@@ -319,7 +319,6 @@ describe("who an input turn acts for", () => {
   function actorSetup() {
     const startedWith: Array<{ actor?: object; askedByGuardian?: true }> = [];
     const mixed: string[] = [];
-    const mixedSources: string[] = [];
     const steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolvedValue("accepted");
     const queue = new AgentInputQueue(
       (_input, options) => {
@@ -329,7 +328,6 @@ describe("who an input turn acts for", () => {
       () => ({ steerUserInput: steer }),
       rs.fn(),
       (turnId) => mixed.push(turnId),
-      (turnId) => mixedSources.push(turnId),
     );
     const submit = (
       inputId: string,
@@ -340,7 +338,7 @@ describe("who an input turn acts for", () => {
         { inputId, prompt: inputId },
         { ...(actor ? { actor } : {}), ...(priority ? { priority } : {}) },
       );
-    return { queue, submit, startedWith, mixed, mixedSources, steer };
+    return { queue, submit, startedWith, mixed, steer };
   }
 
   it("marks a running turn mixed when another person's input is steered into it", async () => {
@@ -356,37 +354,6 @@ describe("who an input turn acts for", () => {
     await tick();
     expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b", "c"]);
     expect(s.mixed).toEqual([a.turnId]);
-  });
-
-  it("withdraws Computer Use authority when a routine steers a guardian's turn", async () => {
-    const s = actorSetup();
-    const a = s.submit("a", guardian);
-    await s.queue.beforeSend(a.turnId);
-    s.queue.ready(a.turnId);
-    s.queue.submit(
-      { inputId: "b", prompt: "resume" },
-      { actor: guardian, initiatedBy: "system", resumeRoutineId: "routine" },
-    );
-    await tick();
-    expect(s.mixedSources).toEqual([a.turnId]);
-    expect(s.mixed).toEqual([]);
-  });
-
-  it("treats an omitted or defaulted initiatedBy as a distinct origin from an explicit user turn", async () => {
-    const s = actorSetup();
-    const a = s.queue.submit(
-      { inputId: "a", prompt: "user" },
-      { actor: guardian, initiatedBy: "user" },
-    );
-    await s.queue.beforeSend(a.turnId);
-    s.queue.ready(a.turnId);
-    s.queue.submit(
-      { inputId: "b", prompt: "defaulted" },
-      { actor: guardian, initiatedBy: "user", explicitInitiatedBy: false },
-    );
-    await tick();
-    expect(s.mixedSources).toEqual([a.turnId]);
-    expect(s.mixed).toEqual([]);
   });
 
   it("starts a turn that bundles two people's inputs as acting for no one", async () => {
@@ -419,5 +386,61 @@ describe("who an input turn acts for", () => {
     expect(s.startedWith).toHaveLength(2);
     expect(s.startedWith[0]).not.toHaveProperty("askedByGuardian");
     expect(s.startedWith[1]).toMatchObject({ askedByGuardian: true });
+  });
+});
+
+describe("a turn that continues the chat's own work", () => {
+  it("steers a message into it, and runs a turn of its own behind another", async () => {
+    const s = setup();
+    // A wake-up arrives while a message's turn runs: it waits for its own turn.
+    const a = s.submit("a");
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    expect(wake.landed).toBe("queued");
+    // A message behind it is steered into the running turn, not held behind the wake-up.
+    s.submit("b");
+    await tick();
+    expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b"]);
+    await s.queue.observe({ type: "input_status", inputId: "b", state: "consumed" }, a.turnId);
+    s.queue.finish(a.turnId, true);
+    await tick();
+    // The wake-up runs alone, and its prompt is the system's, no message id.
+    expect(s.started.at(-1)).toEqual({ prompt: "wake up" });
+    const wakeTurn = (await wake.turn).id;
+    await s.queue.beforeSend(wakeTurn);
+    s.queue.ready(wakeTurn);
+    // A message sent while it runs is steered into it.
+    const c = s.submit("c");
+    expect(c.landed).toBe("steered");
+    await tick();
+    expect(s.steer.mock.calls.map(([input]) => input.inputId)).toEqual(["b", "c"]);
+    expect(s.started).toHaveLength(2);
+  });
+
+  it("tells its caller when the session closes before it ran, rather than leaving it waiting", async () => {
+    const s = setup();
+    const a = s.submit("a");
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    s.queue.close();
+    await expect(wake.turn).rejects.toThrow("closed before this turn ran");
+  });
+
+  it("hands none of its prompt on when a now input supersedes it", async () => {
+    const s = setup();
+    const wake = s.queue.submit({ inputId: "wake", prompt: "wake up" }, { priority: "continue" });
+    const wakeTurn = (await wake.turn).id;
+    await s.queue.beforeSend(wakeTurn);
+    s.queue.ready(wakeTurn);
+    const urgent = s.queue.submit(
+      { inputId: "urgent", prompt: "stop and do this" },
+      { priority: "now" },
+    );
+    s.queue.finish(wakeTurn);
+    await tick();
+    expect(s.started.at(-1)?.prompt).toBe("stop and do this");
+    expect((await urgent.turn).id).not.toBe(wakeTurn);
   });
 });

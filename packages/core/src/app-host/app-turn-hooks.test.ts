@@ -61,12 +61,12 @@ describe("AppTurnHooks", () => {
     ]);
   });
 
-  it("admits a hook run as system work without a Computer Use actor or resume routine", async () => {
+  it("admits a hook run as system work without an actor", async () => {
     const dir = await createHookDir(
       "run-origin",
       `
       deps.agentRunner.run({agentName: "main", prompt: "summarize", actor: {kind: "guardian"},
-        initiatedBy: "user", resumeRoutineId: "wait"});
+        initiatedBy: "user"});
       return { onAgentTurnFinished() {} };
     `,
     );
@@ -91,7 +91,6 @@ describe("AppTurnHooks", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].initiatedBy).toBe("system");
     expect(calls[0].actor).toBeUndefined();
-    expect(calls[0].resumeRoutineId).toBeUndefined();
   });
 
   it("isolates lifecycle payload mutations between app hooks", async () => {

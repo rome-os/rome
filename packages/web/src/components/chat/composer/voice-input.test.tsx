@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { createRef, type Ref } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { endCall, resetVoiceCallForTests, startCall } from "@/lib/voice-conversation/call";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
 import i18n from "@/i18n";
 import { ChatComposer, type ChatComposerHandle } from "../ChatComposer";
@@ -24,6 +25,18 @@ const microphone = rs.hoisted(() => ({
   tail: null as ArrayBuffer | null,
   closed: 0,
   onAudio: null as ((chunk: ArrayBuffer) => void) | null,
+}));
+// A voice conversation running elsewhere on the page; it never opens the microphone here.
+rs.mock("@/lib/voice-conversation/conversation", () => ({
+  startVoiceConversation: (
+    _chat: unknown,
+    handlers: { onEnded(reason: string | null, unsent: string): void },
+  ) => ({
+    end: () => handlers.onEnded(null, ""),
+    setMuted: () => {},
+    micLevel: () => 0,
+    replyLevel: () => 0,
+  }),
 }));
 rs.mock("@/lib/voice-input/microphone", () => ({
   openMicrophone: async (onAudio: (chunk: ArrayBuffer) => void, onAsk?: () => void) => {
@@ -129,6 +142,7 @@ afterEach(() => {
   window.dispatchEvent(new Event("online"));
   rs.useRealTimers();
   cleanup();
+  resetVoiceCallForTests();
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
 });
@@ -278,6 +292,24 @@ describe.each(["chat", "concierge"] as const)("voice input in the %s message fie
       expect(globalThis.fetch).toHaveBeenCalledWith("/api/voice-input", expect.anything()),
     );
     expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+  });
+
+  it("offers no voice input while a voice conversation runs in another chat", async () => {
+    renderComposer(kind, SONIOX, "chat-1");
+    expect(await screen.findByRole("button", { name: "Start voice input" })).toBeTruthy();
+    // Both would use the microphone.
+    act(() => startCall({}, "concierge-elsewhere"));
+    expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+    act(() => endCall());
+    expect(screen.getByRole("button", { name: "Start voice input" })).toBeTruthy();
+  });
+
+  it("keeps the stop of a dictation under way when a voice conversation starts elsewhere", async () => {
+    renderComposer(kind, SONIOX, "chat-1");
+    await startListening();
+    expect(screen.getByRole("button", { name: "Stop voice input" })).toBeTruthy();
+    act(() => startCall({}, "concierge-elsewhere"));
+    expect(screen.getByRole("button", { name: "Stop voice input" })).toBeTruthy();
   });
 
   it("streams spoken text in at the cursor and leaves sending to the guardian", async () => {

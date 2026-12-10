@@ -17,13 +17,12 @@ import {
   type CreateRoutineInput,
 } from "./create.js";
 import type { RoutineEngine } from "./engine.js";
-import { validateConsentWatch } from "../agent/index.js";
 import { isSyncedRoutineKey } from "./synced-routine-key.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import type { Routine, Trigger } from "./types.js";
 
 export type UpdateRoutineResult =
-  | { status: "updated"; routine: Routine; chatId: string | null }
+  | { status: "updated"; routine: Routine }
   | { status: "not-found" }
   | { status: "refused"; error: string };
 
@@ -42,7 +41,7 @@ export interface RoutineChanges {
 export async function updateRoutine(
   deps: {
     routines: Pick<RoutinesRepository, "findById" | "update">;
-    engine: Pick<RoutineEngine, "activate" | "deactivate" | "revokeConsentWait">;
+    engine: Pick<RoutineEngine, "activate" | "deactivate">;
   },
   id: string,
   changes: RoutineChanges,
@@ -50,21 +49,11 @@ export async function updateRoutine(
   const row = await deps.routines.findById(id);
   if (!row) return { status: "not-found" };
 
-  if (changes.trigger || changes.args || (changes.enabled ?? row.enabled)) {
-    const current = toRoutine(row);
-    const consent = validateConsentWatch(
-      changes.trigger ?? current.trigger,
-      changes.args ?? current.args,
-    );
-    if ("error" in consent) return { status: "refused", error: consent.error };
-  }
   if (changes.enabled === true) {
     const error = cannotResume({ ...toRoutine(row), ...changes });
     if (error) return { status: "refused", error };
   }
 
-  // Revoke before the write so a fire cannot resume with edited instructions and the old grant.
-  deps.engine.revokeConsentWait?.(id);
   // A new trigger's next fire is set again when it is activated.
   await deps.routines.update(id, changes.trigger ? { ...changes, nextRunAt: null } : changes);
   const updated = await deps.routines.findById(id);
@@ -72,7 +61,7 @@ export async function updateRoutine(
   const routine = toRoutine(updated);
   await deps.engine.deactivate(id);
   if (routine.enabled) await deps.engine.activate(routine);
-  return { status: "updated", routine, chatId: updated.chatId };
+  return { status: "updated", routine };
 }
 
 /** A change someone asks for: a new name, what the routine runs, or when. */
@@ -137,7 +126,7 @@ export async function changeRoutine(
     changes.args = args;
   }
   if (request.trigger) {
-    const trigger = await checkRoutineTrigger(deps, request.trigger, request.args ?? routine.args);
+    const trigger = await checkRoutineTrigger(deps, request.trigger);
     if (!trigger.ok) return { status: "refused", error: trigger.error };
     changes.trigger = trigger.value;
   }

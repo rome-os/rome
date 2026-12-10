@@ -221,6 +221,45 @@ it("opens github_app's own route, where connecting it returns, at the one GitHub
   expect(locations.at(-1)).toBe("/settings/connections/github");
 });
 
+it("opens an own Discord bot's route at the one Discord card", async () => {
+  mockApi([
+    connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
+    connection({
+      connectionKind: "discord",
+      id: "b1",
+      channel: "discord",
+      grants: { bot: "authorized" },
+      display: { bot: { displayName: "Mochi", handle: null, email: null, avatarUrl: null } },
+    }),
+  ]);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const locations: string[] = [];
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/settings/connections/discord"]}>
+        <Routes>
+          <Route
+            path="/settings/connections/:serviceId"
+            element={
+              <>
+                <LocationCapture onLocation={(p) => locations.push(p)} />
+                <ConnectionDetailPage />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "Connect your own Discord bot" })).toBeTruthy();
+  expect(screen.getByText("Mochi")).toBeTruthy();
+  expect(locations.at(-1)).toBe("/settings/connections/discord_app");
+});
+
 describe("ConnectionDetailPage — load failure", () => {
   it("stays on the detail route and retries the connections request", async () => {
     let connectionRequests = 0;

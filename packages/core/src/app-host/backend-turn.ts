@@ -96,7 +96,6 @@ export interface MainBackendTurnRunner extends BackendTurnRunner {
 
 export interface BackendTurnRunnerDeps {
   agentRunner: AgentRunnerInterface;
-  eventRoutineFor?: (executionId: string) => Promise<string | undefined>;
   /** The channel a reply is delivered on, by name, or null when there is none.
    *  Its send port must be the platform's own, not one that records its
    *  sends: the speaker records the reply. */
@@ -158,10 +157,10 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "inputSource"
       | "pushLevel"
       | "reportedTask"
-      | "resumeRoutineId"
       | "actor"
       | "reasoningEffort"
       | "askedByGuardian"
+      | "continues"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -264,17 +263,8 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
     async runAndDeliver(params: BackendTurnParams, options?: BackendTurnOptions): Promise<void> {
       // An app's action (resume_session, as a reminder fires it) asks in the
       // main process with no options: the turn acts for the action's person.
-      const store = actionExecutionContext.getStore();
-      const actor = options?.actor ?? store?.actor;
-      const resumeRoutineId =
-        options?.resumeRoutineId ??
-        (store?.actionName === "system:resume_session"
-          ? await deps.eventRoutineFor?.(store.executionId)
-          : undefined);
-      await runAndReport(
-        params,
-        actor ? { ...options, actor, ...(resumeRoutineId && { resumeRoutineId }) } : options,
-      );
+      const actor = options?.actor ?? actionExecutionContext.getStore()?.actor;
+      await runAndReport(params, actor ? { ...options, actor } : options);
     },
 
     runAndReport,
@@ -325,11 +315,11 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             ...(inputLabel ? { inputLabel } : {}),
             ...(inputSource ? { inputSource } : {}),
             ...(options?.pushLevel ? { pushLevel: options.pushLevel } : {}),
-            ...(options?.resumeRoutineId ? { resumeRoutineId: options.resumeRoutineId } : {}),
             ...(options?.actor ? { actor: options.actor } : {}),
             ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
             ...(options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
             ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+            ...(options?.continues ? { continues: true as const } : {}),
           };
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
             if (msg.type === "turn_start") turnId = msg.turnId;

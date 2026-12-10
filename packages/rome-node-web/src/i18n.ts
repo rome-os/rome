@@ -84,18 +84,10 @@ export const messages = {
       setupRefresh: "Check status again",
     },
     password: {
-      title: "Web UI access",
-      badgeNone: "Local passwordless",
-      badgeFile: "Password set",
-      badgeEnv: "Managed by env",
-      descriptionNone:
-        "Localhost access is passwordless. Set a custom password to protect this UI or enable remote access.",
-      descriptionFile: "Custom password protection is active for local and remote access.",
-      descriptionEnv:
-        "Password is set via ROME_NODE_UI_PASSWORD. Update the container environment to change it.",
-      setButton: "Set password",
-      changeButton: "Change password",
-      removeButton: "Remove password",
+      needsPassword: "Web UI password needed",
+      setAction: "Set password…",
+      changeAction: "Change password…",
+      removeAction: "Remove password…",
       setDialogTitle: "Set Web UI password",
       setDialogDescription:
         "Stored locally as an scrypt hash in the configuration volume. Applies to local and remote access.",
@@ -119,7 +111,7 @@ export const messages = {
     },
     overview: {
       statusTitle: "Host status",
-      statusDescription: "Live Gateway link and local audit health on this container.",
+      actions: "Node actions",
       uptime: "In current state",
       deviceName: "Device name",
       deviceId: "Device ID",
@@ -153,24 +145,18 @@ export const messages = {
       expiresIn: (text: string) => `Expires in ${text}`,
       expired: "Expired — start authorization again.",
 
-      controlsTitle: "Connection & execution",
-      controlsDescription:
-        "Control whether this node stays online and whether Rome instances in your account can run programs.",
       connect: "Connect",
       disconnect: "Disconnect",
       reconnect: "Reconnect",
       executionLabel: "Allow remote execution",
-      executionOnHint:
-        "Authorized callers in your account can run programs, list folders, and copy files as the container user.",
-      executionOffHint:
-        "Node stays connected in limited mode and refuses every remote action with computer_use_off.",
-      resetTitle: "Reset local credential",
-      resetDescription:
-        "Disconnect and delete credential.json on this node. You will need a new Rome Cloud approval to link it again.",
-      resetButton: "Reset credential",
+      executionLocalHint:
+        "To turn it on, use localhost in a browser on the machine running Rome Node, or run rome-node execution on there.",
+      executionOnHint: "Run commands, list folders, and transfer files.",
+      executionOffHint: "This node refuses remote commands and file operations.",
+      resetAction: "Reset credential…",
       resetDialogTitle: "Reset local device credential?",
       resetDialogBody:
-        "This disconnects the container and removes its stored device credential. Existing audit log records are preserved.",
+        "This disconnects the node and clears its local credential. To reconnect, authorize the node again in Rome Cloud. Existing audit logs are preserved.",
       resetConfirm: "Reset credential",
       cancel: "Cancel",
       revokedNotice:
@@ -282,16 +268,10 @@ export const messages = {
       setupRefresh: "重新检查状态",
     },
     password: {
-      title: "Web UI 访问保护",
-      badgeNone: "本机免密",
-      badgeFile: "已设密码",
-      badgeEnv: "环境变量控制",
-      descriptionNone: "本机访问默认免密。可设置自定义密码以保护控制面或开启远程访问。",
-      descriptionFile: "已启用自定义密码保护，本地与远程访问均需密码解锁。",
-      descriptionEnv: "当前密码由 ROME_NODE_UI_PASSWORD 环境变量控制，如需修改请更新容器配置。",
-      setButton: "设置密码",
-      changeButton: "修改密码",
-      removeButton: "移除密码",
+      needsPassword: "需要设置界面密码",
+      setAction: "设置密码…",
+      changeAction: "修改密码…",
+      removeAction: "移除密码…",
       setDialogTitle: "设置 Web UI 访问密码",
       setDialogDescription:
         "密码以 scrypt 哈希保存在配置卷中，设置后本地与远程访问均需使用该密码解锁。",
@@ -314,7 +294,7 @@ export const messages = {
     },
     overview: {
       statusTitle: "节点状态",
-      statusDescription: "当前容器的 Gateway 连接与本地审计健康状态。",
+      actions: "节点操作",
       uptime: "当前状态持续",
       deviceName: "设备名称",
       deviceId: "设备 ID",
@@ -347,22 +327,18 @@ export const messages = {
       expiresIn: (text: string) => `剩余有效时间 ${text}`,
       expired: "授权码已过期，请重新发起授权。",
 
-      controlsTitle: "连接与执行控制",
-      controlsDescription:
-        "管理容器与 Gateway 的在线状态，以及是否允许账号内的 Rome 实例执行命令。",
       connect: "连接",
       disconnect: "断开连接",
       reconnect: "重新连接",
-      executionLabel: "允许远程执行 computer use",
-      executionOnHint:
-        "开启后，账号内已授权实例可以以当前容器用户身份执行命令、列出目录与传输文件。",
-      executionOffHint: "关闭后节点仍保持在线，但会以 computer_use_off 拒绝所有远程执行请求。",
-      resetTitle: "清除本地凭证",
-      resetDescription:
-        "断开连接并删除本节点的 credential.json，下次接入需重新通过 Rome Cloud 批准。",
-      resetButton: "清除凭证",
+      executionLabel: "允许远程执行",
+      executionLocalHint:
+        "要开启远程执行，请在运行节点的机器上通过回环地址打开 Web 界面，或在该机器上运行 rome-node execution on。",
+      executionOnHint: "执行命令、列出目录和传输文件。",
+      executionOffHint: "此节点会拒绝远程命令和文件操作。",
+      resetAction: "清除凭证…",
       resetDialogTitle: "确认清除本地设备凭证？",
-      resetDialogBody: "此操作将断开容器连接并删除本地保存的设备凭证，已有审计日志不会被删除。",
+      resetDialogBody:
+        "此节点会断开连接，并清除本地凭证。再次连接时需要通过 Rome Cloud 授权，已有审计日志会保留。",
       resetConfirm: "确认清除",
       cancel: "取消",
       revokedNotice:

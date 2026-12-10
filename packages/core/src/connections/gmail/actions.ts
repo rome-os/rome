@@ -26,7 +26,7 @@ export function registerGmailActions(
       name: GMAIL_READ_ACTION,
       type: "system",
       description:
-        "Read the Rome-managed Google mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}. Query options include q, maxResults, pageToken, format. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means no Rome-managed Google connection reads Gmail: Gmail is then the Composio Gmail connection, for reading and for sending with its own tools. Suggest connecting Google only when connect_service takes kind google or core:concierge_following_list lists a google service.",
+        "Read the Rome-managed Google mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format; /history takes startHistoryId, historyTypes and labelId. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means no Rome-managed Google connection reads Gmail: Gmail is then the Composio Gmail connection, for reading and for sending with its own tools. Suggest connecting Google only when connect_service takes kind google or core:concierge_following_list lists a google service.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -77,7 +77,7 @@ export function registerGmailActions(
         return {
           status: "error",
           error:
-            "Only Gmail profile, message and thread GETs without custom headers or body are allowed. Send with core:gmail_send; every message requires guardian approval.",
+            "Only Gmail profile, message, thread and history GETs without custom headers or body are allowed. Send with core:gmail_send; every message requires guardian approval.",
         };
       if (found.length !== 1 || !found[0].act)
         return {

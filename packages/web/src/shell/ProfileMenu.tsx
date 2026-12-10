@@ -17,8 +17,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
@@ -38,7 +40,7 @@ const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
 // still resolve to the same guardian identity; only the bound Cloud profile
 // supplies a picture. In the Mac app it also carries this computer: its state
 // beside the avatar, a dot on the bare rail and words under the name on the
-// labelled one, and the Computer use switch in the menu.
+// labelled one, and the Let Rome use this Mac switch in the menu.
 export function ProfileMenu({
   labelled = false,
   tooltipSide = "top",
@@ -51,6 +53,9 @@ export function ProfileMenu({
   const navigate = useNavigate();
   const { data: identity } = useDashboardIdentity();
   const device = useThisDevice();
+  // With this computer on, a missing macOS grant turns the switch into the way to grant it.
+  const computerUse = useComputerUseGrant();
+  const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
   // The dialog lives outside the menu: selecting an item closes the dropdown,
   // which would unmount a dialog rendered inside it.
@@ -78,7 +83,7 @@ export function ProfileMenu({
 
   const state = device ? device.state : null;
   const wide = labelled && device != null;
-  // An app that always connects reports the connection apart from Computer use.
+  // An app that always connects reports the connection apart from the switch.
   const stateLabel = !device
     ? null
     : device.connection && device.computerUse === false
@@ -198,7 +203,20 @@ export function ProfileMenu({
                 <DropdownMenuSeparator />
               </>
             ) : null}
-            {device ? (
+            {device && needsGrant ? (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => computerUse?.grant()}
+                  className="justify-between gap-3"
+                >
+                  {t("thisComputer.label")}
+                  <Button size="xs" variant="outline" tabIndex={-1} className="pointer-events-none">
+                    {t("thisComputer.grantAccess")}
+                  </Button>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            ) : device ? (
               <>
                 {/* The whole row toggles and the menu stays open, so the switch shows the result. */}
                 <DropdownMenuItem

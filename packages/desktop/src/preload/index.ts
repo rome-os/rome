@@ -123,6 +123,7 @@ const api = {
 
   locale: {
     get: (): Promise<DesktopLocale> => ipcRenderer.invoke("locale:get"),
+    set: (locale: DesktopLocale | null): Promise<void> => ipcRenderer.invoke("locale:set", locale),
   },
   ...(onboardingPage
     ? {

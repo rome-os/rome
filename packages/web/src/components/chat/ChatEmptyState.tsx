@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import type { ResolvedRomeNewsItem } from "@rome-os/rome-web-components/news-item/schema";
 
 export interface ChatEmptyStateProps {
-  guardianName: string;
+  /** The signed-in person's name, or "" when they have none. */
+  name: string;
   quickEntries: ResolvedRomeNewsItem[];
   onActivateQuickEntry: (entry: ResolvedRomeNewsItem) => void;
   /**
@@ -16,18 +17,12 @@ export interface ChatEmptyStateProps {
 }
 
 /**
- * The logo, a hello to the guardian by first name, and a headline: the top of
+ * The logo, a hello to the signed-in person by first name, and a headline: the top of
  * a blank draft, both a new chat's and a new topic chat's.
  */
-export function DraftGreeting({
-  guardianName,
-  headline,
-}: {
-  guardianName: string;
-  headline: string;
-}) {
+export function DraftGreeting({ name, headline }: { name: string; headline: string }) {
   const { t } = useTranslation("chat");
-  const firstName = guardianName.trim().split(/\s+/)[0];
+  const firstName = name.trim().split(/\s+/)[0];
   const greeting = firstName
     ? t("empty.greeting", { name: firstName })
     : t("empty.greetingFallback");
@@ -59,7 +54,7 @@ export function DraftGreeting({
  * Chat renders it inside its transcript scroller, above the composer floor.
  */
 export function ChatEmptyState({
-  guardianName,
+  name,
   quickEntries,
   onActivateQuickEntry,
   hugComposer = false,
@@ -72,7 +67,7 @@ export function ChatEmptyState({
         hugComposer && "md:flex-auto md:justify-end md:pb-8 md:pt-0",
       )}
     >
-      <DraftGreeting guardianName={guardianName} headline={t("empty.headline")} />
+      <DraftGreeting name={name} headline={t("empty.headline")} />
 
       {quickEntries.length > 0 ? (
         <section className="rome-empty-rise mt-12" style={{ animationDelay: "320ms" }}>

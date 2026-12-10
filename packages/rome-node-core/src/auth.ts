@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecord } from "./actions.js";
 import { CloudError, cloudOrigin, gatewayConfig } from "./cloud.js";
@@ -38,13 +39,15 @@ export async function configureCaller(
 
 /**
  * Points the caller at the signer, so it holds no secret and needs no `gateway-credential`
- * call. Does nothing when the file already names this Cloud and socket.
+ * call. Does nothing when the file already names this Cloud and socket. Throws, and leaves the
+ * file as it was, when `signerSocket` is not an absolute path, which the caller could not read.
  */
 export async function configureSignerCaller(
   origin: string,
   signerSocket: string,
   config: NodeConfig,
 ): Promise<void> {
+  if (!isAbsolute(signerSocket)) throw new Error("ROME_SIGNER_SOCKET must be an absolute path.");
   const cloudUrl = cloudOrigin(origin);
   const existing = await readOptionalCallerCredential(config);
   if (existing?.cloudUrl === cloudUrl && existing.signerSocket === signerSocket) return;

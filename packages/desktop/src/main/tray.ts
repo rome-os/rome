@@ -79,18 +79,30 @@ export function statusLabel(status: RuntimeStatus | null, locale: DesktopLocale 
   }
 }
 
+type ComputerUseState = ReturnType<ReturnType<typeof createComputerUseSettings>["status"]>["state"];
+
 /**
- * The line for this computer shows its connection. Include Computer use when off if it has no
- * submenu. The runtime status already says when the app is signed out.
+ * One line for this Mac: whether Rome may use it, and when it may, whether it
+ * is reachable or still needs the macOS grants for app windows. Signed out with
+ * no window control on this platform, there is no line: the runtime status
+ * already says so.
  */
-export function deviceLabel(
-  device: DeviceStatus,
-  showComputerUse = true,
+export function thisMacLabel(
+  device: DeviceStatus | null,
+  computerUse?: ComputerUseState,
   locale: DesktopLocale = "en",
 ): string | null {
-  if (device.state === "off") return null;
-  const m = trayMessages[locale];
-  return `${m.device[device.connection]}${showComputerUse && !device.computerUse ? ` · ${m.computerUseOff}` : ""}`;
+  const m = trayMessages[locale].thisMac;
+  const fromGrants = () =>
+    computerUse === "off"
+      ? m.off
+      : computerUse === "not_set_up" || computerUse === "needs_permission"
+        ? m.needsPermission
+        : m.on;
+  if (!device || device.state === "off") return computerUse ? fromGrants() : null;
+  if (!device.computerUse) return m.off;
+  if (device.connection !== "connected") return m[device.connection];
+  return fromGrants();
 }
 
 /** The tray's lines for the share shortcut: none until an app is chosen for it. */
@@ -216,7 +228,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
     const auditItem = openAuditLog ? { label: `${m.audit}…`, click: openAuditLog } : null;
     const quitting = isQuitting();
     const computerUse = computerUseSettings?.status();
-    const deviceLine = device ? deviceLabel(device.status(), !computerUse, locale) : null;
+    const thisMacLine = thisMacLabel(device?.status() ?? null, computerUse?.state, locale);
     const openPrivacyPane = (pane: ComputerUsePane) => {
       void computerUseSettings?.open(pane).catch((error) => {
         log.warn(`Could not open macOS privacy settings (${String(error)})`);
@@ -240,7 +252,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
         label: quitting ? m.quitting : statusLabel(status, locale),
         enabled: false,
       },
-      ...(deviceLine ? [{ label: deviceLine, enabled: false }] : []),
+      ...(thisMacLine && !computerUse ? [{ label: thisMacLine, enabled: false }] : []),
       { type: "separator" },
       {
         label: m.settings,
@@ -250,26 +262,14 @@ export function setupTray(options: SetupTrayOptions): Tray {
       ...(computerUse
         ? [
             {
-              label: m.computerUse[computerUse.state],
+              label: thisMacLine ?? m.thisMac.on,
               submenu: [
                 ...(computerUse.helperPresent ? [{ label: m.setup, click: setupPermissions }] : []),
-                {
-                  label: computerUse.helperPresent ? m.installed : m.missing,
-                  enabled: false,
-                },
                 { label: m.accessibility, click: () => openPrivacyPane("accessibility") },
                 {
                   label: m.screenRecording,
                   click: () => openPrivacyPane("screenRecording"),
                 },
-                ...(computerUse.helperPresent
-                  ? [
-                      {
-                        label: m.reveal,
-                        click: computerUseSettings?.revealHelper,
-                      },
-                    ]
-                  : []),
                 ...(auditItem ? [{ type: "separator" as const }, auditItem] : []),
               ],
             },

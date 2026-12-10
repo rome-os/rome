@@ -42,28 +42,9 @@ export interface ModelToolCallContext {
   toolUseId: ModelToolCallId;
 }
 
-/** An image for the model alone. JSON action journals and traces retain only the text. */
-export const toolResultImage = Symbol("toolResultImage");
-export interface ToolResultImage {
-  type: "image";
-  mimeType: "image/png";
-  data: string;
-}
-
-export function inlinePng(bytes: Uint8Array): { [toolResultImage]: ToolResultImage } {
-  return {
-    [toolResultImage]: {
-      type: "image",
-      mimeType: "image/png",
-      data: Buffer.from(bytes).toString("base64"),
-    },
-  };
-}
-
 /** Value object. A tool's answer as the adapter relays it to the model. */
 export interface RomeToolResult {
   content: Array<{ type: "text"; text: string }>;
-  [toolResultImage]?: ToolResultImage;
   isError?: boolean;
 }
 

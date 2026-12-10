@@ -1130,6 +1130,41 @@ export class ConciergeTasksRepository {
     this.messageChanged([target, ...undo.superseded]);
   }
 
+  /**
+   * The message task `taskId` follows now, its live link, with when it was
+   * said, epoch milliseconds, when the chat stores it; null when it follows none.
+   */
+  liveLinkOf(taskId: string): (MessageTarget & { saidAt: number | null }) | null {
+    const row = this.db
+      .select({
+        chatId: conciergeMessageTasks.chatId,
+        messageKey: conciergeMessageTasks.messageKey,
+      })
+      .from(conciergeMessageTasks)
+      .where(
+        and(eq(conciergeMessageTasks.taskChatId, taskId), isNull(conciergeMessageTasks.endedAs)),
+      )
+      .get();
+    if (!row) return null;
+    return { ...row, saidAt: this.sources.saidAtOf(row.chatId, row.messageKey) };
+  }
+
+  /** The tasks that follow message `messageKey` of chat `chatId` now, by their live link. */
+  tasksFollowing(chatId: string, messageKey: string): string[] {
+    return this.db
+      .select({ taskId: conciergeMessageTasks.taskChatId })
+      .from(conciergeMessageTasks)
+      .where(
+        and(
+          eq(conciergeMessageTasks.chatId, chatId),
+          eq(conciergeMessageTasks.messageKey, messageKey),
+          isNull(conciergeMessageTasks.endedAs),
+        ),
+      )
+      .all()
+      .map((row) => row.taskId);
+  }
+
   /** The order of task `taskId`'s live link, or null when it has none. */
   liveLinkSeq(taskId: string): number | null {
     return (
@@ -1458,6 +1493,8 @@ export interface TaskSources {
   idOf(chatId: string, key: string): number | null;
   /** The key of each message that its Concierge chat still holds. */
   keysOf(refs: readonly { id: number; chatId: string }[]): Map<number, string>;
+  /** When the message keyed `key` in Concierge chat `chatId` was said, epoch milliseconds, or null when it holds none. */
+  saidAtOf(chatId: string, key: string): number | null;
 }
 
 /** The Concierge chats' messages as Chats holds them. */
@@ -1494,6 +1531,11 @@ function conciergeChatSources(db: DrizzleDb): TaskSources {
           .filter((message) => message.place.chat.id === chatOf.get(message.id))
           .map((message) => [message.id, message.key]),
       );
+    },
+    saidAtOf(chatId, key) {
+      const at = chatsOf([chatId]).get(chatId);
+      const id = at ? messages.idOf(at, key) : null;
+      return id === null ? null : (messages.byIds([id])[0]?.at.getTime() ?? null);
     },
   };
 }

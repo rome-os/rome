@@ -76,7 +76,6 @@ import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attrib
 import { UsageRecorder } from "./usage/recorder.js";
 import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
 import {
-  canControlComputer,
   currentSessionActor,
   type SessionActor,
   withoutSessionActor,
@@ -192,8 +191,6 @@ import {
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
-import { ComputerUseBroker } from "./connections/device/computer-use-broker.js";
-import { createComputerAccessCards } from "./webchat/computer-access-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
 import { createAgentNames } from "./chats/accounts/agent-names.js";
 import { SentinelLogRepository } from "./db/repositories/sentinel-log.js";
@@ -213,7 +210,6 @@ import {
   createSubagentCalls,
   requireAgent,
   rootSession,
-  inlinePng,
   TurnListeners,
 } from "./agent/index.js";
 import { AgentLoader } from "./app-host/agent-loader.js";
@@ -281,6 +277,12 @@ import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
+import {
+  GMAIL_WATCHES_KEY,
+  type GmailWatch,
+  registerGmailWatchAction,
+  startGmailWatchRenewal,
+} from "./connections/gmail/watch.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
   GITHUB_APP_WATCHES_KEY,
@@ -288,7 +290,7 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
-import { githubAppInstall } from "./connections/github-app/install.js";
+import { githubAppInstall, withGithubAppInstall } from "./connections/github-app/install.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -300,7 +302,7 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { ownerOf, ownerOfChat } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -350,7 +352,6 @@ import type { Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
-import { computerConsentCatalogEntry, ComputerConsentWatcher } from "./events/computer-consent.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
 import { startApi, type ApiHandle, type ApiDeps } from "./api/index.js";
@@ -1284,7 +1285,6 @@ async function main() {
         db,
         ownerOfChat: (chatId) => ownerOfChat((id) => webchatRepo.getSession(id), chatId),
       }),
-    (id) => computerUseBroker.revokeWait(id),
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
@@ -1292,60 +1292,14 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Core can watch a consent request before any Mac has emitted its first change.
+  // Registry of event types producer apps can emit; empty until a producer
+  // registers, read by routine creation.
   const eventCatalog = new EventCatalog();
-  eventCatalog.register(computerConsentCatalogEntry);
 
   // In-memory event bus (data plane): apps publish into it via the
   // `events.publish` RPC; the event-bus trigger provider reads from it.
   const eventBus = new EventBus();
-  let computerUseIdentity:
-    | { instanceId: string; hostedSlug?: string; credential: string | null }
-    | undefined;
-  const computerUseBroker = new ComputerUseBroker({
-    inlinePng,
-    bindingOfSession: (id) => webchatRepo.sessionChatBinding(id),
-    exclusiveDashboard: () => dashboardAccessState.exclusiveToGuardian(),
-    ownsChat: (chat) => ownerOf(chat) === GUARDIAN_OWNER,
-    canControl: canControlComputer,
-    identity: async () => {
-      const credential = instanceCredentialId();
-      if (computerUseIdentity && computerUseIdentity.credential === credential)
-        return computerUseIdentity;
-      const who = await proveIdentity();
-      if (who.status !== "ok") return undefined;
-      computerUseIdentity = {
-        instanceId: who.identity.instanceId,
-        hostedSlug: who.identity.hostedSlug,
-        credential,
-      };
-      return computerUseIdentity;
-    },
-    devices: nodeDevices,
-  });
-  const computerAccessCards = createComputerAccessCards(webchatRepo, computerUseBroker);
-  routineEngine.registerProvider(
-    "event-bus",
-    new EventBusTriggerProvider(
-      eventBus,
-      routinesRepo,
-      new ComputerConsentWatcher(computerUseBroker),
-      async (routine, watch, payload, isActive) => {
-        const { channel, threadId } = routine.args;
-        if (
-          routine.actionName === RESUME_SESSION_ACTION &&
-          channel === "webchat" &&
-          typeof threadId === "string"
-        ) {
-          await computerAccessCards.observe(threadId, routine.id, watch, payload, isActive);
-        }
-      },
-      (routine, watch) =>
-        routine.actionName === RESUME_SESSION_ACTION &&
-        routine.args.channel === "webchat" &&
-        computerUseBroker.ownsWait(routine.id, routine.args.threadId, watch),
-    ),
-  );
+  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(eventBus, routinesRepo));
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1678,7 +1632,6 @@ async function main() {
       folders: agentFolders(),
       log: createLogger("agent-session"),
       ...romeToolPorts({
-        prepareConsentWait: (turn, watch) => computerUseBroker.prepareWait(turn, watch),
         actionRegistry,
         actionEngine,
         webchatRepo,
@@ -1849,8 +1802,6 @@ async function main() {
     resolveWebchatContinuationWorkingDir(channel, threadId, webchatRepo);
 
   const backendTurnRunner = createBackendTurnRunner({
-    eventRoutineFor: (id) =>
-      routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
     resolveTurn: (params) => concierge.resolveTurn(params),
     beforeTurn: ({ threadId }) => concierge.followDefault(threadId),
     agentRunner,
@@ -2004,6 +1955,13 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
   });
+  const gmailWatches = registerGmailWatchAction(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.googleGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<GmailWatch[]>(GMAIL_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(GMAIL_WATCHES_KEY, watches),
+    },
+  });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: {
@@ -2011,6 +1969,9 @@ async function main() {
       set: (watches) => settingsRepo.set(GITHUB_APP_WATCHES_KEY, watches),
     },
   });
+  // Where Rome's GitHub App is installed and what it waits on, read by the
+  // Connections page and by agents alike.
+  const readGithubAppInstall = githubAppInstall({ gatewayUrl: config.githubGatewayUrl });
   registerShowFileAction(actionRegistry);
   registerPersonalDataActions(actionRegistry, {
     personalData: personalDataRepo,
@@ -2037,14 +1998,17 @@ async function main() {
     },
     // The service the Devices page calls, and what each device reported.
     devices: {
-      computerUse: computerUseBroker,
       devices: nodeDevices,
       connections: deviceConnectionsRepo,
       run: (deviceId, action, args) => nodeDevices.runAction(deviceId, action, args),
     },
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
-      connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
+      connections: async () =>
+        withGithubAppInstall(
+          await listConnectionViews({ connectionRegistry, setupManager, db }),
+          readGithubAppInstall,
+        ),
       registry: connectionRegistry,
     },
     // The copy of this instance's telemetry that every Rome process writes.
@@ -2853,6 +2817,7 @@ async function main() {
   // token the connector reads from its custody file as rejected.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
+  const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -2938,8 +2903,6 @@ async function main() {
         intoConciergeChat,
       }),
       ...sessionWorkerCalls({
-        eventRoutineFor: (id) =>
-          routineRunsRepo.eventRoutineFor(id, computerConsentCatalogEntry.eventType),
         backendTurnRunner,
         notify: notifyClient,
         privateOwnerOf: privateOwnerOfChat,
@@ -3070,7 +3033,6 @@ async function main() {
       autoConnectEmail: () => connectEmailWithoutClick("seat-created"),
       cloudProfile: cloudProfileClient,
       nodeDevices,
-      computerAccessCards,
       channelsService,
       chatSettings,
       actionEngine,
@@ -3167,7 +3129,7 @@ async function main() {
       loginUsage: usageRecorder,
       connectionRegistry,
       setupManager,
-      githubAppInstall: githubAppInstall({ gatewayUrl: config.githubGatewayUrl }),
+      githubAppInstall: readGithubAppInstall,
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.
@@ -3495,6 +3457,7 @@ async function main() {
 
     stopExpiringCredentialRenewal();
     stopGithubAppWatchRenewal();
+    stopGmailWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

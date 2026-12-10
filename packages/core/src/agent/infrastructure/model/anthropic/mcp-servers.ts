@@ -12,7 +12,6 @@
 //     hide structure from clients that re-serialize the advertised schema.
 
 import { createSdkMcpServer, tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
-import { toolResultImage } from "../../../domain/rome-tools.js";
 import type { McpServerConfig } from "../../../domain/model-port.js";
 import type { RomeToolDefinition, RomeToolGroup, RomeTools } from "../../../domain/rome-tools.js";
 import { toMcpToolShape } from "./json-schema-zod.js";
@@ -54,14 +53,12 @@ function wrapRomeTool(tools: RomeTools, group: RomeToolGroup, toolDef: RomeToolD
       // this metadata key. Re-check it whenever upgrading the SDK: changing or
       // removing the key breaks parent-child subagent association.
       const toolUseId = meta?.["claudecode/toolUseId"];
-      const result = await tools.callTool(
+      return tools.callTool(
         group,
         toolDef.name,
         args ?? {},
         typeof toolUseId === "string" ? { toolUseId } : undefined,
       );
-      const image = result[toolResultImage];
-      return image ? { ...result, content: [...result.content, image] } : result;
     },
   );
 }

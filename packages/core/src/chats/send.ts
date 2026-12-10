@@ -27,12 +27,24 @@ export interface Body {
 
 export type RefusedState = Exclude<AccountSendState, "yes">;
 
+/**
+ * Where a message said into a chat Rome serves itself landed in that chat's
+ * agent session: in a turn it started, queued for a later turn, or steered
+ * into the running one. `turnId` is the turn it lands in, and `inputId` the
+ * message as that chat stores it.
+ */
+export interface SendLanding {
+  landed: "started" | "queued" | "steered";
+  turnId: string;
+  inputId: string;
+}
+
 /** A send's answer: the platform took it, Rome refused before asking the
  *  platform, the platform refused in its own words, or the request named a
  *  sender Rome cannot send as. Once the platform was asked, `delivery` says
  *  how the message stands with it. */
 export type SendResult =
-  | { ok: true; sent: SentMessage; delivery: Delivery }
+  | { ok: true; sent: SentMessage; delivery: Delivery; landing?: SendLanding }
   | { ok: false; send: RefusedState }
   | { ok: false; error: string; delivery: Delivery }
   | { ok: false; invalid: string };

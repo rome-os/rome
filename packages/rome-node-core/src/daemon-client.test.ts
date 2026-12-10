@@ -13,7 +13,7 @@ import {
   stopDaemon,
 } from "./daemon-client.js";
 import { writePrivateJson } from "./storage.js";
-import { DAEMON_PROTOCOL_VERSION } from "./daemon-protocol.js";
+import { DAEMON_PROTOCOL_VERSION, parseBinaryMessage } from "./daemon-protocol.js";
 import { encodeMeta, FRAME_HEADER_BYTES, MAX_FRAME_BYTES } from "./frame.js";
 
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -70,9 +70,22 @@ async function rpcFixture(
   };
   let subscriptions = 0;
   sockets.on("connection", (socket) =>
-    socket.on("message", async (data) => {
-      const request = JSON.parse(data.toString());
+    socket.on("message", async (data, binary) => {
+      const request =
+        binary && Buffer.isBuffer(data)
+          ? parseBinaryMessage(data)?.message
+          : JSON.parse(data.toString());
       let result = handle ? await handle(request.method, request.params, socket) : undefined;
+      if (result instanceof Error) {
+        socket.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: request.id,
+            error: { code: -32601, message: result.message },
+          }),
+        );
+        return;
+      }
       if (request.method === "events.subscribe") {
         subscriptions++;
         socket.send(
@@ -157,6 +170,26 @@ describe("caller client boundaries", () => {
     expect(stops).toBe(1);
     expect(hellos).toContain(DAEMON_PROTOCOL_VERSION);
     expect(hellos).toContain(2);
+  });
+
+  it("preserves the public gateway error for missing JSON and binary computer methods", async () => {
+    const f = await rpcFixture((method) =>
+      method.startsWith("devices.run") ? new Error("Method not found") : undefined,
+    );
+    const target = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const refusal = {
+      ok: false,
+      error: {
+        code: "gateway_unavailable",
+        details: { code: "daemon_version_mismatch" },
+        kind: "unavailable",
+        message: expect.stringContaining("updated Rome CLI"),
+      },
+    };
+    expect(await f.client.run(target, "computer.windows")).toMatchObject(refusal);
+    expect(
+      await f.client.runBinary(target, "computer.observe", {}, new Uint8Array()),
+    ).toMatchObject({ response: refusal });
   });
 
   it("restores subscriptions without replaying an action whose local response was lost", async () => {

@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { ROME_NODE_DOCKER_COMPOSE } from "@/components/device-connection-cards";
 import i18n from "@/i18n";
 import type { DesktopDeviceStatus } from "@/lib/electron-shell";
 import DeviceActivityPage from "./DeviceActivityPage";
@@ -151,91 +150,64 @@ it("drops the device list when the service stops and does not start it on its ow
   ).toBe(true);
 });
 
-it("shows device guides including the container Compose config and docs link in the empty list", async () => {
+const DOWNLOAD_URL = "https://romeos.cc/download";
+const ROME_NODE_DOCS_URL = "https://romeos.cc/docs/rome/rome-node";
+
+it("lists the platforms to link in the empty list, with the ones Rome lacks as coming soon", async () => {
   renderDevices(() => ({
     connection: "stopped",
     checkedAt: new Date().toISOString(),
     devices: [],
   }));
   const setup = within(await screen.findByRole("region", { name: "Connect a device" }));
-  expect(setup.getByRole("heading", { name: "App" })).toBeTruthy();
-  expect(setup.getByRole("link", { name: "Download Rome" })).toBeTruthy();
-  expect(setup.getByRole("heading", { name: "Rome Node CLI" })).toBeTruthy();
-  expect(setup.getByText("rome-node connect")).toBeTruthy();
-  expect(setup.getByRole("heading", { name: "Rome Node container" })).toBeTruthy();
-  expect(setup.queryByText("Coming soon")).toBeNull();
-  const composeCode = setup.getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
-  expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
-  expect(composeCode.closest("pre")?.className).toContain("select-text");
-  expect(setup.getByRole("button", { name: "Copy Compose" })).toBeTruthy();
-  const docsLink = setup.getByRole("link", { name: "Docker deployment guide" });
-  expect(docsLink.getAttribute("href")).toBe(
-    "https://github.com/rome-os/rome/blob/main/docs/rome-node.md#run-rome-node-with-docker",
-  );
-  expect(docsLink.getAttribute("target")).toBe("_blank");
+  for (const [name, href] of [
+    ["macOS", DOWNLOAD_URL],
+    ["iOS", DOWNLOAD_URL],
+    ["Linux", ROME_NODE_DOCS_URL],
+  ] as const) {
+    const link = setup.getByRole("link", { name });
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.getAttribute("target")).toBe("_blank");
+  }
+  for (const name of ["Windows", "Android"]) {
+    expect(setup.queryByRole("link", { name: new RegExp(name) })).toBeNull();
+    expect(setup.getByText(name).closest("[aria-disabled]")?.textContent).toBe(
+      `${name}Coming soon`,
+    );
+  }
   expect(screen.queryByRole("button", { name: "Link device" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Start service" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("opens each setup guide from Link device, copies Compose, and returns focus on Escape", async () => {
+it("opens the platforms from Link device without asking the backend", async () => {
   renderDevices(() => ({
     connection: "online",
     checkedAt: new Date().toISOString(),
     devices: [{ id: "mac", name: "MacBook", platform: "macos", status: "connected" }],
   }));
   const user = userEvent.setup();
-  const writeText = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await screen.findByRole("link", { name: /MacBook/ });
-  const trigger = screen.getByRole("button", { name: "Link device" });
   const callsBefore = rs.mocked(fetch).mock.calls.length;
-  const choices = [
-    ["App", "Download Rome"],
-    ["Rome Node CLI", "rome-node connect"],
-    ["Rome Node container", "Docker deployment guide"],
-  ] as const;
-  for (const [name, text] of choices) {
-    await user.click(trigger);
-    await user.click(await screen.findByRole("menuitem", { name }));
-    const dialog = await screen.findByRole("dialog", { name });
-    expect(within(dialog).getByText(text)).toBeTruthy();
-    if (name === "Rome Node container") {
-      expect(within(dialog).queryByText("Coming soon")).toBeNull();
-      const composeCode = within(dialog).getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
-      expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
-      await user.click(within(dialog).getByRole("button", { name: "Copy Compose" }));
-      expect(writeText).toHaveBeenCalledWith(ROME_NODE_DOCKER_COMPOSE);
-      expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeTruthy();
-      expect(within(dialog).queryByRole("alert")).toBeNull();
-      expect(
-        within(dialog).getByRole("link", { name: "Docker deployment guide" }).getAttribute("href"),
-      ).toBe(
-        "https://github.com/rome-os/rome/blob/main/docs/rome-node.md#run-rome-node-with-docker",
-      );
-    }
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
-  }
+  await user.click(screen.getByRole("button", { name: "Link device" }));
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "macOS",
+    "iOS",
+    "Linux",
+    "WindowsComing soon",
+    "AndroidComing soon",
+  ]);
+  expect(items.map((item) => item.getAttribute("href"))).toEqual([
+    DOWNLOAD_URL,
+    DOWNLOAD_URL,
+    ROME_NODE_DOCS_URL,
+    null,
+    null,
+  ]);
+  expect(items[2]?.getAttribute("target")).toBe("_blank");
+  expect(items.slice(3).every((item) => item.hasAttribute("data-disabled"))).toBe(true);
   expect(rs.mocked(fetch)).toHaveBeenCalledTimes(callsBefore);
-});
-
-it("keeps Compose selectable and alerts when the browser refuses clipboard access", async () => {
-  renderDevices(() => ({
-    connection: "stopped",
-    checkedAt: new Date().toISOString(),
-    devices: [],
-  }));
-  const user = userEvent.setup();
-  rs.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-  const setup = within(await screen.findByRole("region", { name: "Connect a device" }));
-  await user.click(setup.getByRole("button", { name: "Copy Compose" }));
-  expect((await setup.findByRole("alert")).textContent).toBe(
-    "Could not copy. Select the configuration instead",
-  );
-  expect(setup.getByRole("button", { name: "Copy Compose" })).toBeTruthy();
-  const composeCode = setup.getByText(/ghcr\.io\/rome-os\/rome-node:latest/);
-  expect(composeCode.textContent).toBe(ROME_NODE_DOCKER_COMPOSE);
-  expect(composeCode.closest("pre")?.className).toContain("select-text");
 });
 
 it("starts only on explicit click and refreshes server truth after success", async () => {
@@ -309,14 +281,10 @@ it("localizes the service recovery and device setup in Chinese", async () => {
     const connection = within(await screen.findByRole("region", { name: "Rome 连接" }));
     expect(connection.getByRole("button", { name: "启动服务" })).toBeTruthy();
     const setup = within(screen.getByRole("region", { name: "连接设备" }));
-    expect(setup.getByRole("heading", { name: "应用" })).toBeTruthy();
-    expect(setup.getByRole("link", { name: "下载 Rome" })).toBeTruthy();
-    expect(setup.getByRole("heading", { name: "Rome Node CLI" })).toBeTruthy();
-    expect(setup.getByRole("link", { name: "安装与连接指南" })).toBeTruthy();
-    expect(setup.getByRole("heading", { name: "Rome Node 容器" })).toBeTruthy();
-    expect(setup.queryByText("即将推出")).toBeNull();
-    expect(setup.getByRole("button", { name: "复制 Compose" })).toBeTruthy();
-    expect(setup.getByRole("link", { name: "Docker 部署说明" })).toBeTruthy();
+    expect(setup.getByRole("link", { name: "Linux" }).getAttribute("href")).toBe(
+      ROME_NODE_DOCS_URL,
+    );
+    expect(setup.getAllByText("即将推出")).toHaveLength(2);
   } finally {
     cleanup();
     await i18n.changeLanguage("en");

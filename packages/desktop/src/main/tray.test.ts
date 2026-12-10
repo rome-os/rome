@@ -32,8 +32,6 @@ import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual"
 
 rs.mock("@rome-os/node-core/host", () => ({
   ...hostApi,
-  isComputerUseOptedIn: () => true,
-  setComputerUseOptIn: rs.fn(),
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -46,7 +44,7 @@ import type { Runtime } from "./runtime/runtime";
 import type { DeviceStatus } from "./cloud/device-host";
 import type { DesktopLocale } from "./locale";
 import { createComputerUseSettings } from "./computer-use-settings";
-import { deviceLabel, quickStartItems, setupTray, shareShortcutItems, statusLabel } from "./tray";
+import { quickStartItems, setupTray, shareShortcutItems, statusLabel, thisMacLabel } from "./tray";
 
 it("refreshes an expired grant on a runtime status rebuild", async () => {
   const runtime = Object.assign(new EventEmitter(), {
@@ -61,11 +59,17 @@ it("refreshes an expired grant on a runtime status rebuild", async () => {
     .fn(async () => true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const computerUseSettings = createComputerUseSettings(
+    "/Rome.app/Contents/MacOS/rome-computer-use",
+    () => true,
+    {
+      available: () => true,
+      settings: { read: () => "true", write: () => {} },
+      probePermissions,
+      permissionCacheTtlMs: 60_000,
+      now: () => now,
+    },
+  );
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -76,24 +80,24 @@ it("refreshes an expired grant on a runtime status rebuild", async () => {
     computerUseSettings,
   });
   const labels = () => menus.at(-1)?.map(({ label }) => label);
-  expect(labels()).toContain("Computer Use (On)");
+  expect(labels()).toContain("This Mac: On");
 
   now = 60_001;
   runtime.emit("status", runtime.getStatus());
   await Promise.resolve();
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(labels()).toContain("Computer Use (On)");
-  expect(labels()).not.toContain("Computer Use (Needs Permission)");
+  expect(labels()).toContain("This Mac: On");
+  expect(labels()).not.toContain("This Mac: Needs Permission");
 
   const refresh = computerUseSettings.refreshPermissions();
   resolveProbe(true);
   await refresh;
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(labels()).toContain("Computer Use (On)");
+  expect(labels()).toContain("This Mac: On");
 
   computerUseSettings.invalidatePermissions();
-  expect(labels()).toContain("Computer Use (Needs Permission)");
-  expect(labels()).not.toContain("Computer Use (On)");
+  expect(labels()).toContain("This Mac: Needs Permission");
+  expect(labels()).not.toContain("This Mac: On");
 });
 
 it("applies expired permission updates only after the open menu closes", async () => {
@@ -108,11 +112,17 @@ it("applies expired permission updates only after the open menu closes", async (
     .fn(async () => true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const computerUseSettings = createComputerUseSettings(
+    "/Rome.app/Contents/MacOS/rome-computer-use",
+    () => true,
+    {
+      available: () => true,
+      settings: { read: () => "true", write: () => {} },
+      probePermissions,
+      permissionCacheTtlMs: 60_000,
+      now: () => now,
+    },
+  );
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -123,7 +133,7 @@ it("applies expired permission updates only after the open menu closes", async (
     computerUseSettings,
   });
   const openMenu = menuEvents.at(-1)!;
-  expect(menus.at(-1)?.map(({ label }) => label)).toContain("Computer Use (On)");
+  expect(menus.at(-1)?.map(({ label }) => label)).toContain("This Mac: On");
   setContextMenu.mockClear();
 
   now = 60_001;
@@ -143,7 +153,7 @@ it("applies expired permission updates only after the open menu closes", async (
   openMenu.emit("menu-will-close");
   expect(setContextMenu).toHaveBeenCalledExactlyOnceWith(menuEvents.at(-1));
   expect(menus.at(-1)?.map(({ label }) => label)).toEqual(
-    expect.arrayContaining(["Computer Use (Needs Permission)", "Status: Failed"]),
+    expect.arrayContaining(["This Mac: Needs Permission", "Status: Failed"]),
   );
 });
 
@@ -201,17 +211,16 @@ describe("setupTray", () => {
     expect(labels).toContain("Quit Rome");
     expect(labels).toContain("Status: Ready");
     expect(labels).toContain("Computer Use Log…");
-    expect(labels?.some((label) => label?.startsWith("Computer Use ("))).toBe(false);
+    expect(labels?.some((label) => label?.startsWith("This Mac:"))).toBe(false);
     expect(labels?.some((label) => /agent|Stopping/.test(label ?? ""))).toBe(false);
   });
 
-  it("updates Computer Use while the device is off and shows the setting only in its submenu", () => {
+  it("keeps one This Mac line, with the permission items in its submenu", () => {
     const runtime = Object.assign(new EventEmitter(), {
       getStatus: () => status({ phase: "ready" }),
     }) as unknown as Runtime;
     const open = rs.fn(async () => undefined);
     const setup = rs.fn(async () => undefined);
-    const revealHelper = rs.fn();
     const openAuditLog = rs.fn();
     const refreshPermissions = rs.fn(async () => {});
     let permissionChange = () => {};
@@ -246,7 +255,7 @@ describe("setupTray", () => {
           state: !enabled
             ? "off"
             : !helperPresent
-              ? "helper_missing"
+              ? "unavailable"
               : permissionsGranted
                 ? "on"
                 : "needs_permission",
@@ -259,27 +268,22 @@ describe("setupTray", () => {
         invalidatePermissions: rs.fn(),
         setup,
         open,
-        revealHelper,
       },
     });
-    const item = menus.at(-1)?.find(({ label }) => label === "Computer Use (Off)");
+    const thisMacItems = () => menus.at(-1)?.filter(({ label }) => label?.startsWith("This Mac:"));
+    const item = menus.at(-1)?.find(({ label }) => label === "This Mac: Off");
     const submenu = item?.submenu as Electron.MenuItemConstructorOptions[];
-    expect(menus.at(-1)?.some(({ label }) => label?.startsWith("This Mac:"))).toBe(false);
+    expect(thisMacItems()).toHaveLength(1);
     expect(submenu[0]?.label).toBe("Set Up Permissions…");
     submenu[0]?.click?.({} as never, undefined, {} as never);
     expect(setup).toHaveBeenCalledTimes(1);
-    expect(submenu[1]).toMatchObject({ label: "Bundled helper: Installed", enabled: false });
     submenu
       .find(({ label }) => label === "Screen Recording Settings…")
       ?.click?.({} as never, undefined, {} as never);
     expect(open).toHaveBeenCalledWith("screenRecording");
-    submenu
-      .find(({ label }) => label === "Show Rome Computer Use in Finder")
-      ?.click?.({} as never, undefined, {} as never);
-    expect(revealHelper).toHaveBeenCalledTimes(1);
     expect(menus.at(-1)?.map(({ label }) => label)).not.toContain("Computer Use Log…");
     expect(submenu.slice(-3)).toEqual([
-      expect.objectContaining({ label: "Show Rome Computer Use in Finder" }),
+      expect.objectContaining({ label: "Screen Recording Settings…" }),
       { type: "separator" },
       { label: "Computer Use Log…", click: openAuditLog },
     ]);
@@ -290,10 +294,10 @@ describe("setupTray", () => {
     enabled = true;
     helperPresent = false;
     notifyChange();
-    const missing = menus.at(-1)?.find(({ label }) => label === "Computer Use (Helper Missing)");
+    // Without the helper, Rome still runs programs here; only app windows are missing.
+    const missing = menus.at(-1)?.find(({ label }) => label === "This Mac: On");
     expect(refreshPermissions).toHaveBeenCalledTimes(2);
     expect(missing?.submenu).toEqual([
-      expect.objectContaining({ label: "Bundled helper: Missing" }),
       expect.objectContaining({ label: "Accessibility Settings…" }),
       expect.objectContaining({ label: "Screen Recording Settings…" }),
       { type: "separator" },
@@ -302,10 +306,10 @@ describe("setupTray", () => {
 
     helperPresent = true;
     permissionChange();
-    expect(menus.at(-1)?.map(({ label }) => label)).toContain("Computer Use (Needs Permission)");
+    expect(menus.at(-1)?.map(({ label }) => label)).toContain("This Mac: Needs Permission");
     permissionsGranted = true;
     permissionChange();
-    expect(menus.at(-1)?.map(({ label }) => label)).toContain("Computer Use (On)");
+    expect(menus.at(-1)?.map(({ label }) => label)).toContain("This Mac: On");
 
     enabled = false;
     currentDevice = {
@@ -316,17 +320,11 @@ describe("setupTray", () => {
       computerUse: false,
     };
     notifyChange();
-    expect(
-      menus
-        .at(-1)
-        ?.filter(({ label }) => label?.startsWith("This Mac:"))
-        .map(({ label }) => label),
-    ).toEqual(["This Mac: Connected"]);
-    expect(menus.at(-1)?.map(({ label }) => label)).toContain("Computer Use (Off)");
+    expect(thisMacItems()?.map(({ label }) => label)).toEqual(["This Mac: Off"]);
   });
 });
 
-describe("deviceLabel", () => {
+describe("thisMacLabel", () => {
   const device = (partial: Partial<Extract<DeviceStatus, { deviceId: string }>>): DeviceStatus => ({
     state: "connected",
     deviceId: "d1",
@@ -336,21 +334,26 @@ describe("deviceLabel", () => {
     ...partial,
   });
 
-  it("says nothing while signed out", () => {
-    expect(deviceLabel({ state: "off" })).toBeNull();
+  it("says nothing while signed out without window control", () => {
+    expect(thisMacLabel({ state: "off" })).toBeNull();
+    expect(thisMacLabel(null)).toBeNull();
   });
 
-  it("names the connection and, when it is off, Computer use", () => {
-    expect(deviceLabel(device({}))).toBe("This Mac: Connected");
-    expect(deviceLabel(device({ computerUse: false, state: "disabled" }))).toBe(
-      "This Mac: Connected · Computer Use off",
-    );
-    expect(deviceLabel(device({ connection: "connecting", state: "connecting" }))).toBe(
+  it("says whether Rome may use this Mac, then its connection, then its grants", () => {
+    expect(thisMacLabel(device({}))).toBe("This Mac: On");
+    expect(thisMacLabel(device({ computerUse: false, state: "disabled" }))).toBe("This Mac: Off");
+    expect(thisMacLabel(device({ connection: "connecting", state: "connecting" }))).toBe(
       "This Mac: Connecting…",
     );
     expect(
-      deviceLabel(device({ connection: "offline", computerUse: false, state: "disabled" })),
-    ).toBe("This Mac: Offline · Computer Use off");
+      thisMacLabel(device({ connection: "offline", computerUse: false, state: "disabled" })),
+    ).toBe("This Mac: Off");
+    expect(thisMacLabel(device({ connection: "offline", state: "offline" }))).toBe(
+      "This Mac: Offline",
+    );
+    expect(thisMacLabel(device({}), "needs_permission")).toBe("This Mac: Needs Permission");
+    expect(thisMacLabel(device({}), "not_set_up", "zh-Hans")).toBe("这台 Mac：需要授权");
+    expect(thisMacLabel({ state: "off" }, "off")).toBe("This Mac: Off");
   });
 });
 
@@ -461,7 +464,6 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       }),
       setup: rs.fn(),
       open: rs.fn(),
-      revealHelper: rs.fn(),
       onChange: () => () => {},
       refreshPermissions: rs.fn(),
       invalidatePermissions: rs.fn(),
@@ -473,32 +475,32 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       "en",
       "Show Rome",
       "Status: Ready",
-      "Computer Use (Needs Permission)",
-      "Computer Use (Not Set Up)",
+      "This Mac: Needs Permission",
+      "This Mac: Needs Permission",
       "Computer Use Log…",
     ],
     [
       "zh-Hans",
       "显示 Rome",
       "状态：就绪",
-      "Computer Use（未授权）",
-      "Computer Use（未设置）",
+      "这台 Mac：需要授权",
+      "这台 Mac：需要授权",
       "Computer Use 日志…",
     ],
     [
       "zh-Hant",
       "顯示 Rome",
       "狀態：就緒",
-      "Computer Use（未授權）",
-      "Computer Use（未設定）",
+      "這台 Mac：需要授權",
+      "這台 Mac：需要授權",
       "Computer Use 記錄…",
     ],
     [
       "ja",
       "Rome を表示",
       "状態：準備完了",
-      "Computer Use（権限が必要）",
-      "Computer Use（未設定）",
+      "この Mac：権限が必要",
+      "この Mac：権限が必要",
       "Computer Use ログ…",
     ],
   ] as const;

@@ -1,6 +1,6 @@
 import { clearChatDraft } from "./chat-draft-storage";
+import { endCallIn } from "./voice-conversation/call";
 import { clearPinnedMessages } from "./pinned-message-storage";
-import { fetchJson } from "./fetch-json";
 import type {
   DeviceFilesResponse,
   DeviceFolderCreate,
@@ -154,8 +154,12 @@ export async function archiveSession(
     body: JSON.stringify({ archived, ...options }),
   });
   const session = await jsonOrThrow<ChatSession>(res);
-  // An archived chat is read-only, so its unsent draft has nowhere to go.
-  if (archived) clearChatDraft(sessionId);
+  // An archived chat is read-only, so its unsent draft has nowhere to go, nor
+  // a voice conversation's turns.
+  if (archived) {
+    endCallIn(sessionId);
+    clearChatDraft(sessionId);
+  }
   return session;
 }
 
@@ -575,6 +579,7 @@ export async function deleteSession(
   });
   // A chat that was already gone is gone too, for every list that still shows it.
   if (res.ok || res.status === 404) {
+    endCallIn(sessionId);
     clearChatDraft(sessionId);
     clearPinnedMessages(sessionId);
     window.dispatchEvent(new CustomEvent(CHAT_SESSION_DELETED_EVENT, { detail: sessionId }));
@@ -852,13 +857,6 @@ export async function interruptTurn(turnId: string): Promise<Response> {
     method: "POST",
     credentials: "include",
   });
-}
-
-export function cancelComputerAccess(sessionId: string, messageId: string, fallback: string) {
-  return fetchJson<void>(
-    `/api/chat/sessions/${encodeURIComponent(sessionId)}/computer-access/${encodeURIComponent(messageId)}/cancel`,
-    { method: "POST", fallback },
-  );
 }
 
 export async function fetchApproval(approvalId: string): Promise<ApprovalRecord | null> {

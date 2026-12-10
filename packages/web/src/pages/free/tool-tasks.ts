@@ -23,8 +23,8 @@ export interface ToolTasksHost {
   /** Removes the tab, and the task chat tab beside it. */
   hide: () => void;
   /**
-   * Opens task chat `taskChatId` in the Chat tab beside Concierge chat
-   * `chatId`'s Tasks tab, in place of the task chat it showed. Absent where
+   * Opens task chat `taskChatId` in the Chat tab, in place of the chat it
+   * showed, with Concierge chat `chatId`'s Tasks tab open too. Absent where
    * the pane cannot sit beside the chat: the caller then opens the task chat
    * as its page. `name` names the tab until the chat's own name is read.
    */
@@ -38,7 +38,7 @@ export function useToolTasks(): ToolTasksHost | null {
   return useContext(ToolTasksContext);
 }
 
-/** A task chat open in the side pane's Chat tab, beside its Concierge chat. */
+/** A chat open in the side pane's Chat tab, beside the chat it was opened from. */
 export interface TaskChatInPane {
   /** Whether it is on screen: the Chat tab chosen, in an open pane. */
   active: boolean;

@@ -185,11 +185,10 @@ final class DemoBackend: RomeBackend {
             messages["topic-trip"]?.removeSubrange(weather...weather + 1)
         }
         // From the price approval on a tablet; on a phone from the weather
-        // question, without the publisher's news. Never the line that the
-        // conversation was tidied up.
+        // question, without the publisher's news.
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         if let main = messages[conciergeChatID], let start = main.firstIndex(where: { $0.id == (pad ? "c-price" : "c3") }) {
-            messages[conciergeChatID] = main[start...].filter { $0.traceSummary?.sessionRenewal == nil && (pad || $0.turnId != "turn-follow") }
+            messages[conciergeChatID] = main[start...].filter { pad || $0.turnId != "turn-follow" }
         }
     }
 
@@ -1789,12 +1788,8 @@ final class DemoBackend: RomeBackend {
         ]
 
         // Concierge, as on the design's Chat board.
-        // The chat's session was renewed before the weather question, with a
-        // handoff; then a routine sent its summary in, which shows
-        // only as a line, then the Concierge's answer (rome-os/rome#2076, #2088).
-        var renewed = trace(steps: 0, at: at(9, 52), session: conciergeChatID)
-        renewed.turnId = "turn-c3"
-        renewed.traceSummary?.sessionRenewal = TraceSummary.SessionRenewal(reason: "context", sessionId: "demo-session-2")
+        // A routine sent its summary in, which shows only as a line, then the
+        // Concierge's answer (rome-os/rome#2088).
         var routineRun = trace(steps: 1, at: at(9, 58), session: conciergeChatID)
         routineRun.turnId = "turn-routine"
         routineRun.traceSummary?.automatedInput = TraceSummary.InputSource(type: "routine", name: demoText("每日摘要", "Daily digest"))
@@ -1837,7 +1832,6 @@ final class DemoBackend: RomeBackend {
             agent(demoText("降噪耳机降到 ¥899 了，价格追踪想给你发提醒邮件，需要你批准。", "The noise-cancelling headphones dropped to $329. The price tracker wants to email you an alert and needs your OK."), at: at(9, 40), id: "c-price"),
             taskPart("chat-price", demoText("价格追踪：发提醒邮件", "Price tracker: email an alert"), show: "ask", card: approvalCard("ap-1", demoText("发送邮件", "Send email"), since: at(9, 39).addingTimeInterval(5)), at: at(9, 40).addingTimeInterval(1)),
             // The Concierge asks and waits for an approval in the main chat too.
-            renewed,
             user("c3", demoText("海口明天怎么样？", "How's Seattle tomorrow?"), at: at(9, 52), session: conciergeChatID),
             parts([.object([
                 "type": .string("pending_interaction"), "toolUseId": .string("q-hk"), "appId": .string("core"),

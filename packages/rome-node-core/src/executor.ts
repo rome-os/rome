@@ -1,11 +1,14 @@
+import { classifyComputerResponse } from "./computer-use/refusal.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "./actions.js";
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
-import { computerUseAction, computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { COMPUTER_USE_USAGE } from "./computer-use/guide.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
+import { ExecProcessTrees } from "./exec-process-tree.js";
 import {
   decodeMeta,
   encodeMeta,
@@ -15,6 +18,7 @@ import {
   MAX_FRAME_BYTES,
   type Frame,
 } from "./frame.js";
+import { COMPUTER_USE_OFF, REMOTE_EXECUTION_OFF } from "./limited.js";
 import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 import { parseTransferMessage, TRANSFER_VERSION, TransferHost } from "./transfer.js";
 
@@ -171,8 +175,7 @@ function childEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** The part of the audit log the executor writes to. */
-export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint"> &
-  Partial<Pick<AuditStore, "hasComputerUseGrant">>;
+export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint">;
 
 /** What a handler learned while it ran, for the request's end record. */
 interface Notes {
@@ -198,18 +201,19 @@ export function createExecutor(
   secrets: string[] = [],
   sendFrame: (frame: Frame) => boolean = () => false,
   computerUseHelperPath?: string,
-  helperOptions?: HelperOptions,
+  options?: HelperOptions & { remoteExecutionEnabled?: boolean },
 ) {
-  const computer = new ComputerUseHost({
-    bundledAppPath: computerUseHelperPath,
-    hasExistingGrant: () => audit.hasComputerUseGrant?.() ?? false,
-    ...helperOptions,
-  });
+  const canExecute = options?.remoteExecutionEnabled !== false;
+  const canUseComputer = options?.computerUseEnabled !== false;
+  const executionOff =
+    options?.remoteExecutionEnabled === undefined ? COMPUTER_USE_OFF : REMOTE_EXECUTION_OFF;
+  const computer = new ComputerUseHost({ helperPath: computerUseHelperPath, ...options });
   const children = new Set<ChildProcess>();
+  const trees = new ExecProcessTrees();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });
   let generation = 0;
-  const info = async (peer: string): Promise<ActionResponse> => {
-    const { capability, actions, usage, computerUseScopeVersion } = await computer.info(peer);
+  const info = async (): Promise<ActionResponse> => {
+    const { capability, actions, usage } = await computer.info();
     return {
       type: "response",
       ok: true,
@@ -218,11 +222,10 @@ export function createExecutor(
         platform:
           platform() === "darwin" ? "macos" : platform() === "win32" ? "windows" : platform(),
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
-        actions: [...Object.keys(handlers), ...actions],
+        actions: [...(canExecute ? Object.keys(handlers) : ["system.info"]), ...actions],
         ...(actions.length ? { usage } : {}),
-        ...(computerUseScopeVersion && { computerUseScopeVersion }),
         frameVersion: 1,
-        transferVersion: TRANSFER_VERSION,
+        ...(canExecute ? { transferVersion: TRANSFER_VERSION } : {}),
         capabilities: [capability],
         audit: await audit.status(),
       },
@@ -251,9 +254,10 @@ export function createExecutor(
     interrupted: boolean,
     notes: Notes,
     replyBytes: number,
+    ended = Date.now(),
   ) {
     const fields: Record<string, unknown> = {
-      durationMs: Date.now() - started,
+      durationMs: ended - started,
       ...notes.fields,
       ...(response.ok ? {} : { errorCode: response.error.code }),
       replyBytes: interrupted ? 0 : replyBytes,
@@ -285,6 +289,7 @@ export function createExecutor(
           cwd,
           env: childEnvironment(),
           shell: false,
+          detached: process.platform !== "win32",
           windowsHide: true,
           stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
         });
@@ -293,6 +298,7 @@ export function createExecutor(
         return;
       }
       children.add(child);
+      trees.add(child);
       notes.fields.pid = child.pid ?? null;
       if (stdin && child.stdin) {
         // A child can exit without reading its input. EPIPE is not an action failure.
@@ -339,7 +345,7 @@ export function createExecutor(
     string,
     (args: unknown, notes: Notes, peer: string, body?: Uint8Array) => Promise<BinaryActionResult>
   > = {
-    "system.info": async (_args, _notes, peer) => ({ response: await info(peer), body: empty }),
+    "system.info": async () => ({ response: await info(), body: empty }),
     exec: async (input, notes, _peer, body) => {
       const parsed = execInput(input);
       if (!parsed) return { response: invalidExec(), body: empty };
@@ -378,7 +384,7 @@ export function createExecutor(
     receive: (message: InboundEnvelope) => track(() => receive(message)),
     /** Handles request frames and replies with a response frame to the sender. Ignores other types. */
     receiveFrame: (frame: Frame) => track(() => receiveFrame(frame)),
-    /** Resolves once every request that has started is recorded as ended. */
+    /** Waits for requests to write their end records and for disconnect to finish stopping programs. */
     idle: () =>
       running ? new Promise<void>((resolve) => drained.push(resolve)) : Promise.resolve(),
     disconnect,
@@ -412,10 +418,10 @@ export function createExecutor(
   ) {
     const current = generation;
     const started = Date.now();
-    const input = computer.prepare(action, peer, args, body);
     const privateAction = action.startsWith("computer.");
+    const input = canUseComputer ? computer.prepare(action, peer, args, body) : undefined;
     const recordAction =
-      privateAction && !input ? "computer.unsupported" : computerUseAction(action);
+      privateAction && !Object.hasOwn(COMPUTER_USE_USAGE, action) ? "computer.unsupported" : action;
     const transport = body === undefined ? "json" : "binary";
     const notes: Notes = { fields: {}, content: {} };
     if (privateAction) Object.assign(notes.fields, computerUseAuditFields(action, args));
@@ -437,11 +443,15 @@ export function createExecutor(
           body: output,
         });
     };
+    const replyBytes = (response: ActionResponse, output: Uint8Array, meta?: Uint8Array) =>
+      meta
+        ? meta.byteLength + output.byteLength
+        : Buffer.byteLength(JSON.stringify({ id, to: peer, payload: response }));
     try {
-      const seq =
-        action === "system.info" || computerUseAction(action) === "computer.status"
+      const auditStart =
+        action === "system.info"
           ? 0
-          : await audit
+          : audit
               .start(
                 recordAction,
                 privateAction
@@ -451,15 +461,46 @@ export function createExecutor(
                 secrets,
               )
               .catch(() => null);
-      if (seq === null && !input) {
-        respond(refused());
+      const admission = input
+        ? await Promise.race([auditStart, input.auditTimeout])
+        : await auditStart;
+      if (admission !== null && typeof admission === "object") {
+        // The deadline won. Only the end record still depends on the audit write.
+        const interrupted = current !== generation;
+        const ended = Date.now();
+        const response = admission;
+        const meta = body === undefined ? undefined : encodeMeta(response);
+        respond(response, empty, meta);
+        const late = await auditStart;
+        if (late)
+          endRecord(
+            recordAction,
+            late,
+            started,
+            response,
+            interrupted,
+            notes,
+            replyBytes(response, empty, meta),
+            ended,
+          );
         return;
       }
+      const seq = admission;
       if (current !== generation) {
         if (seq) endRecord(recordAction, seq, started, replaced(), true, notes, 0);
         return;
       }
-      if (body !== undefined && action === "transfer.open" && seq) {
+      // The switch can change while the audit write is pending.
+      const refusal =
+        action !== "system.info" &&
+        (!(privateAction ? canUseComputer : canExecute) || options?.executionEnabled?.() === false)
+          ? privateAction
+            ? COMPUTER_USE_OFF
+            : executionOff
+          : seq === null
+            ? refused()
+            : undefined;
+      if (!refusal && body !== undefined && action === "transfer.open" && seq) {
         // The transfer outlives its opening frame. Later frames go through transfers.receive.
         const transfer = transfers.open(
           id,
@@ -494,21 +535,21 @@ export function createExecutor(
         return;
       }
       const handler = Object.hasOwn(handlers, action) ? handlers[action] : undefined;
-      const result = input
-        ? await input.run(seq === null ? refused() : undefined)
-        : handler
-          ? await handler(args, notes, peer, body).catch(() => ({
-              response: actionError("exec_failed", "The action failed."),
-              body: empty,
-            }))
-          : {
-              response: actionError(
-                "unsupported_action",
-                "The computer does not support this action.",
-              ),
-              body: empty,
-            };
-      let response = result.response;
+      let result: BinaryActionResult;
+      if (refusal) result = { response: refusal, body: empty };
+      else if (input) result = await input.run();
+      else if (handler) {
+        result = await handler(args, notes, peer, body).catch(() => ({
+          response: actionError("exec_failed", "The action failed."),
+          body: empty,
+        }));
+      } else {
+        result = {
+          response: actionError("unsupported_action", "The computer does not support this action."),
+          body: empty,
+        };
+      }
+      let response = classifyComputerResponse(action, result.response);
       let output = result.body;
       let meta = body === undefined ? undefined : encodeMeta(response);
       // An oversized frame would close the connection and stop every program and transfer.
@@ -517,16 +558,9 @@ export function createExecutor(
           "output_too_large",
           `The output does not fit in one ${MAX_FRAME_BYTES / 1024 / 1024} MiB frame and was discarded. The program ran. Use rome-node cp to copy large files.`,
         );
+        response = classifyComputerResponse(action, response);
         meta = encodeMeta(response);
         output = empty;
-      }
-      if (
-        computerUseAction(action) === "computer.cancel" &&
-        response.ok &&
-        isRecord(response.result)
-      ) {
-        notes.fields.stop = response.result.stop;
-        notes.fields.reason = response.result.reason;
       }
       const interrupted = current !== generation;
       if (seq)
@@ -537,9 +571,7 @@ export function createExecutor(
           response,
           interrupted,
           notes,
-          meta
-            ? meta.byteLength + output.byteLength
-            : Buffer.byteLength(JSON.stringify({ id, to: peer, payload: response })),
+          replyBytes(response, output, meta),
         );
       respond(response, output, meta);
     } finally {
@@ -550,16 +582,7 @@ export function createExecutor(
     generation++;
     computer.disconnect();
     transfers.abortAll();
-    for (const child of children) {
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-        // A descendant that inherited the pipes would delay `close` past the host's 3 s shutdown
-        // bound, and the interrupted end record would be lost.
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }, 1000);
-      timer.unref();
-    }
+    // A shell's close can finish the request while its descendants still need the grace timer.
+    void track(() => trees.terminate());
   }
 }

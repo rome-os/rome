@@ -628,24 +628,26 @@ struct AIAccountRow: View {
                     HStack(spacing: 6) {
                         Text(verbatim: name).romeFont(17).foregroundStyle(Palette.fg)
                         if isDefault {
+                            // Tinted as the web's badge: the default is the state to notice.
                             Text("Default")
                                 .romeFont(11, .semibold)
-                                .foregroundStyle(Palette.sub)
+                                .foregroundStyle(Palette.primaryText)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Palette.secondaryFill, in: Capsule())
+                                .background(Palette.primarySoft, in: Capsule())
                         }
                     }
                     Text(verbatim: line.text)
                         .romeFont(13)
                         .foregroundStyle(line.tone.color)
                         .fixedSize(horizontal: false, vertical: true)
-                    // Beside Log out the row has no room for a second capsule.
+                    // Beside Log out the row has no room for a second capsule. Quiet,
+                    // as on the web: an option, not a step the page asks for.
                     if let defaultLabel, line.action != .none {
                         Button(action: onSetDefault) {
                             Text(defaultLabel)
                                 .romeFont(13, .medium)
-                                .foregroundStyle(Palette.primary)
+                                .foregroundStyle(Palette.sub)
                                 .frame(minHeight: 28)
                                 .contentShape(Rectangle())
                         }

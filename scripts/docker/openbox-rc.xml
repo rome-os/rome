@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Openbox config for the server browser's desktop, read by the s6 openbox
+  service and by infra/chrome/entrypoint.sh. Every normal window fills the
+  screen with no title bar or border, so Chrome keeps filling the display when
+  a viewer resizes it. Sections left out, such as the key and mouse bindings,
+  keep Openbox's built-in defaults.
+-->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application type="normal">
+      <decor>no</decor>
+      <maximized>yes</maximized>
+    </application>
+  </applications>
+</openbox_config>

@@ -1,14 +1,9 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
   createHelperPermissionCache,
-  type ComputerUseOptInSource,
-  type EnsureComputerUseHelper,
+  helperAvailable,
   type HelperPermissionCache,
-  isComputerUseOptedIn,
   launchPermissionSetup,
   probeHelperPermissions,
-  setComputerUseOptIn,
 } from "@rome-os/node-core/host";
 import { shell } from "electron";
 import type { SettingsAccess } from "./app-shims/store";
@@ -16,6 +11,11 @@ import { createLogger } from "./logger";
 
 const log = createLogger("computer-use-settings");
 const GRANT_CONFIRMED_KEY = "computerUse.grantConfirmed";
+/**
+ * Set once the person asks for Computer Use here. Until then nothing checks the grants, because
+ * a check on macOS 26 lists the app in System Settings.
+ */
+export const COMPUTER_USE_REQUESTED_KEY = "computerUse.requested";
 
 const panes = {
   accessibility: {
@@ -29,13 +29,14 @@ const panes = {
 } as const;
 export type ComputerUsePane = keyof typeof panes;
 
+/**
+ * Computer Use on this Mac: the app's own Accessibility and Screen Recording, which its helper
+ * child uses. `helperPath` is the helper program inside the app.
+ */
 export function createComputerUseSettings(
-  helperPath: string | (() => string),
+  helperPath: string,
   enabled: () => boolean,
   options: {
-    ensureHelper?: EnsureComputerUseHelper;
-    helperReady?: () => boolean;
-    helperAvailable?: () => boolean;
     probePermissions?: typeof probeHelperPermissions;
     getLocale?: () => string | undefined;
     permissionCache?: HelperPermissionCache;
@@ -43,8 +44,7 @@ export function createComputerUseSettings(
     forceCooldownMs?: number;
     now?: () => number;
     settings?: SettingsAccess;
-    isOptedIn?: () => boolean;
-    setOptedIn?: (optedIn: boolean, source?: ComputerUseOptInSource) => void;
+    available?: (path: string) => boolean;
   } = {},
 ) {
   const {
@@ -52,32 +52,24 @@ export function createComputerUseSettings(
     permissionCacheTtlMs = 15_000,
     forceCooldownMs = 2_000,
     now = Date.now,
-    isOptedIn = isComputerUseOptedIn,
     permissionCache = createHelperPermissionCache({ probe: probePermissions, now }),
+    available = helperAvailable,
   } = options;
   const listeners = new Set<() => void>();
-  let ready = true;
-  function presentPath() {
-    if (!(options.helperReady?.() ?? ready)) return;
-    try {
-      const path = typeof helperPath === "string" ? helperPath : helperPath();
-      if (existsSync(join(path, "Contents/MacOS/RomeComputerUse"))) return path;
-    } catch {
-      // Discovery can fail when an explicit development override is missing.
-    }
-  }
+  const presentPath = () => (available(helperPath) ? helperPath : undefined);
+  const isOptedIn = () => options.settings?.read(COMPUTER_USE_REQUESTED_KEY) === "true";
   const status = () => {
     const active = enabled();
     const optedIn = isOptedIn();
     const path = presentPath();
-    const helperPresent = Boolean(path || options.helperAvailable?.());
+    const helperPresent = Boolean(path);
     const permissionResult =
       active && optedIn && path ? permissionCache.peek(path)?.result : undefined;
     const permissionsGranted = permissionResult === true;
     const state = !active
       ? "off"
       : !helperPresent
-        ? "helper_missing"
+        ? "unavailable"
         : !optedIn
           ? "not_set_up"
           : permissionsGranted
@@ -122,7 +114,6 @@ export function createComputerUseSettings(
     publishIfChanged();
     if (invalidatingLocally || !isOptedIn()) return;
     const path = enabled() ? presentPath() : undefined;
-    // A finite TTL also treats an entry kept stale through a scoped session's permission loss as missing.
     if (path && !permissionCache.peek(path, permissionCacheTtlMs)) {
       void refreshPermissions();
     }
@@ -162,20 +153,14 @@ export function createComputerUseSettings(
   }
   function refreshForLifecycle({ activate = false } = {}): void {
     if (!enabled() || !isOptedIn()) return;
-    void Promise.resolve().then(async () => {
-      if (!enabled() || !isOptedIn()) return;
-      if (!presentPath() && options.helperAvailable?.() && options.ensureHelper) {
-        await ensureReady();
-      }
-      await refreshPermissions({ force: activate && status().state === "needs_permission" });
-    });
+    void refreshPermissions({ force: activate && status().state === "needs_permission" });
   }
-  function recordOptIn(optedIn: boolean, source?: ComputerUseOptInSource) {
-    if (options.setOptedIn) options.setOptedIn(optedIn, source);
-    else setComputerUseOptIn(optedIn, { source });
-  }
-  function setOptedIn(optedIn: boolean, source: ComputerUseOptInSource = "manual") {
-    recordOptIn(optedIn, source);
+  function setOptedIn(optedIn: boolean) {
+    try {
+      options.settings?.write(COMPUTER_USE_REQUESTED_KEY, optedIn ? "true" : "false");
+    } catch (error) {
+      log.warn(`Could not save the Computer Use choice (${String(error)})`);
+    }
     if (!optedIn) invalidatePermissions();
     else publishIfChanged();
   }
@@ -183,49 +168,30 @@ export function createComputerUseSettings(
     invalidatePermissions();
     void refreshPermissions({ force: true });
   }
-  async function ensureReady(force = false) {
-    try {
-      ready = force ? await options.ensureHelper!({ force: true }) : await options.ensureHelper!();
-    } catch {
-      ready = false;
-    }
-    return ready;
-  }
+  /** Opens the guide beside System Settings, or System Settings itself when the guide cannot open. */
   const openGuided = async (pane?: ComputerUsePane) => {
-    try {
-      setOptedIn(true, "tray");
-    } catch {
-      // Allow opening the permission guide even if the preference file cannot be written.
-    }
+    setOptedIn(true);
     invalidatePermissions();
-    for (const force of [false, true]) {
-      if (force && !options.ensureHelper) break;
-      if (options.ensureHelper && !(await ensureReady(force))) break;
-      const path = presentPath();
-      if (!path) break;
+    const path = presentPath();
+    if (path) {
       try {
         const locale = options.getLocale?.();
         await launchPermissionSetup({
-          appPath: path,
+          helperPath: path,
           ...(pane ? { pane: panes[pane].setup } : {}),
           ...(locale ? { locale } : {}),
         });
-      } catch {
-        // A signature failure can leave every file that the readiness check looks for.
-        continue;
+        refreshAfterSetup();
+        return;
+      } catch (error) {
+        log.warn(`Could not open the Computer Use permission guide (${String(error)})`);
       }
-      refreshAfterSetup();
-      return;
     }
     await shell.openExternal(panes[pane ?? "accessibility"].url);
     refreshAfterSetup();
   };
   const setup = () => openGuided();
   const open = (pane: ComputerUsePane) => openGuided(pane);
-  const revealHelper = async () => {
-    const path = (!options.ensureHelper || (await ensureReady())) && presentPath();
-    if (path) shell.showItemInFolder(path);
-  };
 
   return {
     get optedIn() {
@@ -236,7 +202,6 @@ export function createComputerUseSettings(
     grantConfirmed: () => grantConfirmed,
     setup,
     open,
-    revealHelper,
     refreshPermissions,
     refreshForLifecycle,
     invalidatePermissions,

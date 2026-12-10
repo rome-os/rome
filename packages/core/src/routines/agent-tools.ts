@@ -5,9 +5,7 @@
 // declared: docs/concepts/actions.md#core-agent-tools.
 
 import { z } from "zod";
-import { COMPUTER_CONSENT_EVENT } from "../agent/index.js";
-import type { Trigger } from "./types.js";
-import { agentToolsOf, toolError, type ToolTurn } from "../apps/actions/agent-tool.js";
+import { agentToolsOf, toolError } from "../apps/actions/agent-tool.js";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { type RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
@@ -24,10 +22,7 @@ export interface RoutineToolDeps
     "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType"
   > {
   routines: Pick<RoutinesRepository, "findAll" | "findById" | "update">;
-  engine: Pick<
-    RoutineEngine,
-    "activate" | "deactivate" | "revokeConsentWait" | "runNow" | "cancelRun"
-  >;
+  engine: Pick<RoutineEngine, "activate" | "deactivate" | "runNow" | "cancelRun">;
   routineRuns: Pick<
     RoutineRunsRepository,
     "findByRoutineId" | "findById" | "findLatestByRoutineIds"
@@ -64,7 +59,7 @@ export const readRoutines = agentTool({
       .describe("One run of that routine to read in full, from its runs. Needs routineId."),
     limit: runsLimit,
   }),
-  run: async (input, { deps, turn }) => {
+  run: async (input, { deps }) => {
     const id = input.routineId?.trim();
     const runId = input.runId?.trim();
     if (!id) {
@@ -81,14 +76,14 @@ export const readRoutines = agentTool({
             enabled: routine.enabled,
             ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
             actionName: routine.actionName,
-            trigger: visibleTrigger(routine.trigger, row.chatId, turn),
+            trigger: routine.trigger,
             lastRun: lastRun ? { status: lastRun.status, firedAt: iso(lastRun.firedAt) } : null,
           };
         }),
       };
     }
-    if (runId) return readRun(deps, id, runId, turn);
-    return routineWithRuns(deps, id, input.limit, turn);
+    if (runId) return readRun(deps, id, runId);
+    return routineWithRuns(deps, id, input.limit);
   },
 });
 
@@ -110,7 +105,7 @@ export const changeRoutineTool = agentTool({
       .optional()
       .describe("When it runs from now on, replacing its old trigger. Omit to keep it."),
   }),
-  run: async (input, { deps, turn }) => {
+  run: async (input, { deps }) => {
     const id = input.routineId.trim();
     if (!id) return toolError(notFound(id));
     const { routineId: _id, ...request } = input;
@@ -126,10 +121,8 @@ export const changeRoutineTool = agentTool({
       name: routine.name,
       enabled: routine.enabled,
       actionName: routine.actionName,
-      args: foreignConsentWait(routine.trigger, result.chatId, turn)
-        ? visibleConsentArgs(routine.args)
-        : routine.args,
-      trigger: visibleTrigger(routine.trigger, result.chatId, turn),
+      args: routine.args,
+      trigger: routine.trigger,
     };
   },
 });
@@ -142,7 +135,7 @@ export const listRoutineRunsTool = agentTool({
     "A routine's state and recent runs. Kept for older callers: use system:read_routines with the routine's id instead",
   sideEffects: "read-only",
   input: z.object({ routineId, limit: runsLimit }),
-  run: (input, { deps, turn }) => routineWithRuns(deps, input.routineId.trim(), input.limit, turn),
+  run: (input, { deps }) => routineWithRuns(deps, input.routineId.trim(), input.limit),
 });
 
 /** Older name of `system:read_routines` with a routineId and a runId. */
@@ -155,7 +148,7 @@ export const readRoutineRunTool = agentTool({
     routineId: z.string().describe("The routine's id."),
     runId: z.string().describe("The run's id, from system:read_routines."),
   }),
-  run: (input, { deps, turn }) => readRun(deps, input.routineId.trim(), input.runId.trim(), turn),
+  run: (input, { deps }) => readRun(deps, input.routineId.trim(), input.runId.trim()),
 });
 
 export const pauseRoutine = agentTool({
@@ -238,40 +231,8 @@ export const routineTools = [
   stopRoutine,
 ];
 
-function foreignConsentWait(trigger: Trigger, chatId: string | null, turn: ToolTurn) {
-  return (
-    trigger.type === "event-bus" &&
-    trigger.eventName === COMPUTER_CONSENT_EVENT &&
-    (!chatId ||
-      turn.channelContext?.channel !== "webchat" ||
-      turn.channelContext.threadId !== chatId)
-  );
-}
-
-const consentRefFields = new Set(["deviceId", "scopeId", "requestId"]);
-
-function visibleTrigger(trigger: Trigger, chatId: string | null, turn: ToolTurn): Trigger {
-  if (trigger.type !== "event-bus" || !trigger.filter || !foreignConsentWait(trigger, chatId, turn))
-    return trigger;
-  return { ...trigger, filter: trigger.filter.filter(({ field }) => !consentRefFields.has(field)) };
-}
-
-function visibleConsentArgs(args: unknown): unknown {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
-  return Object.fromEntries(
-    Object.entries(args)
-      .filter(([key]) => !consentRefFields.has(key))
-      .map(([key, value]) => [key, key === "__triggerPayload" ? visibleConsentArgs(value) : value]),
-  );
-}
-
 /** A routine in full with its recent runs, newest first. */
-async function routineWithRuns(
-  deps: RoutineToolDeps,
-  id: string,
-  limit: number | undefined,
-  turn: ToolTurn,
-) {
+async function routineWithRuns(deps: RoutineToolDeps, id: string, limit: number | undefined) {
   const row = id ? await deps.routines.findById(id) : null;
   if (!row) return toolError(notFound(id));
   const routine = toRoutine(row);
@@ -284,10 +245,8 @@ async function routineWithRuns(
       enabled: routine.enabled,
       ...(routine.managedBy ? { managedBy: routine.managedBy } : {}),
       actionName: routine.actionName,
-      args: foreignConsentWait(routine.trigger, row.chatId, turn)
-        ? visibleConsentArgs(routine.args)
-        : routine.args,
-      trigger: visibleTrigger(routine.trigger, row.chatId, turn),
+      args: routine.args,
+      trigger: routine.trigger,
       // Run now never sets lastFiredAt, so the newest run says when it last ran.
       lastRunAt: iso(runs[0]?.firedAt ?? routine.lastFiredAt),
       nextRunAt: iso(routine.nextRunAt),
@@ -303,16 +262,14 @@ async function routineWithRuns(
 }
 
 /** One run with the actions it ran, their arguments cut short. */
-async function readRun(deps: RoutineToolDeps, id: string, runId: string, turn: ToolTurn) {
+async function readRun(deps: RoutineToolDeps, id: string, runId: string) {
   const detail = id && runId ? await readRoutineRun(deps, id, runId) : null;
   if (!detail) {
     return toolError(
       `Routine "${id}" has no run "${runId}". See its runs with system:read_routines and its routineId.`,
     );
   }
-  const row = await deps.routines.findById(id);
-  const redact = !row || foreignConsentWait(toRoutine(row).trigger, row.chatId, turn);
-  return { ...detail, roots: detail.roots.map((node) => forAgent(node, redact)) };
+  return { ...detail, roots: detail.roots.map(forAgent) };
 }
 
 /** Ends each running run of the routine as cancelled, as the page's Stop does. */
@@ -353,18 +310,15 @@ interface AgentTraceNode {
   children: AgentTraceNode[];
 }
 
-function forAgent(node: ActionTraceNode, redact: boolean): AgentTraceNode {
-  const args =
-    node.args === undefined || node.args === null
-      ? null
-      : JSON.stringify(redact ? visibleConsentArgs(node.args) : node.args);
+function forAgent(node: ActionTraceNode): AgentTraceNode {
+  const args = node.args === undefined || node.args === null ? null : JSON.stringify(node.args);
   return {
     actionName: node.actionName,
     status: node.status,
     durationMs: node.durationMs,
     error: node.error,
     args: args && args.length > MAX_ARGS_CHARS ? `${args.slice(0, MAX_ARGS_CHARS)}…` : args,
-    children: node.children.map((child) => forAgent(child, redact)),
+    children: node.children.map(forAgent),
   };
 }
 

@@ -51,6 +51,11 @@ export interface TaskChange {
    * marks it. A milestone that is not news enough to wake the Concierge.
    */
   rides?: boolean;
+  /**
+   * The message the turn's result answers, as it stood when the turn ended,
+   * which its report replies to; absent for the task's start message.
+   */
+  replyTo?: string;
   /** A line for the payload with what the database does not hold: the question, the approval, the guardian's words. */
   detail?: string;
 }

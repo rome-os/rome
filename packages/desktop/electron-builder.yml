@@ -9,7 +9,6 @@ files:
   - src/renderer/**/*
   - "!**/*.ts"
   - "!**/*.map"
-  - "!**/node_modules/@rome-os/node-core-darwin-arm64/**"
   # koffi ships sources and a prebuilt binary for every platform; the app
   # needs only its loader and the macOS binaries.
   - "!**/node_modules/koffi/{doc,lib,src,vendor}/**"
@@ -47,8 +46,6 @@ electronFuses:
   # Flipping the fuses breaks Electron's ad hoc signature, so an unsigned
   # arm64 pack would not launch. A signed pack replaces it anyway.
   resetAdHocDarwinSignature: true
-beforePack: ./scripts/check-computer-use.mjs
-afterPack: ./scripts/check-computer-use.mjs
 # Fails a Mac pack, signed or not, whose fuses or entitlements break what
 # RomeCallerAdmission promises.
 afterSign: ./scripts/check-hardening.mjs
@@ -63,6 +60,14 @@ mac:
   extraResources:
     - from: build/Assets.car
       to: Assets.car
+  # The Computer Use helper (scripts/build-computer-use.mjs) sits beside the app's
+  # executable and is signed with it. The app starts it as a child, so macOS checks
+  # the app's own Accessibility and Screen Recording. Intel builds have none.
+  extraFiles:
+    - from: native/
+      to: MacOS/
+      filter:
+        - rome-computer-use
   publish:
     provider: generic
     url: https://updates.romeos.io/desktop/stable/darwin/arm64
@@ -70,7 +75,6 @@ mac:
     - dmg
     - zip
   hardenedRuntime: true
-  signIgnore: ['/Contents/Resources/native/Rome Computer Use\.app(?:/|$)']
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   category: public.app-category.productivity

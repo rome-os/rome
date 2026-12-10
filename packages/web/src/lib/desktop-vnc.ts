@@ -618,6 +618,32 @@ function dispatchSyntheticPointerCancel(target: Element | null, pointerId: numbe
   } catch {}
 }
 
+/** The largest remote display a viewer asks for. */
+const REMOTE_DESKTOP_MAX = { width: 1920, height: 1080 };
+/** Below this frame size the viewer scales the remote display instead of resizing it. */
+const REMOTE_DESKTOP_MIN = { width: 640, height: 480 };
+/** Requested sizes are multiples of this, so the display does not change on every pixel. */
+const REMOTE_DESKTOP_STEP = 8;
+
+/**
+ * The size a viewer of `frameWidth` x `frameHeight` CSS pixels asks the remote display
+ * to take, or null when the frame is too small and the viewer scales the display instead.
+ */
+export function remoteDesktopSize(
+  frameWidth: number,
+  frameHeight: number,
+): { width: number; height: number } | null {
+  if (frameWidth < REMOTE_DESKTOP_MIN.width || frameHeight < REMOTE_DESKTOP_MIN.height) {
+    return null;
+  }
+  const align = (value: number, max: number) =>
+    Math.min(max, Math.floor(value / REMOTE_DESKTOP_STEP) * REMOTE_DESKTOP_STEP);
+  return {
+    width: align(frameWidth, REMOTE_DESKTOP_MAX.width),
+    height: align(frameHeight, REMOTE_DESKTOP_MAX.height),
+  };
+}
+
 /** Milliseconds before reconnect attempt `attempt`, counted from 0: 1 s, doubling to at most 10 s. */
 export function reconnectDelayMs(attempt: number): number {
   return Math.min(1000 * 2 ** attempt, 10_000);
@@ -732,6 +758,22 @@ export function initDesktopVnc(RFB: DesktopRfbConstructor): void {
 
   const refit = () => touchViewport?.fitToFrame();
 
+  // Touch screens keep scaling: the soft keyboard changes the frame height on every
+  // open and close, which would reflow the remote page each time.
+  const followFrame = !touchMode && resize === "remote";
+
+  /**
+   * Sizes the screen element to the display this viewer asks for; noVNC requests the
+   * screen element's size. Scaling stays on, for a frame too small to ask and for a
+   * display that another viewer resized.
+   */
+  function fitRemoteDesktop(target: DesktopRfb) {
+    const size = remoteDesktopSize(frameElement.clientWidth, frameElement.clientHeight);
+    screenElement.style.width = size ? `${size.width}px` : "";
+    screenElement.style.height = size ? `${size.height}px` : "";
+    target.resizeSession = size !== null;
+  }
+
   function connect(): DesktopRfb {
     const next = new RFB(screenElement, wsUrl);
     next.viewOnly = false;
@@ -740,9 +782,12 @@ export function initDesktopVnc(RFB: DesktopRfbConstructor): void {
       next.clipViewport = false;
       next.dragViewport = false;
       next.resizeSession = false;
+    } else if (followFrame) {
+      next.scaleViewport = true;
+      fitRemoteDesktop(next);
     } else {
       next.scaleViewport = resize === "scale";
-      next.resizeSession = resize === "remote";
+      next.resizeSession = false;
     }
 
     next.addEventListener("connect", () => {
@@ -799,6 +844,9 @@ export function initDesktopVnc(RFB: DesktopRfbConstructor): void {
   if (touchMode) {
     window.addEventListener("resize", refit);
     keyboardToolbar = setupKeyboardToolbar(remote, screenElement);
+  }
+  if (followFrame && typeof ResizeObserver === "function") {
+    new ResizeObserver(() => fitRemoteDesktop(rfb)).observe(frameElement);
   }
 
   document.addEventListener(

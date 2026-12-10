@@ -6,7 +6,7 @@ import { AvailableToAddLabel, SoleSlotScope } from "@/components/connection-slot
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
 import { AccountControls } from "@/components/connections/account-controls";
-import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
+import { isConnectedCard, type ConnectionCard, type ConnectionSlot } from "@/lib/connection-cards";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { CHANNEL_CONFIGS, ChannelConnectCard } from "@/components/channels/channel-connect-card";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
@@ -106,7 +106,14 @@ export function ConnectionDetailBody({
     <div className="space-y-6">
       {card.slots.length === 1 ? <SoleSlotScope>{body}</SoleSlotScope> : body}
       {card.advanced ? (
-        <AdvancedConnection card={card.advanced} onRefresh={onRefresh} onFlash={onFlash} />
+        <AdvancedConnection
+          service={card.service}
+          cards={card.advanced}
+          composio={composio}
+          onRefresh={onRefresh}
+          onFlash={onFlash}
+          onOpenAccount={onOpenAccount}
+        />
       ) : null}
     </div>
   );
@@ -114,23 +121,36 @@ export function ConnectionDetailBody({
 
 /**
  * Another way to connect the card's service, folded away by default: the
- * GitHub card's OAuth app. It opens by itself while a connect through it is
- * under way, so a guardian back from GitHub sees where it stands.
+ * GitHub card's OAuth app, or the Discord card's own bots. It opens by itself
+ * while one of its accounts is connected, so nothing connected hides behind
+ * it, and while a connect through it is under way, so a guardian back from
+ * the platform sees where it stands.
  */
 function AdvancedConnection({
-  card,
+  service,
+  cards,
+  composio,
   onRefresh,
   onFlash,
+  onOpenAccount,
 }: {
-  card: ConnectionCard;
+  /** The service of the card it folds under, which names the toggle. */
+  service: string;
+  cards: ConnectionCard[];
+  composio: ComposioCliStatus | null;
   onRefresh: () => void;
   onFlash: (message: string) => void;
+  onOpenAccount?: (connectionId: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation("settings");
-  const slot = card.slots[0];
-  const [open, setOpen] = useState(() => slot?.activeSetupCid != null);
+  const [open, setOpen] = useState(() =>
+    cards.some(
+      (card) => isConnectedCard(card) || card.slots.some((slot) => slot.activeSetupCid != null),
+    ),
+  );
   const panelId = useId();
-  if (!slot) return null;
+  const first = cards[0];
+  if (!first) return null;
   return (
     <section className="space-y-3">
       <Button
@@ -141,7 +161,7 @@ function AdvancedConnection({
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
-        {t("connections.oauth.advanced.toggle")}
+        {t(`connections.advanced.${service}`)}
         <ChevronDown
           data-icon="inline-end"
           className={open ? "rotate-180 transition-transform" : "transition-transform"}
@@ -149,17 +169,34 @@ function AdvancedConnection({
         />
       </Button>
       {open && (
-        <div id={panelId} className="space-y-3">
-          <p className="text-ui text-muted-foreground">
-            {t(`connections.oauth.advanced.${card.service}`)}
-          </p>
-          <OAuthConnectionSection
-            card={card}
-            slot={slot}
-            role="primary"
-            onRefresh={onRefresh}
-            onFlash={onFlash}
-          />
+        <div id={panelId} className="space-y-6">
+          {first.kind === "oauth" ? (
+            <div className="space-y-3">
+              <p className="text-ui text-muted-foreground">
+                {t(`connections.oauth.advanced.${first.service}`)}
+              </p>
+              <OAuthConnectionSection
+                card={first}
+                slot={first.slots[0]!}
+                role="primary"
+                onRefresh={onRefresh}
+                onFlash={onFlash}
+              />
+            </div>
+          ) : (
+            // Each own account as its own page shows it, its agent, apps and
+            // chat rules; "Add another account" only under the last.
+            cards.map((card, index) => (
+              <ConnectionDetailBody
+                key={card.route}
+                card={card}
+                composio={composio}
+                onRefresh={onRefresh}
+                onFlash={onFlash}
+                onOpenAccount={index === cards.length - 1 ? onOpenAccount : undefined}
+              />
+            ))
+          )}
         </div>
       )}
     </section>

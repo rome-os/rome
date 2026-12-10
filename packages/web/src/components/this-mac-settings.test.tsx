@@ -92,7 +92,7 @@ it("renders permission states, dispatches the corresponding actions and follows 
   const notifications = row("Notifications");
   const microphone = row("Microphone");
   const shareSelection = row("Send selected text to Rome");
-  const computerUse = row("Let Rome control this Mac");
+  const computerUse = row("Use app windows");
   expect(notifications.getByText("On")).toBeTruthy();
   expect(shareSelection.getByText("Turned off in System Settings")).toBeTruthy();
   await userEvent.click(notifications.getByRole("button", { name: "Open System Settings" }));
@@ -134,7 +134,7 @@ it("offers the first notifications prompt after Skip and leaves an unknown Compu
   );
   await screen.findByText("Turned off in System Settings");
   const notifications = row("Notifications");
-  const computerUse = row("Let Rome control this Mac");
+  const computerUse = row("Use app windows");
   expect(notifications.queryByText("On")).toBeNull();
   expect(computerUse.queryByText("Needs re-grant")).toBeNull();
   expect(computerUse.queryByRole("button")).toBeNull();
@@ -161,7 +161,7 @@ it("points Computer Use to Devices when this Mac is disabled as a device", async
     </MemoryRouter>,
   );
   await screen.findByText("Turned off in Devices");
-  const computerUse = row("Let Rome control this Mac");
+  const computerUse = row("Use app windows");
   expect(computerUse.queryByRole("button", { name: "Turn on" })).toBeNull();
   await userEvent.click(computerUse.getByRole("button", { name: "Open Devices" }));
   expect(bridge.request).not.toHaveBeenCalled();

@@ -17,7 +17,6 @@ const source = (overrides: Partial<TaskInputSource> = {}): TaskInputSource => ({
   chatId: "source",
   turnId: "turn",
   actor: guardian,
-  initiatedBy: "user",
   isCurrent: () => true,
   ...overrides,
 });

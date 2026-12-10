@@ -6,20 +6,6 @@ import type { ConciergeTaskEndReason, ConciergeTaskStatus } from "./concierge-ta
 import type { TaskCardRender } from "./chat.js";
 
 /**
- * What a task row is doing, as apps from before derived status read it. Rome
- * maps it from the task's status (`legacyTaskState`); read `status` instead.
- */
-export const CONCIERGE_TASK_STATES = [
-  "next",
-  "doing",
-  "watching",
-  "needs_user",
-  "done",
-  "dropped",
-] as const;
-export type ConciergeTaskState = (typeof CONCIERGE_TASK_STATES)[number];
-
-/**
  * The reactions the Concierge may put on a guardian message of its chat with
  * `react` (docs/domains/chats.md#reaction). Clients draw whatever string the
  * server sends, so the set grows here only. 👀 is not one: it is the
@@ -280,8 +266,6 @@ export interface ConciergeTaskDto {
   id: string;
   /** The task chat's current name. */
   title: string;
-  /** Mapped from `status` for apps from before it. */
-  state: ConciergeTaskState;
   /**
    * How the task stands, derived by Rome (`taskStatus` in
    * concierge-task-status.ts). Read it with `parseTaskStatus`. Absent from

@@ -1,9 +1,10 @@
-import { BrowserWindow, dialog, ipcMain } from "electron";
+import { BrowserWindow, dialog, ipcMain, type MessageBoxOptions } from "electron";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import type { CloudInstance } from "@rome-os/libs/native-auth";
 import type { CloudAccount } from "./cloud/account";
 import type { DeviceStatus } from "./cloud/device-host";
+import { createLogger } from "./logger";
 import { getDb } from "./db/database";
 import { settings } from "./db/schema";
 import {
@@ -11,7 +12,7 @@ import {
   handleFromInstance,
   handleTrusted,
   isInstanceSender,
-  isOnboardingSender,
+  isTrustedSender,
 } from "./ipc-trust";
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
@@ -20,7 +21,9 @@ import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import { notificationsEnabled } from "./notifications";
+import type { DesktopLocale } from "./locale";
 import type { RuntimeStatus } from "./runtime/provider";
+import { thisMacMessages } from "./this-mac-messages";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -35,7 +38,8 @@ interface IpcHandlerOptions {
   openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
-  welcomeSignedIn?(): void;
+  /** The app's language, for the dialogs main shows. */
+  locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
   /** This computer as a device of the signed-in account. */
@@ -101,9 +105,13 @@ export function readRuntimeTarget(): RuntimeTarget {
 /** The settings key for the user's choice to let Rome use this computer. */
 const DEVICE_ENABLED_KEY = "device.enabled";
 
-/** On unless the user turned it off. */
+const deviceLog = createLogger("device");
+
 export function readDeviceEnabled(): boolean {
-  return readSetting(DEVICE_ENABLED_KEY) !== "false";
+  const value = readSetting(DEVICE_ENABLED_KEY);
+  if (value === null || value === "true") return true;
+  if (value !== "false") deviceLog.warn("Invalid device.enabled setting. Computer use is off.");
+  return false;
 }
 
 export function writeDeviceEnabled(enabled: boolean): void {
@@ -173,8 +181,29 @@ export function registerIpcHandlers(
     options.openAuditWindow();
   });
 
-  handleFromAppOrInstance("device:setEnabled", instanceOrigin, async (_event, value) => {
-    await options.device.setEnabled(z.boolean().parse(value));
+  let enablePrompt: Promise<Electron.MessageBoxReturnValue> | null = null;
+  handleFromAppOrInstance("device:setEnabled", instanceOrigin, async (event, value) => {
+    const enabled = z.boolean().parse(value);
+    if (enabled && !isTrustedSender(event)) {
+      // A page that could ask again while on or while a prompt is open could wear the person down.
+      if (readDeviceEnabled() || enablePrompt) return options.device.status();
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const words = thisMacMessages[options.locale?.() ?? "en"].enablePrompt;
+      const prompt: MessageBoxOptions = {
+        type: "question",
+        message: words.message,
+        detail: words.detail,
+        buttons: [words.cancel, words.confirm],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      enablePrompt = window ? dialog.showMessageBox(window, prompt) : dialog.showMessageBox(prompt);
+      const { response } = await enablePrompt.finally(() => {
+        enablePrompt = null;
+      });
+      if (response !== 1) return options.device.status();
+    }
+    await options.device.setEnabled(enabled);
     return options.device.status();
   });
 
@@ -253,15 +282,15 @@ export function registerIpcHandlers(
   }
 
   let signInAttempt = 0;
-  handleTrusted("cloud:signIn", async (event) => {
-    // Browser approval can outlive the welcome frame and be superseded before it returns.
-    const fromWelcome = isOnboardingSender(event);
+  handleTrusted("cloud:signIn", async () => {
+    // Browser approval can be superseded before it returns.
     const attempt = ++signInAttempt;
     await cloudAccount.signIn();
     if (attempt !== signInAttempt) return cloudState();
-    if (fromWelcome) options.welcomeSignedIn?.();
     void options.device.start();
-    if (fromWelcome) void runtime.ensureReady();
+    // Signed in from the Settings window too, the main window moves on to the
+    // next step of the guide.
+    void runtime.ensureReady();
     return cloudState();
   });
 

@@ -1,3 +1,5 @@
+import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "@rome-os/node-core";
+
 const overview = `Rome Node — run programs on authorized remote computers.
 
 Usage:
@@ -6,7 +8,7 @@ Usage:
 
 Commands:
   connect          Keep this computer online as a remote executor.
-  computer-use setup  Open the macOS permission guide for Rome Computer Use.
+  execution [on|off]  Show or change access to remote commands and files.
   web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
   auth status      Report local caller configuration without revealing the token.
@@ -31,14 +33,19 @@ Use -h or --help on any command. No arguments also prints this overview.
 Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 `;
 
-const commands: Record<string, string> = {
-  "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
+const indent = (text: string) => text.replace(/^/gm, "  ");
 
-Open the Rome Computer Use permission guide on this Mac.
-The guide opens System Settings and shows how to grant Accessibility and
-Screen Recording to Rome Computer Use. By default it starts at the first
-missing permission and uses the system language.
-`,
+// The same text system.info publishes, so device describe and this help agree.
+const windowCommands = `Window Control actions on a Mac running the Rome app (device describe returns the same text):
+${Object.entries(COMPUTER_USE_USAGE)
+  .map(([action, usage]) => `  ${action.padEnd(18)}${usage}`)
+  .join("\n")}
+
+${indent(COMPUTER_USE_GUIDE)}
+
+`;
+
+const commands: Record<string, string> = {
   watch: `Usage: rome-node watch
 
 Subscribe to caller connection state as newline-delimited JSON.
@@ -52,6 +59,11 @@ A watcher does not restart an explicitly stopped daemon. Another command can sta
 Ctrl+C exits the watcher without stopping the daemon or remote operations.
 These events do not indicate whether individual remote devices are online.
 `,
+  execution: `Usage: rome-node execution [on|off]
+
+Show or change access to commands and files. An unreadable config reports why execution is off.
+Changing the switch reconnects a running Node.
+`,
   connect: `Usage: rome-node connect [--device-code] [--cloud <origin>] [--name <name>]
 
 Run this on the computer that will execute programs.
@@ -60,8 +72,8 @@ By default, the browser returns to a loopback listener on this computer.
 Use --device-code over SSH or on a headless computer to approve from another device.
 This mode prints a URL and user code without opening a browser or callback listener.
 Stored credentials are reused in either mode. SSH is not detected automatically.
-If <config dir>/web-config.json has executionEnabled set to false, connect honors it
-and runs in limited mode (refusing remote actions with computer_use_off).
+The switch in <config dir>/web-config.json applies to running hosts. With remote
+execution off, the device stays connected in limited mode.
 The process stays in the foreground. Ctrl+C disconnects and preserves authorization.
 On a terminal it shows the connection, request counts, and the latest requests. Otherwise
 it prints plain status lines to stderr, as a service or a redirect needs.
@@ -126,7 +138,8 @@ Read an issued communication token (romedev_...) from stdin, validate it with
 Cloud, and save it privately for device commands.
 Stop a running caller daemon before changing credentials.
 
-With --server, reuse existing caller credentials for this Cloud origin. If missing,
+With --server, configure the instance caller. Use ROME_SIGNER_SOCKET when set.
+Otherwise, reuse existing caller credentials for this Cloud origin. If missing,
 read ROME_INSTANCE_TOKEN from the environment, exchange it with Cloud, and save
 only the communication token. This does not start a daemon or read Rome's database.
 Transient Cloud failures get up to three attempts with delays of one and five seconds.
@@ -175,6 +188,8 @@ Examples:
 Invoke system.info on an online target. Use an ID from rome-node device.
 The result includes name, platform, and actions. Platform-specific commands and
 paths must match the target computer, which may differ from the caller.
+A Mac with Window Control also returns usage for each computer.* action and a
+guide on its computer_use capability: how to bind, observe, act and handle refusals.
 
 Example result:
   {"type":"response","ok":true,"result":{"name":"My computer","platform":"macos","actions":["system.info","exec","fs.list","fs.mkdir"]}}
@@ -220,13 +235,7 @@ Computer actions:
   fs.list      List one folder. Read-only. Older targets return unsupported_action.
   fs.mkdir     Create one folder. Older targets return unsupported_action.
 
-On a Mac with Window Control:
-  computer.request_access  Request local approval or reopen the approved permission guide.
-  computer.status          Read the current state. Pass {requestId} to follow one request.
-  computer.windows         List windows after the request reaches authorized.
-  computer.bind            Bind a window by its numeric ID after authorization.
-
-exec arguments:
+${windowCommands}exec arguments:
   command      Required nonempty executable name or path.
   args         Optional array of string arguments (default: []).
   cwd          Optional working directory on the target (default: executor cwd).
@@ -371,7 +380,7 @@ Environment:
 export function commandHelp(positionals: string[], explicitTopic: boolean): string {
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
-  if (topic === "computer-use") return commands["computer-use setup"];
+  if (topic === "execution on" || topic === "execution off") return commands.execution;
   if (Object.hasOwn(commands, topic)) return commands[topic];
   if (
     positionals[0] === "daemon" &&

@@ -6,6 +6,7 @@ import {
   createMetaToControlController,
   isPasteShortcut,
   reconnectDelayMs,
+  remoteDesktopSize,
   sendTextAsKeysyms,
 } from "./desktop-vnc";
 import { isApplePlatform } from "./platform";
@@ -170,6 +171,24 @@ describe("reconnectDelayMs", () => {
     expect([0, 1, 2, 3, 4, 10].map(reconnectDelayMs)).toEqual([
       1000, 2000, 4000, 8000, 10_000, 10_000,
     ]);
+  });
+});
+
+describe("remoteDesktopSize", () => {
+  it("asks for the frame size rounded down to multiples of 8", () => {
+    expect(remoteDesktopSize(1000, 700)).toEqual({ width: 1000, height: 696 });
+    expect(remoteDesktopSize(731.5, 903)).toEqual({ width: 728, height: 896 });
+  });
+
+  it("asks for at most 1920 x 1080", () => {
+    expect(remoteDesktopSize(2560, 1440)).toEqual({ width: 1920, height: 1080 });
+    expect(remoteDesktopSize(2560, 900)).toEqual({ width: 1920, height: 896 });
+  });
+
+  it("asks for nothing when the frame is narrower than 640 or lower than 480", () => {
+    expect(remoteDesktopSize(639, 900)).toBeNull();
+    expect(remoteDesktopSize(1200, 479)).toBeNull();
+    expect(remoteDesktopSize(640, 480)).toEqual({ width: 640, height: 480 });
   });
 });
 

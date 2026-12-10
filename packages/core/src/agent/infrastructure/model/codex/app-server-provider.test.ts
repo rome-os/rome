@@ -273,6 +273,63 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
+  /** A session whose turn/steer answers with the server's errors `refusals`, in order, then takes it. */
+  const steerRefusedBy = async (refusals: string[]) => {
+    const answers = [...refusals];
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thr-1" } };
+      if (method === "turn/start") {
+        captured.onNotification?.("turn/started", { threadId: "thr-1", turn: { id: "native-a" } });
+        return { turn: { id: "native-a" } };
+      }
+      if (method === "turn/steer") {
+        const refusal = answers.shift();
+        if (refusal) {
+          throw Object.assign(new Error(refusal), { name: "AppServerRpcError", code: -32600 });
+        }
+        return { turnId: "native-a" };
+      }
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(buildParams());
+    await session.sendUserInput({ text: "first", inputId: "a" });
+    const steering = session.steerUserInput!({ text: "second", inputId: "b" });
+    await rs.waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith("turn/start", expect.anything()),
+    );
+    captured.onNotification?.("item/completed", {
+      threadId: "thr-1",
+      turnId: "native-a",
+      item: { type: "userMessage", id: "native-input-a", clientId: "a", content: [] },
+    });
+    const outcome = await steering;
+    const steers = requestMock.mock.calls.filter(([method]) => method === "turn/steer").length;
+    captured.onNotification?.("turn/completed", {
+      threadId: "thr-1",
+      turn: { id: "native-a", status: "completed" },
+    });
+    await collectUntilTerminal(session);
+    await session.close();
+    return { outcome, steers };
+  };
+
+  it("asks again when Codex refuses a steer for now, such as during a compaction, and takes it once it can", async () => {
+    expect(await steerRefusedBy(["cannot steer a compact turn"])).toEqual({
+      outcome: "accepted",
+      steers: 2,
+    });
+  }, 20_000);
+
+  it("lets a steer Codex keeps refusing wait for the next turn, never marking it unknown", async () => {
+    expect(
+      await steerRefusedBy([
+        "cannot steer a review turn",
+        "cannot steer a review turn",
+        "cannot steer a review turn",
+      ]),
+    ).toEqual({ outcome: "deferred", steers: 3 });
+  }, 20_000);
+
   it("releases a buffered steer when startup ends without confirming the first input", async () => {
     requestMock.mockImplementation(async (method: string) => {
       if (method === "thread/start") return { thread: { id: "thr-1" } };

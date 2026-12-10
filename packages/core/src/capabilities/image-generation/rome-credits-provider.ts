@@ -3,13 +3,13 @@
 // docs/concepts/rome-cloud.md#rome-credits.
 
 import { readFile, stat } from "node:fs/promises";
-import { extname } from "node:path";
 import type {
   ImageGenerationProvider,
   ImageGenerationRequest,
   ImageProviderAvailability,
   ImageProviderGenerateResult,
 } from "@rome-os/app-runtime";
+import { sniffImageMimeType } from "../../lib/image-mime.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("rome-credits-image-provider");
@@ -22,12 +22,8 @@ const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 
 const TOO_LARGE = "the input images are larger than 20 MB in all";
 
-const MIME_BY_EXTENSION: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-};
+/** The input image types Rome Cloud accepts. */
+const INPUT_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export const ROME_CREDITS_IMAGE_PROVIDER = {
   id: "rome-credits",
@@ -64,8 +60,6 @@ async function readInputImages(
   const images: Array<{ data: string; mimeType: string }> = [];
   let total = 0;
   for (const path of paths) {
-    const mimeType = MIME_BY_EXTENSION[extname(path).toLowerCase()];
-    if (!mimeType) return { error: `input image must be a PNG, JPEG or WebP file: ${path}` };
     let bytes: Buffer;
     try {
       // The size is checked before the read, so a file over the limit is never
@@ -75,6 +69,12 @@ async function readInputImages(
       bytes = await readFile(path);
     } catch {
       return { error: `input image could not be read: ${path}` };
+    }
+    // The type comes from the bytes, so a file with the wrong extension is
+    // sent under its real type, and an empty or non-image file is refused here.
+    const mimeType = sniffImageMimeType(bytes);
+    if (!mimeType || !INPUT_MIME_TYPES.has(mimeType)) {
+      return { error: `input image must be a PNG, JPEG or WebP image: ${path}` };
     }
     images.push({ data: bytes.toString("base64"), mimeType });
   }

@@ -1,9 +1,7 @@
 /** A replay can omit the action name, and a bare name is resolved through instance-specific legacy bindings. */
 export function mayReturnComputerScreenshot(input: unknown): boolean {
   const action = (input as { action_name?: unknown } | null)?.action_name;
-  return (
-    typeof action !== "string" || !action.includes(":") || action.trim() === "system:use_computer"
-  );
+  return typeof action !== "string" || !action.includes(":");
 }
 
 export function omitInlineImages(value: unknown): unknown {

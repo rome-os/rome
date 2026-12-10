@@ -278,10 +278,6 @@ export interface SendTurnOptions {
    *  when the turn runs, so who said it is current then. */
   currentId?: number | null;
   initiatedBy?: "user" | "system";
-  /** False when a wrapper defaulted initiatedBy; currentTurnSource treats omitted origin as non-user. */
-  explicitInitiatedBy?: boolean;
-  resumeRoutineId?: string;
-  mixedInputSource?: boolean;
   /** Pushes the messages said in the turn at this level (RunParams.pushLevel). */
   pushLevel?: PushLevel;
   /**
@@ -1653,14 +1649,13 @@ async function openSession(
     refs: TurnExecRefs,
     pushLevel: () => PushLevel | undefined = () => undefined,
     reportedTask: () => string | undefined = () => undefined,
-    source?: TurnFacts["source"],
   ): TurnFacts => ({
     agentName: key.agentName,
     continuityKey: key.channelThreadKey,
     get sessionId() {
       return refs.sessionId;
     },
-    isSubagent: opts.isSubagent === true || init.isSubagent === true,
+    isSubagent: opts.isSubagent === true,
     // Read on every call, so a grant or a revoke applies from the next turn
     // in the same session. An agent whose definition omits its actions, or
     // that the catalog no longer holds, may call none: never the list it
@@ -1674,7 +1669,6 @@ async function openSession(
     sharedContext: refs.getSharedContext,
     pushLevel,
     actor: refs.getActor,
-    source,
     live: () => refs.isLive?.() === true,
     captureTaskInputLiveness: refs.captureTaskInputLiveness,
     reportedTask,
@@ -1684,7 +1678,6 @@ async function openSession(
     sessionExecRefs,
     () => impl.currentTurnPushLevelRef,
     () => impl.currentTurnReportedTaskRef,
-    () => impl.currentTurnSource,
   );
 
   const makeExecuteSubagent =
@@ -2278,9 +2271,6 @@ interface TurnSink {
   quotedId?: number | null;
   currentId?: number | null;
   initiatedBy?: "user" | "system";
-  turnOrigin?: "user" | "system";
-  resumeRoutineId?: string;
-  mixedInputSource?: boolean;
   pushLevel?: PushLevel;
   actor?: TurnActor;
   reportedTask?: string;
@@ -2534,7 +2524,7 @@ class AgentSessionImpl implements AgentSession {
   private toolCount: number;
   private subagentToolNames: Set<string>;
   private readonly turnMutex = new Mutex();
-  private readonly inputs = new AgentInputQueue(
+  private readonly inputs: AgentInputQueue = new AgentInputQueue(
     (input, options) => this.startTurn(input, options),
     () => this.steering(),
     (error) =>
@@ -2548,8 +2538,10 @@ class AgentSessionImpl implements AgentSession {
         this.currentSink.actor = undefined;
       }
     },
-    (turnId) => {
-      if (this.currentSink?.turnId === turnId) this.currentSink.mixedInputSource = true;
+    // A system turn, such as an `after` input's, runs outside the queue.
+    (): boolean => {
+      const sink = this.currentSink;
+      return !!sink && !sink.done && !this.inputs.owns(sink.turnId);
     },
   );
   private keepAlive: boolean;
@@ -2659,14 +2651,6 @@ class AgentSessionImpl implements AgentSession {
 
   get currentTurnPushLevelRef(): PushLevel | undefined {
     return this.currentSink?.pushLevel;
-  }
-
-  get currentTurnSource(): ReturnType<NonNullable<TurnFacts["source"]>> {
-    const sink = this.currentSink;
-    if (!sink || sink.mixedInputSource) return;
-    if (sink.turnOrigin === "user") return { kind: "user" };
-    if (sink.turnOrigin === "system") return { kind: "system", routineId: sink.resumeRoutineId };
-    return;
   }
 
   get currentTurnActorRef(): TurnActor | undefined {
@@ -4081,13 +4065,10 @@ class AgentSessionImpl implements AgentSession {
       quotedId: options?.quotedId ?? null,
       currentId: options?.currentId ?? null,
       initiatedBy: options?.initiatedBy ?? "user",
-      turnOrigin: options?.explicitInitiatedBy === false ? undefined : options?.initiatedBy,
       pushLevel: options?.pushLevel,
       actor: options?.actor,
       reportedTask: options?.reportedTask,
       ...(options?.askedByGuardian ? { askedByGuardian: true as const } : {}),
-      resumeRoutineId: options?.resumeRoutineId,
-      mixedInputSource: options?.mixedInputSource,
       lifecycleFinishDispatched: false,
       lifecycleInterrupted: false,
       stoppedByGuardian: false,

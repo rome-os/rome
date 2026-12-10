@@ -1,7 +1,7 @@
 // The person a signed-in dashboard session is. Contract: docs/design/access.md.
 
 import type { DrizzleDb } from "../db/index.js";
-import { createIdentity, ROME_CLOUD_EMAIL_PLATFORM } from "../identity/identity.js";
+import { createIdentity, type Person, ROME_CLOUD_EMAIL_PLATFORM } from "../identity/identity.js";
 import { createAccess } from "./access.js";
 import type { SessionActor } from "./session-actor.js";
 
@@ -19,11 +19,12 @@ export async function guardianPerson(db: DrizzleDb): Promise<string | null> {
 export async function sessionPerson(db: DrizzleDb, actor: SessionActor): Promise<string | null> {
   if (actor.kind === "anonymous") return null;
   if (actor.kind === "guardian") return guardianPerson(db);
-  const person = await createIdentity(db).personOf({
-    platform: ROME_CLOUD_EMAIL_PLATFORM,
-    accountId: actor.email,
-  });
-  return person?.id ?? null;
+  return (await visitorPerson(db, actor.email))?.id ?? null;
+}
+
+/** The person who holds `email` as a Rome Cloud sign-in's account, or null. */
+export function visitorPerson(db: DrizzleDb, email: string): Promise<Person | null> {
+  return createIdentity(db).personOf({ platform: ROME_CLOUD_EMAIL_PLATFORM, accountId: email });
 }
 
 /**

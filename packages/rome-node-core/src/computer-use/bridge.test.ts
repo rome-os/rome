@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { computerRefusal } from "./refusal.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
@@ -8,35 +8,29 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
   renameSync,
   rmSync,
-  unlinkSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import * as fs from "node:fs/promises";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { ComputerUseBridge } from "./bridge.js";
+import { DeviceConnector } from "../connector.js";
+import type { ActionRequest } from "../actions.js";
 import { ComputerUseHost } from "./host.js";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import {
-  authorizationPayload,
-  type AuthorizationChallenge,
-  controllerFingerprint,
-  createProof,
-  type JsonObject,
-  type RequestParams,
-  verifyProof,
-} from "./protocol.js";
+import type { ComputerUseError, JsonObject, RequestParams } from "./protocol.js";
 
 const instance = "A980C63A-8313-47D8-AC0F-9E26D01236E1";
 const binding = "5B49A753-ABA1-476C-A4F0-CE6155BEF144";
-const tree = { ref: "ref", role: "AXButton", actions: ["press"], children: [] };
-const observation = { binding, tree, truncated: false, refTTLms: 15_000 };
-const action = { binding, element: "ref", action: "press" } as const;
+const tree = '1 AXButton {"actions":["AXPress"]}';
+const observation = { binding, tree, truncated: false };
+const action = { binding, steps: [{ type: "click" as const, element: 1 }] };
+const access = { status: "authorized", revision: 1 } as const;
 const tempRoot = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const cleanups: (() => void)[] = [];
 
@@ -44,181 +38,95 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-type HandshakeMode =
-  | "normal"
-  | "wrong_secret"
-  | "wrong_proof"
-  | "wrong_instance"
-  | "wrong_pid"
-  | "wrong_fingerprint"
-  | "denied"
-  | "stall";
+type HandshakeMode = "normal" | "legacy" | "stall" | "drop";
 type LaunchOptions = Parameters<typeof ComputerUseBridge.launch>[0];
 
-function testController() {
-  const keys = generateKeyPairSync("ed25519");
-  return {
-    label: "Rome Node CLI",
-    scope: "remote" as const,
-    publicKey: keys.publicKey
-      .export({ format: "der", type: "spki" })
-      .subarray(-32)
-      .toString("base64"),
-    sign: (payload: Buffer) => sign(null, payload, keys.privateKey),
-  };
+/** A private run folder like the one the helper keeps for its socket. */
+function runDirectory(): string {
+  const directory = mkdtempSync(join(tempRoot, "rcu-run-"));
+  chmodSync(directory, 0o700);
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
 }
 
 function mockHelper(
-  options: {
-    handshake?: HandshakeMode;
-    socketMode?: number;
-    autoStatus?: boolean;
-    scopeSupport?: "legacy" | "missing" | "supported";
-    recipient?: { nodeId: string; peerId: string };
-    helloGrant?: { auth?: "session" | "persistent" };
-  } = {},
+  options: { handshake?: HandshakeMode; autoStatus?: boolean; autoStart?: boolean } = {},
 ) {
   const events = new EventEmitter();
+  const sockets = new WeakMap<JsonObject, Socket>();
   const stalled = new Set<unknown>();
   const received: JsonObject[] = [];
-  let stopped = false;
+  const stateDir = runDirectory();
+  const socketPath = join(stateDir, "helper.sock");
   let client: Socket | undefined;
-  let stateDir = "";
-  let bootstrap: { secret: string; hostPid: number; hostExecutable: string };
-  let permissions: number[];
+  let server: Server | undefined;
+  let connections = 0;
 
   function reply(request: JsonObject, result: JsonObject, png?: Buffer) {
     stalled.delete(request.id);
-    client?.write(encodeFrame({ v: 1, id: request.id, ok: true, result }, png));
+    sockets.get(request)?.write(encodeFrame({ v: 1, id: request.id, ok: true, result }, png));
   }
 
-  const stopState = () => ({
-    stop: stalled.size ? "cancel_requested" : "stop_confirmed",
-    reason: "session_stopped",
-  });
-
-  const server = createServer((socket) => {
-    client = socket;
-    socket.on("error", () => {});
-    const decoder = new FrameDecoder((request) => () => {
-      received.push(request);
-      switch (request.method) {
-        case "scope_info":
-        case "hello": {
-          if (request.method === "scope_info" && options.scopeSupport === "legacy") {
-            socket.write(
-              encodeFrame({
-                v: 1,
-                id: request.id,
-                ok: false,
-                error: { code: "authentication_failed" },
-              }),
-            );
-            break;
-          }
-          if (options.handshake === "stall") break;
-          const params = request.params as RequestParams["hello"];
-          const context = {
-            secret:
-              options.handshake === "wrong_secret"
-                ? Buffer.alloc(32)
-                : Buffer.from(bootstrap.secret, "hex"),
-            nonce: Buffer.from(params.nonce, "base64"),
-            hostPid: bootstrap.hostPid,
-          };
-          if (!verifyProof(params.proof, context, "host")) {
-            socket.write(
-              encodeFrame({
-                v: 1,
-                id: request.id,
-                ok: false,
-                error: { code: "authentication_failed" },
-              }),
-            );
-            break;
-          }
-          if (options.handshake === "denied") {
-            socket.write(
-              encodeFrame({ v: 1, id: request.id, ok: false, error: { code: "consent_denied" } }),
-            );
-            break;
-          }
-          const helperProof =
-            options.handshake === "wrong_proof"
-              ? Buffer.alloc(32).toString("base64")
-              : createProof(context, "helper", process.pid, instance);
-          if (request.method === "scope_info") {
+  async function listen() {
+    server = createServer((socket) => {
+      client = socket;
+      connections++;
+      socket.on("error", () => {});
+      socket.once("close", () => events.emit("closed"));
+      const decoder = new FrameDecoder((request) => () => {
+        sockets.set(request, socket);
+        received.push(request);
+        switch (request.method) {
+          case "hello": {
+            if (options.handshake === "stall") break;
+            if (options.handshake === "drop") {
+              socket.destroy();
+              server?.close();
+              server = undefined;
+              break;
+            }
+            const params = request.params as RequestParams["hello"];
             reply(request, {
+              ...(options.handshake === "legacy" ? {} : { sessionApi: 5 }),
               instance,
-              helperProof,
               helperPid: process.pid,
-              ...(options.scopeSupport === "supported" && { scopedConsent: true }),
+              locale: "en",
+              ...(params.includeAccess && { access }),
             });
             break;
           }
-          reply(request, {
-            helperProof,
-            instance: options.handshake === "wrong_instance" ? binding : instance,
-            helperPid: options.handshake === "wrong_pid" ? process.pid + 1 : process.pid,
-            locale: "en",
-            ...(params.controller
-              ? {
-                  status: "challenge_required",
-                  ...(options.recipient &&
-                    params.controller.certificateChain && {
-                      authVersion: 2,
-                      verifiedOrigin: "rome_cloud",
-                      certificateDigest: createHash("sha256")
-                        .update(Buffer.from(params.controller.certificateChain[0], "base64"))
-                        .digest("hex"),
-                      ...options.recipient,
-                    }),
-                  challenge: Buffer.alloc(32, 1).toString("base64"),
-                  fingerprint:
-                    options.handshake === "wrong_fingerprint"
-                      ? "0000-0000-0000-0000-0000-0000-0000-0000"
-                      : controllerFingerprint(params.controller.publicKey),
-                }
-              : (options.helloGrant ?? { auth: "session" })),
-          });
-          break;
+          case "access_status":
+            if (options.autoStatus !== false) reply(request, access);
+            break;
+          default:
+            if (request.queueWaitMs && options.autoStart !== false)
+              socket.write(encodeFrame({ v: 1, id: request.id, event: "started" }));
+            stalled.add(request.id);
         }
-        case "status":
-          if (options.autoStatus !== false)
-            reply(request, { instance, ...(stopped ? stopState() : { stop: "running" }) });
-          break;
-        case "cancel":
-        case "stop":
-          stopped = true;
-          reply(request, stopState());
-          break;
-        default:
-          stalled.add(request.id);
-      }
-      events.emit(String(request.method), request);
+        events.emit(String(request.method), request);
+      });
+      socket.on("data", (data: Buffer) => decoder.push(data));
     });
-    socket.on("data", (data: Buffer) => decoder.push(data));
+    server.listen(socketPath);
+    await once(server, "listening");
+  }
+
+  /** Stands in for starting the helper: one new connection per bridge. */
+  const connect = rs.fn(async () => {
+    if (!server) await listen();
+    const socket = createConnection(socketPath);
+    await once(socket, "connect");
+    return socket;
   });
   cleanups.push(() => {
     client?.destroy();
-    server.close();
-    if (stateDir && existsSync(stateDir)) rmSync(stateDir, { recursive: true, force: true });
+    server?.close();
   });
 
   async function start(launchOptions: Partial<LaunchOptions> = {}) {
     const bridge = await ComputerUseBridge.launch({
-      launcher: async ({ stateDir: directory }) => {
-        stateDir = directory;
-        const bootstrapPath = join(directory, "bootstrap.json");
-        bootstrap = JSON.parse(readFileSync(bootstrapPath, "utf8"));
-        const info = lstatSync(bootstrapPath);
-        permissions = [lstatSync(directory).mode & 0o7777, info.mode & 0o7777, info.nlink];
-        unlinkSync(bootstrapPath);
-        const socketPath = join(directory, "helper.sock");
-        server.listen(socketPath);
-        await once(server, "listening");
-        chmodSync(socketPath, options.socketMode ?? 0o600);
-      },
+      helperPath: "/mock/rome-computer-use",
+      connect,
       ...launchOptions,
     });
     cleanups.push(() => bridge.close());
@@ -227,61 +135,86 @@ function mockHelper(
 
   return {
     start,
+    listen,
+    connect,
     received,
     reply,
     write: (bytes: Buffer) => client?.write(bytes),
+    /** Writes the last bytes and closes the helper's side, as a helper that exits does. */
+    end: (bytes: Buffer) => client?.end(bytes),
     disconnect: () => client?.destroy(),
+    started: (request: JsonObject) =>
+      sockets.get(request)?.write(encodeFrame({ v: 1, id: request.id, event: "started" })),
+    stop: () => {
+      client?.destroy();
+      server?.close();
+      server = undefined;
+    },
+    get open() {
+      return Boolean(client && !client.destroyed && !client.closed);
+    },
+    /** Resolves once the helper side of the latest connection closes. */
+    closed: () => (client?.closed ? Promise.resolve() : once(events, "closed").then(() => {})),
+    on: (method: string, listener: (request: JsonObject) => void) => events.on(method, listener),
     next: async (method: string) => (await once(events, method))[0] as JsonObject,
-    get stateDir() {
-      return stateDir;
-    },
-    get bootstrap() {
-      return bootstrap;
-    },
-    get permissions() {
-      return permissions;
+    get connections() {
+      return connections;
     },
   };
 }
 
+async function hostsOnSharedWorker() {
+  const helper = mockHelper({ autoStatus: false, autoStart: false });
+  const first = await helper.start();
+  const bridge = await helper.start({ includeAccess: true });
+  const host = new ComputerUseHost({
+    helperPath: "/mock/rome-computer-use",
+    available: () => true,
+    isOptedIn: () => true,
+    launch: async () => bridge,
+  });
+  async function run(method: string, args: JsonObject) {
+    const slot = host.prepare(`computer.${method}`, instance, args)!;
+    try {
+      return (await slot.run()).response;
+    } finally {
+      slot.release();
+    }
+  }
+  const window = {
+    window: 1,
+    appName: "Notes",
+    bundleName: "Notes",
+    bundleId: "com.apple.Notes",
+    title: "Notes",
+    bounds: [0, 0, 10, 10],
+  };
+  async function bind(id: number, nativeBinding: string) {
+    const nextBind = helper.next("bind");
+    const bound = run("bind", { window: id });
+    helper.reply(await nextBind, { binding: nativeBinding, window: { ...window, window: id } });
+    const response = await bound;
+    if (!response.ok) throw new Error(response.error.code);
+    return (response.result as { session: string }).session;
+  }
+  return { helper, first, host, run, window, bind };
+}
+
 describe("Computer Use Unix socket bridge", () => {
-  it.each([
-    "legacy",
-    "missing",
-  ] as const)("refuses a %s scope capability before sending hello", async (scopeSupport) => {
-    const helper = mockHelper({ scopeSupport });
-    await expect(helper.start({ scope: { scopeId: "chat-a" } })).rejects.toMatchObject({
-      code: "upgrade_required",
-    });
-    expect(helper.received.map(({ method }) => method)).toEqual(["scope_info"]);
-  });
-
-  it("negotiates scoped consent on the same socket before sending the requester claims", async () => {
-    const helper = mockHelper({ scopeSupport: "supported" });
-    const scope = { scopeId: "chat-a", chatName: "Private" };
-    const bridge = await helper.start({ scope });
-    expect(bridge.scopedConsent).toBe(true);
-    expect(helper.received).toMatchObject([
-      { method: "scope_info" },
-      { method: "hello", params: { scope } },
-    ]);
-  });
-
-  it("creates a private one-use bootstrap and closes idempotently", async () => {
+  it("joins the user's helper with no launch secret and closes idempotently", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
-    expect(helper.permissions).toEqual([0o700, 0o600, 1]);
-    expect(helper.bootstrap).toEqual({
-      secret: expect.stringMatching(/^[a-f0-9]{64}$/),
-      hostPid: process.pid,
-      hostExecutable: realpathSync(process.execPath),
+    expect(helper.connect).toHaveBeenCalledTimes(1);
+    expect(helper.received[0]).toMatchObject({
+      method: "hello",
+      params: { sessionApi: 5, promptCode: true },
     });
-    expect(helper.stateDir).toBe(realpathSync(helper.stateDir));
-    expect(Buffer.byteLength(join(helper.stateDir, "helper.sock"))).toBeLessThanOrEqual(103);
+    expect(helper.received[0].params).not.toHaveProperty("nonce");
+    expect(helper.received[0].params).not.toHaveProperty("proof");
     expect(bridge.instanceId).toBe(instance);
     expect(bridge.helperPid).toBe(process.pid);
     expect(bridge.closed).toBe(false);
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received[1]).not.toHaveProperty("params");
     const next = helper.next("windows");
     const pending = expect(bridge.windows()).rejects.toMatchObject({ code: "connection_closed" });
@@ -294,194 +227,19 @@ describe("Computer Use Unix socket bridge", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ code: "connection_closed" });
     expect(bridge.closed).toBe(true);
-    await expect(bridge.status()).rejects.toMatchObject({ code: "connection_closed" });
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await expect(bridge.accessStatus()).rejects.toMatchObject({ code: "connection_closed" });
+    await helper.closed();
   });
 
-  it.each([
-    "wrong_secret",
-    "wrong_proof",
-    "wrong_instance",
-    "wrong_pid",
-  ] as const)("rejects a handshake with %s and removes its state", async (handshake) => {
-    const helper = mockHelper({ handshake });
-    await expect(helper.start()).rejects.toMatchObject({ code: "authentication_failed" });
-    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it("passes through consent denial and never signs an unauthenticated challenge", async () => {
-    const denied = mockHelper({ handshake: "denied" });
-    await expect(denied.start()).rejects.toMatchObject({
-      code: "consent_denied",
-      retryable: false,
-    });
-    expect(existsSync(denied.stateDir)).toBe(false);
-
-    const controller = testController();
-    for (const handshake of ["wrong_proof", "wrong_fingerprint"] as const) {
-      const helper = mockHelper({ handshake });
-      let signed = false;
-      await expect(
-        helper.start({
-          controller: {
-            ...controller,
-            sign: (payload) => {
-              signed = true;
-              return controller.sign(payload);
-            },
-          },
-        }),
-      ).rejects.toMatchObject({
-        code: handshake === "wrong_proof" ? "authentication_failed" : "auth_failed",
-      });
-      expect(signed).toBe(false);
-      expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    }
-  });
-
-  it("refuses a legacy helper challenge when the controller presented a certificate", async () => {
-    const helper = mockHelper();
-    const controller = {
-      ...testController(),
-      certificateChain: ["AAAA"],
-      nodeId: "node",
-      peerId: "peer",
-    };
-    await expect(helper.start({ controller })).rejects.toMatchObject({
-      code: "invalid_certificate",
-    });
-    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it.each([
-    "nodeId",
-    "peerId",
-  ] as const)("rejects a different %s before asking the controller to sign", async (field) => {
-    const recipient = { nodeId: "target-node", peerId: "requesting-peer" };
-    const helper = mockHelper({ recipient: { ...recipient, [field]: "unexpected" } });
-    let signed = false;
-    const controller = {
-      ...testController(),
-      ...recipient,
-      certificateChain: ["AAAA"],
-      sign: () => {
-        signed = true;
-        return Buffer.alloc(64);
-      },
-    };
-    await expect(helper.start({ controller })).rejects.toMatchObject({ code: "auth_failed" });
-    expect(helper.received).toMatchObject([{ method: "hello", params: { controller: recipient } }]);
-    expect(signed).toBe(false);
-  });
-
-  it("exposes session authorization from hello", async () => {
-    const bridge = await mockHelper().start();
-    expect(bridge.authorization).toBe("session");
-  });
-
-  it.each([
-    "persistent",
-    undefined,
-  ] as const)("rejects %s authorization from hello", async (auth) => {
-    const helper = mockHelper({ helloGrant: auth === undefined ? {} : { auth } });
-    await expect(helper.start()).rejects.toMatchObject({ code: "invalid_frame" });
-  });
-
-  it("exposes a persistent authorization from the controller grant", async () => {
-    const helper = mockHelper();
-    const controller = testController();
-    const next = helper.next("authorize");
-    const started = helper.start({ controller });
-    helper.reply(await next, {
-      auth: "persistent",
-      fingerprint: controllerFingerprint(controller.publicKey),
-      enrolled: false,
-      label: controller.label,
-      scope: controller.scope,
-      locale: "en",
-    });
-    expect((await started).authorization).toBe("persistent");
-  });
-
-  it("rejects a controller grant whose scope differs from the signed challenge", async () => {
-    const helper = mockHelper();
-    const controller = testController();
-    const next = helper.next("authorize");
-    const launch = expect(helper.start({ controller })).rejects.toMatchObject({
-      code: "auth_failed",
-    });
-    const request = await next;
-    helper.reply(request, {
-      auth: "session",
-      fingerprint: controllerFingerprint(controller.publicKey),
-      enrolled: false,
-      label: controller.label,
-      scope: "local",
-      locale: "en",
-    });
-    await launch;
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it("cleans up after the connection and handshake deadlines", async () => {
-    let stateDir = "";
-    await expect(
-      ComputerUseBridge.launch({
-        startupTimeoutMs: 150,
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-        },
-      }),
-    ).rejects.toMatchObject({ code: "startup_timeout" });
-    expect(stateDir).not.toBe("");
-    expect(existsSync(stateDir)).toBe(false);
-
+  it("times out a stalled hello", async () => {
     const helper = mockHelper({ handshake: "stall" });
-    await expect(helper.start({ consentTimeoutMs: 150 })).rejects.toMatchObject({
+    await expect(helper.start({ handshakeTimeoutMs: 150 })).rejects.toMatchObject({
       code: "request_timeout",
     });
     expect(helper.received).toHaveLength(1);
-    expect(existsSync(helper.stateDir)).toBe(false);
   });
 
-  it("bounds an asynchronous launcher and aborts it when startup expires", async () => {
-    let stateDir = "";
-    let signal: AbortSignal | undefined;
-    await expect(
-      ComputerUseBridge.launch({
-        startupTimeoutMs: 150,
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-          signal = launch.signal;
-          return new Promise(() => {});
-        },
-      }),
-    ).rejects.toMatchObject({ code: "startup_timeout" });
-    expect(signal?.aborted).toBe(true);
-    expect(existsSync(stateDir)).toBe(false);
-  });
-
-  it("rejects an overlong canonical socket path before launch", async () => {
-    const root = mkdtempSync(join(tempRoot, "rcu-path-"));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const stateRoot = join(root, "界".repeat(30));
-    mkdirSync(stateRoot);
-    let launched = false;
-    await expect(
-      ComputerUseBridge.launch({
-        stateRoot,
-        launcher: () => {
-          launched = true;
-        },
-      }),
-    ).rejects.toMatchObject({ code: "socket_path_limit" });
-    expect(launched).toBe(false);
-    expect(readdirSync(stateRoot)).toEqual([]);
-  });
-
-  it("closes the socket and removes bootstrap state when consent is aborted", async () => {
+  it("closes the socket when the handshake is aborted", async () => {
     const helper = mockHelper({ handshake: "stall" });
     const abort = new AbortController();
     const hello = helper.next("hello");
@@ -489,50 +247,19 @@ describe("Computer Use Unix socket bridge", () => {
     await hello;
     abort.abort();
     await expect(pending).rejects.toMatchObject({ code: "request_aborted" });
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
   });
 
-  it("rejects an incorrectly permissioned socket and a non-socket at the same path", async () => {
-    const helper = mockHelper({ socketMode: 0o660 });
-    await expect(helper.start()).rejects.toMatchObject({ code: "socket_unavailable" });
-    expect(existsSync(helper.stateDir)).toBe(false);
-
-    let stateDir = "";
-    await expect(
-      ComputerUseBridge.launch({
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-          writeFileSync(join(stateDir, "helper.sock"), "", { mode: 0o600 });
-        },
-      }),
-    ).rejects.toMatchObject({ code: "socket_unavailable" });
-    expect(existsSync(stateDir)).toBe(false);
+  it("refuses a helper without the window session protocol before using a window", async () => {
+    const helper = mockHelper({ handshake: "legacy" });
+    await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
+    expect(helper.received.map(({ method }) => method)).toEqual(["hello"]);
   });
 
   it.each([
-    "observe",
-    "act",
-  ] as const)("multiplexes cancel and status around a stalled %s reply", async (method) => {
-    const helper = mockHelper();
-    const bridge = await helper.start();
-    const next = helper.next(method);
-    const operation = method === "observe" ? bridge.observe(binding) : bridge.act(action);
-    const request = await next;
-    const [cancel, status] = await Promise.all([bridge.cancel(), bridge.status()]);
-    expect(cancel).toEqual({ stop: "cancel_requested", reason: "session_stopped" });
-    expect(status).toEqual({ instance, ...cancel });
-    const result = method === "observe" ? observation : { binding, dispatched: true };
-    helper.reply(request, result);
-    expect(await operation).toEqual(result);
-    expect(await bridge.status()).toEqual({
-      instance,
-      stop: "stop_confirmed",
-      reason: "session_stopped",
-    });
-    expect(helper.received.find(({ method }) => method === "cancel")).not.toHaveProperty("params");
-  });
-
-  it("delivers local revocation before the terminal notice on a busy connection", async () => {
+    "session_stopped",
+    "permissions_expired",
+  ])("ends the connection on %s and reports an act in flight as unknown", async (code) => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const started = helper.next("act");
@@ -540,16 +267,21 @@ describe("Computer Use Unix socket bridge", () => {
       code: "action_outcome_unknown",
     });
     await started;
-    const stopping = new Promise<void>((resolve) => bridge.onCancelRequested(resolve));
     const stopped = new Promise((resolve) => bridge.onDisconnect(resolve));
-    const notice = (code: string) =>
-      helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
-    notice("cancel_requested");
-    await stopping;
-    expect(bridge.closed).toBe(false);
-    notice("session_stopped");
-    expect(await stopped).toMatchObject({ code: "session_stopped" });
+    helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
+    expect(await stopped).toMatchObject({ code });
+    expect(bridge.closed).toBe(true);
     await input;
+  });
+
+  it("treats a stopped or resumed notice as an unknown frame", async () => {
+    for (const code of ["stopped", "resumed"]) {
+      const helper = mockHelper();
+      const bridge = await helper.start();
+      const ended = new Promise((resolve) => bridge.onDisconnect(resolve));
+      helper.write(encodeFrame({ v: 1, id: null, ok: false, error: { code } }));
+      expect(await ended).toMatchObject({ code: "invalid_frame" });
+    }
   });
 
   it("requests occluder metadata and retains it on an action failure", async () => {
@@ -595,9 +327,9 @@ describe("Computer Use Unix socket bridge", () => {
     expect(await windows).toEqual({ windows: [window] });
 
     const nextObserve = helper.next("observe");
-    const observe = bridge.observe(binding, { element: tree.ref, screenshot: true });
+    const observe = bridge.observe(binding, { element: 1, screenshot: true });
     const observeRequest = await nextObserve;
-    expect(observeRequest.params).toEqual({ binding, element: tree.ref, screenshot: true });
+    expect(observeRequest.params).toEqual({ binding, element: 1, screenshot: true });
     const png = Buffer.alloc(33);
     Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
     png.writeUInt32BE(1, 16);
@@ -612,7 +344,26 @@ describe("Computer Use Unix socket bridge", () => {
     expect(request.params).toEqual({ binding });
     helper.reply(request, { binding, released: true });
     expect(await unbind).toEqual({ binding, released: true });
-    expect(await bridge.stop()).toEqual({ stop: "stop_confirmed", reason: "session_stopped" });
+  });
+
+  it("preserves the completed prefix when the final observation fails", async () => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const next = helper.next("act");
+    const failure = expect(bridge.act({ ...action, observe: true })).rejects.toMatchObject({
+      code: "capture_failed",
+      completedSteps: 1,
+    });
+    helper.write(
+      encodeFrame({
+        v: 1,
+        id: (await next).id,
+        ok: false,
+        error: { code: "capture_failed", completedSteps: 1 },
+      }),
+    );
+    await failure;
+    expect(bridge.closed).toBe(false);
   });
 
   it("disconnects when a frozen helper exhausts the unanswered request slots", async () => {
@@ -620,7 +371,7 @@ describe("Computer Use Unix socket bridge", () => {
     const bridge = await helper.start();
     const expired = await Promise.all(
       Array.from({ length: 255 }, () =>
-        bridge.status({ timeoutMs: 15 }).catch((error: unknown) => error),
+        bridge.accessStatus(undefined, { timeoutMs: 15 }).catch((error: unknown) => error),
       ),
     );
     expect(
@@ -633,37 +384,14 @@ describe("Computer Use Unix socket bridge", () => {
       retryable: false,
       cause: expect.objectContaining({ code: "request_timeout" }),
     };
-    const pending = expect(bridge.status()).rejects.toMatchObject(terminal);
+    const pending = expect(bridge.accessStatus()).rejects.toMatchObject(terminal);
     const disconnected = new Promise((resolve) => bridge.onDisconnect(resolve));
-    await expect(bridge.status()).rejects.toMatchObject(terminal);
+    await expect(bridge.accessStatus()).rejects.toMatchObject(terminal);
     await pending;
     expect(await disconnected).toMatchObject(terminal);
-    await expect(bridge.cancel()).rejects.toMatchObject(terminal);
+    await expect(bridge.windows()).rejects.toMatchObject(terminal);
     expect(bridge.closed).toBe(true);
-    expect(existsSync(helper.stateDir)).toBe(false);
-  });
-
-  it("reports a socket disconnect even when the state path cannot be inspected", async () => {
-    const stateRoot = mkdtempSync(join(tempRoot, "rcu-cleanup-"));
-    const moved = `${stateRoot}-moved`;
-    cleanups.push(() => {
-      rmSync(stateRoot, { recursive: true, force: true });
-      rmSync(moved, { recursive: true, force: true });
-    });
-    const helper = mockHelper({ autoStatus: false });
-    const bridge = await helper.start({ stateRoot });
-    const next = helper.next("status");
-    const pending = expect(bridge.status()).rejects.toMatchObject({ code: "connection_closed" });
-    await next;
-    renameSync(stateRoot, moved);
-    writeFileSync(stateRoot, "");
-    expect(() => lstatSync(helper.stateDir, { throwIfNoEntry: false })).toThrow(/ENOTDIR/);
-    const disconnected = new Promise((resolve) => bridge.onDisconnect(resolve));
-    helper.disconnect();
-    await pending;
-    expect(await disconnected).toMatchObject({ code: "connection_closed" });
-    expect(bridge.closed).toBe(true);
-    expect(() => bridge.close()).not.toThrow();
+    await helper.closed();
   });
 
   it("discards late replies, never replays requests, and marks action timeouts as unknown", async () => {
@@ -679,7 +407,7 @@ describe("Computer Use Unix socket bridge", () => {
     });
     const actRequest = await nextAct;
     await actRejected;
-    helper.reply(actRequest, { binding, dispatched: true });
+    helper.reply(actRequest, { binding, dispatched: true, completedSteps: 1 });
 
     const nextObserve = helper.next("observe");
     const observe = bridge.observe(binding, { timeoutMs: 150 });
@@ -691,13 +419,526 @@ describe("Computer Use Unix socket bridge", () => {
     await observeRejected;
     helper.reply(observeRequest, observation);
 
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received.map(({ method }) => method)).toEqual([
       "hello",
       "act",
       "observe",
-      "status",
+      "access_status",
     ]);
+  });
+
+  it.each(["reply", "disconnect"])("keeps a timed-out host act pending until %s", async (end) => {
+    const helper = mockHelper();
+    const bridge = await helper.start();
+    const request = helper.next("act");
+    let timeout!: (error: ComputerUseError) => void;
+    const timedOut = new Promise<ComputerUseError>((resolve) => {
+      timeout = resolve;
+    });
+    let finished = false;
+    const act = bridge.act(action, { timeoutMs: 15, onTimeout: timeout }).finally(() => {
+      finished = true;
+    });
+    const frame = await request;
+    expect(await timedOut).toMatchObject({
+      code: "action_outcome_unknown",
+      cause: { code: "request_timeout" },
+    });
+    expect(finished).toBe(false);
+    if (end === "reply") {
+      helper.reply(frame, { binding, dispatched: true, completedSteps: 1 });
+      await expect(act).resolves.toMatchObject({ binding, dispatched: true });
+    } else {
+      helper.disconnect();
+      await expect(act).rejects.toMatchObject({ code: "action_outcome_unknown" });
+    }
+    expect(finished).toBe(true);
+  });
+
+  it("keeps an active call on the same connection when a queued call reports its timeout", async () => {
+    const helper = mockHelper({ autoStart: false });
+    const bridge = await helper.start();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const nextAct = helper.next("act");
+      const act = bridge.act(action, { timeoutMs: 45_000 }).catch((error: unknown) => error);
+      const running = await nextAct;
+      helper.started(running);
+      const nextWindows = helper.next("windows");
+      const windows = bridge
+        .windows(undefined, { timeoutMs: 1000 })
+        .catch((error: unknown) => error);
+      const queued = await nextWindows;
+      await rs.advanceTimersByTimeAsync(1001);
+      expect(bridge.closed).toBe(false);
+      helper.write(
+        encodeFrame({ v: 1, id: queued.id, ok: false, error: { code: "queue_timeout" } }),
+      );
+      expect(await windows).toMatchObject({ code: "queue_timeout" });
+      helper.reply(running, { binding, dispatched: true, completedSteps: 1 });
+      expect(await act).toMatchObject({ completedSteps: 1 });
+      expect(await bridge.accessStatus()).toEqual(access);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("preserves both connections when the shared worker answers within the total deadline", async () => {
+    const helper = mockHelper({ autoStart: false });
+    const first = await helper.start();
+    const bridge = await helper.start();
+    const timeout = rs.fn();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const nextAct = helper.next("act");
+      const longAct = first.act(action, { timeoutMs: 45_000, onTimeout: timeout });
+      const running = await nextAct;
+      helper.started(running);
+      await first.accessStatus();
+      const next = helper.next("windows");
+      const waiting = bridge.windows(undefined, { timeoutMs: 30_000, onTimeout: timeout });
+      const frame = await next;
+      await rs.advanceTimersByTimeAsync(20_000);
+      expect(bridge.closed).toBe(false);
+      expect(timeout).not.toHaveBeenCalled();
+      helper.reply(running, { binding, dispatched: true, completedSteps: 1 });
+      await expect(longAct).resolves.toMatchObject({ completedSteps: 1 });
+      helper.started(frame);
+      helper.reply(frame, { windows: [] });
+      await expect(waiting).resolves.toEqual({ windows: [] });
+
+      const queuedAct = helper.next("act");
+      const expired = expect(bridge.act(action, { onTimeout: timeout })).rejects.toMatchObject({
+        code: "queue_timeout",
+      });
+      helper.write(
+        encodeFrame({
+          v: 1,
+          id: (await queuedAct).id,
+          ok: false,
+          error: { code: "queue_timeout" },
+        }),
+      );
+      await expired;
+      expect(computerRefusal("queue_timeout")).toMatchObject({ error: { kind: "unavailable" } });
+      expect(await bridge.accessStatus()).toEqual(access);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it.each([
+    "observe",
+    "bind",
+    "unbind",
+    "windows",
+  ])("refuses a late %s behind another host's act and keeps its session", async (method) => {
+    const { helper, first, host, run, window, bind } = await hostsOnSharedWorker();
+    try {
+      const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
+      const nextPeerBind = helper.next("bind");
+      const peer = first.bind(4);
+      helper.reply(await nextPeerBind, { binding: peerBinding, window: { ...window, window: 4 } });
+      await peer;
+      const session = await bind(1, binding);
+      const witnessBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
+      const witness = await bind(3, witnessBinding);
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const nextAct = helper.next("act");
+      const busy = first.act({ ...action, binding: peerBinding }, { timeoutMs: 45_000 });
+      const running = await nextAct;
+      helper.started(running);
+      const next = helper.next(method);
+      const queued = run(
+        method,
+        method === "bind" ? { window: 2 } : method === "windows" ? {} : { session },
+      );
+      const frame = await next;
+      const queueWait = Number(frame.queueWaitMs);
+      const workerFree = 43_900;
+      if (queueWait <= workerFree) {
+        await rs.advanceTimersByTimeAsync(queueWait);
+        helper.write(
+          encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "queue_timeout" } }),
+        );
+        await queued;
+        await rs.advanceTimersByTimeAsync(workerFree - queueWait);
+      } else {
+        await rs.advanceTimersByTimeAsync(workerFree);
+      }
+      helper.reply(running, { binding: peerBinding, dispatched: true, completedSteps: 1 });
+      await busy;
+      if (queueWait > workerFree) {
+        helper.started(frame);
+        await rs.advanceTimersByTimeAsync(3_200);
+        const results: Record<string, JsonObject> = {
+          observe: observation,
+          bind: { binding, window: { ...window, window: 2 } },
+          unbind: { binding, released: true },
+          windows: { windows: [] },
+        };
+        helper.reply(frame, results[method]!);
+      }
+      expect(await queued).toMatchObject({ error: { kind: "unavailable", code: "queue_timeout" } });
+      const nextRead = helper.next("observe");
+      const read = run("observe", { session: witness });
+      helper.reply(await nextRead, { ...observation, binding: witnessBinding });
+      expect(await read).toMatchObject({ ok: true, result: { session: witness, tree } });
+    } finally {
+      host.disconnect();
+      rs.useRealTimers();
+    }
+  });
+
+  it("releases an idle window when another host finishes a 45-second act", async () => {
+    const { helper, first, host, run, bind, window } = await hostsOnSharedWorker();
+    const siblingBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
+    const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const nextPeerBind = helper.next("bind");
+      const peer = first.bind(3);
+      helper.reply(await nextPeerBind, { binding: peerBinding, window: { ...window, window: 3 } });
+      await peer;
+      const expired = await bind(1, binding);
+      await rs.advanceTimersByTimeAsync(179_999);
+      const sibling = await bind(2, siblingBinding);
+      const nextAct = helper.next("act");
+      const busy = first.act(
+        { ...action, binding: peerBinding },
+        { timeoutMs: 45_000, budgetMs: 45_000 },
+      );
+      const running = await nextAct;
+      helper.started(running);
+      const waiting = new Map<JsonObject, NodeJS.Timeout>();
+      const timeouts: number[] = [];
+      helper.on("unbind", (frame) => {
+        const wait = Number(frame.queueWaitMs);
+        waiting.set(
+          frame,
+          setTimeout(() => {
+            waiting.delete(frame);
+            timeouts.push(wait);
+            helper.write(
+              encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "queue_timeout" } }),
+            );
+          }, wait),
+        );
+      });
+      const nextRelease = helper.next("unbind");
+      await rs.advanceTimersByTimeAsync(1);
+      await nextRelease;
+      for (let second = 0; second < 44; second++) await rs.advanceTimersByTimeAsync(1000);
+      await rs.advanceTimersByTimeAsync(998);
+      helper.reply(running, { binding: peerBinding, dispatched: true, completedSteps: 1 });
+      expect(await busy).toMatchObject({ binding: peerBinding, completedSteps: 1 });
+      for (const [release, timer] of waiting) {
+        clearTimeout(timer);
+        helper.started(release);
+        helper.reply(release, { binding, released: true });
+      }
+      expect(timeouts).toEqual([]);
+      expect([...waiting.keys()].map(({ params }) => params)).toEqual([{ binding }]);
+      expect(await run("observe", { session: expired })).toMatchObject({
+        error: { code: "session_expired" },
+      });
+      const nextRead = helper.next("observe");
+      const read = run("observe", { session: sibling });
+      const frame = await nextRead;
+      expect(frame.params).toMatchObject({ binding: siblingBinding });
+      helper.reply(frame, { ...observation, binding: siblingBinding });
+      expect(await read).toMatchObject({ ok: true, result: { session: sibling, tree } });
+      expect(helper.received.filter(({ method }) => method === "unbind")).toHaveLength(1);
+      const peerRead = helper.next("observe");
+      const peerObservation = first.observe(peerBinding);
+      helper.reply(await peerRead, { ...observation, binding: peerBinding });
+      expect(await peerObservation).toMatchObject({ binding: peerBinding, tree });
+    } finally {
+      host.disconnect();
+      rs.useRealTimers();
+    }
+  });
+
+  it("bounds a started screenshot when capture waits outlast the queue reserve", async () => {
+    const helper = mockHelper({ autoStart: false });
+    const bridge = await helper.start();
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const next = helper.next("observe");
+      const read = bridge.observe(binding, {
+        screenshot: true,
+        timeoutMs: 45_000,
+        onTimeout: () => {},
+      });
+      const refused = expect(read).rejects.toMatchObject({ code: "request_timeout" });
+      const frame = await next;
+      const started = 41_900;
+      expect(Number(frame.queueWaitMs)).toBeGreaterThan(started);
+      await rs.advanceTimersByTimeAsync(started);
+      helper.started(frame);
+      await bridge.accessStatus();
+      // Two capture operations can each take up to three seconds.
+      const finish = Math.min(Number(frame.budgetMs ?? Infinity), started + 5_400);
+      await rs.advanceTimersByTimeAsync(finish - started);
+      if (!bridge.closed) {
+        helper.write(
+          encodeFrame({ v: 1, id: frame.id, ok: false, error: { code: "request_timeout" } }),
+        );
+      }
+      await refused;
+      expect(bridge.closed).toBe(false);
+      expect(await bridge.accessStatus()).toEqual(access);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("returns the host deadline through DeviceConnector when an act waits behind another host", async () => {
+    const helper = mockHelper({ autoStart: false, autoStatus: false });
+    const first = await helper.start();
+    const bridge = await helper.start({ includeAccess: true });
+    const host = new ComputerUseHost({
+      helperPath: "/mock/rome-computer-use",
+      available: () => true,
+      isOptedIn: () => true,
+      launch: async () => bridge,
+    });
+    const fetch = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ gatewayUrl: "wss://gateway.example" }));
+    const connector = new DeviceConnector({
+      credential: { cloudUrl: "https://cloud.example", token: "test" },
+      connect: (options) => {
+        queueMicrotask(() => options.onStatus?.("online"));
+        return {
+          send: ({ to, id, payload }) => {
+            const { action, args } = payload as ActionRequest;
+            const slot = host.prepare(action, instance, args)!;
+            void slot
+              .run()
+              .then(({ response }) => options.onMessage({ from: to, id, payload: response }))
+              .finally(slot.release);
+            return true;
+          },
+          sendFrame: () => false,
+          stop: () => {},
+        };
+      },
+    });
+    try {
+      const nextBind = helper.next("bind");
+      const bind = connector.run("mac", "computer.bind", { window: 1 });
+      helper.reply(await nextBind, {
+        binding,
+        window: {
+          window: 1,
+          appName: "Notes",
+          bundleName: "Notes",
+          bundleId: "com.apple.Notes",
+          title: "Notes",
+          bounds: [0, 0, 10, 10],
+        },
+      });
+      const bound = await bind;
+      if (!bound.ok) throw new Error(bound.error.code);
+      const { session } = bound.result as { session: string };
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const nextFirst = helper.next("act");
+      const busy = first.act(action, { timeoutMs: 45_000 });
+      const running = await nextFirst;
+      helper.started(running);
+      const next = helper.next("act");
+      const reply = rs.fn();
+      void connector.run("mac", "computer.act", { session, steps: action.steps }).then(reply);
+      const waiting = await next;
+      await rs.advanceTimersByTimeAsync(40_000);
+      helper.reply(running, { binding, dispatched: true, completedSteps: 1 });
+      await busy;
+      helper.started(waiting);
+      const nextSnapshot = helper.next("access_status");
+      const snapshot = bridge.accessStatus();
+      helper.reply(await nextSnapshot, access);
+      await snapshot;
+      await rs.advanceTimersByTimeAsync(6_999);
+      expect(reply).not.toHaveBeenCalled();
+      await rs.advanceTimersByTimeAsync(1);
+      expect(reply.mock.calls).toMatchObject([
+        [
+          {
+            error: { kind: "interrupted", code: "request_timeout" },
+          },
+        ],
+      ]);
+    } finally {
+      host.disconnect();
+      connector.stop();
+      fetch.mockRestore();
+      rs.useRealTimers();
+    }
+  });
+
+  it.each([
+    true,
+    false,
+  ])("disconnects a silent helper and releases later calls (started: %s)", async (autoStart) => {
+    const helper = mockHelper({ autoStatus: false, autoStart });
+    let bridge: ComputerUseBridge;
+    const launch = rs.fn(async (options: LaunchOptions) => {
+      bridge = await helper.start({ includeAccess: options.includeAccess });
+      return bridge;
+    });
+    const host = new ComputerUseHost({
+      helperPath: "/mock/rome-computer-use",
+      available: () => true,
+      isOptedIn: () => true,
+      launch,
+    });
+    async function run(method: string, params: JsonObject) {
+      const slot = host.prepare(method, instance, params)!;
+      try {
+        return (await slot.run()).response;
+      } finally {
+        slot.release();
+      }
+    }
+    try {
+      const nextBind = helper.next("bind");
+      const bound = run("computer.bind", { window: 1 });
+      helper.reply(await nextBind, {
+        binding,
+        window: {
+          window: 1,
+          appName: "Notes",
+          bundleName: "Notes",
+          bundleId: "com.apple.Notes",
+          title: "Notes",
+          bounds: [0, 0, 10, 10],
+        },
+      });
+      const session = ((await bound) as { result: { session: string } }).result.session;
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const nextAct = helper.next("act");
+      const act = run("computer.act", { session, steps: action.steps });
+      await nextAct;
+      // A round trip drains the execution notice before the test advances the host's clock.
+      const status = helper.next("access_status");
+      const snapshot = bridge!.accessStatus();
+      helper.reply(await status, access);
+      await snapshot;
+      const queued = run("computer.windows", {});
+      await rs.advanceTimersByTimeAsync(3_000);
+      const observe = run("computer.observe", { session });
+      await rs.advanceTimersByTimeAsync(42_000);
+      expect(await queued).toMatchObject({ error: { code: "request_timeout" } });
+      expect(helper.received.some(({ method }) => method === "windows")).toBe(false);
+      expect(helper.open).toBe(true);
+      await rs.advanceTimersByTimeAsync(2_000);
+      expect(await act).toMatchObject({
+        error: {
+          kind: "interrupted",
+          code: "request_timeout",
+          details: { code: "request_timeout" },
+        },
+      });
+      expect(await observe).toMatchObject({ error: { kind: "stale", code: "session_expired" } });
+      // Only this host's connection closes. The shared helper ends its sessions, not itself.
+      await helper.closed();
+      expect(await run("computer.observe", { session })).toMatchObject({
+        error: { kind: "stale" },
+      });
+      expect(
+        helper.received.filter(({ method }) => method === "act" || method === "observe"),
+      ).toHaveLength(1);
+      expect(launch).toHaveBeenCalledTimes(1);
+    } finally {
+      rs.useRealTimers();
+      host.disconnect();
+    }
+  });
+
+  it.each([
+    {
+      ending: "sends its local stop notice during an act",
+      kind: "interrupted",
+      code: "session_stopped",
+      method: "act",
+      end: () => encodeFrame({ v: 1, id: null, ok: false, error: { code: "session_stopped" } }),
+    },
+    {
+      ending: "exits partway through a screenshot reply",
+      kind: "interrupted",
+      code: "connection_closed",
+      method: "observe",
+      end: (id: unknown) => {
+        const png = Buffer.alloc(33);
+        Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png);
+        png.writeUInt32BE(1, 16);
+        png.writeUInt32BE(1, 20);
+        const screenshot = { mimeType: "image/png", width: 1, height: 1, bytes: png.length };
+        const frame = encodeFrame(
+          { v: 1, id, ok: true, result: { ...observation, screenshot } },
+          png,
+        );
+        return frame.subarray(0, frame.length - 10);
+      },
+    },
+    {
+      ending: "sends a complete malformed frame",
+      kind: "unavailable",
+      code: "invalid_frame",
+      method: "observe",
+      end: () => {
+        const json = Buffer.from("{not json}");
+        const header = Buffer.alloc(8);
+        header.writeUInt32BE(json.length, 0);
+        return Buffer.concat([header, json]);
+      },
+    },
+  ] as const)("answers $kind when the helper $ending, then stale", async ({
+    kind,
+    code,
+    method,
+    end,
+  }) => {
+    const helper = mockHelper();
+    const host = new ComputerUseHost({
+      helperPath: "/mock/rome-computer-use",
+      available: () => true,
+      isOptedIn: () => true,
+      launch: (options) => helper.start({ includeAccess: options.includeAccess }),
+    });
+    cleanups.push(() => host.disconnect());
+    async function run(operation: string, params: JsonObject, body?: Uint8Array) {
+      const slot = host.prepare(operation, instance, params, body)!;
+      try {
+        return (await slot.run()).response;
+      } finally {
+        slot.release();
+      }
+    }
+    const nextBind = helper.next("bind");
+    const bound = run("computer.bind", { window: 1 });
+    helper.reply(await nextBind, {
+      binding,
+      window: {
+        window: 1,
+        appName: "Notes",
+        bundleName: "Notes",
+        bundleId: "com.apple.Notes",
+        title: "Notes",
+        bounds: [0, 0, 10, 10],
+      },
+    });
+    const session = ((await bound) as { result: { session: string } }).result.session;
+    const next = helper.next(method);
+    const running =
+      method === "act"
+        ? run("computer.act", { session, steps: action.steps })
+        : run("computer.observe", { session, screenshot: true }, new Uint8Array());
+    helper.end(end((await next).id));
+    expect(await running).toMatchObject({ ok: false, error: { kind, code, details: { code } } });
+    expect(await run("computer.observe", { session })).toMatchObject({ error: { kind: "stale" } });
   });
 
   it("aborts independently before or after writing without replaying the action", async () => {
@@ -716,17 +957,17 @@ describe("Computer Use Unix socket bridge", () => {
     const request = await next;
     controller.abort();
     await rejected;
-    helper.reply(request, { binding, dispatched: true });
-    expect(await bridge.status()).toEqual({ instance, stop: "running" });
+    helper.reply(request, { binding, dispatched: true, completedSteps: 1 });
+    expect(await bridge.accessStatus()).toEqual(access);
     expect(helper.received.filter(({ method }) => method === "act")).toHaveLength(1);
   });
 
-  it("rejects every pending request on EOF and cleans up before notifying listeners", async () => {
+  it("rejects every pending request on EOF and closes before notifying listeners", async () => {
     const helper = mockHelper();
     const bridge = await helper.start();
     const disconnected = new Promise<string>((resolve) =>
       bridge.onDisconnect((error) => {
-        expect(existsSync(helper.stateDir)).toBe(false);
+        expect(bridge.closed).toBe(true);
         resolve(error.code);
       }),
     );
@@ -743,14 +984,14 @@ describe("Computer Use Unix socket bridge", () => {
     await Promise.all([observe, act]);
     expect(await disconnected).toBe("connection_closed");
     expect(bridge.closed).toBe(true);
-    await expect(bridge.cancel()).rejects.toMatchObject({ code: "connection_closed" });
+    await expect(bridge.windows()).rejects.toMatchObject({ code: "connection_closed" });
   });
 
-  it("fails closed on a binary announcement for a status reply before reading its body", async () => {
+  it("fails closed on a binary announcement for an access reply before reading its body", async () => {
     const helper = mockHelper({ autoStatus: false });
     const bridge = await helper.start();
-    const next = helper.next("status");
-    const status = expect(bridge.status()).rejects.toMatchObject({ code: "invalid_frame" });
+    const next = helper.next("access_status");
+    const status = expect(bridge.accessStatus()).rejects.toMatchObject({ code: "invalid_frame" });
     const request = await next;
     const json = Buffer.from(
       JSON.stringify({
@@ -758,8 +999,7 @@ describe("Computer Use Unix socket bridge", () => {
         id: request.id,
         ok: true,
         result: {
-          instance,
-          stop: "running",
+          ...access,
           screenshot: { mimeType: "image/png", width: 1, height: 1, bytes: 33 },
         },
       }),
@@ -770,234 +1010,6 @@ describe("Computer Use Unix socket bridge", () => {
     helper.write(Buffer.concat([header, json]));
     await status;
     expect(bridge.closed).toBe(true);
-    expect(existsSync(helper.stateDir)).toBe(false);
+    await helper.closed();
   });
 });
-
-const canBuildNative =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  spawnSync("/usr/bin/xcrun", ["--find", "swiftc"], { stdio: "ignore" }).status === 0;
-
-it.skipIf(!canBuildNative)(
-  "authenticates the macOS helper with session consent and an Ed25519 controller",
-  async () => {
-    const root = mkdtempSync(join(tempRoot, "rcu-swift-"));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const appPath = join(root, "Rome Computer Use.app");
-    const script = fileURLToPath(new URL("../../scripts/computer-use.swift", import.meta.url));
-    execFileSync("/usr/bin/swift", [script, "build", "--self-test-build", "--app", appPath], {
-      timeout: 240_000,
-    });
-
-    await expect(ComputerUseBridge.launch({ appPath })).rejects.toMatchObject({
-      code: "invalid_helper_bundle",
-    });
-
-    const certificates: Record<string, string> = JSON.parse(
-      readFileSync(
-        new URL("../../native/fixtures/cloud-certificates.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    // RFC 8032 test vector 1 is the controller key named in the fixture certificates.
-    const privateKey = createPrivateKey({
-      key: Buffer.from(
-        "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
-        "hex",
-      ),
-      format: "der",
-      type: "pkcs8",
-    });
-    const cloud = {
-      nodeId: "target-node",
-      peerId: instance.toLowerCase(),
-      scope: "remote" as const,
-      label: "Requester claim",
-      publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
-      certificateChain: [certificates.chained, certificates.intermediate],
-      sign: (payload: Buffer) => sign(null, payload, privateKey),
-    };
-    let stateDir = "";
-    let helperExit: Promise<unknown[]> | undefined;
-    let trustFixtureRoots = false;
-    const launch = (controller?: LaunchOptions["controller"], options?: LaunchOptions) =>
-      ComputerUseBridge.launch({
-        appPath,
-        ...options,
-        controller,
-        includeAccess: true,
-        locale: "ja-JP",
-        verifyBundle: () => {},
-        launcher: (launch) => {
-          stateDir = launch.stateDir;
-          const child = spawn(
-            "/bin/sh",
-            [
-              "-c",
-              '"$@" & server=$!; wait "$server"',
-              "rome-native-test",
-              join(appPath, "Contents/MacOS/RomeComputerUse"),
-              "--self-test-server",
-              stateDir,
-              "allow",
-              ...(trustFixtureRoots ? ["--trust-fixture-roots"] : []),
-            ],
-            { stdio: ["ignore", "ignore", "pipe"] },
-          );
-          helperExit = once(child, "exit");
-          child.stderr?.on("data", (data) => process.stderr.write(data));
-        },
-      });
-    await expect(launch(cloud)).rejects.toMatchObject({ code: "invalid_certificate" });
-    expect(existsSync(stateDir)).toBe(false);
-    await helperExit;
-    trustFixtureRoots = true;
-    for (const controller of [undefined, testController(), cloud]) {
-      const bridge = await launch(controller);
-      expect(bridge.verifiedOrigin).toBe(controller === cloud ? "rome_cloud" : undefined);
-      cleanups.push(() => bridge.close());
-      expect(bridge.helperPid).toBeGreaterThan(0);
-      expect(bridge.initialAccess).toEqual({ status: "authorized", revision: 1 });
-      expect(await bridge.accessStatus()).toEqual(bridge.initialAccess);
-      expect(await bridge.openPermissionGuide()).toEqual({ status: "authorized", revision: 1 });
-      expect(existsSync(join(stateDir, "bootstrap.json"))).toBe(false);
-      expect(await bridge.status()).toEqual({ instance: bridge.instanceId, stop: "running" });
-      await expect(bridge.windows()).rejects.toMatchObject({
-        code: "desktop_disabled",
-        retryable: false,
-      });
-      expect(await bridge.cancel()).toEqual({ stop: "stop_confirmed", reason: "session_stopped" });
-      bridge.close();
-      expect(existsSync(stateDir)).toBe(false);
-      expect(await helperExit).toEqual([0, null]);
-    }
-    for (const certificateChain of [
-      ["AAAA"],
-      [certificates.expired],
-      [certificates.longLived],
-      [certificates.foreignLeaf, certificates.foreignRoot],
-    ]) {
-      await expect(launch({ ...cloud, certificateChain })).rejects.toMatchObject({
-        code: "invalid_certificate",
-      });
-      expect(existsSync(stateDir)).toBe(false);
-      await helperExit;
-    }
-    await expect(
-      launch({
-        ...testController(),
-        nodeId: cloud.nodeId,
-        peerId: cloud.peerId,
-        certificateChain: cloud.certificateChain,
-      }),
-    ).rejects.toMatchObject({ code: "invalid_certificate" });
-    await helperExit;
-    await expect(
-      launch({
-        ...cloud,
-        sign: (payload) =>
-          cloud.sign(
-            Buffer.from(
-              payload.toString().split("\n").slice(0, 8).join("\n").replace("-v2", "-v1"),
-            ),
-          ),
-      }),
-    ).rejects.toMatchObject({ code: "auth_failed" });
-    await helperExit;
-
-    rs.stubEnv("HOME", root);
-    cleanups.push(() => rs.unstubAllEnvs());
-    const host = new ComputerUseHost({
-      deviceId: () => cloud.nodeId,
-      isOptedIn: () => true,
-      setOptedIn: () => {},
-      discover: async () => appPath,
-      launch: (options) => launch(options.controller, options),
-    });
-    cleanups.push(() => host.disconnect());
-    async function call(action: string, args: unknown) {
-      const operation = host.prepare(action, instance, args)!;
-      try {
-        return (await operation.run()).response;
-      } finally {
-        operation.release();
-      }
-    }
-    const chat = { scope: { scopeId: "chat:design", chatName: "Design" } };
-    for (const [certificateChain, context] of [
-      [undefined, {}],
-      [cloud.certificateChain, {}],
-      [cloud.certificateChain, chat],
-    ] as const) {
-      const controller = { publicKey: cloud.publicKey, certificateChain };
-      const first = await call("computer.request_access", { controller, ...context });
-      if (!first.ok) throw new Error(first.error.code);
-      const challenge = first.result as AuthorizationChallenge & {
-        challengeId: string;
-        hostPid: number;
-        requestId: string;
-        requestToken?: string;
-      };
-      expect(challenge.authVersion).toBe(certificateChain ? 2 : 1);
-      if (certificateChain)
-        expect(challenge).toMatchObject({ nodeId: cloud.nodeId, peerId: cloud.peerId });
-      const payload = authorizationPayload(challenge, challenge.hostPid, {
-        ...controller,
-        scope: "remote",
-        ...(certificateChain && { nodeId: cloud.nodeId, peerId: cloud.peerId }),
-      });
-      const credentials =
-        "scope" in context
-          ? { ...context, requestId: challenge.requestId, requestToken: challenge.requestToken }
-          : {};
-      if ("scope" in context) {
-        expect(challenge.requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-        expect(
-          await call("computer.request_access", {
-            ...context,
-            challengeId: challenge.challengeId,
-            signature: "wrong",
-          }),
-        ).toMatchObject({ error: { code: "not_found" } });
-      }
-      const second = await call("computer.request_access", {
-        ...credentials,
-        challengeId: challenge.challengeId,
-        signature: cloud.sign(payload).toString("base64"),
-      });
-      expect(second).toMatchObject({ result: { status: "pending_consent" } });
-      if (second.ok) expect(second.result).not.toHaveProperty("requestToken");
-      await expect
-        .poll(() => call("computer.status", credentials))
-        .toMatchObject({
-          result: {
-            status: "authorized",
-            ...(certificateChain && { verifiedOrigin: "rome_cloud" }),
-            ...("scope" in context && { grantToken: expect.any(String) }),
-          },
-        });
-      host.disconnect();
-      await helperExit;
-    }
-    const unsigned = await call("computer.request_access", chat);
-    if (!unsigned.ok) throw new Error(unsigned.error.code);
-    const { requestId, requestToken } = unsigned.result as {
-      requestId: string;
-      requestToken: string;
-    };
-    expect(requestToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    await expect
-      .poll(() => call("computer.status", { ...chat, requestId, requestToken }))
-      .toMatchObject({
-        result: {
-          status: "authorized",
-          grantToken: expect.any(String),
-          expiresAt: expect.any(Number),
-        },
-      });
-    host.disconnect();
-    await helperExit;
-  },
-  270_000,
-);

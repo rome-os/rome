@@ -1,200 +1,137 @@
-import { Check, Copy, Plus } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowUpRight, Plus } from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  AndroidIcon,
+  AppleIcon,
+  LinuxIcon,
+  WindowsIcon,
+} from "@/components/brand-icons/platform-icons";
 import { SettingsGroup } from "@/components/settings-group";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useCopyFeedback } from "@/hooks/use-copy-feedback";
+import { cn } from "@/lib/utils";
 
-const setupMethods = ["desktop", "cli", "container"] as const;
-type SetupMethod = (typeof setupMethods)[number];
+const DOWNLOAD_URL = "https://romeos.cc/download";
+const ROME_NODE_DOCS_URL = "https://romeos.cc/docs/rome/rome-node";
 
-const CONTAINER_DOCS_URL =
-  "https://github.com/rome-os/rome/blob/main/docs/rome-node.md#run-rome-node-with-docker";
+interface Platform {
+  /** A brand name, the same in every language. */
+  name: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  /** Where linking a device of this platform starts. Null while Rome has no way yet. */
+  href: string | null;
+}
 
-export const ROME_NODE_DOCKER_COMPOSE = `services:
-  rome-node:
-    image: ghcr.io/rome-os/rome-node:latest
-    # container_name: rome-node
-    restart: unless-stopped
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    ports:
-      - "127.0.0.1:4310:4310"
-      # For LAN or NAS access, replace the line above and set ROME_NODE_UI_PASSWORD:
-      # - "<LAN-IP>:4310:4310"
-    # Optional environment variables:
-    # environment:
-    #   ROME_NODE_UI_PASSWORD: "your-custom-password"
-    #   ROME_NODE_NAME: "My Container"
-    #   TZ: "UTC"
-    volumes:
-      - rome-node:/var/lib/rome-node
-      # Optional: mount a host directory into the container.
-      # - ./workspace:/home/node/workspace
-volumes:
-  rome-node: {}`;
+const platforms: Platform[] = [
+  { name: "macOS", icon: AppleIcon, href: DOWNLOAD_URL },
+  { name: "iOS", icon: AppleIcon, href: DOWNLOAD_URL },
+  { name: "Linux", icon: LinuxIcon, href: ROME_NODE_DOCS_URL },
+  { name: "Windows", icon: WindowsIcon, href: null },
+  { name: "Android", icon: AndroidIcon, href: null },
+];
 
-function ContainerConnectionGuide() {
+function PlatformCard({ platform }: { platform: Platform }) {
   const { t } = useTranslation("settings", { keyPrefix: "devices.setup" });
-  const { copiedText, copy } = useCopyFeedback();
-  const [copyRefused, setCopyRefused] = useState(false);
-  const copied = copiedText === ROME_NODE_DOCKER_COMPOSE;
-
-  async function handleCopy() {
-    setCopyRefused(!(await copy(ROME_NODE_DOCKER_COMPOSE)));
-  }
-
-  return (
+  const Icon = platform.icon;
+  const body = (
     <>
-      <p className="text-ui text-muted-foreground">{t("containerHelp")}</p>
-      <pre className="select-text overflow-x-auto rounded-8 bg-muted p-4 font-mono text-aux text-foreground">
-        <code>{ROME_NODE_DOCKER_COMPOSE}</code>
-      </pre>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void handleCopy()}>
-          {copied ? (
-            <Check data-icon="inline-start" aria-hidden className="text-success-fg" />
-          ) : (
-            <Copy data-icon="inline-start" aria-hidden />
-          )}
-          {copied ? t("copiedCompose") : t("copyCompose")}
-        </Button>
-        <Button variant="outline" size="sm" asChild>
-          <a href={CONTAINER_DOCS_URL} target="_blank" rel="noopener noreferrer">
-            {t("containerInstructions")}
-          </a>
-        </Button>
-      </div>
-      {copyRefused && (
-        <p role="alert" className="text-aux text-destructive-fg">
-          {t("copyComposeRefused")}
-        </p>
+      <span
+        aria-hidden
+        className={cn(
+          "inline-flex size-9 shrink-0 items-center justify-center rounded-8 border border-border bg-surface-muted text-foreground",
+          !platform.href && "opacity-50",
+        )}
+      >
+        <Icon className="size-4" />
+      </span>
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate text-ui",
+          platform.href ? "text-foreground" : "text-muted-foreground",
+        )}
+      >
+        {platform.name}
+      </span>
+      {platform.href ? (
+        <ArrowUpRight aria-hidden className="size-4 text-muted-foreground" />
+      ) : (
+        <span className="text-aux text-muted-foreground">{t("comingSoon")}</span>
       )}
     </>
   );
-}
-
-function DeviceConnectionContent({ method }: { method: SetupMethod }) {
-  const { t } = useTranslation("settings", { keyPrefix: "devices.setup" });
-  if (method === "desktop") {
-    return (
-      <>
-        <p className="text-ui text-muted-foreground">{t("desktopHelp")}</p>
-        <Button variant="outline" size="sm" asChild>
-          <a href="https://romeos.cc/download" target="_blank" rel="noopener noreferrer">
-            {t("desktopDownload")}
-          </a>
-        </Button>
-      </>
-    );
-  }
-
-  if (method === "container") {
-    return <ContainerConnectionGuide />;
-  }
-
   return (
-    <>
-      <p className="text-ui text-muted-foreground">{t("commandHelp")}</p>
-      <pre className="overflow-x-auto rounded-8 bg-muted p-4 font-mono text-ui">
-        <code>rome-node connect</code>
-      </pre>
-      <p className="text-ui text-muted-foreground">{t("access")}</p>
-      <Button variant="outline" size="sm" asChild>
+    <Card className="gap-0 overflow-hidden py-0">
+      {platform.href ? (
         <a
-          href="https://github.com/rome-os/rome/blob/main/packages/rome-node-cli/README.md"
+          href={platform.href}
           target="_blank"
           rel="noopener noreferrer"
+          className="flex items-center gap-3 p-3 outline-none outline-1 -outline-offset-1 outline-transparent transition-colors hover:bg-surface-hover focus-visible:outline-solid focus-visible:outline-ring/50"
         >
-          {t("instructions")}
+          {body}
         </a>
-      </Button>
-    </>
+      ) : (
+        <div aria-disabled className="flex items-center gap-3 p-3">
+          {body}
+        </div>
+      )}
+    </Card>
   );
 }
 
+/** One card per platform, in the device cards' grid, while no device is linked. */
 export function DeviceConnectionCards() {
   const { t } = useTranslation("settings", { keyPrefix: "devices.setup" });
   return (
     <SettingsGroup title={t("title")} titleId="connect-device-title">
-      <div className="flex flex-col gap-3">
-        {setupMethods.map((method) => (
-          <Card key={method}>
-            <CardHeader>
-              <CardTitle>{t(`methods.${method}`)}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <DeviceConnectionContent method={method} />
-            </CardContent>
-          </Card>
+      <ul className="grid gap-2 @xl:grid-cols-2 @6xl:grid-cols-3">
+        {platforms.map((platform) => (
+          <li key={platform.name} className="grid">
+            <PlatformCard platform={platform} />
+          </li>
         ))}
-      </div>
+      </ul>
     </SettingsGroup>
   );
 }
 
+/** Link device opens the platforms. Each one that Rome supports opens its page in a new tab. */
 export function LinkDeviceMenu() {
-  const { t } = useTranslation("settings");
-  const [method, setMethod] = useState<SetupMethod | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const openingGuide = useRef(false);
-  const close = () => setMethod(null);
+  const { t } = useTranslation("settings", { keyPrefix: "devices.setup" });
   return (
-    <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button ref={trigger} size="sm">
-            <Plus data-icon="inline-start" aria-hidden />
-            {t("devices.setup.linkDevice")}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          onCloseAutoFocus={(event) => {
-            if (openingGuide.current) event.preventDefault();
-            openingGuide.current = false;
-          }}
-        >
-          {setupMethods.map((choice) => (
-            <DropdownMenuItem
-              key={choice}
-              onSelect={() => {
-                openingGuide.current = true;
-                setMethod(choice);
-              }}
-            >
-              {t(`devices.setup.methods.${choice}`)}
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm">
+          <Plus data-icon="inline-start" aria-hidden />
+          {t("linkDevice")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        {platforms.map(({ name, icon: Icon, href }) =>
+          href ? (
+            <DropdownMenuItem key={name} asChild>
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                <Icon />
+                <span className="flex-1">{name}</span>
+                <ArrowUpRight aria-hidden className="text-muted-foreground" />
+              </a>
             </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog
-        open={method !== null}
-        onClose={close}
-        aria-describedby={undefined}
-        className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col"
-        {...{
-          onCloseAutoFocus: (event: Event) => {
-            event.preventDefault();
-            trigger.current?.focus();
-          },
-        }}
-      >
-        <DialogHeader onClose={close} closeLabel={t("common.close")}>
-          <DialogTitle>{method && t(`devices.setup.methods.${method}`)}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="min-h-0 space-y-4">
-          {method && <DeviceConnectionContent method={method} />}
-        </DialogBody>
-      </Dialog>
-    </>
+          ) : (
+            <DropdownMenuItem key={name} disabled>
+              <Icon />
+              <span className="flex-1">{name}</span>
+              <span className="text-aux">{t("comingSoon")}</span>
+            </DropdownMenuItem>
+          ),
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

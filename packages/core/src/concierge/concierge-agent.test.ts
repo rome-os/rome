@@ -55,7 +55,6 @@ describe("the Concierge agent", () => {
       expect.arrayContaining([
         "system:read_devices",
         "system:run_on_device",
-        "system:use_computer",
         "core:device_describe",
         "core:device_run",
       ]),
@@ -96,13 +95,49 @@ describe("the Concierge agent", () => {
       "- a failure;",
       "- a departure from what they asked;",
       "your reading, when you interpreted their words or answered a task for them",
-      "- one line when you record something in a chat's instructions.",
+      "- one line when you record something in a chat's instructions;",
+      "- one line with the task's link when you pass their message on to a task that already exists with `chat_send`;",
+      "- a wait they cannot see the length of: once, in one line with the task's link, what it waits for and about how long.",
+      "the line that passes a message on to a task is the reply to that message",
       "Everything else stays silent: progress, plans, milestones, confirmations, what you are about to do",
       "Where a reply is due and none of these applies, react",
     ])
       expect(master).toContain(text);
     expect(prompt.indexOf("## What reaches the guardian")).toBeLessThan(
       prompt.indexOf("## Principles"),
+    );
+  });
+
+  it("states the wait rule once, in the master list, and puts chat_send's waits in the line that passes the message on", () => {
+    expect(prompt.match(/a wait they cannot see the length of/g)).toHaveLength(1);
+    expect(prompt).not.toContain("`waiting:`");
+    expect(section("## Each message")).toContain(
+      "When `chat_send` answers `waits`, the same line says what the task waits on and about how long.",
+    );
+  });
+
+  it("answers a message passed on to an existing task with one line that links the task", () => {
+    const each = section("## Each message");
+    expect(each).toContain(
+      "After `chat_send` passed it on to a task that already exists, answer it with one short line with that task's link (see Tasks)",
+    );
+    expect(each).toContain("Rome still marks their message as being worked on until the result");
+    expect(each).not.toContain("send nothing");
+    const passOn = line("- The message that says you passed their message on to a task");
+    for (const text of [
+      "is that task's link in one short, natural sentence, in the tone of a start line",
+      "It adds only what the task waits on when `chat_send` answers `waits`, and your reading",
+      "Never restate their message or say what the task will do with it",
+      "One message passed on to several tasks gets one line with each task's link",
+      "A `chat_send` of your own, such as sending a result back or answering a task's question for them, follows its own rule",
+    ])
+      expect(passOn).toContain(text);
+    expect(line("- Name a task only with its link")).toContain(
+      "from `chat_start`, `chat_send` or `chat_list`",
+    );
+    // A turn that only passes a message on is not a turn that only changes a task.
+    expect(section("## Each message")).toContain(
+      "A turn that only changes a task with `chat_update` sends nothing.",
     );
   });
 
@@ -132,10 +167,7 @@ describe("the Concierge agent", () => {
     const each = section("## Each message");
     expect(each).toContain("Handle each guardian message in exactly one of three ways:");
     expect(each).toContain(
-      "After `chat_send` that passed their words on as they said them, send nothing: Rome marks their message as being worked on",
-    );
-    expect(each).toContain(
-      "When you interpreted or reworded what they said, add one short line with your reading",
+      "When you interpreted or reworded what they said, the same line carries your reading",
     );
     expect(each).toContain("👍 for a plain yes or an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
@@ -270,16 +302,20 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("writes a task's brief as the guardian's own request, and splits only independent parts", () => {
+  it("writes a task's brief as the request plus only what the task lacks, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "Write the brief the way the guardian would ask someone who has not seen it: in their voice and language, so it stands on its own",
-      "Keep their numbers and their must and never words as they said them",
-      "resolve what they point to",
-      "add only what this conversation settled",
-      "The task reads memory and the chat's instructions itself",
+      "It already has memory, this chat's instructions, the Charter and its own rules for doing and reporting work, but not this conversation",
+      "Write the guardian's request once, in their language, keeping their scope, numbers and must and never words as they said them",
+      "Add only what this conversation settled that the task cannot find itself",
+      "the paths of files they attached",
+      "Never repeat what the task already has, and leave to it how to do the work and how to answer, unless the guardian asked for a method or sequence",
+      "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);
+    // Asking has one rule, in Principles; the brief adds no second one.
+    expect(start).not.toContain("clarify");
+    expect(start).not.toContain("faithful, self-contained");
     expect(start).not.toContain("with every detail it needs");
     // One principle, not a list of don'ts.
     for (const gone of ["Write no labels", "in the third person", "no fact from memory"])

@@ -164,8 +164,8 @@ describe("ChatImage", () => {
     ],
     [
       "keeps a width already asked for",
-      "/api/projects/asset/a.png?path=projects%2Fa.png&w=600",
-      "w=600",
+      "/api/projects/asset/a.png?path=projects%2Fa.png&w=320",
+      "w=320",
     ],
   ])("%s", (_name, src, tail) => {
     render(<Message text={`![A](${src})`} />);

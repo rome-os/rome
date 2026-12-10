@@ -1,0 +1,34 @@
+name: Desktop native helper
+
+# Builds the Computer Use helper of the Mac app and runs its native tests, plus the
+# check that a Node parent reaches it on descriptor 3 as the app does.
+on:
+  pull_request:
+    paths:
+      - packages/desktop/swift/computer-use/**
+      - packages/desktop/scripts/build-computer-use.mjs
+      - packages/desktop/scripts/test-computer-use.mjs
+      - .github/workflows/desktop-native.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/desktop/swift/computer-use/**
+      - packages/desktop/scripts/build-computer-use.mjs
+      - packages/desktop/scripts/test-computer-use.mjs
+      - .github/workflows/desktop-native.yml
+
+permissions:
+  contents: read
+
+jobs:
+  computer-use:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 24
+      - run: node packages/desktop/scripts/test-computer-use.mjs

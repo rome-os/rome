@@ -1,11 +1,14 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
+const warn = rs.hoisted(() => rs.fn());
+rs.mock("./logger", () => ({ createLogger: () => ({ warn }) }));
+
 const store = rs.hoisted(() => new Map<string, string>());
 
 rs.mock("electron", () => ({
   ipcMain: { handle: rs.fn() },
-  BrowserWindow: class {},
-  dialog: {},
+  BrowserWindow: { fromWebContents: rs.fn() },
+  dialog: { showMessageBox: rs.fn() },
   app: { getVersion: () => "0.0.0", isPackaged: false },
   shell: {},
 }));
@@ -36,7 +39,7 @@ rs.mock("./db/database", () => ({
 }));
 rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
-import { ipcMain } from "electron";
+import { BrowserWindow, dialog, ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
 import {
   desktopSettings,
@@ -46,6 +49,16 @@ import {
 } from "./ipc";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
+
+it("keeps remote execution off and logs an invalid device.enabled setting", () => {
+  store.set("device.enabled", "invalid");
+  try {
+    expect(readDeviceEnabled()).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("device.enabled"));
+  } finally {
+    store.delete("device.enabled");
+  }
+});
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -89,7 +102,75 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
 
 const from = (url: string, parent: unknown = null) => ({ senderFrame: { url, parent } });
 
-const macSetupKey = "onboarding.macSetup";
+describe("Computer use confirmation", () => {
+  it.each([
+    { response: 0, confirm: false },
+    { response: 1, confirm: true },
+  ])("requires an explicit local confirmation for an instance request (confirm=$confirm)", async ({
+    response,
+    confirm,
+  }) => {
+    store.set("device.enabled", "false");
+    const { device, handlers } = register();
+    const sender = {};
+    const window = {} as BrowserWindow;
+    rs.mocked(BrowserWindow.fromWebContents).mockReturnValueOnce(window);
+    rs.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response, checkboxChecked: false });
+    const result = await handlers.get("device:setEnabled")!({ ...from(ORIGIN), sender }, true);
+    expect(BrowserWindow.fromWebContents).toHaveBeenCalledWith(sender);
+    expect(dialog.showMessageBox).toHaveBeenCalledWith(
+      window,
+      expect.objectContaining({
+        message: expect.stringMatching(/let Rome use this Mac/i),
+        buttons: ["Cancel", "Turn On"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    if (confirm) expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(true);
+    else {
+      expect(device.setEnabled).not.toHaveBeenCalled();
+      expect(result).toEqual(status);
+    }
+  });
+
+  it("asks once while a prompt is open and not at all while the switch is on", async () => {
+    rs.mocked(dialog.showMessageBox).mockClear();
+    store.set("device.enabled", "false");
+    const { device, handlers } = register();
+    let answer!: (value: { response: number; checkboxChecked: boolean }) => void;
+    rs.mocked(dialog.showMessageBox).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = handlers.get("device:setEnabled")!(from(ORIGIN), true);
+    await expect(handlers.get("device:setEnabled")!(from(ORIGIN), true)).resolves.toEqual(status);
+    answer({ response: 0, checkboxChecked: false });
+    await first;
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(device.setEnabled).not.toHaveBeenCalled();
+
+    store.set("device.enabled", "true");
+    rs.mocked(dialog.showMessageBox).mockClear();
+    await expect(handlers.get("device:setEnabled")!(from(ORIGIN), true)).resolves.toEqual(status);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    store.delete("device.enabled");
+  });
+
+  it.each([
+    { url: "file:///Rome.app/settings.html", enabled: true },
+    { url: ORIGIN, enabled: false },
+  ])("applies $enabled from $url without a dialog", async ({ url, enabled }) => {
+    rs.mocked(dialog.showMessageBox).mockClear();
+    const { device, handlers } = register();
+    await handlers.get("device:setEnabled")!(from(url), enabled);
+    expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(enabled);
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
+const macSetupKey = "onboarding.thisMac";
 const signInFrame = (url: string) => {
   const senderFrame = { url };
   return { sender: { mainFrame: senderFrame }, senderFrame };
@@ -106,88 +187,40 @@ function registerSignIn(signIn: () => Promise<void>, cancelSignIn = () => {}) {
   } as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
   return {
     onboarding,
-    ...register({
-      cloudAccount,
-      welcomeSignedIn: onboarding.signedInFromWelcome,
-      signOut: async () => onboarding.signedOut(),
-    }),
+    ...register({ cloudAccount, signOut: async () => onboarding.signedOut() }),
   };
 }
 
-it("persists setup before starting the runtime after browser approval and a welcome frame reload", async () => {
-  let approve!: () => void;
-  const { handlers, ensureReady } = registerSignIn(
-    () =>
-      new Promise<void>((resolve) => {
-        approve = resolve;
-      }),
-  );
-  const event = signInFrame(ONBOARDING_URL);
-  const signingIn = handlers.get("cloud:signIn")!(event);
-  expect(store.has(macSetupKey)).toBe(false);
-  expect(ensureReady).not.toHaveBeenCalled();
-  event.sender.mainFrame = { ...event.senderFrame };
-  let pendingAtStart: string | undefined;
-  ensureReady.mockImplementationOnce(async () => {
-    pendingAtStart = store.get(macSetupKey);
+it.each([
+  ONBOARDING_URL,
+  "file:///Rome.app/settings.html",
+])("moves the guide on after a sign-in from %s", async (url) => {
+  const { handlers, ensureReady, device } = registerSignIn(async () => {});
+  await expect(handlers.get("cloud:signIn")!(signInFrame(url))).resolves.toMatchObject({
+    signedIn: true,
   });
-  approve();
-  await signingIn;
+  expect(device.start).toHaveBeenCalledTimes(1);
   expect(ensureReady).toHaveBeenCalledTimes(1);
-  expect(pendingAtStart).toBe("pending");
-  expect(createMacOnboarding("darwin", desktopSettings).isDue()).toBe(true);
-  store.clear();
 });
 
-it("does not schedule Mac setup when welcome sign-in is cancelled and Settings signs in", async () => {
+it("does not move on when sign-in fails or is cancelled", async () => {
   let rejectSignIn!: (error: Error) => void;
-  const signIn = rs
-    .fn(async () => {})
-    .mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          rejectSignIn = reject;
-        }),
-    );
-  const { handlers, ensureReady, onboarding } = registerSignIn(signIn, () => {
-    rejectSignIn(new Error("Sign-in was cancelled"));
-  });
+  const { handlers, ensureReady, device } = registerSignIn(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectSignIn = reject;
+      }),
+    () => rejectSignIn(new Error("Sign-in was cancelled")),
+  );
   const welcome = signInFrame(ONBOARDING_URL);
-  const settings = signInFrame("file:///Rome.app/settings.html");
   const signingIn = handlers.get("cloud:signIn")!(welcome);
   handlers.get("cloud:cancelSignIn")!(welcome);
   await expect(signingIn).rejects.toThrow("Sign-in was cancelled");
-  await expect(handlers.get("cloud:signIn")!(settings)).resolves.toMatchObject({ signedIn: true });
-  expect(onboarding.isDue()).toBe(false);
-  expect(store.has(macSetupKey)).toBe(false);
   expect(ensureReady).not.toHaveBeenCalled();
+  expect(device.start).not.toHaveBeenCalled();
 });
 
-it("clears pending Mac setup when the user signs out and signs in again from Settings", async () => {
-  const { handlers, onboarding } = registerSignIn(async () => {});
-  const settings = signInFrame("file:///Rome.app/settings.html");
-  await handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL));
-  expect(onboarding.isDue()).toBe(true);
-
-  await handlers.get("cloud:signOut")!(settings);
-  await handlers.get("cloud:signIn")!(settings);
-  expect(onboarding.isDue()).toBe(false);
-  expect(store.has(macSetupKey)).toBe(false);
-});
-
-it("leaves setup clear when welcome sign-in fails", async () => {
-  const { handlers, ensureReady, onboarding } = registerSignIn(async () => {
-    throw new Error("Sign-in failed");
-  });
-  await expect(handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL))).rejects.toThrow(
-    "Sign-in failed",
-  );
-  expect(onboarding.isDue()).toBe(false);
-  expect(store.has(macSetupKey)).toBe(false);
-  expect(ensureReady).not.toHaveBeenCalled();
-});
-
-it("ignores late welcome sign-in approval after Settings starts another sign-in", async () => {
+it("ignores a late approval after another window starts a sign-in", async () => {
   let approve!: () => void;
   const signIn = rs
     .fn(async () => {})
@@ -197,14 +230,22 @@ it("ignores late welcome sign-in approval after Settings starts another sign-in"
           approve = resolve;
         }),
     );
-  const { handlers, ensureReady, onboarding } = registerSignIn(signIn);
+  const { handlers, ensureReady } = registerSignIn(signIn);
   const signingIn = handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL));
   await handlers.get("cloud:signIn")!(signInFrame("file:///Rome.app/settings.html"));
   approve();
   await signingIn;
+  expect(ensureReady).toHaveBeenCalledTimes(1);
+  store.clear();
+});
+
+it("shows This Mac again after a Rome Cloud sign-out from Settings", async () => {
+  const { handlers, onboarding } = registerSignIn(async () => {});
+  store.set(macSetupKey, "done");
   expect(onboarding.isDue()).toBe(false);
+  await handlers.get("cloud:signOut")!(signInFrame("file:///Rome.app/settings.html"));
   expect(store.has(macSetupKey)).toBe(false);
-  expect(ensureReady).not.toHaveBeenCalled();
+  expect(onboarding.isDue()).toBe(true);
   store.clear();
 });
 
@@ -218,7 +259,7 @@ describe("notifications setting", () => {
     expect(readNotificationsEnabled()).toBe(true);
   });
 
-  it("is a separate setting from Computer use", () => {
+  it("is a separate setting from the device switch", () => {
     store.clear();
     store.set("notifications.enabled", "false");
     expect(readDeviceEnabled()).toBe(true);

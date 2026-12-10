@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
+import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import { Hono } from "hono";
 import { settingsRoutes } from "./settings.js";
 import { createTestDb, buildTestDeps, type TestDb, type TestDeps } from "../../test/helpers.js";
@@ -308,6 +309,24 @@ describe("Settings API", () => {
     const res = await putSettings(app, { [SPEECH_SESSIONS_SETTING_KEY]: [] });
     expect(res.status).toBe(400);
     expect(await deps.settingsRepo.get(SPEECH_SESSIONS_SETTING_KEY)).toEqual(stored);
+  });
+
+  it("keeps the Gmail watch and its deposit secret out of the generic read and write", async () => {
+    const stored = [
+      {
+        emailAddress: "mei@example.com",
+        depositUrl: "https://relay.test/h/m",
+        depositSecret: "gmail-secret",
+      },
+    ];
+    await deps.settingsRepo.set(GMAIL_WATCHES_KEY, stored);
+    const read = await (await app.request("/settings")).text();
+    expect(read).not.toContain(GMAIL_WATCHES_KEY);
+    expect(read).not.toContain("gmail-secret");
+
+    const res = await putSettings(app, { [GMAIL_WATCHES_KEY]: [] });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(GMAIL_WATCHES_KEY)).toEqual(stored);
   });
 
   // A guardianTimezone change must re-target floating routines.

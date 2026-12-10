@@ -12,6 +12,7 @@ import type {
 } from "@rome-os/rome-web-components/news-item/schema";
 import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
 import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
+import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
 import { getSession } from "@/lib/chat-api";
 import {
@@ -112,7 +113,10 @@ export function ChatComponent({
   const isMainConcierge =
     sessionId != null && sessionId === (concierge.chatId ?? CONCIERGE_CHAT_ID);
   const coarsePointer = useCoarsePointer();
-  const guardianName = (settings?.guardianName as string | undefined) ?? "";
+  const { data: identity } = useDashboardIdentity();
+  const signedInName =
+    (identity?.kind === "guardian" || identity?.kind === "visitor" ? identity.displayName : null) ??
+    "";
   const mainAgentDisplayName =
     typeof settings?.agentName === "string" ? settings.agentName : undefined;
 
@@ -451,7 +455,7 @@ export function ChatComponent({
         blankGreeting={
           isConcierge ? (
             <DraftGreeting
-              guardianName={guardianName}
+              name={signedInName}
               headline={t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")}
             />
           ) : undefined
@@ -459,7 +463,7 @@ export function ChatComponent({
         centerDraftComposer={isConcierge || greetingOnlyHome}
         emptyState={
           <ChatEmptyState
-            guardianName={guardianName}
+            name={signedInName}
             quickEntries={quickEntries}
             onActivateQuickEntry={handleActivateQuickEntry}
             hugComposer={greetingOnlyHome}

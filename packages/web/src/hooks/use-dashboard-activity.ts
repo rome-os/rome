@@ -18,18 +18,10 @@ const INPUT_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchst
 
 /** The iOS app's web view names itself in the user agent as `RomeiOS/<version>`. */
 const PHONE_APP_WEB_VIEW = /\bRomeiOS\//;
-const IOS_DEVICE = /\b(iPhone|iPad|iPod)\b/;
-const SAFARI = /\bSafari\//;
 
-/**
- * Whether the page runs in an iOS app's web view rather than a browser. App
- * builds from before the `RomeiOS/` marker name nothing, but a WKWebView's user
- * agent lacks the `Safari/` token that Safari and every iOS browser carry.
- */
+/** Whether the page runs in the iOS app's web view rather than a browser. */
 export function inPhoneAppWebView(userAgent: string): boolean {
-  return (
-    PHONE_APP_WEB_VIEW.test(userAgent) || (IOS_DEVICE.test(userAgent) && !SAFARI.test(userAgent))
-  );
+  return PHONE_APP_WEB_VIEW.test(userAgent);
 }
 
 /**

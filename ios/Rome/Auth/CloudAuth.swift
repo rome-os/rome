@@ -101,6 +101,21 @@ enum CloudLoginProvider: String, CaseIterable, Sendable {
     case google, microsoft
 }
 
+/// Where a browser sign-in starts: at a provider, or at Rome Cloud's App
+/// Review sign-in, which the review account uses in place of a provider's
+/// check that a reviewer cannot pass.
+enum CloudSignInEntry: Hashable, Sendable {
+    case provider(CloudLoginProvider)
+    case review
+
+    nonisolated func url(origin: URL, request: CloudSignInRequest) -> URL {
+        switch self {
+        case .provider(let provider): CloudAuth.providerSignInURL(origin: origin, provider: provider, request: request)
+        case .review: CloudAuth.reviewSignInURL(origin: origin, request: request)
+        }
+    }
+}
+
 /// A started Cloud sign-in: the URL to open and what checks its callback.
 struct CloudSignInRequest: Sendable {
     let authorizeURL: URL
@@ -182,13 +197,27 @@ final class CloudAuth {
     /// returns to the request's authorize page, through signup for a new
     /// account, and that page ends in the app's callback.
     nonisolated static func providerSignInURL(origin: URL, provider: CloudLoginProvider, request: CloudSignInRequest) -> URL {
-        var components = URLComponents(url: origin.appending(path: "api/auth/\(provider.rawValue)/start"), resolvingAgainstBaseURL: false)!
+        startURL(origin.appending(path: "api/auth/\(provider.rawValue)/start"), returningTo: request)
+    }
+
+    /// Where `request` starts at Rome Cloud's App Review sign-in, an email and
+    /// password form for the review account only. It returns to the request's
+    /// authorize page as a provider's sign-in does.
+    nonisolated static func reviewSignInURL(origin: URL, request: CloudSignInRequest) -> URL {
+        startURL(origin.appending(path: "login"), returningTo: request, with: [URLQueryItem(name: "mode", value: "review")])
+    }
+
+    /// `start` with `items`, then the request's authorize page as its `returnTo`.
+    private nonisolated static func startURL(_ start: URL, returningTo request: CloudSignInRequest, with items: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(url: start, resolvingAgainstBaseURL: false)!
         let authorize = URLComponents(url: request.authorizeURL, resolvingAgainstBaseURL: false)!
         // Rome Cloud returns only to a path on its own site.
         let returnTo = authorize.percentEncodedPath + "?" + (authorize.percentEncodedQuery ?? "")
         // Fully escaped: `queryItems` would leave a `+` that reads as a space.
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        components.percentEncodedQuery = "returnTo=" + (returnTo.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")
+        let escape = { (value: String) in value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
+        let query = items + [URLQueryItem(name: "returnTo", value: returnTo)]
+        components.percentEncodedQuery = query.map { escape($0.name) + "=" + escape($0.value ?? "") }.joined(separator: "&")
         return components.url!
     }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, platform, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,9 +12,19 @@ afterEach(async () => {
   for (const clean of cleanup.splice(0).reverse()) await clean();
 });
 
-async function until(check: () => boolean) {
+async function rpc(socket: WebSocket, action: string, args = {}) {
+  const reply = new Promise<unknown>((resolve) =>
+    socket.once("message", (data) => resolve(JSON.parse(data.toString()).payload)),
+  );
+  socket.send(
+    JSON.stringify({ id: "rpc", from: "caller", payload: { type: "request", action, args } }),
+  );
+  return reply;
+}
+
+async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 5000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("Timed out waiting for CLI");
     await delay(10);
   }
@@ -96,7 +106,12 @@ async function fixture(options: { pollError?: string; transientStatus?: number }
 
   function run(args: string[], env: NodeJS.ProcessEnv = {}) {
     const child = spawn(process.execPath, [resolve("bin/rome-node.js"), ...args], {
-      env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ...env },
+      env: {
+        ...process.env,
+        HOME: root,
+        ROME_NODE_CONFIG_DIR: root,
+        ...env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -215,18 +230,19 @@ describe("connect authorization modes", () => {
     expect(f.socket()).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")(
-    "cancels on Ctrl+C while waiting for approval",
-    async () => {
-      const f = await fixture({ pollError: "authorization_pending" });
-      const child = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
-      await until(() => child.output().includes("Waiting for approval"));
-      child.child.kill("SIGINT");
-      expect(await child.exited).toBe(0);
-      expect(f.requests).toHaveLength(1);
-      await expect(readFile(join(f.root, "credential.json"))).rejects.toThrow();
-    },
-  );
+  it.skipIf(process.platform === "win32").each([
+    { name: "Ctrl+C", signal: "SIGINT" },
+    // Remote programs run in their own session, so only the shutdown path stops them on hangup.
+    { name: "terminal hangup", signal: "SIGHUP" },
+  ] as const)("cancels on $name while waiting for approval", async ({ signal }) => {
+    const f = await fixture({ pollError: "authorization_pending" });
+    const child = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => child.output().includes("Waiting for approval"));
+    child.child.kill(signal);
+    expect(await child.exited).toBe(0);
+    expect(f.requests).toHaveLength(1);
+    await expect(readFile(join(f.root, "credential.json"))).rejects.toThrow();
+  });
 
   it("keeps the default loopback flow even in an SSH environment", async () => {
     const f = await fixture();
@@ -280,9 +296,169 @@ describe("connect authorization modes", () => {
     expect(f.requests).toHaveLength(0);
   });
 
+  it("keeps a retained identity limited and explains how to repair corrupt config", async () => {
+    const f = await fixture();
+    await writeFile(
+      join(f.root, "credential.json"),
+      JSON.stringify({
+        cloudUrl: f.cloudUrl,
+        token: f.token,
+        deviceId: "target",
+        name: "Saved",
+      }),
+    );
+    await writeFile(join(f.root, "web-config.json"), "{");
+    const host = f.run(["connect", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    expect(host.output()).toMatch(/web-config\.json.*(?:repair|fix)/i);
+    expect(host.output()).toContain("limited mode");
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+      result: { actions: [], computerUse: false },
+    });
+    expect(f.requests.some((r) => r.path.startsWith("/oauth2"))).toBe(false);
+  });
+
+  it("switches a running standalone host off and on with the execution command", async () => {
+    const f = await fixture();
+    const path = join(f.root, "web-config.json");
+    const fields = { name: "Saved", autoConnect: false, extra: 42, executionGeneration: "old" };
+    await writeFile(path, JSON.stringify(fields));
+    const host = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    const initial = f.socket();
+    expect(await f.run(["execution", "off"]).exited).toBe(0);
+    await until(() => f.socket() !== initial && f.socket()?.readyState === 1);
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({ result: { actions: [] } });
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      ...fields,
+      executionEnabled: false,
+    });
+    const limited = f.socket();
+    expect(await f.run(["execution", "on"]).exited).toBe(0);
+    await until(() => f.socket() !== limited && f.socket()?.readyState === 1);
+    expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved).toEqual({
+      ...fields,
+      executionEnabled: true,
+      executionGeneration: expect.any(String),
+    });
+    expect(saved.executionGeneration).not.toBe("old");
+    expect(await f.run(["execution", "on"]).exited).toBe(0);
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(saved);
+  });
+
+  it.each(["on", "off"])("repairs a corrupt config with execution %s", async (value) => {
+    const f = await fixture();
+    const path = join(f.root, "web-config.json");
+    for (const contents of ["{", '{"executionEnabled":1,"name":"Saved","extra":42}']) {
+      await writeFile(path, contents);
+      const status = f.run(["execution"]);
+      expect(await status.exited).toBe(0);
+      expect(status.output()).toMatch(/off.*web-config\.json/i);
+      expect(await readFile(path, "utf8")).toBe(contents);
+      expect(await f.run(["execution", value]).exited).toBe(0);
+      const saved = JSON.parse(await readFile(path, "utf8"));
+      expect(saved.executionEnabled).toBe(value === "on");
+      if (value === "on") expect(saved.executionGeneration).toEqual(expect.any(String));
+      if (contents !== "{") expect(saved).toMatchObject({ name: "Saved", extra: 42 });
+      const repaired = f.run(["execution"]);
+      expect(await repaired.exited).toBe(0);
+      expect(repaired.output().trim()).toBe(`Remote execution is ${value}.`);
+    }
+  });
+
+  it("documents the execution command and rejects invalid arguments without writing", async () => {
+    const f = await fixture();
+    for (const args of [["help"], ["execution", "--help"], ["help", "execution"]]) {
+      const help = f.run(args);
+      expect(await help.exited).toBe(0);
+      expect(help.output()).toContain("execution [on|off]");
+    }
+    for (const args of [
+      ["execution", "yes"],
+      ["execution", "on", "off"],
+    ]) {
+      const invalid = f.run(args);
+      expect(await invalid.exited).toBe(1);
+      expect(invalid.output()).toContain("execution [on|off]");
+    }
+    await expect(readFile(join(f.root, "web-config.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("stops active work and follows atomic device switch changes without a Web controller", async () => {
+    const f = await fixture();
+    const host = f.run(["connect", "--device-code", "--cloud", f.cloudUrl]);
+    await until(() => host.output().includes("Connection: online"));
+    const first = f.socket()!;
+    const pidFile = join(f.root, "child.pid");
+    first.send(
+      JSON.stringify({
+        id: "child",
+        from: "caller",
+        payload: {
+          type: "request",
+          action: "exec",
+          args: {
+            command: process.execPath,
+            args: [
+              "-e",
+              "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 30000)",
+              pidFile,
+            ],
+          },
+        },
+      }),
+    );
+    let pid = 0;
+    try {
+      await until(async () => !!(pid = Number(await readFile(pidFile, "utf8").catch(() => ""))));
+      const setEnabled = async (enabled: boolean) => {
+        const tmp = join(f.root, "next.json");
+        await writeFile(tmp, JSON.stringify({ executionEnabled: enabled }));
+        await rename(tmp, join(f.root, "web-config.json"));
+      };
+      await setEnabled(false);
+      await until(() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      pid = 0;
+      await until(() => f.socket() !== first && f.socket()?.readyState === 1);
+      expect(await rpc(f.socket()!, "system.info")).toMatchObject({
+        result: { actions: [], computerUse: false },
+      });
+      for (const action of ["exec", "computer.windows"]) {
+        expect(await rpc(f.socket()!, action)).toMatchObject({
+          ok: false,
+          error: { code: "computer_use_off" },
+        });
+      }
+      const limited = f.socket();
+      await setEnabled(true);
+      await until(() => f.socket() !== limited && f.socket()?.readyState === 1);
+      expect(
+        await rpc(f.socket()!, "exec", { command: process.execPath, args: ["--version"] }),
+      ).toMatchObject({ ok: true });
+    } finally {
+      if (pid) {
+        try {
+          process.kill(pid);
+        } catch {}
+      }
+    }
+  }, 15000);
+
   it("connects in limited mode when web-config.json disables remote execution", async () => {
     const f = await fixture();
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(
       join(f.root, "web-config.json"),
       JSON.stringify({ executionEnabled: false }),

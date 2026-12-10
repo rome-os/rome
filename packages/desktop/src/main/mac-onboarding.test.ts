@@ -15,7 +15,8 @@ beforeEach(() => {
 });
 
 const url = "https://ray.romeos.cc";
-const macSetupKey = "onboarding.macSetup";
+const macSetupKey = "onboarding.thisMac";
+const earlierKey = "onboarding.macSetup";
 const ready: RuntimeStatus = {
   phase: "ready",
   title: "",
@@ -25,7 +26,7 @@ const ready: RuntimeStatus = {
   lastError: null,
 };
 
-function setup(platform: NodeJS.Platform = "darwin", state?: "pending" | "done") {
+function setup(platform: NodeJS.Platform = "darwin", state?: "done") {
   const stored = new Map<string, string>();
   if (state) stored.set(macSetupKey, state);
   const settings = {
@@ -47,55 +48,47 @@ it("projects the runtime and Mac setup gate to the welcome, setup or dashboard s
   expect(onboardingStep("ready", false)).toBe("dashboard");
 });
 
-it("shows Mac setup only when an onboarding sign-in reaches ready", () => {
-  const { onboarding } = setup();
-  expect(onboarding.status(ready)).toBe(ready);
-  onboarding.signedInFromWelcome();
+it("shows This Mac once a Rome is ready on a Mac that has not finished it", () => {
+  const { onboarding, settings } = setup();
   expect(
     onboarding.status({ ...ready, phase: "waiting_for_user", primaryAction: "choose_instance" }),
   ).not.toHaveProperty("macSetup");
   expect(onboarding.status(ready)).toHaveProperty("macSetup", true);
   expect(onboarding.isDue()).toBe(true);
-  const signedOut = { ...ready, phase: "waiting_for_user", primaryAction: "sign_in" } as const;
-  onboarding.signedOut();
-  expect(onboarding.status(signedOut)).toBe(signedOut);
+  // A relaunch before finishing shows it again.
+  expect(createMacOnboarding("darwin", settings).status(ready)).toHaveProperty("macSetup", true);
 });
 
-it("does not show setup on other platforms, after completion or on a signed-in upgrade", () => {
+it("shows This Mac once after an upgrade from a build that recorded the old step", () => {
+  const { onboarding, settings } = setup();
+  settings.write(earlierKey, "done");
+  expect(onboarding.status(ready)).toHaveProperty("macSetup", true);
+});
+
+it("does not show This Mac on other platforms or after it is finished", () => {
   for (const platform of ["linux", "win32"] as const) {
     const { onboarding, settings } = setup(platform);
-    onboarding.signedInFromWelcome();
     expect(onboarding.status(ready)).toBe(ready);
+    onboarding.signedOut();
     expect(settings.read).not.toHaveBeenCalled();
   }
-  const { onboarding, settings } = setup("darwin", "done");
-  onboarding.signedOut();
-  expect(settings.read(macSetupKey)).toBe("done");
-  onboarding.signedInFromWelcome();
-  expect(settings.write).not.toHaveBeenCalled();
+  const { onboarding } = setup("darwin", "done");
   expect(onboarding.status(ready)).toBe(ready);
-  expect(setup().onboarding.status(ready)).toBe(ready);
+  expect(onboarding.isDue()).toBe(false);
 });
 
-it("restores pending setup on relaunch with an existing credential and a different Rome", () => {
-  const { onboarding, settings } = setup();
-  onboarding.signedInFromWelcome();
-  expect(settings.read(macSetupKey)).toBe("pending");
-  expect(createMacOnboarding("darwin", settings).status(ready)).toHaveProperty("macSetup", true);
-
-  const otherRome = { ...ready, dashboardUrl: "https://work.romeos.cc" };
-  const afterSwitch = createMacOnboarding("darwin", settings);
-  expect(afterSwitch.status(otherRome)).toEqual({ ...otherRome, macSetup: true });
-  expect(afterSwitch.complete(otherRome.dashboardUrl, "skip")).toBe(otherRome.dashboardUrl);
-  expect(settings.read(macSetupKey)).toBe("done");
-  expect(createMacOnboarding("darwin", settings).status(otherRome)).toBe(otherRome);
+it("shows This Mac again after a Rome Cloud sign-out", () => {
+  const { onboarding, settings } = setup("darwin", "done");
+  onboarding.signedOut();
+  expect(settings.read(macSetupKey)).toBeNull();
+  expect(onboarding.status(ready)).toHaveProperty("macSetup", true);
+  expect(onboarding.complete(url, "skip")).toBe(url);
+  expect(createMacOnboarding("darwin", settings).status(ready)).toBe(ready);
 });
 
 it("only releases deferred navigation after completion has been saved", () => {
   const { onboarding, settings } = setup();
   const destination = `${url}/install-app/listing?source=link`;
-  expect(onboarding.deferNavigation(destination)).toBe(false);
-  onboarding.signedInFromWelcome();
   expect(onboarding.deferNavigation(destination)).toBe(true);
 
   settings.write.mockImplementationOnce(() => {
@@ -125,7 +118,6 @@ it.each([
 }) => {
   const { onboarding, settings } = setup();
   if (preference !== null) settings.write("notifications.enabled", preference);
-  onboarding.signedInFromWelcome();
   const order: string[] = [];
   const window = {} as BrowserWindow;
   const welcomeFrame = { url: ONBOARDING_URL };

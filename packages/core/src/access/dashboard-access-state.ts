@@ -28,12 +28,6 @@ export class DashboardAccessState {
   private memberEmails: Set<string> = new Set();
   private guardianEmail: string | null = null;
   private lockoutLogged = false;
-  private loaded = false;
-
-  /** Computer Use needs a known access list before it can trust a chat to be exclusive. */
-  exclusiveToGuardian(): boolean {
-    return this.loaded && !this.hasCloudEmailAccess();
-  }
 
   /** The members' emails, the guardian's left out. */
   cloudEmails(): ReadonlySet<string> {
@@ -65,18 +59,15 @@ export class DashboardAccessState {
   /** Replaces the members' emails, keeping the guardian's. */
   setCloudEmailAccess(emails: Iterable<string>): void {
     this.memberEmails = normalizedSet(emails);
-    this.loaded = true;
   }
 
   /** Replaces the members' emails and the guardian's with those in `db`. */
   async load(db: DrizzleDb): Promise<void> {
-    this.loaded = false;
     const trusted = membersMatchInvitedEmails(db);
     const members = trusted ? await memberEmails(memberContext(db)) : [];
     const guardian = await guardianSeatEmail(db);
     this.memberEmails = normalizedSet(members);
     this.guardianEmail = guardian;
-    this.loaded = true;
     if (trusted) {
       this.lockoutLogged = false;
     } else if (!this.lockoutLogged) {

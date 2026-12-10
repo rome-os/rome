@@ -18,6 +18,7 @@ import { ChatOutputsRepository } from "../../chats/outputs/repository.js";
 import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
   type ConciergeService,
+  type RunningTurn,
   isConciergeChat,
   privateOwnerOf,
   isMainConciergeChat,
@@ -80,8 +81,12 @@ import {
 } from "../../webchat/projects.js";
 import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../../webchat/constants.js";
 import { sessionTraceCutoff } from "../../webchat/trace-retention.js";
-import { AssetTooLargeError, MAX_ASSET_BYTES } from "../../assets/store.js";
-import { appendUploadPathsToPrompt, saveWebchatUploads } from "../../webchat/uploads.js";
+import { AssetTooLargeError } from "../../assets/store.js";
+import {
+  appendUploadPathsToPrompt,
+  saveWebchatUploads,
+  type WebchatIncomingUpload,
+} from "../../webchat/uploads.js";
 import {
   TURN_BRANCH_PROMPT_MAX_LENGTH,
   TURN_FEEDBACK_COMMENT_MAX_LENGTH,
@@ -128,7 +133,6 @@ import {
   normalizeConversationTitle,
 } from "../../core/conversation-title.js";
 import {
-  canControlComputer,
   currentChatOwner,
   currentSessionActor,
   guardianActor,
@@ -136,6 +140,7 @@ import {
   sessionOwnerKey,
   type SessionActor,
 } from "../../access/session-actor.js";
+import type { SendLanding } from "../../chats/send.js";
 import type { DashboardInbox } from "../../webchat/send.js";
 import {
   admitTaskInput,
@@ -174,7 +179,6 @@ import {
   answersFromQuestionCard,
   parseAskQuestionInput,
   type Question,
-  questionCardFromAnswers,
   questionCardUi,
 } from "../../agent/index.js";
 import {
@@ -325,6 +329,20 @@ type SessionLookupResult = { session: StoredWebchatSession } | { response: Respo
 export interface RouteAnswer {
   status: ContentfulStatusCode;
   body: Record<string, unknown>;
+}
+
+/** How long a tool call runs before its end is logged with its length. */
+const LONG_TOOL_CALL_LOG_MS = 60_000;
+
+/** Where a send's input landed, from the route's answer; the wire says `steering` for `steered`. */
+export function landingOf(body: Record<string, unknown>): SendLanding | undefined {
+  const { disposition, turnId, inputId } = body;
+  if (typeof turnId !== "string" || typeof inputId !== "string") return undefined;
+  if (disposition === "started" || disposition === "queued") {
+    return { landed: disposition, turnId, inputId };
+  }
+  if (disposition === "steering") return { landed: "steered", turnId, inputId };
+  return undefined;
 }
 
 function answer(body: Record<string, unknown>, status: ContentfulStatusCode = 200): RouteAnswer {
@@ -998,6 +1016,27 @@ export function openToolOf(
   return [...(running?.openTools.values() ?? [])].at(-1) ?? null;
 }
 
+/**
+ * The turn a session runs now: its oldest unfinished stream, since the
+ * streams behind it wait their turn. With the tool it is in, and since when.
+ */
+export function runningTurnOf(
+  streams: readonly Pick<
+    ActiveWebchatStream,
+    "finished" | "openTools" | "toolStartedAt" | "turnId" | "agentTurnId" | "startedAt"
+  >[],
+): RunningTurn | null {
+  const running = streams.find((stream) => !stream.finished);
+  if (!running) return null;
+  const open = [...running.openTools.entries()].at(-1);
+  return {
+    turnIds: [running.turnId, ...(running.agentTurnId ? [running.agentTurnId] : [])],
+    startedAt: Date.parse(running.startedAt),
+    tool: open?.[1] ?? null,
+    toolStartedAt: open ? (running.toolStartedAt?.get(open[0]) ?? null) : null,
+  };
+}
+
 /** The plan of a chat's running turn, as its Plan card shows it: the latest
  *  unfinished stream that has one. A send queued behind it has none yet. */
 export function turnPlanOf(
@@ -1060,6 +1099,8 @@ interface ActiveWebchatStream {
    * and closes at the next result without one.
    */
   openTools: Map<string, string>;
+  /** When each of `openTools` started, epoch milliseconds, by the same key. */
+  toolStartedAt?: Map<string, number>;
   subscribers: Map<string, StreamSubscriber>;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   onFinish: Promise<void>;
@@ -1096,10 +1137,11 @@ function carriesWords(content: string): boolean {
   }
 }
 
-interface IncomingWebchatUpload {
-  name?: string;
-  mimeType?: string;
-  dataBase64?: string;
+/** A send whose JSON body carries files: they come only as multipart parts. */
+class FilesInJsonError extends Error {
+  constructor() {
+    super("Send files as multipart/form-data parts");
+  }
 }
 
 export interface WebchatRuntime {
@@ -1182,6 +1224,8 @@ export interface WebchatRuntime {
   openTool(sessionId: string): string | null;
   /** The plan of the chat's running turn, as its Plan card shows it, or null for none. */
   turnPlan(sessionId: string): AgentPlan | null;
+  /** The turn the chat runs now and the tool it is in, or null when none runs. */
+  runningTurn(sessionId: string): RunningTurn | null;
   /**
    * Calls `listener` with the chat's id whenever it starts or stops running a
    * turn, or its running turn enters or leaves a tool; the latter alone comes
@@ -1409,6 +1453,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     openToolOf(activeStreams.get(sessionId) ?? []);
   const turnPlan = (sessionId: string): AgentPlan | null =>
     turnPlanOf(activeStreams.get(sessionId) ?? []);
+  const runningTurn = (sessionId: string): RunningTurn | null =>
+    runningTurnOf(activeStreams.get(sessionId) ?? []);
   deps.agentTurnStreamRegistry.onSessionChange(notifyRunning);
   // A task that ended closes its chat's cards, so the chat waits on no one:
   // a stop's `session_running` is every client's cue to read the list again,
@@ -2591,13 +2637,26 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     block: ReturnType<typeof toTraceEvent>,
   ): boolean => {
     if (block.type === "tool_use") {
-      stream.openTools.set(block.id ?? `anon:${stream.openTools.size}`, block.tool);
+      const key = block.id ?? `anon:${stream.openTools.size}`;
+      stream.openTools.set(key, block.tool);
+      stream.toolStartedAt?.set(key, Date.now());
       return true;
     }
     if (block.type !== "tool_result") return false;
-    if (block.toolUseId) return stream.openTools.delete(block.toolUseId);
-    const anon = [...stream.openTools.keys()].reverse().find((key) => key.startsWith("anon:"));
-    return anon ? stream.openTools.delete(anon) : false;
+    const key =
+      block.toolUseId ??
+      [...stream.openTools.keys()].reverse().find((open) => open.startsWith("anon:"));
+    if (key === undefined) return false;
+    const startedAt = stream.toolStartedAt?.get(key);
+    if (startedAt !== undefined && Date.now() - startedAt >= LONG_TOOL_CALL_LOG_MS) {
+      log.info("long tool call ended", {
+        sessionId: stream.sessionId,
+        tool: stream.openTools.get(key),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    stream.toolStartedAt?.delete(key);
+    return stream.openTools.delete(key);
   };
 
   // Push an AgentEvent through the segment builder and emit segment_upsert
@@ -2649,6 +2708,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const finishStream = (stream: ActiveWebchatStream): void => {
     if (stream.finished) return;
     stream.finished = true;
+    // How long turns run, a system turn's apart: the data a stall check's
+    // threshold is to be read from.
+    log.info("webchat turn finished", {
+      sessionId: stream.sessionId,
+      turnId: stream.agentTurnId ?? stream.turnId,
+      system: stream.turnId.startsWith("backend:"),
+      durationMs: Date.now() - Date.parse(stream.startedAt),
+    });
     const timed = stream.timing?.finish(stream.agentTurnId ?? stream.turnId);
     // A quiet turn that said nothing was housekeeping: nobody waited on it.
     if (timed && (!stream.quiet || timed.firstSayMs !== null)) reportConciergeTurn(timed);
@@ -2703,6 +2770,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       tracePersistPromise: null,
       segmentBuilder,
       openTools: new Map(),
+      toolStartedAt: new Map(),
       subscribers: new Map(),
       cleanupTimer: null,
       onFinish,
@@ -3719,25 +3787,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   });
 
-  app.post("/chat/sessions/:sessionId/computer-access/:messageId/cancel", async (c) => {
-    const { sessionId, messageId } = c.req.param();
-    if (!canControlComputer(await currentSessionActor()))
-      return c.json({ error: "Only the guardian can cancel Computer Use." }, 403);
-    const lookup = await getStoredWebchatSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-    const status = await deps.computerAccessCards?.cancel(sessionId, messageId);
-    switch (status) {
-      case 204:
-        return c.body(null, 204);
-      case 409:
-        return c.json({ error: "This request is no longer pending" }, 409);
-      case 502:
-        return c.json({ error: "Could not cancel the request on this Mac" }, 502);
-      default:
-        return c.json({ error: "Computer Use request not found" }, 404);
-    }
-  });
-
   app.get("/chat/messages/:id/content", async (c) => {
     const messageId = c.req.param("id");
     const sessionActivityCutoff = sessionTraceCutoff();
@@ -4173,7 +4222,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     text?: string;
     largeModelSelection?: string;
     reasoningEffort?: string;
-    files?: IncomingWebchatUpload[];
+    /** The files of a multipart send. */
+    files?: WebchatIncomingUpload[];
     /**
      * structured skill invocation. Set when the guardian picked a
      * skill from the composer's slash menu (or the Skills app) — the name
@@ -4243,7 +4293,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         fileEntries.map(async (file) => ({
           name: file.name,
           mimeType: file.type || undefined,
-          dataBase64: Buffer.from(await file.arrayBuffer()).toString("base64"),
+          data: Buffer.from(await file.arrayBuffer()),
         })),
       );
       // `workspace` arrives as a JSON string field in multipart form data;
@@ -4276,7 +4326,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         comments: getString("comments"),
       };
     }
-    return await c.req.json<SendBody>().catch(() => ({}) as SendBody);
+    const body = await c.req.json<SendBody>().catch(() => ({}) as SendBody);
+    if (Array.isArray(body.files) && body.files.length > 0) throw new FilesInJsonError();
+    delete body.files;
+    return body;
   };
 
   const taskSourceChat = async (target: string): Promise<string | null> => {
@@ -4501,17 +4554,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const questions = resolution && openSuspensions.get(resolution.toolUseId)?.questions;
     if (resolution && questions && !resolution.dismissed) {
       const answers = answersFromQuestionCard(questions, resolution.output);
-      // A reader that draws its own question card sends the answers as they
-      // are; keep what the described card would have sent beside them, so
-      // every reader shows the same answered card.
-      const card = answers ? null : questionCardFromAnswers(questions, resolution.output);
-      if (card) {
-        for (const part of body.parts as Array<Record<string, unknown>>) {
-          if (part?.type === "interaction_result" && part.toolUseId === resolution.toolUseId) {
-            part.output = { ...(resolution.output as Record<string, unknown>), card };
-          }
-        }
-      }
       if (answers) {
         const sent = (resolution.output as { answers?: unknown } | null)?.answers;
         Object.assign(
@@ -4604,19 +4646,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     try {
       savedUploads = await saveWebchatUploads(
         uploadedFiles.map((file, index) => {
-          const fileName = typeof file.name === "string" ? file.name.trim() : "";
-          const dataBase64 = typeof file.dataBase64 === "string" ? file.dataBase64 : "";
-          if (!fileName) throw new Error(`Uploaded file ${index + 1} is missing a name`);
-          if (!dataBase64) throw new Error(`Uploaded file ${fileName} is empty`);
-          // Refuse before decoding: base64 is 4 bytes of text per 3 of data.
-          if ((dataBase64.length / 4) * 3 > MAX_ASSET_BYTES + 3) {
-            throw new AssetTooLargeError(`Uploaded file ${fileName}`, MAX_ASSET_BYTES);
-          }
-          return {
-            name: fileName,
-            mimeType: typeof file.mimeType === "string" ? file.mimeType : undefined,
-            data: Buffer.from(dataBase64, "base64"),
-          };
+          const name = file.name.trim();
+          if (!name) throw new Error(`Uploaded file ${index + 1} is missing a name`);
+          if (file.data.length === 0) throw new Error(`Uploaded file ${name} is empty`);
+          return { ...file, name };
         }),
       );
     } catch (err) {
@@ -5480,8 +5513,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // the owner's own message pushes.
     const pushesTo = privateOwnerOf(session);
     const options = {
-      initiatedBy:
-        said.taskInput?.source.initiatedBy ?? (saidBy ? ("system" as const) : ("user" as const)),
+      initiatedBy: saidBy ? ("system" as const) : ("user" as const),
       ...(guardianAsks(actor, saidBy) && !said.taskInput ? { askedByGuardian: true as const } : {}),
       ...(replyPushes(actor, saidBy) && (!pushesTo || pushesTo === sessionOwnerKey(actor))
         ? { pushLevel: "active" as const }
@@ -5517,6 +5549,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               }),
             );
         }
+        // A follow-up the Concierge passed on that waited is what its task's
+        // results answer once the model took it (docs/domains/chats.md#chat-thread).
+        if (
+          status.state === "consumed" &&
+          status.turnId &&
+          session.triggerKind === TASK_CHAT_TRIGGER_KIND
+        ) {
+          await deps.concierge
+            ?.inputsTaken([status.inputId], status.turnId)
+            .catch((error: unknown) =>
+              log.warn("failed to hand a task its waiting follow-up", {
+                sessionId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+        }
         const stream = status.turnId ? streamsByTurnId.get(status.turnId) : undefined;
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
       },
@@ -5545,6 +5593,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
     const attached = receipt.turn.then((handle) => {
+      // A turn that already has a stream, such as a continuation a backend
+      // task runs and a message was steered into, saves and says its reply
+      // there: a second stream would say it twice.
       if (attachedTurns.has(handle.id)) return undefined;
       attachedTurns.add(handle.id);
       void handle.ended().then(() => attachedTurns.delete(handle.id));
@@ -5576,8 +5627,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let body: SendBody;
     try {
       body = await parseChatSendBody(c);
-    } catch {
-      return c.json({ error: "Invalid model identity or request body" }, 400);
+    } catch (err) {
+      const error =
+        err instanceof FilesInJsonError ? err.message : "Invalid model identity or request body";
+      return c.json({ error }, 400);
     }
     const sent = await handleChatSend(c.req.param("id"), body, {
       fromWidgetEvent: cameThroughWidgetEvent(c.env),
@@ -5702,6 +5755,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           streamsByTurnId.set(msg.turnId, stream);
           emitToStream(stream, "turn_id", { turnId: msg.turnId }, "turn_id");
         }
+      }
+      // A backend task streams its turn itself: a message steered into it
+      // must not attach a second stream, recorded or not (as an approval's
+      // run is not).
+      if (msg.type === "turn_start" && !attachedTurns.has(msg.turnId)) {
+        const turnId = msg.turnId;
+        attachedTurns.add(turnId);
+        void stream.onFinish.then(() => attachedTurns.delete(turnId));
       }
       if (msg.type === "turn_start" && stream.channelThreadKey) {
         const owner = deps.agentSessionManager.find({
@@ -5925,7 +5986,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           error: routeError(sent),
         });
       }
-      return { ok: true, messageId: inputId, at: new Date() };
+      const landing = landingOf(sent.body);
+      return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, reasoningEffort, ...input }, ownerKey) {
       // A task chat is the owner's whose Concierge started it.
@@ -6066,6 +6128,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     isBusy: isSessionBusy,
     openTool,
     turnPlan,
+    runningTurn,
     onTurnChange(listener) {
       turnListeners.add(listener);
       return () => {

@@ -103,6 +103,7 @@ it("reads without prompting or touching the Computer Use helper before opt-in", 
     shareSelection: "off",
     computerUse: "off",
     computerUseDeviceEnabled: true,
+    computerUseAvailable: true,
   });
   watch.onFocus();
   expect(computerUse.refreshPermissions).not.toHaveBeenCalled();
@@ -263,16 +264,10 @@ it("persists a confirmed grant and publishes denied on revocation after restart"
   const { settings } = setup();
   const probePermissions = rs.fn(async () => true);
   let enabled = true;
-  let optedIn = true;
-  const options = {
-    isOptedIn: () => optedIn,
-    setOptedIn: (value: boolean) => {
-      optedIn = value;
-    },
-    probePermissions,
-    settings,
-  };
-  const computerUse = createComputerUseSettings("/Rome Computer Use.app", () => true, options);
+  settings.write("computerUse.requested", "true");
+  const options = { probePermissions, settings, available: () => true };
+  const helperPath = "/Rome.app/Contents/MacOS/rome-computer-use";
+  const computerUse = createComputerUseSettings(helperPath, () => true, options);
   await computerUse.refreshPermissions();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
@@ -283,7 +278,7 @@ it("persists a confirmed grant and publishes denied on revocation after restart"
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ computerUse: "denied" }));
   watch.dispose();
 
-  const restarted = createComputerUseSettings("/Rome Computer Use.app", () => enabled, options);
+  const restarted = createComputerUseSettings(helperPath, () => enabled, options);
   const afterRestart = watchMacPermissions(settings, restarted, changed);
   expect(afterRestart.getAll().computerUse).toBe("unknown");
   await restarted.refreshPermissions();
@@ -300,7 +295,9 @@ it("persists a confirmed grant and publishes denied on revocation after restart"
   expect(afterRestart.getAll().computerUse).toBe("unknown");
   await restarted.refreshPermissions();
   expect(afterRestart.getAll().computerUse).toBe("denied");
-  expect(settings.write).toHaveBeenCalledExactlyOnceWith("computerUse.grantConfirmed", "true");
+  expect(settings.write.mock.calls.filter(([key]) => key === "computerUse.grantConfirmed")).toEqual(
+    [["computerUse.grantConfirmed", "true"]],
+  );
   afterRestart.dispose();
 });
 

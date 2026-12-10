@@ -171,22 +171,23 @@
     "signOutError": "退出登录失败，请重试。"
   },
   "thisComputer": {
-    "label": "电脑操作",
+    "label": "让 Rome 使用这台 Mac",
+    "grantAccess": "去授权",
     "status": {
       "connected": "已连接",
       "connecting": "正在连接…",
       "offline": "未连接",
-      "disabled": "电脑操作已关闭"
+      "disabled": "已关闭"
     },
     "tooltip": {
-      "connected": "Rome 可以操作这台电脑",
+      "connected": "Rome 可以使用这台 Mac",
       "connecting": "正在连接…",
-      "offline": "Rome 暂时无法连接这台电脑",
-      "disabled": "Rome 不能操作这台电脑",
+      "offline": "Rome 暂时连不上这台 Mac",
+      "disabled": "Rome 不能使用这台 Mac",
       "limited": {
-        "connected": "已连接 · 电脑操作已关闭",
-        "connecting": "正在连接… · 电脑操作已关闭",
-        "offline": "离线 · 电脑操作已关闭"
+        "connected": "已连接 · 已关闭",
+        "connecting": "正在连接… · 已关闭",
+        "offline": "离线 · 已关闭"
       }
     }
   },
@@ -249,6 +250,13 @@
     "stalledBody": "更新开始后 Rome 尚未恢复。它可能仍会自行完成——请稍后刷新本页面。",
     "dismiss": "关闭"
   },
+  "newerFrontend": {
+    "updated": "{{name}} 已更新到 {{version}}。",
+    "updatedNoVersion": "{{name}} 已更新。",
+    "useLatest": "重新加载即可使用最新版本。",
+    "reload": "重新加载",
+    "dismiss": "关闭"
+  },
   "theme": {
     "switchToLight": "切换到浅色主题",
     "switchToDark": "切换到深色主题"
@@ -274,16 +282,16 @@
     "noWidgetMatches": "没有应用匹配 “{{query}}”。",
     "newChat": "新对话",
     "orPickSession": "或选择已有对话",
-    "tools": "应用",
+    "tools": "标签页",
     "toolOpened": "已打开",
     "toolUpdated": "新内容",
     "openToolNewTab": "在新标签页中打开{{name}}",
     "closeTool": "关闭{{name}}",
     "tasksTab": "任务",
     "taskChatTab": "对话",
-    "allTools": "所有已打开应用",
-    "allToolsHidden_one": "所有已打开应用，另有 {{count}} 个",
-    "allToolsHidden_other": "所有已打开应用，另有 {{count}} 个",
+    "allTools": "所有标签页",
+    "allToolsHidden_one": "所有标签页，另有 {{count}} 个",
+    "allToolsHidden_other": "所有标签页，另有 {{count}} 个",
     "collapseTools": "收起应用",
     "expandTools": "显示应用",
     "resizeTools": "调整聊天与应用区宽度",

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
@@ -32,6 +33,15 @@ const requestId = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const caller = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 const cleanups: (() => Promise<unknown>)[] = [];
+beforeEach(async () => {
+  const home = await mkdtemp(join(tmpdir(), "rome-executor-home-"));
+  rs.stubEnv("HOME", home);
+  rs.stubEnv("ROME_NODE_COMPUTER_USE_HELPER", join(home, "missing.app"));
+  cleanups.push(async () => {
+    rs.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+});
 afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
 });
@@ -616,7 +626,9 @@ describe("fs.mkdir", () => {
 });
 
 describe("audit log", () => {
-  async function auditedExecutor(options: { failStarts?: boolean; secrets?: string[] } = {}) {
+  async function auditedExecutor(
+    options: { failStarts?: boolean; secrets?: string[]; computerUseEnabled?: boolean } = {},
+  ) {
     const dir = await mkdtemp(join(tmpdir(), "rome-node-executor-audit-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const audit = await AuditStore.open({
@@ -646,6 +658,8 @@ describe("audit log", () => {
         frames.push(frame);
         return true;
       },
+      undefined,
+      { computerUseEnabled: options.computerUseEnabled },
     );
     cleanups.push(async () => executor.disconnect());
     const json = (id: string, action: string, args: unknown = {}) =>
@@ -661,6 +675,16 @@ describe("audit log", () => {
     return { dir, audit, executor, replies, frames, json, frame, requests };
   }
   const node = (code: string) => ({ command: process.execPath, args: ["-e", code] });
+
+  it("records refused known window actions under their own names", async () => {
+    const { json, replies, requests } = await auditedExecutor({ computerUseEnabled: false });
+    await json("known", "computer.windows");
+    await json("unknown", "computer.unknown");
+    expect(replies[0].payload).toMatchObject({ ok: false, error: { code: "computer_use_off" } });
+    const actions = requests().map((request) => request.action);
+    expect(actions).toContain("computer.windows");
+    expect(actions).toContain("computer.unsupported");
+  });
 
   it("refuses to run anything it cannot record, and system.info says why", async () => {
     const { dir, json, replies, executor, frame, frames, requests } = await auditedExecutor({
@@ -791,6 +815,88 @@ describe("audit log", () => {
     executor.disconnect();
     await executor.idle();
     expect(requests()[0].end).toMatchObject({ outcome: "interrupted" });
+  });
+
+  describe.skipIf(process.platform === "win32")("exec process tree on disconnect", () => {
+    // Signal 0 also reaches an unreaped zombie, which a container's PID 1 may leave behind.
+    const isRunning = (pid: number) => {
+      try {
+        return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
+          .trim()
+          .startsWith("Z");
+      } catch {
+        return false;
+      }
+    };
+    it.each([
+      {
+        name: "stops background and foreground descendants",
+        script: `sleep 600 & echo $! >> pids
+          sh -c 'echo $$ >> pids; exec sleep 600'
+          wait`,
+        count: 3,
+        completed: false,
+      },
+      {
+        name: "forces a descendant that ignores SIGTERM after the shell exits",
+        script: `sh -c 'trap "" TERM; echo $$ >> pids; exec sleep 600' >/dev/null 2>&1 &
+          wait`,
+        count: 2,
+        completed: false,
+      },
+      {
+        name: "stops descendants of a completed request",
+        script: "sleep 600 >/dev/null 2>&1 & echo $! >> pids",
+        count: 2,
+        completed: true,
+      },
+    ])("$name", async ({ script, count, completed }) => {
+      const { dir, executor, json, requests } = await auditedExecutor();
+      const file = join(dir, "pids");
+      await writeFile(file, "");
+      const readPids = async () =>
+        (await readFile(file, "utf8"))
+          .trim()
+          .split(/\s+/)
+          .map(Number)
+          .filter((pid) => pid > 0);
+      const pending = json("a", "exec", {
+        command: "sh",
+        args: ["-c", `echo $$ >> pids\n${script}`],
+        cwd: dir,
+      });
+      const stopped = new Set<number>();
+      try {
+        await expect.poll(readPids).toHaveLength(count);
+        const pids = await readPids();
+        if (completed) await pending;
+        for (const pid of completed ? pids.slice(1) : pids) process.kill(pid, 0);
+        executor.disconnect();
+        await rs.waitFor(
+          () => {
+            for (const pid of pids) {
+              expect(isRunning(pid), `PID ${pid} survived disconnect`).toBe(false);
+              stopped.add(pid);
+            }
+          },
+          { timeout: 3000 },
+        );
+        await pending;
+        expect(requests()[0].end?.record.signal).toBe(completed ? null : "SIGTERM");
+      } finally {
+        executor.disconnect();
+        // A PID seen gone may already belong to an unrelated process.
+        for (const pid of await readPids()) {
+          if (stopped.has(pid)) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+        }
+        await pending;
+      }
+    });
   });
 
   it.skipIf(process.platform === "win32")(

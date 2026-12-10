@@ -90,6 +90,8 @@ export class DevUrlRuntime extends EventEmitter implements Runtime {
       primaryAction: phase === "ready" ? "open_dashboard" : "retry",
       dashboardUrl: this.origin,
       lastError: error,
+      view: phase === "ready" ? "ready" : "unreachable",
+      instanceName: this.origin,
     };
   }
 }

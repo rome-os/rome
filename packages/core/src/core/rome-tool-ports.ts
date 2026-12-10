@@ -33,14 +33,7 @@ import { isPerson, withoutSessionActor, type SessionActor } from "../access/sess
 import { withTaskInputActor } from "../webchat/task-input-actor.js";
 import { sameActor } from "../agent/index.js";
 
-import { computerUseTurn } from "../connections/device/computer-use-broker.js";
-import type { ConsentWatchParams } from "../agent/index.js";
-
 export interface RomeToolPortsDeps {
-  prepareConsentWait?: (
-    turn: TurnFacts,
-    watch: ConsentWatchParams,
-  ) => Promise<(routineId: string) => void>;
   actionRegistry: ActionRegistry;
   actionEngine: ActionEngine;
   /** App-declared event sources: an event `defer` subscribes through them.
@@ -116,23 +109,16 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           // scopes `actions: [foo]` must not reach anything else in the registry.
           const action = findPermittedAction(turn, name);
           if (!action) throw new Error(`Unknown action: ${name}`);
-          const run = () =>
-            actionEngine.run(action.config.name, input as Record<string, unknown>, {
-              initiator: `agent:${turn.agentName}`,
-              ...(actor ? { actor } : {}),
-              channelContext: turn.threadContext(),
-              sharedContext: turn.sharedContext(),
-              sessionId: turn.sessionId,
-              agentName: turn.agentName,
-              channelThreadKey: turn.continuityKey,
-              turnId: turn.turnId(),
-            });
-          if (action.config.name !== "system:use_computer") return run();
-          const turnId = turn.turnId();
-          return computerUseTurn.run(
-            { ...turn, live: () => turn.turnId() === turnId && turn.live?.() === true },
-            run,
-          );
+          return actionEngine.run(action.config.name, input as Record<string, unknown>, {
+            initiator: `agent:${turn.agentName}`,
+            ...(actor ? { actor } : {}),
+            channelContext: turn.threadContext(),
+            sharedContext: turn.sharedContext(),
+            sessionId: turn.sessionId,
+            agentName: turn.agentName,
+            channelThreadKey: turn.continuityKey,
+            turnId: turn.turnId(),
+          });
         }),
       ),
   };
@@ -173,8 +159,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               turnId: turn.turnId(),
               scheduledAt: new Date(),
             },
-            prepareConsentWait:
-              deps.prepareConsentWait && ((watch) => deps.prepareConsentWait!(turn, watch)),
             createRoutine: async (createArgs) => {
               const result = await actionEngine.run(
                 "system:create_routine",
@@ -268,7 +252,6 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
                       agentName: turn.agentName,
                       chatId: sourceChatId,
                       turnId,
-                      initiatedBy: turn.source?.()?.kind ?? "system",
                       actor,
                       isCurrent: sourceCurrent,
                     }

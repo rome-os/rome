@@ -8,6 +8,7 @@ import {
   clearSentChatDraft,
   currentAuthEpoch,
   forgetChatDraftsForTests,
+  holdsUnsavedDrafts,
   invalidateChatDrafts,
   loadChatDraft,
   loadChatDrafts,
@@ -312,6 +313,59 @@ describe("the store's limits", () => {
 
     expect(loadChatDraft("old")?.uploads.map((upload) => upload.file.name)).toEqual(["old.txt"]);
     expect(loadChatDraft("chat-a")).toBeNull();
+  });
+
+  it("holds a reload off while a draft would not survive it", async () => {
+    save("chat-a", { uploads: [{ id: "u1", file: new File(["x"], "a.txt") }] });
+    // Queued, not landed yet.
+    expect(holdsUnsavedDrafts()).toBe(true);
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
+
+    const huge = new File([new Uint8Array(MAX_STORED_ATTACHMENT_BYTES + 1)], "huge.bin");
+    save("chat-b", { uploads: [{ id: "u2", file: huge }] });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
+    clearChatDraft("chat-b");
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
+  });
+
+  it("holds a reload off over any draft when IndexedDB does not open", async () => {
+    rs.stubGlobal("indexedDB", undefined);
+    forgetChatDraftsForTests();
+    await loadChatDrafts();
+    save("chat-a", { text: "half a thought" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
+  });
+
+  it("holds a reload off over edits made before the first read finishes", async () => {
+    rs.stubGlobal("indexedDB", { open: () => ({}) });
+    forgetChatDraftsForTests();
+    await loadChatDrafts();
+    expect(holdsUnsavedDrafts()).toBe(false);
+    save("chat-a", { text: "typed while the store said nothing" });
+    expect(holdsUnsavedDrafts()).toBe(true);
+  });
+
+  it("holds a reload off over a text draft whose write failed, until a write lands", async () => {
+    const put = IDBObjectStore.prototype.put;
+    const failing = rs.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore["put"]>
+    ) {
+      if (this.name === "drafts") throw new Error("quota");
+      return put.apply(this, args);
+    });
+    save("chat-a", { text: "the words" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(true);
+
+    failing.mockRestore();
+    save("chat-a", { text: "the words, saved" });
+    await settleChatDraftWritesForTests();
+    expect(holdsUnsavedDrafts()).toBe(false);
   });
 
   it("starts the page after a second when IndexedDB does not answer", async () => {

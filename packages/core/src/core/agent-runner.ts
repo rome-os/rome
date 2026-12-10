@@ -19,6 +19,7 @@ import { createLogger } from "../logger.js";
 import { type ChatResetPolicy, resetPolicyOfMessage } from "./chat-reset-policy.js";
 import { type SessionOpeningFor, sessionOpeningFor } from "./session-opening.js";
 import type { WebChatRepository } from "../webchat/repository.js";
+import { isConciergeAgent } from "../webchat/privacy.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import {
@@ -301,8 +302,10 @@ export class AgentRunner {
       ? await runLines(this.runLineDeps.lines, romeSessionId, params)
       : null;
 
-    // An action's turn waits behind the running one. Its id is allocated by
-    // AgentSession and surfaced on the stream's turn_start event.
+    // An action's turn waits behind the running one; one that carries on the
+    // chat's own work waits in its input queue, which steers messages into
+    // it. Its id is allocated by AgentSession and surfaced on the stream's
+    // turn_start event.
     if (params.shouldRun && !params.shouldRun()) return;
     const receipt = session.submit(
       {
@@ -311,7 +314,8 @@ export class AgentRunner {
         ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       },
       {
-        priority: "after",
+        // The Concierge's own turns stay apart from its owner's messages.
+        priority: params.continues && !isConciergeAgent(agentName) ? "continue" : "after",
         threadContext,
         sharedContext: params.sharedContext,
         romeSessionId,
@@ -319,10 +323,8 @@ export class AgentRunner {
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
         initiatedBy: params.initiatedBy ?? "user",
-        ...(params.initiatedBy === undefined ? { explicitInitiatedBy: false } : {}),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
-        ...(params.resumeRoutineId ? { resumeRoutineId: params.resumeRoutineId } : {}),
         ...(params.reportedTask ? { reportedTask: params.reportedTask } : {}),
         ...(params.askedByGuardian ? { askedByGuardian: true as const } : {}),
       },

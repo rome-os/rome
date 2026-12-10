@@ -26,7 +26,7 @@ import {
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../connections/device/live-route.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
-import type { SendResult } from "../chats/send.js";
+import type { SendLanding, SendResult } from "../chats/send.js";
 import type { ConciergeTaskWithChat } from "../db/repositories/concierge-tasks.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
@@ -48,6 +48,7 @@ import {
   SEND_BACK_MAX,
   STARTS_PER_TURN_MAX,
   type MilestoneKind,
+  type RunningTurn,
   TASK_CHAT_TRIGGER_KIND,
 } from "./service.js";
 import { answerBody } from "./conclusion.js";
@@ -77,6 +78,21 @@ import {
 } from "./task-schedule.js";
 
 const log = createLogger("concierge-tools");
+
+/** How long a task chat's tool call runs before a follow-up steered in waits for it. */
+export const LONG_TOOL_CALL_MS = 5 * 60_000;
+
+/** How long a turn the task chat runs of its own has run before a follow-up queued behind it is worth a word. */
+export const LONG_RUNNING_TURN_MS = 60_000;
+
+/** Why a follow-up `chat_send` sent is not read yet, as the tool answers it. */
+export interface FollowUpWait {
+  /** `turn`: queued behind a turn the send did not start. `tool`: steered into a turn inside one long tool call. */
+  behind: "turn" | "tool";
+  runningForMinutes: number;
+  tool?: string;
+}
+
 const runTool = romeToolRunner(log);
 
 /** A dashboard chat a list names as a chat, not as a task: neither a task
@@ -636,6 +652,47 @@ export async function buildConciergeTools(
     const send = () => service.dashboard.send(taskChatPlace(chatId), body, CONCIERGE_ACCOUNT);
     const sent = sender ? await sender(chatId, body, send) : await send();
     if (!sent.ok) throw new Error(refusal(sent));
+    return sent.landing;
+  };
+
+  // Whether a follow-up that landed `landing` waits for its own turn behind
+  // `running`, a turn it was not sent into, such as the task's own wake-up.
+  const behindOtherTurn = (running: RunningTurn | null | undefined, landing?: SendLanding) =>
+    !!running && landing?.landed === "queued" && !running.turnIds.includes(landing.turnId);
+
+  // Where a follow-up waits before the task chat reads it, when it does:
+  // queued behind a turn this send did not start, such as the task's own
+  // wake-up, or steered into a turn that has been inside one tool call for
+  // a while. Null when the task chat reads it at once.
+  const waitsOf = (chatId: string, landing: SendLanding | undefined): FollowUpWait | null => {
+    if (!landing) return null;
+    const running = service.dashboard.chats.runningTurn?.(chatId);
+    if (!running) return null;
+    const now = Date.now();
+    const minutes = (since: number) => Math.max(0, Math.round((now - since) / 60_000));
+    // A turn that just began, such as an approval's run, likely ends before
+    // the owner would wonder: no word for it.
+    if (behindOtherTurn(running, landing)) {
+      if (now - running.startedAt < LONG_RUNNING_TURN_MS) return null;
+      return {
+        behind: "turn",
+        runningForMinutes: minutes(running.startedAt),
+        ...(running.tool ? { tool: running.tool } : {}),
+      };
+    }
+    if (
+      landing.landed === "steered" &&
+      running.tool &&
+      running.toolStartedAt !== null &&
+      now - running.toolStartedAt >= LONG_TOOL_CALL_MS
+    ) {
+      return {
+        behind: "tool",
+        runningForMinutes: minutes(running.toolStartedAt),
+        tool: running.tool,
+      };
+    }
+    return null;
   };
 
   // A task points back to a message of this chat, its start message.
@@ -888,7 +945,15 @@ export async function buildConciergeTools(
     );
     const reported = context.getTurnReportedTask();
     const own = started.find((task) => task.row.id === reported);
-    return (own ?? (started.length === 1 ? started[0] : undefined))?.row.id;
+    const found = (own ?? (started.length === 1 ? started[0] : undefined))?.row.id;
+    if (found || started.length > 0) return found;
+    // A follow-up given to a scheduled task is where its result goes, though
+    // the task's start message stays its first.
+    const scheduled: string[] = [];
+    for (const id of tasks.repo.tasksFollowing(chatId, startKey)) {
+      if (await service.deps.schedules?.of(id)) scheduled.push(id);
+    }
+    return scheduled.length === 1 ? scheduled[0] : undefined;
   };
 
   // Says `parts`. A message that replies to `replyTo` shows its quote
@@ -1332,7 +1397,7 @@ export async function buildConciergeTools(
           brief: {
             type: "string",
             description:
-              "The request for the other agent, which does not see this conversation, written the way the guardian would ask it, in their voice and language, so it stands on its own: their numbers and must or never words as they said them, what they point to resolved, and only what this conversation settled added. The agent reads memory and the chat's instructions itself.",
+              "The guardian's request, in their language, plus only what this conversation settled that the task cannot find itself. The task does not see this conversation.",
           },
           skill: {
             type: "string",
@@ -1508,7 +1573,9 @@ export async function buildConciergeTools(
                 await sendLinked(
                   chatId,
                   prompt,
-                  () => sendInput(sender, chatId, brief, skill?.name),
+                  async () => {
+                    await sendInput(sender, chatId, brief, skill?.name);
+                  },
                   { keepOnFailure: true },
                 );
               }
@@ -1558,7 +1625,9 @@ export async function buildConciergeTools(
       name: "chat_send",
       description:
         "Send a follow-up to a task chat started from this Concierge chat: more detail, a correction, or the guardian's answer to its question. " +
-        "A running task takes it as input, so it does not restart.",
+        "A running task takes it as input, so it does not restart. " +
+        "It answers the task's `link`, the Markdown link that names the task in a message. " +
+        "It also answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn that takes no message, such as an app's or an action's, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
       inputSchema: {
         type: "object",
         required: ["chatId", "text"],
@@ -1581,7 +1650,7 @@ export async function buildConciergeTools(
           const sender = context.captureTaskInput?.();
           currentTurn();
           const chatId = requireString(args, "chatId");
-          await requireOwnTaskChat(chatId);
+          const chat = await requireOwnTaskChat(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
           // The guardian message whose words go on. It shows working while
@@ -1621,17 +1690,48 @@ export async function buildConciergeTools(
           }
           // New work for a task the guardian or you stopped takes it up again.
           if (task) await tasks.repo.resume(task.id);
-          // A scheduled task's runs are no work for one message: it links and moves none.
+          // A scheduled task's runs are no work for one message, but a
+          // follow-up is: it links and moves no start message (below).
           const scheduled = task ? await service.deps.schedules?.of(task.id) : null;
           // Instructions of its chat that changed since the task read them
           // ride this follow-up: its session read them when it opened.
           const changed = await service.changedTaskInstructions(chatId);
           const sent = changed ? `${text}\n\n${changed.section}` : text;
+          let landing: SendLanding | undefined;
+          const deliver = async () => {
+            landing = await sendInput(sender, chatId, sent);
+          };
+          let waits: FollowUpWait | null = null;
           try {
-            if (task && !scheduled) {
-              await sendLinked(task.id, relayed, () => sendInput(sender, chatId, sent));
-              if (relayed) await pointTaskTo(chatId, relayed);
-            } else await sendInput(sender, chatId, sent);
+            if (task) {
+              await sendLinked(task.id, relayed, deliver);
+              waits = waitsOf(chatId, landing);
+              // A scheduled task's later runs answer its own start message,
+              // so a follow-up moves none. One the task cannot read yet is
+              // what its results answer only once a turn of the task takes
+              // it, so the report of the turn ahead of it still answers the
+              // message before it. The newest follow-up wins either way.
+              if (relayed) {
+                service.dropFollowUps(task.id);
+                // Queued behind any turn, even one of the queue that may not
+                // take it, it waits until a turn of the task does. So does
+                // any follow-up to a scheduled task, which keeps its start
+                // message: the turn that takes it is the one that answers it.
+                if (landing && (landing.landed === "queued" || scheduled)) {
+                  if (!(await rowOwnedElsewhere(task.id))) {
+                    service.followUpWhenTaken(landing.inputId, {
+                      taskId: task.id,
+                      chatId: currentTurn().chatId,
+                      messageKey: relayed,
+                      moveStart: !scheduled,
+                    });
+                  }
+                } else if (!scheduled) await pointTaskTo(chatId, relayed);
+              }
+            } else {
+              await deliver();
+              waits = waitsOf(chatId, landing);
+            }
           } catch (error) {
             // Nothing reached the task: it went back no time.
             if (sendBack) service.uncountSendBack(sendBack.taskId, sendBack.request);
@@ -1644,7 +1744,20 @@ export async function buildConciergeTools(
             await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
             log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
           }
-          return "Sent; the task chat takes it as input.";
+          // The line that tells the guardian which task took their message names it by this link.
+          const link = taskLink(chat.name, chatId);
+          if (waits) {
+            return {
+              sent: true,
+              link,
+              waits,
+              note:
+                waits.behind === "turn"
+                  ? "The task chat is in a turn this did not start and reads this only when that turn ends."
+                  : "The task chat is inside one tool call and reads this when that call returns.",
+            };
+          }
+          return { sent: true, link, note: "The task chat takes it as input." };
         }),
     },
     {

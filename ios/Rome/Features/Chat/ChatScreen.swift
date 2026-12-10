@@ -428,8 +428,6 @@ struct ConciergeRow: View, Equatable {
             ErrorLine(error: error)
         case .notice(_, let text):
             NoticeLine(text: text)
-        case .sessionRenewal(_, let reason, let sessionId):
-            NoticeLine(text: NoticeCopy.renewal(reason))
         case .unreadDivider:
             UnreadDivider()
         }

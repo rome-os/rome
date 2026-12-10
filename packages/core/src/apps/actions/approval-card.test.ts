@@ -142,7 +142,6 @@ describe("sendApprovalCard", () => {
           actionName: "send_email",
           preview,
           status: "pending",
-          live: true,
         },
       ],
     });

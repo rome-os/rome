@@ -61,3 +61,18 @@ it("accepts locale writes only from the current instance's top frame and validat
   update(sender(active), "ja");
   expect(setPreference.mock.calls).toEqual([["zh-TW"], [null], ["en"], ["ja"]]);
 });
+
+it("accepts the guide's language picker only from the app's own pages", () => {
+  const setPreference = rs.fn();
+  registerLocaleHandler(() => "https://ray.romeos.cc", setPreference);
+  const [, pick] = rs
+    .mocked(ipcMain.handle)
+    .mock.calls.filter(([channel]) => channel === "locale:set")
+    .at(-1)!;
+  const sender = (url: string) =>
+    ({ senderFrame: { url, parent: null } }) as Parameters<typeof pick>[0];
+  pick(sender("file:///Rome.app/onboarding.html"), "zh-Hant");
+  expect(() => pick(sender("https://ray.romeos.cc/"), "ja")).toThrow("not available");
+  expect(() => pick(sender("file:///Rome.app/onboarding.html"), 3)).toThrow();
+  expect(setPreference.mock.calls).toEqual([["zh-Hant"]]);
+});

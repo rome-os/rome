@@ -58,6 +58,7 @@ import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import { randomUUID } from "@/lib/random-uuid";
+import { holdReload } from "@/lib/reload-holds";
 import { APP_NAV, type BuiltinNavEntry } from "./builtin-nav";
 
 function SearchPageIcon({ Icon }: { Icon: BuiltinNavEntry["Icon"] }) {
@@ -588,6 +589,8 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     sendingRef.current = true;
     setSending(true);
     setSendError(null);
+    // The send outlives the dialog; a newer Rome must not reload over it.
+    const releaseReload = holdReload();
     const generation = openGenerationRef.current;
     // Retry state and UI belong to the opening that sent. Once the dialog has
     // closed, this send must not leak its state into a later opening.
@@ -669,6 +672,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       if (sessionId && inputId) failedTurnRef.current = { sessionId, text: messageText, inputId };
       setSendError(errorMessage);
     } finally {
+      releaseReload();
       if (isCurrent()) {
         sendingRef.current = false;
         setSending(false);

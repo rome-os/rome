@@ -1,3 +1,4 @@
+import { classifyComputerResponse } from "./computer-use/refusal.js";
 import { platform } from "node:os";
 import { actionError, isRecord, type ActionResponse } from "./actions.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "./frame.js";
@@ -10,7 +11,13 @@ import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 /** The error every action but system.info gets while Computer use is off. */
 export const COMPUTER_USE_OFF = actionError(
   "computer_use_off",
-  "Computer use is turned off on this Mac, so it did not run the request.",
+  "Let Rome use this Mac is off, so this Mac did not run the request.",
+);
+
+// Keep the refusal code stable for existing Node callers.
+export const REMOTE_EXECUTION_OFF = actionError(
+  "computer_use_off",
+  "Remote execution is turned off on this Rome Node, so it did not run the request.",
 );
 
 const empty = new Uint8Array();
@@ -24,6 +31,7 @@ export function createLimitedResponder(
   name: string,
   send: (message: OutboundEnvelope) => boolean,
   sendFrame: (frame: Frame) => boolean = () => false,
+  executionOff = COMPUTER_USE_OFF,
 ) {
   const info = (): ActionResponse => ({
     type: "response",
@@ -37,8 +45,12 @@ export function createLimitedResponder(
       frameVersion: 1,
     },
   });
-  const answer = (action: string): ActionResponse =>
-    action === "system.info" ? info() : COMPUTER_USE_OFF;
+  const answer = (action: string): ActionResponse => {
+    if (action === "system.info") return info();
+    return action.startsWith("computer.")
+      ? classifyComputerResponse(action, COMPUTER_USE_OFF)
+      : executionOff;
+  };
   return {
     receive(message: InboundEnvelope): void {
       const request = message.payload;
@@ -50,13 +62,27 @@ export function createLimitedResponder(
     receiveFrame(frame: Frame): void {
       if (frame.type !== FRAME_TYPE.request) return;
       const request = decodeMeta(frame.meta);
-      if (!isRecord(request) || request.type !== "request" || typeof request.action !== "string")
-        return;
+      if (!isRecord(request)) return;
+      let response;
+      if (
+        request.type === "transfer" &&
+        typeof request.kind === "string" &&
+        ["data", "ack", "end", "done"].includes(request.kind)
+      ) {
+        response = {
+          type: "transfer",
+          kind: "abort",
+          code: executionOff.error.code,
+          message: executionOff.error.message,
+        };
+      } else if (request.type === "request" && typeof request.action === "string") {
+        response = answer(request.action);
+      } else return;
       sendFrame({
         type: FRAME_TYPE.response,
         id: frame.id,
         peer: frame.peer,
-        meta: encodeMeta(answer(request.action)),
+        meta: encodeMeta(response),
         body: empty,
       });
     },

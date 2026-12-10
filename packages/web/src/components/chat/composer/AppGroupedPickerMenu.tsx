@@ -249,7 +249,7 @@ function AppGroupedPickerMenuInner<TItem>(
                         setItemIdx(0);
                       }}
                       className={
-                        "relative flex cursor-default select-none items-center gap-2 rounded-8 px-2 py-1 text-ui outline-none " +
+                        "relative flex select-none items-center gap-2 rounded-8 px-2 py-1 text-ui outline-none " +
                         (isSelected ? "bg-accent text-accent-foreground" : dim ? "opacity-60" : "")
                       }
                     >
@@ -295,7 +295,7 @@ function AppGroupedPickerMenuInner<TItem>(
                           onSelect(activeGroup, item);
                         }}
                         className={
-                          "relative flex cursor-default select-none items-center rounded-8 px-2 py-1 text-ui outline-none " +
+                          "relative flex select-none items-center rounded-8 px-2 py-1 text-ui outline-none " +
                           (isSelected ? "bg-accent text-accent-foreground" : "")
                         }
                       >

@@ -5,6 +5,7 @@
 
 import { createGithubAdapter } from "./adapters/github/index.js";
 import { gmailAdapter } from "./adapters/gmail/index.js";
+import { createGoogleAdapter } from "./adapters/google/index.js";
 import { calendarAdapter } from "./adapters/googlecalendar/index.js";
 import { linearAdapter } from "./adapters/linear/index.js";
 import { notionAdapter } from "./adapters/notion/index.js";
@@ -18,6 +19,7 @@ export const ADAPTERS: readonly WatchAdapter[] = [
   linearAdapter,
   notionAdapter,
   stripeAdapter,
+  createGoogleAdapter(),
 ];
 
 export const adapterOf = (source: string) => ADAPTERS.find((a) => a.source === source);

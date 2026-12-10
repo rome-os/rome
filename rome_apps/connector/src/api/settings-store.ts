@@ -14,11 +14,17 @@ import { settings } from "../db/schema.js";
 //
 // `composioProject` pins the Composio project a user key addresses, as JSON
 // `{ orgId, projectId, projectName }` (see `composio-project.ts`).
+//
+// `googleWebhookSecret` signs the Gmail announcements Rome Cloud's Google
+// gateway deposits for this instance, and `googleHistory` is where each
+// watched mailbox's history was last read, as JSON (watch/adapters/google).
 export type SettingsKey =
   | "webhookSecret"
   | "webhookEndpointId"
   | "githubWebhookSecret"
-  | "composioProject";
+  | "composioProject"
+  | "googleWebhookSecret"
+  | "googleHistory";
 
 export class SettingsStore {
   constructor(private readonly db: AppDbContext) {}

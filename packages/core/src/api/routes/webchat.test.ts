@@ -19,7 +19,12 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { widgetEventRoutes } from "./widget-events.js";
-import { createWebchatRuntime as createRuntime, openToolOf } from "./webchat.js";
+import {
+  createWebchatRuntime as createRuntime,
+  landingOf,
+  openToolOf,
+  runningTurnOf,
+} from "./webchat.js";
 import { asGuardian, GUARDIAN } from "../../test/signed-in.js";
 import { Session, withoutRepeatedHeaders } from "../../agent/index.js";
 import { STICKY_HEADERS } from "../../core/sticky-headers.js";
@@ -62,6 +67,7 @@ import { TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { guardianSeatCreated, memberContext } from "../../access/application/members.js";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { TURN_BRANCH_PROMPT_MAX_LENGTH } from "@rome/api-types/trace-segments";
 import type { TraceSnapshot } from "@rome/api-types/trace-segments";
 import { reportOf } from "../../test/kit/model-accounts.js";
@@ -827,6 +833,110 @@ describe("Webchat API", () => {
     }
   });
 
+  it("keeps one stream for a backend continuation a message is steered into", async () => {
+    let finish!: () => void;
+    const terminal = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const steerUserInput = rs.fn().mockResolvedValue("accepted" as const);
+    const start = rs.fn(
+      (): AgentTurnHandle =>
+        testTurnHandle({
+          turnId: "wake-turn",
+          turnContext: otelContext.active(),
+          events: (async function* () {
+            await terminal;
+            yield { type: "result" as const, content: "" };
+          })(),
+        }),
+    );
+    const queue = new AgentInputQueue(
+      start,
+      () => ({ steerUserInput }),
+      (error) => {
+        throw error;
+      },
+    );
+    const agent: AgentSession = {
+      selectModel: () => {},
+      release: () => {},
+      key: { agentName: "main", channelThreadKey: "webchat:test" },
+      sessionId: "agent-session",
+      status: "running",
+      submit: (input, { priority, ...options } = {}) => {
+        if (priority === "after") throw new Error("a continuation runs in the queue");
+        return queue.submit(
+          { ...input, inputId: input.inputId ?? "wake" },
+          { ...options, priority },
+        );
+      },
+      fork: () => {
+        throw new Error("not forked");
+      },
+      onStatusChange: () => () => {},
+      stop: async () => {},
+      close: async () => {},
+    };
+    deps.agentSessionManager = {
+      open: rs.fn(async () => agent),
+      resume: rs.fn(async () => agent),
+      find: () => agent,
+      findWorkingDirBySessionId: () => undefined,
+      turn: () => undefined,
+      shutdown: async () => {},
+    };
+    const { runtime, routes: app } = createWebchatRuntime(deps);
+    const created = await runWithSessionActor(
+      { kind: "guardian", userId: "seat", via: "cookie" },
+      () =>
+        app.request("/chat/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "Wake" }),
+        }),
+    );
+    const { id } = (await created.json()) as { id: string };
+    // The task's own wake-up runs as a backend task that streams its turn.
+    let wakeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      wakeStarted = resolve;
+    });
+    const backend = runtime.enqueueSessionTask(id, async ({ emit }) => {
+      const receipt = agent.submit({ prompt: "wake up" }, { priority: "continue" });
+      const handle = await receipt.turn;
+      await emit({ type: "turn_start", turnId: handle.id, sessionId: id, userPrompt: "wake up" });
+      wakeStarted();
+      await terminal;
+      await emit({ type: "result", content: "done" });
+    });
+    await started;
+    queue.ready("wake-turn");
+    const followId = "00000000-0000-4000-8000-000000000003";
+    try {
+      const sent = await runWithSessionActor(
+        { kind: "guardian", userId: "seat", via: "cookie" },
+        () =>
+          app.request(`/chat/sessions/${id}/turns`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ inputId: followId, text: "also this" }),
+          }),
+      );
+      expect(await sent.json()).toMatchObject({ disposition: "steering", turnId: "wake-turn" });
+      await rs.waitFor(() => expect(steerUserInput).toHaveBeenCalledOnce());
+      await queue.observe(
+        { type: "input_status", inputId: followId, state: "consumed" },
+        "wake-turn",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      // The backend task's stream is the turn's only one: no second stream says its reply again.
+      expect(await (await app.request(`/chat/sessions/${id}/turns`)).json()).toHaveLength(1);
+    } finally {
+      finish();
+      await backend;
+    }
+  });
+
   it("records the owner's messages a Concierge turn takes, so a stopped turn can be told to the next one", async () => {
     let finish!: () => void;
     const terminal = new Promise<void>((resolve) => {
@@ -996,6 +1106,9 @@ describe("Webchat API", () => {
       expect((await app.request("/chat/turns/stop-2/interrupt", { method: "POST" })).status).toBe(
         202,
       );
+      const stale = await app.request("/chat/turns/old-turn/interrupt", { method: "POST" });
+      expect(stale.status).toBe(404);
+      expect(await stale.json()).toEqual({ error: "Not found" });
       expect(stops.get("stop-2")).toHaveBeenCalledWith("user-stop");
       expect(stops.get("stop-1")).not.toHaveBeenCalled();
       expect((await app.request("/chat/turns/stop-1/interrupt", { method: "POST" })).status).toBe(
@@ -1040,17 +1153,13 @@ describe("Webchat API", () => {
       body: JSON.stringify({ name: "Uploads" }),
     });
     const { id } = (await created.json()) as { id: string };
-    const file = (data: string) => ({
-      name: "image.png",
-      mimeType: "image/png",
-      dataBase64: Buffer.from(data).toString("base64"),
-    });
-    const send = (files: unknown[]) =>
-      app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: "look", files }),
-      });
+    const file = (data: string) => new File([data], "image.png", { type: "image/png" });
+    const send = (files: File[]) => {
+      const form = new FormData();
+      form.set("text", "look");
+      for (const one of files) form.append("files", one);
+      return app.request(`/chat/sessions/${id}/turns`, { method: "POST", body: form });
+    };
     try {
       const res = await send([file("first"), file("second")]);
       expect(res.status).toBe(200);
@@ -1085,30 +1194,42 @@ describe("Webchat API", () => {
     }
   });
 
-  it("refuses an upload over the size cap with 413", async () => {
+  it("refuses files over what one message carries with 413", async () => {
     const home = mkdtempSync(join(tmpdir(), "rome-webchat-assets-"));
     rs.stubEnv("HOME", home);
     rs.stubEnv("ROME_PROFILE", "webchat-assets-test");
     const app = createWebchatRuntime(deps).routes;
     await deps.webchatRepo.createSession("big-upload", "Big");
     try {
-      // Over 100 MB of base64 text, refused before it is decoded.
+      const form = new FormData();
+      form.append("files", new File([new Uint8Array(MAX_MESSAGE_UPLOAD_BYTES + 1)], "big.bin"));
       const res = await app.request("/chat/sessions/big-upload/turns", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          files: [
-            { name: "big.bin", dataBase64: "A".repeat(Math.ceil((100 * 1024 * 1024 + 4) / 3) * 4) },
-          ],
-        }),
+        body: form,
       });
       expect(res.status).toBe(413);
-      expect(((await res.json()) as { error: string }).error).toMatch(/big\.bin.*100 MB/);
+      expect(((await res.json()) as { error: string }).error).toMatch(/90 MB/);
       expect(await deps.webchatRepo.getMessageCount("big-upload")).toBe(0);
     } finally {
       rs.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("refuses files in a JSON body, storing nothing", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("json-upload", "JSON");
+    const res = await app.request("/chat/sessions/json-upload/turns", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        text: "look",
+        files: [{ name: "image.png", mimeType: "image/png", dataBase64: "AAAA" }],
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/multipart/);
+    expect(await deps.webchatRepo.getMessageCount("json-upload")).toBe(0);
   });
 
   it("takes an agent's send into a chat it starts for the guardian, as that agent's account", async () => {
@@ -5810,50 +5931,6 @@ describe("Webchat API", () => {
       expect((await press(newer)).status).toBe(200);
     });
 
-    it("keeps what a described question card holds beside answers a reader sent in their own shape", async () => {
-      const questions: Question[] = [
-        { id: "tone", question: "Which tone?", type: "single", options: ["Warm", "Plain"] },
-      ];
-      const ctl = mockScriptedManager();
-      ctl.setEvents(async function* () {
-        yield {
-          type: "tool_result",
-          toolUseId: "tu-ask-old",
-          tool: "ask_question",
-          output: askQuestionToolOutput(questions, true),
-        };
-        yield { type: "result", content: "" };
-      });
-      const app = createWebchatRuntime(deps).routes;
-      const sessionId = await newSession(app);
-      await drainTurn(
-        app,
-        await app.request(`/chat/sessions/${sessionId}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "help me write" }),
-        }),
-      );
-      expect(await findCard(sessionId, "tu-ask-old")).toBeDefined();
-      ctl.setEvents(async function* () {
-        yield { type: "result", content: "" };
-      });
-      const answers = { answers: [{ questionId: "tone", value: "Plain" }] };
-      await app.request(`/chat/sessions/${sessionId}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          parts: [{ type: "interaction_result", toolUseId: "tu-ask-old", output: answers }],
-        }),
-      });
-
-      expect(await userPartsIn(sessionId)).toContainEqual({
-        type: "interaction_result",
-        toolUseId: "tu-ask-old",
-        output: { ...answers, card: [{ values: ["Plain"], text: "" }] },
-      });
-    });
-
     it("closes an open question card when the guardian types a reply instead", async () => {
       const ctl = mockScriptedManager();
       ctl.setEvents(askQuestionEvents("tu-ask-typed"));
@@ -9074,6 +9151,47 @@ describe("Webchat API", () => {
       const queued = { finished: false, openTools: new Map<string, string>() };
       expect(openToolOf([running, queued])).toBe("WebSearch");
       expect(openToolOf([{ ...running, finished: true }, queued])).toBeNull();
+    });
+
+    it("reads the running turn as the oldest unfinished stream, with the tool it is in since when", () => {
+      const running = {
+        finished: false,
+        turnId: "backend:1",
+        agentTurnId: "turn-1",
+        startedAt: "2026-12-09T03:00:00.000Z",
+        openTools: new Map([["bash-1", "Bash"]]),
+        toolStartedAt: new Map([["bash-1", 1_000]]),
+      };
+      const queued = {
+        finished: false,
+        turnId: "turn-2",
+        startedAt: "2026-12-09T03:05:00.000Z",
+        openTools: new Map<string, string>(),
+      };
+      expect(runningTurnOf([running, queued])).toEqual({
+        turnIds: ["backend:1", "turn-1"],
+        startedAt: Date.parse("2026-12-09T03:00:00.000Z"),
+        tool: "Bash",
+        toolStartedAt: 1_000,
+      });
+      expect(runningTurnOf([{ ...running, finished: true }, queued])).toMatchObject({
+        turnIds: ["turn-2"],
+        tool: null,
+        toolStartedAt: null,
+      });
+      expect(runningTurnOf([])).toBeNull();
+    });
+
+    it("reads where a send landed from the route's answer, steering as steered", () => {
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "queued" })).toEqual({
+        landed: "queued",
+        turnId: "t",
+        inputId: "i",
+      });
+      expect(landingOf({ inputId: "i", turnId: "t", disposition: "steering" })?.landed).toBe(
+        "steered",
+      );
+      expect(landingOf({ inputId: "i", turnId: null, disposition: "system_turn" })).toBeUndefined();
     });
 
     it("tells an open chat how its turn shows the typing dots: exact on Claude, while a message is written", async () => {

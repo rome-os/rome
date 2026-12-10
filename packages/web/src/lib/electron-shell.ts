@@ -185,6 +185,8 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  /** Absent from app versions before it; false on a Mac that cannot run Computer Use. */
+  computerUseAvailable?: boolean;
 };
 
 export interface DesktopMacPermissionsBridge {

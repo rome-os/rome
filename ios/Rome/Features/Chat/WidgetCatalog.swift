@@ -636,6 +636,7 @@ private struct WidgetStack: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) { ForEach(kids) { kid in ComponentNodeView(node: kid) } }
             }
+            .noScrollEdgeEffect()
         } else {
             let align: HorizontalAlignment = switch node.string(for: "align") {
             case "center": .center

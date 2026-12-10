@@ -13,7 +13,6 @@
     "Connections": "Connections",
     "Favors": "Favors",
     "Trust": "Trust",
-    "AI Tools": "AI Tools",
     "Advanced": "Advanced",
     "Devices": "Devices",
     "This Mac": "This Mac"
@@ -34,8 +33,8 @@
         "description": "Requires Accessibility for Rome."
       },
       "computerUse": {
-        "title": "Let Rome control this Mac",
-        "description": "Requires Accessibility and Screen Recording for Rome Computer Use."
+        "title": "Use app windows",
+        "description": "Uses Accessibility and Screen & System Audio Recording. Accessibility is shared with sending selected text."
       }
     },
     "on": "On",
@@ -182,6 +181,10 @@
       "noAgentTitle": "No agent",
       "agentNone": "Rome does not listen to this account"
     },
+    "advanced": {
+      "github_app": "Advanced",
+      "discord_app": "Connect your own Discord bot"
+    },
     "headings": {
       "connected": "This connection lets your agent",
       "primary": "This connection will let your agent",
@@ -196,7 +199,6 @@
       "reconnecting": "Reconnecting account…",
       "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
       "advanced": {
-        "toggle": "Advanced",
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
       },
       "githubMethod": {
@@ -205,6 +207,11 @@
       },
       "githubApp": {
         "install": "Pick repositories on GitHub",
+        "newPermissions": {
+          "personal": "Rome's GitHub App asks for new permissions on {{login}}. Approve them on GitHub to use them.",
+          "organization": "Rome's GitHub App asks for new permissions on {{login}}. An owner of {{login}} approves them on GitHub.",
+          "review": "Review permissions on GitHub"
+        },
         "noRepositories": "Connected, but Rome's GitHub App isn't on any repository yet. Install it on GitHub and pick the repositories Rome may use.",
         "repositories": {
           "all": "{{login}}: all repositories",
@@ -722,6 +729,7 @@
     "discordApp": {
       "link": "Link Discord",
       "blurb": "Talk to Rome on Discord",
+      "blurbDetail": "Add it to a server, then @mention it.",
       "add": "Add to server",
       "remove": "Remove",
       "removing": "Removing…",
@@ -795,7 +803,6 @@
   "team": {
     "members": {
       "title": "Members",
-      "description": "Everyone on the team can see and do everything in this Rome, including inviting and removing members.",
       "empty": "No one else yet. Invite someone to share this Rome.",
       "active": "Active",
       "notSignedIn": "Not signed in yet",
@@ -1311,21 +1318,7 @@
     "setup": {
       "title": "Connect a device",
       "linkDevice": "Link device",
-      "methods": {
-        "desktop": "App",
-        "cli": "Rome Node CLI",
-        "container": "Rome Node container"
-      },
-      "desktopHelp": "Sign in to the Rome app with the same Rome Cloud account. On iOS, open Settings → Connections and turn on Live access for the features you want Rome to use.",
-      "desktopDownload": "Download Rome",
-      "containerHelp": "Run Rome Node in Docker with this Compose configuration, then open its Web UI and authorize it with the same Rome Cloud account. See the guide for initial password and LAN access.",
-      "copyCompose": "Copy Compose",
-      "copiedCompose": "Copied",
-      "copyComposeRefused": "Could not copy. Select the configuration instead",
-      "containerInstructions": "Docker deployment guide",
-      "commandHelp": "With Rome Node installed, run this in a terminal on the computer you want Rome to use, not on the Rome server.",
-      "access": "Approve access in the browser with the same Rome Cloud account. This allows Rome to run programs as your OS user. Keep the terminal open; Ctrl+C disconnects.",
-      "instructions": "Installation and connection guide"
+      "comingSoon": "Coming soon"
     }
   },
   "connectionAppAccess": {

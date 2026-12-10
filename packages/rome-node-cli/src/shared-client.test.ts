@@ -56,6 +56,7 @@ async function fixture(
   const sockets = new WebSocketServer({ server: gateway });
   let connections = 0;
   let requests = 0;
+  const actions: string[] = [];
   sockets.on("connection", (socket, request) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
       socket.close(4001);
@@ -65,6 +66,7 @@ async function fixture(
     socket.on("message", (data) => {
       requests++;
       const request = JSON.parse(data.toString());
+      actions.push(request.payload.action);
       if (dropReply) {
         socket.close(4001);
         return;
@@ -113,7 +115,12 @@ async function fixture(
     return new Promise<{ code: number | null; stdout: string; stderr: string }>(
       (resolve, reject) => {
         const child = spawn(process.execPath, args, {
-          env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ROME_NODE_DAEMON_PORT: String(port) },
+          env: {
+            ...process.env,
+            HOME: root,
+            ROME_NODE_CONFIG_DIR: root,
+            ROME_NODE_DAEMON_PORT: String(port),
+          },
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
@@ -155,7 +162,12 @@ async function fixture(
   function watch() {
     const events: ConnectionEvent[] = [];
     const child = spawn(process.execPath, [resolve("bin/rome-node.js"), "watch"], {
-      env: { ...process.env, ROME_NODE_CONFIG_DIR: root, ROME_NODE_DAEMON_PORT: String(port) },
+      env: {
+        ...process.env,
+        HOME: root,
+        ROME_NODE_CONFIG_DIR: root,
+        ROME_NODE_DAEMON_PORT: String(port),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -173,7 +185,15 @@ async function fixture(
     });
     return { events, child, exited };
   }
-  return { config, cli, api, watch, connections: () => connections, requests: () => requests };
+  return {
+    config,
+    cli,
+    api,
+    watch,
+    connections: () => connections,
+    requests: () => requests,
+    actions: () => actions,
+  };
 }
 
 async function until(predicate: () => boolean) {
@@ -185,40 +205,55 @@ async function until(predicate: () => boolean) {
 }
 
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
-  it("runs access and status through the CLI and preserves structured window errors", async () => {
-    const requestId = "92b47a6e-0980-4363-8cd9-268bc45a7799";
-    const details = { requestId, revision: 1, expiresInMs: 180000 };
-    const pending = {
-      type: "response",
-      ok: true,
-      result: { status: "pending_consent", ...details },
-    };
+  it("runs window calls through the CLI and preserves structured refusals", async () => {
+    const details = { missing: ["screen_recording"], guideOpened: true };
+    const windows = { type: "response", ok: true, result: { windows: [] } };
     const refusal = {
       type: "response",
       ok: false,
-      error: { code: "pending_consent", message: "pending_consent", details },
+      error: { code: "needs_system_permission", message: "needs_system_permission", details },
     };
-    const f = await fixture(false, (action, args) => {
-      if (action === "computer.request_access" && Object.keys(args).length === 0) return pending;
-      if (action === "computer.status" && args.requestId === requestId) return pending;
-      if (action === "computer.windows") return refusal;
+    const f = await fixture(false, (action) => {
+      if (action === "computer.windows") return windows;
+      if (action === "computer.bind") return refusal;
+      if (action === "computer.observe")
+        return {
+          type: "response",
+          ok: false,
+          error: { code: "unsupported_version", message: "legacy" },
+        };
     });
-    const request = await f.cli("device", "run", "target", "computer.request_access");
-    expect(request.code).toBe(0);
-    expect(JSON.parse(request.stdout)).toEqual(pending);
-    const status = await f.cli(
+    const listed = await f.cli("device", "run", "target", "computer.windows");
+    expect(listed.code).toBe(0);
+    expect(JSON.parse(listed.stdout)).toEqual(windows);
+    const bound = await f.cli(
       "device",
       "run",
       "target",
-      "computer.status",
+      "computer.bind",
       "--args",
-      JSON.stringify({ requestId }),
+      JSON.stringify({ window: 1 }),
     );
-    expect(status.code).toBe(0);
-    expect(JSON.parse(status.stdout)).toEqual(pending);
-    const windows = await f.cli("device", "run", "target", "computer.windows");
-    expect(windows.code).toBe(1);
-    expect(JSON.parse(windows.stdout)).toEqual(refusal);
+    const older = await f.cli("device", "run", "target", "computer.observe");
+    expect(older.code).toBe(1);
+    expect(JSON.parse(older.stdout).error).toMatchObject({
+      code: "unsupported_version",
+      kind: "unavailable",
+      details: { code: "unsupported_version" },
+      message: expect.stringContaining("update the Rome app"),
+    });
+    expect(bound.code).toBe(1);
+    expect(JSON.parse(bound.stdout)).toEqual({
+      type: "response",
+      ok: false,
+      error: {
+        code: refusal.error.code,
+        kind: "unavailable",
+        // An older Mac also says whether it opened a guide, which callers no longer pass on.
+        details: { missing: details.missing, code: refusal.error.code },
+        message: expect.stringMatching(/Screen Recording.*Grant access/),
+      },
+    });
   }, 30000);
 
   it("starts from the JS API without a CLI entrypoint, shares one Gateway connection, and survives client exit", async () => {
@@ -390,6 +425,38 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       devices: [{ id: "target", status: "connected" }],
     });
     expect(f.connections()).toBe(2);
+  }, 30000);
+
+  const info = {
+    type: "response",
+    ok: true,
+    result: {
+      name: "Mac",
+      actions: ["system.info", "exec", "computer.windows", "computer.bind"],
+      usage: { "computer.windows": "{application?}", "computer.bind": "{window}" },
+      capabilities: [{ id: "computer_use", state: "on" }],
+      transferVersion: 1,
+    },
+  };
+  const deviceInfo = (action: string) => (action === "system.info" ? info : undefined);
+  const describeAndRun = `
+    console.log(JSON.stringify(await client.describe('target')));
+    console.log(JSON.stringify(await client.run('target', 'computer.windows')));
+  `;
+  const lines = (stdout: string) =>
+    stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+  it("offers window operations to every caller and sends them to the device", async () => {
+    const f = await fixture(false, deviceInfo);
+    const api = await f.api(describeAndRun);
+    expect(api.code, api.stderr).toBe(0);
+    const [described, run] = lines(api.stdout);
+    expect(described).toEqual(info);
+    expect(run).toMatchObject({ ok: true, result: { action: "computer.windows" } });
+    expect(f.actions()).toEqual(["system.info", "computer.windows"]);
   }, 30000);
 
   it("returns unknown_outcome without replay when Gateway drops the response", async () => {

@@ -23,9 +23,14 @@ import {
   type HostCredential,
   type HostEvent,
 } from "@rome-os/node-core/host";
-import { readPrivateJson, writePrivateJson } from "@rome-os/node-core/storage";
 import { CLI_AUDIT_HINT, cliAuditPath } from "../audit.js";
-import { WEB_CONFIG_FILE } from "../host-config.js";
+import { connectWithDeviceSwitch } from "../device-switch.js";
+import {
+  readHostConfig,
+  updateHostConfig,
+  WEB_CONFIG_FILE,
+  type WebHostSettings,
+} from "../host-config.js";
 
 const DEVICE_TOKEN_PATTERN = /^(?:romedev|romemob)_[A-Za-z0-9_-]{43}$/;
 
@@ -45,13 +50,6 @@ export interface PendingAuthorization {
   verificationUriComplete: string;
   userCode: string;
   expiresAt: number;
-}
-
-export interface WebHostConfig {
-  cloudUrl: string;
-  name: string;
-  autoConnect: boolean;
-  executionEnabled: boolean;
 }
 
 export interface HostSnapshot {
@@ -149,8 +147,8 @@ function parseStoredCredential(value: unknown): HostCredential | null {
   };
 }
 
-function parseWebConfig(value: unknown, fallback: WebHostConfig): WebHostConfig {
-  if (!isRecord(value)) return fallback;
+function parseWebConfig(path: string, fallback: WebHostSettings): WebHostSettings {
+  const { fields: value } = readHostConfig(path);
   let nextCloud = fallback.cloudUrl;
   if (typeof value.cloudUrl === "string") {
     try {
@@ -170,10 +168,6 @@ function parseWebConfig(value: unknown, fallback: WebHostConfig): WebHostConfig 
     cloudUrl: nextCloud,
     name: nextName,
     autoConnect: typeof value.autoConnect === "boolean" ? value.autoConnect : fallback.autoConnect,
-    executionEnabled:
-      typeof value.executionEnabled === "boolean"
-        ? value.executionEnabled
-        : fallback.executionEnabled,
   };
 }
 
@@ -189,7 +183,7 @@ export class HostController {
   private readonly listeners = new Set<(event: HostControllerEvent) => void>();
 
   private auditStore: AuditStore | null = null;
-  private config: WebHostConfig;
+  private config: WebHostSettings;
   private phase: HostPhase = "unconfigured";
   private since: number;
   private configured = false;
@@ -198,6 +192,7 @@ export class HostController {
   private lastError: string | null = null;
   private disposed = false;
 
+  private refreshSwitch?: () => Promise<void>;
   private activeAbort: AbortController | null = null;
   private activeRun: Promise<void> | null = null;
   private authAbort: AbortController | null = null;
@@ -229,7 +224,6 @@ export class HostController {
       cloudUrl: cloudOrigin(options.cloudUrl ?? "https://romeos.cc"),
       name: validateDeviceName(options.name ?? defaultDeviceName()),
       autoConnect: true,
-      executionEnabled: true,
     };
   }
 
@@ -268,11 +262,14 @@ export class HostController {
     this.emit({ type: "status", snapshot: this.snapshot() });
   }
 
-  private async updateConfig(updater: (current: WebHostConfig) => WebHostConfig): Promise<void> {
+  private async updateConfig(
+    updater: (current: WebHostSettings) => WebHostSettings,
+  ): Promise<void> {
     const run = this.configQueue.then(async () => {
-      const nextConfig = updater(this.config);
-      await writePrivateJson(this.configPath, nextConfig);
-      this.config = nextConfig;
+      const next = updater(this.config);
+      await updateHostConfig(this.configPath, next);
+      this.config = next;
+      await this.refreshSwitch?.();
     });
     this.configQueue = run.then(
       () => undefined,
@@ -291,6 +288,7 @@ export class HostController {
   }
 
   snapshot(): HostSnapshot {
+    const { executionEnabled, diagnostic } = readHostConfig(this.configPath);
     const summary: Pick<AuditSummary, "status" | "bytes" | "requests"> = this.auditStore
       ? this.auditStore.summary()
       : {
@@ -302,7 +300,7 @@ export class HostController {
       phase: this.phase,
       since: this.since,
       configured: this.configured,
-      executionEnabled: this.config.executionEnabled,
+      executionEnabled,
       autoConnect: this.config.autoConnect,
       cloudUrl: this.config.cloudUrl,
       deviceName: this.config.name,
@@ -310,7 +308,7 @@ export class HostController {
       platform: osPlatform(),
       version: this.version,
       pendingAuth: this.pendingAuth ? { ...this.pendingAuth } : null,
-      lastError: this.lastError,
+      lastError: diagnostic ?? this.lastError,
       audit: {
         status: summary.status,
         bytes: summary.bytes,
@@ -390,7 +388,7 @@ export class HostController {
       this.auditStore = null;
       return;
     }
-    const storedConfig = parseWebConfig(await readPrivateJson(this.configPath), this.config);
+    const storedConfig = parseWebConfig(this.configPath, this.config);
     this.config = {
       ...storedConfig,
       ...(this.options.explicitCloudUrl
@@ -425,6 +423,7 @@ export class HostController {
     const run = this.activeRun;
     this.activeAbort = null;
     this.activeRun = null;
+    this.refreshSwitch = undefined;
     if (controller) controller.abort();
     if (run) await run.catch(() => {});
   }
@@ -444,7 +443,6 @@ export class HostController {
     const controller = new AbortController();
     const { signal } = controller;
     this.activeAbort = controller;
-    this.setPhase("connecting", null);
 
     const onEvent = (event: HostEvent) => {
       if (this.disposed || signal.aborted || this.activeAbort !== controller) return;
@@ -474,21 +472,37 @@ export class HostController {
     const baseOptions = {
       cloudUrl: credential.cloudUrl,
       name: credential.name,
-      signal,
       credentials: this.credentials,
       authorize: rejectUnexpectedReauth,
       onEvent,
     };
 
-    const run = (
-      this.config.executionEnabled
-        ? this.doConnectHost({ ...baseOptions, audit: this.audit })
-        : this.doConnectLimitedHost(baseOptions)
-    )
+    const connection = connectWithDeviceSwitch(
+      this.configPath,
+      signal,
+      () => {
+        this.emit({ type: "status", snapshot: this.snapshot() });
+      },
+      (enabled, runSignal, acceptsActions) => {
+        this.setPhase("connecting", null);
+        const options = {
+          ...baseOptions,
+          signal: runSignal,
+          executionEnabled: acceptsActions,
+          remoteExecutionEnabled: enabled,
+        };
+        return enabled
+          ? this.doConnectHost({ ...options, audit: this.audit })
+          : this.doConnectLimitedHost(options);
+      },
+    );
+    this.refreshSwitch = connection.refresh;
+    const run = connection.run
       .then(() => {
         if (this.disposed || this.activeAbort !== controller || signal.aborted) return;
         this.activeAbort = null;
         this.activeRun = null;
+        this.refreshSwitch = undefined;
         if (this.phase !== "revoked" && this.phase !== "superseded") {
           this.setPhase(this.configured ? "disconnected" : "unconfigured");
         }
@@ -497,6 +511,7 @@ export class HostController {
         if (this.disposed || this.activeAbort !== controller || signal.aborted) return;
         this.activeAbort = null;
         this.activeRun = null;
+        this.refreshSwitch = undefined;
         if (error instanceof CredentialInvalidError) {
           this.configured = false;
           this.deviceId = null;
@@ -665,19 +680,14 @@ export class HostController {
   async setExecutionEnabled(enabled: boolean): Promise<HostSnapshot> {
     return this.enqueue(async () => {
       if (this.disposed) return this.snapshot();
-      if (this.config.executionEnabled === enabled) return this.snapshot();
-      await this.updateConfig((current) => ({ ...current, executionEnabled: enabled }));
-      if (this.disposed) return this.snapshot();
-      const wasActive = this.activeAbort !== null;
-      if (wasActive) {
-        await this.stopActiveConnection();
-        const credential = parseStoredCredential(await this.credentials.load());
-        if (this.disposed) return this.snapshot();
-        if (credential) {
-          this.launchConnection(credential);
-          return this.snapshot();
-        }
+      const state = readHostConfig(this.configPath);
+      if (!state.diagnostic && state.executionEnabled === enabled) {
+        await this.refreshSwitch?.();
+        return this.snapshot();
       }
+      await updateHostConfig(this.configPath, { executionEnabled: enabled });
+      await this.refreshSwitch?.();
+      if (this.disposed) return this.snapshot();
       this.emit({ type: "status", snapshot: this.snapshot() });
       return this.snapshot();
     });

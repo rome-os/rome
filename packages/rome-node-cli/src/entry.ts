@@ -1,8 +1,15 @@
 import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
-import { isRecord, cloudOrigin, validId, type ActionResponse } from "@rome-os/node-core";
+import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  isRecord,
+  cloudOrigin,
+  validId,
+  computerRefusal,
+  type ActionResponse,
+} from "@rome-os/node-core";
 import { authorizeServer, configureCaller, configureSignerCaller } from "@rome-os/node-core/auth";
 import {
   createNodeClient,
@@ -14,6 +21,7 @@ import {
   startDaemon,
   stopDaemon,
 } from "@rome-os/node-core/client";
+import { readHostConfig, updateHostConfig, WEB_CONFIG_FILE } from "./host-config.js";
 import { commandHelp } from "./help.js";
 import { copyRequest } from "./copy.js";
 import { CLI_AUDIT_HINT, cliAuditPath, runAudit } from "./audit.js";
@@ -39,6 +47,21 @@ async function readInput(path: string): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
+}
+
+async function saveScreenshot(path: string, body: Uint8Array): Promise<void> {
+  const part = `${path}.${randomUUID()}.part`;
+  const file = await open(part, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(body);
+    } finally {
+      await file.close();
+    }
+    await rename(part, path);
+  } finally {
+    await rm(part, { force: true });
+  }
 }
 
 function write(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<void> {
@@ -68,15 +91,15 @@ function progressPrinter() {
 async function withShutdown(run: (signal: AbortSignal) => Promise<void>): Promise<void> {
   const controller = new AbortController();
   const stop = () => controller.abort();
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  // Remote exec programs run in their own session, so a closed terminal reaches only this process.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.once(signal, stop);
   try {
     await run(controller.signal);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
-    process.removeListener("SIGINT", stop);
-    process.removeListener("SIGTERM", stop);
+    for (const signal of signals) process.removeListener(signal, stop);
   }
 }
 
@@ -106,8 +129,6 @@ async function main(): Promise<void> {
       host: { type: "string" },
       port: { type: "string" },
       "assets-dir": { type: "string" },
-      pane: { type: "string", multiple: true },
-      locale: { type: "string", multiple: true },
     },
   });
   if (values.help || positionals.length === 0 || positionals[0] === "help") {
@@ -116,77 +137,6 @@ async function main(): Promise<void> {
       commandHelp(explicitTopic ? positionals.slice(1) : positionals, explicitTopic),
     );
     return;
-  }
-  if (positionals[0] === "computer-use") {
-    if (
-      positionals[1] !== "setup" ||
-      positionals.length !== 2 ||
-      Object.keys(values).some((flag) => flag !== "pane" && flag !== "locale")
-    ) {
-      throw new Error("Run rome-node computer-use setup --help for usage.");
-    }
-    const pane = values.pane?.[0];
-    if (
-      (values.pane?.length ?? 0) > 1 ||
-      (pane !== undefined &&
-        pane !== "accessibility" &&
-        pane !== "screen-recording" &&
-        pane !== "all")
-    ) {
-      throw new Error("--pane accepts one of accessibility, screen-recording, or all.");
-    }
-    const locale = values.locale?.[0];
-    if ((values.locale?.length ?? 0) > 1 || locale === "" || locale?.startsWith("-")) {
-      throw new Error("--locale accepts one language tag.");
-    }
-    const { discoverHelper, launchPermissionSetup, setComputerUseOptIn } = await import(
-      "@rome-os/node-core/host"
-    );
-    await withShutdown(async (signal) => {
-      try {
-        const appPath = await discoverHelper();
-        try {
-          setComputerUseOptIn(true, { source: "setup" });
-        } catch {
-          // Allow opening the permission guide even if the preference file cannot be written.
-        }
-        await launchPermissionSetup({ appPath, pane, locale, signal });
-      } catch (error) {
-        const code = error instanceof Error && "code" in error ? error.code : undefined;
-        switch (code) {
-          case "computer_use_unsupported_platform":
-            throw new Error("Computer Use permission setup is available on macOS.");
-          case "computer_use_helper_missing":
-            throw new Error(
-              "Rome Computer Use.app is missing. Install the latest Rome Node with optional dependencies or set ROME_NODE_COMPUTER_USE_HELPER to the signed helper app.",
-            );
-          case "invalid_helper_bundle":
-            throw new Error(
-              "Could not verify Rome Computer Use.app. Install the latest signed helper or check ROME_NODE_COMPUTER_USE_HELPER.",
-            );
-          case "invalid_request":
-            throw new Error(
-              "This Rome Computer Use.app does not support guided permission setup. Install the latest Rome Node or Rome Desktop.",
-            );
-          case "startup_timeout":
-            throw new Error(
-              "Rome Computer Use did not finish opening in time. If the guide appeared, continue there; otherwise run setup again from a signed-in macOS desktop session.",
-            );
-          default:
-            throw new Error(
-              "Could not open the permission guide. Run setup from a signed-in macOS desktop session.",
-              { cause: error },
-            );
-        }
-      }
-      process.stdout.write(
-        "Follow the Rome Computer Use guide in System Settings to grant permissions.\n",
-      );
-    });
-    return;
-  }
-  if (values.pane || values.locale) {
-    throw new Error("--pane and --locale are only supported by rome-node computer-use setup.");
   }
   const config = nodeConfigFromEnvironment(process.env);
   if (values.server && !(positionals[0] === "auth" && positionals.length === 1))
@@ -219,6 +169,19 @@ async function main(): Promise<void> {
     throw new Error(
       `--${auditOptions.find((option) => values[option] !== undefined)} is only supported by rome-node audit.`,
     );
+  if (positionals[0] === "execution") {
+    const [, mode] = positionals;
+    if (positionals.length > 2 || (mode !== undefined && mode !== "on" && mode !== "off")) {
+      throw new Error("Usage: rome-node execution [on|off]");
+    }
+    const path = join(config.directory, WEB_CONFIG_FILE);
+    if (mode !== undefined) await updateHostConfig(path, { executionEnabled: mode === "on" });
+    const { executionEnabled, diagnostic } = readHostConfig(path);
+    process.stdout.write(
+      (diagnostic ?? `Remote execution is ${executionEnabled ? "on" : "off"}.`) + "\n",
+    );
+    return;
+  }
   if (positionals[0] === "web") {
     if (positionals.length !== 1) throw new Error("Usage: rome-node web [options]");
     const host = values.host ?? process.env.ROME_NODE_WEB_HOST ?? "127.0.0.1";
@@ -374,8 +337,7 @@ async function main(): Promise<void> {
       loginDeviceCode,
       createFileCredentialStore,
     } = await import("@rome-os/node-core/host");
-    const { readHostExecutionEnabled } = await import("./host-config.js");
-    const executionEnabled = await readHostExecutionEnabled(config.directory);
+    const { connectWithDeviceSwitch } = await import("./device-switch.js");
     const name = values.name ?? defaultDeviceName();
     const audit = await AuditStore.open({
       path: cliAuditPath(config.directory),
@@ -389,63 +351,75 @@ async function main(): Promise<void> {
         `Audit log unavailable: ${audit.state.message}\nRemote requests will be refused until it is fixed. Run rome-node audit status.\n`,
       );
     else process.stderr.write(`Audit log: ${audit.path}\n`);
-    if (!executionEnabled) {
-      process.stderr.write(
-        "Remote execution (Computer Use) is disabled in web-config.json; connecting in limited mode (computer_use_off).\n",
-      );
-    }
     // On a terminal, the status screen replaces the Connection lines once sign-in is over.
     const screen = process.stdout.isTTY ? await loadConnectUi() : undefined;
     let ui: ConnectUi | undefined;
     const cloud = values.cloud ?? "https://romeos.cc";
-    await withShutdown((signal) => {
-      const hostOptions = {
-        cloudUrl: cloud,
-        name,
-        signal,
-        credentials: createFileCredentialStore(join(config.directory, "credential.json")),
-        authorize: (origin: string, deviceName: string, abort: AbortSignal) =>
-          values["device-code"]
-            ? loginDeviceCode(origin, deviceName, abort, (prompt) => {
-                process.stderr.write(
-                  `Open this URL in a browser on another device:\n${prompt.verificationUri}\n` +
-                    `User code: ${prompt.userCode}\n` +
-                    `Or open: ${prompt.verificationUriComplete}\n` +
-                    `Expires in ${prompt.expiresIn} seconds. Waiting for approval. Ctrl+C cancels.\n`,
-                );
-              })
-            : loginDevice(origin, deviceName, abort, (url) => {
-                process.stderr.write(
-                  `Open this URL in your browser to authorize ${deviceName}:\n${url}\n`,
-                );
-              }),
-        onEvent: (
-          event: Parameters<NonNullable<Parameters<typeof connectHost>[0]["onEvent"]>>[0],
-        ) => {
-          if (event.type === "authorization_required")
-            process.stderr.write(
-              executionEnabled
-                ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
-                : "Remote execution is disabled in web-config.json; this device will connect in limited mode and refuse remote actions.\n",
-            );
-          else if (event.type === "retrying")
-            process.stderr.write("Rome Cloud is unavailable; keeping credentials and retrying.\n");
-          else if (event.type === "device" && screen)
-            ui = screen.startConnectUi(audit, {
-              name: event.name,
-              deviceId: event.deviceId,
-              cloud,
-            });
-          else if (event.type === "device")
-            process.stderr.write(`Device: ${event.name}\nDevice ID: ${event.deviceId}\n`);
-          else if (ui) ui.setStatus(event.status);
-          else process.stderr.write(`Connection: ${event.status}\n`);
-        },
-      };
-      return executionEnabled
-        ? connectHost({ ...hostOptions, audit })
-        : connectLimitedHost(hostOptions);
-    }).finally(() => {
+    await withShutdown(
+      (shutdown) =>
+        connectWithDeviceSwitch(
+          join(config.directory, WEB_CONFIG_FILE),
+          shutdown,
+          ({ diagnostic, executionEnabled }) => {
+            if (diagnostic) process.stderr.write(diagnostic + "\n");
+            if (!executionEnabled)
+              process.stderr.write("Remote execution is off. Connecting in limited mode.\n");
+          },
+          (enabled, signal, acceptsActions) => {
+            const hostOptions = {
+              executionEnabled: acceptsActions,
+              remoteExecutionEnabled: enabled,
+              cloudUrl: cloud,
+              name,
+              signal,
+              credentials: createFileCredentialStore(join(config.directory, "credential.json")),
+              authorize: (origin: string, deviceName: string, abort: AbortSignal) =>
+                values["device-code"]
+                  ? loginDeviceCode(origin, deviceName, abort, (prompt) => {
+                      process.stderr.write(
+                        `Open this URL in a browser on another device:\n${prompt.verificationUri}\n` +
+                          `User code: ${prompt.userCode}\n` +
+                          `Or open: ${prompt.verificationUriComplete}\n` +
+                          `Expires in ${prompt.expiresIn} seconds. Waiting for approval. Ctrl+C cancels.\n`,
+                      );
+                    })
+                  : loginDevice(origin, deviceName, abort, (url) => {
+                      process.stderr.write(
+                        `Open this URL in your browser to authorize ${deviceName}:\n${url}\n`,
+                      );
+                    }),
+              onEvent: (
+                event: Parameters<NonNullable<Parameters<typeof connectHost>[0]["onEvent"]>>[0],
+              ) => {
+                if (event.type === "authorization_required")
+                  process.stderr.write(
+                    enabled
+                      ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
+                      : "This device will refuse remote commands and file operations.\n",
+                  );
+                else if (event.type === "retrying")
+                  process.stderr.write(
+                    "Rome Cloud is unavailable; keeping credentials and retrying.\n",
+                  );
+                else if (event.type === "device" && screen) {
+                  ui?.stop();
+                  ui = screen.startConnectUi(audit, {
+                    name: event.name,
+                    deviceId: event.deviceId,
+                    cloud,
+                  });
+                } else if (event.type === "device")
+                  process.stderr.write(`Device: ${event.name}\nDevice ID: ${event.deviceId}\n`);
+                else if (ui) ui.setStatus(event.status);
+                else process.stderr.write(`Connection: ${event.status}\n`);
+              },
+            };
+            return enabled
+              ? connectHost({ ...hostOptions, audit })
+              : connectLimitedHost(hostOptions);
+          },
+        ).run,
+    ).finally(() => {
       ui?.stop();
       audit.close();
     });
@@ -460,13 +434,36 @@ async function main(): Promise<void> {
     !(["run", "rename"].includes(command) && positionals.length === 4)
   )
     throw new Error("Invalid device command. Run rome-node --help.");
-  if (!listing && !validId(deviceId)) throw new Error("Invalid device ID.");
+  const computer = command === "run" && action.startsWith("computer.");
+  function refuse(code: string, message?: string, output: NodeJS.WriteStream = process.stderr) {
+    const response = computerRefusal(code);
+    if (message) response.error.message = message;
+    output.write(JSON.stringify(response) + "\n");
+    process.exitCode = 1;
+  }
+  if (!listing && !validId(deviceId)) {
+    if (computer) return refuse("invalid_request", "Choose a device ID from rome-node device.");
+    throw new Error("Invalid device ID.");
+  }
   let args: unknown = {};
   if (values.args) {
     try {
       args = JSON.parse(values.args);
     } catch {
+      if (computer) return refuse("invalid_request", "Pass a JSON object to --args.");
       throw new Error("--args must contain valid JSON.");
+    }
+  }
+  if (computer) {
+    if (!isRecord(args)) return refuse("invalid_request", "Pass a JSON object to --args.");
+    const capture =
+      action === "computer.observe" ? args : action === "computer.act" ? args.observe : undefined;
+    if (
+      isRecord(capture) &&
+      capture.screenshot === true &&
+      (!values.output || values.output === "-")
+    ) {
+      return refuse("screenshot_requires_binary", undefined, process.stdout);
     }
   }
   const client = createNodeClient(config);
@@ -487,6 +484,13 @@ async function main(): Promise<void> {
       const { response, body } = await client.runBinary(deviceId, action, args, input);
       // A failed action leaves an existing output file unchanged.
       if (output === "-") await write(process.stdout, body);
+      else if (
+        response.ok &&
+        (action === "computer.observe" || action === "computer.act") &&
+        isRecord(response.result) &&
+        response.result.screenshot
+      )
+        await saveScreenshot(output, body);
       else if (response.ok) await writeFile(output, body);
       await write(
         output === "-" ? process.stderr : process.stdout,

@@ -9,9 +9,21 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import { UserMessageBubble } from "../UserMessageBubble";
 import { useReplyDraftState } from "./reply-draft";
+
+// A sent comment's note is Markdown, which reads the theme and may hold links.
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider>
+      <MemoryRouter>{children}</MemoryRouter>
+    </ThemeProvider>
+  );
+}
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -159,10 +171,47 @@ describe("a sent comment", () => {
           ]),
         }}
       />,
+      { wrapper: Page },
     );
 
     const comment = document.querySelector("[data-comment]") as HTMLElement;
     expect(comment.querySelectorAll("blockquote")).toHaveLength(2);
     expect(screen.getByText("why so short?")).toBeTruthy();
+  });
+
+  // The note and its quotes read at the message text's type, not the
+  // transcript's smaller UI size they would otherwise take.
+  it("sets its quotes and note in the message text's type, as the text under it is", () => {
+    render(
+      <UserMessageBubble
+        own
+        text="and the evening?"
+        msg={{
+          id: "u1",
+          sessionId: "s1",
+          role: "user",
+          createdAt: "2026-12-01T10:00:00Z",
+          content: JSON.stringify([
+            {
+              type: "comment",
+              note: "why so short?",
+              quotes: [{ messageId: "a1", author: "agent", text: "nine to noon" }],
+            },
+            { type: "text", content: "and the evening?" },
+          ]),
+        }}
+      />,
+      { wrapper: Page },
+    );
+
+    const note = screen.getByText("why so short?").closest(".rome-markdown");
+    const body = screen.getByText("and the evening?").closest(".rome-markdown");
+    expect(note?.closest("[data-comment]")).toBeTruthy();
+    expect(note?.className).toBe(body?.className);
+    const quote = document.querySelector("[data-comment] blockquote") as HTMLElement;
+    expect(quote.className).toContain("line-clamp-2");
+    // The quote takes its size from the message's prose root, not a UI role.
+    expect(quote.className).not.toContain("text-aux");
+    expect(quote.closest(".rome-markdown-message")).toBeTruthy();
   });
 });

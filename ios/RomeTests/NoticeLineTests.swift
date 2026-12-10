@@ -19,18 +19,17 @@ private func rows(_ messages: [ChatMessage], notices: Bool = true) -> [Transcrip
     TranscriptBuilder.rows(messages: messages, pending: [], answers: [:], options: .init(showNotices: notices))
 }
 
-/// Automated input (rome-os/rome#2088) and session renewals (rome-os/rome#2076).
+/// Automated input (rome-os/rome#2088), and session renewals that show nothing.
 @MainActor
 @Suite struct NoticeLineTests {
-    @Test func theTraceSummaryCarriesBothAndToleratesOtherShapes() throws {
-        let json = #"{"totalSteps":2,"automatedInput":{"type":"routine","name":"Daily summary"},"sessionRenewal":{"reason":"context","sessionId":"s2"}}"#
+    @Test func theTraceSummaryCarriesAutomatedInputAndToleratesOtherShapes() throws {
+        let json = #"{"totalSteps":2,"automatedInput":{"type":"routine","name":"Daily summary"}}"#
         let summary = try JSONDecoder().decode(TraceSummary.self, from: Data(json.utf8))
         #expect(summary.automatedInput == .init(type: "routine", name: "Daily summary"))
-        #expect(summary.sessionRenewal == .init(reason: "context", sessionId: "s2"))
         #expect(summary.totalSteps == 2)
         // A shape this build does not know drops only its own field.
-        let odd = try JSONDecoder().decode(TraceSummary.self, from: Data(#"{"totalSteps":1,"automatedInput":"x","sessionRenewal":[1]}"#.utf8))
-        #expect(odd.totalSteps == 1 && odd.automatedInput == nil && odd.sessionRenewal == nil)
+        let odd = try JSONDecoder().decode(TraceSummary.self, from: Data(#"{"totalSteps":1,"automatedInput":"x"}"#.utf8))
+        #expect(odd.totalSteps == 1 && odd.automatedInput == nil)
     }
 
     /// A routine's, an app's or an agent's input draws no line of its own.
@@ -114,16 +113,13 @@ private func rows(_ messages: [ChatMessage], notices: Bool = true) -> [Transcrip
         #expect(task.contains { if case .userText(let id, _, _, _) = $0 { id == "old:0" } else { false } })
     }
 
-    @Test func aRenewalStandsBeforeItsTurnFirst() {
-        let summary = TraceSummary(sessionRenewal: .init(reason: "context", sessionId: "s2"), automatedInput: .init(type: "agent", name: "Flint"))
-        let ids = rows([text("q", role: "user", turn: "t1", at: 0), trace(turn: "t1", at: 5, summary)]).map(\.id)
-        #expect(Array(ids.drop { $0.hasPrefix("sep") }) == ["renewal-t1", "q:0"])
-    }
-
-    @Test func theLinesReadAsTheBoardsSay() {
-        #expect(NoticeCopy.renewal("context") == "Context tidied up · conversation got long")
-        #expect(NoticeCopy.renewal("setup") == "Context tidied up · setup updated")
-        #expect(NoticeCopy.renewal("later") == "Context tidied up · later")
+    /// Which session answers a chat is Rome's business: a turn that began a
+    /// new one shows nothing where it did (rome-os/rome#2109 on the web).
+    @Test func aRenewedSessionDrawsNothing() throws {
+        let json = #"{"totalSteps":0,"sessionRenewal":{"reason":"context","sessionId":"s2"}}"#
+        let summary = try JSONDecoder().decode(TraceSummary.self, from: Data(json.utf8))
+        let ids = rows([text("q", role: "user", turn: "t1", at: 0), trace(turn: "t1", at: 5, summary), text("a", turn: "t1", at: 6)]).map(\.id)
+        #expect(Array(ids.drop { $0.hasPrefix("sep") }) == ["q:0", "a:0"])
     }
 
     @Test func tidyingUpIsAnActivity() {

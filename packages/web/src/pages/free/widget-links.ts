@@ -57,8 +57,6 @@ export function getWidgetFullHref(widget: WidgetPlacement): string | null {
       return widget.targetId
         ? buildFullAppPath(widget.targetId, widget.route, widget.params)
         : null;
-    case "chat":
-      return widget.targetId ? `/chat/${encodeURIComponent(widget.targetId)}` : null;
     default:
       return null;
   }

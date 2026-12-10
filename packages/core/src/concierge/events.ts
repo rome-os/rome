@@ -303,9 +303,15 @@ export async function renderTaskEvents(
       );
     }
     lines.push(...answer);
+    // What the newest turn's result answers, as it stood when that turn
+    // ended: a later turn may have taken a follow-up since.
+    const replyTo = [...task.changes].reverse().find((change) => change.replyTo)?.replyTo;
+    // Only a message the chat it reports to still holds, as for its start message.
+    const startMessageId =
+      replyTo && (await webchatRepo.getReplyTarget(key, replyTo)) ? replyTo : found.sourceMessageId;
     const attrs = [
       `chat_id="${attr(row.sessionId)}"`,
-      found.sourceMessageId ? `start_message_id="${attr(found.sourceMessageId)}"` : null,
+      startMessageId ? `start_message_id="${attr(startMessageId)}"` : null,
       `title="${attr(row.title)}"`,
       status ? `status="${status.status}"` : null,
       status?.endReason ? `end_reason="${status.endReason}"` : null,
@@ -756,6 +762,22 @@ export function startConciergeEvents(
     await tasks.repo.clearWaitExpired(taskId);
   };
 
+  // The turn that set the check a wake-up turn `turnId` of chat `chatId`
+  // runs for, as its prompt's defer note names it; null when it names none.
+  const wakeOriginOf = async (chatId: string, turnId: string): Promise<string | null> => {
+    const trace = await webchatRepo.getTraceContentByTurn(chatId, turnId);
+    const events: unknown = trace?.content ? JSON.parse(trace.content) : null;
+    if (!Array.isArray(events)) return null;
+    const start = events.find(
+      (item): item is { type: "turn_start"; userPrompt?: unknown } =>
+        typeof item === "object" &&
+        item !== null &&
+        (item as { type?: unknown }).type === "turn_start",
+    );
+    const prompt = typeof start?.userPrompt === "string" ? start.userPrompt : "";
+    return /<defer_note\b[^>]*\bturn_id="([^"]+)"/.exec(prompt)?.[1] ?? null;
+  };
+
   const onTaskChatTurnHeld = async (
     event: AgentTurnFinishedEvent,
     chatId: string,
@@ -770,6 +792,16 @@ export function startConciergeEvents(
     // wait is over, it ends as its new work does. Rome's own turn-down of an
     // approval, and the turn that carries on from it, reopen nothing.
     if (!turnedDownByRome && userRows.length > 0) await reopenAfterExpiry(taskId);
+    // A follow-up that waited behind an earlier turn is what the result of
+    // the turn that took it answers. The message this turn's result answers
+    // is read now: a later turn may take a follow-up before the report goes.
+    await guard(
+      "follow-up start message",
+      service.inputsTaken(
+        userRows.map((row) => row.id),
+        event.turn.turnId,
+      ),
+    );
     // Who started the turn, as a fact for the Concierge: every turn's end is
     // told, whoever started it. A follow-up the task chat queued sits under
     // the turn that answered it, so the turn is Concierge's when any of its
@@ -782,6 +814,17 @@ export function startConciergeEvents(
       carriesApproval ||
       userRows.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
     const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
+    // A turn with no input of anyone's is a wake-up: its prompt names the
+    // turn that set its check.
+    const wakeOf =
+      userRows.length === 0 && !carriesApproval
+        ? await wakeOriginOf(chatId, event.turn.turnId).catch(() => null)
+        : null;
+    const replyTo =
+      (await service
+        .replyTargetOf(taskId, event.turn.turnId, { wakeOf, approvalRun: carriesApproval })
+        .catch(() => null)) ?? undefined;
+    await guard("approval asked", service.noteApprovalAsked(taskId, event.turn.turnId));
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");
@@ -822,6 +865,7 @@ export function startConciergeEvents(
         taskId,
         kind: `turn_end:completed question by=${by}`,
         urgent: true,
+        ...(replyTo ? { replyTo } : {}),
         detail: [said, `card id=${question.messageId}: ${question.line}`]
           .filter(Boolean)
           .join("\n"),
@@ -843,6 +887,7 @@ export function startConciergeEvents(
       // Every turn's end is told within seconds: the Concierge judges from
       // what it says whether the guardian should hear of it.
       urgent: true,
+      ...(replyTo ? { replyTo } : {}),
       ...(detail.length ? { detail: detail.join("\n") } : {}),
     });
   };
@@ -1145,6 +1190,7 @@ function startActivity(service: ConciergeService, coalescer: TaskEventCoalescer)
     laterOf: async (taskIds) => (await service.deps.checks?.laterOf(taskIds)) ?? new Map(),
     recurringOf: async (taskIds) =>
       (await service.deps.checks?.recurringOf?.(taskIds)) ?? new Set<string>(),
+    checksMadeAt: async (taskIds) => (await service.deps.checks?.madeAtOf?.(taskIds)) ?? new Map(),
   });
   // What a restart lost from memory, such as a running turn, may have ended a task.
   void guard(tasks.keepEndedAll());

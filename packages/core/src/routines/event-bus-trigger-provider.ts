@@ -4,12 +4,6 @@ import type { TriggerProvider } from "./trigger-provider.js";
 import type { EventBusTrigger, EventFilterCondition, Routine } from "./types.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { BusEvent, EventBus } from "../events/event-bus.js";
-import {
-  COMPUTER_CONSENT_EVENT,
-  type ConsentWatchParams,
-  validateConsentWatch,
-} from "../agent/index.js";
-import type { ComputerConsentWatcher, ConsentWatch } from "../events/computer-consent.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("event-bus-trigger");
@@ -19,16 +13,7 @@ interface Registration {
   fire: (payload: Record<string, unknown>) => Promise<void>;
   /** Ends a `once` wait with a deadline when no event came by then. */
   deadline?: Cron;
-  consent?: ConsentWatch;
-  consentParams?: ConsentWatchParams;
 }
-
-type ObserveConsent = (
-  routine: Routine,
-  watch: ConsentWatchParams,
-  payload: Record<string, unknown> | undefined,
-  isActive: () => boolean,
-) => Promise<void>;
 
 /** The deadline a `once` wait from `defer` carries in its args, and what it waits for. */
 function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } | null {
@@ -62,40 +47,17 @@ export class EventBusTriggerProvider implements TriggerProvider {
   constructor(
     private bus: EventBus,
     private routinesRepo: Pick<RoutinesRepository, "update">,
-    private consentWatcher?: ComputerConsentWatcher,
-    private observeConsent?: ObserveConsent,
-    private ownsConsentWait?: (routine: Routine, watch: ConsentWatchParams) => boolean,
   ) {}
 
   async activate(
     routine: Routine,
     fire: (payload: Record<string, unknown>) => Promise<void>,
   ): Promise<void> {
+    this.ensureSubscribed();
     this.deactivate(routine.id);
     const trigger = routine.trigger as EventBusTrigger;
-    const validated = validateConsentWatch(trigger, routine.args, { allowExpired: true });
-    if ("error" in validated) {
-      log.warn("invalid consent watch", { routineId: routine.id, error: validated.error });
-      return;
-    }
-    this.ensureSubscribed();
-    const { watch } = validated;
     const registration: Registration = { routine, fire };
     this.registrations.set(routine.id, registration);
-    if (
-      watch &&
-      (!watch.scopeId || (this.ownsConsentWait && !this.ownsConsentWait(routine, watch)))
-    ) {
-      this.fireOnce(routine.id, {
-        status: "not_found",
-        deviceId: watch.deviceId,
-        requestId: watch.requestId,
-        scopeId: watch.scopeId,
-        reason: "This request has ended. Request access again in this chat.",
-      });
-      return;
-    }
-    registration.consentParams = watch;
     const deadline = trigger.once ? deadlineOf(routine) : null;
     if (deadline) {
       const payload = {
@@ -105,25 +67,15 @@ export class EventBusTriggerProvider implements TriggerProvider {
       };
       if (deadline.at.getTime() <= Date.now()) {
         this.fireOnce(routine.id, payload);
-        return;
+      } else {
+        // Like a schedule's timer, the deadline's fire acts for no session.
+        registration.deadline = withoutSessionActor(
+          () =>
+            new Cron(deadline.at, { maxRuns: 1 }, () => {
+              this.fireOnce(routine.id, payload);
+            }),
+        );
       }
-      // Like a schedule's timer, the deadline's fire acts for no session.
-      registration.deadline = withoutSessionActor(
-        () =>
-          new Cron(deadline.at, { maxRuns: 1 }, () => {
-            this.fireOnce(routine.id, payload);
-          }),
-      );
-    }
-    if (watch) {
-      registration.consent = withoutSessionActor(() =>
-        this.consentWatcher?.watch(
-          watch,
-          (payload) => this.fireOnce(routine.id, payload),
-          () => this.ownsConsentWait?.(routine, watch) ?? true,
-        ),
-      );
-      this.notifyConsent(registration);
     }
     log.info("event-bus trigger activated", {
       routineId: routine.id,
@@ -133,30 +85,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
     });
   }
 
-  private notifyConsent(registration: Registration, payload?: Record<string, unknown>): void {
-    const { routine, consentParams } = registration;
-    if (!consentParams || !this.observeConsent) return;
-    const observe = this.observeConsent;
-    const isActive = () => this.registrations.get(routine.id) === registration;
-    withoutSessionActor(() =>
-      setImmediate(() => {
-        // A wait can settle before this callback, but its activation still supersedes older waits.
-        void (async () => {
-          await observe(routine, consentParams, payload, isActive);
-        })().catch((error: unknown) => {
-          log.warn("could not update computer access card", {
-            routineId: routine.id,
-            error: String(error),
-          });
-        });
-      }),
-    );
-  }
-
   deactivate(routineId: string): void {
-    const registration = this.registrations.get(routineId);
-    registration?.deadline?.stop();
-    registration?.consent?.stop();
+    this.registrations.get(routineId)?.deadline?.stop();
     this.registrations.delete(routineId);
   }
 
@@ -165,7 +95,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
   }
 
   stop(): void {
-    for (const id of this.registrations.keys()) this.deactivate(id);
+    for (const registration of this.registrations.values()) registration.deadline?.stop();
+    this.registrations.clear();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }
@@ -176,10 +107,9 @@ export class EventBusTriggerProvider implements TriggerProvider {
   }
 
   private onEvent(event: BusEvent): void {
-    if (event.name === COMPUTER_CONSENT_EVENT) return;
-    for (const { routine, fire, consent } of this.registrations.values()) {
+    for (const { routine, fire } of this.registrations.values()) {
       const trigger = routine.trigger as EventBusTrigger;
-      if (consent || trigger.eventName !== event.name) continue;
+      if (trigger.eventName !== event.name) continue;
       if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.source)) {
         continue;
       }
@@ -211,13 +141,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
     this.deactivate(routineId);
     const { routine, fire } = registration;
     void (async () => {
-      try {
-        await this.routinesRepo.update(routine.id, { enabled: false });
-        // The card observer runs after dispatch starts, even while the action is still running.
-        return fire(payload);
-      } finally {
-        this.notifyConsent(registration, payload);
-      }
+      await this.routinesRepo.update(routine.id, { enabled: false });
+      await fire(payload);
     })().catch((err) => {
       log.error("one-shot event-bus routine fire failed", {
         routineId: routine.id,

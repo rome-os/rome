@@ -197,18 +197,9 @@ struct TraceSummary: Codable, Hashable, Sendable {
     var terminalErrorCode: String?
     var terminalErrorProvider: String?
     var terminalErrorReason: String?
-    /// The turn is the first of a session that replaced the chat's earlier one.
-    var sessionRenewal: SessionRenewal? = nil
     /// The turn ran on what a routine, an app or another agent sent into a
     /// Concierge chat, which shows a faint line naming it.
     var automatedInput: InputSource? = nil
-
-    /// Why a chat's agent session was renewed (`setup`, `idle`, `daily`,
-    /// `working_dir`, `context`, or a newer one), and the session it started.
-    struct SessionRenewal: Codable, Hashable, Sendable {
-        var reason: String?
-        var sessionId: String?
-    }
 
     /// Who sent the input a turn ran on (`SystemInputSource` on the wire).
     struct InputSource: Codable, Hashable, Sendable {
@@ -218,10 +209,10 @@ struct TraceSummary: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case totalSteps, turnStatus, stoppedByUser, terminalError, terminalErrorCode, terminalErrorProvider, terminalErrorReason, sessionRenewal, automatedInput
+        case totalSteps, turnStatus, stoppedByUser, terminalError, terminalErrorCode, terminalErrorProvider, terminalErrorReason, automatedInput
     }
 
-    init(totalSteps: Int? = nil, turnStatus: String? = nil, stoppedByUser: Bool? = nil, terminalError: String? = nil, terminalErrorCode: String? = nil, terminalErrorProvider: String? = nil, terminalErrorReason: String? = nil, sessionRenewal: SessionRenewal? = nil, automatedInput: InputSource? = nil) {
+    init(totalSteps: Int? = nil, turnStatus: String? = nil, stoppedByUser: Bool? = nil, terminalError: String? = nil, terminalErrorCode: String? = nil, terminalErrorProvider: String? = nil, terminalErrorReason: String? = nil, automatedInput: InputSource? = nil) {
         self.totalSteps = totalSteps
         self.turnStatus = turnStatus
         self.stoppedByUser = stoppedByUser
@@ -229,7 +220,6 @@ struct TraceSummary: Codable, Hashable, Sendable {
         self.terminalErrorCode = terminalErrorCode
         self.terminalErrorProvider = terminalErrorProvider
         self.terminalErrorReason = terminalErrorReason
-        self.sessionRenewal = sessionRenewal
         self.automatedInput = automatedInput
     }
 
@@ -243,7 +233,6 @@ struct TraceSummary: Codable, Hashable, Sendable {
         terminalErrorCode = try? container.decodeIfPresent(String.self, forKey: .terminalErrorCode)
         terminalErrorProvider = try? container.decodeIfPresent(String.self, forKey: .terminalErrorProvider)
         terminalErrorReason = try? container.decodeIfPresent(String.self, forKey: .terminalErrorReason)
-        sessionRenewal = try? container.decodeIfPresent(SessionRenewal.self, forKey: .sessionRenewal)
         automatedInput = try? container.decodeIfPresent(InputSource.self, forKey: .automatedInput)
     }
 }

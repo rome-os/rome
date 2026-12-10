@@ -8,8 +8,10 @@ How an event from a service the guardian follows reaches the Concierge, and the 
 flowchart TD
     subgraph External["External services"]
         GH["GitHub<br/><i>webhook per repository</i>"]
+        GM["Gmail<br/><i>Pub/Sub announcement per mailbox,<br/>Rome's Google connection</i>"]
         CP["Composio<br/><i>Gmail, Calendar, Linear,<br/>Notion and Stripe triggers</i>"]
     end
+    GG["Google gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
     Relay["Relay mailbox<br/><i>Rome Cloud, one per instance</i>"]
     subgraph Conn["Connection: connector app"]
         Catalog["Catalog<br/><i>what can be watched</i>"]
@@ -35,6 +37,7 @@ flowchart TD
     Chat["Concierge chat<br/><i>the follow's, for alerts and digest</i>"]
 
     GH --> Relay
+    GM --> GG --> Relay
     CP --> Relay
     Relay --> Ingest --> Bus --> Engine
     Engine --> Follow
@@ -68,7 +71,8 @@ Solid lines carry an event. Dashed lines are calls to the connection: to normali
 - **Core never names a service.** A service's events, how to subscribe, what a raw event means and how to reach the account come from the connection's watch provider. Following, triage and delivery never branch on a service, and a new service is one more adapter in the connection's registry. [ADR](../adrs/watch-specifics-in-the-connection.md)
 - **Core finds watch providers from what apps declare, never by app name.** An app that declares none is not followed, and no app can declare another app's actions as its provider.
 - **The event bus carries the raw event.** The connection normalizes it when a follow routine asks, with that follow's account and kinds. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
-- **An event that names only ids is read in full by the connection,** such as a Notion comment, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.
+- **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.
+- **A Gmail announcement names only the mailbox.** Gmail tells Rome Cloud's Google gateway that a mailbox changed, and the gateway passes that to each instance watching it (rome-cloud `docs/google-gateway.md`). The connection then reads the mailbox's history from the last point it read and stores each new inbox message as one event, so a lost or repeated announcement loses or repeats nothing. Each check of the follow reads the history again, which also catches up after one was lost. The token stays in core: the connection reads through `core:gmail_read` and starts the announcements through `core:gmail_watch`.
 - **The connection drops only what is not an event for the follower:** spam, trash, a kind the follow has off, a repeat. It describes each event in generic fields (`byYou`, `addressedTo`) and labels, and never judges whether it matters. [ADR](../adrs/model-triage-over-code-filters.md)
 - **Nothing after the connection drops an event in code.** What the guardian did, who sent it and how it is addressed reach triage as fields. A follow's options are structured values the catalog declares, reaching triage as the guardian's wishes in words from the catalog's labels: guidance, never filters. Its free-text `preference` covers what no option does.
 

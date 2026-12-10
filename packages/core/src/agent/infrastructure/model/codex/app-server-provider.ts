@@ -126,6 +126,12 @@ import {
 
 const log = createLogger("codex-app-server-provider");
 
+/** How long Rome waits before asking Codex again to take a steer it refused. */
+export const STEER_REFUSAL_RETRY_MS = 3_000;
+
+/** How many times Rome asks again before a refused steer waits for the next turn. */
+export const STEER_REFUSAL_RETRIES = 2;
+
 const DEFAULT_EFFORT: ReasoningEffort = DEFAULT_REASONING_EFFORT;
 const VALID_EFFORTS: ReadonlySet<string> = new Set([
   "none",
@@ -1383,42 +1389,53 @@ export class CodexAppServerProvider implements ModelProvider {
       )
         return "deferred";
       const nativeInput = await buildTurnInput(input.text, input.images ?? []);
-      if (activeTurn !== turn || turn.completed) return "deferred";
-      const response = this.appServerManager.requestForThread(threadId!, Method.turnSteer, {
-        threadId,
-        expectedTurnId: turn.turnId,
-        clientUserMessageId: input.inputId,
-        input: nativeInput,
-      });
-      let timeout: ReturnType<typeof setTimeout>;
-      const request = Promise.race([
-        response,
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(
-            () => reject(new Error("Steering acknowledgement timed out; delivery is unknown")),
-            10_000,
-          );
-          timeout.unref?.();
-        }),
-      ]).finally(() => clearTimeout(timeout));
-      // A terminal must not overtake a steering RPC's definitive rejection.
-      turn.pending.push(
-        request.then(
-          () => {},
-          () => {},
-        ),
-      );
-      try {
-        await request;
-        return "accepted";
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          error.name === "AppServerRpcError" &&
-          /no active turn|expected.*turn|turn.*mismatch/i.test(error.message)
-        )
-          return "deferred";
-        throw error;
+      for (let attempt = 0; ; attempt++) {
+        if (activeTurn !== turn || turn.completed) return "deferred";
+        if (closed || closing) throw new Error("ModelSession is closed");
+        const response = this.appServerManager.requestForThread(threadId!, Method.turnSteer, {
+          threadId,
+          expectedTurnId: turn.turnId,
+          clientUserMessageId: input.inputId,
+          input: nativeInput,
+        });
+        let timeout: ReturnType<typeof setTimeout>;
+        const request = Promise.race([
+          response,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(
+              () => reject(new Error("Steering acknowledgement timed out; delivery is unknown")),
+              10_000,
+            );
+            timeout.unref?.();
+          }),
+        ]).finally(() => clearTimeout(timeout));
+        // A terminal must not overtake a steering RPC's definitive rejection.
+        turn.pending.push(
+          request.then(
+            () => {},
+            () => {},
+          ),
+        );
+        try {
+          await request;
+          return "accepted";
+        } catch (error) {
+          // Only the server's own answer says it did not take the input; a
+          // timeout or a lost connection leaves delivery unknown.
+          if (!(error instanceof Error && error.name === "AppServerRpcError")) throw error;
+          if (/no active turn|expected.*turn|turn.*mismatch/i.test(error.message)) {
+            return "deferred";
+          }
+          // A turn that takes no steer for now, such as a compaction or a
+          // review, is asked again a few times, then the input waits for the
+          // next turn.
+          if (attempt >= STEER_REFUSAL_RETRIES) return "deferred";
+          log.info("codex app-server refused a steer; asking again", {
+            attempt: attempt + 1,
+            error: error.message,
+          });
+          await new Promise((resolve) => setTimeout(resolve, STEER_REFUSAL_RETRY_MS));
+        }
       }
     };
 
