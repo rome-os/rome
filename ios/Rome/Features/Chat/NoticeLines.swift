@@ -1,24 +1,5 @@
 import SwiftUI
 
-/// The words of a Concierge chat's faint lines.
-enum NoticeCopy {
-    /// "Context tidied up · conversation got long". A reason this build does
-    /// not know shows as it came.
-    static func renewal(_ reason: String) -> String {
-        let why: String
-        switch reason {
-        case "context": why = String(localized: "conversation got long")
-        case "setup": why = String(localized: "setup updated")
-        case "idle": why = String(localized: "after a quiet period")
-        case "daily": why = String(localized: "daily reset")
-        case "working_dir": why = String(localized: "working folder gone")
-        default: why = reason
-        }
-        return String(localized: "Context tidied up · \(why)")
-    }
-}
-
-
 /// The words of the label under a reply the Concierge began on its own.
 enum SourceCopy {
     /// The sources that label a reply: someone else made Chat speak. A
