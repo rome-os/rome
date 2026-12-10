@@ -1,0 +1,70 @@
+import { describe, expect, it } from "@rstest/core";
+import { LineApi, isLineCredentialError } from "./api.js";
+
+function fakeFetch() {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  let tokens = 0;
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    if (url.endsWith("/oauth2/v3/token")) {
+      tokens++;
+      return new Response(
+        JSON.stringify({ access_token: `t${tokens}`, expires_in: 900, token_type: "Bearer" }),
+      );
+    }
+    return new Response(JSON.stringify({ userId: "Ubot", basicId: "@rome", displayName: "Rome" }));
+  }) as typeof fetch;
+  return { calls, fetchFn };
+}
+
+describe("LineApi", () => {
+  it("mints a token from the id and secret, and reuses it until it is near its end", async () => {
+    let now = 0;
+    const { calls, fetchFn } = fakeFetch();
+    const api = new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn, () => now);
+    await api.botInfo();
+    await api.botInfo();
+    now += 850_000;
+    await api.botInfo();
+    const tokenCalls = calls.filter((call) => call.url.endsWith("/oauth2/v3/token"));
+    expect(tokenCalls).toHaveLength(2);
+    expect(String(tokenCalls[0]?.init?.body)).toBe(
+      "grant_type=client_credentials&client_id=123&client_secret=s",
+    );
+    const auth = calls
+      .filter((call) => call.url.endsWith("/v2/bot/info"))
+      .map((call) => (call.init?.headers as Record<string, string>).Authorization);
+    expect(auth).toEqual(["Bearer t1", "Bearer t1", "Bearer t2"]);
+  });
+
+  it("reads a refused id and secret as a refused credential", async () => {
+    const fetchFn = (async () =>
+      new Response('{"error":"invalid_client"}', { status: 400 })) as unknown as typeof fetch;
+    const api = new LineApi({ channelId: "123", channelSecret: "bad" }, fetchFn);
+    const error = await api.botInfo().catch((err: unknown) => err);
+    expect(isLineCredentialError(error)).toBe(true);
+  });
+
+  it("resolves a push LINE already took under its retry key with what that push sent", async () => {
+    const fetchFn = (async (url: string) => {
+      if (url.endsWith("/oauth2/v3/token")) {
+        return new Response(JSON.stringify({ access_token: "t", expires_in: 900 }));
+      }
+      return new Response(JSON.stringify({ sentMessages: [{ id: "500" }] }), { status: 409 });
+    }) as typeof fetch;
+    const api = new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn);
+    const sent = await api.push("Uaiko", [{ type: "text", text: "hi" }], "key");
+    expect(sent).toEqual({ sentMessages: [{ id: "500" }] });
+  });
+
+  it("refuses a file LINE is still preparing", async () => {
+    const fetchFn = (async (url: string) => {
+      if (url.endsWith("/oauth2/v3/token")) {
+        return new Response(JSON.stringify({ access_token: "t", expires_in: 900 }));
+      }
+      return new Response(null, { status: 202 });
+    }) as typeof fetch;
+    const api = new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn);
+    await expect(api.content("m1")).rejects.toThrow("(202)");
+  });
+});
