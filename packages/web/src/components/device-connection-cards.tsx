@@ -53,7 +53,7 @@ function PlatformCard({ platform }: { platform: Platform }) {
       </span>
       <span
         className={cn(
-          "min-w-0 flex-1 truncate text-ui font-medium",
+          "min-w-0 flex-1 truncate text-ui",
           platform.href ? "text-foreground" : "text-muted-foreground",
         )}
       >
