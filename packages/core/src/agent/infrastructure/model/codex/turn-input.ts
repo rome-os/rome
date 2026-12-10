@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import type { UserInput } from "./app-server-protocol.js";
-import { sniffImageMimeType } from "./image-trace.js";
+import { sniffImageMimeType } from "../../../../lib/image-mime.js";
 
 /** Input images ride the JSON-RPC turn request inline as data URLs — keep them bounded. */
 export const MAX_INPUT_IMAGE_BYTES = 10 * 1024 * 1024;
