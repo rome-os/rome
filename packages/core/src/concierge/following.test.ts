@@ -1965,3 +1965,94 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 });
+
+describe("a source that replaces another", () => {
+  /** The catalog once Gmail moved from the `gmail` source to `google`. */
+  const movedToGoogle = (): ProviderSources => {
+    const base = sources();
+    const gmail = base.watch.find((w) => w.service === "gmail")!;
+    return {
+      services: base.services.filter((service) => service.service !== "gmail"),
+      watch: [
+        ...base.watch.filter((w) => w.service !== "gmail"),
+        {
+          ...gmail,
+          service: "google",
+          replaces: ["gmail"],
+          kinds: gmail.kinds.map((kind) => ({
+            ...kind,
+            triggers: [{ eventName: "provider:event:google.gmail_new_message" }],
+          })),
+        },
+      ],
+    };
+  };
+  type Stored = { follows: { source: string; target: string; [key: string]: unknown }[] };
+  const follows = (s: ReturnType<typeof setup>) =>
+    (s.settings.get("conciergeFollowing") as Stored).follows;
+
+  it("moves its follows at reconcile, with their settings, and remakes their routines", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({
+      source: "gmail",
+      options: { recipients: "to" },
+      preference: "Only my landlord.",
+    });
+    const before = follows(s)[0]!;
+    expect(keys(s)).toEqual([
+      "concierge-follow:gmail:me@example.com:provider:event:gmail.gmail_new_gmail_message",
+    ]);
+
+    options.catalog = movedToGoogle();
+    await s.following().reconcile();
+
+    expect(follows(s)).toEqual([{ ...before, source: "google" }]);
+    expect(keys(s)).toEqual([
+      "concierge-follow:google:me@example.com:provider:event:google.gmail_new_message",
+    ]);
+    // The new source is subscribed at once.
+    expect(s.calls).toContainEqual([
+      "connector_watch_ensure",
+      expect.objectContaining({ source: "google", target: "me@example.com", dryRun: false }),
+    ]);
+    s.stop();
+  });
+
+  it("keeps a follow the owner already has at the new source, and drops the old one", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail", preference: "Old wish." });
+    options.catalog = movedToGoogle();
+    await s.following().reconcile();
+    await s.following().configure({
+      source: "google",
+      target: "me@example.com",
+      preference: "New wish.",
+    });
+    // A stale record of the old source, as a second Rome or a restore could leave.
+    const stored = s.settings.get("conciergeFollowing") as Stored;
+    s.settings.set("conciergeFollowing", {
+      ...stored,
+      follows: [...stored.follows, { ...stored.follows[0]!, source: "gmail" }],
+    });
+
+    await s.following().reconcile();
+
+    expect(follows(s).map((f) => [f.source, f.preference])).toEqual([["google", "New wish."]]);
+    s.stop();
+  });
+
+  it("leaves the follows alone while the old source is still listed", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail" });
+    const both = movedToGoogle();
+    options.catalog = { ...both, watch: [...sources().watch, ...both.watch.slice(-1)] };
+
+    await s.following().reconcile();
+
+    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
+    s.stop();
+  });
+});

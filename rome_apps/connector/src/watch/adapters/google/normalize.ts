@@ -5,7 +5,7 @@
 
 import { drop, str } from "../../shared/event.js";
 import type { Json, Normalized } from "../../types.js";
-import { normalizeGmail } from "../gmail/normalize.js";
+import { normalizeGmail } from "./gmail-message.js";
 import { GMAIL_READ_ACTION, GOOGLE_PROVIDER, type SyncContext } from "./sync.js";
 
 const ENTITIES: Record<string, string> = {

@@ -42,19 +42,18 @@ description: |
   Slack app not connected, a Slack call fails and says to ask the guardian to
   connect it.
 
-  With a Rome-managed Google connection, Gmail is restricted to GETs for
-  /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads and /threads/{id}
-  (all under /gmail/v1/users/me), without custom headers/body. It never modifies,
-  deletes or labels mail. Attachment downloads are not supported through this
-  connection. Read replies include connectionId: send only via core:gmail_send
-  with that connectionId and the profile's emailAddress as From, and every exact
-  message requires the guardian's approval card. With no Rome-managed Google
-  connection, Gmail calls go to the Composio Gmail connection, and sending
-  through it uses its Composio Gmail tools (connector:connector_tool_execute).
-  A gmail_connection_broken read or send, or a gmail_send_not_granted send,
-  never switches to Composio: ask the guardian to reconnect Google. After a
-  gmail_connection_changed send, read the profile again and follow what it
-  answers. Other Google services stay on Composio.
+  Gmail runs only on Rome's Gmail connection (connection kind google), never
+  on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
+  /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
+  /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
+  or labels mail, and has no drafts or attachments. Read replies include
+  connectionId: send only via core:gmail_send with that connectionId and the
+  profile's emailAddress as From, and every exact message requires the
+  guardian's approval card. A gmail_not_connected read says to connect Gmail
+  with the connect_service tool, kind google. A gmail_connection_broken read
+  or send, or a gmail_send_not_granted send: ask the guardian to reconnect
+  Gmail. After a gmail_connection_changed send, read the profile again and
+  send with its connectionId. Other Google services stay on Composio.
 
   Outlook runs only on Rome's Outlook connection (no Composio). Mail is
   restricted to GETs for /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id},

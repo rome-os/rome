@@ -143,7 +143,7 @@ const LABELS: Record<string, string> = {
   webchat: "Webchat",
   github: "GitHub",
   github_app: "GitHub (by repository)",
-  google: "Google",
+  google: "Gmail",
   microsoft: "Outlook",
   slack: "Slack",
   slack_app: "Slack",

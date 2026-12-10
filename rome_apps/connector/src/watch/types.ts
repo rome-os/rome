@@ -48,6 +48,11 @@ export interface Watchable {
   target: { format: string; example: string } | null;
   kinds: WatchKind[];
   options: WatchOption[];
+  /**
+   * Sources this one took over. A follower moves their follows to it, with
+   * the same target, so each must name its targets the same way.
+   */
+  replaces?: string[];
 }
 
 /**

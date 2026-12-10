@@ -29,11 +29,15 @@ export const ROME_USER_ID = "rome-guardian";
  * `gh`/`git` in the shell, and its events arrive via Rome's own GitHub webhook,
  * never a Composio trigger.
  */
-export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify", "outlook"]);
+export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify", "outlook", "gmail"]);
 
 /** The Rome connection kind a Rome-managed toolkit is connected as, where the
- *  two names differ: Outlook mail runs on Rome's Microsoft connection. */
-const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = { outlook: "microsoft" };
+ *  two names differ: Outlook mail runs on Rome's Microsoft connection, and
+ *  Gmail on Rome's Google connection. */
+const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
+  outlook: "microsoft",
+  gmail: "google",
+};
 
 export function isRomeManagedToolkit(toolkit: string): boolean {
   return ROME_MANAGED_TOOLKITS.has(toolkit.toLowerCase());
@@ -45,7 +49,7 @@ export function isRomeManagedToolkit(toolkit: string): boolean {
  * so an earlier Composio account is the guardian's own leftover grant: Settings
  * lists it and its disconnect goes through.
  */
-export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook"]);
+export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook", "gmail"]);
 
 export function isRetiredComposioToolkit(toolkit: string): boolean {
   return RETIRED_COMPOSIO_TOOLKITS.has(toolkit.toLowerCase());
@@ -237,7 +241,7 @@ export function buildProxyEndpoint(
 /** Guidance when the agent tries to connect a toolkit Rome can't broker — names
  *  it explicitly so the agent stops retrying a connect that can't succeed. */
 export function unsupportedToolkitHint(toolkit: string): string {
-  return `Rome can't connect "${toolkit}" — it isn't one of Rome's supported integrations. Pick a supported toolkit (e.g. gmail, slack, notion, linear, github) or ask the guardian to add it.`;
+  return `Rome can't connect "${toolkit}" — it isn't one of Rome's supported integrations. Pick a supported toolkit (e.g. notion, linear, googlecalendar, supabase) or ask the guardian to add it.`;
 }
 
 /** Guidance shown when the agent tries to connect a Rome-managed toolkit, or
@@ -372,7 +376,7 @@ export async function subscribeTriggerFeed(
     return {
       ok: false,
       code: "retired_toolkit",
-      message: `${name} event triggers are not available: Rome's ${name} connection has none. Don't retry.`,
+      message: `Composio ${name} event triggers are not available: Rome connects ${name} itself. Don't retry.`,
     };
   }
   if (input.expectedToolkit && provider !== input.expectedToolkit.toLowerCase()) {

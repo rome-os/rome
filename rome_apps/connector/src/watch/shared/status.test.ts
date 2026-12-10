@@ -58,7 +58,6 @@ const deps = (extra: Partial<WatchSourceDeps> = {}): WatchSourceDeps => ({
   githubLogin: async () => "octo-me",
   composioSignedIn: async () => true,
   composioAccounts: async () => [
-    { toolkit: "gmail", status: "ACTIVE" },
     { toolkit: "googlecalendar", status: "ACTIVE" },
     { toolkit: "linear", status: "ACTIVE" },
     { toolkit: "notion", status: "EXPIRED" },
@@ -75,17 +74,18 @@ describe("composioServices", () => {
   it("lists the Composio services from the catalog, without the ones Rome manages", () => {
     const services = composioServices(
       [
-        { toolkit: "gmail", status: "ACTIVE" },
+        { toolkit: "googlecalendar", status: "ACTIVE" },
         { toolkit: "notion", status: "EXPIRED" },
       ],
       true,
     );
     const ids = services.map((s) => s.service);
-    expect(ids).toContain("gmail");
+    expect(ids).toContain("googlecalendar");
     expect(ids).not.toContain("github");
     expect(ids).not.toContain("slack");
+    expect(ids).not.toContain("gmail");
     const byId = new Map(services.map((s) => [s.service, s]));
-    expect(byId.get("gmail")).toMatchObject({ state: "working", connect: null });
+    expect(byId.get("googlecalendar")).toMatchObject({ state: "working", connect: null });
     expect(byId.get("notion")?.state).toBe("broken");
     expect(byId.get("linear")).toMatchObject({
       state: null,
@@ -112,7 +112,6 @@ describe("listWatchSources", () => {
     const { watch } = await listWatchSources(deps());
     expect(watch.map((w) => [w.service, w.status, w.account])).toEqual([
       ["github", "ready", "octo-me"],
-      ["gmail", "ready", "me@example.com"],
       ["googlecalendar", "ready", "me@example.com"],
       ["linear", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
@@ -121,8 +120,11 @@ describe("listWatchSources", () => {
       ["google", "not_connected", undefined],
     ]);
     expect(watch[1]?.kinds[0]?.triggers[0]?.eventName).toBe(
-      "provider:event:gmail.gmail_new_gmail_message",
+      "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
     );
+    // Gmail moved from Composio to Rome's own connection: its follows move with it.
+    expect(watch.find((w) => w.service === "google")?.replaces).toEqual(["gmail"]);
+    expect(watch.filter((w) => w.replaces).map((w) => w.service)).toEqual(["google"]);
   });
 
   it("asks every adapter's service at once, and keeps the adapters' order", async () => {
@@ -133,7 +135,9 @@ describe("listWatchSources", () => {
         composioAccount: async (service) => {
           inFlight += 1;
           most = Math.max(most, inFlight);
-          await new Promise((resolve) => setTimeout(resolve, service === "gmail" ? 20 : 1));
+          await new Promise((resolve) =>
+            setTimeout(resolve, service === "googlecalendar" ? 20 : 1),
+          );
           inFlight -= 1;
           return `${service}@example.com`;
         },
@@ -153,7 +157,7 @@ describe("listWatchSources", () => {
     const broken = await listWatchSources(
       deps({
         composioAccount: async (service) => {
-          if (service === "gmail") throw new Error("Gmail answered 401");
+          if (service === "googlecalendar") throw new Error("Google Calendar answered 401");
           return "me@example.com";
         },
       }),
@@ -169,7 +173,6 @@ describe("listWatchSources", () => {
     const { watch } = await listWatchSources(deps({ composioWebhookTarget: target }));
     expect(watch.map((w) => [w.service, w.status])).toEqual([
       ["github", "ready"],
-      ["gmail", "error"],
       ["googlecalendar", "error"],
       ["linear", "error"],
       ["notion", "not_connected"],
@@ -195,9 +198,12 @@ describe("listWatchSources", () => {
     const active = rs.fn(async (): Promise<ActiveTrigger[]> => []);
     const { watch } = await listWatchSources(deps({ composioActiveTriggers: active }));
     const byService = new Map(watch.map((w) => [w.service, w]));
-    expect(byService.get("gmail")).toMatchObject({
+    expect(byService.get("googlecalendar")).toMatchObject({
       status: "ready",
-      undelivered: { kinds: ["new_mail"], reason: COMPOSIO_TRIGGER_MISSING_REASON },
+      undelivered: {
+        kinds: ["meeting_starting_soon", "invitations_and_changes", "rsvp_changes"],
+        reason: COMPOSIO_TRIGGER_MISSING_REASON,
+      },
     });
     expect(byService.get("github")?.undelivered).toBeUndefined();
     expect(byService.get("notion")?.undelivered).toBeUndefined();
@@ -213,21 +219,21 @@ describe("listWatchSources", () => {
         composioActiveTriggers: async () => [],
       }),
     );
-    expect(elsewhere.watch.find((w) => w.service === "gmail")).toMatchObject({
+    expect(elsewhere.watch.find((w) => w.service === "googlecalendar")).toMatchObject({
       status: "error",
       statusReason: COMPOSIO_WEBHOOK_ELSEWHERE_REASON,
     });
     expect(elsewhere.watch.filter((w) => w.undelivered)).toEqual([]);
   });
 
-  it("reads the Calendar account on its own, so a Gmail-only Rome cannot watch Calendar", async () => {
-    const gmailOnly = await listWatchSources(
-      deps({ composioAccounts: async () => [{ toolkit: "gmail", status: "ACTIVE" }] }),
+  it("reads the Calendar account on its own, so a Linear-only Rome cannot watch Calendar", async () => {
+    const linearOnly = await listWatchSources(
+      deps({ composioAccounts: async () => [{ toolkit: "linear", status: "ACTIVE" }] }),
     );
-    expect(gmailOnly.watch.map((w) => [w.service, w.status]).slice(0, 3)).toEqual([
+    expect(linearOnly.watch.map((w) => [w.service, w.status]).slice(0, 3)).toEqual([
       ["github", "ready"],
-      ["gmail", "ready"],
       ["googlecalendar", "not_connected"],
+      ["linear", "ready"],
     ]);
     const broken = await listWatchSources(
       deps({
@@ -237,10 +243,10 @@ describe("listWatchSources", () => {
         },
       }),
     );
-    expect(broken.watch[2]).toMatchObject({
+    expect(broken.watch[1]).toMatchObject({
       status: "error",
       statusReason: expect.stringContaining("403"),
     });
-    expect(broken.watch[2]?.target).toBeNull();
+    expect(broken.watch[1]?.target).toBeNull();
   });
 });

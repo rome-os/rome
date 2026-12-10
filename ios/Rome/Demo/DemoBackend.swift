@@ -1110,11 +1110,10 @@ final class DemoBackend: RomeBackend {
     /// The demo's services: Rome's own connections, then Composio's toolkits.
     private static let services: [(service: String, label: String, icon: String?, origin: String, kind: String)] = [
         ("github", "GitHub", "brand:github", "connection", "oauth"),
-        ("google", "Google", "brand:google", "connection", "oauth"),
+        ("google", "Gmail", "brand:google", "connection", "oauth"),
         ("microsoft", "Microsoft", nil, "connection", "oauth"),
         ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
         ("telegram", "Telegram bot", "brand:telegram", "connection", "dashboard"),
-        ("gmail", "Gmail", "glyph:gmail", "composio", "composio"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1654,7 +1653,7 @@ final class DemoBackend: RomeBackend {
         for (id, days) in archivedDays {
             topicActivity[id] = Date.now.addingTimeInterval(Double(-days * 86400))
         }
-        movedFollows["topic-archived-car"] = [.init(source: "gmail", label: "Gmail", target: "dealer@example.com")]
+        movedFollows["topic-archived-car"] = [.init(source: "google", label: "Gmail", target: "dealer@example.com")]
         messages["topic-archived-car"] = [
             user("car-1", demoText("帮我比较一下这三辆二手车：2019 款卡罗拉、2020 款思域和 2018 款马自达 3。", "Compare these three used cars for me: a 2019 Corolla, a 2020 Civic and a 2018 Mazda3."), at: at(20, 10, daysAgo: 6), session: "topic-archived-car"),
             agent(demoText("三辆车里，2020 款思域里程最少、车况记录最完整，但价格高出约 1.2 万。卡罗拉保值率最好，保养也最便宜。马自达 3 开起来最好，但有一次小事故记录。\n\n如果你主要在市区通勤，我推荐卡罗拉。", "Of the three, the 2020 Civic has the lowest mileage and the fullest service history, but it costs about $1,700 more. The Corolla holds its value best and is the cheapest to maintain. The Mazda3 is the most fun to drive, but it has one minor accident on record.\n\nIf you mostly drive around town, I'd go with the Corolla."), at: at(20, 11, daysAgo: 6), session: "topic-archived-car"),
@@ -1868,7 +1867,7 @@ final class DemoBackend: RomeBackend {
             user("m1", demoText("每天早上把重要邮件整理给我，顺便看看 GitHub 上要我处理的事。", "Every morning, sum up my important emails, and check what needs me on GitHub."), at: at(10, 2), session: mail),
             agent(demoText("要先连上这几个服务。", "I need these services connected first."), at: at(10, 3), session: mail),
             parts([
-                card("gmail", "Gmail", "glyph:gmail", composio("gmail")),
+                card("google", "Gmail", "brand:google", .object(["kind": .string("rome_oauth"), "url": .string("https://romeos.cc/connect/google"), "available": .bool(true), "unavailableReason": .null])),
                 card("github", "GitHub", "brand:github", .object(["kind": .string("rome_oauth"), "url": .string("https://romeos.cc/connect/github"), "available": .bool(true), "unavailableReason": .null])),
                 card("notion", "Notion", "glyph:notion", composio("notion")),
                 card("linear", "Linear", "glyph:linear", composio("linear")),

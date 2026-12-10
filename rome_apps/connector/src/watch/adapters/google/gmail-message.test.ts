@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { normalizeGmail } from "./normalize.js";
+import { normalizeGmail } from "./gmail-message.js";
 
 const address = "me@example.com";
 const mail = (extra: Record<string, unknown> = {}) => ({

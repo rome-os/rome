@@ -16,12 +16,12 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Owning toolkit slug of the trigger, e.g. 'gmail', 'github', 'slack'"),
+    .describe("Owning toolkit slug of the trigger, e.g. 'googlecalendar', 'notion', 'linear'"),
   slug: z
     .string()
     .min(1)
     .describe(
-      "Trigger slug to fetch the schema for, e.g. 'GMAIL_NEW_GMAIL_MESSAGE' (from connector:connector_event_search)",
+      "Trigger slug to fetch the schema for, e.g. 'GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER' (from connector:connector_event_search)",
     ),
 });
 

@@ -1,13 +1,16 @@
 # Rome-managed Gmail
 
-Gmail proxy calls prefer the Google connection held by core. Only absence falls
-back to Composio. An identity-only or partially consented Google grant without
-Gmail read permission also leaves Composio available. A broken Gmail grant does
-not switch accounts. Composio connections,
-tools, and events remain available.
+Gmail runs only on Rome's own connection, held by core: its Settings card is
+named Gmail, while the connection kind stays `google`. Composio's Gmail toolkit
+is removed, so there is no fallback mailbox, and no Gmail drafts, labels,
+attachments, Composio tools or Composio event triggers. A grant without Gmail
+read permission answers `gmail_not_connected`, and a broken grant
+`gmail_connection_broken`; neither switches accounts. New inbox mail reaches
+the bus as `provider:event:google.gmail_new_message`, announced through Rome
+Cloud's Google gateway (`watch/adapters/google`).
 
 Core keeps the Google credential inside its connection Actor, not a shared token
-file. It allows only profile, message, and thread reads. Its separate send action
+file. It allows only profile, message, thread and history reads. Its separate send action
 requires guardian approval for every exact message and uses the existing card.
 The card shows From, To, Subject, and Body. Raw MIME, hidden recipients, uploads,
 mailbox mutations, and arbitrary Google endpoints are not exposed.

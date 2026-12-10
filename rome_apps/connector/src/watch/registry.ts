@@ -4,7 +4,6 @@
 // app.yaml, which registry.test.ts checks.
 
 import { createGithubAdapter } from "./adapters/github/index.js";
-import { gmailAdapter } from "./adapters/gmail/index.js";
 import { createGoogleAdapter } from "./adapters/google/index.js";
 import { calendarAdapter } from "./adapters/googlecalendar/index.js";
 import { linearAdapter } from "./adapters/linear/index.js";
@@ -14,7 +13,6 @@ import type { WatchAdapter } from "./types.js";
 
 export const ADAPTERS: readonly WatchAdapter[] = [
   createGithubAdapter(),
-  gmailAdapter,
   calendarAdapter,
   linearAdapter,
   notionAdapter,

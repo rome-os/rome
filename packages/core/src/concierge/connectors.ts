@@ -40,6 +40,11 @@ export interface ProviderWatchSection {
   target: { format: string; example: string } | null;
   kinds: ConciergeFollowKindDto[];
   options: ConciergeFollowOptionDto[];
+  /**
+   * Sources this one took over, such as a service that moved to another
+   * connection. Their follows move here (`moveReplacedFollows`).
+   */
+  replaces?: string[];
 }
 
 /**

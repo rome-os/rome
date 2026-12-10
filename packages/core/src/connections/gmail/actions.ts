@@ -26,14 +26,15 @@ export function registerGmailActions(
       name: GMAIL_READ_ACTION,
       type: "system",
       description:
-        "Read the Rome-managed Google mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format; /history takes startHistoryId, historyTypes and labelId. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means no Rome-managed Google connection reads Gmail: Gmail is then the Composio Gmail connection, for reading and for sending with its own tools. Suggest connecting Google only when connect_service takes kind google or core:concierge_following_list lists a google service.",
+        "Read the connected Gmail mailbox (Rome's Gmail connection, connection kind google). GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format; /history takes startHistoryId, historyTypes and labelId. No modifying, deleting, or labeling mail. Attachment downloads are not supported through this connection. Returns connectionId for core:gmail_send; profile returns the From emailAddress. gmail_not_connected means Gmail is not connected, or not with read permission: connect it with the connect_service tool, kind google. gmail_connection_broken means the guardian must reconnect Gmail in Settings → Connections.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
       sideEffects: "read-only",
     },
-    // Accept proxy-shaped candidates so an absent Google connection can fall
-    // back to Composio. The strict read-only schema runs after that check.
+    // Accept the proxy's call as it comes (connector_proxy forwards it whole), so
+    // a missing connection answers gmail_not_connected first. The strict
+    // read-only schema runs after that check.
     inputSchema: z.toJSONSchema(
       z
         .object({
@@ -53,13 +54,14 @@ export function registerGmailActions(
       if (found.length === 0)
         return {
           status: "error",
-          error: "gmail_not_connected: No Rome-managed Google connection.",
+          error:
+            'gmail_not_connected: Gmail is not connected. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
         };
       if (found.length !== 1)
         return {
           status: "error",
           error:
-            "gmail_connection_broken: Gmail connection is ambiguous. Fix Google in Settings → Connections.",
+            "gmail_connection_broken: Gmail connection is ambiguous. Ask the guardian to fix Gmail in Settings → Connections.",
         };
       const scopes = (await connections.grantOf(found[0].id))?.profile?.scopes;
       if (
@@ -69,7 +71,7 @@ export function registerGmailActions(
         return {
           status: "error",
           error:
-            "gmail_not_connected: Google has no Gmail read permission. Reconnect Google to grant it, or use Composio.",
+            'gmail_not_connected: Gmail is connected without read permission. Call the connect_service tool with {"kind":"google"} to show the Gmail connect card, then retry; where no card shows, ask the guardian to connect Gmail in Settings → Connections.',
         };
       }
       const parsed = gmailReadSchema.safeParse(args);
@@ -83,7 +85,7 @@ export function registerGmailActions(
         return {
           status: "error",
           error:
-            "gmail_connection_broken: Gmail connection unavailable. Fix Google in Settings → Connections.",
+            "gmail_connection_broken: Gmail connection unavailable. Ask the guardian to reconnect Gmail in Settings → Connections.",
         };
       try {
         return response(
@@ -93,7 +95,7 @@ export function registerGmailActions(
       } catch {
         return {
           status: "error",
-          error: "Gmail read failed. Check the Google connection and retry.",
+          error: "Gmail read failed. Check the Gmail connection and retry.",
         };
       }
     },
@@ -103,7 +105,7 @@ export function registerGmailActions(
       name: GMAIL_SEND_ACTION,
       type: "system",
       description:
-        "Send one plain-text Gmail message through Rome-managed Google, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /gmail/v1/users/me/profile with core:gmail_read to get connectionId and From emailAddress. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. No attachments, Cc, Bcc, draft mutation or raw MIME. Every invocation requires a fresh approval, including scheduled and nested calls. Only for a Rome-managed Google connection: with none, send through the Composio Gmail connection's tools. gmail_send_not_granted means the connection lacks send permission, and gmail_connection_broken that it is broken: ask the guardian to reconnect Google in Settings → Connections. gmail_connection_changed means the connectionId is stale: read the profile again and follow its answer. Never answer gmail_send_not_granted or gmail_connection_broken by sending through Composio or another mailbox.",
+        "Send one plain-text Gmail message through Rome's Gmail connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /gmail/v1/users/me/profile with core:gmail_read to get connectionId and From emailAddress. For a reply, supply inReplyTo (the original Message-ID header), threadId from the thread read, and a matching subject. No attachments, Cc, Bcc, draft mutation or raw MIME. Every invocation requires a fresh approval, including scheduled and nested calls. gmail_send_not_granted means the connection lacks send permission, and gmail_connection_broken that it is broken: ask the guardian to reconnect Gmail in Settings → Connections. gmail_connection_changed means the connectionId is stale: read the profile again and follow its answer. Never answer gmail_send_not_granted or gmail_connection_broken by sending through another mailbox or tool.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -123,7 +125,7 @@ export function registerGmailActions(
       return {
         kind: "generic",
         title: "Send Gmail message",
-        summary: "Send this exact message from your connected Google account.",
+        summary: "Send this exact message from your connected Gmail account.",
         fields: [
           { label: "From", value: input.from },
           { label: "To", value: input.to.join(", ") },
@@ -147,13 +149,13 @@ export function registerGmailActions(
         return {
           status: "error",
           error:
-            "gmail_connection_changed: No Rome-managed Google connection has this connectionId. Read /gmail/v1/users/me/profile again: send with its connectionId, or through Composio only if it answers gmail_not_connected. Nothing was sent.",
+            "gmail_connection_changed: No Gmail connection has this connectionId. Read /gmail/v1/users/me/profile again and send with its connectionId; if it answers gmail_not_connected, connect Gmail first. Nothing was sent.",
         };
       if (!connection.act)
         return {
           status: "error",
           error:
-            "gmail_connection_broken: The approved Google connection is unavailable. Reconnect Google in Settings → Connections. Nothing was sent.",
+            "gmail_connection_broken: The approved Gmail connection is unavailable. Ask the guardian to reconnect Gmail in Settings → Connections. Nothing was sent.",
         };
       const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
       if (
@@ -164,7 +166,7 @@ export function registerGmailActions(
         return {
           status: "error",
           error:
-            "gmail_send_not_granted: Google is connected, but without permission to read and send Gmail. Reconnect Google in Settings → Connections to grant sending. Nothing was sent.",
+            "gmail_send_not_granted: Gmail is connected, but without permission to read and send mail. Ask the guardian to reconnect Gmail in Settings → Connections to grant sending. Nothing was sent.",
         };
       }
       const approved = approvalId();

@@ -102,7 +102,7 @@ describe("TileConnect", () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     const { onRefresh } = renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
     await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -110,20 +110,20 @@ describe("TileConnect", () => {
 
     server.connect();
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
-    expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything());
+    expect(toast.success).toHaveBeenCalledWith("Connected to Gmail.", expect.anything());
   });
 
   it("still says it connected when a refresh moved the card before the setup answered", async () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     const { unmount } = renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
     unmount();
     server.connect();
 
     await waitFor(
-      () => expect(toast.success).toHaveBeenCalledWith("Connected to Google.", expect.anything()),
+      () => expect(toast.success).toHaveBeenCalledWith("Connected to Gmail.", expect.anything()),
       POLL,
     );
   });
@@ -146,15 +146,15 @@ describe("TileConnect", () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
-    await screen.findByRole("button", { name: "Connect Google" });
+    await screen.findByRole("button", { name: "Connect Gmail" });
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
 
     // The cancel's answer has landed: a next Connect starts afresh.
     await waitFor(() => expect(server.requests.at(-1)).toBe("POST /api/setups/cid-1/cancel"));
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     await waitFor(() => expect(opened).toEqual(["https://broker/google", "https://broker/google"]));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
@@ -178,10 +178,10 @@ describe("TileConnect", () => {
     });
     renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
-    const connect = await screen.findByRole("button", { name: "Connect Google" });
+    const connect = await screen.findByRole("button", { name: "Connect Gmail" });
     expect(connect.hasAttribute("disabled")).toBe(true);
     cancelled();
     await waitFor(() => expect(connect.hasAttribute("disabled")).toBe(false));
@@ -208,9 +208,9 @@ describe("TileConnect", () => {
     rs.spyOn(window, "open").mockReturnValue(null);
     renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
-    const link = await screen.findByRole("link", { name: "Continue in Google" });
+    const link = await screen.findByRole("link", { name: "Continue in Gmail" });
     expect(link.getAttribute("href")).toBe("https://broker/google");
   });
 
@@ -478,7 +478,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
     renderTile("google", "user");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
     await screen.findByRole("status");
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();

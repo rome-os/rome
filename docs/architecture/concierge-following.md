@@ -9,7 +9,7 @@ flowchart TD
     subgraph External["External services"]
         GH["GitHub<br/><i>webhook per repository</i>"]
         GM["Gmail<br/><i>Pub/Sub announcement per mailbox,<br/>Rome's Google connection</i>"]
-        CP["Composio<br/><i>Gmail, Calendar, Linear,<br/>Notion and Stripe triggers</i>"]
+        CP["Composio<br/><i>Calendar, Linear,<br/>Notion and Stripe triggers</i>"]
     end
     GG["Google gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
     Relay["Relay mailbox<br/><i>Rome Cloud, one per instance</i>"]
@@ -69,6 +69,7 @@ Solid lines carry an event. Dashed lines are calls to the connection: to normali
 ### The connection owns every service difference
 
 - **Core never names a service.** A service's events, how to subscribe, what a raw event means and how to reach the account come from the connection's watch provider. Following, triage and delivery never branch on a service, and a new service is one more adapter in the connection's registry. [ADR](../adrs/watch-specifics-in-the-connection.md)
+- **A source can take over another one's follows.** A watch section that lists a gone source in `replaces` gets that source's follows at the next follow check, after boot and then periodically: each keeps its target, chat, owner and preference, and the kinds and options the new source has. The old routines go and the new source's are made. Rome's Gmail source (`google`) replaces Composio's Gmail (`gmail`). Raw event routines and `defer` waits on the old source's events are not rewritten.
 - **Core finds watch providers from what apps declare, never by app name.** An app that declares none is not followed, and no app can declare another app's actions as its provider.
 - **The event bus carries the raw event.** The connection normalizes it when a follow routine asks, with that follow's account and kinds. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
 - **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.

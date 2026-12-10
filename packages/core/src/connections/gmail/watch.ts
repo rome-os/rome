@@ -71,17 +71,17 @@ export interface GmailWatchOptions {
 
 const NOT_CONNECTED: ActionResult = {
   status: "error",
-  error: "gmail_not_connected: No Rome-managed Google connection reads Gmail.",
+  error: "gmail_not_connected: Gmail is not connected.",
 };
 const BROKEN: ActionResult = {
   status: "error",
   error:
-    "gmail_connection_broken: Google needs reconnecting. Ask the guardian to reconnect Google in Settings → Connections.",
+    "gmail_connection_broken: Gmail needs reconnecting. Ask the guardian to reconnect Gmail in Settings → Connections.",
 };
 const NO_READ_SCOPE: ActionResult = {
   status: "error",
   error:
-    "gmail_not_connected: Google has no Gmail read permission. Ask the guardian to reconnect Google to grant it.",
+    "gmail_not_connected: Gmail is connected without read permission. Ask the guardian to reconnect Gmail to grant it.",
 };
 
 /** What a refusal from the gateway or Gmail means, in words an agent can act on. */
@@ -89,9 +89,9 @@ function refusal(status: number, body: Record<string, unknown> | null): string {
   const code = typeof body?.error === "string" ? body.error : `http_${status}`;
   switch (code) {
     case "bad_user_token":
-      return "gmail_connection_broken: Google refused this Rome's token. Ask the guardian to reconnect Google in Settings → Connections.";
+      return "gmail_connection_broken: Google refused this Rome's token. Ask the guardian to reconnect Gmail in Settings → Connections.";
     case "no_gmail_access":
-      return "gmail_not_connected: This Google account has no Gmail this connection can read. Ask the guardian to reconnect Google to grant it.";
+      return "gmail_not_connected: This Google account has no Gmail this connection can read. Ask the guardian to reconnect Gmail to grant it.";
     case "invalid_token":
       return "gmail_watch_unavailable: Rome Cloud did not accept this Rome. Link it again in Settings.";
     case "gateway_unconfigured":
@@ -107,7 +107,7 @@ const WATCH_CONFIG = {
   name: GMAIL_WATCH_ACTION,
   type: "system",
   description:
-    "Receive, or stop receiving, announcements of new inbox mail in the Rome-managed Google mailbox, through Rome Cloud's Google gateway and the relay mailbox. The connector calls this when it follows Gmail or sets a wait on its new mail; agents normally follow through the Concierge instead. Answers the mailbox's emailAddress and, when it starts a watch, the historyId Gmail's announcements continue from. gmail_not_connected or gmail_connection_broken: Google needs connecting or reconnecting. gmail_watch_unavailable: Rome Cloud cannot announce mail now.",
+    "Receive, or stop receiving, announcements of new inbox mail in the connected Gmail mailbox, through Rome Cloud's Google gateway and the relay mailbox. The connector calls this when it follows Gmail or sets a wait on its new mail; agents normally follow through the Concierge instead. Answers the mailbox's emailAddress and, when it starts a watch, the historyId Gmail's announcements continue from. gmail_not_connected or gmail_connection_broken: Gmail needs connecting or reconnecting. gmail_watch_unavailable: Rome Cloud cannot announce mail now.",
   complexity: "simple",
   speed: "moderate",
   reliability: "high",

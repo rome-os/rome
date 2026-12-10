@@ -79,7 +79,8 @@ describe("catalog", () => {
 });
 
 describe("Rome-managed providers", () => {
-  it("marks GitHub, Slack, Shopify and Outlook as Rome-managed (brokered by Rome's integration, not Composio)", () => {
+  it("marks Gmail, GitHub, Slack, Shopify and Outlook as Rome-managed (brokered by Rome's integration, not Composio)", () => {
+    expect(CATALOG_BY_SLUG.get("gmail")).toMatchObject({ name: "Gmail", romeManaged: true });
     expect(CATALOG_BY_SLUG.get("github")).toMatchObject({ name: "GitHub", romeManaged: true });
     expect(CATALOG_BY_SLUG.get("outlook")).toMatchObject({ name: "Outlook", romeManaged: true });
     expect(CATALOG_BY_SLUG.get("slack")).toMatchObject({ name: "Slack", romeManaged: true });
@@ -88,7 +89,7 @@ describe("Rome-managed providers", () => {
 
   it("treats every other catalog provider as a normal Composio connect", () => {
     const managed = CATALOG.filter((e) => e.romeManaged).map((e) => e.slug);
-    expect(managed).toEqual(["outlook", "github", "slack", "shopify"]);
+    expect(managed).toEqual(["gmail", "outlook", "github", "slack", "shopify"]);
   });
 });
 

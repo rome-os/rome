@@ -1,6 +1,6 @@
 ---
 name: routine-from-chat
-description: Turn a plain-language "do this automatically" request into a routine — either event-triggered ("text me when I get an email from my landlord") or scheduled ("remind me every Friday at 9am"). For third-party events (Gmail, GitHub, Slack…) it confirms with the guardian and then subscribes to the connector trigger so the event actually fires, even one that has never fired before. Ask for any missing detail, then confirm with a card when available or in plain chat otherwise. Reach for this first whenever the guardian wants something to happen automatically; do not explore the codebase or hand-build a trigger.
+description: Turn a plain-language "do this automatically" request into a routine — either event-triggered ("text me when a customer's payment fails") or scheduled ("remind me every Friday at 9am"). For third-party events (Stripe, Linear, Google Calendar…) it confirms with the guardian and then subscribes to the connector trigger so the event actually fires, even one that has never fired before. Ask for any missing detail, then confirm with a card when available or in plain chat otherwise. Reach for this first whenever the guardian wants something to happen automatically; do not explore the codebase or hand-build a trigger.
 tools: [ask_question, system:search_event_catalog, connector:connector_login, connector:connector_connect, connector:connector_event_search, connector:connector_event_schema, connector:connector_event_subscribe, propose_routine, search_actions, read_action, execute_action, system:summon, system:send_message]
 ---
 
@@ -47,7 +47,7 @@ subagent. Return any event-source permission still needed with the draft too.
    - *Manual:* nothing to resolve — there is no trigger to watch or time to
      compute. Skip straight to choosing the Then (the action it runs) and
      propose with `kind: "manual"`. No `eventName`, `tzid`, `rrule`, or `date`.
-   - *Event from a third-party app* (Gmail, GitHub, Slack, Stripe, …): go through
+   - *Event from a third-party app* (Stripe, Linear, Google Calendar, Notion, …): go through
      the connector chain — `connector:connector_event_search` → `connector:connector_event_schema` →
      *confirm with the guardian* → `connector:connector_event_subscribe`. It finds the
      trigger, gets a yes before arming it upstream, and hands you the exact
@@ -150,7 +150,7 @@ guardian's timezone, the `system:create_routine` arguments are:
 }
 ```
 
-## Event routines from a connector (Gmail, GitHub, Slack, …)
+## Event routines from a connector (Stripe, Linear, Google Calendar, …)
 
 Third-party events reach Rome through the **Connector** app (Composio). A
 connector event only appears in `system:search_event_catalog` *after it has fired at
@@ -162,9 +162,9 @@ watching their third-party account:
 
 1. **Find the trigger.** `connector:connector_event_search({ toolkit, regex? })` lists the
    triggers a toolkit can emit as `{ slug, name, description }`. Use the toolkit
-   the request implies (`gmail`, `github`, `slack`, `stripe`, …) and an optional
-   case-insensitive `regex` to narrow (`"new.*message"`); omit it to see them all.
-   Pick the slug whose meaning matches the intent — e.g. `GMAIL_NEW_GMAIL_MESSAGE`.
+   the request implies (`stripe`, `linear`, `googlecalendar`, `notion`, …) and an optional
+   case-insensitive `regex` to narrow (`"charge.*failed"`); omit it to see them all.
+   Pick the slug whose meaning matches the intent — e.g. `STRIPE_CHARGE_FAILED`.
    Never invent a slug.
 2. **Read its schema.** `connector:connector_event_schema({ toolkit, slug })` returns
    `config` (the settings the subscribe needs), `payload` (the shape of the event
@@ -284,36 +284,46 @@ action exists. If a fitting run action already exists, just bind to it.
 
 ## Example — event (connector)
 
-Guardian: "Text me when I get an important email from my landlord."
+Guardian: "Text me when a customer's payment fails."
 
-1. Classify → event, third-party (Gmail). Make sure you're signed in and Gmail is
+1. Classify → event, third-party (Stripe). Make sure you're signed in and Stripe is
    connected; if a connector action says otherwise, handle the prereq it names
-   (`connector:connector_login`, then `connector:connector_connect({ toolkit: "gmail" })`) and wait for
+   (`connector:connector_login`, then `connector:connector_connect({ toolkit: "stripe" })`) and wait for
    the guardian to finish.
 2. Discover + read the trigger:
-   - `connector:connector_event_search({ toolkit: "gmail", regex: "new.*message" })` → pick `GMAIL_NEW_GMAIL_MESSAGE`.
-   - `connector:connector_event_schema({ toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE" })` → note the payload's sender field and the `eventName`.
+   - `connector:connector_event_search({ toolkit: "stripe", regex: "charge.*failed" })` → pick `STRIPE_CHARGE_FAILED`.
+   - `connector:connector_event_schema({ toolkit: "stripe", slug: "STRIPE_CHARGE_FAILED" })` → note the payload's fields and the `eventName`.
 3. Confirm, then subscribe:
-   - `ask_question` (single yes/no): "I'll subscribe to Gmail's *new email* event so Rome can watch your inbox — set that up?"
-   - On **yes** → `connector:connector_event_subscribe({ toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE", config: {} })` → returns `eventName: "provider:event:gmail.gmail_new_gmail_message"`.
-4. `ask_question` — "Who's your landlord?" (a `single` over the addresses you know, or a `text` question if unsure);
-   "What counts as important?" ("Anything from them" / "Only if it mentions rent").
-5. After they pick `dana@example.com` and "anything from them" (filter field taken from the payload schema):
+   - `ask_question` (single yes/no): "I'll subscribe to Stripe's *failed payment* event so Rome can watch your account — set that up?"
+   - On **yes** → `connector:connector_event_subscribe({ toolkit: "stripe", slug: "STRIPE_CHARGE_FAILED", config: {} })` → returns `eventName: "provider:event:stripe.stripe_charge_failed"`.
+4. `ask_question` only for what's still open — "Every failed payment, or only above some amount?"
+5. After they pick "every failed payment":
 
 ```
 propose_routine({
   kind: "event",
-  sentence: "When you get an email from Dana (your landlord), Rome will summarize it and text you.",
-  name: "Landlord emails",
-  watchLabel: "Gmail · new email",
-  filterSummary: "sender is dana@example.com",
-  thenSummary: "summarize it and text you",
-  eventName: "provider:event:gmail.gmail_new_gmail_message",
-  filter: [{ field: "from.email", equals: "dana@example.com" }],
+  sentence: "When a customer's payment fails, Rome will tell you who and how much.",
+  name: "Failed payments",
+  watchLabel: "Stripe · failed payment",
+  thenSummary: "text you who and how much",
+  eventName: "provider:event:stripe.stripe_charge_failed",
   actionName: "system:summon",
-  args: { agentName: "core:main", prompt: "A new email arrived from the guardian's landlord (dana@example.com). Read it and send the guardian a short summary." }
+  args: { agentName: "core:main", prompt: "A customer's payment just failed. Read the event and send the guardian one line with the customer and the amount." }
 })
 ```
+
+## New mail in Gmail
+
+Gmail is Rome's own connection, not a connector toolkit: there is no Gmail
+trigger to search or subscribe. For "tell me when I get an important email from
+my landlord", have the Concierge follow Gmail (`core:concierge_following_list`
+names it as the `google` service, labelled Gmail) with the guardian's wish as
+the follow's preference: it reads each new message and tells the guardian what
+matters. Its raw event is `provider:event:google.gmail_new_message`, which names
+only the message (`emailAddress`, `messageId`, `threadId`); a `defer` can wait
+on it, and the routine that runs on it reads the message with
+`connector:connector_proxy` (toolkit `gmail`). Rome receives it only while it
+watches the mailbox, which a follow of Gmail or a `defer` on that event starts.
 
 ## Example — schedule
 

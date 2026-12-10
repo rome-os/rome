@@ -65,10 +65,13 @@ describe("Gmail actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("falls back only when no Google account is connected, not when a grant is broken", async () => {
+  it("reads as not connected only when no Gmail account is, not when a grant is broken", async () => {
     expect(
       await harness([]).actions.get(GMAIL_READ_ACTION)!.execute({ path: "/anything" }),
-    ).toMatchObject({ status: "error", error: expect.stringContaining("gmail_not_connected:") });
+    ).toMatchObject({
+      status: "error",
+      error: expect.stringMatching(/^gmail_not_connected: .*"kind":"google"/),
+    });
     expect(
       await harness([{ id: "broken", state: () => "broken", act: null }])
         .actions.get(GMAIL_READ_ACTION)!
@@ -79,7 +82,7 @@ describe("Gmail actions", () => {
     });
   });
 
-  it("keeps Composio available for legacy or partially consented Google grants, but refuses ungranted sends", async () => {
+  it("asks to connect Gmail again for a grant without Gmail read, and refuses ungranted sends", async () => {
     for (const scopes of [[], ["openid", "email", "profile"], [GMAIL_SCOPES[1]]]) {
       const { actions, invoke } = harness(undefined, scopes);
       expect(
@@ -128,7 +131,7 @@ describe("Gmail actions", () => {
         .execute({ path: "/gmail/v1/users/me/profile", query: { access_token: "override" } }),
     ).toMatchObject({
       status: "error",
-      error: expect.not.stringContaining("Check the Google connection"),
+      error: expect.not.stringContaining("Check the Gmail connection"),
     });
     expect(invoke).not.toHaveBeenCalled();
   });

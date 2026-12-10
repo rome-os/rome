@@ -210,7 +210,7 @@ describe("ConnectionsSection — cards", () => {
   it("renders a card for every connection the registry reports", () => {
     renderSection([...minimalConnections(), oauth("github"), oauth("google")]);
 
-    for (const label of ["Telegram", "WhatsApp", "GitHub", "Google"]) {
+    for (const label of ["Telegram", "WhatsApp", "GitHub", "Gmail"]) {
       expect(screen.getByRole("button", { name: `Connect ${label}` })).toBeTruthy();
     }
   });
@@ -319,7 +319,7 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(namesIn(attentionList())).toEqual(["Open Slack"]);
     expect(screen.getByRole("heading", { name: "Connected · 2" })).toBeTruthy();
     expect(namesIn(connectedList())).toEqual(["Open Telegram", "Open GitHub"]);
-    expect(namesIn(addList())).toEqual(["Connect WhatsApp", "Connect Google"]);
+    expect(namesIn(addList())).toEqual(["Connect WhatsApp", "Connect Gmail"]);
     const order = screen
       .getAllByRole("region")
       .map((region) => region.getAttribute("aria-labelledby"));
@@ -386,12 +386,16 @@ describe("ConnectionsSection — Connected and Add", () => {
   it("shows status on Connected cards and only Connect under Add", () => {
     renderSection(mixed());
     const github = within(connectedList()).getByRole("button", { name: "Open GitHub" });
-    const google = addTile("Google");
+    const google = addTile("Gmail");
     expect(within(github).getByText("Working")).toBeTruthy();
-    expect(within(google).getByRole("button", { name: "Connect Google" }).textContent).toBe(
+    expect(within(google).getByRole("button", { name: "Connect Gmail" }).textContent).toBe(
       "Connect",
     );
-    expect(within(google).queryByText("Work across your Google services as you")).toBeNull();
+    expect(
+      within(google).queryByText(
+        "Read your Gmail, and send messages only after you approve each one",
+      ),
+    ).toBeNull();
   });
 
   it("opens the connected detail, and Shopify's two ways in from its Connect", () => {
@@ -485,8 +489,8 @@ describe("ConnectionsSection — Connected and Add", () => {
   it("searches both lists, matching what a service does only under Add", () => {
     renderSection([oauth("google"), oauth("github", "authorized")]);
     const input = screen.getByLabelText("Search connections");
-    fireEvent.change(input, { target: { value: "google services" } });
-    expect(namesIn(addList())).toEqual(["Connect Google"]);
+    fireEvent.change(input, { target: { value: "approve each one" } });
+    expect(namesIn(addList())).toEqual(["Connect Gmail"]);
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
     fireEvent.change(input, { target: { value: "github" } });
     expect(namesIn(connectedList())).toEqual(["Open GitHub"]);
@@ -501,11 +505,11 @@ describe("ConnectionsSection — Connected and Add", () => {
     const onRefresh = rs.fn(async () => null);
     const { rerender } = render(sectionWith([oauth("google")], onRefresh));
     fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "google" },
+      target: { value: "gmail" },
     });
-    expect(namesIn(addList())).toEqual(["Connect Google"]);
+    expect(namesIn(addList())).toEqual(["Connect Gmail"]);
     rerender(sectionWith([oauth("google", "authorized")], onRefresh));
-    const google = within(connectedList()).getByRole("button", { name: "Open Google" });
+    const google = within(connectedList()).getByRole("button", { name: "Open Gmail" });
     expect(within(google).getByText("Working")).toBeTruthy();
   });
 
@@ -1118,7 +1122,7 @@ describe("ConnectionsSection — Composio services", () => {
       target: { value: "issues" },
     });
     expect(screen.getByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open Google" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Gmail" })).toBeNull();
   });
 
   it("shows a Composio load failure, with a retry", async () => {

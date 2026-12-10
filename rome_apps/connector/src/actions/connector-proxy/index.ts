@@ -38,6 +38,7 @@ const log = createAppLogger("connector_proxy");
 const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
+const GMAIL_TOOLKIT = "gmail";
 // Whether an Outlook call touches mail, the only part of Microsoft Graph Rome's
 // Outlook connection answers. It reads the built endpoint's decoded path, so spacing, a
 // query string, an encoded segment or another user's mailbox can't route mail
@@ -247,8 +248,10 @@ export function createAction(
         }
       }
 
-      if (toolkit.toLowerCase() === "gmail") {
-        const managed = await deps.appContext.runAction("core:gmail_read", {
+      // Gmail runs only on Rome's Google connection, whose credential stays in
+      // core: core reads it, and says how to connect Gmail when it isn't.
+      if (toolkit.toLowerCase() === GMAIL_TOOLKIT) {
+        return await deps.appContext.runAction("core:gmail_read", {
           path,
           method,
           host: new URL(endpoint).host,
@@ -256,11 +259,6 @@ export function createAction(
           ...(body !== undefined ? { body } : {}),
           ...(headers !== undefined ? { headers } : {}),
         });
-        // Only absence falls back. A broken Google grant must not silently read
-        // a different mailbox through Composio.
-        if (managed.status !== "error" || !managed.error.startsWith("gmail_not_connected:")) {
-          return managed;
-        }
       }
 
       // Outlook runs only on Rome's own Outlook connection, which reads mail.

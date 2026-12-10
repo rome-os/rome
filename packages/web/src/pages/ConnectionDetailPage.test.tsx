@@ -378,7 +378,9 @@ describe("ConnectionDetailPage — enablement bullets", () => {
     mockApi([...minimalConnections(), oauth("google", "authorized")]);
     renderDetail("google");
 
-    expect(await screen.findByText("Work across your Google services as you")).toBeTruthy();
+    expect(
+      await screen.findByText("Read your Gmail, and send messages only after you approve each one"),
+    ).toBeTruthy();
   });
 });
 

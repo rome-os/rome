@@ -24,14 +24,20 @@ Respond directly to the user with one message: they need to log in to Composio f
 
 Only once `whoami` succeeds do you continue to the workflow below.
 
+## Gmail Is Not A Composio Toolkit
+
+Gmail runs on Rome's own Gmail connection. Never `link`, `execute`, `proxy` or
+`listen` Gmail through Composio: read it with `core:gmail_read` (or
+`connector:connector_proxy`, toolkit `gmail`) and send with `core:gmail_send`.
+
 ## Connection Invariant: One Account Per Toolkit
 
 Rome operates **exactly one connected account per toolkit**. This is load-bearing
 because `execute`, `proxy`, and `run` have **no flag to choose an account** — they
 act on the toolkit's single connected account, and when more than one exists
 Composio silently resolves a non-deterministic default. You cannot tell, and
-cannot control, which account a tool ran as. A second Gmail means a "send email"
-might go out from the wrong account with no signal.
+cannot control, which account a tool ran as. A second Linear account means a "create
+issue" might land in the wrong workspace with no signal.
 
 To keep every tool call deterministic:
 
@@ -89,7 +95,7 @@ composio execute SLACK_UPLOAD_OR_CREATE_A_FILE_IN_SLACK \
 Run independent tool calls in parallel:
 ```bash
 composio execute --parallel \
-  GMAIL_SEND_EMAIL -d '{ recipient_email: "a@b.com", subject: "Hi" }' \
+  GOOGLECALENDAR_CREATE_EVENT -d '{ summary: "Sync", start_datetime: "2026-12-11T10:00:00" }' \
   GITHUB_CREATE_AN_ISSUE -d '{ owner: "acme", repo: "app", title: "Bug" }'
 ```
 
@@ -111,9 +117,9 @@ Use `search` only when the tool slug is not already known.
 
 ```bash
 composio search "create a github issue"
-composio search "send an email" --toolkits gmail
-composio search "send an email" "create a github issue"
-composio search "my emails" "my github issues" --toolkits gmail,github
+composio search "create an event" --toolkits googlecalendar
+composio search "create an event" "create a linear issue"
+composio search "my events" "my linear issues" --toolkits googlecalendar,linear
 ```
 
 - Batch related discovery work into one `search` invocation, then move back to `execute` once the correct slugs are known.
@@ -123,8 +129,8 @@ composio search "my emails" "my github issues" --toolkits gmail,github
 Use `link` when `execute` reports that a toolkit is not connected, or when the user explicitly wants to authorize an account.
 
 ```bash
-composio link gmail
-composio link gmail --list          # inspect existing accounts before linking
+composio link notion
+composio link notion --list         # inspect existing accounts before linking
 composio link googlecalendar --no-browser
 ```
 
@@ -155,28 +161,28 @@ Chain multiple tools:
 ```bash
 composio run '
   const me = await execute("GITHUB_GET_THE_AUTHENTICATED_USER");
-  const emails = await execute("GMAIL_FETCH_EMAILS", { max_results: 1 });
-  console.log({ login: me.data.login, fetchedEmails: !!emails.data });
+  const events = await execute("GOOGLECALENDAR_EVENTS_LIST", { maxResults: 1 });
+  console.log({ login: me.data.login, fetchedEvents: !!events.data });
 '
 ```
 
 Fan out with Promise.all:
 ```bash
 composio run '
-  const [me, emails] = await Promise.all([
+  const [me, events] = await Promise.all([
     execute("GITHUB_GET_THE_AUTHENTICATED_USER"),
-    execute("GMAIL_FETCH_EMAILS", { max_results: 5 }),
+    execute("GOOGLECALENDAR_EVENTS_LIST", { maxResults: 5 }),
   ]);
-  console.log({ login: me.data.login, emailCount: emails.data.messages?.length });
+  console.log({ login: me.data.login, eventCount: events.data.items?.length });
 '
 ```
 
 Feed tool output into an LLM and get structured JSON back:
 ```bash
 composio run --logs-off '
-  const emails = await execute("GMAIL_FETCH_EMAILS", { max_results: 5 });
+  const events = await execute("GOOGLECALENDAR_EVENTS_LIST", { maxResults: 5 });
   const brief = await experimental_subAgent(
-    `Summarize these emails and count them.\n\n${emails.prompt()}`,
+    `Summarize these events and count them.\n\n${events.prompt()}`,
     { schema: z.object({ summary: z.string(), count: z.number() }) }
   );
   console.log(brief.structuredOutput);
@@ -184,37 +190,6 @@ composio run --logs-off '
 ```
 
 - Use top-level `execute --parallel` instead when the user only needs a few independent tool calls and does not need script logic.
-
-## Bundled Scripts
-
-Reusable scripts ship in `rome_apps/composio/scripts/` and are invoked via `composio run -f`.
-
-### `gmail-parse-markdown.ts` — Gmail → Markdown
-
-`GMAIL_FETCH_EMAILS` returns each body as raw HTML — a single 50-message page is typically ~200k tokens, dominated by HTML markup and tracking URLs. This script fetches messages and converts each body to clean Markdown using `@mozilla/readability` (with a turndown fallback when readability mis-fires on transactional emails). Cuts a 50-message page to ~3-15k tokens depending on content.
-
-Reach for it any time the user wants Gmail content fed to an LLM, summarized, or otherwise processed as text — not when they need raw HTML.
-
-```bash
-# One-time setup (deps live alongside the script, not in the workspace):
-(cd rome_apps/composio/scripts && npm install)
-
-# Default: drop tracking URLs, keep anchor text, strip images
-composio run -f rome_apps/composio/scripts/gmail-parse-markdown.ts -- --max 20
-
-# Keep links inline (use only when downstream needs the URLs)
-composio run -f rome_apps/composio/scripts/gmail-parse-markdown.ts -- \
-  --query "is:unread newer_than:1d" --max 50 --include-links
-```
-
-Flags:
-- `--query "<gmail-query>"` — Gmail search query (e.g. `"is:unread newer_than:1d"`)
-- `--max <N>` — max_results (default 10, max 500)
-- `--page-token <token>` — pagination cursor from a prior `nextPageToken`
-- `--include-links` — keep inline links (default strips URLs but preserves anchor text; ~3x token savings)
-- `--raw` — also return the original `messageText` alongside `markdown` (debugging only)
-
-Output is JSON on stdout: `{ messages: [{ messageId, threadId, sender, subject, markdown, bodyFormat, ... }], nextPageToken, resultSizeEstimate, options }`.
 
 ## Auth
 

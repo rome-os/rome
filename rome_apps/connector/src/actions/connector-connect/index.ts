@@ -26,7 +26,9 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Toolkit slug to connect, e.g. 'github', 'gmail', 'slack', 'supabase', 'neon'"),
+    .describe(
+      "Toolkit slug to connect, e.g. 'notion', 'linear', 'googlecalendar', 'supabase', 'neon'",
+    ),
 });
 
 export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): Action {

@@ -34,6 +34,9 @@ export const GOOGLE_WATCHABLE: Watchable = {
     },
   ],
   options: MAIL_OPTIONS,
+  // Gmail through Composio, removed: its follows (one per mailbox address, as
+  // here) move to Rome's own connection.
+  replaces: ["gmail"],
 };
 
 type Result = { status: string; data?: unknown; error?: string };

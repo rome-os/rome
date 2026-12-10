@@ -7,7 +7,7 @@ description: |
   schema). Use connector:connector_search first to find the slug, then this to learn its
   exact I/O before calling connector:connector_tool_execute. Requires being signed in to
   Composio (call connector:connector_login once if not). Pass the owning toolkit slug
-  (e.g. 'gmail') and the tool slug (e.g. 'GMAIL_SEND_EMAIL'). Note: the
+  (e.g. 'googlecalendar') and the tool slug (e.g. 'GOOGLECALENDAR_CREATE_EVENT'). Note: the
   granularity of `output.data` is upstream-dependent — some toolkits model it
   fully, others leave it an opaque object, so confirm against a live response
   when it looks thin.
