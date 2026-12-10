@@ -56,6 +56,8 @@ final class SelfTest {
             try test.noStatusItem()
         }
         try test.input()
+        try test.skyLightInput()
+        try MainActor.assumeIsolated { try test.backWindowClick() }
         try test.notificationBannerOcclusion()
         try test.dockInput()
         try test.activationPolicy()
@@ -1373,6 +1375,223 @@ final class SelfTest {
             }
         }
         try rejects("window_occluded") { try verify(document, point: nil, frames: nil) }
+        do {
+            try verify(display, point: CGPoint(x: 700, y: 80), frames: [])
+            try verify(display, point: nil, frames: [])
+        } catch {
+            throw Failure("self-test: an unreadable Notification Center overlay blocked input: \(error)")
+        }
+    }
+
+    private func skyLightInput() throws {
+        let active = SkyLight.activation(window: 0x0A0B_0C0D, active: true)
+        try expect(active.count == 0xF8 && active[0x04] == 0xF8 && active[0x08] == 0x0D && active[0x8A] == 1 &&
+                   Array(active[0x3C..<0x40]) == [0x0D, 0x0C, 0x0B, 0x0A], "the activation record names the window")
+        try expect(SkyLight.activation(window: 7, active: false)[0x8A] == 2, "the deactivation record ends the activation")
+        let key = SkyLight.keyWindow(window: 7)
+        try expect(key.map { $0[0x08] } == [1, 2] && key.allSatisfy {
+            $0.count == 0xF8 && $0[0x04] == 0xF8 && $0[0x3A] == 0x10 && $0[0x3C] == 7 && $0[0x20..<0x30].allSatisfy { $0 == 0xFF }
+        }, "the key-window records follow yabai's pair")
+        let anywhere = UnsafeMutableRawPointer(bitPattern: 1)
+        for missing in SkyLight.symbols {
+            try expect(SkyLight.resolve { $0 == missing ? nil : anywhere } == nil, "a missing \(missing) keeps public events")
+        }
+
+        var calls: [String] = []
+        var fields: [ObjectIdentifier: [UInt32: Int64]] = [:]
+        var locations: [ObjectIdentifier: CGPoint] = [:]
+        var sleeps: [TimeInterval] = []
+        var refused: Int32 = 0
+        let sky = SkyLight(postRecord: { pid, record in
+            calls.append("record \(pid) \(record[0x08]) \(record[0x8A])")
+            return refused
+        }, postEvent: { event, pid in
+            calls.append("sky \(pid) \(event.type.rawValue)")
+        }, setField: { event, field, value in
+            fields[ObjectIdentifier(event), default: [:]][field] = value
+        }, setWindowLocation: { event, point in
+            locations[ObjectIdentifier(event)] = point
+        })
+        var posted: [CGEvent] = []
+        let window = WindowRow(id: 31, pid: 42, bounds: CGRect(x: 100, y: 50, width: 300, height: 200))
+        let point = CGPoint(x: 160, y: 90)
+        var checks = 0, dispatches = 0
+        var failCheck = 0, failDispatch = 0
+        func click(front: pid_t?, flags: CGEventFlags = []) throws -> Bool {
+            calls.removeAll()
+            posted.removeAll()
+            sleeps.removeAll()
+            checks = 0
+            dispatches = 0
+            return try sky.click(pid: 42, window: window, at: point, state: 2, flags: flags, frontmost: front, check: {
+                checks += 1
+                if checks == failCheck { throw Failure("request_timeout") }
+            }, dispatch: { post in
+                dispatches += 1
+                if dispatches == failDispatch { throw Failure("binding_unavailable") }
+                post()
+            }, post: { event, pid in
+                calls.append("public \(pid) \(event.type.rawValue)")
+                posted.append(event)
+            }, sleep: { sleeps.append($0) })
+        }
+        try expect(click(front: 7, flags: .maskCommand), "a background click takes the private path")
+        try expect(checks == 2 && dispatches == 6, "the click checks before the activation and the mouse-down, and wraps each post")
+        let types = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp].map(\.rawValue)
+        try expect(calls == ["record 42 13 1"] + types.flatMap { ["sky 42 \($0)", "public 42 \($0)"] } + ["record 42 13 2"],
+                   "the click activates the target, posts each event on both channels and then deactivates the target")
+        try expect(sleeps == [0.01, 0.015, 0.001, 0.1, 0.001, 0.1], "the click keeps the recipe's pauses")
+        let primer = CGPoint(x: -1, y: -1), local = CGPoint(x: 60, y: 40)
+        try expect(posted.map(\.location) == [point, primer, primer, point, point] &&
+                   posted.map { locations[ObjectIdentifier($0)] } == [local, primer, primer, local, local],
+                   "the primer clicks outside every window and the click uses window-local coordinates")
+        try expect(posted.map { fields[ObjectIdentifier($0)]?[1] } == [0, 1, 1, 2, 2] &&
+                   posted.map { fields[ObjectIdentifier($0)]?[0] } == [2, 1, 2, 3, 3] &&
+                   posted.allSatisfy { event in
+                       let set = fields[ObjectIdentifier(event)] ?? [:]
+                       return set[3] == 0 && set[7] == 3 && set[40] == 42 && set[51] == 31 && set[91] == 31 && set[92] == 31 &&
+                           set[58] == fields[ObjectIdentifier(posted[0])]?[58]
+                   }, "every event names the target process and window in one click group")
+        try expect(posted.map { $0.flags.contains(.maskCommand) } == [false, false, false, true, true],
+                   "only the click itself carries the modifiers")
+        try expect(click(front: 42) && !calls.contains { $0.hasPrefix("record") } && posted.count == 5,
+                   "a click on the front app sends no activation records")
+        refused = -600
+        try expect(!click(front: 7) && calls == ["record 42 13 1"] && posted.isEmpty,
+                   "a refused activation record sends nothing so the caller can use public events")
+        refused = 0
+        func pair(_ type: CGEventType) -> [String] { ["sky 42 \(type.rawValue)", "public 42 \(type.rawValue)"] }
+        let primerCalls: [String] = pair(.mouseMoved) + pair(.leftMouseDown) + pair(.leftMouseUp)
+        let releaseCalls: [String] = pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"]
+        failCheck = 2
+        try rejects("request_timeout") { _ = try click(front: 7) }
+        let expired: [String] = ["record 42 13 1"] + primerCalls + ["record 42 13 2"]
+        try expect(calls == expired, "an expired request stops before the mouse-down and still ends the activation")
+        failCheck = 0
+        failDispatch = 6
+        try rejects("binding_unavailable") { _ = try click(front: 7) }
+        try expect(Array(calls.suffix(5)) == releaseCalls && posted.last?.location == point,
+                   "a refused mouse-up post still releases the button and ends the activation")
+        failDispatch = 0
+
+        let down = try require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+                               "mouse-down")
+        let up = try require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left),
+                             "mouse-up")
+        let right = try require(CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: point,
+                                        mouseButton: .right), "right mouse-down")
+        down.setIntegerValueField(.mouseEventClickState, value: 3)
+        down.flags = .maskShift
+        try expect(SkyLight.leftClick([down, up]).map { $0.state == 3 && $0.flags == .maskShift } == true &&
+                   SkyLight.leftClick([down]) == nil && SkyLight.leftClick([right, up]) == nil && SkyLight.leftClick([]) == nil,
+                   "only a left click batch takes the private path")
+
+        var clock: TimeInterval = 0
+        func makeKey(deadline: TimeInterval = .infinity, until focused: @escaping () -> Bool,
+                     dispatch: @escaping (() -> Void) throws -> Void = { $0() }) throws -> Bool {
+            calls.removeAll()
+            sleeps.removeAll()
+            clock = 0
+            return try sky.makeKey(pid: 42, window: 31, until: focused, deadline: deadline, now: { clock },
+                                   dispatch: dispatch, sleep: { sleeps.append($0); clock += $0 })
+        }
+        var polls = 0
+        var wrapped = 0
+        try expect(makeKey(until: { polls += 1; return polls == 3 }, dispatch: { wrapped += 1; $0() }) &&
+                   calls == ["record 42 13 1", "record 42 1 0", "record 42 2 0", "record 42 13 2"] &&
+                   polls == 3 && wrapped == 2 && sleeps == [0.01, 0.01, 0.01],
+                   "the key change activates, sends both key records, waits for focus outside the dispatch and deactivates")
+        try expect(makeKey(until: { false }) && clock >= 0.3 && clock < 0.33, "an ignored key record stops waiting after 300 ms")
+        try expect(makeKey(deadline: 0.05, until: { false }) && clock < 0.08, "the focus wait ends at the request deadline")
+        try rejects("binding_unavailable") {
+            var posts = 0
+            _ = try makeKey(until: { true }, dispatch: { post in
+                posts += 1
+                if posts == 2 { throw Failure("binding_unavailable") }
+                post()
+            })
+        }
+        try expect(calls == ["record 42 13 1", "record 42 13 2"], "a refused key-record post still ends the activation")
+        refused = -600
+        try expect(!makeKey(until: { true }) && calls == ["record 42 13 1"],
+                   "a refused activation record leaves the main window fallback")
+    }
+
+    /// Clicks a window of another process that sits behind the front app's key window, then checks the front app
+    /// and the window order. Window Server takes the records only from a process with Accessibility.
+    @MainActor
+    private func backWindowClick() throws {
+        guard let sky = SkyLight.shared, DesktopAccess.consoleSessionAvailable(), AXIsProcessTrusted() else {
+            print("back-window click check skipped: needs SkyLight input, a console session and Accessibility")
+            return
+        }
+        let app = NSApplication.shared
+        let child = Process()
+        child.executableURL = Bundle.main.executableURL
+        child.arguments = ["--self-test-window"]
+        child.standardOutput = FileHandle.nullDevice
+        try child.run()
+        defer {
+            child.terminate()
+            child.waitUntilExit()
+        }
+        let pid = child.processIdentifier
+        func wait(_ ready: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(5)
+            while !ready() {
+                guard Date() < deadline else { return false }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            return true
+        }
+        func number(_ row: [String: Any]) -> CGWindowID? { (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+        var back: WindowRow?
+        _ = wait {
+            back = (Windows.onScreen() ?? []).lazy.compactMap { row -> WindowRow? in
+                guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                      (row[kCGWindowLayer as String] as? NSNumber)?.int32Value == 0,
+                      let id = number(row), let bounds = WindowServerRows.bounds(row) else { return nil }
+                return WindowRow(id: id, pid: pid, bounds: bounds)
+            }.first
+            return back != nil
+        }
+        let target = try require(back, "the child window")
+        // The self-test stands in for the person's app: front, with a key window over the left half of the target.
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let cover = NSWindow(contentRect: NSRect(x: target.bounds.minX, y: top - target.bounds.maxY,
+                                                 width: target.bounds.width / 2, height: target.bounds.height),
+                             styleMask: .titled, backing: .buffered, defer: false)
+        cover.isReleasedWhenClosed = false
+        _ = app.setActivationPolicy(.regular)
+        defer {
+            cover.orderOut(nil)
+            _ = app.setActivationPolicy(.accessory)
+        }
+        cover.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+        let coverID = CGWindowID(cover.windowNumber)
+        func order() -> [CGWindowID] { (Windows.onScreen() ?? []).compactMap(number).filter { $0 == coverID || $0 == target.id } }
+        func front() -> pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        guard wait({ front() == getpid() && order() == [coverID, target.id] }) else {
+            print("back-window click check skipped: the self-test could not become the front app")
+            return
+        }
+        try expect(try sky.click(pid: pid, window: target, at: CGPoint(x: target.bounds.maxX - 12, y: target.bounds.midY),
+                             state: 1, flags: [], frontmost: getpid()), "Window Server accepts the activation record")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        try expect(front() == getpid(), "a back-window click keeps the front app")
+        try expect(order() == [coverID, target.id], "a back-window click leaves the window behind the front app's window")
+    }
+
+    @MainActor
+    static func showWindow() -> Never {
+        let app = NSApplication.shared
+        _ = app.setActivationPolicy(.accessory)
+        let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 240, height: 160), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.orderFrontRegardless()
+        app.run()
+        exit(0)
     }
 
     private func dockInput() throws {

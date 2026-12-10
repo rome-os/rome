@@ -287,9 +287,8 @@ struct WindowInput {
                 !frame.isEmpty && (point.map(frame.contains) ?? target.bounds.intersects(frame))
             }
             guard intersectsTarget(bounds) else { return nil }
-            if let frames = notificationFrames(row, bounds), !frames.isEmpty {
-                return frames.first(where: intersectsTarget)
-            }
+            // An empty list is a Notification Center overlay whose banners cannot be read.
+            if let frames = notificationFrames(row, bounds) { return frames.first(where: intersectsTarget) }
             return bounds
         }
         func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
