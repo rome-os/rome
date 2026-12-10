@@ -5,25 +5,31 @@ import { plainQuote } from "./reply-source";
 /**
  * The quotes of a comment, one block per message, each a muted bar-led quote
  * cut to `lines` lines. A quote of a message from an automation names it first.
- * With `onQuote`, pressing a quote goes to the message it quotes.
+ * With `onQuote`, pressing a quote goes to the message it quotes. A `compact`
+ * quote is set in the Auxiliary role, as the composer and Ask Rome show it; a
+ * `message` quote takes the type of the prose around it, as a sent comment's
+ * quote does (SentComment).
  */
 export function CommentQuotes({
   quotes,
   lines,
   onQuote,
   className,
+  size = "compact",
 }: {
   quotes: { messageId: string; author: string; name?: string; quote: string }[];
   lines: 2 | 3;
   onQuote?: (messageId: string) => void;
   className?: string;
+  size?: "compact" | "message";
 }) {
   const { t } = useTranslation("chat");
   return (
     <div data-quote-skip className={cn("flex min-w-0 flex-col gap-1", className)}>
       {quotes.map((quote, index) => {
         const quoteClass = cn(
-          "min-w-0 border-l-2 border-border pl-2 text-aux text-muted-foreground [contain:inline-size] [.rome-bubble-on-primary_&]:border-primary-foreground/40 [.rome-bubble-on-primary_&]:text-primary-foreground/[0.82]",
+          "min-w-0 border-l-2 border-border pl-2 text-muted-foreground [contain:inline-size] [.rome-bubble-on-primary_&]:border-primary-foreground/40 [.rome-bubble-on-primary_&]:text-primary-foreground/[0.82]",
+          size === "compact" && "text-aux",
           lines === 2 ? "line-clamp-2" : "line-clamp-3",
         );
         const content = (

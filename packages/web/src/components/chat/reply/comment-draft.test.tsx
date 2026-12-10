@@ -179,9 +179,9 @@ describe("a sent comment", () => {
     expect(screen.getByText("why so short?")).toBeTruthy();
   });
 
-  // The note is what the guardian wrote: it reads at the message text's type,
-  // not the transcript's smaller UI size it would otherwise inherit.
-  it("sets its note in the message text's type, as the text under it is", () => {
+  // The note and its quotes read at the message text's type, not the
+  // transcript's smaller UI size they would otherwise take.
+  it("sets its quotes and note in the message text's type, as the text under it is", () => {
     render(
       <UserMessageBubble
         own
@@ -208,8 +208,10 @@ describe("a sent comment", () => {
     const body = screen.getByText("and the evening?").closest(".rome-markdown");
     expect(note?.closest("[data-comment]")).toBeTruthy();
     expect(note?.className).toBe(body?.className);
-    expect(document.querySelector("[data-comment] blockquote")?.className).toContain(
-      "line-clamp-2",
-    );
+    const quote = document.querySelector("[data-comment] blockquote") as HTMLElement;
+    expect(quote.className).toContain("line-clamp-2");
+    // The quote takes its size from the message's prose root, not a UI role.
+    expect(quote.className).not.toContain("text-aux");
+    expect(quote.closest(".rome-markdown-message")).toBeTruthy();
   });
 });
