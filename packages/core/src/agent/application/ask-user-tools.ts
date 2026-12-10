@@ -115,7 +115,7 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
                   tzid: {
                     type: "string",
                     description:
-                      'A fixed IANA time zone, such as "Asia/Taipei". Omit to follow the owner\'s zone.',
+                      'Only for a time the guardian ties to another place, such as "9am Tokyo time": that IANA time zone, such as "Asia/Tokyo". Omit it otherwise, so the wake-up follows their own zone when it changes.',
                   },
                 },
               },
