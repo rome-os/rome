@@ -1318,21 +1318,7 @@
     "setup": {
       "title": "连接设备",
       "linkDevice": "关联设备",
-      "methods": {
-        "desktop": "应用",
-        "cli": "Rome Node CLI",
-        "container": "Rome Node 容器"
-      },
-      "desktopHelp": "使用同一个 Rome Cloud 账户登录 Rome 应用。在 iOS 上，打开「设置 → 连接」，为希望 Rome 使用的功能开启实时访问。",
-      "desktopDownload": "下载 Rome",
-      "containerHelp": "启动容器前，在 Compose 文件同目录的 .env 文件中设置 ROME_NODE_UI_PASSWORD。打开 Web UI，用该密码登录，再用同一个 Rome Cloud 账户授权设备。",
-      "copyCompose": "复制 Compose",
-      "copiedCompose": "已复制",
-      "copyComposeRefused": "无法复制，请直接选中配置",
-      "containerInstructions": "Docker 部署说明",
-      "commandHelp": "安装 Rome Node 后，在需要让 Rome 使用的电脑终端中运行此命令，而不是在 Rome 服务器上运行。",
-      "access": "在浏览器中使用同一个 Rome Cloud 账户批准访问。这允许 Rome 以当前系统用户身份运行程序。请保持终端开启；按 Ctrl+C 断开连接。",
-      "instructions": "安装与连接指南"
+      "comingSoon": "即将推出"
     }
   },
   "connectionAppAccess": {
