@@ -8,6 +8,7 @@ import type { SessionActor } from "../access/session-actor.js";
 import { z } from "zod";
 import { actionExecutionContext } from "../apps/actions/context.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
+import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "../webchat/task-chat-sends.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
@@ -132,6 +133,9 @@ export interface CreateRoutineDeps {
   /** Whether this server fires triggers of a type. Absent, every type the
    * schema allows is taken. */
   hasTriggerType?: (type: string) => boolean;
+  /** Whether a dashboard chat is a task chat, whose messages only its own
+   * turns write. Absent, no routine is refused for sending into one. */
+  isTaskChat?: (chatId: string) => Promise<boolean>;
 }
 
 /** What create_routine asks the action registry about a target action: whether
@@ -493,7 +497,7 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; error: string };
 /** Whether a routine may run `actionName` with `args` on every fire, by the
  * rules a new routine meets. Answers the trimmed full action id. */
 export async function checkRoutineAction(
-  deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner">,
+  deps: Pick<CreateRoutineDeps, "actionRegistry" | "agentRunner" | "isTaskChat">,
   rawActionName: string,
   args: Record<string, unknown>,
   creator: RoutineCreator = creatorOfRunningAction(),
@@ -546,6 +550,11 @@ export async function checkRoutineAction(
   // schema rejects would fail every fire.
   const argsError = await deps.actionRegistry.validateArgs(actionName, args);
   if (argsError) return { ok: false, error: argsError };
+  // Its message would start no turn there, so nobody would hear of it.
+  const messageInto = webchatMessageTarget(actionName, args);
+  if (messageInto && (await deps.isTaskChat?.(messageInto))) {
+    return { ok: false, error: TASK_CHAT_SEND_REFUSAL };
+  }
   return { ok: true, value: actionName };
 }
 

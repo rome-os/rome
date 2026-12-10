@@ -18,6 +18,8 @@ import {
   stopRoutine,
   stopRoutineRun,
 } from "./agent-tools.js";
+import { TASK_CHAT_ROUTINE_ACTION_REFUSAL } from "./update.js";
+import { TASK_CHAT_SEND_REFUSAL } from "../webchat/task-chat-sends.js";
 
 let testDb: TestDb;
 let routines: RoutinesRepository;
@@ -348,6 +350,51 @@ describe("changing a routine", () => {
     expect(
       await change({ routineId, args: { threadId: "chat-2", text: "Drink water" } }),
     ).toMatchObject({ status: "error", error: expect.stringContaining("keeps the chat") });
+  });
+
+  it("keeps a task chat's routine on an action that names a chat, and its sends out of the task chat", async () => {
+    deps.isTaskChat = async (chatId) => chatId === "task-1";
+    const routineId = await createSendRoutine({
+      args: { channel: "webchat", threadId: "task-1", text: "Time to call Mom." },
+    });
+
+    // Its run could then send anywhere, a Concierge chat included.
+    expect(
+      await change({
+        routineId,
+        actionName: "system:summon",
+        args: { agentName: "core:main", prompt: "Tell the guardian in chat concierge." },
+      }),
+    ).toEqual({ status: "error", error: TASK_CHAT_ROUTINE_ACTION_REFUSAL });
+    // A message into the task chat starts no turn, so nobody would hear of it.
+    expect(
+      await change({ routineId, args: { channel: "webchat", threadId: "task-1", text: "Now." } }),
+    ).toEqual({ status: "error", error: TASK_CHAT_SEND_REFUSAL });
+    expect((await routines.findById(routineId))?.actionName).toBe("system:send_message");
+    // When it runs and its name still change.
+    expect(
+      await change({
+        routineId,
+        name: "Call Mom",
+        trigger: {
+          type: "schedule",
+          tzid: "UTC",
+          tzMode: "floating",
+          localTime: "11:00",
+          rrule: "FREQ=DAILY",
+        },
+      }),
+    ).toMatchObject({ status: "ok" });
+
+    // Another chat's routine may still move to such an action.
+    const plain = await createSendRoutine();
+    expect(
+      await change({
+        routineId: plain,
+        actionName: "system:summon",
+        args: { agentName: "core:main", prompt: "Remind the guardian to drink water." },
+      }),
+    ).toMatchObject({ status: "ok" });
   });
 
   it("leaves what an app's routine runs and when to that app, but renames it", async () => {

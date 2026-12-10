@@ -6,6 +6,11 @@ import { createTestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import { webchatChannel } from "../webchat/dashboard-account.js";
 import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "../webchat/privacy.js";
+import {
+  isTaskChat,
+  TASK_CHAT_SEND_REFUSAL,
+  taskChatSendGuard,
+} from "../webchat/task-chat-sends.js";
 
 function makeCalls(overrides: Partial<ChatWorkerCallsDeps> = {}) {
   return chatWorkerCalls({
@@ -199,6 +204,64 @@ describe("channels.send into a Concierge chat", () => {
       expect(runSystemTurn).not.toHaveBeenCalled();
       expect((await repo.getMessages("plain")).map((row) => row.role)).toEqual(["assistant"]);
       expect((await repo.getMessages("concierge")).map((row) => row.role)).toEqual(["assistant"]);
+    } finally {
+      testDb.close();
+    }
+  });
+});
+
+describe("channels.send into a task chat", () => {
+  const setup = async () => {
+    const testDb = createTestDb();
+    const repo = new ChatsWebChatRepository(testDb.db);
+    await repo.createSession("plain", "Plans");
+    await repo.createSession("task-1", "Flights");
+    await repo.setSessionTrigger("task-1", {
+      triggerKind: TASK_CHAT_TRIGGER_KIND,
+      triggerName: null,
+    });
+    const channelsService = createChannelsService({
+      channels: () => [],
+      own: [webchatChannel(repo)],
+      registry: { list: () => [], find: () => [] } as never,
+      channelOf: () => null,
+    });
+    const calls = chatWorkerCalls({
+      channelsService,
+      chatSettings: {} as never,
+      agentNames: {} as never,
+      intoTaskChat: taskChatSendGuard(async (chatId) => isTaskChat(await repo.getSession(chatId))),
+    });
+    // system:send_message from the chat `from`, or from a routine's fire, which runs in none.
+    const send = (chatId: string, from?: string) =>
+      calls["channels.send"](
+        { channel: "webchat", chatId, message: { text: "Time to call Mom." } },
+        from
+          ? { callerActionContext: { channelContext: { channel: "webchat", threadId: from } } }
+          : { callerActionContext: {} },
+      );
+    return { testDb, repo, send };
+  };
+
+  it("refuses a routine's send, and another chat's, with what to do instead", async () => {
+    const { testDb, repo, send } = await setup();
+    try {
+      await expect(send("task-1")).rejects.toThrow(TASK_CHAT_SEND_REFUSAL);
+      await expect(send("task-1", "plain")).rejects.toThrow(TASK_CHAT_SEND_REFUSAL);
+      expect(TASK_CHAT_SEND_REFUSAL).toContain("`defer`");
+      expect(await repo.getMessages("task-1")).toEqual([]);
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("lets the task chat's own turn write in it, and a routine write in a common chat", async () => {
+    const { testDb, repo, send } = await setup();
+    try {
+      await send("task-1", "task-1");
+      await send("plain");
+      expect(await repo.getMessages("task-1")).toHaveLength(1);
+      expect(await repo.getMessages("plain")).toHaveLength(1);
     } finally {
       testDb.close();
     }

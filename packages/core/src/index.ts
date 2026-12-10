@@ -111,6 +111,7 @@ import type {
 } from "@rome-os/app-runtime";
 import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
+import { isTaskChat, taskChatSendGuard } from "./webchat/task-chat-sends.js";
 import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
@@ -1995,6 +1996,7 @@ async function main() {
       resolveOneOffDate: (trigger: Trigger) =>
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
+      isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     // The service the Devices page calls, and what each device reported.
     devices: {
@@ -2107,17 +2109,22 @@ async function main() {
         : null) ?? { sourceType: null, name: null },
     runSystemTurn: (chatId, prompt, options) => concierge.runSystemTurn(chatId, prompt, options),
   });
+  // Only a task chat's own turns write in it. A routine's or an app's send
+  // there would start no turn, so nobody would hear of it.
+  const isTaskChatId = async (chatId: string) => isTaskChat(await webchatRepo.getSession(chatId));
+  const intoTaskChat = taskChatSendGuard(isTaskChatId);
   // Built on the service, not spread from it, so the removed members still
   // answer with their migration message.
   const appChannelsService = Object.create(channelsService) as ChannelsService;
   Object.defineProperty(appChannelsService, "send", {
-    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) =>
-      (await intoConciergeChat(
-        target,
-        chatId,
-        message,
-        actionExecutionContext.getStore()?.agentName,
-      )) ?? channelsService.send(target, chatId, message),
+    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) => {
+      const context = actionExecutionContext.getStore();
+      await intoTaskChat(target, chatId, context?.channelContext);
+      return (
+        (await intoConciergeChat(target, chatId, message, context?.agentName)) ??
+        channelsService.send(target, chatId, message)
+      );
+    },
   });
   const routineCreation = routineCreationService({
     routinesRepo,
@@ -2127,6 +2134,7 @@ async function main() {
     resolveOneOffDate: (trigger: Trigger) =>
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
+    isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
     agentRunner,
@@ -2901,6 +2909,7 @@ async function main() {
         chatSettings,
         agentNames: agentNameResolver,
         intoConciergeChat,
+        intoTaskChat,
       }),
       ...sessionWorkerCalls({
         backendTurnRunner,

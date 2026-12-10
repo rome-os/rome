@@ -194,7 +194,25 @@ describe("the Concierge agent", () => {
     expect(rule).toContain("Never set up a generic routine that posts into this chat");
     expect(rule).toContain("`recurring:` line");
     expect(rule).toContain("set it with `chat_update`");
-    expect(rule).toContain("nor ask a task chat to");
+    expect(rule).toContain("nor change one so it does, nor ask a task chat to");
+  });
+
+  it("keeps every reminder its own: a check once, a scheduled task again and again, never a task", () => {
+    const rule = line("- Telling the guardian something at a later time");
+    expect(rule).toContain("is yours, never a task's, and a reminder starts no task");
+    expect(rule).toContain("`defer` with no `chatId`");
+    expect(rule).toContain("recurring work below, with the reminder as the brief");
+    expect(rule).toContain("When a task's answer asks to tell them something at a later time");
+    // A reminder is no task, so the task model rule names none.
+    expect(line("- Pick `model` and `effort`")).not.toContain("reminder");
+    const main = (
+      parseYaml(readFileSync(resolve(here, "../../agents/main.yaml"), "utf8")) as {
+        systemPromptPrefix: string;
+      }
+    ).systemPromptPrefix;
+    expect(main).toContain(
+      'In a task chat the Concierge started, this does not hold for a reminder or anything else that tells the guardian something at a later time',
+    );
   });
 
   it("tells the Concierge to set replyTo to the message it answers", () => {

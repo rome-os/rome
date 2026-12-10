@@ -84,14 +84,22 @@ describe("the instruction every task chat gets", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain("as its callout");
   });
 
-  it("leaves recurring work to the Concierge's schedule, and keeps the task's own checks", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain("set up no routine or schedule yourself");
+  it("leaves every later word to the guardian to the Concierge, and keeps the task's own checks", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain(
+      "Telling the guardian something at a later time, once or again and again, is the Concierge's, never yours",
+    );
+    expect(TASK_ANSWER_INSTRUCTION).toContain(
+      "set up no routine, schedule or `defer` that would tell them later",
+    );
     expect(TASK_ANSWER_INSTRUCTION).toContain(`starting with "${RECURRING_PREFIX}"`);
+    expect(TASK_ANSWER_INSTRUCTION).toContain(
+      "When they want to be told something once at a later time, say in your answer what and when",
+    );
     expect(TASK_ANSWER_INSTRUCTION).toContain(
       "write no such line at all, not even one that says none was asked",
     );
     expect(TASK_ANSWER_INSTRUCTION).toContain(
-      "Checks you defer while you work on the task are yours",
+      "A check you `defer` for your own work, such as looking at CI again in three minutes, is yours to keep",
     );
   });
 });
