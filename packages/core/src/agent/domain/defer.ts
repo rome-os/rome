@@ -152,7 +152,7 @@ const deferInputSchema = z
       1,
     {
       message:
-        'defer needs exactly one of "afterMinutes", "at" (an ISO 8601 instant) or "event" (an event to wait for)',
+        'defer needs exactly one of "afterMinutes", "at" (an ISO 8601 instant), "event" (an event to wait for) or, for the Concierge, "every" (a time it repeats at)',
     },
   );
 

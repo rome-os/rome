@@ -43,14 +43,14 @@ export interface DeferDeps {
    * (or throws on a domain error). Injected so this module never touches the
    * action engine directly. */
   createRoutine: (args: Record<string, unknown>) => Promise<unknown>;
-  /** Make sure an event wait can fire: subscribe through the app that
-   * declares the event, or confirm an undeclared event is known. Called
-   * before the routine is created; on `ok: false` no routine is created.
-   * Absent = no check. */
   /** The zone a repeating wake-up of owner `ownerKey`'s chat fires in when it
    *  names none, and whether it follows the owner when their zone changes.
    *  Absent, UTC, fixed. */
   zoneOf?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
+  /** Make sure an event wait can fire: subscribe through the app that
+   * declares the event, or confirm an undeclared event is known. Called
+   * before the routine is created; on `ok: false` no routine is created.
+   * Absent = no check. */
   prepareEventWait?: (
     eventName: string,
     filter: { field: string; equals: string }[],
@@ -66,8 +66,6 @@ export type DeferResult =
       name: string;
       /** When it wakes, again and again, in words, such as "every day at 11:00". */
       repeats: string;
-      /** The next wake-up (ISO 8601), when the engine has set it. */
-      next?: string;
       routineId?: string;
     }
   | {
@@ -134,10 +132,7 @@ function wakePrompt(headline: string, wakeUp: WakeUp, context: DeferContext): st
   return `${headline}\n<defer_note ${attrs}>\n${wakeUp.note}\n</defer_note>`;
 }
 
-/**
- * The check's name as its headline shows it, on one line, so no line of a
- * name can pass for the `<defer_note>` header under it.
- */
+/** The iCal weekday code of each weekday. */
 const RRULE_DAY: Record<string, string> = {
   mon: "MO",
   tue: "TU",
@@ -154,6 +149,10 @@ function repeatsOf(wakeUp: Extract<WakeUp, { kind: "repeat" }>): string {
   return `${when} at ${wakeUp.at}${wakeUp.tzid ? ` ${wakeUp.tzid}` : ""}`;
 }
 
+/**
+ * The check's name as its headline shows it, on one line, so no line of a
+ * name can pass for the `<defer_note>` header under it.
+ */
 function headlineName(name: string): string {
   return name.replace(/\s+/g, " ").trim();
 }
