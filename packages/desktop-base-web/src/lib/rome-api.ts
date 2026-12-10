@@ -13,6 +13,20 @@ export type RuntimePrimaryAction =
   | "open_cloud"
   | "none";
 
+/** Which screen the sign-in guide shows. Older main processes leave it out. */
+export type RuntimeView =
+  | "connecting"
+  | "sign_in"
+  | "sign_in_ended"
+  | "no_rome"
+  | "choose"
+  | "provisioning"
+  | "starting"
+  | "stopped"
+  | "unreachable"
+  | "failed"
+  | "ready";
+
 export interface RuntimeStatus {
   phase: RuntimePhase;
   title: string;
@@ -21,6 +35,8 @@ export interface RuntimeStatus {
   dashboardUrl: string;
   lastError: string | null;
   macSetup?: true;
+  view?: RuntimeView;
+  instanceName?: string;
 }
 
 export type UpdaterState =
@@ -62,7 +78,13 @@ export interface RuntimeTarget {
 /** Whether this computer is reachable as a device of the signed-in account. */
 export type DeviceStatus =
   | { state: "off" }
-  | { state: "disabled" | "connecting" | "connected" | "offline"; deviceId: string; name: string };
+  | {
+      state: "disabled" | "connecting" | "connected" | "offline";
+      deviceId: string;
+      name: string;
+      connection?: "connecting" | "connected" | "offline";
+      computerUse?: boolean;
+    };
 
 export interface CloudState {
   signedIn: boolean;
@@ -105,6 +127,11 @@ export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
 export interface RomeApi {
   locale: {
     get(): Promise<DesktopLocale>;
+    set(locale: DesktopLocale | null): Promise<void>;
+  };
+  device: {
+    get(): Promise<DeviceStatus>;
+    setEnabled(enabled: boolean): Promise<DeviceStatus>;
   };
   onboarding: {
     completeMacSetup(action: MacSetupAction): Promise<void>;
@@ -188,6 +215,8 @@ function createMockRomeApi(): RomeApi {
         dashboardUrl: "https://romeos.cc",
         lastError: null,
         macSetup: true,
+        view: "ready",
+        instanceName: "Ray's Rome",
       }
     : {
         phase: "waiting_for_user",
@@ -196,6 +225,7 @@ function createMockRomeApi(): RomeApi {
         primaryAction: "sign_in",
         dashboardUrl: "https://romeos.cc",
         lastError: null,
+        view: "sign_in",
       };
 
   const MOCK_UPDATE_STATUS: UpdateStatus = {
@@ -218,6 +248,15 @@ function createMockRomeApi(): RomeApi {
     device: { state: "off" },
   };
 
+  const mockDeviceOn: DeviceStatus = {
+    state: "connected",
+    deviceId: "device-mock",
+    name: "Ray's MacBook Pro",
+    connection: "connected",
+    computerUse: true,
+  };
+  let mockDevice: DeviceStatus = mockDeviceOn;
+
   const log = (name: string, ...args: unknown[]) =>
     console.info(`[rome-api mock] ${name}`, ...args);
 
@@ -236,7 +275,20 @@ function createMockRomeApi(): RomeApi {
   };
 
   return {
-    locale: { get: async () => locale },
+    locale: {
+      get: async () => locale,
+      set: async (next) => log("locale.set", next),
+    },
+    device: {
+      get: async () => mockDevice,
+      setEnabled: async (enabled) => {
+        log("device.setEnabled", enabled);
+        mockDevice = enabled
+          ? { ...mockDeviceOn }
+          : { ...mockDeviceOn, state: "disabled", computerUse: false };
+        return mockDevice;
+      },
+    },
     onboarding: {
       completeMacSetup: async (action) => {
         log("onboarding.completeMacSetup", action);

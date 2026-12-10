@@ -642,13 +642,23 @@ Cloud keeps that sign-in and the device as one record. Revoking the device signs
 the app out, and signing out of the app disconnects the device. The app never
 starts a second authorization: a rejected credential signs it out instead.
 
-After the first successful sign-in from the welcome window, **Set up this Mac**
-offers notifications, the microphone, and Accessibility for sending selected text
-to Rome. **Enable now** for Computer Use opens the permission guide beside
-System Settings. The guide asks for Accessibility and Screen Recording for Rome
-itself. Accessibility is the same grant that sending selected text uses. With Computer Use enabled
-and both macOS grants in place, the first bind proceeds without a separate
-approval. **Skip** and **Open Rome** both continue to Rome.
+Until its Rome is ready, the main window shows the sign-in guide: one card on a
+tinted window, with three steps across the top, **Sign in**, **Choose a Rome** and
+**This Mac**, in the app's language. With one Rome in the account the second step
+takes that Rome's name and passes by itself. Waiting and errors (the browser
+approval, a Rome being set up, stopped or unreachable) show on the same card.
+A later launch shows nothing for its first second and only the Rome's logo after
+that, unless the Rome cannot be reached.
+
+**This Mac** shows once on each Mac until it is finished, and again after a
+Rome Cloud sign-out, so a first sign-in, an upgrade from a build without it, a
+sign-in from the Settings window and another account all see it. Its switch,
+**Let Rome use this Mac**, shows the device switch as it is (on after sign-in).
+While it is on, **Use app windows** opens the permission guide beside System
+Settings, which asks for Accessibility and Screen Recording for Rome itself.
+The step also offers notifications, the microphone, and sending selected text,
+which uses the same Accessibility grant. Every row can wait. **Open Rome**
+continues to Rome.
 
 In the Mac app, **Settings → This Mac** shows these four permissions. The page
 reads Computer Use from the device's permission cache. If a device check finds
@@ -674,7 +684,7 @@ the only holder of its sign-in, so what replaced it is most likely its own earli
 handshake that the Gateway finished late. Two independent choices apply on top of the
 connection, and both persist across restarts.
 
-- **Computer use** (on by default) decides whether Rome may
+- **Let Rome use this Mac** (on by default), the device switch, decides whether Rome may
   run programs, read files and operate windows on this computer. Turning it off ends
   active window sessions, signals active remote command process groups, and switches the
   connection to a limited one. That connection is built without the executor, so no
@@ -683,27 +693,29 @@ connection, and both persist across restarts.
   `computer_use_off` as a normal reply, so a caller does not wait for a timeout.
   Binary requests get an error frame, and `system.info` leaves out `transferVersion`, so
   `rome-node cp` stops early. These refusals are not written to the audit log, because
-  nothing ran. Turning Computer use on or off reconnects in the other mode.
-  An invalid saved value keeps Computer use off. When the dashboard inside the app asks to turn Computer use on, the Mac app opens a confirmation dialog. Choose **Turn On** to allow remote execution. Cancel keeps the current setting.
+  nothing ran. Turning the switch on or off reconnects in the other mode.
+  An invalid saved value keeps the switch off. When the dashboard inside the app asks to turn it on, the Mac app opens a confirmation dialog. Choose **Turn On** to allow remote execution. Cancel keeps the current setting.
 - **Notifications** (on by default) decides whether the app shows Rome Cloud's
   notifications. Off, the app still receives them and drops them. The switch lives in the
   app's own Settings window (**Rome → Settings…**), and the Rome's dashboard cannot read or
   change it.
 
 Settings → Devices in the Rome the app opened shows
-a "This device" card whose menu has Connect or Disconnect, which turn Computer use on and off, only inside the app.
+a "This device" card whose menu has Connect or Disconnect, which turn the switch on and off, only inside the app.
 The menu cannot remove this computer. It links to Rome Cloud, which can. The app answers the
 card's requests only from the top frame of that Rome's origin. Other pages in its
 window, and the Rome in a browser, cannot read or change the device.
 The same Rome's sidebar shows this computer's state beside the avatar. While the rail
 shows names, a few words under the name say it. While it shows icons only, a dot on the
-avatar does, and no dot means Computer use is off. The avatar's menu holds the Computer use switch.
+avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch.
+The tray menu shows the same state in one line: **This Mac: On**, **Off**, **Needs Permission**,
+**Connecting…** or **Offline**.
 
-While Computer use is on and the computer is connected, the app keeps its display from sleeping,
+While the switch is on and the computer is connected, the app keeps its display from sleeping,
 and macOS does not idle-sleep while the display stays on. A lost connection keeps
 the hold for 30 minutes, because a computer that sleeps during an outage does not
 reconnect on its own. After that the app releases the hold and takes it again
-once the device reconnects. Turning Computer use off, signing out, Rome Cloud
+once the device reconnects. Turning the switch off, signing out, Rome Cloud
 revoking the device, or quitting the app releases it at once. Closing the lid or
 choosing Sleep still sleeps the computer.
 
@@ -722,7 +734,7 @@ without an `onNotification` handler, as `rome-node` does, and ignores any messag
 does not match. The app shows it as a system notification, silent unless `level` is
 `active`, and skips it while its Rome window is visible and in front or while the
 Notifications choice is off. Clicking it shows the window, and opens the chat if the
-notification is for the Rome the app has open. The connection is up with Computer use
+notification is for the Rome the app has open. The connection is up with the switch
 on or off, so both get notifications. macOS only shows them from a signed app.
 
 The app keeps its credential in its own encrypted store and never reads the CLI's
@@ -1188,7 +1200,7 @@ A refusal carries `error.kind`, a message and a specific code in `error.details.
 
 For `needs_system_permission`, `details.missing` lists the missing permissions
 when the Mac knows them. Ask the person at the Mac to open Rome's account menu
-and choose **Grant access** next to **Computer use**. A window call never opens
+and choose **Grant access** next to **Let Rome use this Mac**. A window call never opens
 anything on the Mac.
 
 The Mac app carries the helper at `Rome.app/Contents/MacOS/rome-computer-use`
@@ -1197,10 +1209,10 @@ Accessibility and Screen Recording grants. The helper exits when the app closes
 the connection, after three minutes with no session. Started by any other
 program, the helper has that program's grants instead.
 
-While Computer use is on and a grant is missing, the account menu shows
-**Grant access** in place of the Computer use switch. It opens the permission
+While the switch is on and a grant is missing, the account menu shows
+**Grant access** in place of the switch. It opens the permission
 guide beside System Settings, as **Set Up Permissions…** in the tray menu's
-**Computer Use** does. Use **Accessibility Settings…** or **Screen Recording
+**This Mac** line does. Use **Accessibility Settings…** or **Screen Recording
 Settings…** there to start at a specific pane. Turn on **Rome** in each pane. If
 Rome is missing from the list, drag it from the guide into System Settings. If
 macOS offers **Quit & Reopen** after the Screen Recording grant, **Later** is

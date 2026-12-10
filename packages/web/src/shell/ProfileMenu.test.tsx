@@ -229,10 +229,10 @@ describe("ProfileMenu", () => {
 
     async function openMenu() {
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
-      return screen.findByRole("menuitemcheckbox", { name: "Computer use" });
+      return screen.findByRole("menuitemcheckbox", { name: "Let Rome use this Mac" });
     }
 
-    it("offers no Computer use row in a browser or while the app is signed out", async () => {
+    it("offers no Let Rome use this Mac row in a browser or while the app is signed out", async () => {
       guardian();
       renderMenu();
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
@@ -267,9 +267,9 @@ describe("ProfileMenu", () => {
     });
 
     it.each([
-      ["connected", "Rome can use this computer"],
-      ["offline", "Rome can't reach this computer right now"],
-      ["disabled", "Rome can't use this computer"],
+      ["connected", "Rome can use this Mac"],
+      ["offline", "Rome cannot reach this Mac right now"],
+      ["disabled", "Rome cannot use this Mac"],
     ] as const)("says the %s state in a tooltip on the bare rail", async (state, label) => {
       guardian();
       installBridge(status(state));
@@ -283,14 +283,14 @@ describe("ProfileMenu", () => {
       ).toBe("right");
     });
 
-    it("says a limited connection apart from Computer use", async () => {
+    it("says a limited connection apart from the switch", async () => {
       guardian();
       installBridge({ ...status("disabled"), connection: "connected", computerUse: false });
       renderMenu();
       const trigger = screen.getByRole("button", { name: "Account" });
       await waitFor(() => expect(trigger.hasAttribute("title")).toBe(false));
       await userEvent.hover(trigger);
-      expect((await screen.findByRole("tooltip")).textContent).toBe("Connected · Computer use off");
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Connected · Off");
     });
 
     it("keeps the tooltip away after the menu closes", async () => {
@@ -312,7 +312,7 @@ describe("ProfileMenu", () => {
       ["connected", "Connected", "bg-success"],
       ["connecting", "Connecting…", "bg-warning"],
       ["offline", "Not connected", "bg-subtle-foreground"],
-      ["disabled", "Computer use off", null],
+      ["disabled", "Off", null],
     ] as const)("writes the %s state under the name on the labelled rail", async (state, words, dotClass) => {
       guardian();
       installBridge(status(state));
@@ -335,7 +335,9 @@ describe("ProfileMenu", () => {
         renderMenu({ labelled: true });
         expect(await screen.findByText("未连接")).toBeTruthy();
         await userEvent.click(screen.getByRole("button", { name: "账户" }));
-        expect(await screen.findByRole("menuitemcheckbox", { name: "电脑操作" })).toBeTruthy();
+        expect(
+          await screen.findByRole("menuitemcheckbox", { name: "让 Rome 使用这台 Mac" }),
+        ).toBeTruthy();
       } finally {
         await i18n.changeLanguage("en");
       }
@@ -350,7 +352,7 @@ describe("ProfileMenu", () => {
       expect(await screen.findByText("Not connected")).toBeTruthy();
     });
 
-    it("turns Computer use off from the menu and keeps the menu open", async () => {
+    it("turns Let Rome use this Mac off from the menu and keeps the menu open", async () => {
       guardian();
       const { bridge } = installBridge(status("connected"));
       renderMenu();
@@ -417,7 +419,7 @@ describe("ProfileMenu", () => {
       renderMenu();
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
       const row = await screen.findByRole("menuitem", { name: /Grant access/ });
-      expect(screen.queryByRole("menuitemcheckbox", { name: "Computer use" })).toBeNull();
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Let Rome use this Mac" })).toBeNull();
       await userEvent.click(row);
       expect(permissions.request).toHaveBeenCalledWith("computerUse");
     });

@@ -11,7 +11,7 @@ import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 /** The error every action but system.info gets while Computer use is off. */
 export const COMPUTER_USE_OFF = actionError(
   "computer_use_off",
-  "Computer use is turned off on this Mac, so it did not run the request.",
+  "Let Rome use this Mac is off, so this Mac did not run the request.",
 );
 
 // Keep the refusal code stable for existing Node callers.

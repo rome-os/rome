@@ -33,8 +33,8 @@
         "description": "Requires Accessibility for Rome."
       },
       "computerUse": {
-        "title": "Let Rome control this Mac",
-        "description": "Requires Accessibility and Screen Recording for Rome. Accessibility is shared with sending selected text."
+        "title": "Use app windows",
+        "description": "Uses Accessibility and Screen & System Audio Recording. Accessibility is shared with sending selected text."
       }
     },
     "on": "On",

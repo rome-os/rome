@@ -135,10 +135,10 @@ function guidance(
         .join(" and ");
       const ask = names
         ? `Ask the person to grant ${names} to Rome on the Mac`
-        : "Ask the person to set up Computer use on the Mac";
+        : "Ask the person to set up app windows for Rome on the Mac";
       return [
         "unavailable",
-        `${ask}: in the Rome app, open the account menu and choose Grant access next to Computer use. Continue in chat while they do so.`,
+        `${ask}: in the Rome app, open the account menu and choose Grant access next to Let Rome use this Mac. Continue in chat while they do so.`,
       ];
     }
     default:

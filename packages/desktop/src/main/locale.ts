@@ -75,6 +75,10 @@ export function registerLocaleHandler(
   instanceOrigin: () => string | null,
   setAppPreference: ReturnType<typeof createDesktopLocale>["setAppPreference"],
 ): void {
+  // The sign-in guide's language picker, before any Rome is open.
+  handleTrusted("locale:set", (_event, value) => {
+    setAppPreference(appLanguage.parse(value));
+  });
   handleFromInstance("locale:setAppPreference", instanceOrigin, (_event, value) => {
     setAppPreference(appLanguage.parse(value));
   });

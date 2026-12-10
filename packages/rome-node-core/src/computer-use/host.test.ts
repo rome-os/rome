@@ -255,7 +255,7 @@ it("refuses a window call before the person set Computer Use up, and never start
     ok: false,
     error: {
       code: "needs_system_permission",
-      message: expect.stringContaining("Grant access next to Computer use"),
+      message: expect.stringContaining("Grant access next to Let Rome use this Mac"),
     },
   });
   expect(mock.launch).not.toHaveBeenCalled();

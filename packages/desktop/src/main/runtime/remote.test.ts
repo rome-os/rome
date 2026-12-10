@@ -61,7 +61,9 @@ describe("RemoteRuntime", () => {
     expect(remote.getStatus()).toMatchObject({
       phase: "waiting_for_user",
       primaryAction: "sign_in",
+      view: "sign_in",
     });
+    expect(remote.getStatus()).not.toHaveProperty("instanceName");
   });
 
   it("opens the only instance without asking and saves it", async () => {
@@ -70,13 +72,14 @@ describe("RemoteRuntime", () => {
     expect(onSelect).toHaveBeenCalledWith(ref);
     expect(openSession).toHaveBeenCalledWith(running);
     expect(remote.isReady()).toBe(true);
+    expect(remote.getStatus()).toMatchObject({ view: "ready", instanceName: running.name });
     expect(remote.getDashboardUrl()).toBe("https://ray.romeos.cc");
   });
 
   it("asks which one when there are several and none is saved", async () => {
     const { remote, openSession } = runtime({ saved: null, instances: [running, other] });
     await remote.ensureReady();
-    expect(remote.getStatus()).toMatchObject({ primaryAction: "choose_instance" });
+    expect(remote.getStatus()).toMatchObject({ primaryAction: "choose_instance", view: "choose" });
     expect(openSession).not.toHaveBeenCalled();
     await remote.chooseInstance("instance-2");
     expect(openSession).toHaveBeenCalledWith(other);
@@ -98,35 +101,54 @@ describe("RemoteRuntime", () => {
   });
 
   it.each([
-    ["there is no instance", [], "open_cloud", /don't have a Rome/],
-    ["the instance is stopped", [{ ...running, status: "stopped" }], "open_cloud", /stopped/],
-  ] as const)("waits on Rome Cloud when %s", async (_case, instances, action, title) => {
+    ["there is no instance", [], "open_cloud", /don't have a Rome/, "no_rome"],
+    [
+      "the instance is stopped",
+      [{ ...running, status: "stopped" }],
+      "open_cloud",
+      /stopped/,
+      "stopped",
+    ],
+  ] as const)("waits on Rome Cloud when %s", async (_case, instances, action, title, view) => {
     const { remote } = runtime({ instances: [...instances] });
     await remote.ensureReady();
-    expect(remote.getStatus()).toMatchObject({ phase: "waiting_for_user", primaryAction: action });
+    expect(remote.getStatus()).toMatchObject({
+      phase: "waiting_for_user",
+      primaryAction: action,
+      view,
+    });
     expect(remote.getStatus().title).toMatch(title);
   });
 
   it("waits without asking while the instance is being set up", async () => {
     const { remote } = runtime({ instances: [{ ...running, status: "provisioning" }] });
     await remote.ensureReady();
-    expect(remote.getStatus()).toMatchObject({ phase: "starting_rome", primaryAction: "none" });
+    expect(remote.getStatus()).toMatchObject({
+      phase: "starting_rome",
+      primaryAction: "none",
+      view: "provisioning",
+    });
   });
 
   it("goes back to sign-in when Rome Cloud rejects the credential", async () => {
     const { remote } = runtime({ instances: new NativeAuthError("cloud_unauthorized", "x") });
     await remote.ensureReady();
-    expect(remote.getStatus()).toMatchObject({ primaryAction: "sign_in" });
+    expect(remote.getStatus()).toMatchObject({ primaryAction: "sign_in", view: "sign_in_ended" });
   });
 
   it("offers a retry when the network or the instance is down", async () => {
     const offline = runtime({ instances: new NativeAuthError("network", "x") }).remote;
     await offline.ensureReady();
-    expect(offline.getStatus()).toMatchObject({ phase: "failed", primaryAction: "retry" });
+    expect(offline.getStatus()).toMatchObject({
+      phase: "failed",
+      primaryAction: "retry",
+      view: "unreachable",
+    });
 
     const silent = runtime({ healthy: false }).remote;
     await silent.ensureReady();
     expect(silent.getStatus().title).toMatch(/Can't reach/);
+    expect(silent.getStatus()).toMatchObject({ view: "unreachable", instanceName: running.name });
   });
 
   it("commits nothing when Rome Cloud answers after the runtime was swapped out", async () => {

@@ -51,7 +51,7 @@ the helper ship together, so they share one protocol version.
 Any caller of the Mac can run window actions. A caller with a session ID can
 use that session on the same host.
 The device switch controls remote execution, including window calls. In
-the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
+the Rome Mac app, use **Let Rome use this Mac** in the account menu. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,
 macOS shows its capture indicator. The capture is only a notice. Choosing
 **Stop Sharing**, or any other capture end, stops every capture in the

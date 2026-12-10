@@ -40,7 +40,7 @@ const DOT_CLASS: Record<Exclude<NodeThisDeviceState, "disabled">, string> = {
 // still resolve to the same guardian identity; only the bound Cloud profile
 // supplies a picture. In the Mac app it also carries this computer: its state
 // beside the avatar, a dot on the bare rail and words under the name on the
-// labelled one, and the Computer use switch in the menu.
+// labelled one, and the Let Rome use this Mac switch in the menu.
 export function ProfileMenu({
   labelled = false,
   tooltipSide = "top",
@@ -83,7 +83,7 @@ export function ProfileMenu({
 
   const state = device ? device.state : null;
   const wide = labelled && device != null;
-  // An app that always connects reports the connection apart from Computer use.
+  // An app that always connects reports the connection apart from the switch.
   const stateLabel = !device
     ? null
     : device.connection && device.computerUse === false

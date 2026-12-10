@@ -15,6 +15,23 @@ export type RuntimeAction =
   | "open_cloud"
   | "none";
 
+/**
+ * Which screen the sign-in guide shows for this status. The guide words it in
+ * the app's language; `title` and `detail` stay English for logs.
+ */
+export type RuntimeView =
+  | "connecting"
+  | "sign_in"
+  | "sign_in_ended"
+  | "no_rome"
+  | "choose"
+  | "provisioning"
+  | "starting"
+  | "stopped"
+  | "unreachable"
+  | "failed"
+  | "ready";
+
 export interface RuntimeStatus {
   phase: RuntimePhase;
   title: string;
@@ -23,4 +40,7 @@ export interface RuntimeStatus {
   dashboardUrl: string;
   lastError: string | null;
   macSetup?: true;
+  view?: RuntimeView;
+  /** The Rome this status is about, once one is picked. */
+  instanceName?: string;
 }
