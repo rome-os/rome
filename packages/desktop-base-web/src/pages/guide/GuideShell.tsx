@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Check, Languages, Loader2 } from "lucide-react";
 
 import appIcon from "@/assets/app-icon.png";
-import { Button } from "@/components/ui/button";
 import { type DesktopLocale, romeApi } from "@/lib/rome-api";
 import { cn } from "@/lib/utils";
 import { guideMessages, localeNames } from "./guide-messages";
@@ -104,30 +103,19 @@ export function GuideShell({
   footnote?: ReactNode;
   children: ReactNode;
 }) {
-  const t = guideMessages[locale];
   return (
     <div
       lang={locale}
       className="flex h-screen flex-col bg-muted text-foreground dark:bg-background"
     >
       <div className="app-drag fixed inset-x-0 top-0 z-40 h-12" aria-hidden="true" />
-      {/* The steps sit in the title bar, between the window buttons and Settings. */}
+      {/* The steps sit in the title bar, beside the window buttons. */}
       <header className="relative z-50 flex h-12 shrink-0 items-center justify-end px-3">
         {steps && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <Stepper steps={steps} />
           </div>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="app-no-drag text-muted-foreground hover:text-foreground"
-          onClick={() => {
-            romeApi.settings.openWindow().catch(console.error);
-          }}
-        >
-          {t.settings}
-        </Button>
       </header>
       <main className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-8 py-4">
         <div className="my-auto flex w-full flex-col items-center">

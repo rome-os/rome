@@ -36,7 +36,7 @@ describe("parseRuntimeTarget", () => {
 });
 
 describe("requireRuntimeTarget", () => {
-  it("refuses the private VM over IPC", () => {
+  it("refuses the private VM", () => {
     expect(() => requireRuntimeTarget({ kind: "local" })).toThrow();
   });
 });

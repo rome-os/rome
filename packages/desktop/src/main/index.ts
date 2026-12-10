@@ -17,7 +17,6 @@ import { createLogger, LOG_FILE } from "./logger";
 import {
   clearDashboardLanguagePreference,
   createMainWindow,
-  createSettingsWindow,
   isOnboardingPage,
   loadDashboard,
   shouldNavigateToDashboard,
@@ -25,7 +24,6 @@ import {
 import {
   desktopSettings,
   readDeviceEnabled,
-  readNotificationsEnabled,
   readRuntimeTarget,
   registerIpcHandlers,
   writeDeviceEnabled,
@@ -39,9 +37,13 @@ import { openPath, showDesktopNotification } from "./notifications";
 import { setupFloatingPill } from "./floating-pill";
 import { supportsFloatingPill } from "./floating-pill-state";
 import { setupApplicationMenu } from "./menu";
+import { createRomeMenu } from "./rome-menu";
+import { trayMessages } from "./tray-i18n";
+import { showAppDialog } from "./app-dialog";
 import { shouldReturnToDashboard } from "./startup-surface";
 import type { RuntimeStatus } from "./runtime/provider";
 import { RuntimeController } from "./runtime/controller";
+import { requireRuntimeTarget } from "./runtime/target";
 import { RemoteRuntime } from "./runtime/remote";
 import { DEV_DASHBOARD_URL_ENV, DevUrlRuntime, resolveDevDashboardUrl } from "./runtime/dev-url";
 import type { Runtime } from "./runtime/runtime";
@@ -209,7 +211,6 @@ async function bootstrap() {
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
           onNotification: (notification) =>
             showDesktopNotification(notification, {
-              enabled: readNotificationsEnabled,
               mainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
               openInstance: () => controller.activeTarget().instance,
               showMainWindow: async () => {
@@ -249,6 +250,12 @@ async function bootstrap() {
         await deviceHost?.stop();
         await device.start();
       },
+    };
+    // Every sign-out the person asks for: the welcome page's and the Rome menu's.
+    const signOutOfCloud = async () => {
+      cloudAccount.cancelSignIn();
+      if (deviceHost) await deviceHost.signOut();
+      else await signOut();
     };
     const active = controller.activeTarget();
     log.info(
@@ -293,16 +300,11 @@ async function bootstrap() {
       navigate: loadDashboard,
     });
     registerIpcHandlers(controller, {
-      openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,
       cloudAccount,
       locale: locale.resolve,
       onboardingStatus: macOnboarding.status,
-      signOut: async () => {
-        cloudAccount.cancelSignIn();
-        if (deviceHost) await deviceHost.signOut();
-        else await signOut();
-      },
+      signOut: signOutOfCloud,
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
@@ -387,32 +389,6 @@ async function bootstrap() {
     // A dev URL is ready from the start and never reports it.
     if (runtime.isReady()) markRuntimeReady();
 
-    setupApplicationMenu(
-      () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        mainWindow.show();
-        mainWindow.focus();
-        // Before ready the dashboard URL is a placeholder and the window is on
-        // onboarding, so raising it is the whole job.
-        if (!runtime.isReady() || macOnboarding.isDue()) return;
-        const dashboardUrl = runtime.getDashboardUrl();
-        if (shouldReturnToDashboard(mainWindow.webContents.getURL(), dashboardUrl)) {
-          void loadDashboard(mainWindow, dashboardUrl);
-        }
-      },
-      () => createSettingsWindow(),
-      openAuditWindow,
-      // The check only broadcasts a status, which nothing renders unless the
-      // settings window happens to be open — so from a menu the common
-      // "already up to date" answer arrived as silence.
-      async () => {
-        const status = await updateManager.checkForUpdates("manual");
-        const { response } = await updateManager.showStatusDialog(updateDialogFor(status));
-        if (status.state === "downloaded" && response === RESTART_BUTTON) {
-          await updateManager.installUpdate();
-        }
-      },
-    );
     const showMainWindow = async (): Promise<void> => {
       if (isQuitting()) return;
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -426,6 +402,93 @@ async function bootstrap() {
       }
       mainWindow = await openMainWindow();
     };
+
+    // The open Rome's Settings page, for ⌘, and every other Settings… item.
+    // Before a Rome is open, raising the window is the whole job: it shows
+    // the welcome guide.
+    const openRomeSettings = async (): Promise<void> => {
+      await showMainWindow();
+      const origin = instanceOrigin();
+      if (!origin || !runtime.isReady() || !mainWindow || mainWindow.isDestroyed()) return;
+      const path = "/settings";
+      if (macOnboarding.deferNavigation(`${origin}${path}`)) return;
+      await openPath(mainWindow, origin, path);
+    };
+    const openSettings = () => {
+      openRomeSettings().catch((error) => log.warn(`Could not open Settings (${String(error)})`));
+    };
+
+    const romeMenu = createRomeMenu({
+      isSignedIn: () => cloudAccount.isSignedIn(),
+      listRomes: () => cloudAccount.listInstances(),
+      current: () => {
+        const instance = controller.activeTarget().instance;
+        return instance ? { id: instance.id, name: instance.name } : null;
+      },
+      romeOpen: () => runtime.isReady(),
+      // Checked like a saved target: an origin that is not exact https is refused.
+      choose: (rome) => {
+        controller.setTarget(
+          requireRuntimeTarget({
+            kind: "remote",
+            instance: { id: rome.id, name: rome.name, origin: rome.origin },
+          }),
+        );
+      },
+      showSignIn: () => void showMainWindow(),
+      signOut: signOutOfCloud,
+      openLogs: () => runtime.openLogs(),
+      updater: {
+        status: () => updateManager.getStatus(),
+        // The check only broadcasts a status, so a menu says what it found.
+        check: async () => {
+          const status = await updateManager.checkForUpdates("manual");
+          const { response } = await updateManager.showStatusDialog(updateDialogFor(status));
+          if (status.state === "downloaded" && response === RESTART_BUTTON) {
+            await updateManager.installUpdate();
+          }
+        },
+        install: async () => {
+          await updateManager.installUpdate();
+        },
+        setAutoCheck: (enabled) => updateManager.setAutoCheck(enabled),
+        onChange: (listener) => {
+          updateManager.onChange(listener);
+        },
+      },
+      confirm: async (options) => (await showAppDialog(options)).response === 0,
+      locale: locale.resolve,
+    });
+
+    const applicationMenu = setupApplicationMenu({
+      showDashboard: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.show();
+        mainWindow.focus();
+        // Before ready the dashboard URL is a placeholder and the window is on
+        // onboarding, so raising it is the whole job.
+        if (!runtime.isReady() || macOnboarding.isDue()) return;
+        const dashboardUrl = runtime.getDashboardUrl();
+        if (shouldReturnToDashboard(mainWindow.webContents.getURL(), dashboardUrl)) {
+          void loadDashboard(mainWindow, dashboardUrl);
+        }
+      },
+      openSettings,
+      openAuditLog: openAuditWindow,
+      rome: () => ({ label: trayMessages[locale.resolve()].rome.menu, items: romeMenu.items() }),
+      onRomeMenuWillShow: () => void romeMenu.refresh(),
+    });
+    romeMenu.onChange(applicationMenu.rebuild);
+    locale.onChange(applicationMenu.rebuild);
+    // Signing in or out, and opening a Rome, all show as a new phase: read
+    // the account again then.
+    let lastPhase: RuntimeStatus["phase"] | null = null;
+    runtime.on("status", (status: RuntimeStatus) => {
+      applicationMenu.rebuild();
+      if (status.phase === lastPhase) return;
+      lastPhase = status.phase;
+      void romeMenu.refresh();
+    });
 
     // The panel window type is AppKit's, as for the share shortcut.
     quickStart =
@@ -470,9 +533,7 @@ async function bootstrap() {
     const floatingPill = pillSupported
       ? setupFloatingPill({
           showMainWindow,
-          openSettings: () => {
-            createSettingsWindow();
-          },
+          openSettings,
         })
       : null;
 
@@ -483,9 +544,8 @@ async function bootstrap() {
         mainWindow = await openMainWindow();
         return mainWindow;
       },
-      openSettings: () => {
-        createSettingsWindow();
-      },
+      openSettings,
+      romeMenu,
       openAuditLog: openAuditWindow,
       runtime,
       floatingPill,
@@ -517,6 +577,7 @@ async function bootstrap() {
     // an instance token.
     void runtime.ensureReady();
     void device.start();
+    void romeMenu.refresh();
     refreshPermissions();
 
     log.info("Bootstrap complete");

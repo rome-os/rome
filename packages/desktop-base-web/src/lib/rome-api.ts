@@ -39,33 +39,6 @@ export interface RuntimeStatus {
   instanceName?: string;
 }
 
-export type UpdaterState =
-  | "idle"
-  | "checking"
-  | "available"
-  | "not-available"
-  | "downloading"
-  | "downloaded"
-  | "error";
-
-export interface UpdaterProgress {
-  percent: number;
-  transferred: number;
-  total: number;
-  bytesPerSecond: number;
-}
-
-export interface UpdateStatus {
-  state: UpdaterState;
-  autoUpdateEnabled: boolean;
-  currentVersion: string;
-  updateVersion: string | null;
-  lastCheckedAt: string | null;
-  message: string;
-  error: string | null;
-  progress: UpdaterProgress | null;
-}
-
 /**
  * Which Rome the app opens. No instance is Rome Cloud sign-in before one is
  * picked, which is where a new install starts.
@@ -116,13 +89,10 @@ export type MacSetupAction = "skip" | "open";
 export type MacPermissionId = "notifications" | "microphone" | "shareSelection" | "computerUse";
 export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
-  notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
   computerUseAvailable?: boolean;
 };
-
-export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
 
 export interface RomeApi {
   locale: {
@@ -141,11 +111,6 @@ export interface RomeApi {
     request(id: MacPermissionId): Promise<void>;
     openSystemSettings(id: MacPermissionId): Promise<void>;
   };
-  settings: {
-    get(key: string): Promise<string | null>;
-    set(key: string, value: string): Promise<void>;
-    openWindow(): Promise<void>;
-  };
   instance: {
     enroll(): Promise<InstanceEnrollResult>;
   };
@@ -158,20 +123,10 @@ export interface RomeApi {
   };
   runtime: {
     getStatus(): Promise<RuntimeStatus>;
-    /** Applies in place on the welcome screen, otherwise relaunches. */
-    setTarget(target: RuntimeTarget): Promise<"switched" | "relaunching">;
     chooseInstance(instanceId: string): Promise<RuntimeStatus>;
     ensureReady(): Promise<RuntimeStatus>;
     /** Opens the Rome Cloud dashboard in the browser. */
     openCloud(): Promise<void>;
-    openLogs(): Promise<void>;
-  };
-  updater: {
-    getStatus(): Promise<UpdateStatus>;
-    check(): Promise<UpdateStatus>;
-    download(): Promise<UpdateStatus>;
-    install(): Promise<UpdateStatus>;
-    setAutoUpdateEnabled(enabled: boolean): Promise<UpdateStatus>;
   };
   pill: {
     setSize(width: number, height: number): void;
@@ -187,7 +142,6 @@ export interface RomeApi {
     callback: (permissions: MacPermissions) => void,
   ): () => void;
   on(channel: "runtime:status", callback: (status: RuntimeStatus) => void): () => void;
-  on(channel: "updater:status", callback: (status: UpdateStatus) => void): () => void;
   on(channel: "device:status", callback: (status: DeviceStatus) => void): () => void;
   on(channel: string, callback: (...args: unknown[]) => void): () => void;
 }
@@ -228,17 +182,6 @@ function createMockRomeApi(): RomeApi {
         view: "sign_in",
       };
 
-  const MOCK_UPDATE_STATUS: UpdateStatus = {
-    state: "not-available",
-    autoUpdateEnabled: true,
-    currentVersion: "0.1.7",
-    updateVersion: "0.1.7",
-    lastCheckedAt: new Date().toISOString(),
-    message: "Rome is up to date.",
-    error: null,
-    progress: null,
-  };
-
   const MOCK_CLOUD_STATE: CloudState = {
     signedIn: false,
     cloudOrigin: "https://romeos.cc",
@@ -262,7 +205,6 @@ function createMockRomeApi(): RomeApi {
 
   let permissions: MacPermissions = {
     notifications: "unknown",
-    notificationsPreference: true,
     notificationsRequested: false,
     microphone: "off",
     shareSelection: "off",
@@ -299,32 +241,13 @@ function createMockRomeApi(): RomeApi {
       getAll: async () => permissions,
       request: async (id) => {
         if (id === "notifications") {
-          permissions = {
-            ...permissions,
-            notificationsPreference: true,
-            notificationsRequested: true,
-          };
+          permissions = { ...permissions, notificationsRequested: true };
         } else {
           permissions = { ...permissions, [id]: id === "microphone" ? "on" : "waiting" };
         }
         publishPermissions();
       },
       openSystemSettings: async (id) => log("macPermissions.openSystemSettings", id),
-    },
-    settings: {
-      get: async (key) => {
-        log("settings.get", key);
-        return null;
-      },
-      set: async (key, value) => {
-        log("settings.set", key, value);
-        if (key === NOTIFICATIONS_ENABLED_KEY) {
-          permissions = { ...permissions, notificationsPreference: value !== "false" };
-        }
-      },
-      openWindow: async () => {
-        log("settings.openWindow");
-      },
     },
     instance: {
       enroll: async () => {
@@ -361,10 +284,6 @@ function createMockRomeApi(): RomeApi {
     },
     runtime: {
       getStatus: async () => MOCK_RUNTIME_STATUS,
-      setTarget: async (target) => {
-        log("runtime.setTarget", target);
-        return "relaunching";
-      },
       chooseInstance: async (instanceId) => {
         log("runtime.chooseInstance", instanceId);
         return MOCK_RUNTIME_STATUS;
@@ -375,28 +294,6 @@ function createMockRomeApi(): RomeApi {
       },
       openCloud: async () => {
         log("runtime.openCloud");
-      },
-      openLogs: async () => {
-        log("runtime.openLogs");
-      },
-    },
-    updater: {
-      getStatus: async () => MOCK_UPDATE_STATUS,
-      check: async () => {
-        log("updater.check");
-        return MOCK_UPDATE_STATUS;
-      },
-      download: async () => {
-        log("updater.download");
-        return MOCK_UPDATE_STATUS;
-      },
-      install: async () => {
-        log("updater.install");
-        return MOCK_UPDATE_STATUS;
-      },
-      setAutoUpdateEnabled: async (enabled) => {
-        log("updater.setAutoUpdateEnabled", enabled);
-        return { ...MOCK_UPDATE_STATUS, autoUpdateEnabled: enabled };
       },
     },
     pill: {

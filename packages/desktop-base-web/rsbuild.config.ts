@@ -8,7 +8,6 @@ const rendererOutDir = fileURLToPath(new URL("../desktop/src/renderer", import.m
 
 const ENTRY_TITLES: Record<string, string> = {
   onboarding: "Rome",
-  settings: "Rome Settings",
   pill: "Rome",
   audit: "Computer Use Log",
 };
@@ -23,7 +22,6 @@ export default defineConfig({
   source: {
     entry: {
       onboarding: resolve(srcDir, "entries/onboarding.tsx"),
-      settings: resolve(srcDir, "entries/settings.tsx"),
       pill: resolve(srcDir, "entries/pill.tsx"),
       audit: resolve(srcDir, "entries/audit.tsx"),
     },

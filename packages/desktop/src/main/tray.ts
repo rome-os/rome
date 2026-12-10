@@ -12,6 +12,7 @@ import type { DeviceStatus } from "./cloud/device-host";
 import type { ComputerUsePane, createComputerUseSettings } from "./computer-use-settings";
 import type { RuntimeStatus } from "./runtime/provider";
 import type { Runtime } from "./runtime/runtime";
+import type { RomeMenu } from "./rome-menu";
 
 import type { DesktopLocale, DesktopLocaleSource } from "./locale";
 import { trayMessages } from "./tray-i18n";
@@ -168,7 +169,10 @@ export function quickStartItems(
 export interface SetupTrayOptions {
   getMainWindow: () => BrowserWindow | null;
   ensureMainWindow: () => Promise<BrowserWindow> | BrowserWindow;
+  /** Opens the open Rome's Settings page. */
   openSettings: () => void;
+  /** The Rome menu: the account's Romes, updates, logs and sign-out. */
+  romeMenu?: Pick<RomeMenu, "items" | "onChange" | "refresh">;
   /** Opens this computer's local audit log. Omitted, the menu has no such item. */
   openAuditLog?: () => void;
   runtime: Runtime;
@@ -196,6 +200,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
     quickStart,
     device,
     computerUseSettings,
+    romeMenu,
   } = options;
 
   tray = new Tray(resolveTrayIcon());
@@ -258,6 +263,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
         label: m.settings,
         click: openSettings,
       },
+      ...(romeMenu ? [{ label: m.rome.menu, submenu: romeMenu.items(locale) }] : []),
       ...(!computerUse && auditItem ? [auditItem] : []),
       ...(computerUse
         ? [
@@ -309,6 +315,8 @@ export function setupTray(options: SetupTrayOptions): Tray {
       if (menu !== currentMenu) return;
       menuOpen = true;
       void computerUseSettings?.refreshPermissions();
+      // Read now, shown the next time the menu opens.
+      void romeMenu?.refresh();
     });
     menu.on("menu-will-close", () => {
       if (menu !== currentMenu) return;
@@ -330,6 +338,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
   device?.onChange(() => refreshMenu(runtime.getStatus()));
   const offPermissions = computerUseSettings?.onChange(() => rebuildMenu(runtime.getStatus()));
   const offLocale = options.locale?.onChange(() => refreshMenu(runtime.getStatus()));
+  const offRomeMenu = romeMenu?.onChange(() => rebuildMenu(runtime.getStatus()));
   runtime.on("status", refreshMenu);
   shareShortcut?.onChange(() => refreshMenu(runtime.getStatus()));
   quickStart?.onChange(() => refreshMenu(runtime.getStatus()));
@@ -345,6 +354,7 @@ export function setupTray(options: SetupTrayOptions): Tray {
   app.on("before-quit", () => {
     offPermissions?.();
     offLocale?.();
+    offRomeMenu?.();
     if (tray) {
       try {
         tray.destroy();

@@ -17,12 +17,11 @@ import {
 } from "./startup-surface";
 
 const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
-const SETTINGS_HTML = path.join(__dirname, "..", "..", "src", "renderer", "settings.html");
 const AUDIT_HTML = path.join(__dirname, "..", "..", "src", "renderer", "audit.html");
 
 /**
  * Whether a response carries a document this app serves, and so should be given
- * the policy below: the packaged welcome, settings and pill pages, all `file:`.
+ * the policy below: the packaged welcome, audit and pill pages, all `file:`.
  *
  * The Rome the window opens is a website with its own headers, served the same
  * way to a browser, and so are the provider sign-in pages it navigates to. A
@@ -188,39 +187,6 @@ export async function createMainWindow(
       void loadStartupSurface(win, runtime, options.macSetupDue);
     }
   });
-
-  return win;
-}
-
-export function createSettingsWindow(): BrowserWindow {
-  const existing = BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Rome Settings");
-  if (existing) {
-    // focus() alone leaves a minimized window in the Dock, and asked from the
-    // floating icon — while another app is frontmost — it can leave the window
-    // behind that app.
-    if (existing.isMinimized()) existing.restore();
-    existing.show();
-    existing.focus();
-    return existing;
-  }
-
-  const win = new BrowserWindow({
-    width: 720,
-    height: 600,
-    minWidth: 500,
-    minHeight: 400,
-    title: "Rome Settings",
-    webPreferences: {
-      preload: PRELOAD_PATH,
-      additionalArguments: macPermissionPreloadArguments,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-    },
-  });
-
-  win.loadFile(SETTINGS_HTML);
 
   return win;
 }

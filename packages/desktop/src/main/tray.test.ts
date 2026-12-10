@@ -523,3 +523,48 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
     );
   }
 });
+
+it("carries the Rome menu below Settings and reads it again each time the menu opens", () => {
+  const runtime = Object.assign(new EventEmitter(), {
+    getStatus: () => status({ phase: "ready" }),
+  });
+  let romeListener: (() => void) | undefined;
+  let romeItems: Electron.MenuItemConstructorOptions[] = [{ label: "Ray's Rome" }];
+  const romeMenu = {
+    items: rs.fn(() => romeItems),
+    refresh: rs.fn(async () => {}),
+    onChange: rs.fn((listener: () => void) => {
+      romeListener = listener;
+      return () => {};
+    }),
+  };
+  const openSettings = rs.fn();
+  setupTray({
+    getMainWindow: () => null,
+    ensureMainWindow: rs.fn(),
+    openSettings,
+    romeMenu,
+    runtime: runtime as unknown as Runtime,
+    floatingPill: null,
+  });
+  const template = () => menus.at(-1)!;
+  const labels = template().map(({ label }) => label);
+  expect(labels.indexOf("Rome")).toBe(labels.indexOf("Settings…") + 1);
+  expect(template().find(({ label }) => label === "Rome")?.submenu).toEqual([
+    { label: "Ray's Rome" },
+  ]);
+  (template().find(({ label }) => label === "Settings…")?.click as () => void)();
+  expect(openSettings).toHaveBeenCalled();
+
+  menuEvents.at(-1)!.emit("menu-will-show");
+  expect(romeMenu.refresh).toHaveBeenCalledTimes(1);
+  // What the read brings shows the next time: the open menu stays as it is.
+  const count = menus.length;
+  romeItems = [{ label: "Team Rome" }];
+  romeListener?.();
+  expect(menus.length).toBe(count);
+  menuEvents.at(-1)!.emit("menu-will-close");
+  expect(template().find(({ label }) => label === "Rome")?.submenu).toEqual([
+    { label: "Team Rome" },
+  ]);
+});

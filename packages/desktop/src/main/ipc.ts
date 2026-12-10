@@ -20,22 +20,15 @@ import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
-import { notificationsEnabled } from "./notifications";
 import type { DesktopLocale } from "./locale";
 import type { RuntimeStatus } from "./runtime/provider";
 import { thisMacMessages } from "./this-mac-messages";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
-import {
-  parseRuntimeTarget,
-  RUNTIME_TARGET_KEY,
-  requireRuntimeTarget,
-  type RuntimeTarget,
-} from "./runtime/target";
+import { parseRuntimeTarget, RUNTIME_TARGET_KEY, type RuntimeTarget } from "./runtime/target";
 
 interface IpcHandlerOptions {
-  openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
   /** The app's language, for the dialogs main shows. */
@@ -68,9 +61,6 @@ interface CloudState {
   legacyRuntimeDir: string | null;
   device: DeviceStatus;
 }
-
-const settingsGetSchema = z.tuple([z.string().min(1)]);
-const settingsSetSchema = z.tuple([z.string().min(1), z.string()]);
 
 function readSetting(key: string): string | null {
   const row = getDb().select().from(settings).where(eq(settings.key, key)).get();
@@ -118,11 +108,6 @@ export function writeDeviceEnabled(enabled: boolean): void {
   writeSetting(DEVICE_ENABLED_KEY, enabled ? "true" : "false");
 }
 
-/** On unless the user turned it off. */
-export function readNotificationsEnabled(): boolean {
-  return notificationsEnabled(desktopSettings);
-}
-
 export function writeRuntimeTarget(target: RuntimeTarget): void {
   writeSetting(RUNTIME_TARGET_KEY, JSON.stringify(target));
 }
@@ -137,22 +122,6 @@ export function registerIpcHandlers(
     const status = runtime.getStatus();
     return options.onboardingStatus?.(status) ?? status;
   };
-
-  // ── Settings ──
-
-  handleTrusted("settings:get", (_event, ...args) => {
-    const [key] = settingsGetSchema.parse(args);
-    return readSetting(key);
-  });
-
-  handleTrusted("settings:set", (_event, ...args) => {
-    const [key, value] = settingsSetSchema.parse(args);
-    writeSetting(key, value);
-  });
-
-  handleTrusted("settings:openWindow", () => {
-    options.openSettingsWindow();
-  });
 
   // ── Rome Cloud and which Rome to open ──
 
@@ -288,8 +257,7 @@ export function registerIpcHandlers(
     await cloudAccount.signIn();
     if (attempt !== signInAttempt) return cloudState();
     void options.device.start();
-    // Signed in from the Settings window too, the main window moves on to the
-    // next step of the guide.
+    // The main window moves on to the next step of the guide.
     void runtime.ensureReady();
     return cloudState();
   });
@@ -307,11 +275,6 @@ export function registerIpcHandlers(
 
   handleTrusted("cloud:listInstances", (): Promise<CloudInstance[]> => {
     return cloudAccount.listInstances();
-  });
-
-  // Returns whether the change applied in place or the app is relaunching.
-  handleTrusted("runtime:setTarget", (_event, value) => {
-    return controller.setTarget(requireRuntimeTarget(value));
   });
 
   handleTrusted("runtime:chooseInstance", async (_event, value) => {
@@ -333,9 +296,5 @@ export function registerIpcHandlers(
 
   handleTrusted("runtime:openCloud", async () => {
     await runtime.openCloud();
-  });
-
-  handleTrusted("runtime:openLogs", async () => {
-    await runtime.openLogs();
   });
 }

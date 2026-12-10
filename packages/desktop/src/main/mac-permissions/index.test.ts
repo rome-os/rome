@@ -119,11 +119,12 @@ it("remembers the first notification prompt and opens System Settings on a later
   const { settings, computerUse } = setup();
   const changed = rs.fn();
   const watch = watchMacPermissions(settings, computerUse, changed);
+  // An earlier build's in-app switch, left off: macOS decides now.
   settings.write("notifications.enabled", "false");
-  expect(watch.getAll().notificationsPreference).toBe(false);
+  expect(watch.getAll().notificationsPreference).toBe(true);
   expect(Notification.isSupported).not.toHaveBeenCalled();
   await watch.request("notifications");
-  expect(settings.read("notifications.enabled")).toBe("true");
+  expect(settings.read("notifications.enabled")).toBe("false");
   expect(Notification.isSupported).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -418,7 +419,7 @@ it("validates permission IPC in the main process and detaches destroyed windows"
   expect(() => request(subframe, "computerUse")).toThrow("not available");
   expect(() => open(subframe, "computerUse")).toThrow("not available");
   for (const url of [
-    ONBOARDING_URL.replace("onboarding.html", "settings.html"),
+    ONBOARDING_URL.replace("onboarding.html", "audit.html"),
     "file:///tmp/onboarding.html",
   ]) {
     mainFrame.url = url;

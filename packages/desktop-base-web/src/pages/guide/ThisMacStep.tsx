@@ -19,7 +19,7 @@ type MacPermissionsApi = NonNullable<typeof romeApi.macPermissions>;
 /** One row's state as the guide shows it. */
 function rowState(id: MacPermissionId, permissions: MacPermissions): RowState {
   if (id === "notifications") {
-    return permissions.notificationsPreference && permissions.notificationsRequested ? "on" : "off";
+    return permissions.notificationsRequested ? "on" : "off";
   }
   const state = permissions[id];
   return state === "on" || state === "waiting" || state === "denied" ? state : "off";

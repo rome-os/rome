@@ -1,5 +1,5 @@
-import { app, BrowserWindow, dialog, type MessageBoxOptions } from "electron";
-import { handleTrusted } from "./ipc-trust";
+import { app, type MessageBoxOptions } from "electron";
+import { showAppDialog } from "./app-dialog";
 import {
   autoUpdater,
   type ProgressInfo,
@@ -47,6 +47,7 @@ class UpdateManager {
   private started = false;
   private checkTimer: NodeJS.Timeout | null = null;
   private installRequested = false;
+  private readonly listeners = new Set<() => void>();
   private status: UpdateStatus = {
     state: "idle",
     autoUpdateEnabled: true,
@@ -74,7 +75,6 @@ class UpdateManager {
     };
 
     this.registerUpdaterEvents();
-    this.registerIpcHandlers();
     this.refreshAutoUpdateSetting();
 
     this.checkTimer = setInterval(() => {
@@ -152,22 +152,6 @@ class UpdateManager {
     } catch (err) {
       return this.handleError(err);
     }
-  }
-
-  async runManualUpdate(): Promise<UpdateStatus> {
-    if (this.status.state === "available") {
-      return this.downloadUpdate();
-    }
-
-    if (this.status.state === "downloaded") {
-      return this.setStatus({
-        state: "downloaded",
-        message: "The update is ready. Restart Rome to finish installing.",
-        error: null,
-      });
-    }
-
-    return this.checkForUpdates("manual");
   }
 
   async downloadUpdate(): Promise<UpdateStatus> {
@@ -285,23 +269,6 @@ class UpdateManager {
     });
   }
 
-  private registerIpcHandlers(): void {
-    handleTrusted("updater:getStatus", () => this.getStatus());
-    handleTrusted("updater:check", () => this.runManualUpdate());
-    handleTrusted("updater:download", () => this.downloadUpdate());
-    handleTrusted("updater:install", () => this.installUpdate());
-    handleTrusted("updater:setAutoUpdateEnabled", (_event, enabled: unknown) => {
-      if (typeof enabled !== "boolean") {
-        throw new Error("enabled must be a boolean");
-      }
-      this.setAutoUpdateEnabled(enabled);
-      if (enabled) {
-        void this.checkForUpdates("automatic");
-      }
-      return this.getStatus();
-    });
-  }
-
   private promptToInstall(): void {
     const options: MessageBoxOptions = {
       type: "info",
@@ -319,28 +286,8 @@ class UpdateManager {
     });
   }
 
-  /**
-   * Visible, or nothing. A sheet is attached to a window, and this app hides
-   * its windows rather than closing them — so "a window exists" is a poor
-   * proxy for "the user can see the sheet". Falling through to a windowless
-   * dialog is the honest answer when everything is in the tray.
-   */
-  private getDialogWindow(): BrowserWindow | undefined {
-    // The floating pill and the quitting notice are always-on-top slivers, and
-    // with the main window in the tray the pill is the only visible window. A
-    // sheet hung off either is unreadable, so they fall through to the
-    // windowless dialog like everything else in the tray.
-    const canHostDialog = (window: BrowserWindow): boolean =>
-      !window.isDestroyed() && window.isVisible() && !window.isAlwaysOnTop();
-
-    const focused = BrowserWindow.getFocusedWindow();
-    if (focused && canHostDialog(focused)) return focused;
-    return BrowserWindow.getAllWindows().find(canHostDialog);
-  }
-
   private showDialog(options: MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> {
-    const window = this.getDialogWindow();
-    return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+    return showAppDialog(options);
   }
 
   /** The menu's "Check for Updates…" reporting what a manual check found. */
@@ -371,7 +318,8 @@ class UpdateManager {
     }
   }
 
-  private setAutoUpdateEnabled(enabled: boolean): void {
+  /** "Automatically Check for Updates": off, only a check asked for runs. */
+  setAutoCheck(enabled: boolean): void {
     const now = new Date().toISOString();
     getDb()
       .insert(settings)
@@ -388,9 +336,16 @@ class UpdateManager {
 
     this.setStatus({
       autoUpdateEnabled: enabled,
-      message: enabled ? "Automatic updates are on." : "Automatic updates are off.",
+      message: enabled ? "Automatic update checks are on." : "Automatic update checks are off.",
       error: null,
     });
+    if (enabled) void this.checkForUpdates("automatic");
+  }
+
+  /** Called on every status change, for the menus that show it. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   private handleError(err: unknown): UpdateStatus {
@@ -415,10 +370,11 @@ class UpdateManager {
   }
 
   private broadcastStatus(): void {
-    const status = this.getStatus();
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send("updater:status", status);
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (err) {
+        log.warn(`Update status listener failed (${String(err)})`);
       }
     }
   }

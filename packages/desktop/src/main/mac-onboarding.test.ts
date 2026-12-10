@@ -109,7 +109,8 @@ it.each([
   { action: "skip", preference: "true", presenterFails: false, prompts: false },
   { action: "open", preference: null, presenterFails: false, prompts: true },
   { action: "open", preference: "true", presenterFails: true, prompts: true },
-  { action: "open", preference: "false", presenterFails: false, prompts: false },
+  // An earlier build's in-app switch, left off, no longer stops the prompt: macOS decides.
+  { action: "open", preference: "false", presenterFails: false, prompts: true },
 ])("completes Mac setup through $action with preference $preference and presenter failure $presenterFails", async ({
   action,
   preference,
@@ -149,7 +150,7 @@ it.each([
   expect(() => handler(event({ url }), action)).toThrow("not available");
   await expect(handler(event(welcomeFrame), action)).rejects.toThrow("not open");
   runtimeReady = true;
-  expect(() => handler(event({ url: "file:///Rome.app/settings.html" }), action)).toThrow(
+  expect(() => handler(event({ url: "file:///Rome.app/audit.html" }), action)).toThrow(
     "not available",
   );
   expect(() => handler(event({ ...welcomeFrame }, welcomeFrame), action)).toThrow("not available");
