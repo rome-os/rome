@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { readFileSync } from "node:fs";
 import { encodeFrame } from "./frames.js";
-import { RELEASE_SIGNING_REQUIREMENT } from "./launch.js";
 import {
   type Step,
   type ActParams,
@@ -40,10 +39,9 @@ const params: RequestParams = {
     includeAccess: true,
     promptCode: true,
     sessionApi: 5,
-    build: 4,
   },
   access_status: { afterRevision: 1 },
-  open_permission_guide: undefined,
+  recheck_access: undefined,
   windows: { application: "Notes" },
   bind: { window: 7 },
   unbind: { binding },
@@ -52,13 +50,12 @@ const params: RequestParams = {
 };
 
 const results = {
-  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 5, build: 4 },
+  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 5 },
   access_status: { revision: 2, status: "authorized" },
-  open_permission_guide: {
+  recheck_access: {
     revision: 1,
     status: "needs_system_permission",
     missing: ["screen_recording"],
-    guideOpened: true,
   },
   windows: { windows: [window] },
   bind: { binding, window },
@@ -81,10 +78,10 @@ const invalidParams = {
     { paused: 1 },
     { consentMode: "session_only" },
     { scope: { scopeId: "chat" } },
-    { build: 0 },
+    { build: 4 },
   ],
   access_status: [{}, { afterRevision: 0 }],
-  open_permission_guide: [{}, null],
+  recheck_access: [{}, null],
   windows: [{ application: 1 }, { other: "Notes" }],
   bind: [{ window: 0 }, { window: 2 ** 32 }, { window: 1.5 }],
   unbind: [{ binding: "wrong" }],
@@ -109,7 +106,7 @@ const invalidResults = {
     { ...results.hello, access: { status: "authorized" } },
     { ...results.hello, instance: 123 },
     { ...results.hello, helperProof: mac },
-    { ...results.hello, build: 0 },
+    { ...results.hello, build: 4 },
     { ...results.hello, auth: "session" },
     { ...results.hello, locale: "ja-JP" },
     { ...results.hello, pid: 123, proof: mac },
@@ -117,11 +114,11 @@ const invalidResults = {
   ],
   access_status: [
     { revision: 0, status: "authorized" },
-    { ...results.open_permission_guide, missing: [] },
+    { ...results.recheck_access, missing: [] },
   ],
-  open_permission_guide: [
-    { ...results.open_permission_guide, missing: ["unknown"] },
-    { ...results.open_permission_guide, guideOpened: 1 },
+  recheck_access: [
+    { ...results.recheck_access, missing: ["unknown"] },
+    { ...results.recheck_access, guideOpened: true },
   ],
   windows: [
     { windows: [{ ...window, bounds: [0, 1, -2, 3] }] },
@@ -344,21 +341,6 @@ it("serializes every input action and rejects invalid fields before dispatch", (
       "invalid_request",
     );
   }
-});
-
-it("pins the same Rome Developer ID requirement as the native release gate", () => {
-  const script = readFileSync(new URL("../../scripts/computer-use.swift", import.meta.url), "utf8");
-  const native = script.match(/^let releaseSigningRequirement = #"(.*)"#$/m)?.[1];
-  expect(RELEASE_SIGNING_REQUIREMENT).toBe(native);
-  for (const pin of [
-    'identifier "com.rome.computer-use"',
-    "anchor apple generic",
-    "certificate 1[field.1.2.840.113635.100.6.2.6]",
-    "certificate leaf[field.1.2.840.113635.100.6.1.13]",
-    'certificate leaf[subject.OU] = "4YWXB26F39"',
-  ])
-    expect(RELEASE_SIGNING_REQUIREMENT).toContain(pin);
-  expect(script).toContain("let expression = release ? releaseSigningRequirement");
 });
 
 it("refuses actionId and the removed actions, and accepts click on an element", () => {

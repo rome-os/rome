@@ -9,7 +9,6 @@ Usage:
 Commands:
   connect          Keep this computer online as a remote executor.
   execution [on|off]  Show or change access to remote commands and files.
-  computer-use [on|off|setup]  Manage access to Mac windows or open the macOS permission guide.
   web              Run the local Web UI to manage connection and audit logs.
   auth             Configure caller authorization through stdin or server mode.
   auth status      Report local caller configuration without revealing the token.
@@ -37,7 +36,7 @@ Set ROME_NODE_CONFIG_DIR to use a separate configuration directory.
 const indent = (text: string) => text.replace(/^/gm, "  ");
 
 // The same text system.info publishes, so device describe and this help agree.
-const windowCommands = `Window Control actions on a Mac (device describe returns the same text):
+const windowCommands = `Window Control actions on a Mac running the Rome app (device describe returns the same text):
 ${Object.entries(COMPUTER_USE_USAGE)
   .map(([action, usage]) => `  ${action.padEnd(18)}${usage}`)
   .join("\n")}
@@ -47,20 +46,6 @@ ${indent(COMPUTER_USE_GUIDE)}
 `;
 
 const commands: Record<string, string> = {
-  "computer-use": `Usage: rome-node computer-use [on|off|setup]
-
-Show or change access to Mac windows through Rome Node. The signed helper and
-macOS permissions are required. Run rome-node computer-use setup for the guide.
-This switch is separate from rome-node execution, which controls commands and files.
-Changing either switch reconnects a running Node.
-`,
-  "computer-use setup": `Usage: rome-node computer-use setup [--pane accessibility|screen-recording|all] [--locale <tag>]
-
-Open the Rome Computer Use permission guide on this Mac.
-The guide opens System Settings and shows how to grant Accessibility and
-Screen Recording to Rome Computer Use. By default it starts at the first
-missing permission and uses the system language.
-`,
   watch: `Usage: rome-node watch
 
 Subscribe to caller connection state as newline-delimited JSON.
@@ -77,8 +62,7 @@ These events do not indicate whether individual remote devices are online.
   execution: `Usage: rome-node execution [on|off]
 
 Show or change access to commands and files. An unreadable config reports why execution is off.
-Changing the switch reconnects a running Node. On a Mac with the signed helper,
-rome-node computer-use controls access to windows separately.
+Changing the switch reconnects a running Node.
 `,
   connect: `Usage: rome-node connect [--device-code] [--cloud <origin>] [--name <name>]
 
@@ -88,8 +72,8 @@ By default, the browser returns to a loopback listener on this computer.
 Use --device-code over SSH or on a headless computer to approve from another device.
 This mode prints a URL and user code without opening a browser or callback listener.
 Stored credentials are reused in either mode. SSH is not detected automatically.
-The switches in <config dir>/web-config.json apply to running hosts. With no
-remote actions enabled, the device stays connected in limited mode.
+The switch in <config dir>/web-config.json applies to running hosts. With remote
+execution off, the device stays connected in limited mode.
 The process stays in the foreground. Ctrl+C disconnects and preserves authorization.
 On a terminal it shows the connection, request counts, and the latest requests. Otherwise
 it prints plain status lines to stderr, as a service or a redirect needs.
@@ -397,7 +381,6 @@ export function commandHelp(positionals: string[], explicitTopic: boolean): stri
   if (positionals.length === 0) return overview;
   const topic = positionals.join(" ");
   if (topic === "execution on" || topic === "execution off") return commands.execution;
-  if (topic === "computer-use on" || topic === "computer-use off") return commands["computer-use"];
   if (Object.hasOwn(commands, topic)) return commands[topic];
   if (
     positionals[0] === "daemon" &&

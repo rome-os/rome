@@ -25,6 +25,8 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  /** False on a Mac that cannot run Computer Use, such as macOS 13. */
+  computerUseAvailable: boolean;
 };
 
 const systemSettings = {
@@ -88,6 +90,7 @@ export function watchMacPermissions(
             : "off",
       computerUse: computerUseState(),
       computerUseDeviceEnabled: computerUse.status().enabled,
+      computerUseAvailable: computerUse.status().helperPresent,
     };
   }
 

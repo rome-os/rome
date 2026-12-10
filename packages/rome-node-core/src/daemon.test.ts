@@ -88,9 +88,6 @@ async function fixture(prepare?: (directory: string) => Promise<void>) {
       }
       return true;
     },
-    undefined,
-    // Never discover the Mac's installed helper: starting it would reach the user's launchd domain.
-    { strictBundledAppPath: true },
   );
   cleanup.push(async () => executor.disconnect());
   sockets.on("connection", (socket) =>

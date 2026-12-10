@@ -202,7 +202,7 @@ export function MacSetup({ api }: { api: NonNullable<typeof romeApi.macPermissio
               <p className="mt-1 text-xs text-muted-foreground">{t.moreDescription}</p>
               <div className="mt-1">
                 {permission("shareSelection")}
-                {permission("computerUse")}
+                {permissions?.computerUseAvailable !== false && permission("computerUse")}
               </div>
             </details>
           </div>

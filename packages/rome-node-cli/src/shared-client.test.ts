@@ -118,7 +118,6 @@ async function fixture(
           env: {
             ...process.env,
             HOME: root,
-            ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
             ROME_NODE_CONFIG_DIR: root,
             ROME_NODE_DAEMON_PORT: String(port),
           },
@@ -166,7 +165,6 @@ async function fixture(
       env: {
         ...process.env,
         HOME: root,
-        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
         ROME_NODE_CONFIG_DIR: root,
         ROME_NODE_DAEMON_PORT: String(port),
       },

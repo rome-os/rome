@@ -8,12 +8,6 @@
   "pull-request-title-pattern": "chore: release ${component} ${version}",
   "plugins": [
     {
-      "type": "linked-versions",
-      "groupName": "node-core",
-      "components": ["node-core", "node-core-darwin-arm64"],
-      "merge": false
-    },
-    {
       "type": "node-workspace",
       "merge": false
     }
@@ -40,10 +34,6 @@
     "packages/rome-node-core": {
       "package-name": "@rome-os/node-core",
       "component": "node-core"
-    },
-    "packages/rome-node-core-darwin-arm64": {
-      "package-name": "@rome-os/node-core-darwin-arm64",
-      "component": "node-core-darwin-arm64"
     }
   }
 }

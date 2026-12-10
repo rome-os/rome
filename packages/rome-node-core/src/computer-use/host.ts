@@ -1,22 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { isRecord, type ActionResponse, type BinaryActionResult } from "../actions.js";
 import { ComputerUseBridge } from "./bridge.js";
-import { discoverHelper, findInstalledHelper } from "./discovery.js";
 import { COMPUTER_USE_GUIDE, COMPUTER_USE_USAGE } from "./guide.js";
 import {
   createHelperPermissionCache,
+  helperAvailable,
   helperInterruption,
   HELPER_PERMISSION_TTL_MS,
   type HelperPermissionCache,
   probeHelperPermissions,
-  verifyProbeBundle,
 } from "./launch.js";
-import {
-  isComputerUseOptedIn,
-  migrateComputerUseOptIn,
-  setComputerUseOptIn,
-  type ComputerUseOptInSource,
-} from "./opt-in.js";
 import {
   ComputerUseError,
   JSON_LIMIT,
@@ -31,10 +24,11 @@ import { computerRefusal } from "./refusal.js";
 
 // Design: docs/design/computer-use.md. Rome calls these actions with
 // `rome-node device run <device> computer.<operation>`. Nobody approves a call:
-// the macOS permissions are the opt-in, and the device switch turns every remote
-// action off. The person stops an agent by stopping its conversation.
+// the person grants the Rome Mac app Accessibility and Screen Recording, and the
+// device switch turns every remote action off. The person stops an agent by
+// stopping its conversation.
 
-/** A session with no call for this long ends. A host with no session leaves the shared helper after it too. */
+/** A session with no call for this long ends. With no session left, the helper ends after it too. */
 const IDLE_MS = 3 * 60_000;
 const MAX_SESSIONS = 8;
 const COLD_PROBE_WAIT_MS = 1500;
@@ -85,7 +79,7 @@ type Bridge = Pick<
   ComputerUseBridge,
   | "initialAccess"
   | "accessStatus"
-  | "openPermissionGuide"
+  | "recheckAccess"
   | "closed"
   | "windows"
   | "bind"
@@ -96,25 +90,23 @@ type Bridge = Pick<
   | "onDisconnect"
 >;
 
-export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise<boolean>;
-
 export interface HelperOptions {
   executionEnabled?: () => boolean;
   computerUseEnabled?: boolean;
   computerUseLocale?: () => string | undefined;
-  ensureHelper?: EnsureComputerUseHelper;
-  helperAvailable?: () => boolean;
-  strictBundledAppPath?: boolean;
+  /** The helper program inside the Rome Mac app. Without it this computer has no window control. */
+  helperPath?: string;
   permissionCache?: HelperPermissionCache;
+  /**
+   * Whether the person asked for Computer Use in the app. Until then nothing checks the grants,
+   * because a check on macOS 26 lists the app in System Settings.
+   */
   isOptedIn?: () => boolean;
-  setOptedIn?: (optedIn: boolean, source: ComputerUseOptInSource) => void;
-  hasExistingGrant?: () => boolean;
 }
 
 interface HostDeps extends HelperOptions {
-  bundledAppPath?: string;
-  discover: typeof discoverHelper;
-  findInstalled: typeof findInstalledHelper;
+  /** Whether this Mac can run the helper at the path. */
+  available: (path: string | undefined) => boolean;
   probePermissions: typeof probeHelperPermissions;
   coldProbeWaitMs: number;
   launch: (options: Parameters<typeof ComputerUseBridge.launch>[0]) => Promise<Bridge>;
@@ -123,8 +115,8 @@ interface HostDeps extends HelperOptions {
 }
 
 /**
- * This host's connection to the Mac user's one helper. It stays open while a session is open,
- * or briefly before the first bind. The helper exits once no host stays connected.
+ * The running helper, a child of the Rome Mac app. It runs while a session is open, or briefly
+ * before the first bind, and exits when this connection closes.
  */
 interface Helper {
   /** Why the helper connection dropped while a call ran. That call answers `interrupted`. */
@@ -180,15 +172,11 @@ export class ComputerUseHost {
   private connection = 0;
   private readonly deps: HostDeps;
   private readonly permissionCache: HelperPermissionCache;
-  private discovering?: Promise<string>;
-  private ensuring?: Promise<void>;
   private refreshing?: Promise<void>;
-  private discoveryRetryAt = -Infinity;
 
   constructor(deps: Partial<HostDeps> = {}) {
     this.deps = {
-      discover: discoverHelper,
-      findInstalled: findInstalledHelper,
+      available: helperAvailable,
       probePermissions: probeHelperPermissions,
       coldProbeWaitMs: COLD_PROBE_WAIT_MS,
       launch: (options) => ComputerUseBridge.launch(options),
@@ -199,13 +187,6 @@ export class ComputerUseHost {
     this.permissionCache =
       deps.permissionCache ??
       createHelperPermissionCache({ probe: this.deps.probePermissions, now: this.deps.now });
-    if (process.platform === "darwin" && deps.hasExistingGrant) {
-      try {
-        migrateComputerUseOptIn(deps.hasExistingGrant);
-      } catch {
-        // An unwritable preference leaves background probes disabled.
-      }
-    }
   }
 
   private checkExecutionEnabled(): void {
@@ -213,16 +194,13 @@ export class ComputerUseHost {
   }
 
   private isOptedIn() {
-    return (this.deps.isOptedIn ?? isComputerUseOptedIn)();
+    return this.deps.isOptedIn?.() ?? false;
   }
 
-  private recordOptIn() {
-    try {
-      if (this.deps.setOptedIn) this.deps.setOptedIn(true, "request_access");
-      else setComputerUseOptIn(true, { source: "request_access" });
-    } catch {
-      // A session can run without the opt-in file. Only background probes need it.
-    }
+  /** The helper program when this Mac can run it. */
+  private helperPath(): string | undefined {
+    const path = this.deps.helperPath;
+    return path && this.deps.available(path) ? path : undefined;
   }
 
   private readonly operations = {
@@ -274,10 +252,7 @@ export class ComputerUseHost {
             throw new Refused(
               access.status === "authorized"
                 ? failure("session_expired")
-                : failure("needs_system_permission", {
-                    missing: access.missing,
-                    guideOpened: access.guideOpened,
-                  }),
+                : failure("needs_system_permission", { missing: access.missing }),
             );
           }
           if (previous && previousId) {
@@ -355,15 +330,15 @@ export class ComputerUseHost {
 
   async info() {
     const enabled = this.deps.computerUseEnabled !== false;
+    const presentPath = enabled ? this.helperPath() : undefined;
     let optedIn = this.isOptedIn();
-    let presentPath = enabled ? this.installedHelperPath() : undefined;
     if (
-      enabled &&
+      presentPath &&
       optedIn &&
-      !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
+      !this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS)
     ) {
       const pending = this.refreshPermissions(presentPath);
-      if (pending && presentPath && !this.permissionCache.peek(presentPath)) {
+      if (!this.permissionCache.peek(presentPath)) {
         let timer: NodeJS.Timeout | undefined;
         try {
           await Promise.race([
@@ -375,14 +350,12 @@ export class ComputerUseHost {
         } finally {
           clearTimeout(timer);
         }
+        // The person can turn Computer Use off while the probe runs.
         optedIn = this.isOptedIn();
-        presentPath = this.installedHelperPath();
       }
     }
+    const installed = Boolean(presentPath);
     const live = this.helper?.access.status === "authorized" && !this.helper.bridge.closed;
-    const installed =
-      enabled &&
-      (Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live));
     const permitted = presentPath ? this.permissionCache.peek(presentPath)?.result : undefined;
     const state = !installed
       ? "off"
@@ -415,7 +388,7 @@ export class ComputerUseHost {
     body?: Uint8Array,
   ): PreparedOperation | undefined {
     const deadline = this.deps.now() + CALL_TIMEOUT_MS;
-    if (!Object.hasOwn(this.operations, action)) return;
+    if (!Object.hasOwn(this.operations, action) || !this.helperPath()) return;
     const operation: Operation = this.operations[action as keyof typeof this.operations];
     const connection = this.connection;
     const input = isRecord(args) ? args : {};
@@ -548,12 +521,11 @@ export class ComputerUseHost {
     if (releases.length) return Promise.any(releases);
   }
 
-  /** The connection to Rome ended: this host's sessions end. Other hosts keep theirs. */
+  /** The connection to Rome ended: its sessions end with the helper. */
   disconnect(): void {
     this.connection += 1;
     this.queue = Promise.resolve();
     this.helperQueue = Promise.resolve();
-    this.discovering = undefined;
     this.refreshing = undefined;
     this.closeHelper();
   }
@@ -589,17 +561,13 @@ export class ComputerUseHost {
         code === "screen_recording_permission_required")
     ) {
       this.permissionCache.invalidate(helper.appPath);
-      const access = await this.beforeDeadline(deadline, () =>
-        helper.bridge.openPermissionGuide(),
-      ).catch(() => undefined);
+      const access = await this.beforeDeadline(deadline, () => helper.bridge.recheckAccess()).catch(
+        () => undefined,
+      );
       if (this.helper === helper && access) {
         this.updateAccess(helper, access);
         if (access.status === "needs_system_permission")
-          return failure(code, {
-            missing: access.missing,
-            guideOpened: access.guideOpened,
-            ...progress,
-          });
+          return failure(code, { missing: access.missing, ...progress });
       }
     }
     return code === "capture_limit"
@@ -633,43 +601,55 @@ export class ComputerUseHost {
     if (this.helper?.bridge.closed) this.closeHelper();
     if (!this.helper) {
       if (!start) throw new ComputerUseError("session_expired");
+      // The person sets Computer Use up in the app. A call never starts it.
+      if (!this.isOptedIn()) throw new Refused(failure("needs_system_permission"));
       await this.launch(connection, deadline);
     }
-    const helper = this.helper;
+    let helper = this.helper;
     if (!helper || connection !== this.connection) throw new ComputerUseError("connection_closed");
     if (helper.access.status !== "authorized") {
       this.remaining(deadline);
       this.checkExecutionEnabled();
-      // Bring the guide back when a window operation needs the missing grant.
-      const access = await helper.bridge.openPermissionGuide().catch(() => undefined);
+      const access = await helper.bridge.recheckAccess().catch(() => undefined);
       this.remaining(deadline);
-      if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
-      this.check(helper);
-      if (access) this.updateAccess(helper, access);
+      if (
+        helper.bridge.closed &&
+        !helper.interruption &&
+        start &&
+        connection === this.connection &&
+        !this.sessions.size
+      ) {
+        // The helper ended to see a grant only a new process sees. A new one starts with it.
+        this.closeHelper();
+        helper = await this.launch(connection, deadline);
+      } else {
+        if (helper.interruption) throw new Refused(failure(helper.interruption, undefined, true));
+        this.check(helper);
+        if (access) this.updateAccess(helper, access);
+      }
     }
     if (helper.access.status !== "authorized") {
-      const { missing, guideOpened } = helper.access;
-      throw new Refused(failure("needs_system_permission", { missing, guideOpened }));
+      throw new Refused(failure("needs_system_permission", { missing: helper.access.missing }));
     }
     return helper;
   }
 
   /**
-   * Joins the shared helper, starting it when none runs. A Rome connection that ended during a
-   * wait closes only this late helper connection and publishes nothing.
+   * Starts the helper. A Rome connection that ended during the wait closes only this late
+   * helper and publishes nothing.
    */
   private async launch(connection: number, deadline: number): Promise<Helper> {
-    const appPath = await this.findHelper();
-    if (connection !== this.connection) throw new ComputerUseError("connection_closed");
+    const appPath = this.helperPath();
+    if (!appPath) throw new ComputerUseError("computer_use_helper_missing");
     this.checkExecutionEnabled();
     this.permissionCache.invalidate(appPath);
     const bridge = await this.deps.launch({
-      appPath,
+      helperPath: appPath,
       startupTimeoutMs: Math.min(STARTUP_TIMEOUT_MS, this.remaining(deadline)),
       locale: this.deps.computerUseLocale?.(),
       includeAccess: true,
     });
-    // Readiness can expire while the launcher connects. Only the call that joined owns this bridge.
+    // Readiness can expire while the helper starts. Only the call that started it owns this bridge.
     if (this.deps.now() >= deadline) {
       bridge.close();
       throw new ComputerUseError("request_timeout");
@@ -682,7 +662,6 @@ export class ComputerUseHost {
     const helper: Helper = { bridge, appPath, access };
     if (bridge.closed) throw new ComputerUseError("connection_closed");
     this.helper = helper;
-    this.recordOptIn();
     bridge.onDisconnect((error) => {
       if (this.helper !== helper) return;
       // The helper exited, stopped locally or missed a hard deadline: its sessions end with
@@ -824,8 +803,8 @@ export class ComputerUseHost {
   }
 
   /**
-   * Ends this host's sessions by leaving the shared helper. The last permission check stays, so
-   * status reads need no new probe.
+   * Ends the sessions by closing the helper. The last permission check stays, so status reads
+   * need no new probe.
    */
   private closeHelper(): void {
     for (const [id, session] of this.sessions) this.forget(id, session);
@@ -836,98 +815,19 @@ export class ComputerUseHost {
     helper.bridge.close();
   }
 
-  private installedHelperPath(): string | undefined {
-    const { bundledAppPath, strictBundledAppPath, findInstalled } = this.deps;
-    try {
-      return findInstalled({ bundledAppPath, strictBundledAppPath });
-    } catch {
-      return undefined;
-    }
-  }
-
-  private refreshPermissions(presentPath: string | undefined) {
+  private refreshPermissions(path: string) {
     if (this.refreshing) return this.refreshing;
-    if (this.deps.now() < this.discoveryRetryAt) return;
-    // A disconnect detaches the refresh before discovery can schedule another probe.
+    // A disconnect detaches the refresh, so it schedules nothing after it.
     const pending = Promise.resolve()
       .then(async () => {
         if (this.refreshing !== pending || !this.isOptedIn()) return;
-        const path = await this.findHelper(true);
-        if (this.refreshing !== pending || !this.isOptedIn()) return;
         await this.permissionCache.check(path);
       })
-      .catch((cause) => {
-        if (this.refreshing !== pending) return;
-        this.discoveryRetryAt = this.deps.now() + HELPER_PERMISSION_TTL_MS;
-        if (presentPath && !helperInterruption(cause)) this.permissionCache.invalidate(presentPath);
-      })
+      .catch(() => {})
       .finally(() => {
         if (this.refreshing === pending) this.refreshing = undefined;
       });
     this.refreshing = pending;
     return pending;
-  }
-
-  private findHelper(forProbe = false): Promise<string> {
-    if (this.discovering) return this.discovering;
-    const pending = this.resolveHelper(forProbe)
-      .then((path) => {
-        if (this.discovering === pending) this.discoveryRetryAt = -Infinity;
-        return path;
-      })
-      .finally(() => {
-        if (this.discovering === pending) this.discovering = undefined;
-      });
-    this.discovering = pending;
-    return pending;
-  }
-
-  private ensureReady(ensureHelper: EnsureComputerUseHelper, force = false) {
-    if (this.ensuring && !force) return this.ensuring;
-    // A forced repair runs after any pending check and also serves later callers.
-    const previous = this.ensuring?.catch(() => {}) ?? Promise.resolve();
-    const pending = previous
-      .then(() => (force ? ensureHelper({ force: true }) : ensureHelper()))
-      .catch((cause) => {
-        const interruption = helperInterruption(cause);
-        if (interruption) throw new ComputerUseError(interruption, { cause });
-        return false;
-      })
-      .then((ready) => {
-        if (!ready) {
-          this.permissionCache.invalidate();
-          throw new ComputerUseError("computer_use_helper_missing");
-        }
-      })
-      .finally(() => {
-        if (this.ensuring === pending) this.ensuring = undefined;
-      });
-    this.ensuring = pending;
-    return pending;
-  }
-
-  private async resolveHelper(forProbe: boolean): Promise<string> {
-    const { discover, bundledAppPath, strictBundledAppPath, ensureHelper } = this.deps;
-    const options = {
-      bundledAppPath,
-      strictBundledAppPath,
-      ...(forProbe && discover === discoverHelper && { verifyBundle: verifyProbeBundle }),
-    };
-    if (ensureHelper) await this.ensureReady(ensureHelper);
-    try {
-      return await discover(options);
-    } catch (cause) {
-      const interruption = helperInterruption(cause);
-      if (interruption) throw new ComputerUseError(interruption, { cause });
-      const code = errorCode(cause);
-      if (
-        !ensureHelper ||
-        (code !== "computer_use_helper_missing" && !(forProbe && code === "invalid_helper_bundle"))
-      )
-        throw cause;
-      this.permissionCache.invalidate();
-      await this.ensureReady(ensureHelper, true);
-      return discover(options);
-    }
   }
 }

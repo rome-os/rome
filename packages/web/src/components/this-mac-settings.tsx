@@ -71,7 +71,10 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
     <SettingsGroup title={t("tabs.This Mac")}>
       <p className="mb-2 text-ui text-muted-foreground">{t("thisMac.description")}</p>
       <FormRows aria-busy={!permissions && !error}>
-        {rows.map(({ id, Icon }) => {
+        {/* A Mac that cannot run Computer Use, such as macOS 13, has no row for it. */}
+        {rows
+          .filter(({ id }) => id !== "computerUse" || permissions?.computerUseAvailable !== false)
+          .map(({ id, Icon }) => {
           const deviceDisabled =
             id === "computerUse" && permissions?.computerUseDeviceEnabled === false;
           const state = deviceDisabled

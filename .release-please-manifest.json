@@ -5,6 +5,5 @@
   "packages/lib": "0.0.5",
   "packages/web-content": "0.1.30",
   "packages/rome-node-cli": "0.1.19",
-  "packages/rome-node-core": "0.1.16",
-  "packages/rome-node-core-darwin-arm64": "0.1.16"
+  "packages/rome-node-core": "0.1.16"
 }

@@ -47,7 +47,7 @@ const wireErrorCodes = [
   "action_outcome_unknown",
   "capture_failed",
   "capture_limit",
-  "helper_outdated",
+  "restart_required",
   "queue_timeout",
   "request_timeout",
   "internal_error",
@@ -58,10 +58,6 @@ type ErrorCode =
   | WireErrorCode
   | "computer_use_unsupported_platform"
   | "computer_use_helper_missing"
-  | "invalid_helper_bundle"
-  | "socket_path_limit"
-  | "unsafe_state_directory"
-  | "socket_unavailable"
   | "startup_timeout"
   | "request_aborted"
   | "session_expired"
@@ -124,8 +120,6 @@ type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 interface HelperIdentity {
   instance: string;
   helperPid: number;
-  /** The running helper's CFBundleVersion. */
-  build?: number;
 }
 
 interface SessionGrant {
@@ -154,7 +148,7 @@ interface WindowRecord {
 export type MissingPermission = "accessibility" | "screen_recording";
 export type HelperAccess = { revision: number } & (
   | { status: "authorized" }
-  | { status: "needs_system_permission"; missing: MissingPermission[]; guideOpened: boolean }
+  | { status: "needs_system_permission"; missing: MissingPermission[] }
 );
 
 export interface RequestParams {
@@ -163,11 +157,9 @@ export interface RequestParams {
     locale?: string;
     includeAccess?: boolean;
     promptCode?: boolean;
-    /** The staged helper build. A running helper with a lower build retires. */
-    build?: number;
   };
   access_status: { afterRevision: number } | undefined;
-  open_permission_guide: undefined;
+  recheck_access: undefined;
   windows: { application?: string } | undefined;
   bind: { window: number };
   unbind: { binding: string };
@@ -178,7 +170,7 @@ export interface RequestParams {
 export interface Results {
   hello: HelperIdentity & SessionGrant;
   access_status: HelperAccess;
-  open_permission_guide: HelperAccess;
+  recheck_access: HelperAccess;
   windows: {
     windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
   };
@@ -427,8 +419,7 @@ function isHelperAccess(result: unknown): result is HelperAccess {
   const { missing } = result;
   return (
     result.status === "needs_system_permission" &&
-    hasOnlyKeys(result, "revision", "status", "missing", "guideOpened") &&
-    typeof result.guideOpened === "boolean" &&
+    hasOnlyKeys(result, "revision", "status", "missing") &&
     Array.isArray(missing) &&
     missing.length > 0 &&
     missing.length <= 2 &&
@@ -439,15 +430,14 @@ function isHelperAccess(result: unknown): result is HelperAccess {
 
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
-    hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi", "build") &&
+    hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi") &&
     (result.sessionApi === undefined || isPositiveInteger(result.sessionApi)) &&
-    (result.build === undefined || isPositiveInteger(result.build)) &&
     isUuid(result.instance) &&
     isPid(result.helperPid) &&
     locales.has(result.locale) &&
     (result.access === undefined || isHelperAccess(result.access)),
   access_status: isHelperAccess,
-  open_permission_guide: isHelperAccess,
+  recheck_access: isHelperAccess,
   windows: ({ windows }) =>
     Array.isArray(windows) &&
     windows.every(
@@ -501,9 +491,8 @@ export function sessionParams<M extends WindowMethod>(method: M, input: unknown)
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
   hello: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "sessionApi", "build") &&
+    hasOnlyKeys(params, "locale", "includeAccess", "promptCode", "sessionApi") &&
     (params.sessionApi === undefined || isPositiveInteger(params.sessionApi)) &&
-    (params.build === undefined || isPositiveInteger(params.build)) &&
     (params.locale === undefined || isString(params.locale)) &&
     (params.includeAccess === undefined || typeof params.includeAccess === "boolean") &&
     (params.promptCode === undefined || typeof params.promptCode === "boolean"),
@@ -512,7 +501,7 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     (isObject(params) &&
       hasOnlyKeys(params, "afterRevision") &&
       isPositiveInteger(params.afterRevision)),
-  open_permission_guide: (params) => params === undefined,
+  recheck_access: (params) => params === undefined,
   windows: (params) =>
     params === undefined ||
     (isObject(params) &&

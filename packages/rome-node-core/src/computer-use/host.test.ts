@@ -11,39 +11,25 @@ import { createExecutor, type HostAudit } from "../executor.js";
 import { decodeMeta, encodeMeta, FRAME_TYPE, type Frame } from "../frame.js";
 import type { OutboundEnvelope } from "../protocol.js";
 import type { ComputerUseBridge, RequestOptions } from "./bridge.js";
-import { discoverHelper } from "./discovery.js";
-import * as discovery from "./discovery.js" with { rstest: "importActual" };
 import { COMPUTER_USE_GUIDE } from "./guide.js";
 import { ComputerUseHost } from "./host.js";
+import * as launch from "./launch.js" with { rstest: "importActual" };
 import { createHelperPermissionCache } from "./launch.js";
 import { ComputerUseError, PNG_LIMIT, type Results } from "./protocol.js";
 
-import * as optIn from "./opt-in.js" with { rstest: "importActual" };
-
 const mock = rs.hoisted(() => ({
-  codesign: rs.fn(),
   launch: rs.fn(),
-  discover: rs.fn(),
-  installed: rs.fn(),
-  path: "",
-}));
-rs.mock("node:child_process", () => ({ ...childProcess, execFile: mock.codesign }));
-rs.mock("./opt-in.js", () => ({
-  ...optIn,
-  migrateComputerUseOptIn: (hasExistingGrant: () => boolean) =>
-    optIn.migrateComputerUseOptIn(hasExistingGrant, { path: mock.path }),
-  readComputerUseOptIn: () => optIn.readComputerUseOptIn({ path: mock.path }),
-  isComputerUseOptedIn: () => optIn.isComputerUseOptedIn({ path: mock.path }),
-  setComputerUseOptIn: (value: boolean, options: { source: optIn.ComputerUseOptInSource }) =>
-    optIn.setComputerUseOptIn(value, { ...options, path: mock.path }),
+  available: rs.fn(),
+  optedIn: true,
 }));
 rs.mock("./bridge.js", () => ({ ComputerUseBridge: { launch: mock.launch } }));
-rs.mock("./discovery.js", () => ({
-  ...discovery,
-  discoverHelper: mock.discover,
-  findInstalledHelper: mock.installed,
+// The helper runs only on macOS 14 or later. These tests stand in for that Mac.
+rs.mock("./launch.js", () => ({
+  ...launch,
+  helperAvailable: (path: string | undefined) => mock.available(path),
 }));
 
+const HELPER = "/Applications/Rome.app/Contents/MacOS/rome-computer-use";
 const peer = randomUUID();
 const other = randomUUID();
 const nativeId = randomUUID();
@@ -62,16 +48,10 @@ const window = {
 } as const;
 const cleanups: (() => unknown)[] = [];
 
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "rome-cu-opt-in-"));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
-  mock.path = optIn.optInStatePath(root);
-  mock.installed.mockReset();
-  mock.installed.mockImplementation(
-    ({ bundledAppPath } = {}) => bundledAppPath ?? "/fake/Rome Computer Use.app",
-  );
-  mock.discover.mockReset();
-  mock.discover.mockResolvedValue("/fake/Rome Computer Use.app");
+beforeEach(() => {
+  mock.available.mockReset();
+  mock.available.mockImplementation((path?: string) => Boolean(path));
+  mock.optedIn = true;
   mock.launch.mockReset();
 });
 afterEach(async () => {
@@ -106,8 +86,8 @@ function fakeHelper() {
     accessStatus: rs.fn(
       (_afterRevision?: number): Promise<Results["access_status"]> => new Promise(() => {}),
     ),
-    openPermissionGuide: rs.fn(
-      async (): Promise<Results["open_permission_guide"]> => ({
+    recheckAccess: rs.fn(
+      async (): Promise<Results["recheck_access"]> => ({
         status: "authorized",
         revision: 1,
       }),
@@ -156,7 +136,7 @@ const error = (code: string) => ({ ok: false, error: { code } });
 
 function executor(
   audit: HostAudit = noAudit,
-  computerUseHelperPath?: string,
+  computerUseHelperPath: string | undefined = HELPER,
   helperOptions?: Parameters<typeof createExecutor>[6],
 ) {
   const replies = new Map<string, OutboundEnvelope>();
@@ -174,7 +154,7 @@ function executor(
       return true;
     },
     computerUseHelperPath,
-    helperOptions,
+    { isOptedIn: () => mock.optedIn, ...helperOptions },
   );
   cleanups.push(exec.disconnect);
   const json = async (action: string, args: unknown = {}, from = peer) => {
@@ -209,6 +189,10 @@ function executor(
   return { exec, json, binary, bind, start };
 }
 
+function makeHost(deps: ConstructorParameters<typeof ComputerUseHost>[0] = {}) {
+  return new ComputerUseHost({ helperPath: HELPER, isOptedIn: () => mock.optedIn, ...deps });
+}
+
 async function runHost(
   host: ComputerUseHost,
   action: string,
@@ -227,7 +211,7 @@ function input(session: string) {
   return { session, steps: [{ type: "type_text", text }] };
 }
 
-it("starts the helper on the first window call with no approval and records the opt-in", async () => {
+it("starts the helper on the first window call once the person set Computer Use up", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
@@ -237,14 +221,10 @@ it("starts the helper on the first window call with no approval and records the 
   });
   expect(mock.launch).toHaveBeenCalledTimes(1);
   const [options] = mock.launch.mock.calls[0];
-  expect(options).toMatchObject({ appPath: "/fake/Rome Computer Use.app", includeAccess: true });
+  expect(options).toMatchObject({ helperPath: HELPER, includeAccess: true });
   expect(Object.keys(options).sort()).toEqual(
-    ["appPath", "includeAccess", "locale", "startupTimeoutMs"].sort(),
+    ["helperPath", "includeAccess", "locale", "startupTimeoutMs"].sort(),
   );
-  expect(optIn.readComputerUseOptIn({ path: mock.path })).toMatchObject({
-    optedIn: true,
-    source: "request_access",
-  });
   const session = await f.bind();
   expect(await f.json("computer.observe", { session })).toMatchObject({
     ok: true,
@@ -266,6 +246,25 @@ it("starts the helper on the first window call with no approval and records the 
       error: { code: "session_expired", message: expect.stringContaining("computer.bind") },
     });
   expect(mock.launch).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a window call before the person set Computer Use up, and never starts the helper", async () => {
+  mock.optedIn = false;
+  const f = executor();
+  expect(await f.json("computer.windows")).toMatchObject({
+    ok: false,
+    error: {
+      code: "needs_system_permission",
+      message: expect.stringContaining("Grant access next to Computer use"),
+    },
+  });
+  expect(mock.launch).not.toHaveBeenCalled();
+});
+
+it("has no window actions on a host without the helper, such as rome-node", async () => {
+  const f = executor(noAudit, "");
+  expect(await f.json("computer.windows")).toMatchObject(error("unsupported_action"));
+  expect(mock.launch).not.toHaveBeenCalled();
 });
 
 it("closes the helper as soon as the last session is unbound", async () => {
@@ -345,7 +344,7 @@ it("suggests unbinding an open window when the shared helper is full", async () 
 
 it("counts an expired session against the host limit until the helper releases it", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   const bind = (window: number) => runHost(host, "computer.bind", { window });
   try {
     const helper = fakeHelper();
@@ -400,9 +399,7 @@ it("lets any caller with a session ID use it and lists windows without ownership
 
 it("answers status without starting the shared helper", async () => {
   const probePermissions = rs.fn(async () => true);
-  const host = new ComputerUseHost({
-    isOptedIn: () => true,
-    setOptedIn: () => {},
+  const host = makeHost({
     probePermissions,
     coldProbeWaitMs: 1_000,
   });
@@ -463,7 +460,7 @@ it.each([
 });
 
 it("advertises only the window operations, with their usage and the guide", async () => {
-  const info = await new ComputerUseHost().info();
+  const info = await makeHost().info();
   expect(info.actions.sort()).toEqual(
     [
       "computer.act",
@@ -477,9 +474,9 @@ it("advertises only the window operations, with their usage and the guide", asyn
   expect(info.capability.guide).toBe(COMPUTER_USE_GUIDE);
 });
 
-it("publishes no usage or guide while the helper is missing", async () => {
-  mock.installed.mockReturnValue(undefined);
-  const info = await new ComputerUseHost().info();
+it("publishes no usage or guide while the helper is missing or this Mac cannot run it", async () => {
+  mock.available.mockReturnValue(false);
+  const info = await makeHost().info();
   expect(info).toMatchObject({ actions: [], usage: {}, capability: { state: "off" } });
   expect(info.capability).not.toHaveProperty("guide");
 });
@@ -545,7 +542,7 @@ it("refuses window calls when the device switch turns off while waiting for the 
 it("closes a helper launched after disconnect and refuses every call waiting for it", async () => {
   const finish = holdLaunch();
   const stale = fakeHelper();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   cleanups.push(() => host.disconnect());
   const windows = runHost(host, "computer.windows");
   const bind = runHost(host, "computer.bind", { window: 1 });
@@ -569,7 +566,7 @@ it("keeps the reconnected session when the previous connection's launch finishes
   const stale = fakeHelper();
   const fresh = fakeHelper();
   mock.launch.mockResolvedValueOnce(fresh);
-  const host = new ComputerUseHost();
+  const host = makeHost();
   cleanups.push(() => host.disconnect());
   const windows = runHost(host, "computer.windows");
   await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
@@ -586,24 +583,6 @@ it("keeps the reconnected session when the previous connection's launch finishes
   expect(fresh.observe).toHaveBeenCalledTimes(1);
   expect(fresh.closed).toBe(false);
   expect(mock.launch).toHaveBeenCalledTimes(2);
-});
-
-it("stops before launch when the connection ends during helper discovery", async () => {
-  let finish!: (path: string) => void;
-  mock.discover.mockReturnValueOnce(
-    new Promise<string>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  const host = new ComputerUseHost();
-  cleanups.push(() => host.disconnect());
-  const windows = runHost(host, "computer.windows");
-  await expect.poll(() => mock.discover.mock.calls.length).toBe(1);
-  host.disconnect();
-  finish("/fake/Rome Computer Use.app");
-
-  expect(await windows).toMatchObject(error("connection_closed"));
-  expect(mock.launch).not.toHaveBeenCalled();
 });
 
 it("refuses a session call before the helper started with session_expired", async () => {
@@ -625,7 +604,7 @@ it("closes a helper whose launch ends after the connection did, and runs nothing
       }),
     )
     .mockResolvedValueOnce(fresh);
-  const host = new ComputerUseHost({ discover: discoverHelper });
+  const host = makeHost();
   cleanups.push(() => host.disconnect());
   const pending = runHost(host, "computer.windows");
   await expect.poll(() => mock.launch.mock.calls.length).toBe(1);
@@ -695,6 +674,8 @@ it.each([
           gateway.onFrame!({ ...frame, peer: other });
           return true;
         },
+        HELPER,
+        { isOptedIn: () => true },
       );
       queueMicrotask(() => gateway.onStatus?.("online"));
       return {
@@ -758,7 +739,7 @@ it.each([
   }
 });
 
-it("opens the setup guide when a grant disappears during an action and preserves its progress", async () => {
+it("rechecks the grants when one disappears during an action and preserves its progress", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
   const f = executor();
@@ -766,29 +747,27 @@ it("opens the setup guide when a grant disappears during an action and preserves
   helper.act.mockRejectedValueOnce(
     new ComputerUseError("screen_recording_permission_required", { completedSteps: 0 }),
   );
-  helper.openPermissionGuide.mockResolvedValueOnce({
+  helper.recheckAccess.mockResolvedValueOnce({
     status: "needs_system_permission",
     revision: 2,
     missing: ["screen_recording"],
-    guideOpened: true,
   });
   const reply = await f.json("computer.act", input(session));
   expect(reply?.error).toMatchObject({
     code: "screen_recording_permission_required",
     kind: "unavailable",
-    message: expect.stringMatching(/Screen Recording.*continue in chat/),
+    message: expect.stringMatching(/Screen Recording.*Continue in chat/),
     details: {
       code: "screen_recording_permission_required",
       completedSteps: 0,
       failedStep: 0,
       missing: ["screen_recording"],
-      guideOpened: true,
     },
   });
-  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
+  expect(helper.recheckAccess).toHaveBeenCalledTimes(1);
 });
 
-it("returns stale for revoked sessions without reopening the permission guide", async () => {
+it("returns stale for revoked sessions without rechecking the grants", async () => {
   const helper = fakeHelper();
   let revoke!: (access: Results["access_status"]) => void;
   helper.accessStatus.mockImplementationOnce(
@@ -804,7 +783,6 @@ it("returns stale for revoked sessions without reopening the permission guide", 
     status: "needs_system_permission",
     revision: 2,
     missing: ["accessibility"],
-    guideOpened: false,
   });
   await settle();
   for (const [operation, args] of [
@@ -815,7 +793,7 @@ it("returns stale for revoked sessions without reopening the permission guide", 
     expect(await f.json(operation, args)).toMatchObject({
       error: { kind: "stale", code: "session_expired" },
     });
-  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  expect(helper.recheckAccess).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -848,7 +826,6 @@ it.each([
       status: "needs_system_permission",
       revision: 2,
       missing: ["accessibility"],
-      guideOpened: false,
     });
     await settle();
   }
@@ -866,12 +843,12 @@ it.each([
           error: {
             code: "needs_system_permission",
             kind: "unavailable",
-            details: { missing: ["accessibility"], guideOpened: false },
+            details: { missing: ["accessibility"] },
           },
         },
   );
   expect(helper.closed).toBe(true);
-  expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+  expect(helper.recheckAccess).not.toHaveBeenCalled();
 });
 
 it("clears dead sessions when permissions revoke and recover between watches", async () => {
@@ -910,15 +887,14 @@ it("clears dead sessions when permissions revoke and recover between watches", a
   });
 });
 
-it("reports interrupted when the helper exits while opening the permission guide", async () => {
+it("reports interrupted when the helper exits while rechecking the grants", async () => {
   const helper = fakeHelper();
   helper.initialAccess = {
     status: "needs_system_permission",
     revision: 1,
     missing: ["screen_recording"],
-    guideOpened: false,
   };
-  helper.openPermissionGuide.mockImplementation(async () => {
+  helper.recheckAccess.mockImplementation(async () => {
     helper.close(new ComputerUseError("session_stopped"));
     throw new ComputerUseError("session_stopped");
   });
@@ -930,16 +906,30 @@ it("reports interrupted when the helper exits while opening the permission guide
   });
 });
 
-it("names missing permissions and brings the guide back for a call that starts work", async () => {
+it("starts a new helper when the running one ends to see a new Screen Recording grant", async () => {
+  const stale = fakeHelper();
+  stale.initialAccess = { status: "needs_system_permission", revision: 1, missing: ["screen_recording"] };
+  stale.recheckAccess.mockImplementation(async () => {
+    stale.close(new ComputerUseError("restart_required"));
+    throw new ComputerUseError("restart_required");
+  });
+  const fresh = fakeHelper();
+  mock.launch.mockResolvedValueOnce(stale).mockResolvedValueOnce(fresh);
+  const f = executor();
+  expect(await f.json("computer.windows")).toMatchObject({ ok: true });
+  expect(mock.launch).toHaveBeenCalledTimes(2);
+  expect(fresh.windows).toHaveBeenCalledTimes(1);
+});
+
+it("names missing permissions and rechecks them for a call that starts work", async () => {
   const helper = fakeHelper();
   const missing: Results["access_status"] = {
     status: "needs_system_permission",
     revision: 1,
     missing: ["screen_recording"],
-    guideOpened: true,
   };
   helper.initialAccess = missing;
-  helper.openPermissionGuide.mockResolvedValue(missing);
+  helper.recheckAccess.mockResolvedValue(missing);
   mock.launch.mockResolvedValue(helper);
   const f = executor();
   expect(await f.json("computer.windows")).toMatchObject({
@@ -951,12 +941,11 @@ it("names missing permissions and brings the guide back for a call that starts w
       details: {
         code: "needs_system_permission",
         missing: ["screen_recording"],
-        guideOpened: true,
       },
     },
   });
-  expect(helper.openPermissionGuide).toHaveBeenCalledTimes(1);
-  helper.openPermissionGuide.mockResolvedValueOnce({ status: "authorized", revision: 2 });
+  expect(helper.recheckAccess).toHaveBeenCalledTimes(1);
+  helper.recheckAccess.mockResolvedValueOnce({ status: "authorized", revision: 2 });
   expect(await f.json("computer.windows")).toMatchObject({ ok: true });
   expect(helper.windows).toHaveBeenCalledTimes(1);
 });
@@ -1011,138 +1000,22 @@ it("passes the current locale to each new helper session", async () => {
   expect(mock.launch).toHaveBeenNthCalledWith(2, expect.objectContaining({ locale: "zh-Hant" }));
 });
 
-it("discovers paths without signature verification and stops at an invalid explicit choice", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rome-cu-discovery-"));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const app = join(root, "Rome Computer Use.app");
-  const preferred = join(root, "preferred", "Rome Computer Use.app");
-  await mkdir(app);
-  await mkdir(preferred, { recursive: true });
-  const env = {
-    platform: "darwin" as const,
-    applications: [join(root, "preferred"), root],
-    envPath: app,
-    bundledAppPath: preferred,
-    stagedAppPath: null,
-  };
-  await expect(discovery.discoverHelper({ ...env, platform: "linux" })).rejects.toMatchObject({
-    code: "computer_use_unsupported_platform",
-  });
-  await expect(discovery.discoverHelper({ ...env, envPath: "./helper" })).rejects.toMatchObject({
-    code: "invalid_helper_bundle",
-  });
-  await expect(
-    discovery.discoverHelper({ ...env, envPath: join(root, "missing") }),
-  ).rejects.toMatchObject({
-    code: "computer_use_helper_missing",
-  });
-  await expect(discovery.discoverHelper(env)).resolves.toBe(app);
-  await expect(discovery.discoverHelper({ ...env, envPath: undefined })).resolves.toBe(preferred);
-});
-
-it("stages the override, caller, platform package or Applications helper in source order", async () => {
-  const home = await mkdtemp(join(tmpdir(), "rome-cu-discovery-"));
-  cleanups.push(() => rm(home, { recursive: true, force: true }));
-  const app = "Rome Computer Use.app";
-  const stagedAppPath = discovery.stagedHelperPath(home);
-  expect(stagedAppPath).toBe(join(home, ".rome-computer-use", app));
-  const paths = ["env", "bundled", "platform", "Applications"].map((dir) => join(home, dir, app));
-  const [envPath, bundledAppPath, platformPath, application] = paths;
-  for (const path of [...paths, stagedAppPath]) await mkdir(path, { recursive: true });
-  const stagedBinary = join(stagedAppPath, "Contents", "MacOS", "RomeComputerUse");
-  await mkdir(join(stagedAppPath, "Contents", "MacOS"), { recursive: true });
-  await writeFile(stagedBinary, "binary");
-  await chmod(stagedBinary, 0o755);
-  await writeFile(join(stagedAppPath, "Contents", "Info.plist"), "plist");
-  const options = {
-    platform: "darwin" as const,
-    stagedAppPath,
-    platformApp: () => platformPath,
-    stage: rs.fn(async () => true),
-    applications: [join(home, "Applications")],
-  };
-  await expect(discovery.discoverHelper({ ...options, envPath, bundledAppPath })).resolves.toBe(
-    stagedAppPath,
-  );
-  expect(options.stage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ templatePath: envPath, stagedPath: stagedAppPath }),
-  );
-  await expect(discovery.discoverHelper({ ...options, bundledAppPath })).resolves.toBe(
-    stagedAppPath,
-  );
-  expect(options.stage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ templatePath: bundledAppPath, stagedPath: stagedAppPath }),
-  );
-  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
-  expect(options.stage).toHaveBeenCalledWith(
-    expect.objectContaining({ templatePath: platformPath }),
-  );
-  await rm(platformPath, { recursive: true });
-  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
-  expect(options.stage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
-  );
-  const stagedOnly = { ...options, applications: [], stage: rs.fn() };
-  await expect(discovery.discoverHelper(stagedOnly)).resolves.toBe(stagedAppPath);
-  expect(stagedOnly.stage).not.toHaveBeenCalled();
-  await expect(discovery.discoverHelper({ ...options, stagedAppPath: null })).resolves.toBe(
-    application,
-  );
-  await rm(stagedBinary);
-  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
-  expect(options.stage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
-  );
-  await rm(stagedAppPath, { recursive: true });
-  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
-  expect(options.stage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ templatePath: application, stagedPath: stagedAppPath }),
-  );
-  const pinned = { ...options, bundledAppPath: stagedAppPath, strictBundledAppPath: true };
-  await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({
-    code: "computer_use_helper_missing",
-  });
-  await symlink(application, stagedAppPath, "junction");
-  await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({
-    code: "computer_use_helper_missing",
-  });
-  await expect(discovery.discoverHelper(options)).resolves.toBe(stagedAppPath);
-  await rm(stagedAppPath);
-  await mkdir(stagedAppPath);
-  await expect(discovery.discoverHelper(pinned)).rejects.toMatchObject({
-    code: "computer_use_helper_missing",
-  });
-});
-
-it("passes the host's bundled app to discovery", async () => {
-  const bundledAppPath = "/resources/native/Rome Computer Use.app";
-  await executor(noAudit, bundledAppPath).json("computer.windows");
-  expect(mock.discover).toHaveBeenCalledWith({ bundledAppPath });
-});
-
 it("shares and caches permission probes by helper path until the TTL expires", async () => {
   let now = 0;
   const probePermissions = rs.fn(async () => true);
-  const host = new ComputerUseHost({ probePermissions, now: () => now });
+  const host = makeHost({ probePermissions, now: () => now });
   const info = () => host.info().then(({ capability }) => capability.state);
-  optIn.setComputerUseOptIn(true, { path: mock.path });
   expect(probePermissions).not.toHaveBeenCalled();
   expect(await Promise.all([info(), info()])).toEqual(["on", "on"]);
   now = 29_999;
   expect(await info()).toBe("on");
   expect(probePermissions).toHaveBeenCalledTimes(1);
-  mock.discover.mockResolvedValueOnce("/other/Rome Computer Use.app");
-  mock.installed.mockReturnValue("/other/Rome Computer Use.app");
+  now = 30_000;
   probePermissions.mockResolvedValueOnce(false);
-  expect(await info()).toBe("needs_permission");
+  expect(await info()).toBe("on");
   await settle();
+  expect(await info()).toBe("needs_permission");
   expect(probePermissions).toHaveBeenCalledTimes(2);
-  now = 59_999;
-  probePermissions.mockResolvedValueOnce(false);
-  expect(await info()).toBe("needs_permission");
-  expect(await info()).toBe("needs_permission");
-  await settle();
-  expect(probePermissions).toHaveBeenCalledTimes(3);
   expect(mock.launch).not.toHaveBeenCalled();
 });
 
@@ -1284,7 +1157,7 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
-    const host = new ComputerUseHost({ discover: discoverHelper });
+    const host = makeHost();
     cleanups.push(() => host.disconnect());
     const bound = async (window: number) =>
       ((await runHost(host, "computer.bind", { window })) as { result: { session: string } }).result
@@ -1315,7 +1188,7 @@ it("ends a session after 3 idle minutes and closes the helper with the last one"
 
 it("holds observe and idle cleanup behind the native reply to a timed-out act", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1360,7 +1233,7 @@ it("holds observe and idle cleanup behind the native reply to a timed-out act", 
 });
 
 it("delivers a new session whose bind reply came after the deadline, and leaves the others alone", async () => {
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1397,7 +1270,7 @@ it("delivers a new session whose bind reply came after the deadline, and leaves 
 
 it("retries a failed idle unbind before another bind and keeps other sessions", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1434,7 +1307,7 @@ it("retries a failed idle unbind before another bind and keeps other sessions", 
 
 it("dispatches a sibling observation while an idle unbind waits for its reply", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1461,7 +1334,7 @@ it("dispatches a sibling observation while an idle unbind waits for its reply", 
 
 it("admits a bind at the session limit as soon as one idle unbind succeeds", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1489,7 +1362,7 @@ it("admits a bind at the session limit as soon as one idle unbind succeeds", asy
 
 it("closes the helper when the last live session expires during an idle unbind", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1513,7 +1386,7 @@ it("closes the helper when the last live session expires during an idle unbind",
 
 it("keeps the replacement binding when its bind was queued ahead of an idle unbind retry", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost({ idleMs: 1000 });
+  const host = makeHost({ idleMs: 1000 });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1555,7 +1428,7 @@ it("expires an idle session even while the next call is held at its audit write"
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
-    const host = new ComputerUseHost();
+    const host = makeHost();
     cleanups.push(() => host.disconnect());
     const bound = await runHost(host, "computer.bind", { window: 1 });
     if (!bound.ok) throw new Error(bound.error.code);
@@ -1576,7 +1449,7 @@ it("expires an idle session even while the next call is held at its audit write"
 
 it("keeps a listing-only helper until three minutes after the last listing", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1595,7 +1468,7 @@ it("keeps a listing-only helper until three minutes after the last listing", asy
 
 it("expires a queued call at its deadline and preserves the order of later calls", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1603,7 +1476,6 @@ it("expires a queued call at its deadline and preserves the order of later calls
       status: "needs_system_permission",
       revision: 1,
       missing: ["accessibility"],
-      guideOpened: false,
     };
     const auditing = host.prepare("computer.windows", peer, {})!;
     const expired = rs.fn();
@@ -1618,14 +1490,14 @@ it("expires a queued call at its deadline and preserves the order of later calls
     expect((await auditing.run()).response).toMatchObject(error("request_timeout"));
     auditing.release();
     expect(helper.bind).not.toHaveBeenCalled();
-    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    expect(helper.recheckAccess).not.toHaveBeenCalled();
     helper.initialAccess = { status: "authorized", revision: 2 };
     expect((await first.run()).response.ok).toBe(true);
     first.release();
     expect((await second).ok).toBe(true);
     expect(helper.bind.mock.calls.map(([id]) => id)).toEqual([1, 2]);
     expect(helper.windows).not.toHaveBeenCalled();
-    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    expect(helper.recheckAccess).not.toHaveBeenCalled();
   } finally {
     host.disconnect();
     rs.useRealTimers();
@@ -1633,34 +1505,27 @@ it("expires a queued call at its deadline and preserves the order of later calls
 });
 
 it.each([
-  "discovery",
   "launch",
   "guide",
 ])("bounds helper readiness while waiting for %s", async (phase) => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     helper.initialAccess = {
       status: "needs_system_permission",
       revision: 1,
       missing: ["accessibility"],
-      guideOpened: false,
     };
     let finish!: () => void;
     const promise = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    if (phase === "discovery")
-      mock.discover.mockImplementationOnce(async () => {
-        await promise;
-        return "/fake/Rome Computer Use.app";
-      });
     mock.launch.mockImplementationOnce(async () => {
       if (phase === "launch") await promise;
       return helper;
     });
-    helper.openPermissionGuide.mockImplementationOnce(async () => {
+    helper.recheckAccess.mockImplementationOnce(async () => {
       await promise;
       return { status: "authorized", revision: 2 };
     });
@@ -1675,9 +1540,9 @@ it.each([
     expect(reply.mock.calls).toMatchObject([[error("request_timeout")]]);
     finish();
     await rs.advanceTimersByTimeAsync(0);
-    expect(mock.launch).toHaveBeenCalledTimes(phase === "discovery" ? 0 : 1);
-    if (phase !== "discovery") expect(mock.launch.mock.calls[0][0].startupTimeoutMs).toBe(5_000);
-    expect(helper.openPermissionGuide).toHaveBeenCalledTimes(phase === "guide" ? 1 : 0);
+    expect(mock.launch).toHaveBeenCalledTimes(1);
+    expect(mock.launch.mock.calls[0][0].startupTimeoutMs).toBe(5_000);
+    expect(helper.recheckAccess).toHaveBeenCalledTimes(phase === "guide" ? 1 : 0);
     expect(helper.windows).not.toHaveBeenCalled();
     if (phase === "launch") expect(helper.closed).toBe(true);
   } finally {
@@ -1688,7 +1553,7 @@ it.each([
 
 it("keeps the permission guide closed when an action reports a missing grant after its deadline", async () => {
   let now = 0;
-  const host = new ComputerUseHost({ now: () => now });
+  const host = makeHost({ now: () => now });
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
@@ -1700,7 +1565,7 @@ it("keeps the permission guide closed when an action reports a missing grant aft
       throw new ComputerUseError("accessibility_permission_required", { completedSteps: 0 });
     });
     const reply = await runHost(host, "computer.act", input(session));
-    expect(helper.openPermissionGuide).not.toHaveBeenCalled();
+    expect(helper.recheckAccess).not.toHaveBeenCalled();
     expect(reply).toMatchObject({ error: { details: { completedSteps: 0 } } });
   } finally {
     host.disconnect();
@@ -1709,7 +1574,7 @@ it("keeps the permission guide closed when an action reports a missing grant aft
 
 it("keeps the last listing's idle deadline across a background permission change", async () => {
   rs.useFakeTimers();
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const helper = fakeHelper();
     let update!: (access: Results["access_status"]) => void;
@@ -1725,7 +1590,6 @@ it("keeps the last listing's idle deadline across a background permission change
       status: "needs_system_permission",
       revision: 2,
       missing: ["accessibility"],
-      guideOpened: false,
     });
     await rs.advanceTimersByTimeAsync(999);
     expect(helper.closed).toBe(false);
@@ -1742,7 +1606,7 @@ it("closes a helper that no bind followed within 3 minutes", async () => {
   try {
     const helper = fakeHelper();
     mock.launch.mockResolvedValue(helper);
-    const host = new ComputerUseHost({ discover: discoverHelper });
+    const host = makeHost();
     cleanups.push(() => host.disconnect());
     expect(await runHost(host, "computer.windows")).toMatchObject({ ok: true });
     await rs.advanceTimersByTimeAsync(3 * 60_000 - 1);
@@ -1754,18 +1618,15 @@ it("closes a helper that no bind followed within 3 minutes", async () => {
   }
 });
 
-it("reports an unstaged bundled helper before opt-in without discovering or probing it", async () => {
-  const ensureHelper = rs.fn(async () => true);
+it("reports Computer Use not set up without probing the grants", async () => {
   const probePermissions = rs.fn(async () => true);
-  mock.installed.mockReturnValue(undefined);
-  const host = new ComputerUseHost({ ensureHelper, helperAvailable: () => true, probePermissions });
+  mock.optedIn = false;
+  const host = makeHost({ probePermissions });
   expect(await host.info()).toMatchObject({
     capability: { state: "not_set_up", optedIn: false },
     actions: expect.arrayContaining(["computer.windows", "computer.act"]),
   });
   await settle();
-  expect(mock.discover).not.toHaveBeenCalled();
-  expect(ensureHelper).not.toHaveBeenCalled();
   expect(probePermissions).not.toHaveBeenCalled();
   expect(mock.launch).not.toHaveBeenCalled();
 });
@@ -1778,14 +1639,12 @@ it("bounds cold status while the permission probe is pending and coalesces refre
         complete = resolve;
       }),
   );
-  optIn.setComputerUseOptIn(true, { path: mock.path });
-  const host = new ComputerUseHost({ probePermissions, coldProbeWaitMs: 10 });
+  const host = makeHost({ probePermissions, coldProbeWaitMs: 10 });
   cleanups.push(() => host.disconnect());
   const info = () => host.info().then(({ capability }) => capability.state);
   expect(
     await Promise.race([Promise.all([info(), info()]), delay(500, "timeout", { ref: false })]),
   ).toEqual(["needs_permission", "needs_permission"]);
-  expect(mock.discover).toHaveBeenCalledTimes(1);
   expect(probePermissions).toHaveBeenCalledTimes(1);
   complete(true);
   await settle();
@@ -1801,7 +1660,7 @@ it("returns stale permission status while revalidating and preserves it across r
   const probePermissions = rs.fn(async () => true);
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
-  const host = new ComputerUseHost({ probePermissions, now: () => now });
+  const host = makeHost({ probePermissions, now: () => now });
   cleanups.push(() => host.disconnect());
   await runHost(host, "computer.windows");
   const info = () => host.info().then(({ capability }) => capability.state);
@@ -1820,43 +1679,6 @@ it("returns stale permission status while revalidating and preserves it across r
   expect(await info()).toBe("needs_permission");
 });
 
-it("clears stale permission status when helper discovery fails signature verification", async () => {
-  let now = 0;
-  optIn.setComputerUseOptIn(true, { path: mock.path });
-  const probePermissions = rs.fn(async () => true);
-  const host = new ComputerUseHost({ probePermissions, now: () => now });
-  const info = () => host.info().then(({ capability }) => capability.state);
-  expect(await info()).toBe("on");
-  now += 30_001;
-  mock.discover.mockRejectedValueOnce(new ComputerUseError("invalid_helper_bundle"));
-  expect(await info()).toBe("on");
-  await settle();
-  expect(await info()).toBe("needs_permission");
-  expect(probePermissions).toHaveBeenCalledTimes(1);
-});
-
-it("does not schedule a permission probe when opt-out wins during discovery", async () => {
-  let finish!: (path: string) => void;
-  mock.discover.mockReturnValueOnce(
-    new Promise<string>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  const probePermissions = rs.fn(async () => true);
-  optIn.setComputerUseOptIn(true, { path: mock.path });
-  const host = new ComputerUseHost({ probePermissions });
-  const info = host.info();
-  await settle();
-  expect(mock.discover).toHaveBeenCalledTimes(1);
-  optIn.setComputerUseOptIn(false, { path: mock.path });
-  finish("/fake/Rome Computer Use.app");
-  expect((await info).capability).toMatchObject({
-    state: "not_set_up",
-    optedIn: false,
-  });
-  expect(probePermissions).not.toHaveBeenCalled();
-});
-
 it("preserves an opt-out that arrives during a permission probe", async () => {
   let complete!: (granted: boolean) => void;
   const probePermissions = rs.fn(
@@ -1865,23 +1687,20 @@ it("preserves an opt-out that arrives during a permission probe", async () => {
         complete = resolve;
       }),
   );
-  const host = new ComputerUseHost({ probePermissions });
+  const host = makeHost({ probePermissions });
   cleanups.push(() => host.disconnect());
-  optIn.setComputerUseOptIn(true, { path: mock.path });
   const info = host.info();
   await settle();
   expect(probePermissions).toHaveBeenCalledTimes(1);
-  const disabled = optIn.setComputerUseOptIn(false, { path: mock.path, source: "manual" });
+  mock.optedIn = false;
   complete(true);
   expect((await info).capability.state).toBe("not_set_up");
-  expect(optIn.readComputerUseOptIn({ path: mock.path })).toEqual(disabled);
 });
 
 it("retains the last definite permission state when a background probe times out", async () => {
   let now = 0;
   const probePermissions = rs.fn(async () => true);
-  optIn.setComputerUseOptIn(true, { path: mock.path });
-  const host = new ComputerUseHost({ probePermissions, now: () => now });
+  const host = makeHost({ probePermissions, now: () => now });
   cleanups.push(() => host.disconnect());
   await expect.poll(async () => (await host.info()).capability.state).toBe("on");
   now += 30_001;
@@ -1895,70 +1714,12 @@ it("retains the last definite permission state when a background probe times out
 });
 
 it.each([
-  new DOMException("Codesign was aborted", "AbortError"),
-  new DOMException("Codesign timed out", "TimeoutError"),
-  Object.assign(new Error("Codesign timed out"), { code: "ETIMEDOUT" }),
-])("retains granted permissions after interrupted signature verification (%s)", async (failure) => {
-  const root = await mkdtemp(join(tmpdir(), "rome-cu-discovery-timeout-"));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const app = discovery.stagedHelperPath(root);
-  const binary = join(app, "Contents", "MacOS", "RomeComputerUse");
-  await mkdir(join(app, "Contents", "MacOS"), { recursive: true });
-  await writeFile(binary, "binary", { mode: 0o700 });
-  mock.codesign
-    .mockReset()
-    .mockImplementation(
-      (_command: string, _args: string[], _options: unknown, done: (error: Error) => void) =>
-        done(failure),
-    );
-  mock.discover.mockImplementation((options) =>
-    discovery.discoverHelper({ ...options, platform: "darwin" }),
-  );
-  const ensureHelper = rs.fn(async () => true);
-  const probe = rs.fn(async () => true);
-  let now = 0;
-  const permissionCache = createHelperPermissionCache({ probe, now: () => now });
-  const host = new ComputerUseHost({
-    bundledAppPath: app,
-    strictBundledAppPath: true,
-    ensureHelper,
-    permissionCache,
-    now: () => now,
-  });
-  cleanups.push(() => host.disconnect());
-  optIn.setComputerUseOptIn(true, { path: mock.path });
-  await expect(permissionCache.check(app)).resolves.toBe(true);
-  const cached = permissionCache.peek(app);
-  now += 30_001;
-  expect((await host.info()).capability.state).toBe("on");
-  await settle();
-  expect(mock.codesign).toHaveBeenCalledTimes(1);
-  expect(ensureHelper.mock.calls).toEqual([[]]);
-  expect(probe).toHaveBeenCalledTimes(1);
-  expect(permissionCache.peek(app)).toBe(cached);
-  expect((await host.info()).capability.state).toBe("on");
-});
-
-it.each(["linux", "win32"] as const)("skips startup migration on %s", (platform) => {
-  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
-  const hasComputerUseGrant = rs.fn(() => true);
-  try {
-    Object.defineProperty(process, "platform", { value: platform });
-    executor({ ...noAudit, hasComputerUseGrant });
-    expect(hasComputerUseGrant).not.toHaveBeenCalled();
-    expect(existsSync(mock.path)).toBe(false);
-  } finally {
-    Object.defineProperty(process, "platform", original);
-  }
-});
-
-it.each([
   "request_timeout",
   "connection_closed",
 ] as const)("reports a helper lost to %s to the running call and expires every session", async (code) => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
-  const host = new ComputerUseHost();
+  const host = makeHost();
   try {
     const sessions: string[] = [];
     for (const window of [1, 2]) {
@@ -2000,9 +1761,8 @@ it("reports an idle helper's exit as stale on the next call", async () => {
 it("expires an audited batch before dispatch and preserves the index of a failing step", async () => {
   const helper = fakeHelper();
   let now = 1000;
-  const host = new ComputerUseHost({
+  const host = makeHost({
     now: () => now,
-    discover: async () => "/fake/Rome Computer Use.app",
     launch: async () => helper as unknown as ComputerUseBridge,
   });
   try {

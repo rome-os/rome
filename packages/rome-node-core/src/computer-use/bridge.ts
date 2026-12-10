@@ -1,7 +1,7 @@
 import { addAbortListener } from "node:events";
 import type { Socket } from "node:net";
 import { encodeFrame, FrameDecoder } from "./frames.js";
-import { type LaunchOptions, launchHelper, MIN_AGENT_BUILD } from "./launch.js";
+import { type LaunchOptions, launchHelper } from "./launch.js";
 import {
   type ActParams,
   type Observation,
@@ -20,7 +20,6 @@ import {
 const MAX_UNANSWERED_REQUESTS = 256;
 const HELPER_REPLY_GRACE_MS = 2_000;
 const WINDOW_RUN_RESERVE_MS = 3_000;
-const RETIRING_RETRY_MS = 250;
 
 export interface RequestOptions {
   timeoutMs?: number;
@@ -37,6 +36,8 @@ type ObserveResult = Omit<Results["observe"], "screenshot"> & {
 };
 
 interface BridgeOptions extends LaunchOptions {
+  /** Opens the connection to a helper. Defaults to starting the helper program. */
+  connect?: (options: LaunchOptions) => Promise<Socket>;
   handshakeTimeoutMs?: number;
   includeAccess?: boolean;
   requestTimeoutMs?: number;
@@ -76,7 +77,6 @@ export class ComputerUseBridge {
   #instanceId = "";
   #initialAccess?: HelperAccess;
   #helperPid = 0;
-  #build?: number;
   #failure?: ComputerUseError;
   #lastId = 0n;
   #requests = new Map<string, PendingRequest>();
@@ -112,11 +112,7 @@ export class ComputerUseBridge {
     });
   }
 
-  /**
-   * Joins this Mac user's one helper, starting it when none runs. A helper older than the staged
-   * copy refuses new hosts and exits once no window stays bound, so the join retries until the
-   * staged build answers or startup runs out.
-   */
+  /** Starts a helper for this host and says hello. Closing the bridge ends the helper. */
   static async launch(options: BridgeOptions): Promise<ComputerUseBridge> {
     const requestTimeout = options.requestTimeoutMs ?? 10_000;
     const handshakeTimeout = options.handshakeTimeoutMs ?? 4_000;
@@ -129,48 +125,8 @@ export class ComputerUseBridge {
       throw new ComputerUseError("invalid_request");
     }
     const deadline = performance.now() + startupTimeout;
-    let retry: ComputerUseError | undefined;
-    for (;;) {
-      const remaining = Math.ceil(deadline - performance.now());
-      if (remaining <= 0) throw retry ?? new ComputerUseError("startup_timeout");
-      try {
-        return await ComputerUseBridge.#join(options, {
-          requestTimeout,
-          handshakeTimeout,
-          deadline,
-          kickstart: retry?.code === "connection_closed",
-        });
-      } catch (cause) {
-        if (
-          !(cause instanceof ComputerUseError) ||
-          (cause.code !== "helper_outdated" && cause.code !== "connection_closed")
-        )
-          throw cause;
-        retry = cause;
-        if (performance.now() + RETIRING_RETRY_MS >= deadline) throw cause;
-        await new Promise((resolve) => setTimeout(resolve, RETIRING_RETRY_MS));
-        if (options.signal?.aborted) throw new ComputerUseError("request_aborted");
-      }
-    }
-  }
-
-  static async #join(
-    options: BridgeOptions,
-    timeouts: {
-      requestTimeout: number;
-      handshakeTimeout: number;
-      deadline: number;
-      kickstart: boolean;
-    },
-  ): Promise<ComputerUseBridge> {
-    const { socket, build } = await launchHelper(
-      {
-        ...options,
-        startupTimeoutMs: Math.max(1, Math.ceil(timeouts.deadline - performance.now())),
-      },
-      timeouts.kickstart,
-    );
-    const bridge = new ComputerUseBridge(socket, timeouts.requestTimeout);
+    const socket = await (options.connect ?? launchHelper)({ ...options, startupTimeoutMs: startupTimeout });
+    const bridge = new ComputerUseBridge(socket, requestTimeout);
     const abort =
       options.signal &&
       addAbortListener(options.signal, () => {
@@ -185,24 +141,21 @@ export class ComputerUseBridge {
           includeAccess: options.includeAccess,
           promptCode: true,
           sessionApi: 5,
-          ...(build !== undefined && { build }),
         },
         {
           timeoutMs: Math.max(
             1,
-            Math.min(timeouts.handshakeTimeout, Math.ceil(timeouts.deadline - performance.now())),
+            Math.min(handshakeTimeout, Math.ceil(deadline - performance.now())),
           ),
         },
       );
-      if (result.sessionApi !== 5 || (result.build ?? 0) < MIN_AGENT_BUILD)
-        throw new ComputerUseError("unsupported_version");
+      if (result.sessionApi !== 5) throw new ComputerUseError("unsupported_version");
       bridge.#initialAccess = result.access;
       if (options.includeAccess && !bridge.#initialAccess)
         throw new ComputerUseError("method_unavailable");
       if (bridge.#failure) throw bridge.#failure;
       bridge.#instanceId = result.instance;
       bridge.#helperPid = result.helperPid;
-      bridge.#build = result.build;
       return bridge;
     } catch (cause) {
       bridge.#disconnect(connectionError(cause));
@@ -224,11 +177,6 @@ export class ComputerUseBridge {
     return this.#helperPid;
   }
 
-  /** The running helper's build, which can be newer than this host's staged copy. */
-  get build(): number | undefined {
-    return this.#build;
-  }
-
   get closed(): boolean {
     return this.#failure !== undefined;
   }
@@ -245,8 +193,9 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async openPermissionGuide(): Promise<Results["open_permission_guide"]> {
-    const { result } = await this.#request("open_permission_guide", undefined);
+  /** Checks the grants again, including with a new process for a revocation this one misses. */
+  async recheckAccess(): Promise<Results["recheck_access"]> {
+    const { result } = await this.#request("recheck_access", undefined);
     return result;
   }
 

@@ -153,10 +153,6 @@ export const messages = {
         "To turn it on, use localhost in a browser on the machine running Rome Node, or run rome-node execution on there.",
       executionOnHint: "Run commands, list folders, and transfer files.",
       executionOffHint: "This node refuses remote commands and file operations.",
-      computerUseLabel: "Allow Computer Use",
-      computerUseHint: "Operate windows on this Mac with macOS permissions.",
-      computerUseLocalHint:
-        "To turn it on from this Mac, open this page on localhost or run rome-node computer-use on.",
       resetAction: "Reset credential…",
       resetDialogTitle: "Reset local device credential?",
       resetDialogBody:
@@ -339,10 +335,6 @@ export const messages = {
         "要开启远程执行，请在运行节点的机器上通过回环地址打开 Web 界面，或在该机器上运行 rome-node execution on。",
       executionOnHint: "执行命令、列出目录和传输文件。",
       executionOffHint: "此节点会拒绝远程命令和文件操作。",
-      computerUseLabel: "允许 Computer Use",
-      computerUseHint: "操作这台 Mac 的窗口，需要 macOS 权限。",
-      computerUseLocalHint:
-        "要开启 Computer Use，请在这台 Mac 上通过回环地址打开此页面，或运行 rome-node computer-use on。",
       resetAction: "清除凭证…",
       resetDialogTitle: "确认清除本地设备凭证？",
       resetDialogBody:

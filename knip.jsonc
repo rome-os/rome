@@ -158,7 +158,6 @@
     },
     "packages/lib": { "entry": ["src/**/*.test.ts"] },
     "packages/rome-node-core": {
-      "ignoreDependencies": ["@rome-os/node-core-darwin-arm64"],
       "entry": [
         "src/**/*.test.ts",
         "src/index.ts",

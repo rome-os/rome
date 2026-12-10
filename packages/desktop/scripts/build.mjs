@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
+import { buildComputerUse } from "./build-computer-use.mjs";
 import { buildQuickStart } from "./build-quick-start.mjs";
 import { ensureBetterSqlite3Binding } from "./rebuild-native.mjs";
 
@@ -18,6 +19,7 @@ const sharedConfig = {
 
 ensureBetterSqlite3Binding();
 buildQuickStart();
+buildComputerUse();
 
 await build({
   ...sharedConfig,

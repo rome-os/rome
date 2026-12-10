@@ -24,7 +24,7 @@ import {
   type HostEvent,
 } from "@rome-os/node-core/host";
 import { CLI_AUDIT_HINT, cliAuditPath } from "../audit.js";
-import { connectWithDeviceSwitch, hasComputerUseHelper } from "../device-switch.js";
+import { connectWithDeviceSwitch } from "../device-switch.js";
 import {
   readHostConfig,
   updateHostConfig,
@@ -57,7 +57,6 @@ export interface HostSnapshot {
   since: number;
   configured: boolean;
   executionEnabled: boolean;
-  computerUseEnabled: boolean | null;
   autoConnect: boolean;
   cloudUrl: string;
   deviceName: string;
@@ -289,7 +288,7 @@ export class HostController {
   }
 
   snapshot(): HostSnapshot {
-    const { executionEnabled, computerUseEnabled, diagnostic } = readHostConfig(this.configPath);
+    const { executionEnabled, diagnostic } = readHostConfig(this.configPath);
     const summary: Pick<AuditSummary, "status" | "bytes" | "requests"> = this.auditStore
       ? this.auditStore.summary()
       : {
@@ -302,7 +301,6 @@ export class HostController {
       since: this.since,
       configured: this.configured,
       executionEnabled,
-      computerUseEnabled: hasComputerUseHelper() ? computerUseEnabled : null,
       autoConnect: this.config.autoConnect,
       cloudUrl: this.config.cloudUrl,
       deviceName: this.config.name,
@@ -485,14 +483,13 @@ export class HostController {
       () => {
         this.emit({ type: "status", snapshot: this.snapshot() });
       },
-      (enabled, runSignal, acceptsActions, permissions) => {
+      (enabled, runSignal, acceptsActions) => {
         this.setPhase("connecting", null);
         const options = {
           ...baseOptions,
           signal: runSignal,
           executionEnabled: acceptsActions,
-          remoteExecutionEnabled: permissions.executionEnabled,
-          computerUseEnabled: permissions.computerUseEnabled,
+          remoteExecutionEnabled: enabled,
         };
         return enabled
           ? this.doConnectHost({ ...options, audit: this.audit })
@@ -680,29 +677,15 @@ export class HostController {
     });
   }
 
-  async setPermission(
-    setting: "executionEnabled" | "computerUseEnabled",
-    enabled: boolean,
-  ): Promise<HostSnapshot> {
+  async setExecutionEnabled(enabled: boolean): Promise<HostSnapshot> {
     return this.enqueue(async () => {
       if (this.disposed) return this.snapshot();
-      const computerUseSupported = hasComputerUseHelper();
-      if (setting === "computerUseEnabled" && enabled && !computerUseSupported) {
-        throw new ControllerInputError(
-          "Computer Use requires the Rome Computer Use helper on macOS.",
-        );
-      }
       const state = readHostConfig(this.configPath);
-      // Record an explicit off so a later execution change cannot grant window access.
-      const alreadySet =
-        setting === "computerUseEnabled" && !enabled
-          ? state.fields.computerUseEnabled === false
-          : state[setting] === enabled;
-      if (!state.diagnostic && alreadySet) {
+      if (!state.diagnostic && state.executionEnabled === enabled) {
         await this.refreshSwitch?.();
         return this.snapshot();
       }
-      await updateHostConfig(this.configPath, { [setting]: enabled }, computerUseSupported);
+      await updateHostConfig(this.configPath, { executionEnabled: enabled });
       await this.refreshSwitch?.();
       if (this.disposed) return this.snapshot();
       this.emit({ type: "status", snapshot: this.snapshot() });

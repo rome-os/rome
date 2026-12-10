@@ -7,12 +7,9 @@ const unavailable: Record<string, string> = {
   computer_use_off:
     "Ask the person to turn on Computer Use on the Mac and continue in chat until it is available.",
   computer_use_unsupported_platform: "Choose a Mac with Computer Use enabled.",
-  computer_use_helper_missing:
-    "Ask the person to install the signed Rome Computer Use helper on the Mac.",
-  invalid_helper_bundle:
-    "Ask the person to reinstall the signed Rome Computer Use helper on the Mac.",
-  unsupported_version: "Update the device host and helper before using window sessions.",
-  method_unavailable: "Update the device host and helper before using window sessions.",
+  computer_use_helper_missing: "Ask the person to update the Rome app on the Mac.",
+  unsupported_version: "Ask the person to update the Rome app on the Mac before using window sessions.",
+  method_unavailable: "Ask the person to update the Rome app on the Mac before using window sessions.",
   unsupported_action:
     "Check the available actions and update the device host if window sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
@@ -29,8 +26,6 @@ const unavailable: Record<string, string> = {
   console_unavailable: "Ask the person to unlock the Mac and return to their desktop.",
   queue_timeout:
     "The Mac could not start this request in time. Try again when the other window calls finish.",
-  helper_outdated:
-    "The Mac is updating Computer Use while another session still holds a window. Continue in chat and try again in a few minutes.",
   too_many_sessions:
     "This host has 8 open sessions. Unbind a window you opened and no longer need, or continue in chat and try again later.",
   screenshot_requires_binary: "Save the screenshot with --output FILE.",
@@ -137,11 +132,13 @@ function guidance(
             "Screen Recording",
         ]
           .filter(Boolean)
-          .join(" and ") || "the missing macOS permissions";
-      const guide = details.guideOpened ? "using the open setup guide" : "in System Settings";
+          .join(" and ");
+      const ask = names
+        ? `Ask the person to grant ${names} to Rome on the Mac`
+        : "Ask the person to set up Computer use on the Mac";
       return [
         "unavailable",
-        `Ask the person to grant ${names} ${guide} and continue in chat while they do so.`,
+        `${ask}: in the Rome app, open the account menu and choose Grant access next to Computer use. Continue in chat while they do so.`,
       ];
     }
     default:
@@ -163,7 +160,6 @@ export function computerRefusal(
     safe.hasOpenSessions = true;
   if (Array.isArray(details.missing))
     safe.missing = details.missing.filter((x) => x === "accessibility" || x === "screen_recording");
-  if (typeof details.guideOpened === "boolean") safe.guideOpened = details.guideOpened;
   if (isWindowOccluder(details.occluder)) safe.occluder = details.occluder;
   for (const key of ["completedSteps", "failedStep"]) {
     const n = details[key];

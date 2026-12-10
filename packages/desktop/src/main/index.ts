@@ -1,13 +1,6 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { release } from "os";
-import {
-  APP_NAME,
-  createHelperPermissionCache,
-  type EnsureComputerUseHelper,
-  findInstalledHelper,
-  migrateComputerUseOptIn,
-  stagedHelperPath,
-} from "@rome-os/node-core/host";
+import { createHelperPermissionCache } from "@rome-os/node-core/host";
 import {
   app,
   BrowserWindow,
@@ -55,7 +48,7 @@ import type { Runtime } from "./runtime/runtime";
 import { createCloudAccount, deviceName } from "./cloud/electron";
 import { DeviceHost, type DeviceStatus } from "./cloud/device-host";
 import { createComputerUseSettings } from "./computer-use-settings";
-import { createStagedComputerUseHelper } from "./computer-use-staging";
+import { removeLegacyComputerUse } from "./computer-use-legacy";
 import { adoptLoginShellPath } from "./cloud/login-path";
 import { KeepAwake } from "./keep-awake";
 import { consumeProtocolFromArgv, registerProtocolClient, setupProtocolHandler } from "./protocol";
@@ -168,45 +161,23 @@ async function bootstrap() {
       for (const listener of deviceListeners) listener();
     };
     const permissionCache = createHelperPermissionCache();
-    let ensureComputerUseHelper: EnsureComputerUseHelper | undefined;
-    let computerUseHelperAvailable: (() => boolean) | undefined;
     let computerUseHelperPath: string | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
     if (process.platform === "darwin") {
-      try {
-        migrateComputerUseOptIn(() => audit.hasComputerUseGrant());
-      } catch (error) {
-        log.warn(`Could not record Computer Use opt-in: ${error}`);
-      }
+      // The helper sits beside the app's executable, or where scripts/build-computer-use.mjs
+      // put it in a development run. Started as the app's child, it uses the app's grants.
+      computerUseHelperPath = app.isPackaged
+        ? join(dirname(process.execPath), "rome-computer-use")
+        : join(__dirname, "..", "..", "native", "rome-computer-use");
+      computerUseSettings = createComputerUseSettings(computerUseHelperPath, readDeviceEnabled, {
+        settings: desktopSettings,
+        permissionCache,
+        getLocale: locale.resolve,
+      });
       if (app.isPackaged) {
-        const stagedPath = stagedHelperPath();
-        const templatePath = join(process.resourcesPath, "native", APP_NAME);
-        const helper = createStagedComputerUseHelper({
-          templatePath,
-          stagedPath,
-          log,
-          onReadyChange: notifyDeviceListeners,
-        });
-        ensureComputerUseHelper = helper.ensureHelper;
-        computerUseHelperAvailable = helper.helperAvailable;
-        computerUseHelperPath = stagedPath;
-        computerUseSettings = createComputerUseSettings(stagedPath, readDeviceEnabled, {
-          ...helper,
-          settings: desktopSettings,
-          permissionCache,
-          getLocale: locale.resolve,
-        });
-      } else {
-        computerUseHelperPath = join(
-          __dirname,
-          "../../../rome-node-core-darwin-arm64/dist/native",
-          APP_NAME,
-        );
-        computerUseSettings = createComputerUseSettings(
-          () => findInstalledHelper({ bundledAppPath: computerUseHelperPath }),
-          readDeviceEnabled,
-          { getLocale: locale.resolve, permissionCache, settings: desktopSettings },
-        );
+        void removeLegacyComputerUse({ settings: desktopSettings })
+          .then(() => notifyDeviceListeners())
+          .catch((error) => log.warn(`Could not remove the earlier Computer Use helper: ${error}`));
       }
     }
     const refreshPermissions = () => {
@@ -230,9 +201,7 @@ async function bootstrap() {
           computerUseHelperPath,
           permissionCache,
           computerUseLocale: locale.resolve,
-          ensureComputerUseHelper,
-          computerUseHelperAvailable,
-          strictBundledAppPath: process.platform === "darwin" && app.isPackaged,
+          computerUseRequested: () => computerUseSettings?.optedIn ?? false,
           audit,
           // Rome Cloud also sends each push to the desktop apps of the person it is for.
           onNotification: (notification) =>

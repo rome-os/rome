@@ -172,6 +172,7 @@
   },
   "thisComputer": {
     "label": "电脑操作",
+    "grantAccess": "去授权",
     "status": {
       "connected": "已连接",
       "connecting": "正在连接…",

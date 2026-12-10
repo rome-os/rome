@@ -259,7 +259,7 @@ describe("the prompts and device connections", () => {
       "To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first",
     );
     // The usage, refusals and permissions live in the host's describe reply.
-    for (const term of ["computer.windows", "3 minutes idle", "`stale`", "guideOpened"])
+    for (const term of ["computer.windows", "3 minutes idle", "`stale`", "Grant access"])
       expect(prompt).not.toContain(term);
     for (const term of [
       "`stopped`",

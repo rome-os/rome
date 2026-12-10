@@ -109,7 +109,6 @@ async function fixture(options: { pollError?: string; transientStatus?: number }
       env: {
         ...process.env,
         HOME: root,
-        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
         ROME_NODE_CONFIG_DIR: root,
         ...env,
       },
@@ -369,21 +368,6 @@ describe("connect authorization modes", () => {
       expect(await repaired.exited).toBe(0);
       expect(repaired.output().trim()).toBe(`Remote execution is ${value}.`);
     }
-  });
-
-  it("revokes saved Computer Use while the helper is missing", async () => {
-    const f = await fixture();
-    const path = join(f.root, "web-config.json");
-    await writeFile(path, JSON.stringify({ executionEnabled: true, computerUseEnabled: true }));
-
-    const off = f.run(["computer-use", "off"]);
-    expect(await off.exited).toBe(0);
-    expect(off.output()).toContain("Computer Use is off.");
-    expect(await f.run(["computer-use", "on"]).exited).toBe(1);
-    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
-      executionEnabled: true,
-      computerUseEnabled: false,
-    });
   });
 
   it("documents the execution command and rejects invalid arguments without writing", async () => {

@@ -97,6 +97,7 @@ export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
   notificationsPreference: boolean;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
+  computerUseAvailable?: boolean;
 };
 
 export const NOTIFICATIONS_ENABLED_KEY = "notifications.enabled";
