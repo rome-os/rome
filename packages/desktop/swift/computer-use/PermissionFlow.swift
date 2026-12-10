@@ -46,21 +46,17 @@ func runPermissionSetup(_ request: PermissionSetupRequest) throws {
     withExtendedLifetime(flow) { app.run() }
 }
 
+/// Asks a new helper process for the grants. It runs as a child, so macOS checks the Rome Mac app,
+/// and as a new process it sees Screen Recording granted after this one started.
 enum ScreenRecordingProbe {
     static func read() -> PermissionGrants? {
-        let files = FileManager.default
-        let temp = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        do {
-            try files.createDirectory(at: temp, withIntermediateDirectories: false,
-                                      attributes: [.posixPermissions: 0o700])
-        } catch { return nil }
-        defer { try? files.removeItem(at: temp) }
-        let output = temp.appendingPathComponent("permissions.json")
+        guard let executable = try? ProcessIdentity.read(getpid()).executable else { return nil }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-n", "-g", "-j", "-W", "--stdout", output.path, "--stderr", "/dev/null",
-                             "-a", Bundle.main.bundleURL.path, "--args", "--check-permissions"]
-        process.standardOutput = FileHandle.nullDevice
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["--check-permissions"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
@@ -68,9 +64,9 @@ enum ScreenRecordingProbe {
         if exited.wait(timeout: .now() + 2.5) == .timedOut, process.isRunning {
             process.terminate()
             process.waitUntilExit()
+            return nil
         }
-        // LaunchServices can lose the wait race against an app that exits after writing its result.
-        guard let data = try? Data(contentsOf: output) else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         return try? JSONDecoder().decode(PermissionGrants.self, from: data)
     }
 }
@@ -100,7 +96,7 @@ final class PermissionDragCard: NSBox, NSDraggingSource {
         image.imageScaling = .scaleProportionallyDown
         image.widthAnchor.constraint(equalToConstant: 40).isActive = true
         image.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        let name = NSTextField(labelWithString: "Rome Computer Use")
+        let name = NSTextField(labelWithString: "Rome")
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         let hint = NSTextField(labelWithString: locale[.setupDragHint])
         hint.textColor = .secondaryLabelColor
@@ -259,7 +255,7 @@ final class PermissionFlow: NSObject {
         headerIcon.widthAnchor.constraint(equalToConstant: 32).isActive = true
         headerIcon.heightAnchor.constraint(equalToConstant: 32).isActive = true
         heading.font = .systemFont(ofSize: 17, weight: .semibold)
-        let brand = NSTextField(labelWithString: "Rome Computer Use")
+        let brand = NSTextField(labelWithString: "Rome")
         brand.font = .systemFont(ofSize: 11, weight: .medium)
         brand.textColor = .secondaryLabelColor
         let titleStack = NSStackView(views: [heading, brand])
@@ -360,12 +356,11 @@ final class PermissionFlow: NSObject {
     }
 
     private func render() {
-        let needsScreenReopen = !CGPreflightScreenCaptureAccess() && probedScreenGrant == true
-        _ = updatePlacement(contentSize: renderContents(needsScreenReopen: needsScreenReopen))
+        _ = updatePlacement(contentSize: renderContents())
         panel.invalidateShadow()
     }
 
-    private func renderContents(needsScreenReopen: Bool) -> NSSize {
+    private func renderContents() -> NSSize {
         let complete = state.step == nil
         var title = HelperLocale.Text.setupTitle
         let detail: HelperLocale.Text
@@ -374,7 +369,7 @@ final class PermissionFlow: NSObject {
             detail = .setupCloseAlertsDetail
         } else if complete {
             title = .setupComplete
-            detail = needsScreenReopen ? .setupCompleteReopenDetail : .setupCompleteDetail
+            detail = .setupCompleteDetail
         } else if state.step.map(state.granted.contains) == true {
             detail = .setupGrantedDetail
         } else if state.step == .screenRecording {
@@ -404,7 +399,7 @@ final class PermissionFlow: NSObject {
 
     #if SELF_TEST_BUILD
     func renderForSelfTest() -> (done: NSButton, title: String, detail: String) {
-        _ = renderContents(needsScreenReopen: false)
+        _ = renderContents()
         return (done, heading.stringValue, instructions.stringValue)
     }
     #endif

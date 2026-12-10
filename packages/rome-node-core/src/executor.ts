@@ -175,8 +175,7 @@ function childEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** The part of the audit log the executor writes to. */
-export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint"> &
-  Partial<Pick<AuditStore, "hasComputerUseGrant">>;
+export type HostAudit = Pick<AuditStore, "start" | "end" | "host" | "status" | "hint">;
 
 /** What a handler learned while it ran, for the request's end record. */
 interface Notes {
@@ -208,11 +207,7 @@ export function createExecutor(
   const canUseComputer = options?.computerUseEnabled !== false;
   const executionOff =
     options?.remoteExecutionEnabled === undefined ? COMPUTER_USE_OFF : REMOTE_EXECUTION_OFF;
-  const computer = new ComputerUseHost({
-    bundledAppPath: computerUseHelperPath,
-    hasExistingGrant: () => audit.hasComputerUseGrant?.() ?? false,
-    ...options,
-  });
+  const computer = new ComputerUseHost({ helperPath: computerUseHelperPath, ...options });
   const children = new Set<ChildProcess>();
   const trees = new ExecProcessTrees();
   const transfers = new TransferHost({ keepBytes: AUDIT_PUSH_BYTES });

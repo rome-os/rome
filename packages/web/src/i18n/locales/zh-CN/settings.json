@@ -34,7 +34,7 @@
       },
       "computerUse": {
         "title": "让 Rome 操作这台 Mac",
-        "description": "需要 Rome Computer Use 的「辅助功能」和「录屏」权限。"
+        "description": "需要 Rome 的「辅助功能」和「录屏」权限，「辅助功能」与划词发送共用。"
       }
     },
     "on": "已开启",

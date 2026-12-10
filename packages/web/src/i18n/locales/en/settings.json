@@ -34,7 +34,7 @@
       },
       "computerUse": {
         "title": "Let Rome control this Mac",
-        "description": "Requires Accessibility and Screen Recording for Rome Computer Use."
+        "description": "Requires Accessibility and Screen Recording for Rome. Accessibility is shared with sending selected text."
       }
     },
     "on": "On",

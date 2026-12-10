@@ -32,8 +32,6 @@ import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual"
 
 rs.mock("@rome-os/node-core/host", () => ({
   ...hostApi,
-  isComputerUseOptedIn: () => true,
-  setComputerUseOptIn: rs.fn(),
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
@@ -61,11 +59,17 @@ it("refreshes an expired grant on a runtime status rebuild", async () => {
     .fn(async () => true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const computerUseSettings = createComputerUseSettings(
+    "/Rome.app/Contents/MacOS/rome-computer-use",
+    () => true,
+    {
+      available: () => true,
+      settings: { read: () => "true", write: () => {} },
+      probePermissions,
+      permissionCacheTtlMs: 60_000,
+      now: () => now,
+    },
+  );
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -108,11 +112,17 @@ it("applies expired permission updates only after the open menu closes", async (
     .fn(async () => true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pendingProbe);
-  const computerUseSettings = createComputerUseSettings("/Rome Computer Use.app", () => true, {
-    probePermissions,
-    permissionCacheTtlMs: 60_000,
-    now: () => now,
-  });
+  const computerUseSettings = createComputerUseSettings(
+    "/Rome.app/Contents/MacOS/rome-computer-use",
+    () => true,
+    {
+      available: () => true,
+      settings: { read: () => "true", write: () => {} },
+      probePermissions,
+      permissionCacheTtlMs: 60_000,
+      now: () => now,
+    },
+  );
   await computerUseSettings.refreshPermissions();
   setupTray({
     getMainWindow: () => null,
@@ -211,7 +221,6 @@ describe("setupTray", () => {
     }) as unknown as Runtime;
     const open = rs.fn(async () => undefined);
     const setup = rs.fn(async () => undefined);
-    const revealHelper = rs.fn();
     const openAuditLog = rs.fn();
     const refreshPermissions = rs.fn(async () => {});
     let permissionChange = () => {};
@@ -246,7 +255,7 @@ describe("setupTray", () => {
           state: !enabled
             ? "off"
             : !helperPresent
-              ? "helper_missing"
+              ? "unavailable"
               : permissionsGranted
                 ? "on"
                 : "needs_permission",
@@ -259,7 +268,6 @@ describe("setupTray", () => {
         invalidatePermissions: rs.fn(),
         setup,
         open,
-        revealHelper,
       },
     });
     const item = menus.at(-1)?.find(({ label }) => label === "Computer Use (Off)");
@@ -268,18 +276,13 @@ describe("setupTray", () => {
     expect(submenu[0]?.label).toBe("Set Up Permissions…");
     submenu[0]?.click?.({} as never, undefined, {} as never);
     expect(setup).toHaveBeenCalledTimes(1);
-    expect(submenu[1]).toMatchObject({ label: "Bundled helper: Installed", enabled: false });
     submenu
       .find(({ label }) => label === "Screen Recording Settings…")
       ?.click?.({} as never, undefined, {} as never);
     expect(open).toHaveBeenCalledWith("screenRecording");
-    submenu
-      .find(({ label }) => label === "Show Rome Computer Use in Finder")
-      ?.click?.({} as never, undefined, {} as never);
-    expect(revealHelper).toHaveBeenCalledTimes(1);
     expect(menus.at(-1)?.map(({ label }) => label)).not.toContain("Computer Use Log…");
     expect(submenu.slice(-3)).toEqual([
-      expect.objectContaining({ label: "Show Rome Computer Use in Finder" }),
+      expect.objectContaining({ label: "Screen Recording Settings…" }),
       { type: "separator" },
       { label: "Computer Use Log…", click: openAuditLog },
     ]);
@@ -290,10 +293,9 @@ describe("setupTray", () => {
     enabled = true;
     helperPresent = false;
     notifyChange();
-    const missing = menus.at(-1)?.find(({ label }) => label === "Computer Use (Helper Missing)");
+    const missing = menus.at(-1)?.find(({ label }) => label === "Computer Use (Unavailable)");
     expect(refreshPermissions).toHaveBeenCalledTimes(2);
     expect(missing?.submenu).toEqual([
-      expect.objectContaining({ label: "Bundled helper: Missing" }),
       expect.objectContaining({ label: "Accessibility Settings…" }),
       expect.objectContaining({ label: "Screen Recording Settings…" }),
       { type: "separator" },
@@ -461,7 +463,6 @@ it("rebuilds the menu in each resolved locale as the locale changes", () => {
       }),
       setup: rs.fn(),
       open: rs.fn(),
-      revealHelper: rs.fn(),
       onChange: () => () => {},
       refreshPermissions: rs.fn(),
       invalidatePermissions: rs.fn(),

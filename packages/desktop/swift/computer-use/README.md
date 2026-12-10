@@ -1,116 +1,52 @@
 # macOS Computer Use helper
 
-The standalone arm64 bundle is `Rome Computer Use.app` with bundle ID
-`com.rome.computer-use`. Its executable is `Contents/MacOS/RomeComputerUse`.
-It uses public Accessibility and ScreenCaptureKit APIs on macOS 14 or later.
+The helper is a program inside the Rome Mac app,
+`Rome.app/Contents/MacOS/rome-computer-use`, signed with the app. It uses
+public Accessibility and ScreenCaptureKit APIs on macOS 14 or later, on Apple
+silicon.
 
-## Build and verify
+## Build and test
 
-Run these commands from the repository root with Node 24 on PATH for the
-socket interoperability test.
+`packages/desktop/scripts/build-computer-use.mjs` compiles every Swift file in
+this folder to `packages/desktop/native/rome-computer-use`. The desktop build
+runs it, and electron-builder places the program beside the app's executable,
+where the app's signature and notarization cover it.
 
 ```sh
-script=packages/rome-node-core/scripts/computer-use.swift
-swift "$script" build --self-test-build
-swift "$script" test
-swift "$script" verify --self-test-build
-swift "$script" verify --release
+node packages/desktop/scripts/test-computer-use.mjs
 ```
 
-The last command must fail for the compile-only bundle. That build accepts
-`--self-test` and runs test sockets with desktop access disabled.
-
-`verify` requires a valid Apple signature. `verify --self-test-build` checks
-the bundle structure without requiring a signature. `verify --release`
-requires a Developer ID Application signature and a stapled notarization ticket.
-
-Build a production bundle with `build --identity 'Apple signing identity'`.
-`--provisioning-profile PATH` embeds a macOS provisioning profile for the App ID
-of `com.rome.computer-use` and signs the helper with a concrete application
-identifier. The helper uses no Keychain item, so the profile is optional.
-
-The default output is under `.scratch/rome-node-native/`. Use `--app PATH` to
-select an output named `Rome Computer Use.app`. Use
-`install --source PATH --app PATH` to stage a signed bundle at another path.
-Build and install take the same lock in the output directory and publish the
-validated app in one rename. Use a stable signing identity and installation
-path so macOS can retain permissions across upgrades.
-
-For a local unsigned Desktop package, build with `--self-test-build` and
-`--app 'packages/rome-node-core-darwin-arm64/dist/native/Rome Computer Use.app'`.
-Set `ROME_DESKTOP_ALLOW_UNSIGNED_COMPUTER_USE=1` when packaging.
-
-The build reads `icon.icns` and `Assets.car` from `packages/desktop/build/`.
-To supply them from another directory, pass `build --icon PATH --assets-car PATH`.
-Builds copy both resources before signing. The `build`, `verify`, and `test`
-commands require both resources. `install --source` also accepts signed
-bundles that include `icon.icns` and omit both `CFBundleIconName` and `Assets.car`.
-
-To regenerate the shared icons for Desktop and the helper, run
-`swift packages/desktop/scripts/generate-macos-icons.swift` with full Xcode 26
-or later. Routine builds use the generated resources from the checkout.
+The test command builds a test program with `SELF_TEST_BUILD`, runs its
+`--self-test`, and checks that a Node parent reaches it over descriptor 3. The
+test program refuses window calls with `desktop_disabled`.
 
 ## Launch and connect
 
-One helper serves every Rome host of a macOS user: the Rome Mac app and any
-number of `rome-node connect` processes. It runs as the launch agent
-`com.rome.computer-use.helper` in the user's `gui/<uid>` domain, from
-`~/Library/LaunchAgents/com.rome.computer-use.helper.plist`. Its program is
-the shared copy at `~/.rome-computer-use/Rome Computer Use.app` with the
-argument `--agent`. Both hosts resolve this path from the macOS account home.
-An explicit CLI helper path, a packaged bundle or an application found in
-Applications supplies a staging source. A verified higher build keeps its place. The plist has no `RunAtLoad` and no `KeepAlive`.
+The Rome Mac app starts the helper as its own child process, so macOS checks
+Rome's grants for everything the helper does. Started by another program, the
+helper has that program's grants. The program carries no access of its own,
+and the helper checks no code signature.
 
-1. Connect to `~/.rome-computer-use/run/helper.sock`. The `run` folder must
-   belong to the user with mode `0700`, and the socket with mode `0600`.
-   Refuse a symlink or any other file in their place.
-2. If nothing answers, take the staging lock and inspect the loaded service.
-   When its program differs, recheck its state and unload it only while idle.
-   A failed unload leaves the plist in place. Write the shared plist,
-   bootstrap the service if needed, then kickstart it before releasing the lock.
-3. Send `hello`. If the helper exits during the handshake, kickstart and
-   retry the connection within the startup deadline.
+| Arguments | What the helper does |
+| --- | --- |
+| `--serve` | Serves the socket on descriptor 3 until the app closes it or the session stops. |
+| `--check-permissions` | Prints `{"accessibility":bool,"screenRecording":bool}` and exits. |
+| `--setup-permissions [accessibility\|screen-recording\|all] [--locale <tag>]` | Opens the permission guide beside System Settings. |
 
-The helper creates the `run` folder, takes an exclusive `flock` on
-`run/helper.lock`, and replaces a socket a previous helper left behind. It
-admits any process of the same user. It reads the peer's UID with
-`getpeereid` and closes a connection from another user before reading
-from it. It then tracks the peer's process generation, so a same-path exec
-that keeps the socket loses the connection.
-
-The helper exits 10 seconds after the last host disconnects with no window
-bound. A cold status or permission probe never starts it: those use
-`--check-permissions` through LaunchServices.
-
-`hello` accepts an optional `build`, the `CFBundleVersion` of the host's
-staged copy. If `build` is higher than its own, the helper answers
-`helper_outdated`, refuses later hosts the same way, and exits once no
-window stays bound. Sessions that are open keep running until they end. The
-host then starts the staged upgrade.
-
-This host requires helper build 13 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, build 11 adds act and window budgets that include time in the shared queue, build 12 blocks all of System Settings and keeps Stop Sharing from interrupting a running act observation, and build 13 clicks background windows without raising them. It checks the signed bundle's build before startup and reports
-`unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
-helper together. A private helper started by an older host keeps its own
-socket and sessions until that host disconnects or the helper exits. The
-new service can start alongside it. It neither adopts those sessions nor
-stops the private process. Once the shared bundle is upgraded, update
-older hosts before they need to start another private helper.
-
-`scripts/computer-use.swift test` runs the native transport tests against
-`--self-test-server STATE_DIR`, which serves without a desktop and exits one
-second after it becomes idle. A Node 24 client joins it twice and checks that
-both connections reach the same helper.
+The app starts `--serve` with a Unix socket pair on descriptor 3 on the first
+window call, and closes it three minutes after the last session. The helper
+admits the peer by its macOS user and process identity, then serves that one
+connection. When the connection ends, its bindings end and the helper exits.
 
 ### Session
 
 `hello` requires `sessionApi: 5`. It accepts optional `locale`,
-`includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
+`includeAccess` and `promptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
-Other connections receive `console_unavailable`. The minimum helper build that the host
-accepts is `13`. The build and session API use independent version numbers.
-The macOS grants give permission to use the helper. A successful reply
-carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
-and, with `includeAccess`, the permission snapshot in `access`.
+Other connections receive `console_unavailable`. A successful reply
+carries `instance`, `helperPid`, `sessionApi`, the resolved `locale`
+and, with `includeAccess`, the permission snapshot in `access`. The app and
+the helper ship together, so they share one protocol version.
 
 Any caller of the Mac can run window actions. A caller with a session ID can
 use that session on the same host.
@@ -118,7 +54,7 @@ The device switch controls remote execution, including window calls. In
 the Rome Mac app, use **Computer use** in Settings. In the `rome-node`
 web UI, use **Allow remote execution**. While a session's capture runs,
 macOS shows its capture indicator. The capture is only a notice. Choosing
-**Stop Sharing**, or any other capture end, stops every capture in the shared
+**Stop Sharing**, or any other capture end, stops every capture in the
 helper once the running window call finishes. That call completes as usual.
 Every binding stays. The next `bind`, `observe` or `act` on a binding starts
 its capture again, so the indicator comes back. If the helper
@@ -127,29 +63,26 @@ reports `interrupted` and the host connection's sessions end. Later calls on
 those IDs report `stale`.
 
 Stopping a turn does not end its sessions. A later turn can reuse a session.
-Unbind it when done. The Rome Node and Rome Mac app hosts
-release a session after three minutes without a bind, observe or act on it.
+Unbind it when done. The Rome Mac app
+releases a session after three minutes without a bind, observe or act on it.
 If the idle unbind fails, the host retries it once in the same queue before
 waiting another idle period. Background permission updates leave the idle
 deadline alone unless they end the last session.
-Same-UID clients connected directly to the native socket can hold a binding
-past three minutes of inactivity. The helper releases a client's bindings when
-it disconnects. For an idle exit, the
-helper waits until all connections, pending calls and bindings are gone.
+The helper releases the connection's bindings when it ends.
 
 ### System permissions
 
 With `hello.params.includeAccess` set to true, the helper checks Accessibility
 and Screen Recording and returns the permission snapshot in `result.access`.
-A missing grant blocks window operations for up to five minutes. If a grant
-is missing when the session starts, the helper opens `--setup-permissions all`
-and reports the result in `guideOpened`. Clients that omit `includeAccess`
-receive permission errors from individual window operations.
+A missing grant blocks window operations for up to five minutes. The helper
+never opens the permission guide itself: the person opens it in the app.
+Clients that omit `includeAccess` receive permission errors from individual
+window operations.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `access_status` | Omit for a snapshot. Pass `{afterRevision}` to wait for a change, including after authorization. | `{status: "authorized", revision}` or `{status: "needs_system_permission", revision, missing, guideOpened}` |
-| `open_permission_guide` | Omit | Rechecks the grants and returns the snapshot. Opens or focuses the guide if a grant is missing. |
+| `access_status` | Omit for a snapshot. Pass `{afterRevision}` to wait for a change, including after authorization. | `{status: "authorized", revision}` or `{status: "needs_system_permission", revision, missing}` |
+| `recheck_access` | Omit | Checks the grants again, and with a new process when this one reports both, then returns the snapshot. |
 
 `missing` contains `accessibility`, `screen_recording`, or both. Each helper
 connection keeps one outstanding watch. Renewing a watch returns the current
@@ -161,12 +94,10 @@ ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
 the session locally seals input. The helper sends `session_stopped` once
 cleanup is confirmed and closes the socket.
 
-A fresh Screen Recording probe can see a grant before the serving process.
-In that case the serving helper starts another instance through LaunchServices.
-The two instances check each other's kernel socket peer, process generation,
-signing requirement, team and code hash. The fresh instance verifies its own
-grants before it accepts window operations. It exits when the serving
-helper closes the private socket or exits.
+A running process can miss a Screen Recording grant that a new process sees.
+When a new `--check-permissions` process reports both grants and this one
+still misses Screen Recording, the helper sends a terminal `restart_required`
+error with a null ID and exits. The app starts a new helper on the next call.
 
 ### Language
 
@@ -181,22 +112,11 @@ languages in order, then uses `en`.
 
 ## Threat model
 
-Grant attribution still needs verification in a disposable macOS VM with
-a signed release bundle. Check which process System Settings identifies
-for Accessibility and Screen Recording when the agent starts via launchd.
-Revoke and restore each grant, then check the LaunchServices guide,
-the execution handoff and a fresh bind. The headless tests cover the
-recovery protocol with injected grant results.
-
-A generic `node` binary can run arbitrary JavaScript,
-including package install scripts. Rome's Electron app disables library
-validation to load native modules. A valid process signature does not
-identify the code making the request.
-
-The helper therefore trusts every process of the same macOS user. The private
-socket folder and the peer UID keep other users out. Any program of the user
-can drive the helper, and macOS shows its capture indicator while a session's
-capture runs. Nobody approves a
+macOS attributes the helper to the Rome Mac app that starts it, so Rome's
+grants decide what it can do. Any program the app starts has the same grants,
+including a program the agent runs through remote execution. The device switch
+covers both. Any program of the user can start the helper too, and then the
+helper has that program's grants. Nobody approves a
 session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
 Server cursor is exempt.
@@ -505,8 +425,8 @@ that crossed the final check can still reach its destination.
 | --- | --- |
 | `invalid_frame`, `frame_limit` | The transport cannot use the frame. The helper closes the connection. |
 | `invalid_request`, `unsupported_version`, `method_unavailable` | Invalid request shape, version or method |
-| `connection_closed` | A connection whose peer process changed or whose socket was replaced |
-| `helper_outdated` | A host staged a newer build. This helper exits once no window stays bound. |
+| `connection_closed` | The connection's peer process changed or ended |
+| `restart_required` | A new process sees Screen Recording that this helper misses. This helper exits. |
 | `needs_system_permission`, `permissions_expired` | System grants are missing, or the permission deadline expired |
 | `queue_timeout` | The worker did not start this request before its queue deadline. The host keeps its sessions. |
 | `request_timeout` | The request budget ran out while running a non-act window call. |
@@ -518,7 +438,7 @@ that crossed the final check can still reach its destination.
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
 | `window_in_use`, `window_already_bound` | The requested window has an active binding |
-| `busy` | The shared helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests unbinding an unused window. |
+| `busy` | The helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests unbinding an unused window. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |
@@ -529,53 +449,41 @@ that crossed the final check can still reach its destination.
 | `capture_failed`, `capture_limit` | Capture failed or exceeded a limit |
 | `internal_error` | Unclassified internal failure |
 
-Launch the signed app through LaunchServices to guide the user through
-Accessibility and Screen Recording permissions in System Settings.
+The app starts the helper with `--setup-permissions` to guide the person
+through Accessibility and Screen Recording in System Settings. Pass
+`accessibility` or `screen-recording` to start at a specific pane. The default,
+`all`, starts at the first missing permission. Add `--locale <tag>` to select
+the guide language. The guide writes `ready` to stdout once it is running or has
+focused an existing panel, follows the System Settings window, and keeps
+checking both permissions while the guide is open (with a slower Screen
+Recording check while System Settings is visible).
 
-```sh
-open -n -a '/path/to/Rome Computer Use.app' --args --setup-permissions
-```
+The guide opens the Accessibility pane so the person can turn on Rome. Before
+macOS 26, the guide requests Accessibility once per install when the app lacks
+trust. On macOS 26 and later, the guide checks trust and opens the pane without
+requesting the alert. If the app is trusted and macOS still denies event
+posting, the guide requests event posting once per install.
 
-Pass `accessibility` or `screen-recording` to start at a specific pane.
-The default, `all`, starts at the first missing permission. Launching the signed
-app with no arguments (such as from Finder or macOS "Quit & Reopen") also opens
-the default guide. Add `--locale <tag>` to select the guide language. The guide
-writes `ready` to stdout once it is running or has focused an existing panel,
-follows the System Settings window, and keeps checking both permissions while
-the guide is open (with a slower Screen Recording check while System Settings
-is visible so revocations still update live without background launches once
-Settings is closed).
-
-The guide opens the Accessibility pane so the user can turn on Rome Computer
-Use. Before macOS 26, the guide requests Accessibility once per install when
-the app lacks trust. On macOS 26 and later, the guide checks trust and opens
-the pane without requesting the alert. If the app is trusted and macOS still
-denies event posting, the guide requests event posting once per install.
-
-The guide records each request in `~/.rome-computer-use/` with an empty
+The guide records each request in `~/.rome-desktop/computer-use/` with an empty
 `requested-accessibility-<device>-<inode>` or `requested-post-event-<device>-<inode>`
-file. Both names identify the bundle that the guide found at startup. If the
+file. Both names identify the app bundle that the guide found at startup. If the
 directory is unsafe, the guide skips these requests. Entering the Screen
-Recording step requests that permission if it is missing. If the app is
-missing from a pane, the user can drag it into the list.
+Recording step requests that permission if it is missing. If Rome is missing
+from a pane, the person can drag it from the guide into the list. If macOS
+offers "Quit & Reopen" after the Screen Recording grant, "Later" is enough.
 
 Once both permissions are on, the session can start. The guide asks the
-user to close any Accessibility alerts still on screen. If an alert names
-Rome Computer Use, clicking Deny closes it and keeps both permissions on.
-The user can close the guide with Done or Escape while alerts are visible.
-If the user leaves the guide open, it shows the completion message once the
+person to close any Accessibility alerts still on screen. If an alert names
+Rome, clicking Deny closes it and keeps both permissions on.
+The person can close the guide with Done or Escape while alerts are visible.
+If the person leaves the guide open, it shows the completion message once the
 alerts are gone.
 
-For device status, the host skips helper staging and permission probing until
-this Mac opts in to Computer Use (`~/.rome-computer-use/opt-in.json` or a
-migrated window-control audit record), reporting `not_set_up` without launching
-the helper. Once opted in, the host verifies the release signature (cached per
-bundle fingerprint for background probes) and uses LaunchServices to run
-`--check-permissions` in a hidden, short-lived instance. The command reports
-the helper's Accessibility and Screen Recording grants. The host caches the
-result per helper path for 30 seconds, refreshes stale results in the
-background, retains the last definite grant across probe timeouts, and keeps
-the cache across host disconnects. Session starts, stops, and permission errors
-invalidate the result. The host reports `on` when both are granted and
-`needs_permission` when either grant is missing. If the probe is unavailable,
-the host can report `on` from a live session with both grants.
+For device status, the app checks no grant until the person turns Computer Use
+on in the app, and reports `not_set_up`. It then runs `--check-permissions` in a
+short-lived child, which reports Rome's Accessibility and Screen Recording
+grants. The app caches the result for 15 seconds, the device host for 30,
+refreshes stale results in the background, and retains the last definite grant
+across probe timeouts. Session starts, stops, and permission errors invalidate
+the result. The host reports `on` when both are granted and `needs_permission`
+when either grant is missing.

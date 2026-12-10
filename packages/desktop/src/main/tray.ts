@@ -253,23 +253,11 @@ export function setupTray(options: SetupTrayOptions): Tray {
               label: m.computerUse[computerUse.state],
               submenu: [
                 ...(computerUse.helperPresent ? [{ label: m.setup, click: setupPermissions }] : []),
-                {
-                  label: computerUse.helperPresent ? m.installed : m.missing,
-                  enabled: false,
-                },
                 { label: m.accessibility, click: () => openPrivacyPane("accessibility") },
                 {
                   label: m.screenRecording,
                   click: () => openPrivacyPane("screenRecording"),
                 },
-                ...(computerUse.helperPresent
-                  ? [
-                      {
-                        label: m.reveal,
-                        click: computerUseSettings?.revealHelper,
-                      },
-                    ]
-                  : []),
                 ...(auditItem ? [{ type: "separator" as const }, auditItem] : []),
               ],
             },

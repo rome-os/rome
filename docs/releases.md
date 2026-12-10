@@ -182,11 +182,7 @@ The publish step is the merge of the release PR, not your original PR — so con
 
 ### Rome Node packages publish in dependency order
 
-Release-please keeps `@rome-os/node-core-darwin-arm64` and
-`@rome-os/node-core` at the same version. The macOS arm64 job signs and
-notarizes the standalone helper, checks the packed bundle, then publishes the
-platform package. It uses `npm pack` to preserve the helper binary's executable
-mode. The Node job publishes Core before the CLI. Other SDKs publish in parallel.
+The Node job publishes Core before the CLI. Other SDKs publish in parallel.
 
 ### Every published package declares `repository`
 

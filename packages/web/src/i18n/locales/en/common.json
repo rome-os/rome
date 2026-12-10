@@ -172,6 +172,7 @@
   },
   "thisComputer": {
     "label": "Computer use",
+    "grantAccess": "Grant access",
     "status": {
       "connected": "Connected",
       "connecting": "Connecting…",

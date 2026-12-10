@@ -37,10 +37,13 @@ enum AccessibilityPrompt: String, CaseIterable {
 
     func claim(
         for installation: FileIdentity?,
-        in directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rome-computer-use")
+        in directory: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".rome-desktop/computer-use")
     ) -> Bool {
         guard let installation else { return false }
-        guard mkdir(directory.path, 0o755) == 0 || errno == EEXIST else { return false }
+        for path in [directory.deletingLastPathComponent().path, directory.path] {
+            guard mkdir(path, 0o755) == 0 || errno == EEXIST else { return false }
+        }
         let dir = open(directory.path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard dir >= 0 else { return false }
         defer { close(dir) }

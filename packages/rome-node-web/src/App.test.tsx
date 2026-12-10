@@ -202,7 +202,7 @@ describe("Rome Node Web UI", () => {
 
   it("lets a remote session turn execution off and shows how to turn it back on locally", async () => {
     localStorage.setItem("rome-node-locale", "zh-CN");
-    let snapshot = makeSnapshot({ configured: true, phase: "online", computerUseEnabled: null });
+    let snapshot = makeSnapshot({ configured: true, phase: "online" });
     const writes: boolean[] = [];
     globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/auth/session")
@@ -226,27 +226,6 @@ describe("Rome Node Web UI", () => {
     expect(screen.getByText(/rome-node execution on/)).toBeTruthy();
     fireEvent.click(toggle);
     expect(writes).toEqual([false]);
-  });
-
-  it("shows separate switches when the host supports Computer Use", async () => {
-    let snapshot = makeSnapshot({ configured: true, phase: "online", computerUseEnabled: false });
-    globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/auth/session") {
-        return jsonResponse({ authenticated: true, authRequired: false, canEnableExecution: true });
-      }
-      if (String(input) === "/api/host/computer-use") {
-        snapshot = { ...snapshot, computerUseEnabled: JSON.parse(String(init?.body)).enabled };
-      }
-      return jsonResponse(snapshot);
-    }) as typeof fetch;
-
-    render(<App />);
-    const computerUse = await screen.findByRole("switch", { name: "Allow Computer Use" });
-    const execution = screen.getByRole("switch", { name: "Allow remote execution" });
-    expect(computerUse.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(computerUse);
-    await waitFor(() => expect(computerUse.getAttribute("aria-checked")).toBe("true"));
-    expect(execution.getAttribute("aria-checked")).toBe("true");
   });
 
   it("toggles execution and links configured nodes to Rome Cloud for full activity logs", async () => {

@@ -85,7 +85,7 @@ export const api = {
     requestJson<HostSnapshot>("/api/host/authorize/cancel", { method: "POST" }),
   connect: () => requestJson<HostSnapshot>("/api/host/connect", { method: "POST" }),
   disconnect: () => requestJson<HostSnapshot>("/api/host/disconnect", { method: "POST" }),
-  setPermission: (permission: "execution" | "computer-use", enabled: boolean) =>
+  setPermission: (permission: "execution", enabled: boolean) =>
     requestJson<HostSnapshot>(`/api/host/${permission}`, {
       method: "POST",
       body: JSON.stringify({ enabled }),

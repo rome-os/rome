@@ -3,7 +3,7 @@ import Foundation
 enum BlockedApps {
     // The helper checks these before it reads a window or sends it input. Nothing on the Mac changes the list.
     static let bundles: Set<String> = [
-        "com.rome.desktop", bundleIdentifier,
+        "com.rome.desktop",
         "com.apple.ScreenContinuity",
         "com.apple.systempreferences",
         "com.apple.keychainaccess",

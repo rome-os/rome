@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, rs } from "@rstest/core";
@@ -76,35 +76,30 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("DeviceHost", () => {
   it("shares the local permission cache and helper configuration with the full host", async () => {
     const root = await mkdtemp(join(tmpdir(), "rome-device-host-"));
-    const computerUseHelperPath = join(root, "Rome Computer Use.app");
-    const ensureComputerUseHelper = rs.fn(async () => {
-      await mkdir(computerUseHelperPath);
-      return true;
-    });
+    const computerUseHelperPath = join(root, "rome-computer-use");
+    await writeFile(computerUseHelperPath, "", { mode: 0o755 });
     const computerUseLocale = () => "ja";
+    const computerUseRequested = () => true;
     const probe = rs.fn(async () => false).mockResolvedValueOnce(true);
     const permissionCache = createHelperPermissionCache({ probe });
     const settings = createComputerUseSettings(computerUseHelperPath, () => true, {
       permissionCache,
-      isOptedIn: () => true,
+      available: () => true,
+      settings: { read: () => "true", write: () => {} },
     });
     const { subject, gateway, limited, options } = host({
       computerUseHelperPath,
       computerUseLocale,
+      computerUseRequested,
       permissionCache,
-      ensureComputerUseHelper,
-      strictBundledAppPath: true,
     });
     try {
-      const binaryDir = join(computerUseHelperPath, "Contents/MacOS");
-      await mkdir(binaryDir, { recursive: true });
-      await writeFile(join(binaryDir, "RomeComputerUse"), "");
       await subject.start();
       const fullHost = gateway.calls[0];
       expect(fullHost.computerUseHelperPath).toBe(computerUseHelperPath);
       expect(fullHost.computerUseLocale).toBe(computerUseLocale);
+      expect(fullHost.computerUseRequested).toBe(computerUseRequested);
       expect(fullHost.permissionCache).toBe(permissionCache);
-      expect(fullHost.strictBundledAppPath).toBe(true);
 
       const remoteCache = fullHost.permissionCache!;
       await Promise.all([
@@ -118,18 +113,13 @@ describe("DeviceHost", () => {
       expect(settings.status().state).toBe("needs_permission");
       expect(probe).toHaveBeenCalledTimes(2);
 
-      await rm(computerUseHelperPath, { recursive: true });
-      await expect(fullHost.ensureComputerUseHelper!()).resolves.toBe(true);
-      expect(ensureComputerUseHelper).toHaveBeenCalledTimes(1);
-      expect((await stat(computerUseHelperPath)).isDirectory()).toBe(true);
       await subject.stop();
       options.enabled = () => false;
       await subject.start();
       expect(limited.calls[0]).not.toHaveProperty("computerUseHelperPath");
       expect(limited.calls[0]).not.toHaveProperty("computerUseLocale");
+      expect(limited.calls[0]).not.toHaveProperty("computerUseRequested");
       expect(limited.calls[0]).not.toHaveProperty("permissionCache");
-      expect(limited.calls[0]).not.toHaveProperty("ensureComputerUseHelper");
-      expect(limited.calls[0]).not.toHaveProperty("strictBundledAppPath");
     } finally {
       await subject.stop();
       await rm(root, { recursive: true, force: true });

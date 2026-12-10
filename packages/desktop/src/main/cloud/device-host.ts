@@ -56,9 +56,7 @@ export interface DeviceHostOptions {
   audit: HostOptions["audit"];
   computerUseHelperPath?: HostOptions["computerUseHelperPath"];
   computerUseLocale?: HostOptions["computerUseLocale"];
-  ensureComputerUseHelper?: HostOptions["ensureComputerUseHelper"];
-  computerUseHelperAvailable?: HostOptions["computerUseHelperAvailable"];
-  strictBundledAppPath?: boolean;
+  computerUseRequested?: HostOptions["computerUseRequested"];
   permissionCache?: HostOptions["permissionCache"];
   connect?: (options: HostOptions) => Promise<void>;
   /** The connection used while Computer use is off. It answers and runs nothing. */
@@ -222,9 +220,7 @@ export class DeviceHost {
           ...shared,
           computerUseHelperPath: this.options.computerUseHelperPath,
           computerUseLocale: this.options.computerUseLocale,
-          ensureComputerUseHelper: this.options.ensureComputerUseHelper,
-          computerUseHelperAvailable: this.options.computerUseHelperAvailable,
-          strictBundledAppPath: this.options.strictBundledAppPath,
+          computerUseRequested: this.options.computerUseRequested,
           permissionCache: this.options.permissionCache,
         });
       else await (this.options.connectLimited ?? connectLimitedHost)(shared);

@@ -1,8 +1,9 @@
 # The Mac helper decides Computer Use access, with no per-chat or per-app approval
 
-- **Status**: Accepted
+- **Status**: Superseded
 - **Date**: 2026-12-07
 - **Superseded in part by**: [Computer Use](../design/computer-use.md#design-decisions) for caller admission, sessions and how a person ends access.
+- **Superseded by**: [Computer Use runs inside the Mac app](computer-use-runs-inside-the-mac-app.md) for the helper's identity, its launch and the grants.
 - **Design**: [Computer Use](../design/computer-use.md)
 
 ## Context

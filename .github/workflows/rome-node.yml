@@ -1,7 +1,7 @@
 name: Rome Node package
 
 # The unit suites of the packages run in ci.yml. This workflow checks the
-# standalone npm archives, the Web UI bundle budget, native helper, and Docker image.
+# standalone npm archives, the Web UI bundle budget, and Docker image.
 # release.yml calls it via workflow_call whenever @rome-os/node releases to
 # publish the multi-platform image (version, latest, and commit SHA). A manual
 # run on main can also publish on demand.
@@ -11,7 +11,6 @@ on:
       - infra/rome-node/**
       - packages/rome-node-cli/**
       - packages/rome-node-core/**
-      - packages/rome-node-core-darwin-arm64/**
       - packages/rome-node-ui/**
       - packages/rome-node-web/**
       - packages/ui/**
@@ -23,14 +22,12 @@ on:
       - pnpm-lock.yaml
       - tsconfig.json
       - .github/workflows/rome-node.yml
-      - .github/actions/build-computer-use/**
   push:
     branches: [main]
     paths:
       - infra/rome-node/**
       - packages/rome-node-cli/**
       - packages/rome-node-core/**
-      - packages/rome-node-core-darwin-arm64/**
       - packages/rome-node-ui/**
       - packages/rome-node-web/**
       - packages/ui/**
@@ -42,7 +39,6 @@ on:
       - pnpm-lock.yaml
       - tsconfig.json
       - .github/workflows/rome-node.yml
-      - .github/actions/build-computer-use/**
   workflow_dispatch:
     inputs:
       publish_image:
@@ -66,46 +62,7 @@ permissions:
   contents: read
 
 jobs:
-  macos-native:
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: 24
-      - uses: ./.github/actions/build-computer-use
-        with:
-          sign: "false"
-          notarize: "false"
-      - name: Test the helper and reject it at both publish gates
-        run: |
-          set -euo pipefail
-          script=packages/rome-node-core/scripts/computer-use.swift
-          dist="packages/rome-node-core-darwin-arm64/dist"
-          app="$dist/native/Rome Computer Use.app"
-          swift "$script" test --app "$app"
-          for flag in "" --release; do
-            args=(verify --app "$app")
-            if [ -n "$flag" ]; then args+=("$flag"); fi
-            if output=$(swift "$script" "${args[@]}" 2>&1); then
-              echo "::error::The publish verifier accepted the compile-only helper."
-              exit 1
-            fi
-            printf '%s\n' "$output"
-            [[ "$output" == "A compile-only helper cannot be released or installed." ]]
-          done
-          tar -czf "$RUNNER_TEMP/computer-use-native.tgz" -C "$dist" "native/Rome Computer Use.app"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: computer-use-native-package-test
-          path: ${{ runner.temp }}/computer-use-native.tgz
-          if-no-files-found: error
-
   package:
-    needs: macos-native
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -124,14 +81,6 @@ jobs:
       - run: pnpm --filter @rome-os/node-web build
       - run: pnpm --filter @rome-os/node-web test
       - run: node packages/rome-node-cli/bin/rome-node.js --help
-      - uses: actions/download-artifact@v7
-        with:
-          name: computer-use-native-package-test
-          path: ${{ runner.temp }}/computer-use-package-test
-      - name: Stage the helper fixture
-        run: |
-          mkdir -p packages/rome-node-core-darwin-arm64/dist
-          tar -xzf "$RUNNER_TEMP/computer-use-package-test/computer-use-native.tgz" -C packages/rome-node-core-darwin-arm64/dist
       - name: Pack and install the npm archives
         run: node packages/rome-node-cli/scripts/package-smoke.mjs
 

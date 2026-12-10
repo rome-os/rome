@@ -94,13 +94,6 @@ export function OverviewView({
       hint: snapshot.executionEnabled ? t.overview.executionOnHint : t.overview.executionOffHint,
       localHint: t.overview.executionLocalHint,
     },
-    {
-      id: "computer-use",
-      enabled: snapshot.computerUseEnabled,
-      label: t.overview.computerUseLabel,
-      hint: t.overview.computerUseHint,
-      localHint: t.overview.computerUseLocalHint,
-    },
   ] as const;
 
   useEffect(() => {

@@ -5,7 +5,6 @@ final class Admission: @unchecked Sendable {
     private let lock = NSLock()
     private var active = 0
     private var hasBinding = false
-    private var executionHelperRunning = false
     private var reason: String?
     private var exiting = false
     private var onStop: (@Sendable () -> Void)?
@@ -43,10 +42,6 @@ final class Admission: @unchecked Sendable {
 
     /** No window call runs or waits and no window is bound. */
     var idle: Bool { lock.withLock { active == 0 && !hasBinding } }
-
-    func setExecutionHelperRunning(_ running: Bool) {
-        lock.withLock { executionHelperRunning = running }
-    }
 
     func updateBindings(_ hasBinding: Bool) {
         lock.withLock { self.hasBinding = hasBinding }
@@ -91,22 +86,9 @@ final class Admission: @unchecked Sendable {
     }
 
     private func statusLocked() -> [String: Any] {
-        var status: [String: Any] = ["stop": reason == nil ? "running" : (active > 0 || hasBinding || executionHelperRunning) ? "cancel_requested" : "stop_confirmed"]
+        var status: [String: Any] = ["stop": reason == nil ? "running" : (active > 0 || hasBinding) ? "cancel_requested" : "stop_confirmed"]
         status["reason"] = reason
         return status
-    }
-}
-
-func socketAddress<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) throws -> T {
-    var addr = sockaddr_un()
-    let bytes = Array(path.utf8CString)
-    guard bytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { throw Failure("socket_path_limit") }
-    addr.sun_family = sa_family_t(AF_UNIX)
-    let length = MemoryLayout.offset(of: \sockaddr_un.sun_path)! + bytes.count
-    addr.sun_len = UInt8(length)
-    withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes.map { UInt8(bitPattern: $0) }) }
-    return withUnsafePointer(to: &addr) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(length)) }
     }
 }
 
@@ -143,75 +125,6 @@ func sendBytes(_ fd: Int32, _ data: Data) throws {
     }
 }
 
-final class Listener: Sendable {
-    let state: StateDirectory
-    let socket: FileIdentity
-    let fd: Int32
-
-    init(state: StateDirectory, backlog: Int32 = 1) throws {
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure("socket_unavailable") }
-        do {
-            let mask = umask(0o177)
-            defer { umask(mask) }
-            guard state.intact, try socketAddress(state.path + "/helper.sock", { bind(fd, $0, $1) }) == 0 else {
-                throw Failure("socket_unavailable")
-            }
-            guard let socket = state.socketIdentity() else { throw Failure("unsafe_state_directory") }
-            guard listen(fd, backlog) == 0 else {
-                if state.socketIdentity() == socket { unlinkat(state.fd, "helper.sock", 0) }
-                throw Failure("socket_unavailable")
-            }
-            self.state = state
-            self.socket = socket
-            self.fd = fd
-        } catch {
-            close(fd)
-            throw error
-        }
-    }
-
-    deinit { close(fd) }
-
-    func removeSocket() {
-        if intact { unlinkat(state.fd, "helper.sock", 0) }
-    }
-
-    var intact: Bool { state.socketIdentity() == socket }
-
-    /// Waits up to the interval for one connection of any peer. The caller checks who it is.
-    func next(waiting milliseconds: Int32) -> Int32? {
-        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&event, 1, milliseconds) > 0, event.revents & Int16(POLLIN) != 0 else { return nil }
-        let peer = Darwin.accept(fd, nil, nil)
-        return peer >= 0 ? peer : nil
-    }
-
-    /// Drain a connection already waiting at the idle cutoff, or withdraw the socket before committing to exit.
-    func lastConnectionOrClose() -> Int32? {
-        if let peer = next(waiting: 0) { return peer }
-        removeSocket()
-        shutdown(fd, SHUT_RDWR)
-        return nil
-    }
-
-    func acceptHost(_ host: ProcessIdentity, admission: Admission, signed: Bool) throws -> (Int32, Peer) {
-        let deadline = DispatchTime.now() + .seconds(10)
-        while DispatchTime.now() < deadline, intact, !admission.terminating {
-            try host.verify()
-            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let n = poll(&event, 1, 100)
-            if n == 0 || (n < 0 && errno == EINTR) { continue }
-            guard n > 0, event.revents == POLLIN else { break }
-            let peer = accept(fd, nil, nil)
-            guard peer >= 0 else { continue }
-            if let identity = try? Peer.authenticate(peer, expecting: host, signed: signed) { return (peer, identity) }
-            close(peer)
-        }
-        throw Failure("host_unavailable")
-    }
-}
-
 final class Connection: @unchecked Sendable {
     let fd: Int32
     private let intact: @Sendable () -> Bool
@@ -221,10 +134,6 @@ final class Connection: @unchecked Sendable {
     private let output = NSLock()
     private var pendingBytes = 0
     private var pendingFrames = 0
-
-    convenience init(fd: Int32, listener: Listener, peer: Peer, admission: Admission) throws {
-        try self.init(fd: fd, peer: peer, admission: admission, intact: { listener.intact })
-    }
 
     init(fd: Int32, peer: Peer, admission: Admission, intact: @escaping @Sendable () -> Bool) throws {
         var enabled: Int32 = 1

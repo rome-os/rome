@@ -129,8 +129,6 @@ async function main(): Promise<void> {
       host: { type: "string" },
       port: { type: "string" },
       "assets-dir": { type: "string" },
-      pane: { type: "string", multiple: true },
-      locale: { type: "string", multiple: true },
     },
   });
   if (values.help || positionals.length === 0 || positionals[0] === "help") {
@@ -139,76 +137,6 @@ async function main(): Promise<void> {
       commandHelp(explicitTopic ? positionals.slice(1) : positionals, explicitTopic),
     );
     return;
-  }
-  if (positionals[0] === "computer-use" && positionals[1] === "setup") {
-    if (
-      positionals.length !== 2 ||
-      Object.keys(values).some((flag) => flag !== "pane" && flag !== "locale")
-    ) {
-      throw new Error("Run rome-node computer-use setup --help for usage.");
-    }
-    const pane = values.pane?.[0];
-    if (
-      (values.pane?.length ?? 0) > 1 ||
-      (pane !== undefined &&
-        pane !== "accessibility" &&
-        pane !== "screen-recording" &&
-        pane !== "all")
-    ) {
-      throw new Error("--pane accepts one of accessibility, screen-recording, or all.");
-    }
-    const locale = values.locale?.[0];
-    if ((values.locale?.length ?? 0) > 1 || locale === "" || locale?.startsWith("-")) {
-      throw new Error("--locale accepts one language tag.");
-    }
-    const { discoverHelper, launchPermissionSetup, setComputerUseOptIn } = await import(
-      "@rome-os/node-core/host"
-    );
-    await withShutdown(async (signal) => {
-      try {
-        const appPath = await discoverHelper();
-        try {
-          setComputerUseOptIn(true, { source: "setup" });
-        } catch {
-          // Allow opening the permission guide even if the preference file cannot be written.
-        }
-        await launchPermissionSetup({ appPath, pane, locale, signal });
-      } catch (error) {
-        const code = error instanceof Error && "code" in error ? error.code : undefined;
-        switch (code) {
-          case "computer_use_unsupported_platform":
-            throw new Error("Computer Use permission setup is available on macOS.");
-          case "computer_use_helper_missing":
-            throw new Error(
-              "Rome Computer Use.app is missing. Install the latest Rome Node with optional dependencies or set ROME_NODE_COMPUTER_USE_HELPER to the signed helper app.",
-            );
-          case "invalid_helper_bundle":
-            throw new Error(
-              "Could not verify Rome Computer Use.app. Install the latest signed helper or check ROME_NODE_COMPUTER_USE_HELPER.",
-            );
-          case "invalid_request":
-            throw new Error(
-              "This Rome Computer Use.app does not support guided permission setup. Install the latest Rome Node or Rome Desktop.",
-            );
-          case "startup_timeout":
-            throw new Error(
-              "Rome Computer Use did not finish opening in time. If the guide appeared, continue there; otherwise run setup again from a signed-in macOS desktop session.",
-            );
-          default:
-            throw new Error(
-              "Could not open the permission guide. Run setup from a signed-in macOS desktop session.",
-              { cause: error },
-            );
-        }
-      }
-      process.stdout.write(
-        "Follow the Rome Computer Use guide in System Settings to grant permissions.\n",
-      );
-    });
-    return;
-  }
-  if (values.pane || values.locale) {
-    throw new Error("--pane and --locale are only supported by rome-node computer-use setup.");
   }
   const config = nodeConfigFromEnvironment(process.env);
   if (values.server && !(positionals[0] === "auth" && positionals.length === 1))
@@ -247,32 +175,10 @@ async function main(): Promise<void> {
       throw new Error("Usage: rome-node execution [on|off]");
     }
     const path = join(config.directory, WEB_CONFIG_FILE);
-    if (mode !== undefined) {
-      const { hasComputerUseHelper } = await import("./device-switch.js");
-      await updateHostConfig(path, { executionEnabled: mode === "on" }, hasComputerUseHelper());
-    }
+    if (mode !== undefined) await updateHostConfig(path, { executionEnabled: mode === "on" });
     const { executionEnabled, diagnostic } = readHostConfig(path);
     process.stdout.write(
       (diagnostic ?? `Remote execution is ${executionEnabled ? "on" : "off"}.`) + "\n",
-    );
-    return;
-  }
-  if (positionals[0] === "computer-use") {
-    const [, mode] = positionals;
-    if (positionals.length > 2 || (mode !== undefined && mode !== "on" && mode !== "off")) {
-      throw new Error("Usage: rome-node computer-use [on|off|setup]");
-    }
-    const { hasComputerUseHelper } = await import("./device-switch.js");
-    if (mode !== "off" && !hasComputerUseHelper()) {
-      const message = "Computer Use requires the Rome Computer Use helper on macOS.";
-      if (mode !== undefined) throw new Error(message);
-      process.stdout.write(message + "\n");
-      return;
-    }
-    const path = join(config.directory, WEB_CONFIG_FILE);
-    if (mode !== undefined) await updateHostConfig(path, { computerUseEnabled: mode === "on" });
-    process.stdout.write(
-      `Computer Use is ${readHostConfig(path).computerUseEnabled ? "on" : "off"}.\n`,
     );
     return;
   }
@@ -454,20 +360,15 @@ async function main(): Promise<void> {
         connectWithDeviceSwitch(
           join(config.directory, WEB_CONFIG_FILE),
           shutdown,
-          ({ diagnostic, executionEnabled, computerUseEnabled }) => {
+          ({ diagnostic, executionEnabled }) => {
             if (diagnostic) process.stderr.write(diagnostic + "\n");
             if (!executionEnabled)
-              process.stderr.write(
-                computerUseEnabled
-                  ? "Remote execution is off.\n"
-                  : "Remote execution is off. Connecting in limited mode.\n",
-              );
+              process.stderr.write("Remote execution is off. Connecting in limited mode.\n");
           },
-          (enabled, signal, acceptsActions, permissions) => {
+          (enabled, signal, acceptsActions) => {
             const hostOptions = {
               executionEnabled: acceptsActions,
-              remoteExecutionEnabled: permissions.executionEnabled,
-              computerUseEnabled: permissions.computerUseEnabled,
+              remoteExecutionEnabled: enabled,
               cloudUrl: cloud,
               name,
               signal,
@@ -492,12 +393,9 @@ async function main(): Promise<void> {
               ) => {
                 if (event.type === "authorization_required")
                   process.stderr.write(
-                    (permissions.executionEnabled
+                    enabled
                       ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
-                      : "This device will refuse remote commands and file operations.\n") +
-                      (permissions.computerUseEnabled
-                        ? "Rome instances in your account can use the Mac's windows with macOS permission.\n"
-                        : ""),
+                      : "This device will refuse remote commands and file operations.\n",
                   );
                 else if (event.type === "retrying")
                   process.stderr.write(

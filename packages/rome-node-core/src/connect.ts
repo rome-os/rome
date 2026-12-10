@@ -1,5 +1,4 @@
 import { hostname } from "node:os";
-import type { EnsureComputerUseHelper } from "./computer-use/host.js";
 import type { HelperPermissionCache } from "./computer-use/launch.js";
 import { createExecutor, type HostAudit } from "./executor.js";
 import {
@@ -15,11 +14,11 @@ export interface HostOptions extends HostConnectionOptions {
   /** Every remote request is recorded here before it runs. An unavailable log refuses them. */
   audit: HostAudit;
   computerUseEnabled?: boolean;
+  /** The Computer Use helper inside the Rome Mac app. Other hosts have no window control. */
   computerUseHelperPath?: string;
   computerUseLocale?: () => string | undefined;
-  ensureComputerUseHelper?: EnsureComputerUseHelper;
-  computerUseHelperAvailable?: () => boolean;
-  strictBundledAppPath?: boolean;
+  /** Whether the person asked for Computer Use in the app. */
+  computerUseRequested?: () => boolean;
   permissionCache?: HelperPermissionCache;
 }
 
@@ -37,10 +36,8 @@ export function connectHost(options: HostOptions): Promise<void> {
         executionEnabled: options.executionEnabled,
         remoteExecutionEnabled: options.remoteExecutionEnabled,
         computerUseEnabled: options.computerUseEnabled,
-        ensureHelper: options.ensureComputerUseHelper,
-        helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,
-        strictBundledAppPath: options.strictBundledAppPath,
+        isOptedIn: options.computerUseRequested,
         permissionCache: options.permissionCache,
       },
     ),

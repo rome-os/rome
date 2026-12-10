@@ -118,7 +118,6 @@ async function fixture(
           env: {
             ...process.env,
             HOME: root,
-            ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
             ROME_NODE_CONFIG_DIR: root,
             ROME_NODE_DAEMON_PORT: String(port),
           },
@@ -166,7 +165,6 @@ async function fixture(
       env: {
         ...process.env,
         HOME: root,
-        ROME_NODE_COMPUTER_USE_HELPER: join(root, "missing.app"),
         ROME_NODE_CONFIG_DIR: root,
         ROME_NODE_DAEMON_PORT: String(port),
       },
@@ -242,7 +240,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       code: "unsupported_version",
       kind: "unavailable",
       details: { code: "unsupported_version" },
-      message: expect.stringContaining("Update"),
+      message: expect.stringContaining("update the Rome app"),
     });
     expect(bound.code).toBe(1);
     expect(JSON.parse(bound.stdout)).toEqual({
@@ -251,8 +249,9 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       error: {
         code: refusal.error.code,
         kind: "unavailable",
-        details: { ...details, code: refusal.error.code },
-        message: expect.stringMatching(/Screen Recording.*continue in chat/),
+        // An older Mac also says whether it opened a guide, which callers no longer pass on.
+        details: { missing: details.missing, code: refusal.error.code },
+        message: expect.stringMatching(/Screen Recording.*Grant access/),
       },
     });
   }, 30000);

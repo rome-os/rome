@@ -559,31 +559,18 @@ export async function startWebServer(options: WebServerOptions): Promise<Running
         return;
       }
 
-      if (
-        (pathname === "/api/host/execution" || pathname === "/api/host/computer-use") &&
-        method === "POST"
-      ) {
-        const computerUse = pathname === "/api/host/computer-use";
+      if (pathname === "/api/host/execution" && method === "POST") {
         const body = await readJsonBody(req);
         if (typeof body.enabled !== "boolean") {
           throw new ControllerInputError("enabled must be a boolean.");
         }
         if (body.enabled && !auth.isLoopbackRequest(req)) {
           sendJson(res, 403, {
-            error: computerUse
-              ? "Turn on Allow Computer Use from this machine."
-              : "Turn on Allow remote execution from this machine.",
+            error: "Turn on Allow remote execution from this machine.",
           });
           return;
         }
-        sendJson(
-          res,
-          200,
-          await controller.setPermission(
-            computerUse ? "computerUseEnabled" : "executionEnabled",
-            body.enabled,
-          ),
-        );
+        sendJson(res, 200, await controller.setExecutionEnabled(body.enabled));
         return;
       }
 
