@@ -74,6 +74,8 @@ export interface LineDescriptorDeps {
   claimMailbox?: () => () => void;
   /** Makes the API client; tests pass a fake. */
   apiOf?: (credentials: LineCredentials) => LineApi;
+  /** LINE's Messaging API, or a fake LINE in a test environment. */
+  apiUrl?: string;
 }
 
 function webhookOf(depositUrl: string): string {
@@ -116,7 +118,8 @@ export async function lineSelfCheck(api: LineApi, basicId: string): Promise<Setu
 }
 
 export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
-  const apiOf = deps.apiOf ?? ((credentials) => new LineApi(credentials));
+  const apiOf =
+    deps.apiOf ?? ((credentials) => new LineApi(credentials, fetch, Date.now, deps.apiUrl));
   return async (interact, ctx) => {
     const depositUrl = await deps.depositUrl();
     if (!depositUrl)
@@ -176,7 +179,8 @@ function lineScheme(): AuthScheme {
 }
 
 export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
-  const apiOf = deps.apiOf ?? ((credentials) => new LineApi(credentials));
+  const apiOf =
+    deps.apiOf ?? ((credentials) => new LineApi(credentials, fetch, Date.now, deps.apiUrl));
   const scheme = lineScheme();
   scheme.setup = makeLineSetup(deps);
   return {

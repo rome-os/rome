@@ -2566,6 +2566,7 @@ async function main() {
         return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
       },
       claimMailbox: () => mailboxClaims.claim(),
+      apiUrl: config.lineApiUrl,
     }),
     linkedin({
       syncSink: refreshingAfter(
