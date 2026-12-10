@@ -7,7 +7,7 @@
 
 ## Context
 
-macOS grants Accessibility and Screen Recording to an app by its code signature. It checks a process against the app responsible for it: an app that LaunchServices or launchd starts is responsible for itself, and a process another app starts is that app's.
+macOS grants Accessibility and Screen Recording to an app by its code signature. It checks each process against one app: a program that LaunchServices or launchd starts counts as its own app, and a process that another app starts counts as that app.
 
 The window helper was its own app, `Rome Computer Use.app`. The Mac app and `rome-node` each carried a copy, copied it to `~/.rome-computer-use`, and started it as a launch agent. That gave the person two Rome entries in System Settings, a background item that macOS listed under the signing certificate's personal name, a notification when it first ran, and a permission guide that a window call could open on the Mac with no context.
 
@@ -23,7 +23,7 @@ The window helper is a program inside the Rome Mac app, `Contents/MacOS/rome-com
 
 ## Alternatives
 
-- **Keep the helper as its own app, registered with `SMAppService`.** Rejected because a launchd process is responsible for itself, so its grants stay separate from Rome's, and macOS still lists a background item.
+- **Keep the helper as its own app, registered with `SMAppService`.** Rejected because macOS counts a launchd process as its own app, so its grants stay separate from Rome's, and macOS still lists a background item.
 - **Load the window code into the Electron main process.** Rejected because a crash or a slow capture would take the whole app with it, and the Swift code would need a Node binding.
 - **Start the remote-execution programs with responsibility disclaimed, so they do not get Rome's grants.** Rejected because those programs then lose Rome's Files and Folders, Automation and Local Network grants, which remote execution relies on.
 
