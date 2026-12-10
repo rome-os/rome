@@ -8,7 +8,7 @@ import type { ThreadContext } from "@rome-os/app-runtime";
 
 /** Why Rome refuses a message into a task chat, and what to do instead. */
 export const TASK_CHAT_SEND_REFUSAL =
-  "Only a task chat's own turns write in it: a message sent there from a routine, an app or another chat starts no turn, so its Concierge never hears of it and the guardian never reads it. To tell the guardian something at a later time, the task chat says so in its answer and the Concierge sets it, with `defer` once or a task's schedule again and again. A task chat that comes back to its own work later uses `defer`.";
+  "Only a task chat's own turns write in it: a message sent there from a routine, an app or another chat starts no turn, so its Concierge never hears of it and the guardian never reads it. To tell the guardian something at a later time, the task chat says so in its answer and the Concierge sets it, with `defer`, once or with `every` again and again, or a task's schedule for work. A task chat that comes back to its own work later uses `defer`.";
 
 /**
  * The dashboard chat a `system:send_message` call puts a message in, or null

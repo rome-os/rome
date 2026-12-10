@@ -23,7 +23,7 @@ import type { Routine, Trigger } from "./types.js";
 
 /** Why a task chat's routine keeps an action that names its chat. */
 export const TASK_CHAT_ROUTINE_ACTION_REFUSAL =
-  "A task chat's routine cannot change to an action that names no chat, such as system:summon. To tell the guardian something at a later time, the Concierge sets it, with `defer` once or a task's schedule again and again.";
+  "A task chat's routine cannot change to an action that names no chat, such as system:summon. To tell the guardian something at a later time, the Concierge sets it, with `defer`, once or with `every` again and again, or a task's schedule for work.";
 
 export type UpdateRoutineResult =
   | { status: "updated"; routine: Routine }
