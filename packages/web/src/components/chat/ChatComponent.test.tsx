@@ -17,6 +17,7 @@ import {
 import i18n from "@/i18n";
 import { ChatComponent, type ChatComponentProps, GREETING_ONLY_HOME_KEY } from "./ChatComponent";
 import * as chatModule from "./Chat" with { rstest: "importActual" };
+import type { DashboardIdentity } from "@rome/api-types";
 import type { ChatProps } from "./Chat";
 import type { MessageListProps } from "./MessageList";
 import { ToolTraceContext, type ToolTraceHost } from "@/pages/free/tool-trace";
@@ -214,6 +215,7 @@ function renderChatComponent(
     // Holds the Rome News feed back until it resolves.
     newsGate?: Promise<void>;
     settings?: Record<string, unknown>;
+    identity?: DashboardIdentity;
     // Answers `/api/concierge/session` once it resolves; a chat's messages 404 until then.
     conciergeCreated?: Promise<void>;
   },
@@ -233,6 +235,16 @@ function renderChatComponent(
     const url = String(input);
     if (url === "/api/settings") {
       return Response.json({ guardianName: "Ada", agentName: "Atlas", ...homeData?.settings });
+    }
+    if (url === "/api/auth/me") {
+      return Response.json(
+        homeData?.identity ?? {
+          kind: "guardian",
+          userId: "u1",
+          displayName: "Ada",
+          avatarUrl: null,
+        },
+      );
     }
     if (url === "/api/concierge/chats") {
       return Response.json({
@@ -688,6 +700,26 @@ describe("ChatComponent empty home", () => {
     const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(composer.value).toBe("Plan a trip");
     expect(document.activeElement).not.toBe(composer);
+  });
+
+  it("greets a signed-in member by their own name, not the guardian's", async () => {
+    renderChatComponent(
+      {},
+      {
+        sessions: [],
+        projects: [],
+        identity: {
+          kind: "visitor",
+          accountId: "acc-1",
+          email: "grace@example.com",
+          displayName: "Grace Hopper",
+          avatarUrl: null,
+        },
+      },
+    );
+
+    expect(await screen.findByText("Hi Grace,")).toBeTruthy();
+    expect(screen.queryByText("Hi Ada,")).toBeNull();
   });
 
   it("shows Rome News but not pinned chats, which live in the sidebar", async () => {

@@ -17,6 +17,7 @@ import { buildApp } from "../index.js";
 import { COOKIE_NAME, loginSecret, VISITOR_COOKIE_NAME } from "../../access/auth.js";
 import type { ApiConfig } from "../deps.js";
 import { guardianAuth, settings } from "../../db/schema.js";
+import { createIdentity, ROME_CLOUD_EMAIL_PLATFORM } from "../../identity/identity.js";
 import { buildTestDeps, createTestDb } from "../../test/helpers.js";
 
 const TEST_CONFIG: ApiConfig = { port: 0, host: "127.0.0.1" };
@@ -139,8 +140,22 @@ describe("/api/auth/me", () => {
       kind: "visitor",
       accountId: "acc-1",
       email: "friend@example.com",
+      displayName: null,
       avatarUrl: null,
     });
+  });
+
+  it("reports the name of the person who holds a visitor's email", async () => {
+    await createIdentity(testDb.db).createPerson({
+      name: "Grace Hopper",
+      accounts: [{ platform: ROME_CLOUD_EMAIL_PLATFORM, accountId: "friend@example.com" }],
+    });
+
+    const body = await meRequest({
+      cookies: [visitorCookie("acc-1", "friend@example.com")],
+      allowedEmails: ["friend@example.com"],
+    });
+    expect(body).toMatchObject({ kind: "visitor", displayName: "Grace Hopper" });
   });
 
   it("treats a visitor without dashboard access as anonymous", async () => {
