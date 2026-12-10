@@ -420,7 +420,7 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("lists Discord once, with the own bot's state, search and Reconnect folded in", async () => {
+  it("lists Rome's Discord bot and an own bot as two tiles, each with its own state", async () => {
     const setup = { cid: "cid-1", state: { status: "awaiting-input", form: { fields: [] } } };
     const fetch = rs
       .spyOn(globalThis, "fetch")
@@ -435,15 +435,8 @@ describe("ConnectionsSection — Connected and Add", () => {
       }),
     ]);
 
-    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
-    expect(
-      within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "discord bot" },
-    });
-    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
+    expect(namesIn(attentionList())).toEqual(["Open Discord bot"]);
+    expect(namesIn(addList())).toEqual(["Connect Discord"]);
 
     fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }));
 

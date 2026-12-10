@@ -19,7 +19,7 @@
  * Working label with an amber dot and the reason as a tooltip, since the
  * platform still accepts its grant and recovery may happen automatically.
  *
- * Mapping over the slot states of the card and the accounts folded under it:
+ * Mapping over the slot states of the card:
  *   any slot broken                        → amber dot, "Broken"
  *   working, but no account known          → amber dot, "Broken"
  *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
@@ -31,7 +31,7 @@
  */
 
 import { cn } from "@/lib/utils";
-import { cardAccounts, type ConnectionCard } from "@/lib/connection-cards";
+import type { ConnectionCard } from "@/lib/connection-cards";
 import { AlertTriangle } from "lucide-react";
 
 type DotTone = "success" | "attention" | "muted";
@@ -47,9 +47,7 @@ export interface ConnectionStatus {
 
 /** Maps a card's slot states onto the dot+text status vocabulary. */
 export function connectionStatus(card: ConnectionCard): ConnectionStatus {
-  // A card speaks for the accounts folded under it too (Discord's own bots).
-  const accounts = cardAccounts(card);
-  const states = new Set(accounts.flatMap((account) => account.slots.map((slot) => slot.state)));
+  const states = new Set(card.slots.map((slot) => slot.state));
   // A broken connection surfaces even when a sibling slot still works, since
   // it needs the guardian's attention more than "1 of 2 works".
   if (states.has("broken")) {
@@ -61,7 +59,7 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
   }
   // Access works, but the channel never learned which account it is, so it
   // is not active: nothing reaches it and nothing goes out.
-  if (accounts.some((account) => account.accountUnknown)) {
+  if (card.accountUnknown) {
     return {
       label: "Broken",
       tone: "attention",
@@ -90,7 +88,7 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
       title: "Rome's GitHub App asks for new permissions. Approve them on GitHub.",
     };
   }
-  const degradation = accounts.find((account) => account.degradation)?.degradation;
+  const degradation = card.degradation;
   if (degradation) {
     const retry = degradation.retryAt ? ` Automatic retry at ${degradation.retryAt}.` : "";
     return {

@@ -221,7 +221,7 @@ it("opens github_app's own route, where connecting it returns, at the one GitHub
   expect(locations.at(-1)).toBe("/settings/connections/github");
 });
 
-it("opens an own Discord bot's route at the one Discord card", async () => {
+it("opens an own Discord bot at its own route", async () => {
   mockApi([
     connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
     connection({
@@ -255,9 +255,9 @@ it("opens an own Discord bot's route at the one Discord card", async () => {
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByRole("button", { name: "Connect your own Discord bot" })).toBeTruthy();
-  expect(screen.getByText("Mochi")).toBeTruthy();
-  expect(locations.at(-1)).toBe("/settings/connections/discord_app");
+  expect(await screen.findByText("Mochi")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Link Discord" })).toBeNull();
+  expect(locations.at(-1)).toBe("/settings/connections/discord");
 });
 
 describe("ConnectionDetailPage — load failure", () => {

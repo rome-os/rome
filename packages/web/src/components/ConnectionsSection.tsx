@@ -106,7 +106,7 @@ export function ConnectionsSection({
       : null;
     return bullet ? t(bullet.key, bullet.params) : "";
   };
-  // A card's name includes the accounts folded under it ("Discord bot").
+  // A card's name includes the connection folded under it.
   const matches = (card: ConnectionCard, withDescription: boolean) =>
     !needle ||
     `${cardAccounts(card)
@@ -252,8 +252,7 @@ export function ConnectionsSection({
       (card.accountUnknown && card.slots.length === 1 && card.slots[0]!.state === "working"
         ? card.slots[0]
         : undefined);
-    // The account to give access again, the card's own or one folded under
-    // it (an own Discord bot).
+    // The account to give access again.
     const account =
       // A service the host cannot offer opens its detail, which says why.
       "route" in row && row.service !== "shopify" && row.connect?.available !== false
