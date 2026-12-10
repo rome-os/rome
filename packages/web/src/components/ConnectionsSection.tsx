@@ -535,7 +535,8 @@ function MoreServices({
   const panelId = useId();
   const label = t("connections.composioServices.more");
   return (
-    <div className="flex flex-col gap-2">
+    // Set apart from Rome's own tiles above, as one list from the next.
+    <div className="mt-3 flex flex-col gap-2">
       {onToggle ? (
         <Button
           type="button"
@@ -545,8 +546,9 @@ function MoreServices({
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           onClick={onToggle}
-          // Expanded is not selected here, so it keeps the closed row's look.
-          className="w-full text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted"
+          // Lined up with the tiles, with no fill: the row reads as a heading
+          // that opens, and open is not a selected state.
+          className="w-full px-0 text-muted-foreground hover:bg-transparent hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground dark:hover:bg-transparent"
         >
           {label}
           <ChevronDown
