@@ -661,6 +661,16 @@ describe("rome-node web server", () => {
       result: { actions: [], computerUse: false },
     });
     expect(mock.getConnections()).toBe(connections);
+    const computerUseOff = await fetch(running.url + "/api/host/computer-use", {
+      method: "POST",
+      headers: { cookie, "x-forwarded-for": "192.0.2.1", "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(computerUseOff.status).toBe(200);
+    expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+      executionEnabled: false,
+      computerUseEnabled: false,
+    });
     const headers = {
       cookie,
       forwarded: 'for=127.0.0.1;proto=http, for="[::1]:123"',

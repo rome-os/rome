@@ -687,13 +687,18 @@ export class HostController {
     return this.enqueue(async () => {
       if (this.disposed) return this.snapshot();
       const computerUseSupported = hasComputerUseHelper();
-      if (setting === "computerUseEnabled" && !computerUseSupported) {
+      if (setting === "computerUseEnabled" && enabled && !computerUseSupported) {
         throw new ControllerInputError(
           "Computer Use requires the Rome Computer Use helper on macOS.",
         );
       }
       const state = readHostConfig(this.configPath);
-      if (!state.diagnostic && state[setting] === enabled) {
+      // Record an explicit off so a later execution change cannot grant window access.
+      const alreadySet =
+        setting === "computerUseEnabled" && !enabled
+          ? state.fields.computerUseEnabled === false
+          : state[setting] === enabled;
+      if (!state.diagnostic && alreadySet) {
         await this.refreshSwitch?.();
         return this.snapshot();
       }

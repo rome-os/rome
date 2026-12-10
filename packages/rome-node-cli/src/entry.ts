@@ -263,7 +263,7 @@ async function main(): Promise<void> {
       throw new Error("Usage: rome-node computer-use [on|off|setup]");
     }
     const { hasComputerUseHelper } = await import("./device-switch.js");
-    if (!hasComputerUseHelper()) {
+    if (mode !== "off" && !hasComputerUseHelper()) {
       const message = "Computer Use requires the Rome Computer Use helper on macOS.";
       if (mode !== undefined) throw new Error(message);
       process.stdout.write(message + "\n");
