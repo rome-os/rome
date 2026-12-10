@@ -171,23 +171,23 @@
     "signOutError": "退出登录失败，请重试。"
   },
   "thisComputer": {
-    "label": "电脑操作",
+    "label": "让 Rome 使用这台 Mac",
     "grantAccess": "去授权",
     "status": {
       "connected": "已连接",
       "connecting": "正在连接…",
       "offline": "未连接",
-      "disabled": "电脑操作已关闭"
+      "disabled": "已关闭"
     },
     "tooltip": {
-      "connected": "Rome 可以操作这台电脑",
+      "connected": "Rome 可以使用这台 Mac",
       "connecting": "正在连接…",
-      "offline": "Rome 暂时无法连接这台电脑",
-      "disabled": "Rome 不能操作这台电脑",
+      "offline": "Rome 暂时连不上这台 Mac",
+      "disabled": "Rome 不能使用这台 Mac",
       "limited": {
-        "connected": "已连接 · 电脑操作已关闭",
-        "connecting": "正在连接… · 电脑操作已关闭",
-        "offline": "离线 · 电脑操作已关闭"
+        "connected": "已连接 · 已关闭",
+        "connecting": "正在连接… · 已关闭",
+        "offline": "离线 · 已关闭"
       }
     }
   },

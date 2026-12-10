@@ -24,13 +24,13 @@ function sameTarget(a: RuntimeTarget, b: RuntimeTarget): boolean {
 function deviceLine(device: DeviceStatus): string | null {
   switch (device.state) {
     case "connected":
-      return `This Mac is connected as ${device.name}. Your Rome can run programs on it.`;
+      return `Rome can use this Mac. Connected as ${device.name}.`;
     case "connecting":
       return "Connecting this Mac…";
     case "offline":
       return "This Mac is not connected.";
     case "disabled":
-      return "Rome can't use this Mac. Turn it on in your Rome under Settings → Devices.";
+      return "Rome cannot use this Mac. Turn on Let Rome use this Mac in your Rome's account menu.";
     case "off":
       return null;
   }

@@ -12,7 +12,6 @@ import {
   handleFromInstance,
   handleTrusted,
   isInstanceSender,
-  isOnboardingSender,
   isTrustedSender,
 } from "./ipc-trust";
 import type { AppShims } from "./app-shims";
@@ -22,7 +21,9 @@ import type { QuickStart } from "./quick-start";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import { notificationsEnabled } from "./notifications";
+import type { DesktopLocale } from "./locale";
 import type { RuntimeStatus } from "./runtime/provider";
+import { thisMacMessages } from "./this-mac-messages";
 import type { RuntimeController } from "./runtime/controller";
 import { pickFolder } from "./pick-folder";
 import { legacyRuntimeDir } from "./runtime/legacy";
@@ -37,7 +38,8 @@ interface IpcHandlerOptions {
   openSettingsWindow: () => void;
   openAuditWindow: () => void;
   cloudAccount: CloudAccount;
-  welcomeSignedIn?(): void;
+  /** The app's language, for the dialogs main shows. */
+  locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
   /** This computer as a device of the signed-in account. */
@@ -186,11 +188,12 @@ export function registerIpcHandlers(
       // A page that could ask again while on or while a prompt is open could wear the person down.
       if (readDeviceEnabled() || enablePrompt) return options.device.status();
       const window = BrowserWindow.fromWebContents(event.sender);
+      const words = thisMacMessages[options.locale?.() ?? "en"].enablePrompt;
       const prompt: MessageBoxOptions = {
         type: "question",
-        message: "Turn on Computer use?",
-        detail: "Rome will be able to run programs and read or change files on this computer.",
-        buttons: ["Cancel", "Turn On"],
+        message: words.message,
+        detail: words.detail,
+        buttons: [words.cancel, words.confirm],
         defaultId: 0,
         cancelId: 0,
       };
@@ -279,15 +282,15 @@ export function registerIpcHandlers(
   }
 
   let signInAttempt = 0;
-  handleTrusted("cloud:signIn", async (event) => {
-    // Browser approval can outlive the welcome frame and be superseded before it returns.
-    const fromWelcome = isOnboardingSender(event);
+  handleTrusted("cloud:signIn", async () => {
+    // Browser approval can be superseded before it returns.
     const attempt = ++signInAttempt;
     await cloudAccount.signIn();
     if (attempt !== signInAttempt) return cloudState();
-    if (fromWelcome) options.welcomeSignedIn?.();
     void options.device.start();
-    if (fromWelcome) void runtime.ensureReady();
+    // Signed in from the Settings window too, the main window moves on to the
+    // next step of the guide.
+    void runtime.ensureReady();
     return cloudState();
   });
 

@@ -171,23 +171,23 @@
     "signOutError": "Couldn't log out. Please try again."
   },
   "thisComputer": {
-    "label": "Computer use",
+    "label": "Let Rome use this Mac",
     "grantAccess": "Grant access",
     "status": {
       "connected": "Connected",
       "connecting": "Connecting…",
       "offline": "Not connected",
-      "disabled": "Computer use off"
+      "disabled": "Off"
     },
     "tooltip": {
-      "connected": "Rome can use this computer",
+      "connected": "Rome can use this Mac",
       "connecting": "Connecting…",
-      "offline": "Rome can't reach this computer right now",
-      "disabled": "Rome can't use this computer",
+      "offline": "Rome cannot reach this Mac right now",
+      "disabled": "Rome cannot use this Mac",
       "limited": {
-        "connected": "Connected · Computer use off",
-        "connecting": "Connecting… · Computer use off",
-        "offline": "Offline · Computer use off"
+        "connected": "Connected · Off",
+        "connecting": "Connecting… · Off",
+        "offline": "Offline · Off"
       }
     }
   },

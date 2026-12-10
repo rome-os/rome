@@ -1,32 +1,62 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 
 import { RomeLogo } from "@/components/RomeLogo";
-import { Button } from "@/components/ui/button";
-import { romeApi, type RuntimeStatus } from "@/lib/rome-api";
-import { MacSetup } from "@/pages/onboarding/MacSetup";
-import { RemoteWelcome } from "@/pages/RemoteWelcome";
+import { romeApi, type RuntimeStatus, type RuntimeView } from "@/lib/rome-api";
+import { GuideShell, type StepId, type StepView } from "@/pages/guide/GuideShell";
+import { type GuideMessages, guideMessages } from "@/pages/guide/guide-messages";
+import { StatusCard, viewOf } from "@/pages/guide/StatusCard";
+import { ThisMacStep } from "@/pages/guide/ThisMacStep";
+import { useDesktopLocale } from "@/pages/guide/use-desktop-locale";
+
+// Most launches connect in well under a second. Until then the window shows
+// nothing, so a quick start never flashes a "Connecting" page.
+const QUIET_MS = 1000;
+const LAUNCH_VIEWS: RuntimeView[] = ["connecting", "ready", "unreachable", "failed"];
+
+function isQuiet(status: RuntimeStatus): boolean {
+  return viewOf(status) === "connecting" || (status.phase === "ready" && !status.macSetup);
+}
+
+function stepsFor(status: RuntimeStatus, t: GuideMessages): StepView[] {
+  const view = viewOf(status);
+  const current: StepId = status.macSetup
+    ? "mac"
+    : view === "sign_in" ||
+        view === "sign_in_ended" ||
+        (view === "connecting" && !status.instanceName)
+      ? "signIn"
+      : "rome";
+  const order: StepId[] = ["signIn", "rome", "mac"];
+  const at = order.indexOf(current);
+  const romeKnown = !!status.instanceName && at >= 1 && view !== "choose" && view !== "no_rome";
+  return order.map((id, index) => ({
+    id,
+    label: id === "rome" && romeKnown && status.instanceName ? status.instanceName : t.steps[id],
+    state: index < at ? "done" : index === at ? "current" : "todo",
+  }));
+}
 
 /**
- * The main window's page until the Rome it opens is ready. Main drives the
- * state; once it reports ready, the window moves on to the Rome itself.
+ * The main window's page until the Rome it opens is ready: the sign-in guide
+ * on a first run, and on later launches nothing unless the Rome is slow or
+ * cannot be reached. Main drives the status; once it reports ready, the
+ * window moves on to the Rome itself.
  */
 export function OnboardingPage() {
+  const locale = useDesktopLocale();
+  const t = guideMessages[locale];
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
+  const [shown, setShown] = useState<RuntimeStatus | null>(null);
+  const [mode, setMode] = useState<"launch" | "guide" | null>(null);
+  const [legacyDir, setLegacyDir] = useState<string | null>(null);
   const startupRequested = useRef(false);
 
   useEffect(() => {
     let receivedStatus = false;
-    let redirect: number | undefined;
     const off = romeApi.on("runtime:status", (next) => {
       receivedStatus = true;
       setStatus(next);
-      window.clearTimeout(redirect);
-      if (next.phase === "ready" && !next.macSetup) {
-        redirect = window.setTimeout(() => {
-          window.location.href = next.dashboardUrl;
-        }, 600);
-      }
+      if (next.phase === "ready" && !next.macSetup) window.location.href = next.dashboardUrl;
     });
 
     (async () => {
@@ -39,48 +69,82 @@ export function OnboardingPage() {
       }
     })().catch(console.error);
 
-    return () => {
-      receivedStatus = true;
-      window.clearTimeout(redirect);
-      off();
-    };
+    romeApi.cloud
+      .getState()
+      .then((cloud) => setLegacyDir(cloud.legacyRuntimeDir))
+      .catch(console.error);
+
+    return off;
   }, []);
 
-  if (!status) {
+  // A later launch is one that starts on a Rome it already knows. It stays
+  // without steps until it needs the person for more than a retry.
+  useEffect(() => {
+    if (!status) return;
+    const launchLike = LAUNCH_VIEWS.includes(viewOf(status)) && !status.macSetup;
+    setMode((mode) => {
+      if (mode === null) return launchLike && status.instanceName ? "launch" : "guide";
+      return mode === "launch" && !launchLike ? "guide" : mode;
+    });
+  }, [status]);
+
+  // Connecting stays off screen for its first second; the last screen holds.
+  useEffect(() => {
+    if (!status) return;
+    if (!isQuiet(status)) {
+      setShown(status);
+      return;
+    }
+    const timer = window.setTimeout(() => setShown(status), QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  const drag = <div className="app-drag fixed inset-x-0 top-0 z-40 h-11" aria-hidden="true" />;
+
+  if (!shown || !mode) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background text-muted-foreground">
-        <Loader2 className="size-5 animate-spin" />
+      <div
+        className={
+          mode === "guide" ? "h-screen bg-muted dark:bg-background" : "h-screen bg-background"
+        }
+      >
+        {drag}
       </div>
     );
   }
 
-  if (status.macSetup && romeApi.macPermissions) return <MacSetup api={romeApi.macPermissions} />;
+  if (mode === "launch" && isQuiet(shown)) {
+    return (
+      <div className="grid h-screen place-items-center bg-background">
+        {drag}
+        <RomeLogo className="size-9 text-muted-foreground/40" />
+      </div>
+    );
+  }
+
+  if (mode === "launch") {
+    return (
+      <GuideShell locale={locale}>
+        <StatusCard status={shown} locale={locale} />
+      </GuideShell>
+    );
+  }
+
+  if (shown.macSetup && shown.phase === "ready" && romeApi.macPermissions) {
+    return (
+      <GuideShell locale={locale} steps={stepsFor(shown, t)} wide>
+        <ThisMacStep api={romeApi.macPermissions} locale={locale} />
+      </GuideShell>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <div className="app-drag fixed inset-x-0 top-0 z-50 h-10" aria-hidden="true" />
-      <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-6 pb-8 pt-12">
-        <header className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <RomeLogo className="size-5" />
-            <span className="text-sm font-semibold tracking-tight">Rome</span>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="app-no-drag"
-            onClick={() => {
-              romeApi.settings.openWindow().catch(console.error);
-            }}
-          >
-            Settings
-          </Button>
-        </header>
-
-        <main className="flex flex-1 flex-col justify-center gap-8 py-10">
-          <RemoteWelcome status={status} />
-        </main>
-      </div>
-    </div>
+    <GuideShell
+      locale={locale}
+      steps={stepsFor(shown, t)}
+      footnote={legacyDir && viewOf(shown) === "sign_in" ? t.legacy(legacyDir) : undefined}
+    >
+      <StatusCard status={shown} locale={locale} />
+    </GuideShell>
   );
 }

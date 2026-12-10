@@ -15,7 +15,7 @@
 | Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
 | Covering window | A window of another process, a system dialog included, that lies above the session's window and overlaps it. Not yet true. |
-| Device switch | The Mac app's **Computer use** setting. Rome Node hosts offer no window control; their **Allow remote execution** setting (`rome-node execution`) covers commands and files. |
+| Device switch | The Mac app's **Let Rome use this Mac** setting. Rome Node hosts offer no window control; their **Allow remote execution** setting (`rome-node execution`) covers commands and files. |
 | macOS permissions | Accessibility and Screen Recording grants for the Rome Mac app. Its helper runs as the app's child and uses them. |
 | Helper | The native program inside the Mac app that reads windows and sends input, `Contents/MacOS/rome-computer-use`. |
 | Stop Sharing | The macOS control that stops the helper's captures and hides the indicator. Calls and sessions go on. |
@@ -61,7 +61,7 @@
 - **Window sessions stay scoped to one window instead of the whole desktop.** Global surfaces such as the Dock, menu bar extras, Spotlight and Notification Center stay out of reach. Agents open or switch apps through remote execution.
 
 - **The helper runs inside the Mac app as its child.** The app starts it on the first window call with a socket on descriptor 3, and the helper serves that one connection. It exits when the app closes the connection, three minutes after the last session. See [the ADR](../adrs/computer-use-runs-inside-the-mac-app.md).
-- **The person grants access in the Mac app.** The account menu's Computer use switch turns into **Grant access** while a grant is missing and opens the permission guide. A window call refuses instead of opening anything on the Mac.
+- **The person grants access in the Mac app.** The account menu's **Let Rome use this Mac** switch turns into **Grant access** while a grant is missing and opens the permission guide. A window call refuses instead of opening anything on the Mac.
 - **A new helper sees a new Screen Recording grant.** A helper that misses a grant that a fresh check sees exits with `restart_required`, and the next call starts another.
 
 ### Decided against

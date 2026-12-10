@@ -111,9 +111,12 @@ async function bootstrap() {
       savedTarget,
       writeTarget: (target) => {
         writeRuntimeTarget(target);
+        // A different Rome brings its own language. The first pick keeps the one
+        // chosen on the welcome page.
         if (
-          target.instance?.id !== savedTarget.instance?.id ||
-          target.instance?.origin !== savedTarget.instance?.origin
+          savedTarget.instance &&
+          (target.instance?.id !== savedTarget.instance.id ||
+            target.instance?.origin !== savedTarget.instance.origin)
         )
           locale.setAppPreference(null);
         savedTarget = target;
@@ -293,7 +296,7 @@ async function bootstrap() {
       openSettingsWindow: () => createSettingsWindow(),
       openAuditWindow,
       cloudAccount,
-      welcomeSignedIn: macOnboarding.signedInFromWelcome,
+      locale: locale.resolve,
       onboardingStatus: macOnboarding.status,
       signOut: async () => {
         cloudAccount.cancelSignIn();

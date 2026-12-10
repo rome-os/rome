@@ -30,7 +30,7 @@ import { ONBOARDING_HTML } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
 import type { Runtime } from "./runtime/runtime";
 
-it("opens setup when a relaunched window already has a ready Rome and pending setup", async () => {
+it("opens This Mac when a relaunched window already has a ready Rome on an unfinished Mac", async () => {
   const data = new Map<string, string>();
   const settings = {
     read: (key: string) => data.get(key) ?? null,
@@ -46,12 +46,14 @@ it("opens setup when a relaunched window already has a ready Rome and pending se
   const open = () =>
     createMainWindow(runtime, { macSetupDue: createMacOnboarding("darwin", settings).isDue });
 
-  // A signed-in upgrade already has a ready runtime and no setup intent.
+  // A Mac that finished the step opens the Rome directly.
+  settings.write("onboarding.thisMac", "done");
   await open();
   expect(navigation.loadURL).toHaveBeenCalledExactlyOnceWith(dashboardUrl);
   expect(navigation.loadFile).not.toHaveBeenCalled();
 
-  createMacOnboarding("darwin", settings).signedInFromWelcome();
+  // A Rome Cloud sign-out, or an upgrade from a build without the step, brings it back.
+  createMacOnboarding("darwin", settings).signedOut();
   await open();
   expect(navigation.loadFile).toHaveBeenCalledExactlyOnceWith(ONBOARDING_HTML);
   expect(navigation.loadURL).toHaveBeenCalledTimes(1);
