@@ -127,10 +127,10 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
     let error: string | undefined;
     for (;;) {
       const answers = await interact.prompt({
-        links: [{ label: "Open LINE Official Account Manager", url: "https://manager.line.biz/" }],
         steps: [
           {
             text: "In LINE Official Account Manager, open Settings › Messaging API and enable it.",
+            link: { label: "LINE Official Account Manager", url: "https://manager.line.biz/" },
           },
           { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
           {

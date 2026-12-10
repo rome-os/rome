@@ -271,7 +271,12 @@ describe("TileConnect", () => {
     fakeSetups({
       status: "awaiting-input",
       form: {
-        steps: [{ text: "Enable the Messaging API." }],
+        steps: [
+          {
+            text: "Open the Manager and enable the Messaging API.",
+            link: { label: "the Manager", url: "https://manager.line.biz/" },
+          },
+        ],
         stepsNeeded: true,
         fields: [{ name: "channelId", label: "Channel ID", secret: false }],
       },
@@ -281,7 +286,11 @@ describe("TileConnect", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect LINE" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Connect LINE" });
-    expect(within(dialog).getByText("Enable the Messaging API.")).toBeTruthy();
+    const step = within(dialog).getByRole("listitem");
+    expect(step.textContent).toBe("Open the Manager and enable the Messaging API.");
+    expect(within(step).getByRole("link", { name: "the Manager" }).getAttribute("href")).toBe(
+      "https://manager.line.biz/",
+    );
   });
 
   it("shows a QR code with its one line, and cancels from the dialog", async () => {

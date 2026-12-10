@@ -52,6 +52,9 @@ export interface SetupViewLink {
 export interface SetupViewStep {
   text: string;
   done?: boolean;
+  /** A page the step is taken on. Where `text` contains the link's label, that
+   *  part of the text is the link; otherwise the link follows the text. */
+  link?: SetupViewLink;
 }
 
 /** A prompt's form — the instructional preamble plus the fields to collect. The

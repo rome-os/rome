@@ -402,7 +402,7 @@ function StepList({ steps }: { steps?: SetupViewStep[] }): ReactElement | null {
     <ol className="list-inside list-decimal space-y-1 text-aux text-muted-foreground">
       {steps.map((step, i) => (
         <li key={i} className={step.done ? "line-through opacity-60" : undefined}>
-          {step.text}
+          <StepText step={step} />
         </li>
       ))}
     </ol>
@@ -410,6 +410,26 @@ function StepList({ steps }: { steps?: SetupViewStep[] }): ReactElement | null {
 }
 
 const SETUP_LINK_CLASS = "text-info-fg underline underline-offset-2";
+
+/** A step's text, with its link set in the text where the text names it. */
+function StepText({ step }: { step: SetupViewStep }): ReactElement {
+  const { text, link } = step;
+  if (!link) return <>{text}</>;
+  const at = text.indexOf(link.label);
+  if (at < 0)
+    return (
+      <>
+        {text} <SetupLink link={link} />
+      </>
+    );
+  return (
+    <>
+      {text.slice(0, at)}
+      <SetupLink link={link} />
+      {text.slice(at + link.label.length)}
+    </>
+  );
+}
 
 /**
  * Labeled links — shared by presented views and prompt-form preambles.
@@ -431,17 +451,27 @@ function LinkList({ links }: { links?: SetupViewLink[] }): ReactElement | null {
     <ul className="space-y-1 text-aux">
       {links.map((link) => (
         <li key={link.url}>
-          {keepInApp && isInternalHref(link.url) ? (
-            <Link to={toInternalPath(link.url)} className={SETUP_LINK_CLASS}>
-              {link.label}
-            </Link>
-          ) : (
-            <a href={link.url} target="_blank" rel="noreferrer" className={SETUP_LINK_CLASS}>
-              {link.label}
-            </a>
-          )}
+          <SetupLink link={link} keepInApp={keepInApp} />
         </li>
       ))}
     </ul>
+  );
+}
+
+function SetupLink({
+  link,
+  keepInApp = isElectronShell(),
+}: {
+  link: SetupViewLink;
+  keepInApp?: boolean;
+}): ReactElement {
+  return keepInApp && isInternalHref(link.url) ? (
+    <Link to={toInternalPath(link.url)} className={SETUP_LINK_CLASS}>
+      {link.label}
+    </Link>
+  ) : (
+    <a href={link.url} target="_blank" rel="noreferrer" className={SETUP_LINK_CLASS}>
+      {link.label}
+    </a>
   );
 }
