@@ -249,6 +249,13 @@
     "stalledBody": "更新开始后 Rome 尚未恢复。它可能仍会自行完成——请稍后刷新本页面。",
     "dismiss": "关闭"
   },
+  "newerFrontend": {
+    "updated": "{{name}} 已更新到 {{version}}。",
+    "updatedNoVersion": "{{name}} 已更新。",
+    "useLatest": "重新加载即可使用最新版本。",
+    "reload": "重新加载",
+    "dismiss": "关闭"
+  },
   "theme": {
     "switchToLight": "切换到浅色主题",
     "switchToDark": "切换到深色主题"

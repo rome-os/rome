@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom";
 import { useVoiceInputInfo } from "@/hooks/use-voice-input-info";
 import { shellAllowsMicrophone } from "@/lib/electron-shell";
+import { useHoldReload } from "@/lib/reload-holds";
 import {
   type Dictation,
   type DictationDeps,
@@ -110,6 +111,8 @@ export function useVoiceInput({
 }) {
   const info = useVoiceInputInfo();
   const [state, setState] = useState<VoiceInputState>("idle");
+  // A newer Rome does not reload the page while the guardian is dictating.
+  useHoldReload(state !== "idle");
   const [preview, setPreview] = useState<VoiceInputPreview | null>(null);
   const previewRef = useRef(preview);
   previewRef.current = preview;

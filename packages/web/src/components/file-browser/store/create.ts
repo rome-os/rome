@@ -7,6 +7,7 @@ import {
   replaceTreeNodeChildren,
 } from "@/lib/file-browser-tree";
 import { getSuccessfulFileSaveBaselineUpdate } from "@/lib/file-save-baseline";
+import { holdReload } from "@/lib/reload-holds";
 import {
   createFileSaveRequestBody,
   fitsKeepaliveFileSavePayload,
@@ -478,6 +479,9 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
           const fileSlice = get().file;
           const saveSequence = ++fileSlice._nextSaveSequence;
           fileSlice.rememberSelfOriginatedWatchWrite(path);
+          // Every save, manual, automatic or flushed as the editor loses focus:
+          // a newer Rome must not reload over it.
+          const releaseReload = holdReload();
           try {
             const response = await fetch(`${apiBasePath}/file`, {
               body: JSON.stringify({ commit, content: contentToSave, path }),
@@ -512,6 +516,8 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
               return { aborted: true, success: false };
             }
             return { error: config.t("status.networkError"), success: false };
+          } finally {
+            releaseReload();
           }
         },
 
@@ -852,6 +858,9 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
               },
             },
           }));
+          // Held by the upload, not the view: it goes on when the guardian leaves
+          // this page, and a newer Rome must not reload over it.
+          const releaseReload = holdReload();
           try {
             const formData = new FormData();
             formData.append("path", target);
@@ -923,6 +932,7 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
           } catch {
             toast.error(config.t("status.networkError"));
           } finally {
+            releaseReload();
             set((s) => ({ ui: { ...s.ui, uploadProgress: null } }));
           }
         },

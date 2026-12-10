@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NewerFrontendBanner } from "../components/newer-frontend-banner";
 import { UpgradeCountdownBanner } from "../components/upgrade-countdown-banner";
 import { endCall } from "@/lib/voice-conversation/call";
 import {
@@ -541,6 +542,15 @@ export function RomeShellLayout() {
           conciergeHeader
             ? "top-[calc(var(--rome-chat-top,0px)+var(--rome-concierge-header-offset)+0.5rem)]"
             : "max-md:hidden md:top-[calc(var(--rome-chat-top,0px)+0.75rem)]"
+        }
+      />
+      {/* A newer Rome, in the same spot, under the phone's header elsewhere. */}
+      <NewerFrontendBanner
+        suppressed={upgradeBannerUp}
+        className={
+          conciergeHeader
+            ? "top-[calc(var(--rome-chat-top,0px)+var(--rome-concierge-header-offset)+0.5rem)]"
+            : "top-[calc(var(--rome-mobile-header-height)+0.5rem)] md:top-[calc(var(--rome-chat-top,0px)+0.75rem)]"
         }
       />
     </div>

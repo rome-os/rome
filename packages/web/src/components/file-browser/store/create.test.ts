@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
+import { isReloadHeld } from "@/lib/reload-holds";
 import { createFileBrowserStore } from "./create";
 
 rs.mock("sonner", () => ({ toast: { success: rs.fn(), error: rs.fn() } }));
@@ -189,6 +190,16 @@ describe("file-browser upload progress", () => {
     expect(store.getState().ui.uploadProgress).toBeNull();
   });
 
+  it("holds a newer Rome's reload off until the upload ends, wherever the guardian goes", async () => {
+    const store = createTestStore();
+    rs.spyOn(store.getState().tree, "loadRoot").mockResolvedValue([]);
+    const pending = store.getState().ui.uploadFiles(entries);
+    expect(isReloadHeld()).toBe(true);
+    MockUploadRequest.instances[0].respond(200, { message: "Uploaded" });
+    await pending;
+    expect(isReloadHeld()).toBe(false);
+  });
+
   it("keeps unknown totals indeterminate and finishes when the request body is sent", async () => {
     const store = createTestStore();
     const loadRoot = rs.spyOn(store.getState().tree, "loadRoot").mockResolvedValue([]);
@@ -275,5 +286,35 @@ describe("file-browser upload progress", () => {
     await store.getState().ui.uploadFiles(entries);
     expect(MockUploadRequest.instances).toHaveLength(0);
     expect(store.getState().ui.uploadProgress).toBeNull();
+  });
+});
+
+describe("file-browser saves", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
+  it("hold a newer Rome's reload off until the write ends, however the save started", async () => {
+    const store = createTestStore();
+    let answer!: (response: Response) => void;
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    );
+
+    const written = store.getState().file.writeFileContent({
+      commit: false,
+      contentToSave: "draft",
+      path: "/projects/current/a.md",
+    });
+    expect(isReloadHeld()).toBe(true);
+    answer(Response.json({ message: "Saved" }));
+    await written;
+    expect(isReloadHeld()).toBe(false);
   });
 });

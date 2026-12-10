@@ -198,6 +198,12 @@ const editedBeforeLoad = new Map<string, Partial<ChatDraft>>();
 // Drafts removed before the first read, which it must not bring back.
 let removedBeforeLoad: Set<string> | "all" = new Set();
 let db: Promise<IDBDatabase | null> | null = null;
+// Writes queued and not landed yet: a reload now loses what they carry.
+let pendingWrites = 0;
+// IndexedDB did not open, so no draft here outlives the page.
+let storeMissing = false;
+// Drafts whose last write failed, as on a full store: only memory holds them.
+const failedKeys = new Set<string>();
 // Writes go one after another, after the first read.
 let writes: Promise<unknown> = Promise.resolve();
 // Tells the other tabs which drafts changed, so none keeps a stale copy.
@@ -272,19 +278,30 @@ function enqueue(
   keys: string[] | "all",
   onFail?: () => void,
 ) {
+  pendingWrites += 1;
   writes = writes.then(async () => {
-    const opened = await openDb();
-    if (!opened) return;
     try {
-      await write(opened);
-    } catch {
-      // A full or broken store must not break typing.
-      onFail?.();
-      return;
+      const opened = await openDb();
+      if (!opened) {
+        storeMissing = true;
+        return;
+      }
+      try {
+        await write(opened);
+      } catch {
+        // A full or broken store must not break typing.
+        for (const key of keys === "all" ? drafts.keys() : keys) failedKeys.add(key);
+        onFail?.();
+        return;
+      }
+      if (keys === "all") failedKeys.clear();
+      else for (const key of keys) failedKeys.delete(key);
+      if (keys === "all") clearLegacy();
+      else for (const key of keys) clearLegacyRecord(key);
+      channel?.postMessage({ keys });
+    } finally {
+      pendingWrites -= 1;
     }
-    if (keys === "all") clearLegacy();
-    else for (const key of keys) clearLegacyRecord(key);
-    channel?.postMessage({ keys });
   });
 }
 
@@ -430,6 +447,21 @@ function persist(key: string) {
       for (const { id } of add) if (storedFiles.get(id)?.draft === key) storedFiles.delete(id);
     },
   );
+}
+
+/**
+ * Whether a reload would lose part of a draft: a write has not landed yet,
+ * IndexedDB did not open or has not been read yet, the draft's last write
+ * failed, or it holds a file past the storage limits.
+ */
+export function holdsUnsavedDrafts(): boolean {
+  if (pendingWrites > 0) return true;
+  for (const [key, { draft }] of drafts) {
+    const onlyInMemory = storeMissing || !loaded || failedKeys.has(key);
+    if (onlyInMemory && !isEmpty(draft)) return true;
+    if (draft.uploads.some((upload) => !storedFiles.has(upload.id))) return true;
+  }
+  return false;
 }
 
 /**
@@ -816,6 +848,8 @@ export function forgetChatDraftsForTests() {
   db = null;
   drafts.clear();
   storedFiles.clear();
+  storeMissing = false;
+  failedKeys.clear();
   loading = null;
   loaded = false;
 }
@@ -840,6 +874,7 @@ export async function resetChatDraftsForTests() {
   opened?.close();
   forgetChatDraftsForTests();
   writes = Promise.resolve();
+  pendingWrites = 0;
   loaded = typeof indexedDB === "undefined";
   memoryEpoch = currentAuthEpoch();
   if (typeof indexedDB !== "undefined" && typeof indexedDB.deleteDatabase === "function") {
