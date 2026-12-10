@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
-import { ChatListLayoutGroup } from "./chat-list-layout-group";
+import { FormRows } from "@rome-os/ui/layout-form";
+import { ChatListLayoutRow } from "./chat-list-layout-row";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -36,7 +37,9 @@ function serve(stored: Record<string, unknown>, putStatus = 200) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <ChatListLayoutGroup />
+      <FormRows>
+        <ChatListLayoutRow />
+      </FormRows>
     </QueryClientProvider>,
   );
   return { puts, field: () => screen.getByRole("combobox", { name: "Chat list" }) };

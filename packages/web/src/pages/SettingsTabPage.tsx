@@ -7,7 +7,7 @@ import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
 import { ShortcutsGroup } from "@/components/shortcuts-group";
-import { ChatListLayoutGroup } from "@/components/chat-list-layout-group";
+import { ChatListLayoutRow } from "@/components/chat-list-layout-row";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
@@ -302,8 +302,8 @@ export default function SettingsPage() {
 }
 
 /**
- * The General tab: the AI accounts Rome runs on, then how the dashboard looks,
- * what its chat list offers and, in the Mac app, its shortcuts.
+ * The General tab: the AI accounts Rome runs on, then how the dashboard looks
+ * and, in the Mac app, its shortcuts.
  */
 function GeneralSection() {
   const { t } = useTranslation("settings");
@@ -320,7 +320,6 @@ function GeneralSection() {
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
         </SettingsGroup>
-        <ChatListLayoutGroup />
         <ShortcutsGroup />
       </Section>
     </Measure>
@@ -430,6 +429,8 @@ function AppearanceRows() {
           </Select>
         </FormRowControl>
       </FormRow>
+
+      <ChatListLayoutRow />
     </FormRows>
   );
 }

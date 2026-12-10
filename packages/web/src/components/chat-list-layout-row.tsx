@@ -11,13 +11,10 @@ import { toast } from "sonner";
 import {
   FormRow,
   FormRowControl,
-  FormRowDescription,
   FormRowHeading,
   FormRowIcon,
   FormRowLabel,
-  FormRows,
 } from "@rome-os/ui/layout-form";
-import { SettingsGroup } from "@/components/settings-group";
 import {
   Select,
   SelectContent,
@@ -30,11 +27,11 @@ import { useInvalidateSettings, usePatchSettings } from "@/hooks/use-settings";
 import { fetchJson } from "@/lib/fetch-json";
 
 /**
- * The General tab's Chats group: whether this Rome's chat list offers Chat
- * and Agent with a switch, or Agent only. It is one setting for everyone on
- * this Rome, and it saves the moment it changes.
+ * The Appearance row for whether this Rome's chat list offers Chat and Agent
+ * with a switch, or Agent only. It is one setting for everyone on this Rome,
+ * and it saves the moment it changes. Call it inside `FormRows`.
  */
-export function ChatListLayoutGroup() {
+export function ChatListLayoutRow() {
   const { t } = useTranslation("settings");
   const uid = useId();
   const layout = useChatListLayout();
@@ -59,35 +56,30 @@ export function ChatListLayoutGroup() {
   const value = mutation.isPending ? mutation.variables : layout;
 
   return (
-    <SettingsGroup title={t("chatList.title")}>
-      <FormRows>
-        <FormRow>
-          <FormRowIcon>
-            <MessagesSquare />
-          </FormRowIcon>
-          <FormRowHeading>
-            <FormRowLabel htmlFor={`${uid}-layout`}>{t("chatList.layout.title")}</FormRowLabel>
-            <FormRowDescription>{t("chatList.layout.description")}</FormRowDescription>
-          </FormRowHeading>
-          <FormRowControl>
-            <Select
-              value={value ?? undefined}
-              disabled={value === null || mutation.isPending}
-              onValueChange={(next) => {
-                if (isChatListLayout(next) && next !== layout) mutation.mutate(next);
-              }}
-            >
-              <SelectTrigger id={`${uid}-layout`} aria-label={t("chatList.layout.title")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper" align="end">
-                <SelectItem value="chat_and_agent">{t("chatList.layout.chatAndAgent")}</SelectItem>
-                <SelectItem value="agent_only">{t("chatList.layout.agentOnly")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </FormRowControl>
-        </FormRow>
-      </FormRows>
-    </SettingsGroup>
+    <FormRow>
+      <FormRowIcon>
+        <MessagesSquare />
+      </FormRowIcon>
+      <FormRowHeading>
+        <FormRowLabel htmlFor={`${uid}-layout`}>{t("appearance.chatList.title")}</FormRowLabel>
+      </FormRowHeading>
+      <FormRowControl>
+        <Select
+          value={value ?? undefined}
+          disabled={value === null || mutation.isPending}
+          onValueChange={(next) => {
+            if (isChatListLayout(next) && next !== layout) mutation.mutate(next);
+          }}
+        >
+          <SelectTrigger id={`${uid}-layout`} aria-label={t("appearance.chatList.title")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="end">
+            <SelectItem value="chat_and_agent">{t("appearance.chatList.chatAndAgent")}</SelectItem>
+            <SelectItem value="agent_only">{t("appearance.chatList.agentOnly")}</SelectItem>
+          </SelectContent>
+        </Select>
+      </FormRowControl>
+    </FormRow>
   );
 }
