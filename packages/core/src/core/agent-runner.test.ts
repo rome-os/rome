@@ -7030,6 +7030,36 @@ describe("AgentRunner", () => {
       }
     });
 
+    it("gives a conversation an action worker opens its session tools, as any top-level turn", async () => {
+      // A connected account's chat reaches main over the worker bridge, whose
+      // opening marks `isSubagent` for the acquire metric alone.
+      const seen: boolean[] = [];
+      const manager = createSessions(
+        {
+          ...managerDeps(createTestModelResolver({ providers: [alwaysResultProvider()] })),
+          sessionTools: {
+            forTurn: async (turn) => {
+              seen.push(turn.isSubagent);
+              return [];
+            },
+          },
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      const discord = { channel: "discord_app", threadId: "900", threadType: "group" as const };
+      const session = await manager.open(
+        { agentName: "test-main", channelThreadKey: "discord_app:900" },
+        { threadContext: discord, workingDir: projectWorkingDir, isSubagent: true },
+      );
+      await collectMessages(
+        (await startAfter(session, { prompt: "Hello" }, { threadContext: discord })).events(),
+      );
+
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((isSubagent) => !isSubagent)).toBe(true);
+      await manager.shutdown();
+    });
+
     it("catches up on nothing in a chat whose channel hands the agent every message", async () => {
       const webchatRepo = new ChatsWebChatRepository(testDb.db);
       const conversation = await webchatRepo.ensureChannelChat({
