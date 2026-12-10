@@ -1318,21 +1318,7 @@
     "setup": {
       "title": "Connect a device",
       "linkDevice": "Link device",
-      "methods": {
-        "desktop": "App",
-        "cli": "Rome Node CLI",
-        "container": "Rome Node container"
-      },
-      "desktopHelp": "Sign in to the Rome app with the same Rome Cloud account. On iOS, open Settings → Connections and turn on Live access for the features you want Rome to use.",
-      "desktopDownload": "Download Rome",
-      "containerHelp": "Set ROME_NODE_UI_PASSWORD in a .env file next to your Compose file before starting the container. Open the Web UI, sign in with that password, and authorize the device with the same Rome Cloud account.",
-      "copyCompose": "Copy Compose",
-      "copiedCompose": "Copied",
-      "copyComposeRefused": "Could not copy. Select the configuration instead",
-      "containerInstructions": "Docker deployment guide",
-      "commandHelp": "With Rome Node installed, run this in a terminal on the computer you want Rome to use, not on the Rome server.",
-      "access": "Approve access in the browser with the same Rome Cloud account. This allows Rome to run programs as your OS user. Keep the terminal open; Ctrl+C disconnects.",
-      "instructions": "Installation and connection guide"
+      "comingSoon": "Coming soon"
     }
   },
   "connectionAppAccess": {

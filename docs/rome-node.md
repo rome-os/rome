@@ -47,7 +47,10 @@ device's name, platform, and status. The status is the dot on the device's icon,
 with no words beside it. A device that is not connected also shows when it was
 last active, from the `last_used_at` of Cloud's device list, which moves each
 time the device signs in to Cloud. It tells apart devices with the same name.
-**Link device** sits under the cards. Each card's menu renames the device or removes
+**Link device** sits under the cards and opens a menu of platforms. macOS and iOS
+open the Rome download page, Linux opens the
+[Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Windows
+and Android show as coming soon. Each card's menu renames the device or removes
 it. Removing a device is one step. Cloud ends its token at once, the Gateway
 disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
@@ -68,10 +71,9 @@ A running daemon without a Gateway connection appears as **Idle**, not as a
 stopped service. The connection opens when a linked computer needs a reachability
 check or a remote action. An empty authorized-device list does not require it.
 
-The **Connect a computer** section stays visible even when the service is stopped.
-It directs users to run `rome-node connect` on the target computer, approve access
-with the same Cloud account, and keep the terminal open. Programs run as that
-computer's OS user. This is separate from starting the service on the Rome instance.
+With no linked device, the **Connect a device** section shows the same platforms as
+cards. It stays visible even when the service is stopped, since linking a computer
+is separate from starting the service on the Rome instance.
 
 Cloud's device list records authorization, not live presence. The daemon sends
 read-only `system.info` requests: a successful reply confirms a connected device,
@@ -100,7 +102,7 @@ lives in `/var/lib/rome-node` (`ROME_NODE_CONFIG_DIR`), so mounting one Docker
 volume keeps the device credential, Web UI preferences, and the
 [device audit log](#device-audit-log) across container replacements.
 
-**Settings → Devices** shows the same Compose configuration and links to this section from its empty-state **Rome Node container** card and from **Link device → Rome Node container**.
+The [Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, which **Settings → Devices** links for Linux, shows the same Compose configuration.
 
 On a host with a public IPv4 address, the default mapping can make port 4310
 reachable from the internet. On Linux, Docker routes published traffic before
