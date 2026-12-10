@@ -1626,7 +1626,7 @@ export async function buildConciergeTools(
       description:
         "Send a follow-up to a task chat started from this Concierge chat: more detail, a correction, or the guardian's answer to its question. " +
         "A running task takes it as input, so it does not restart. " +
-        "It answers the task's `link`, to paste as it is into the line that tells the guardian which task took their message. " +
+        "It answers the task's `link`, the Markdown link that names the task in a message. " +
         "It also answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn that takes no message, such as an app's or an action's, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
       inputSchema: {
         type: "object",
