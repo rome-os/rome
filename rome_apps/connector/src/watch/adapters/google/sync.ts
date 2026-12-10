@@ -22,7 +22,7 @@ export const GMAIL_WATCH_ACTION = "core:gmail_watch";
 /** A history page as large as Gmail gives. */
 const PAGE_SIZE = 500;
 /** Pages read in one sync: 10,000 changes. The rest waits for the next announcement. */
-const MAX_PAGES = 20;
+export const MAX_PAGES = 20;
 
 export type SyncContext = Pick<RomeAppContext, "db" | "log" | "runAction">;
 
@@ -185,9 +185,10 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
         return { kind: "no_connection" };
       throw new Error(`Gmail history could not be read: ${result.error ?? result.status}`);
     }
-    // The cursor belongs to another connection's mailbox: this one is not watched yet.
+    // Google was connected again since the cursor was set. Only the same mailbox
+    // carries on, from now: another account's history ids mean nothing here.
     if (reply.connectionId && reply.connectionId !== cursor.connectionId)
-      return { kind: "not_watched" };
+      return restart(ctx, emailAddress, "google was connected again; reading from now on");
     const receivedAt = new Date();
     for (const { message, at } of addedMessages(reply.data)) {
       const inserted = await events.insertEventIfAbsent({
@@ -207,9 +208,19 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
       });
       if (inserted) stored++;
     }
-    if (typeof reply.data.historyId === "string" || typeof reply.data.historyId === "number")
-      newest = String(reply.data.historyId);
     pageToken = typeof reply.data.nextPageToken === "string" ? reply.data.nextPageToken : undefined;
+    // The reply's `historyId` is the mailbox's newest point, so it is where to
+    // read from next only once every page is read. Stopped short, reading goes
+    // on after the last record read.
+    const last = lastRecordId(reply.data);
+    if (pageToken) {
+      if (last) newest = last;
+    } else if (
+      typeof reply.data.historyId === "string" ||
+      typeof reply.data.historyId === "number"
+    ) {
+      newest = String(reply.data.historyId);
+    }
     if (!pageToken) break;
   }
   if (stored > 0) await events.pruneRingBuffer();
@@ -217,24 +228,43 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
     historyId: newest,
     connectionId: cursor.connectionId,
   });
-  if (stored > 0) {
-    publishPendingEvents(events, (name, args) => ctx.runAction(name, args), ctx.log).catch(
-      (error: unknown) =>
-        ctx.log.error("event outbox drain failed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-    );
-  }
+  // Every read also publishes what an earlier publish left owed, as GitHub's
+  // and Composio's deliveries do: an announcement that adds nothing is still a
+  // chance to retry.
+  publishPendingEvents(events, (name, args) => ctx.runAction(name, args), ctx.log).catch(
+    (error: unknown) =>
+      ctx.log.error("event outbox drain failed", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  );
   return { kind: "read", stored };
 }
 
-/** History older than Gmail keeps: start again from the mailbox's newest point. */
-async function restart(ctx: SyncContext, emailAddress: string): Promise<SyncOutcome> {
+/** The id of a history page's last record, of any kind. */
+function lastRecordId(page: Record<string, unknown>): string | undefined {
+  const records = Array.isArray(page.history) ? page.history : [];
+  const id = (records.at(-1) as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" || typeof id === "number" ? String(id) : undefined;
+}
+
+/**
+ * Start again from the mailbox's newest point: its history is older than Gmail
+ * keeps, or Google was connected again. Only while the connection still reads
+ * `emailAddress`; another mailbox is not watched until a follow watches it.
+ */
+async function restart(
+  ctx: SyncContext,
+  emailAddress: string,
+  why = "gmail history too old to read; reading from now on",
+): Promise<SyncOutcome> {
   const reply = replyOf(await gmailRead(ctx, "/gmail/v1/users/me/profile"));
   const historyId = reply?.data.historyId;
+  const address = reply?.data.emailAddress;
   if (!reply || (typeof historyId !== "string" && typeof historyId !== "number"))
     throw new Error("Gmail did not say where its history starts.");
-  ctx.log.warn("gmail history too old to read; reading from now on", {});
+  if (typeof address !== "string" || mailboxKey(address) !== mailboxKey(emailAddress))
+    return { kind: "not_watched" };
+  ctx.log.warn(why, {});
   await writeCursor(
     ctx,
     emailAddress,

@@ -135,12 +135,67 @@ describe("syncMailbox", () => {
     expect(calls).toEqual([]);
   });
 
-  it("does not read another connection's mailbox with this one's cursor", async () => {
+  it("carries on from now when Google was connected again to the same mailbox, and drops another's", async () => {
     await baseline({ db }, { emailAddress: ME, historyId: "10", connectionId: "google-old" });
     handlers["core:gmail_read /gmail/v1/users/me/history"] = () =>
       read({ history: [added("m1")], historyId: "15" });
-    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "not_watched" });
+    handlers["core:gmail_read /gmail/v1/users/me/profile"] = () =>
+      read({ emailAddress: ME, historyId: "700" });
+    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "restarted" });
+    expect((await cursor())[ME]).toEqual({ historyId: "700", connectionId: "google-1" });
     expect(await stored()).toEqual([]);
+
+    await baseline({ db }, { emailAddress: ME, historyId: "10", connectionId: "google-old" });
+    handlers["core:gmail_read /gmail/v1/users/me/profile"] = () =>
+      read({ emailAddress: "someone-else@example.com", historyId: "5" });
+    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "not_watched" });
+    expect((await cursor())[ME].connectionId).toBe("google-old");
+  });
+
+  it("goes on after the last record it read when it stops at the page limit, so nothing is skipped", async () => {
+    await baseline({ db }, { emailAddress: ME, historyId: "10", connectionId: "google-1" });
+    // 25 pages of one record each, after whichever record a read starts from.
+    handlers["core:gmail_read /gmail/v1/users/me/history"] = (args) => {
+      const query = args.query as { startHistoryId: string; pageToken?: string };
+      const page = query.pageToken ? Number(query.pageToken) : Number(query.startHistoryId) - 9;
+      const record = String(page + 10);
+      return read({
+        history: [added(`m${page}`, ["INBOX"], record)],
+        historyId: "34",
+        ...(page < 25 ? { nextPageToken: String(page + 1) } : {}),
+      });
+    };
+    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "read", stored: 20 });
+    expect((await cursor())[ME].historyId).toBe("30");
+    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "read", stored: 5 });
+    expect((await cursor())[ME].historyId).toBe("34");
+    expect(await stored()).toHaveLength(25);
+  });
+
+  it("publishes what an earlier publish left owed, even when a read finds nothing new", async () => {
+    await baseline({ db }, { emailAddress: ME, historyId: "10", connectionId: "google-1" });
+    handlers["core:gmail_read /gmail/v1/users/me/history"] = () =>
+      read({ history: [added("m1")], historyId: "11" });
+    let publishes = 0;
+    handlers["system:publish_event"] = () => {
+      publishes++;
+      throw new Error("workers busy");
+    };
+    await syncMailbox(ctx(), ME);
+    await rs.waitFor(() => expect(publishes).toBe(1));
+    // Due again at once, as if its retry time had come.
+    await db.connection.update(emittedEvents).set({ nextAttemptAt: null });
+    handlers["system:publish_event"] = () => {
+      publishes++;
+      return { status: "ok" };
+    };
+    handlers["core:gmail_read /gmail/v1/users/me/history"] = () => read({ historyId: "11" });
+    expect(await syncMailbox(ctx(), ME)).toEqual({ kind: "read", stored: 0 });
+    await rs.waitFor(async () => {
+      const [row] = await db.connection.select().from(emittedEvents);
+      expect(row.publishedAt).not.toBeNull();
+    });
+    expect(publishes).toBe(2);
   });
 
   it("starts again from now when Gmail no longer keeps history that old", async () => {
