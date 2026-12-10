@@ -64,7 +64,7 @@ describe("Outlook actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("falls back only when no Microsoft account is connected, not when a grant is broken", async () => {
+  it("reads as not connected only when no Outlook account is, not when a grant is broken", async () => {
     expect(await read(harness([]).actions, "/anything")).toMatchObject({
       status: "error",
       error: expect.stringContaining("outlook_not_connected:"),
@@ -77,7 +77,7 @@ describe("Outlook actions", () => {
     });
   });
 
-  it("leaves a broken identity-only grant on Composio", async () => {
+  it("reads a broken identity-only grant as not connected", async () => {
     const broken = [{ id: "broken", state: () => "broken", act: null }];
     expect(await read(harness(broken, ["openid", "email", "profile"]).actions)).toMatchObject({
       status: "error",
@@ -96,7 +96,7 @@ describe("Outlook actions", () => {
     ).toMatchObject({ status: "ok" });
   });
 
-  it("leaves Composio available for an identity-only grant, and refuses ungranted sends", async () => {
+  it("reads an identity-only grant as not connected, and refuses ungranted sends", async () => {
     const identityOnly = harness(undefined, ["openid", "email", "profile"]);
     expect(await read(identityOnly.actions)).toMatchObject({
       error: expect.stringContaining("outlook_not_connected:"),

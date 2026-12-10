@@ -631,7 +631,7 @@ describe("Rome-managed Gmail routing", () => {
 
 describe("Rome-managed Outlook routing", () => {
   const input = { toolkit: "outlook", path: "/v1.0/me/messages", method: "GET" };
-  it("uses Core without Composio sign-in or sharing the Microsoft credential", async () => {
+  it("uses Core without Composio sign-in or sharing the Outlook credential", async () => {
     const managed = {
       status: "ok",
       data: { status: 200, data: { value: [] }, connectionId: "microsoft-1" },
@@ -645,7 +645,7 @@ describe("Rome-managed Outlook routing", () => {
     });
     expect(loadConnectorClient).not.toHaveBeenCalled();
   });
-  it("does not silently switch mailboxes on a broken Microsoft grant", async () => {
+  it("does not silently switch mailboxes on a broken Outlook grant", async () => {
     runAction.mockResolvedValueOnce({
       status: "error",
       error: "Outlook connection is unavailable.",
@@ -677,24 +677,22 @@ describe("Rome-managed Outlook routing", () => {
     }
     expect(loadConnectorClient).not.toHaveBeenCalled();
   });
-  it("leaves calendar, contacts and other Graph calls on Composio", async () => {
+  it("refuses calendar, contacts and other Graph calls, with no Composio to fall back on", async () => {
     for (const path of ["/v1.0/me/events", "/v1.0/me/contacts", "/v1.0/me/messagesExtra"]) {
-      loadConnectorClient.mockResolvedValueOnce(
-        clientWithProxy(async () => ({ status: 200, data: { value: [] }, headers: {} })),
-      );
-      expect(await run({ ...input, path })).toMatchObject({ status: "ok" });
+      const result = await run({ ...input, path });
+      expect(result).toMatchObject({ status: "error" });
+      expect((result as { error: string }).error).toContain("mail only");
     }
     expect(runAction).not.toHaveBeenCalledWith("core:outlook_read", expect.anything());
+    expect(loadConnectorClient).not.toHaveBeenCalled();
   });
-  it("preserves the Composio path when no Microsoft connection exists", async () => {
-    runAction.mockResolvedValueOnce({
+  it("answers core's not-connected reply without reaching Composio", async () => {
+    const notConnected = {
       status: "error",
-      error: "outlook_not_connected: No Rome-managed Microsoft connection.",
-    });
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({ status: 200, data: { value: [] }, headers: {} })),
-    );
-    expect(await run(input)).toMatchObject({ status: "ok" });
-    expect(loadConnectorClient).toHaveBeenCalled();
+      error: "outlook_not_connected: Outlook is not connected.",
+    };
+    runAction.mockResolvedValueOnce(notConnected);
+    expect(await run(input)).toEqual(notConnected);
+    expect(loadConnectorClient).not.toHaveBeenCalled();
   });
 });

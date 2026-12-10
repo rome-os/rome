@@ -29,10 +29,26 @@ export const ROME_USER_ID = "rome-guardian";
  * `gh`/`git` in the shell, and its events arrive via Rome's own GitHub webhook,
  * never a Composio trigger.
  */
-export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify"]);
+export const ROME_MANAGED_TOOLKITS = new Set(["github", "slack", "shopify", "outlook"]);
+
+/** The Rome connection kind a Rome-managed toolkit is connected as, where the
+ *  two names differ: Outlook mail runs on Rome's Microsoft connection. */
+const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = { outlook: "microsoft" };
 
 export function isRomeManagedToolkit(toolkit: string): boolean {
   return ROME_MANAGED_TOOLKITS.has(toolkit.toLowerCase());
+}
+
+/**
+ * Rome-managed toolkits that guardians once connected through Composio. Nothing
+ * connects or runs them there any more, and core bridges no account for them,
+ * so an earlier Composio account is the guardian's own leftover grant: Settings
+ * lists it and its disconnect goes through.
+ */
+export const RETIRED_COMPOSIO_TOOLKITS = new Set(["outlook"]);
+
+export function isRetiredComposioToolkit(toolkit: string): boolean {
+  return RETIRED_COMPOSIO_TOOLKITS.has(toolkit.toLowerCase());
 }
 
 /**
@@ -228,8 +244,9 @@ export function unsupportedToolkitHint(toolkit: string): string {
  *  acts on one that isn't connected yet. Rome connects these itself: Slack
  *  through Rome's Slack app, the rest through its own `connect_service` tool. */
 export function romeManagedConnectHint(toolkit: string): string {
-  const kind = toolkit.toLowerCase();
-  if (kind === "slack") return SLACK_APP_CONNECT_HINT;
+  const slug = toolkit.toLowerCase();
+  if (slug === "slack") return SLACK_APP_CONNECT_HINT;
+  const kind = ROME_CONNECTION_KIND[slug] ?? slug;
   return `${toolkit} is connected by Rome itself, not by this app. Call the connect_service tool with ${JSON.stringify({ kind })} to show the connect card, then retry once it is connected. Where no card shows, ask the guardian to connect ${toolkit} in Settings → Connections.`;
 }
 
@@ -302,6 +319,7 @@ export async function composioActionError(
 
 export type SubscribeFeedErrorCode =
   | "unknown_trigger_slug"
+  | "retired_toolkit"
   | "toolkit_mismatch"
   | "no_connected_account"
   | "ambiguous_connected_account";
@@ -347,6 +365,16 @@ export async function subscribeTriggerFeed(
   }
 
   const provider = triggerType.toolkit.slug.toLowerCase();
+  // A leftover Composio account of a retired toolkit only waits to be
+  // disconnected: it arms no new trigger, whichever account is named.
+  if (isRetiredComposioToolkit(provider)) {
+    const name = SUPPORTED_CONNECTORS.find((c) => c.toolkit === provider)?.displayName ?? provider;
+    return {
+      ok: false,
+      code: "retired_toolkit",
+      message: `${name} event triggers are not available: Rome's ${name} connection has none. Don't retry.`,
+    };
+  }
   if (input.expectedToolkit && provider !== input.expectedToolkit.toLowerCase()) {
     return {
       ok: false,

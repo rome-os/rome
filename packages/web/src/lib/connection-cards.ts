@@ -144,7 +144,7 @@ const LABELS: Record<string, string> = {
   github: "GitHub",
   github_app: "GitHub (by repository)",
   google: "Google",
-  microsoft: "Microsoft",
+  microsoft: "Outlook",
   slack: "Slack",
   slack_app: "Slack",
   shopify: "Shopify",

@@ -61,7 +61,6 @@ const deps = (extra: Partial<WatchSourceDeps> = {}): WatchSourceDeps => ({
     { toolkit: "gmail", status: "ACTIVE" },
     { toolkit: "googlecalendar", status: "ACTIVE" },
     { toolkit: "linear", status: "ACTIVE" },
-    { toolkit: "outlook", status: "ACTIVE" },
     { toolkit: "notion", status: "EXPIRED" },
     { toolkit: "stripe", status: "ACTIVE" },
   ],
@@ -116,7 +115,6 @@ describe("listWatchSources", () => {
       ["gmail", "ready", "me@example.com"],
       ["googlecalendar", "ready", "me@example.com"],
       ["linear", "ready", "me@example.com"],
-      ["outlook", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
       ["stripe", "ready", "Acme Inc"],
       // Rome's own Google connection is read through core, which this case has not.
@@ -174,7 +172,6 @@ describe("listWatchSources", () => {
       ["gmail", "error"],
       ["googlecalendar", "error"],
       ["linear", "error"],
-      ["outlook", "error"],
       ["notion", "not_connected"],
       ["stripe", "error"],
       ["google", "not_connected"],

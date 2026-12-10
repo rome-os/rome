@@ -32,7 +32,8 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
   },
   microsoft: {
     id: "microsoft",
-    label: "Microsoft",
+    // Named for what it connects: Outlook mail, through Rome's Microsoft app.
+    label: "Outlook",
     description: "Read Outlook mail and send messages you approve.",
   },
 };
@@ -126,7 +127,7 @@ export function showGoogleOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_GOOGLE_OAUTH);
 }
 
-/** Opt-in until a real Microsoft consent, read and send have been verified. */
+/** Whether the Outlook connection is offered: hosted Romes turn it on. */
 export function showMicrosoftOAuth(): boolean {
   return envFlagEnabled(process.env.SHOW_MICROSOFT_OAUTH);
 }

@@ -38,14 +38,14 @@ export function registerOutlookActions(
       name: OUTLOOK_READ_ACTION,
       type: "system",
       description:
-        "Read the Rome-managed Microsoft (Outlook) mailbox through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages. Query options: $select, $filter, $search, $top, $skip, $orderby, $count. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs stay on Composio. outlook_not_connected means no Rome-managed Microsoft connection reads Outlook mail: Outlook is then the Composio Outlook connection, for reading and for sending with its own tools. Suggest connecting Microsoft only when connect_service takes kind microsoft or core:concierge_following_list lists a microsoft service.",
+        "Read the mailbox of Rome's Outlook connection through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages. Query options: $select, $filter, $search, $top, $skip, $orderby, $count. No modifying, moving, deleting or flagging mail, and no attachments. Returns connectionId for core:outlook_send; /v1.0/me returns the sender address (mail, else userPrincipalName). Calendar, contacts and other Graph APIs are not available. outlook_not_connected means Outlook is not connected, or not with read permission: ask the guardian to connect it, with connect_service kind microsoft (the Outlook card) where offered, else in Settings → Connections.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
       sideEffects: "read-only",
     },
-    // Accept proxy-shaped candidates so an absent Microsoft connection can fall
-    // back to Composio. The strict read-only schema runs after that check.
+    // Accept proxy-shaped candidates, so the connection check answers first.
+    // The strict read-only schema runs after it.
     inputSchema: z.toJSONSchema(
       z
         .object({
@@ -67,28 +67,29 @@ export function registerOutlookActions(
       if (found.length === 0)
         return {
           status: "error",
-          error: "outlook_not_connected: No Rome-managed Microsoft connection.",
+          error:
+            "outlook_not_connected: Outlook is not connected. Ask the guardian to connect Outlook in Settings → Connections (connect_service kind microsoft, where offered).",
         };
       if (found.length !== 1)
         return {
           status: "error",
           error:
-            "outlook_connection_broken: Outlook connection is ambiguous. Fix Microsoft in Settings → Connections.",
+            "outlook_connection_broken: Outlook connection is ambiguous. Fix Outlook in Settings → Connections.",
         };
-      // A grant that never had mail access leaves Outlook on Composio, even when broken.
+      // A grant that never had mail access reads as not connected, even when broken.
       const scopes = (await connections.grantOf(found[0].id))?.profile?.scopes;
       if (!hasScope(scopes, "Mail.Read")) {
         return {
           status: "error",
           error:
-            "outlook_not_connected: Microsoft has no Outlook read permission. Reconnect Microsoft to grant it, or use Composio.",
+            "outlook_not_connected: Outlook is connected without read permission. Ask the guardian to reconnect Outlook in Settings → Connections to grant it.",
         };
       }
       if (!found[0].act)
         return {
           status: "error",
           error:
-            "outlook_connection_broken: Outlook connection is unavailable. Fix Microsoft in Settings → Connections.",
+            "outlook_connection_broken: Outlook connection is unavailable. Fix Outlook in Settings → Connections.",
         };
       const parsed = outlookReadSchema.safeParse(args);
       if (!parsed.success)
@@ -105,7 +106,7 @@ export function registerOutlookActions(
       } catch {
         return {
           status: "error",
-          error: "Outlook read failed. Check the Microsoft connection and retry.",
+          error: "Outlook read failed. Check the Outlook connection and retry.",
         };
       }
     },
@@ -115,7 +116,7 @@ export function registerOutlookActions(
       name: OUTLOOK_SEND_ACTION,
       type: "system",
       description:
-        "Send one new plain-text Outlook message through Rome-managed Microsoft, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /v1.0/me with core:outlook_read to get connectionId and the From address. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every invocation requires a fresh approval, including scheduled and nested calls. Only for a Rome-managed Microsoft connection: with none, send through the Composio Outlook connection's tools. outlook_send_not_granted means the connection lacks send permission, and outlook_connection_broken that it is broken: ask the guardian to reconnect Microsoft in Settings → Connections. outlook_connection_changed means the connectionId is stale: read /v1.0/me again and follow its answer. Never answer outlook_send_not_granted or outlook_connection_broken by sending through Composio or another mailbox.",
+        "Send one new plain-text message through Rome's Outlook connection, only after the guardian approves this exact From/To/Subject/Body on the approval card. First read /v1.0/me with core:outlook_read to get connectionId and the From address. To answer a message, send a new message to its sender with a matching subject; it is not threaded as an Outlook reply. No attachments, Cc, Bcc or drafts. Every invocation requires a fresh approval, including scheduled and nested calls. outlook_send_not_granted means the connection lacks send permission, and outlook_connection_broken that it is broken: ask the guardian to reconnect Outlook in Settings → Connections. outlook_connection_changed means the connectionId is stale: read /v1.0/me again and follow its answer. Never answer an error by sending from another mailbox.",
       complexity: "simple",
       speed: "moderate",
       reliability: "high",
@@ -135,7 +136,7 @@ export function registerOutlookActions(
       return {
         kind: "generic",
         title: "Send Outlook message",
-        summary: "Send this exact message from your connected Microsoft account.",
+        summary: "Send this exact message from your connected Outlook account.",
         fields: [
           { label: "From", value: input.from },
           { label: "To", value: input.to.join(", ") },
@@ -157,20 +158,20 @@ export function registerOutlookActions(
         return {
           status: "error",
           error:
-            "outlook_connection_changed: No Rome-managed Microsoft connection has this connectionId. Read /v1.0/me again: send with its connectionId, or through Composio only if it answers outlook_not_connected. Nothing was sent.",
+            "outlook_connection_changed: No Outlook connection has this connectionId. Read /v1.0/me again and send with its connectionId. Nothing was sent.",
         };
       if (!connection.act)
         return {
           status: "error",
           error:
-            "outlook_connection_broken: The approved Microsoft connection is unavailable. Reconnect Microsoft in Settings → Connections. Nothing was sent.",
+            "outlook_connection_broken: The approved Outlook connection is unavailable. Reconnect Outlook in Settings → Connections. Nothing was sent.",
         };
       const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
       if (!hasScope(scopes, "Mail.Send") || !hasScope(scopes, "User.Read")) {
         return {
           status: "error",
           error:
-            "outlook_send_not_granted: Microsoft is connected, but without permission to send Outlook mail. Reconnect Microsoft in Settings → Connections to grant sending. Nothing was sent.",
+            "outlook_send_not_granted: Outlook is connected, but without permission to send mail. Reconnect Outlook in Settings → Connections to grant sending. Nothing was sent.",
         };
       }
       const approved = approvedSendId();

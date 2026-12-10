@@ -70,7 +70,7 @@ describe("OAuth connection kinds' display labels", () => {
       (["github", "google", "shopify", "microsoft"] as const).map(
         (provider) => makeOAuthProviderDescriptor(provider).label,
       ),
-    ).toEqual(["GitHub", "Google", "Shopify", "Microsoft"]);
+    ).toEqual(["GitHub", "Google", "Shopify", "Outlook"]);
   });
 });
 

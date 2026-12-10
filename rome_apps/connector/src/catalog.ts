@@ -33,7 +33,7 @@ interface CatalogPresentation {
 
 const CATALOG_PRESENTATION: Record<string, CatalogPresentation> = {
   gmail: { scope: "Reads and sends your email.", glyph: "gmail" },
-  outlook: { scope: "Reads and sends your email.", glyph: "outlook" },
+  outlook: { scope: "Reads and sends your email.", glyph: "outlook", romeManaged: true },
   googlecalendar: { scope: "Reads your schedule and books time.", glyph: "calendar" },
   github: {
     scope: "Powers git, the shell, and GitHub tools for your agents.",

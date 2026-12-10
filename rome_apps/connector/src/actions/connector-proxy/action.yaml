@@ -56,20 +56,18 @@ description: |
   gmail_connection_changed send, read the profile again and follow what it
   answers. Other Google services stay on Composio.
 
-  With a Rome-managed Microsoft connection, Outlook mail is restricted to GETs for
-  /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders,
-  /v1.0/me/mailFolders/{id} and /v1.0/me/mailFolders/{id}/messages, without custom
-  headers/body. It never modifies, moves, deletes or flags mail, and attachments
-  are not supported. Read replies include connectionId: send only via
-  core:outlook_send with that connectionId and /v1.0/me's address as From, and
-  every exact message requires the guardian's approval card. With no
-  Rome-managed Microsoft connection, Outlook calls go to the Composio Outlook
-  connection, and sending through it uses its Composio Outlook tools
-  (connector:connector_tool_execute). An outlook_connection_broken read or
-  send, or an outlook_send_not_granted send, never switches to Composio: ask
-  the guardian to reconnect Microsoft. After an outlook_connection_changed send,
-  read /v1.0/me again and follow what it answers. Calendar, contacts and other
-  Graph paths stay on Composio.
+  Outlook runs only on Rome's Outlook connection (no Composio). Mail is
+  restricted to GETs for /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id},
+  /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id} and
+  /v1.0/me/mailFolders/{id}/messages, without custom headers/body. It never
+  modifies, moves, deletes or flags mail, and attachments are not supported.
+  Read replies include connectionId: send only via core:outlook_send with that
+  connectionId and /v1.0/me's address as From, and every exact message
+  requires the guardian's approval card. Other Graph paths (calendar,
+  contacts) are refused. Not connected, outlook_connection_broken or
+  outlook_send_not_granted: ask the guardian to connect or reconnect Outlook in
+  Settings → Connections. After an outlook_connection_changed send, read
+  /v1.0/me again and follow what it answers.
 
   Fails closed: not signed in, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never

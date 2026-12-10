@@ -209,8 +209,8 @@ describe("connector API catalog", () => {
         .filter((item) => item.romeManaged)
         .map((item) => item.slug)
         .sort(),
-    ).toEqual(["github", "shopify", "slack"]);
-    expect(items.filter((item) => !item.romeManaged)).toHaveLength(20);
+    ).toEqual(["github", "outlook", "shopify", "slack"]);
+    expect(items.filter((item) => !item.romeManaged)).toHaveLength(19);
   });
 
   it.each([
@@ -224,6 +224,15 @@ describe("connector API catalog", () => {
 
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({ error: "rome_managed_toolkit" });
+  });
+
+  it("disconnects a leftover Composio Outlook account, which no Rome connection bridges", async () => {
+    const response = await createApiHandler(context()).handle(
+      request("connectors/outlook", "DELETE"),
+    );
+
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    expect(body.error).not.toBe("rome_managed_toolkit");
   });
 });
 

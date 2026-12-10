@@ -38,8 +38,8 @@ const log = createAppLogger("connector_proxy");
 const GITHUB_TOOLKIT = "github";
 const SLACK_TOOLKIT = "slack";
 const SHOPIFY_TOOLKIT = "shopify";
-// Whether an Outlook call touches mail, which a Rome-managed Microsoft
-// connection answers. It reads the built endpoint's decoded path, so spacing, a
+// Whether an Outlook call touches mail, the only part of Microsoft Graph Rome's
+// Outlook connection answers. It reads the built endpoint's decoded path, so spacing, a
 // query string, an encoded segment or another user's mailbox can't route mail
 // around core; core's strict allowlist then refuses what it doesn't support.
 // Anything undecodable counts as mail, so it fails closed.
@@ -263,10 +263,17 @@ export function createAction(
         }
       }
 
-      // Only mail goes to core. Calendar, contacts and the rest of Graph stay on
-      // Composio's Outlook connection.
-      if (toolkit.toLowerCase() === "outlook" && isOutlookMailCall(endpoint)) {
-        const managed = await deps.appContext.runAction("core:outlook_read", {
+      // Outlook runs only on Rome's own Outlook connection, which reads mail.
+      // Calendar, contacts and the rest of Graph have no connection to use.
+      if (toolkit.toLowerCase() === "outlook") {
+        if (!isOutlookMailCall(endpoint)) {
+          return {
+            status: "error",
+            error: `Rome's Outlook connection reads and sends mail only. ${method} ${endpoint} is outside it: calendar, contacts and the rest of Microsoft Graph are not available.`,
+          };
+        }
+        // Core answers every outcome, not connected included, in its own words.
+        return deps.appContext.runAction("core:outlook_read", {
           path,
           method,
           host: new URL(endpoint).host,
@@ -274,10 +281,6 @@ export function createAction(
           ...(body !== undefined ? { body } : {}),
           ...(headers !== undefined ? { headers } : {}),
         });
-        // Only absence falls back, as for Gmail.
-        if (managed.status !== "error" || !managed.error.startsWith("outlook_not_connected:")) {
-          return managed;
-        }
       }
 
       const client = await loadConnectorClient(deps.appContext.db);

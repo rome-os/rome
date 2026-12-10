@@ -15,7 +15,7 @@ export const SERVICE_ICON_FILES: Readonly<
   "brand-github": { source: "81fe8552fdf9", light: "6c53a9ef23e4", dark: "ae42e00e95d4" },
   "brand-google": { source: "2eb314468ac2", light: "c9d7abdd28bc", dark: "d53a9718ef07" },
   "brand-linkedin": { source: "c5fd3c4c9a24", light: "acbc86fb8a2c" },
-  "brand-microsoft": { source: "ee2857f78a45", light: "b82402d434a5", dark: "af241b3ce29a" },
+  "brand-microsoft": { source: "6f39d424927a", light: "a7c40b679228", dark: "824b20483964" },
   "brand-shopify": { source: "f3ecf2cc3c31", light: "81f0aa4da173", dark: "376291879e40" },
   "brand-slack": { source: "5619f16d144c", light: "98be27c9deef", dark: "9fa2b9e925ac" },
   "brand-telegram": { source: "93979b938a9c", light: "d2c97a6a9c75" },

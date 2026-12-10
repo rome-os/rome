@@ -53,4 +53,23 @@ describe("composioServiceRows", () => {
     expect(rows.connected).toEqual([]);
     expect(rows.available.map((row) => row.slug)).toEqual(["gmail", "notion", "linear"]);
   });
+
+  it("lists a retired service's leftover account to disconnect, and never offers it to connect", () => {
+    const outlook = {
+      slug: "outlook",
+      name: "Outlook",
+      scope: "Reads and sends your email.",
+      glyph: "outlook",
+      romeManaged: true,
+      retired: true,
+    };
+    expect(composioServiceRows([...catalog, outlook], []).available.map((row) => row.slug)).toEqual(
+      ["gmail", "notion", "linear"],
+    );
+    const rows = composioServiceRows(
+      [...catalog, outlook],
+      [{ id: "a", toolkitSlug: "outlook", status: "EXPIRED" }],
+    );
+    expect(rows.connected).toEqual([{ ...outlook, needsAttention: true }]);
+  });
 });

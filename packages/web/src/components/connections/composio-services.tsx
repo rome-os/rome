@@ -129,6 +129,13 @@ function useConnectReturnNotice(catalog: ComposioCatalogEntry[] | undefined, set
 }
 
 function rowStatus(row: ComposioServiceRow): ConnectionStatus {
+  if (row.retired) {
+    return {
+      label: "Retired",
+      tone: "attention",
+      title: `Rome no longer uses this Composio account. Disconnect it, and connect ${row.name} in Settings instead.`,
+    };
+  }
   return row.needsAttention
     ? {
         label: "Broken",
@@ -305,7 +312,7 @@ export function ComposioServicePane({
           <p className="text-ui text-muted-foreground">
             {t("connections.composioServices.viaLong")}
           </p>
-          {row.scope ? (
+          {row.scope && !row.retired ? (
             <div className="flex flex-col gap-1">
               <p className="text-aux text-muted-foreground">
                 {t("connections.headings.connected")}
@@ -336,7 +343,7 @@ export function ComposioServicePane({
             <div className="flex flex-wrap gap-2">
               {/* A working service has nothing to reconnect: Composio would
                   answer that it is already connected. */}
-              {row.needsAttention ? (
+              {row.needsAttention && !row.retired ? (
                 <Button type="button" disabled={busy} onClick={() => onReconnect(row)}>
                   {t("connections.composioServices.reconnect")}
                 </Button>

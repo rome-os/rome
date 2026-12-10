@@ -243,7 +243,7 @@ const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   github_app: "GitHub",
   google: "Google",
   shopify: "Shopify",
-  microsoft: "Microsoft",
+  microsoft: "Outlook",
 };
 
 /**
