@@ -1,53 +1,6 @@
 import Darwin
 import Foundation
 
-/// The user's run directory holds the helper socket. The lock file keeps one helper per user.
-enum RuntimeDirectory {
-    static func home() throws -> String {
-        guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir,
-              let home = canonicalPath(String(cString: directory)) else { throw Failure("unsafe_state_directory") }
-        return home
-    }
-
-    /// `~/.rome-computer-use/run`. Its parent holds the shared bundle, so only the run folder is private.
-    static func agent(home: String) throws -> String {
-        let base = home + "/.rome-computer-use"
-        let run = base + "/run"
-        if mkdir(base, 0o755) != 0 && errno != EEXIST { throw Failure("unsafe_state_directory") }
-        var info = stat()
-        guard lstat(base, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
-              info.st_mode & 0o022 == 0 else { throw Failure("unsafe_state_directory") }
-        if mkdir(run, 0o700) != 0 && errno != EEXIST { throw Failure("unsafe_state_directory") }
-        return run
-    }
-
-    static func prepare(_ path: String) throws -> (state: StateDirectory, lock: Int32) {
-        let state = try StateDirectory(path)
-        let lock = openat(state.fd, "helper.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard lock >= 0 else { throw Failure("unsafe_state_directory") }
-        var info = stat()
-        guard fstat(lock, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_nlink == 1 else {
-            close(lock)
-            throw Failure("unsafe_state_directory")
-        }
-        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
-            close(lock)
-            throw Failure("helper_running")
-        }
-        // A socket left by a helper that exited is replaced. Anything else in its place is refused.
-        var socket = stat()
-        if fstatat(state.fd, "helper.sock", &socket, AT_SYMLINK_NOFOLLOW) == 0 {
-            guard socket.st_mode & S_IFMT == S_IFSOCK, socket.st_uid == getuid(),
-                  unlinkat(state.fd, "helper.sock", 0) == 0 else {
-                close(lock)
-                throw Failure("unsafe_state_directory")
-            }
-        }
-        return (state, lock)
-    }
-}
-
 /// The window state the helper's worker owns. The self-test build supplies a fake without a desktop.
 protocol WindowWorker: AnyObject {
     var bindingCount: Int { get }
@@ -64,19 +17,11 @@ extension Windows: WindowWorker {
     }
 }
 
-/// Serves every Rome host of this macOS user from one process.
+/// Serves the Rome Mac app over the one connection it started the helper with.
 ///
-/// The hosts share one window worker, so their window calls run one at a time in arrival order.
-/// A window has at most one binding, held by the connection that bound it. A
-/// connection that closes ends only its own sessions, and a capture end ends none. When no host
-/// stays connected and no window stays bound, the helper exits after a short grace.
+/// Window calls run one at a time in arrival order. A window has at most one binding, and a
+/// capture end ends none. When the connection closes, its bindings end and the helper exits.
 final class HelperHub: @unchecked Sendable {
-    static let connectionLimit = 32
-
-    static var ownBuild: Int {
-        Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
-    }
-
     private final class Link: @unchecked Sendable {
         let id: UInt64
         let connection: Connection
@@ -98,13 +43,11 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    let listener: Listener
+    let link: Int32
     let admission: Admission
     let instance = UUID().uuidString
-    let build: Int
     private let desktop: DesktopSession?
     private let worker: DispatchQueue
-    private let idleGrace: TimeInterval
     private let permissionChecks: PermissionChecks
     private let accessWatchdogInterval: DispatchTimeInterval
     private let credentials: @Sendable (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32
@@ -115,28 +58,23 @@ final class HelperHub: @unchecked Sendable {
     private let lock = NSLock()
     private var permissions: SessionPermissions?
     private var links: [UInt64: Link] = [:]
-    private var pending = 0
     private var lastID: UInt64 = 0
     /// The connection that holds each binding.
     private var bound: [String: UInt64] = [:]
     // Bindings of closed connections that the window worker has not confirmed released yet.
     private var orphaned: [String: UInt64] = [:]
-    private var retiring = false
     private let threads = DispatchGroup()
 
-    init(listener: Listener, admission: Admission, desktop: DesktopSession?, build: Int = HelperHub.ownBuild,
+    init(link: Int32, admission: Admission, desktop: DesktopSession?,
          permissionChecks: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
-         idleGrace: TimeInterval = 10,
          worker: DispatchQueue = DispatchQueue(label: "rome.computer-use.window", qos: .userInitiated),
          credentials: @escaping @Sendable (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid,
          windows makeWindows: (() -> any WindowWorker)? = nil) {
-        self.listener = listener
+        self.link = link
         self.admission = admission
         self.desktop = desktop
-        self.build = build
         self.permissionChecks = permissionChecks ?? (desktop == nil ? .headless : .system)
         self.accessWatchdogInterval = accessWatchdogInterval
-        self.idleGrace = idleGrace
         self.worker = worker
         self.credentials = credentials
         windowCalls = desktop != nil || makeWindows != nil
@@ -145,7 +83,7 @@ final class HelperHub: @unchecked Sendable {
 
     // MARK: - Serving
 
-    /// Returns once the helper is idle, retired, stopped, or its socket was replaced.
+    /// Returns once the connection ends or the session stops.
     func run() {
         let accessWatchdog = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
         accessWatchdog.setEventHandler { [weak self] in self?.checkAccess() }
@@ -155,56 +93,16 @@ final class HelperHub: @unchecked Sendable {
         defer { accessWatchdog.cancel() }
         admission.whenStopped { [weak self] in self?.sealed() }
 
-        var idleSince = ProcessInfo.processInfo.systemUptime
-        while listener.intact, admission.stopReason == nil {
-            if let fd = listener.next(waiting: 100) {
-                idleSince = ProcessInfo.processInfo.systemUptime
-                accept(fd)
-                continue
-            }
-            let (empty, retire) = lock.withLock {
-                let unbound = bound.isEmpty && orphaned.isEmpty
-                return (links.isEmpty && pending == 0 && unbound, retiring && pending == 0 && unbound)
-            }
-            let idle = admission.idle
-            if retire && idle {
-                // Hosts without a session reconnect and start the staged upgrade.
-                _ = admission.stop("helper_outdated")
-                break
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            if !(empty && idle) { idleSince = now }
-            else if now - idleSince >= idleGrace {
-                if let fd = listener.lastConnectionOrClose() {
-                    idleSince = now
-                    accept(fd)
-                    continue
-                }
-                _ = admission.stop("idle")
-                break
-            }
-        }
-        _ = admission.stop()
-        finish()
-    }
-
-    private func accept(_ fd: Int32) {
-        let admitted = lock.withLock {
-            guard links.count + pending < Self.connectionLimit else { return false }
-            pending += 1
-            return true
-        }
-        guard admitted else {
-            close(fd)
-            return
-        }
         threads.enter()
         let thread = Thread { [self] in
             defer { threads.leave() }
-            serve(fd)
+            serve(link)
         }
         thread.stackSize = 1 << 20
         thread.start()
+        threads.wait()
+        _ = admission.stop()
+        finish()
     }
 
     private func repeating(_ interval: DispatchTimeInterval, _ check: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
@@ -216,15 +114,13 @@ final class HelperHub: @unchecked Sendable {
     }
 
     private func serve(_ fd: Int32) {
-        var registered = false
-        defer { if !registered { lock.withLock { pending -= 1 } } }
         // A peer of another user is closed before anything is read from it.
         guard let peer = try? Peer.sameUser(fd, credentials: credentials) else {
             close(fd)
             return
         }
         let linkAdmission = Admission()
-        guard let connection = try? Connection(fd: fd, listener: listener, peer: peer, admission: linkAdmission) else { return }
+        guard let connection = try? Connection(fd: fd, peer: peer, admission: linkAdmission, intact: { true }) else { return }
         defer { connection.flush() }
 
         let deadline = DispatchTime.now() + .seconds(5)
@@ -260,23 +156,11 @@ final class HelperHub: @unchecked Sendable {
             connection.end()
             return
         }
-        // A host staged a newer build: refuse new work and exit once no window stays bound.
-        let outdated = lock.withLock {
-            if let wanted = hello.build, wanted > build { retiring = true }
-            return retiring
-        }
-        if outdated {
-            try? connection.sendNow(Wire.failure(request.id, "helper_outdated"))
-            connection.end()
-            return
-        }
         let link: Link? = lock.withLock {
             guard admission.stopReason == nil else { return nil }
             lastID += 1
             let link = Link(id: lastID, connection: connection, admission: linkAdmission, hello: hello)
             links[link.id] = link
-            pending -= 1
-            registered = true
             return link
         }
         guard let link else {
@@ -286,9 +170,9 @@ final class HelperHub: @unchecked Sendable {
         defer { ended(link) }
 
         var result: [String: Any] = ["instance": instance, "helperPid": getpid(), "locale": hello.locale.rawValue,
-                                     "sessionApi": 5, "build": build]
+                                     "sessionApi": 5]
         do {
-            let permissions = hello.includeAccess ? sharedPermissions(locale: hello.locale) : nil
+            let permissions = hello.includeAccess ? sharedPermissions() : nil
             if let permissions { result["access"] = try permissions.start() }
             try connection.sendNow(Wire.reply(request.id, result: result))
             permissions?.monitor()
@@ -327,7 +211,7 @@ final class HelperHub: @unchecked Sendable {
             do {
                 guard request.v == 1 else { throw Failure("unsupported_version") }
                 switch request.method {
-                case "access_status", "open_permission_guide":
+                case "access_status", "recheck_access":
                     guard link.hello.includeAccess, let permissions = lock.withLock({ permissions }) else {
                         throw Failure("method_unavailable")
                     }
@@ -453,8 +337,7 @@ final class HelperHub: @unchecked Sendable {
                     throw Failure("binding_not_found")
                 }
             }
-            let (response, count) = try execution?.forward(body, caller: link.live)
-                ?? execute(request, execution: execution, caller: link.live)
+            let (response, count) = try execute(request, execution: execution, caller: link.live)
             if let late = deliver(request, response: response, count: count, from: link) {
                 lock.withLock { orphaned[late] = owner }
                 releaseOrphans()
@@ -498,22 +381,11 @@ final class HelperHub: @unchecked Sendable {
     private func releaseOrphans() {
         let pending = lock.withLock { orphaned }
         guard !pending.isEmpty else { return }
-        let execution = try? lock.withLock({ permissions })?.execution(for: "unbind")
-        var count = windows.bindingCount
         for (binding, owner) in pending {
-            do {
-                let body = try JSONSerialization.data(withJSONObject: [
-                    "v": 1, "id": "release", "method": "release", "params": ["binding": binding], "owner": String(owner),
-                ] as [String: Any])
-                if let forwarded = try execution?.forward(body, caller: nil) { count = forwarded.1 }
-                else {
-                    windows.release(binding: binding, owner: String(owner))
-                    count = windows.bindingCount
-                }
-            } catch { continue }
+            windows.release(binding: binding, owner: String(owner))
             lock.withLock { if orphaned[binding] == owner { orphaned[binding] = nil } }
         }
-        admission.updateBindings(count != 0 || lock.withLock { !orphaned.isEmpty })
+        admission.updateBindings(windows.bindingCount != 0 || lock.withLock { !orphaned.isEmpty })
     }
 
     // MARK: - Connections and sessions ending
@@ -548,16 +420,15 @@ final class HelperHub: @unchecked Sendable {
         }
     }
 
-    private func sharedPermissions(locale: HelperLocale) -> SessionPermissions {
+    private func sharedPermissions() -> SessionPermissions {
         lock.withLock {
             if let permissions { return permissions }
             let admission = self.admission
-            let created = SessionPermissions(checks: permissionChecks, locale: locale, mayOpenGuide: true,
+            let created = SessionPermissions(checks: permissionChecks,
                 live: { try admission.check() },
-                handoff: { try ExecutionHandoff.start(admission: admission, live: { try admission.check() }) },
                 clearBindings: { [weak self] in self?.clearBindings() },
                 end: { [weak self] reason in
-                    if reason == "permissions_expired" { self?.broadcast(reason) }
+                    if reason == "permissions_expired" || reason == "restart_required" { self?.broadcast(reason) }
                     admission.terminate(reason)
                 })
             permissions = created
@@ -592,7 +463,7 @@ final class HelperHub: @unchecked Sendable {
             link.admission.terminate(reason)
             if link.admission.locallyStopped { link.connection.end() }
         }
-        lock.withLock { permissions }?.stopExecution()
+        lock.withLock { permissions }?.stop()
         clearBindings()
     }
 
@@ -602,7 +473,6 @@ final class HelperHub: @unchecked Sendable {
             admission.updateBindings(false)
         }
         let permissions = lock.withLock { self.permissions }
-        permissions?.waitForExecutionExit()
         let current = lock.withLock { Array(links.values) }
         let confirmed = admission.status()["stop"] as? String == "stop_confirmed"
         for link in current {
@@ -615,6 +485,5 @@ final class HelperHub: @unchecked Sendable {
         }
         permissions?.close()
         _ = threads.wait(timeout: .now() + .seconds(3))
-        listener.removeSocket()
     }
 }

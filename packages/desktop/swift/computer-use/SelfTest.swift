@@ -2666,8 +2666,7 @@ final class SelfTest {
         let missing = OSAllocatedUnfairLock(initialState: [String]())
         let cleanup = EndedBindings()
         let session = SessionPermissions(checks: PermissionChecks(missing: { missing.withLock { $0 } },
-            freshGrants: { nil }, openGuide: { _ in false }), locale: .en, mayOpenGuide: false, live: {},
-            handoff: { throw Failure("unexpected_handoff") }, clearBindings: { worker.async { cleanup.record("cleared") } },
+            freshGrants: { nil }), live: {}, clearBindings: { worker.async { cleanup.record("cleared") } },
             end: { cleanup.record($0) })
         defer { session.close() }
         _ = try session.start()
@@ -2817,13 +2816,13 @@ final class SelfTest {
     private func permissionAlertGuide(grants: Set<PermissionStep>) throws {
         let copy: [(HelperLocale, String, String)] = [
             (.en, "Close the macOS Accessibility alerts",
-             "Close any Accessibility alert still on screen. If an alert names Rome Computer Use, click Deny to close it and keep both permissions on."),
+             "Close any Accessibility alert still on screen. If an alert names Rome, click Deny to close it and keep both permissions on."),
             (.zhHans, "关闭 macOS 辅助功能提示",
-             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome Computer Use，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
+             "关闭屏幕上仍显示的辅助功能提示。如果提示提到 Rome，请点击「拒绝」关闭提示，两项权限都会保持开启。"),
             (.zhHant, "關閉 macOS 輔助使用提示",
-             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome Computer Use，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
+             "關閉畫面上仍顯示的輔助使用提示。如果提示提到 Rome，請點選「拒絕」關閉提示，兩項權限都會保持開啟。"),
             (.ja, "macOS のアクセシビリティの警告を閉じてください",
-             "画面に残っているアクセシビリティの警告を閉じてください。Rome Computer Use の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
+             "画面に残っているアクセシビリティの警告を閉じてください。Rome の名前が表示されている警告は「拒否」で閉じても、両方の権限が維持されます。"),
         ]
         for (locale, title, detail) in copy {
             let request = try PermissionSetupRequest(["--setup-permissions", "--locale", locale.rawValue], preferred: [])
@@ -2956,13 +2955,13 @@ final class SelfTest {
             try files.createDirectory(at: root, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: root) }
             let markers = root.appendingPathComponent("markers")
-            let bundle = root.appendingPathComponent("Rome Computer Use.app")
+            let bundle = root.appendingPathComponent("Rome.app")
             let replacement = root.appendingPathComponent("replacement")
             try files.createDirectory(at: bundle, withIntermediateDirectories: false)
             try files.createDirectory(at: replacement, withIntermediateDirectories: false)
             let oldGuide = try PermissionSetupRequest([], preferred: [], bundleURL: bundle)
             try expect(renamex_np(bundle.path, replacement.path, UInt32(RENAME_SWAP)) == 0,
-                       "swap the helper bundle at the running guide's path")
+                       "swap the app bundle at the running guide's path")
             var original = stat()
             try expect(stat(replacement.path, &original) == 0 && oldGuide.installation == FileIdentity(original),
                        "the old guide keeps the swapped-out bundle's identity")
@@ -3235,11 +3234,6 @@ final class SelfTest {
         try expect(ended.drain() == ["cleanup"] && idle.terminating, "stop and terminate schedule one cleanup")
         idle.updateBindings(false)
         try expect(idle.status()["stop"] as? String == "stop_confirmed", "stop confirms once bindings clear")
-        let handedOff = Admission()
-        handedOff.setExecutionHelperRunning(true)
-        try expect(handedOff.stop()["stop"] as? String == "cancel_requested", "stop waits for the execution helper")
-        handedOff.setExecutionHelperRunning(false)
-        try expect(handedOff.status()["stop"] as? String == "stop_confirmed", "execution exit confirms stop")
         let early = Admission()
         _ = early.stop()
         early.whenStopped { ended.record("late observer") }
@@ -3263,68 +3257,22 @@ final class SelfTest {
     }
 
     private func transport() throws {
-        var template = Array("/private/tmp/rome-native.XXXXXX".utf8CString)
-        let path = try template.withUnsafeMutableBufferPointer { buffer in
-            guard let base = buffer.baseAddress, let temporary = mkdtemp(base) else { throw Failure("self-test: mkdtemp") }
-            return String(cString: temporary)
-        }
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        var foreignDirectory = stat()
-        try expect(lstat(path, &foreignDirectory) == 0, "read private directory owner")
-        foreignDirectory.st_uid = getuid() + 1
-        try expect(!StateDirectory.userOwnsPrivateDirectory(foreignDirectory), "refuse a foreign-owned private directory")
-        let home = URL(fileURLWithPath: path)
-        let parent = home.appendingPathComponent(".rome-computer-use")
-        let temporary = parent.appendingPathComponent(".Rome Computer Use.staging-test")
-        let copy = temporary.appendingPathComponent("Rome Computer Use.app")
-        let installed = parent.appendingPathComponent(copy.lastPathComponent)
-        let fm = FileManager.default
-        try fm.createDirectory(at: copy, withIntermediateDirectories: true)
-        try rejects("publish_failed") { try publishStagedUpgrade(copy: copy, home: home) }
-        try fm.createDirectory(at: installed, withIntermediateDirectories: false)
-        try Data("previous".utf8).write(to: installed.appendingPathComponent("build"))
-        try Data("upgrade".utf8).write(to: copy.appendingPathComponent("build"))
-        try publishStagedUpgrade(copy: copy, home: home)
-        try expect(try Data(contentsOf: installed.appendingPathComponent("build")) == Data("upgrade".utf8) &&
-                   Data(contentsOf: copy.appendingPathComponent("build")) == Data("previous".utf8),
-                   "the upgrade and original bundle exchange places")
-        try rejects("publish_failed") { try publishStagedUpgrade(copy: installed, home: home) }
-        let socket = path + "/helper.sock"
-        let link = path + "/alias"
-        try expect(chmod(path, 0o755) == 0, "set unsafe mode")
-        try rejects("unsafe_state_directory") { _ = try StateDirectory(path) }
-        try expect(chmod(path, 0o700) == 0, "restore private mode")
-        try expect(symlink(path, link) == 0, "make directory alias")
-        try rejects("unsafe_state_directory") { _ = try StateDirectory(link) }
-        try rejects("unsafe_state_directory") { _ = try StateDirectory(link + "/..") }
-
-        let handoff = Process()
-        handoff.executableURL = Bundle.main.executableURL
-        handoff.arguments = ["--self-test-handoff", path + "/execution"]
-        let completion = Pipe()
-        handoff.standardOutput = completion
-        try handoff.run()
-        let evidence = completion.fileHandleForReading.readDataToEndOfFile()
-        handoff.waitUntilExit()
-        try expect(handoff.terminationStatus == 0 && evidence == Data("handoff cleanup complete\n".utf8),
-                   "the disconnected handoff process exits only after its drag cleanup")
-
         var pair: [Int32] = [-1, -1]
         try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "socket pair")
         defer { pair.forEach { close($0) } }
         let me = try ProcessIdentity.read(getpid())
         let other = ProcessIdentity(pid: me.pid + 1, uid: me.uid, seconds: me.seconds,
                                     microseconds: me.microseconds, executable: me.executable, generation: me.generation)
-        let first = try Peer.authenticate(pair[0], expecting: me, signed: false)
-        let second = try Peer.authenticate(pair[1], expecting: me, signed: false)
+        let first = try Peer.authenticate(pair[0], expecting: me)
+        let second = try Peer.authenticate(pair[1], expecting: me)
         try expect(first.audit == second.audit && first.identity == me, "both endpoints bind to audit identity")
-        try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: other, signed: false) }
+        try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: other) }
         let foreign = ProcessIdentity(pid: me.pid, uid: me.uid + 1, seconds: me.seconds, microseconds: me.microseconds,
                                       executable: me.executable, generation: me.generation)
-        try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: foreign, signed: false) }
+        try rejects("peer_rejected") { _ = try Peer.authenticate(pair[1], expecting: foreign) }
         var reachedWindowHandler = false
         try rejects("peer_rejected") {
-            _ = try Peer.authenticate(pair[1], expecting: foreign, signed: false) { _, uid, gid in
+            _ = try Peer.authenticate(pair[1], expecting: foreign) { _, uid, gid in
                 uid?.pointee = foreign.uid
                 gid?.pointee = getgid()
                 return 0
@@ -3333,7 +3281,7 @@ final class SelfTest {
         }
         try expect(!reachedWindowHandler, "a foreign peer cannot dispatch a window read or input")
         let sameUser = try Peer.sameUser(pair[1])
-        try expect(sameUser.identity == me, "any process of this user is admitted by its kernel peer identity")
+        try expect(sameUser.identity == me, "the app's connection is admitted by its kernel peer identity")
         var readForeignPeer = false
         try rejects("peer_rejected") {
             _ = try Peer.sameUser(pair[1]) { _, uid, gid in
@@ -3346,293 +3294,16 @@ final class SelfTest {
         try expect(!readForeignPeer, "a peer of another user is refused before anything else is read")
         let server = pair[0]
         pair[0] = -1
-        try localStopDuringResponse(path, server: server, client: pair[1], peer: first)
+        try localStopDuringResponse(server: server, client: pair[1], peer: first)
 
-        try runServer(path, socket: socket, mode: .notHello)
-        try runServer(path, socket: socket, mode: .localStop)
-        try runServer(path, socket: socket, mode: .replaceSocket)
-        try runServer(path, socket: socket, mode: .disconnect)
-        try runServer(path, socket: socket, mode: .terminate)
-        try runServer(path, socket: socket, mode: .shared)
-        try runServer(path, socket: socket, mode: .outdated)
-        try runtimeDirectory(path + "-home")
-        try execConnection(path, executable: me.executable)
-        try sessionTransport(path)
-        try sharedSessions(path)
+        for mode in [ServedMode.notHello, .localStop, .disconnect, .terminate] { try servedProcess(mode) }
+        try sessionTransport()
+        try linkSessions()
     }
 
-    func cachedScreenHandoff(_ path: String) throws {
-        try expect(mkdir(path, 0o700) == 0, "create a private handoff directory")
-        let listener = try Listener(state: StateDirectory(path))
-        var pair: [Int32] = [-1, -1]
-        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "connect the execution fixture")
-        let client = pair[1]
-        defer { close(client) }
-        let peer = try Peer.authenticate(pair[0], expecting: ProcessIdentity.read(getpid()), signed: false)
-        try rejects("authentication_failed") { try peer.requireSameHelper() }
+    private func localStopDuringResponse(server: Int32, client: Int32, peer: Peer) throws {
         let admission = Admission()
-        let channel = try Connection(fd: pair[0], listener: listener, peer: peer, admission: admission)
-        func greet(trusted: Bool, recording: Bool) throws {
-            try sendBytes(client, ExecutionHandoff.greeting)
-            try ExecutionHandoff.acceptGreeting(on: channel) {
-                try ExecutionHandoff.checkAccess(DesktopAccess(), trusted: trusted, recording: recording, console: nil)
-            }
-        }
-        try rejects("accessibility_permission_required") { try greet(trusted: false, recording: true) }
-        try rejects("screen_recording_permission_required") { try greet(trusted: true, recording: false) }
-        var ready = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
-        try expect(poll(&ready, 1, 0) == 0, "the execution helper waits for both grants before signalling ready")
-        try greet(trusted: true, recording: true)
-        try expect(try readBytes(client, count: 1) == Data([1]), "the execution helper acknowledged both grants")
-        let execution = ExecutionHandoff(channel: channel, listener: listener, onExit: {})
-        let starts = EndedBindings()
-        let checks = PermissionChecks(missing: { ["screen_recording"] },
-                                      freshGrants: { PermissionGrants(accessibility: true, screenRecording: true) },
-                                      openGuide: { _ in true })
-        let permissions = SessionPermissions(checks: checks, locale: .en, mayOpenGuide: true, live: { try admission.check() },
-            handoff: { starts.record("handoff"); return execution }, end: { admission.terminate($0) })
-        defer { permissions.close() }
-        try expect(try permissions.start()["status"] as? String == "needs_system_permission", "cached false blocks execution")
-        try rejects("needs_system_permission") { _ = try permissions.execution().child }
-        permissions.monitor()
-        let deadline = DispatchTime.now() + .seconds(3)
-        while (try? permissions.execution().child) == nil, DispatchTime.now() < deadline { usleep(10_000) }
-        try expect(try permissions.execution().child === execution && starts.drain() == ["handoff"],
-                   "a fresh grant with cached false selects the new executor once")
-
-        let admitted = try permissions.execution()
-        try rejects("connection_closed") {
-            _ = try admitted.forward(Data(), caller: { throw Failure("connection_closed") })
-        }
-        var waiting = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
-        try expect(poll(&waiting, 1, 0) == 0 && admission.stopReason == nil,
-                   "a caller that disconnected in the queue sends nothing and leaves the shared executor running")
-        let request = try Wire.frame(["v": 1, "id": "test", "method": "windows"])
-        let response = try Wire.reply("test", result: ["windows": []])
-        try sendBytes(client, Data(count: 4) + response)
-        let (forwarded, count) = try execution.execute(Data(request.dropFirst(8)))
-        try expect(try readBytes(client, count: request.count) == request && forwarded == response && count == 0,
-                   "the private socket forwards the approved request and its framed response")
-        let denied = try Wire.failure("test", "accessibility_permission_required")
-        try sendBytes(client, Data(repeating: 0xff, count: 4) + denied)
-        try rejects("accessibility_permission_required") { _ = try execution.execute(Data(request.dropFirst(8))) }
-        _ = try readBytes(client, count: request.count)
-        let occluded = try Wire.failure("test", "window_occluded")
-        try sendBytes(client, Data(count: 3) + Data([1]) + occluded)
-        let (refused, held) = try execution.execute(Data(request.dropFirst(8)))
-        try expect(try readBytes(client, count: request.count) == request && refused == occluded && held == 1,
-                   "a refusal in the child answers only the running call and leaves its binding")
-        try sendBytes(client, Data(count: 4) + response)
-        let resumed = try admitted.forward(Data(request.dropFirst(8)), caller: {})
-        try expect(try readBytes(client, count: request.count) == request && resumed?.0 == response,
-                   "the same execution child answers the next call after a refusal")
-        admission.whenStopped { [weak permissions] in permissions?.stopExecution() }
-        do {
-            let child = Admission()
-            let revoked = DispatchSemaphore(value: 0)
-            child.whenStopped { revoked.signal() }
-            let childPeer = try Peer.authenticate(client, expecting: ProcessIdentity.read(getpid()), signed: false)
-            let childChannel = try Connection(fd: dup(client), peer: childPeer, admission: child, intact: { true })
-            let finished = DispatchGroup()
-            finished.enter()
-            let watchdog = ExecutionHandoff.watchParent(childChannel, until: finished)
-            defer { watchdog.cancel(); finished.leave() }
-            let fields = try JSONDecoder().decode(ActionStep.Fields.self, from: Data(#"{"x":1,"y":1,"toX":2,"toY":2}"#.utf8))
-            let drag = try require(WindowInput(action: "drag", args: fields), "drag fixture")
-            let target = WindowRow(id: 1, pid: getpid(), bounds: CGRect(x: 0, y: 0, width: 10, height: 10))
-            try rejects("connection_closed") {
-                try drag.execute(window: target, locate: { $0 }, lookupKey: { _, _ in nil }, send: { _, events in
-                    try child.check()
-                    if events.first?.type == .leftMouseDown {
-                        starts.record("down")
-                        _ = admission.stop()
-                        try expect(revoked.wait(timeout: .now() + .seconds(1)) == .success, "parent watchdog seals input")
-                    }
-                }, release: { if $0.type == .leftMouseUp { starts.record("up") } })
-            }
-            try expect(starts.drain() == ["down", "up"], "handoff disconnect releases the drag before process exit")
-            var event = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
-            var byte: UInt8 = 0
-            try expect(poll(&event, 1, 250) > 0 && recv(client, &byte, 1, MSG_DONTWAIT) == 0,
-                       "stopping the original admission immediately closes the execution channel")
-            try rejects("cancelled") { _ = try permissions.execution().child }
-        }
-
-        let loginWindow = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
-        let privacyExtension = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/MacOS/SecurityPrivacyExtension"
-        let systemSettings = "/System/Applications/System Settings.app/Contents/MacOS/System Settings"
-        let osascript = "/usr/bin/osascript"
-        let plainQuit = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
-                                               eventID: AEEventID(kAEQuitApplication),
-                                               targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
-                                               transactionID: AETransactionID(kAnyTransactionID))
-        let quitReasons = EndedBindings()
-        let terminateReplies = EndedBindings()
-        let runImmediate: (@escaping @Sendable () -> Void) -> Void = { $0() }
-        try expect(TerminationPolicy.reply(for: nil, schedule: runImmediate,
-                                           replyTerminate: { terminateReplies.record("\($0)") },
-                                           onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                   quitReasons.drain() == ["local_stop"] && terminateReplies.drain().isEmpty,
-                   "nil termination events fail open to graceful local stop")
-        try expect(TerminationPolicy.reply(for: plainQuit, schedule: runImmediate,
-                                           replyTerminate: { terminateReplies.record("\($0)") },
-                                           onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                   quitReasons.drain() == ["local_stop"] && terminateReplies.drain().isEmpty,
-                   "ordinary Quit AppleEvents without a sender fail open to graceful local stop")
-        try expect(TerminationPolicy.reply(for: plainQuit, senderPID: { _ in 4242 },
-                                           executablePath: { _ in osascript }, schedule: runImmediate,
-                                           replyTerminate: { terminateReplies.record("\($0)") },
-                                           onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                   quitReasons.drain() == ["local_stop"] && terminateReplies.drain().isEmpty,
-                   "ordinary osascript Quit AppleEvents terminate the session cleanly")
-        for settingsSender in [privacyExtension, systemSettings] {
-            try expect(TerminationPolicy.reply(for: plainQuit, senderPID: { _ in 4242 },
-                                               executablePath: { _ in settingsSender },
-                                               checkScreenRecording: { true }, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                       quitReasons.drain().isEmpty && terminateReplies.drain() == ["false"],
-                       "plain Quit & Reopen from \(settingsSender) cancels when fresh Screen Recording is granted")
-            try expect(TerminationPolicy.reply(for: plainQuit, senderPID: { _ in 4242 },
-                                               executablePath: { _ in settingsSender },
-                                               checkScreenRecording: { false }, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                       quitReasons.drain() == ["local_stop"] && terminateReplies.drain().isEmpty,
-                       "plain Quit from \(settingsSender) terminates when fresh Screen Recording is revoked")
-            try expect(TerminationPolicy.reply(for: plainQuit, terminateNow: true, senderPID: { _ in 4242 },
-                                               executablePath: { _ in settingsSender },
-                                               checkScreenRecording: { false }, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                       quitReasons.drain() == ["local_stop"] && terminateReplies.drain() == ["true"],
-                       "modal error state replies true when System Settings Quit arrives with Screen Recording revoked")
-        }
-        for reason in [OSType(kAELogOut), OSType(kAEReallyLogOut), OSType(kAERestart),
-                       OSType(kAEShutDown), OSType(kAEShowRestartDialog), OSType(kAEShowShutdownDialog)] {
-            let quitEvent = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
-                                                   eventID: AEEventID(kAEQuitApplication),
-                                                   targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
-                                                   transactionID: AETransactionID(kAnyTransactionID))
-            quitEvent.setAttribute(NSAppleEventDescriptor(enumCode: reason),
-                                   forKeyword: AEKeyword(kAEQuitReason))
-            for settingsSender in [privacyExtension, systemSettings] {
-                try expect(TerminationPolicy.reply(for: quitEvent, senderPID: { _ in 4242 },
-                                                   executablePath: { _ in settingsSender },
-                                                   checkScreenRecording: { true }, schedule: runImmediate,
-                                                   replyTerminate: { terminateReplies.record("\($0)") },
-                                                   onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                           quitReasons.drain().isEmpty && terminateReplies.drain() == ["false"],
-                           "System Settings Quit & Reopen from \(settingsSender) cancels when fresh Screen Recording is granted")
-                try expect(TerminationPolicy.reply(for: quitEvent, senderPID: { _ in 4242 },
-                                                   executablePath: { _ in settingsSender },
-                                                   checkScreenRecording: { false }, schedule: runImmediate,
-                                                   replyTerminate: { terminateReplies.record("\($0)") },
-                                                   onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                           quitReasons.drain() == ["local_stop"] && terminateReplies.drain().isEmpty,
-                           "System Settings Quit from \(settingsSender) terminates when fresh Screen Recording is missing")
-            }
-            try expect(TerminationPolicy.reply(for: quitEvent, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                       quitReasons.drain() == ["console_unavailable"] && terminateReplies.drain().isEmpty,
-                       "system shutdown Quit with unresolvable sender fails open and never blocks logout")
-            try expect(TerminationPolicy.reply(for: quitEvent, senderPID: { _ in 4242 },
-                                               executablePath: { $0 == 4242 ? loginWindow : nil }, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateLater &&
-                       quitReasons.drain() == ["console_unavailable"] && terminateReplies.drain().isEmpty,
-                       "loginwindow shutdown/logout Quit AppleEvents trigger graceful exit")
-            try expect(TerminationPolicy.reply(for: quitEvent, terminateNow: true, senderPID: { _ in 4242 },
-                                               executablePath: { $0 == 4242 ? loginWindow : nil }, schedule: runImmediate,
-                                               replyTerminate: { terminateReplies.record("\($0)") },
-                                               onQuit: { quitReasons.record($0) }) == .terminateNow &&
-                       quitReasons.drain() == ["console_unavailable"] && terminateReplies.drain().isEmpty,
-                       "modal error state allows immediate exit on loginwindow shutdown")
-        }
-
-        for (index, lostGrant) in ["accessibility", "screen_recording", ""].enumerated() {
-            try revokedHandoff(path + "-revoked-\(index)", lostGrant: lostGrant)
-        }
-
-        try revokedHandoff(path + "-probe-timeout", lostGrant: "", probeTimesOut: true)
-        try revokedHandoff(path + "-child-revoked", lostGrant: "accessibility", childDetectsRevocation: true)
-
-        let cleanupPath = path + "-close-cleanup"
-        defer { try? FileManager.default.removeItem(atPath: cleanupPath) }
-        try expect(mkdir(cleanupPath, 0o700) == 0, "create execution cleanup directory")
-        var cleanupPair: [Int32] = [-1, -1]
-        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &cleanupPair) == 0, "connect cleanup fixture")
-        let cleanupFD = cleanupPair[0]
-        defer { close(cleanupPair[1]) }
-        let cleanupAdmission = Admission()
-        let cleanupChecks = PermissionChecks(missing: { ["screen_recording"] },
-                                             freshGrants: { PermissionGrants(accessibility: true, screenRecording: true) },
-                                             openGuide: { _ in true })
-        let cleanupPermissions = SessionPermissions(checks: cleanupChecks, locale: .en, mayOpenGuide: false,
-            live: { try cleanupAdmission.check() }, handoff: {
-                let cleanupListener = try Listener(state: StateDirectory(cleanupPath))
-                let cleanupPeer = try Peer.authenticate(cleanupFD, expecting: ProcessIdentity.read(getpid()), signed: false)
-                let cleanupChannel = try Connection(fd: cleanupFD, listener: cleanupListener,
-                                                    peer: cleanupPeer, admission: cleanupAdmission)
-                return ExecutionHandoff(channel: cleanupChannel, listener: cleanupListener, onExit: {})
-            }, end: { cleanupAdmission.terminate($0) })
-        _ = try cleanupPermissions.start()
-        cleanupPermissions.monitor()
-        let cleanupDeadline = DispatchTime.now() + .seconds(3)
-        while (try? cleanupPermissions.execution().child) == nil, DispatchTime.now() < cleanupDeadline { usleep(10_000) }
-        try expect(FileManager.default.fileExists(atPath: cleanupPath + "/helper.sock"),
-                   "handoff socket exists before close")
-        cleanupPermissions.close()
-        try expect(!FileManager.default.fileExists(atPath: cleanupPath),
-                   "SessionPermissions.close synchronously removes the private execution socket directory")
-
-        // Verify that a stop racing handoff() stops and waits for the child so executionHelperRunning clears.
-        let racePath = path + "-handoff-race"
-        defer { try? FileManager.default.removeItem(atPath: racePath) }
-        try expect(mkdir(racePath, 0o700) == 0, "create handoff race directory")
-        var racePair: [Int32] = [-1, -1]
-        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &racePair) == 0, "connect handoff race fixture")
-        let raceFD = racePair[0]
-        defer { close(racePair[1]) }
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["10"]
-        try sleeper.run()
-        defer { if sleeper.isRunning { kill(sleeper.processIdentifier, SIGKILL); sleeper.waitUntilExit() } }
-        let raceAdmission = Admission()
-        let raceEnded = DispatchSemaphore(value: 0)
-        let racePermissions = SessionPermissions(checks: cleanupChecks, locale: .en, mayOpenGuide: false,
-            live: { try raceAdmission.check() }, handoff: {
-                let raceListener = try Listener(state: StateDirectory(racePath))
-                let racePeer = try Peer.authenticate(raceFD, expecting: ProcessIdentity.read(getpid()), signed: false)
-                let raceChannel = try Connection(fd: raceFD, listener: raceListener,
-                                                 peer: racePeer, admission: raceAdmission)
-                let childIdentity = try ProcessIdentity.read(sleeper.processIdentifier)
-                raceAdmission.setExecutionHelperRunning(true)
-                let handoff = ExecutionHandoff(channel: raceChannel, listener: raceListener, childIdentity: childIdentity) {
-                    raceAdmission.setExecutionHelperRunning(false)
-                }
-                // Simulate a stop arriving right after handoff() succeeds and before child is stored.
-                _ = raceAdmission.stop("local_stop")
-                return handoff
-            }, end: { _ in raceEnded.signal() })
-        defer { racePermissions.close() }
-        _ = try racePermissions.start()
-        racePermissions.monitor()
-        try expect(raceEnded.wait(timeout: .now() + .seconds(5)) == .success,
-                   "handoff race terminates permissions monitoring")
-        try expect(raceAdmission.status()["stop"] as? String == "stop_confirmed",
-                   "handoff race stops and waits for the child so stop_confirmed is reached")
-        try expect(!FileManager.default.fileExists(atPath: racePath),
-                   "handoff race removes the temporary execution socket directory")
-    }
-
-    private func localStopDuringResponse(_ path: String, server: Int32, client: Int32, peer: Peer) throws {
-        let listener = try Listener(state: StateDirectory(path))
-        defer { listener.removeSocket() }
-        let admission = Admission()
-        let connection = try Connection(fd: server, listener: listener, peer: peer, admission: admission)
+        let connection = try Connection(fd: server, peer: peer, admission: admission, intact: { true })
         defer { shutdown(server, SHUT_RDWR) }
         var sendBuffer: Int32 = 4096
         var receiveTimeout = timeval(tv_sec: 2, tv_usec: 0)
@@ -3656,156 +3327,50 @@ final class SelfTest {
         connection.flush()
     }
 
-    private func revokedHandoff(_ path: String, lostGrant: String, probeTimesOut: Bool = false,
-                                childDetectsRevocation: Bool = false) throws {
-        try expect(mkdir(path, 0o700) == 0, "create the handoff revocation fixture")
-        let listener = try Listener(state: StateDirectory(path))
-        var pair: [Int32] = [-1, -1]
-        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "connect the handoff revocation fixture")
-        let peer = try Peer.authenticate(pair[0], expecting: ProcessIdentity.read(getpid()), signed: false)
+    /// Serves a hub on one end of a socket pair, as the app does on the helper's descriptor 3.
+    private func withLink(permissions: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
+                          worker: DispatchQueue = DispatchQueue(label: "self-test.window"),
+                          credentials: @escaping @Sendable (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32 = getpeereid,
+                          windows: (() -> any WindowWorker)? = nil,
+                          _ test: (Int32, Admission) throws -> Void) throws {
         let admission = Admission()
-        let channel = try Connection(fd: pair[0], listener: listener, peer: peer, admission: admission)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/cat")
-        process.standardInput = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
-        let identity = try ProcessIdentity.read(process.processIdentifier)
-        let logs = EndedBindings()
-        enum GrantState { case initial, revoked, restored }
-        let grants = OSAllocatedUnfairLock(initialState: GrantState.initial)
-        let checks = PermissionChecks(missing: {
-            grants.withLock { state in
-                if state == .restored { return [] }
-                if state == .revoked && lostGrant == "accessibility" && !childDetectsRevocation {
-                    return ["accessibility", "screen_recording"]
-                }
-                return ["screen_recording"]
-            }
-        }, freshGrants: {
-            logs.record("probe")
-            let changed = grants.withLock { $0 == .revoked }
-            if changed && probeTimesOut { return nil }
-            return PermissionGrants(accessibility: !(changed && childDetectsRevocation),
-                                    screenRecording: !changed || lostGrant != "screen_recording")
-        }, openGuide: { _ in false })
-        let permissions = SessionPermissions(checks: checks, locale: .en, mayOpenGuide: false, live: { try admission.check() },
-            handoff: {
-                ExecutionHandoff(channel: channel, listener: listener, childIdentity: identity) { logs.record("exit") }
-            }, clearBindings: { logs.record("clear") }, end: { admission.terminate($0) })
-        defer { permissions.close() }
-        _ = try permissions.start()
-        permissions.monitor()
-        let deadline = DispatchTime.now() + .seconds(3)
-        while (try? permissions.execution().child) == nil, DispatchTime.now() < deadline { usleep(10_000) }
-        let execution = try require(try permissions.execution().child, "the child owns the fresh screen grant")
-        try expect(try !permissions.checkLocalAccess() && logs.drain() == ["probe"],
-                   "the healthy child needs no new probe despite the parent's cached denial")
-        if childDetectsRevocation {
-            var host: [Int32] = [-1, -1]
-            try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &host) == 0, "connect the access status fixture")
-            defer { close(host[1]) }
-            let connection = try Connection(fd: host[0], listener: listener, peer: peer, admission: admission)
-
-            func watch(after revision: Int, id: String = "watch") throws {
-                let frame = try Wire.frame(["v": 1, "id": id, "method": "access_status", "params": ["afterRevision": revision]])
-                try permissions.respond(Wire.request(Data(frame.dropFirst(8))), on: connection)
-            }
-
-            func nextStatus(id: String = "watch") throws -> [String: Any] {
-                var event = pollfd(fd: host[1], events: Int16(POLLIN), revents: 0)
-                try expect(poll(&event, 1, 3_000) > 0, "access status waiter receives an update")
-                let header = try readBytes(host[1], count: 8)
-                let (length, _) = try Wire.lengths(header, request: false)
-                let (reply, _) = try decode(header + readBytes(host[1], count: length))
-                try expect(reply["id"] as? String == id && reply["ok"] as? Bool == true, "access status reply matches the waiter")
-                return try require(reply["result"] as? [String: Any], "access status result")
-            }
-
-            try watch(after: 2, id: "timed-out")
-            try watch(after: 2)
-            try expect(try nextStatus(id: "timed-out")["revision"] as? Int == 2,
-                       "a replacement subscription settles its predecessor")
-            grants.withLock { $0 = .revoked }
-            execution.stop()
-            execution.waitForExit()
-            try expect(execution.hasExited && checks.missing() == ["screen_recording"],
-                       "the child exits before the parent sees the Accessibility revocation")
-            try expect(try !permissions.checkLocalAccess(), "a fresh Accessibility denial downgrades the live session")
-            let revoked = try nextStatus()
-            try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 3 &&
-                       revoked["missing"] as? [String] == ["accessibility"], "the waiter sees only the freshly denied grant")
-            try rejects("accessibility_permission_required") { _ = try permissions.execution(for: "act") }
-            try admission.check()
-            try expect(logs.drain().starts(with: ["exit", "probe", "clear"]), "the downgrade probes the grants and clears bindings")
-
-            try watch(after: 3)
-            grants.withLock { $0 = .restored }
-            let recovered = try nextStatus()
-            try expect(recovered["status"] as? String == "authorized" && recovered["revision"] as? Int == 4 &&
-                       (try permissions.checkLocalAccess()), "restoring permissions authorizes the same session")
-            return
-        }
-        grants.withLock { $0 = .revoked }
-        if lostGrant != "accessibility" {
-            process.terminate()
-            execution.waitForExit()
-        }
-        if lostGrant.isEmpty {
-            try rejects("connection_closed") { _ = try permissions.checkLocalAccess() }
-            try rejects("connection_closed") { try admission.check() }
-            let events = logs.drain()
-            try expect(events.contains("probe") && !events.contains("clear"), "a crash without an explicit denial closes the connection")
-        } else {
-            try expect(try !permissions.checkLocalAccess() && execution.hasExited, "revocation tears down the child")
-            try rejects(lostGrant + "_permission_required") { _ = try permissions.execution(for: "act") }
-            try admission.check()
-            let events = logs.drain()
-            try expect(events.contains("clear") && (lostGrant != "accessibility" || !events.contains("probe")),
-                       "the parent clears bindings and checks Accessibility without a screen probe")
-        }
-    }
-
-    private func withSessionSocket(_ path: String,
-                                   permissions: PermissionChecks? = nil, accessWatchdogInterval: DispatchTimeInterval = .seconds(1),
-                                   worker: DispatchQueue = DispatchQueue(label: "self-test.window"),
-                                   _ test: (Int32, Admission) throws -> Void) throws {
-        let listener = try Listener(state: StateDirectory(path), backlog: 16)
-        defer { listener.removeSocket() }
-        let admission = Admission()
-        let fd = try sessionSocket(path)
-        let done = DispatchGroup()
+        let fd = try linkPair(admission: admission, permissions: permissions, accessWatchdogInterval: accessWatchdogInterval,
+                              worker: worker, credentials: credentials, windows: windows)
         defer {
-            _ = shutdown(fd, SHUT_RDWR)
-            close(fd)
+            _ = shutdown(fd.client, SHUT_RDWR)
+            close(fd.client)
             admission.terminate()
-            _ = done.wait(timeout: .now() + .seconds(3))
+            _ = fd.done.wait(timeout: .now() + .seconds(3))
         }
-        done.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { done.leave() }
-            HelperHub(listener: listener, admission: admission, desktop: nil, permissionChecks: permissions,
-                      accessWatchdogInterval: accessWatchdogInterval, idleGrace: 0.2, worker: worker).run()
-        }
-        try test(fd, admission)
-        _ = shutdown(fd, SHUT_RDWR)
-        try expect(done.wait(timeout: .now() + .seconds(3)) == .success, "session helper drains after disconnect")
+        try test(fd.client, admission)
+        _ = shutdown(fd.client, SHUT_RDWR)
+        try expect(fd.done.wait(timeout: .now() + .seconds(3)) == .success, "the hub ends with its connection")
     }
 
-    private func sessionSocket(_ path: String) throws -> Int32 {
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure("self-test: session socket") }
+    private func linkPair(admission: Admission, permissions: PermissionChecks?, accessWatchdogInterval: DispatchTimeInterval,
+                          worker: DispatchQueue,
+                          credentials: @escaping @Sendable (Int32, UnsafeMutablePointer<uid_t>?, UnsafeMutablePointer<gid_t>?) -> Int32,
+                          windows: (() -> any WindowWorker)?) throws -> (client: Int32, done: DispatchGroup) {
+        var pair: [Int32] = [-1, -1]
+        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "link pair")
         var noSignal: Int32 = 1
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        try expect(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 &&
-                   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
-                   "session fixture has a bounded read")
-        try expect(try socketAddress(path + "/helper.sock", { connect(fd, $0, $1) }) == 0, "connect session socket")
-        return fd
+        try expect(setsockopt(pair[1], SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 &&
+                   setsockopt(pair[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
+                   "the link fixture has a bounded read")
+        let done = DispatchGroup()
+        done.enter()
+        let link = pair[0]
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { done.leave() }
+            HelperHub(link: link, admission: admission, desktop: nil, permissionChecks: permissions,
+                      accessWatchdogInterval: accessWatchdogInterval, worker: worker, credentials: credentials,
+                      windows: windows).run()
+        }
+        return (pair[1], done)
     }
 
-    private func sessionTransport(_ path: String) throws {
+    private func sessionTransport() throws {
         func reply(_ fd: Int32, _ method: String) throws -> [String: Any] {
             let header = try readBytes(fd, count: 8)
             let (length, binary) = try Wire.lengths(header, request: false)
@@ -3855,15 +3420,13 @@ final class SelfTest {
         final class Grants: @unchecked Sendable {
             let lock = NSLock()
             var missing = ["accessibility", "screen_recording"]
-            var opens = 0
-            var checks = 0
+            var fresh: PermissionGrants?
         }
         let grants = Grants()
         for grant in ["accessibility", "screen_recording"] {
             let cleanup = EndedBindings()
-            let session = SessionPermissions(checks: .headless, locale: .en, mayOpenGuide: false, live: {},
-                handoff: { throw Failure("unexpected_handoff") }, clearBindings: { cleanup.record("cleared") },
-                end: { cleanup.record($0) })
+            let session = SessionPermissions(checks: .headless, live: {}, clearBindings: { cleanup.record("cleared") },
+                                             end: { cleanup.record($0) })
             _ = try session.start()
             let code = grant + "_permission_required"
             let execution = try session.execution(for: "act")
@@ -3877,60 +3440,69 @@ final class SelfTest {
             try expect(cleanup.drain() == ["cleared"], "an operation can downgrade before the next watchdog check")
             session.close()
         }
-        let permissions = PermissionChecks(missing: {
-            grants.lock.withLock { grants.checks += 1; return grants.missing }
-        }, freshGrants: { nil }, openGuide: { _ in
-            grants.lock.withLock { grants.opens += 1; return grants.opens > 1 }
-        })
-        try withSessionSocket(path, permissions: permissions) { fd, _ in
+        let permissions = PermissionChecks(missing: { grants.lock.withLock { grants.missing } },
+                                           freshGrants: { grants.lock.withLock { grants.fresh } })
+        try withLink(permissions: permissions) { fd, _ in
             let grant = try result(hello(fd, ["includeAccess": true]))
             let first = try require(grant["access"] as? [String: Any], "initial permission snapshot")
             try expect(first["status"] as? String == "needs_system_permission" && first["revision"] as? Int == 1 &&
-                       first["missing"] as? [String] == ["accessibility", "screen_recording"] &&
-                       first["guideOpened"] as? Bool == false, "both missing grants survive an unsuccessful guide launch")
+                       first["missing"] as? [String] == ["accessibility", "screen_recording"] && first["guideOpened"] == nil,
+                       "the snapshot names both missing grants and opens no guide")
             for method in ["windows", "bind", "observe", "act", "unbind"] {
                 try failed(rpc(fd, method), "needs_system_permission")
             }
-            let second = try result(rpc(fd, "open_permission_guide"))
-            try expect(second["revision"] as? Int == 2 && second["guideOpened"] as? Bool == true,
-                       "the approved connection can reopen the guide")
+            let second = try result(rpc(fd, "recheck_access"))
+            try expect(second["revision"] as? Int == 1 && second["status"] as? String == "needs_system_permission",
+                       "a recheck with no change keeps the revision")
             grants.lock.withLock { grants.missing = [] }
-            let ready = try result(rpc(fd, "access_status", ["afterRevision": 2]))
-            try expect(ready["status"] as? String == "authorized" && ready["revision"] as? Int == 3,
+            let ready = try result(rpc(fd, "access_status", ["afterRevision": 1]))
+            try expect(ready["status"] as? String == "authorized" && ready["revision"] as? Int == 2,
                        "the pending watch receives authorization when both process-local grants are present")
-            _ = try result(rpc(fd, "open_permission_guide"))
-            try expect(grants.lock.withLock { grants.opens == 2 }, "ready sessions never reopen the guide")
             try failed(rpc(fd, "windows"), "desktop_disabled")
         }
-        for viaGuide in [true, false] {
+        // Screen Recording granted while the helper runs: only a new process sees it, so the helper asks for a restart.
+        grants.lock.withLock {
+            grants.missing = ["screen_recording"]
+            grants.fresh = PermissionGrants(accessibility: true, screenRecording: true)
+        }
+        try withLink(permissions: permissions) { fd, _ in
+            let grant = try result(hello(fd, ["includeAccess": true]))
+            try expect((grant["access"] as? [String: Any])?["missing"] as? [String] == ["screen_recording"],
+                       "the serving process still misses Screen Recording")
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "recheck", "method": "recheck_access"]))
+            try notice(fd, "restart_required")
+            try closed(fd)
+        }
+        grants.lock.withLock {
+            grants.missing = []
+            grants.fresh = nil
+        }
+        for viaRecheck in [true, false] {
             let worker = DispatchQueue(label: "self-test.revoked.window")
-            try withSessionSocket(path, permissions: permissions, accessWatchdogInterval: viaGuide ? .never : .seconds(1),
-                                     worker: worker) { fd, admission in
+            try withLink(permissions: permissions, accessWatchdogInterval: viaRecheck ? .never : .seconds(1),
+                         worker: worker) { fd, admission in
                 let grant = try result(hello(fd, ["includeAccess": true]))
                 try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized", "start with both grants")
-                let opens = grants.lock.withLock { grants.opens }
-                let healthy = try result(rpc(fd, "open_permission_guide"))
-                try expect(healthy["revision"] as? Int == 1 && grants.lock.withLock { grants.opens } == opens,
-                           "rechecking a healthy session preserves its revision")
+                let healthy = try result(rpc(fd, "recheck_access"))
+                try expect(healthy["revision"] as? Int == 1, "rechecking a healthy session preserves its revision")
                 admission.updateBindings(true)
                 try sendBytes(fd, Wire.frame(["v": 1, "id": "watch", "method": "access_status",
                                               "params": ["afterRevision": 1]]))
                 _ = try result(rpc(fd, "status"))
                 grants.lock.withLock { grants.missing = ["accessibility"] }
-                if viaGuide {
-                    try sendBytes(fd, Wire.frame(["v": 1, "id": "guide", "method": "open_permission_guide"]))
+                if viaRecheck {
+                    try sendBytes(fd, Wire.frame(["v": 1, "id": "recheck", "method": "recheck_access"]))
                 }
                 let revoked = try result(reply(fd, "watch"))
                 try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 2 &&
-                           revoked["missing"] as? [String] == ["accessibility"] && revoked["guideOpened"] as? Bool == viaGuide,
-                           "the guide and the watchdog can each wake a watch on revocation")
-                if viaGuide {
-                    let guide = try result(reply(fd, "guide"))
-                    try expect(guide as NSDictionary == revoked as NSDictionary, "the caller and watcher see the same downgrade")
+                           revoked["missing"] as? [String] == ["accessibility"],
+                           "a recheck and the watchdog can each wake a watch on revocation")
+                if viaRecheck {
+                    let recheck = try result(reply(fd, "recheck"))
+                    try expect(recheck as NSDictionary == revoked as NSDictionary, "the caller and watcher see the same downgrade")
                 }
                 worker.sync {}
-                try expect(!admission.needsAccessCheck && grants.lock.withLock { grants.opens } == opens + (viaGuide ? 1 : 0),
-                           "revocation clears bindings and opens the guide only on request")
+                try expect(!admission.needsAccessCheck, "revocation clears bindings")
                 try failed(rpc(fd, "act", ["action": "key_press", "key": "Enter", "binding": "revoked"]),
                            "accessibility_permission_required")
                 grants.lock.withLock { grants.missing = [] }
@@ -3941,8 +3513,8 @@ final class SelfTest {
         }
         let allGranted = PermissionGrants(accessibility: true, screenRecording: true)
         let fresh = OSAllocatedUnfairLock<PermissionGrants?>(initialState: allGranted)
-        let laggingChecks = PermissionChecks(missing: { [] }, freshGrants: { fresh.withLock { $0 } }, openGuide: { _ in true })
-        try withSessionSocket(path, permissions: laggingChecks) { fd, _ in
+        let laggingChecks = PermissionChecks(missing: { [] }, freshGrants: { fresh.withLock { $0 } })
+        try withLink(permissions: laggingChecks) { fd, _ in
             let grant = try result(hello(fd, ["includeAccess": true]))
             try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized",
                        "the direct session starts authorized")
@@ -3950,16 +3522,16 @@ final class SelfTest {
                                           "params": ["afterRevision": 1]]))
             _ = try result(rpc(fd, "status"))
             fresh.withLock { $0 = PermissionGrants(accessibility: false, screenRecording: true) }
-            try sendBytes(fd, Wire.frame(["v": 1, "id": "guide", "method": "open_permission_guide"]))
+            try sendBytes(fd, Wire.frame(["v": 1, "id": "recheck", "method": "recheck_access"]))
             let revoked = try result(reply(fd, "watch"))
-            let guide = try result(reply(fd, "guide"))
+            let recheck = try result(reply(fd, "recheck"))
             try expect(revoked["status"] as? String == "needs_system_permission" && revoked["revision"] as? Int == 2 &&
-                       revoked["missing"] as? [String] == ["accessibility"] && revoked["guideOpened"] as? Bool == true &&
-                       guide as NSDictionary == revoked as NSDictionary, "the guide and watcher see the fresh denial")
-            let stillRevoked = try result(rpc(fd, "open_permission_guide"))
+                       revoked["missing"] as? [String] == ["accessibility"] &&
+                       recheck as NSDictionary == revoked as NSDictionary, "the caller and watcher see the fresh denial")
+            let stillRevoked = try result(rpc(fd, "recheck_access"))
             try expect(stillRevoked as NSDictionary == revoked as NSDictionary, "the fresh denial survives a recovery check")
             fresh.withLock { $0 = nil }
-            let timedOut = try result(rpc(fd, "open_permission_guide"))
+            let timedOut = try result(rpc(fd, "recheck_access"))
             try expect(timedOut as NSDictionary == revoked as NSDictionary, "a probe timeout keeps the last missing grants")
             fresh.withLock { $0 = allGranted }
             let recovered = try result(rpc(fd, "access_status", ["afterRevision": 2]))
@@ -3967,21 +3539,13 @@ final class SelfTest {
                        "fresh grants authorize the same connection")
         }
         grants.lock.withLock { grants.missing = ["accessibility"] }
-        let opensBeforeLegacy = grants.lock.withLock { grants.opens }
-        try withSessionSocket(path, permissions: permissions) { fd, _ in
+        try withLink(permissions: permissions) { fd, _ in
             let grant = try result(hello(fd, [:]))
             try expect(grant["access"] == nil, "a session without includeAccess omits the access snapshot")
-            try failed(rpc(fd, "open_permission_guide"), "method_unavailable")
+            try failed(rpc(fd, "recheck_access"), "method_unavailable")
             try failed(rpc(fd, "windows"), "desktop_disabled")
-            try expect(grants.lock.withLock { grants.opens == opensBeforeLegacy }, "a session without includeAccess never opens the guide")
         }
-        try withSessionSocket(path, permissions: permissions) { fd, _ in
-            let grant = try result(hello(fd, ["includeAccess": true]))
-            let first = try require(grant["access"] as? [String: Any], "initial permission snapshot")
-            try expect(first["status"] as? String == "needs_system_permission" && first["guideOpened"] as? Bool == true,
-                       "the handshake reports a successful first guide launch")
-        }
-        try withSessionSocket(path) { fd, admission in
+        try withLink { fd, admission in
             let grant = try result(hello(fd, ["includeAccess": true]))
             try expect((grant["access"] as? [String: Any])?["status"] as? String == "authorized", "host receives authorization")
             admission.terminate("console_unavailable")
@@ -3989,7 +3553,7 @@ final class SelfTest {
             try closed(fd)
         }
         let worker = DispatchQueue(label: "self-test.busy-window")
-        try withSessionSocket(path, worker: worker) { fd, admission in
+        try withLink(worker: worker) { fd, admission in
             _ = try result(hello(fd, ["includeAccess": true]))
             try admission.begin()
             let release = DispatchSemaphore(value: 0)
@@ -4001,7 +3565,7 @@ final class SelfTest {
             try notice(fd, "session_stopped")
             try closed(fd)
         }
-        try withSessionSocket(path) { fd, admission in
+        try withLink { fd, admission in
             let grant = try result(hello(fd, ["locale": "ja-JP", "consentMode": "persistent_only", "source": "Desk"]))
             try expect(grant["locale"] as? String == "ja" && grant["auth"] == nil && grant["challenge"] == nil,
                        "hello starts a session at once and ignores fields of the old approval")
@@ -4010,11 +3574,11 @@ final class SelfTest {
             try notice(fd, "session_stopped")
             try closed(fd)
         }
-        try withSessionSocket(path) { fd, _ in
+        try withLink { fd, _ in
             try failed(hello(fd, [:], method: "handshake"), "invalid_request")
             try closed(fd)
         }
-        try withSessionSocket(path) { fd, _ in
+        try withLink { fd, _ in
             try failed(hello(fd, ["locale": 8]), "invalid_request")
             try closed(fd)
         }
@@ -4167,15 +3731,40 @@ final class SelfTest {
         }
     }
 
-    private func sharedSessions(_ path: String) throws {
-        func reply(_ fd: Int32) throws -> [String: Any] {
+    /// Sessions on the app's one connection: bindings, the password prompt, capture ends, queue
+    /// deadlines, and the release of every binding when the app closes the connection.
+    private func linkSessions() throws {
+        let admission = Admission()
+        let worker = DispatchQueue(label: "self-test.link-window")
+        let probing = DispatchSemaphore(value: 0)
+        let resumeProbe = DispatchSemaphore(value: 0)
+        let checks = PermissionChecks(missing: { [] }, freshGrants: {
+            probing.signal()
+            _ = resumeProbe.wait(timeout: .now() + .seconds(3))
+            return PermissionGrants(accessibility: true, screenRecording: true)
+        })
+        var fake: FakeWindows?
+        let link = try linkPair(admission: admission, permissions: checks, accessWatchdogInterval: .seconds(1),
+                                worker: worker, credentials: { getpeereid($0, $1, $2) }, windows: {
+                                    let windows = FakeWindows(worker: worker)
+                                    fake = windows
+                                    return windows
+                                })
+        let fd = link.client
+        var open = true
+        defer {
+            if open { close(fd) }
+            admission.terminate()
+            _ = link.done.wait(timeout: .now() + .seconds(3))
+        }
+        func reply() throws -> [String: Any] {
             let header = try readBytes(fd, count: 8)
             let (length, _) = try Wire.lengths(header, request: false)
             return try decode(header + readBytes(fd, count: length)).0
         }
-        func rpc(_ fd: Int32, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
+        func rpc(_ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
             try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params]))
-            let answer = try reply(fd)
+            let answer = try reply()
             try expect(answer["id"] as? String == method, "\(method) reply matches its request")
             return answer
         }
@@ -4183,65 +3772,22 @@ final class SelfTest {
         func binding(_ answer: [String: Any]) throws -> String {
             try require((answer["result"] as? [String: Any])?["binding"] as? String, "binding")
         }
-        func connect(build: Int = HelperHub.ownBuild, promptCode: Bool? = nil, includeAccess: Bool = false) throws -> Int32 {
-            let fd = try sessionSocket(path)
-            var params: [String: Any] = ["sessionApi": 5, "build": build]
-            params["promptCode"] = promptCode
-            if includeAccess { params["includeAccess"] = true }
-            let hello = try rpc(fd, "hello", params)
-            try expect(hello["ok"] as? Bool == true, "a host joins the shared helper")
-            return fd
-        }
         func waitFor(_ condition: () -> Bool) -> Bool {
             let deadline = DispatchTime.now() + .seconds(2)
             while !condition(), DispatchTime.now() < deadline { usleep(10_000) }
             return condition()
         }
+        let press = [["type": "key_press", "key": "a"]]
+        func act(_ session: String) throws -> Bool { try rpc("act", ["binding": session, "steps": press])["ok"] as? Bool == true }
 
-        let listener = try Listener(state: StateDirectory(path), backlog: 16)
-        defer { listener.removeSocket() }
-        let admission = Admission()
-        let worker = DispatchQueue(label: "self-test.shared-window")
-        let probing = DispatchSemaphore(value: 0)
-        let resumeProbe = DispatchSemaphore(value: 0)
-        let checks = PermissionChecks(missing: { [] }, freshGrants: {
-            probing.signal()
-            _ = resumeProbe.wait(timeout: .now() + .seconds(3))
-            return PermissionGrants(accessibility: true, screenRecording: true)
-        }, openGuide: { _ in false })
-        var fake: FakeWindows?
-        let done = DispatchGroup()
-        done.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { done.leave() }
-            HelperHub(listener: listener, admission: admission, desktop: nil, permissionChecks: checks,
-                      idleGrace: 0.3, worker: worker,
-                      windows: {
-                          let windows = FakeWindows(worker: worker)
-                          fake = windows
-                          return windows
-                      }).run()
-        }
-        defer {
-            admission.terminate()
-            _ = done.wait(timeout: .now() + .seconds(3))
-        }
-        let first = try connect(promptCode: true), second = try connect(build: 8)
+        try expect(rpc("hello", ["sessionApi": 5, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
+                   "the app's connection says hello")
         let windows = try require(fake, "fake windows")
-        let mine = try binding(rpc(first, "bind", ["window": 1]))
-        try expect(code(rpc(second, "bind", ["window": 1])) == "window_in_use", "a window is exclusive across hosts")
-        let theirs = try binding(rpc(second, "bind", ["window": 2]))
-        try expect(try binding(rpc(first, "bind", ["window": 1])) == mine, "binding the same window again returns its session")
-        try expect(code(rpc(second, "act", ["binding": mine, "steps": [["type": "key_press", "key": "a"]]])) == "binding_not_found",
-                   "a host cannot act through another host's session")
-        try expect(rpc(first, "act", ["binding": mine, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
-                   "different windows run for different hosts")
+        let first = try binding(rpc("bind", ["window": 1]))
+        let second = try binding(rpc("bind", ["window": 2]))
+        try expect(try binding(rpc("bind", ["window": 1])) == first, "binding the same window again returns its session")
+        try expect(try act(first) && act(second), "each session acts on its window")
 
-        let pressDuringPrompt: [[String: String]] = [["type": "key_press", "key": "a"]]
-        let action: [String: Any] = ["binding": mine, "steps": pressDuringPrompt]
-        let legacy = try connect(build: 9)
-        let legacyBinding = try binding(rpc(legacy, "bind", ["window": 3]))
-        let stagedAction: [String: Any] = ["binding": legacyBinding, "steps": pressDuringPrompt]
         let inputsBeforePrompt = windows.inputCount
         try worker.sync {
             windows.consoleFailure = Failure("security_prompt_active")
@@ -4252,407 +3798,147 @@ final class SelfTest {
             }
             try expect(checked && keptRunning != nil, "a password prompt keeps the watchdog running with a window bound")
         }
-        try expect(code(rpc(first, "act", action)) == "security_prompt_active" && windows.inputCount == inputsBeforePrompt,
-                   "the prompt refuses input on the bound window")
-        let legacyAction: [String: Any] = ["binding": theirs, "steps": pressDuringPrompt]
-        try expect(code(rpc(second, "act", legacyAction)) == "console_unavailable" && windows.inputCount == inputsBeforePrompt,
-                   "a host reporting staged build 8 receives its known prompt refusal")
-        try expect(code(rpc(legacy, "act", stagedAction)) == "console_unavailable" && windows.inputCount == inputsBeforePrompt,
-                   "a host reporting staged build 9 without promptCode receives console_unavailable")
+        try expect(code(rpc("act", ["binding": first, "steps": press])) == "security_prompt_active" &&
+                   windows.inputCount == inputsBeforePrompt, "the prompt refuses input on the bound window")
         worker.sync { windows.consoleFailure = nil }
-        try expect(rpc(first, "act", action)["ok"] as? Bool == true && windows.inputCount == inputsBeforePrompt + 1,
+        try expect(try act(first) && windows.inputCount == inputsBeforePrompt + 1,
                    "the same binding sends input once the password prompt clears")
-        try expect(rpc(legacy, "unbind", ["binding": legacyBinding])["ok"] as? Bool == true && windows.released() == ["3"],
-                   "the host without promptCode can release its binding after the prompt clears")
-        close(legacy)
 
-        close(first)
-        try expect(waitFor { worker.sync { windows.bindingCount } == 1 }, "a closed host releases its own session")
-        try expect(windows.released() == ["1"], "only the closed host's window is released")
-        try expect(rpc(second, "act", ["binding": theirs, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
-                   "the other host's session survives the disconnect")
-        let reclaimed = try binding(rpc(second, "bind", ["window": 1]))
-
-        // A host that leaves while its bind runs gets nothing: its window is released at once.
-        let late = try connect()
-        worker.sync { windows.bindDelay = 300_000 }
-        try sendBytes(late, Wire.frame(["v": 1, "id": "bind", "method": "bind", "params": ["window": 3]]))
-        usleep(50_000)
-        close(late)
-        var undone: [String] = []
-        try expect(waitFor { undone += windows.released(); return undone == ["3"] }, "the late connection's bind is undone")
-        worker.sync { windows.bindDelay = 0 }
-        try expect(worker.sync { windows.bindingCount } == 2, "the remaining host keeps both sessions")
-
-        let idle = try connect()
-        let other = try connect()
-        let fresh = try binding(rpc(other, "bind", ["window": 4]))
-        let idleBinding = try binding(rpc(idle, "bind", ["window": 6]))
-        let press = [["type": "key_press", "key": "a"]]
-        func act(_ fd: Int32, _ session: String) throws -> Bool { try rpc(fd, "act", ["binding": session, "steps": press])["ok"] as? Bool == true }
-
-        // Stop Sharing while no call runs: every capture stops, and no host hears anything.
-        try expect(worker.sync { windows.activeCount } == 4, "each session runs its own capture")
-        windows.endCapture(reclaimed)
+        // Stop Sharing while no call runs: every capture stops and every session stays.
+        try expect(worker.sync { windows.activeCount } == 2, "each session runs its own capture")
+        windows.endCapture(first)
         try expect(waitFor { worker.sync { windows.activeCount } == 0 }, "a capture end stops every capture")
-        try expect(worker.sync { windows.bindingCount } == 4, "every session stays bound")
-        var starts = windows.captureStarts
-        try expect(try act(second, reclaimed) && act(other, fresh), "the next calls on two sessions run")
-        try expect(windows.captureStarts == starts + 2 && worker.sync { windows.activeCount } == 2,
-                   "each of those calls starts only its own capture again")
-        try expect(try act(second, reclaimed) && windows.captureStarts == starts + 2, "a running capture is reused")
+        try expect(worker.sync { windows.bindingCount } == 2, "every session stays bound")
+        let starts = windows.captureStarts
+        try expect(try act(first) && windows.captureStarts == starts + 1 && worker.sync { windows.activeCount } == 1,
+                   "the next call starts only its own capture again")
 
         // Stop Sharing while a call runs: the call completes, and only the captures stop.
         let held = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = held }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "running", "method": "act",
-                                         "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
-        try expect(try reply(other)["event"] as? String == "started", "the act runs on the worker")
+        try sendBytes(fd, Wire.frame(["v": 1, "id": "running", "method": "act",
+                                      "params": ["binding": second, "steps": press], "queueWaitMs": 2_000]))
+        try expect(try reply()["event"] as? String == "started", "the act runs on the worker")
         try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the act holds its running capture")
-        windows.endCapture(reclaimed)
+        windows.endCapture(first)
         held.signal()
-        let finished = try reply(other)
-        try expect(finished["id"] as? String == "running" && finished["ok"] as? Bool == true,
-                   "the running act completes")
-        try expect(waitFor { worker.sync { windows.activeCount } == 0 } && worker.sync { windows.bindingCount } == 4,
+        let finished = try reply()
+        try expect(finished["id"] as? String == "running" && finished["ok"] as? Bool == true, "the running act completes")
+        try expect(waitFor { worker.sync { windows.activeCount } == 0 } && worker.sync { windows.bindingCount } == 2,
                    "the capture end stops every capture and keeps every session")
-        starts = windows.captureStarts
-        try expect(try act(other, fresh), "the same session runs its next call")
-        try expect(try act(second, theirs), "another host's session runs its next call")
-        try expect(try act(idle, idleBinding), "a session that was idle gets no refusal")
-        try expect(windows.captureStarts == starts + 3, "each next call starts its session's capture again")
-        for fd in [second, other, idle] {
-            try expect(rpc(fd, "status")["ok"] as? Bool == true, "no host hears a capture notice")
-        }
 
-        // Stop Sharing after an act's host heard `started` and before its window code ran.
-        let inputs = windows.inputCount
-        let claimed = DispatchSemaphore(value: 0)
-        worker.sync { windows.holdBeforeWindowCode = claimed }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "claimed", "method": "act",
-                                         "params": ["binding": fresh, "steps": press], "queueWaitMs": 2_000]))
-        try expect(try reply(other)["event"] as? String == "started", "the worker takes the act")
-        try expect(windows.waitingBeforeWindowCode.wait(timeout: .now() + .seconds(2)) == .success,
-                   "the act waits before its window code")
-        windows.endCapture(theirs)
-        claimed.signal()
-        let beforeWindowCode = try reply(other)
-        try expect(beforeWindowCode["id"] as? String == "claimed" && beforeWindowCode["ok"] as? Bool == true,
-                   "an act that started before the capture end completes")
-        try expect(windows.inputCount == inputs + 1, "that act sends its input")
-        try expect(try act(second, theirs) && act(other, fresh) && act(idle, idleBinding), "the next calls run")
-        try expect(windows.inputCount == inputs + 4, "each of those calls sends its input")
+        // A queued call expires while the worker is held.
         let blocked = DispatchSemaphore(value: 0)
         worker.sync { windows.holdAction = blocked }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "hold", "method": "act",
-                                         "params": ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]],
-                                         "queueWaitMs": 2_000]))
-        try expect(try reply(other)["event"] as? String == "started", "the other host's act owns the worker")
-        func queue(_ fd: Int32, _ id: String, _ wait: Int, window: Int) throws {
-            try sendBytes(fd, Wire.frame(["v": 1, "id": id, "method": "bind",
-                                          "params": ["window": window], "queueWaitMs": wait, "budgetMs": 2_000]))
-            _ = try rpc(fd, "status")
-        }
-        try sendBytes(second, Wire.frame(["v": 1, "id": "budget", "method": "act",
-                                          "params": ["binding": theirs, "steps": press], "queueWaitMs": 2_000, "budgetMs": 2_000]))
-        _ = try rpc(second, "status")
-        try queue(idle, "expires", 100, window: 5)
-        try queue(other, "first", 2_000, window: 5)
-        try queue(second, "second", 2_000, window: 5)
-        try sendBytes(second, Wire.frame(["v": 1, "id": "budget-only", "method": "act", "budgetMs": 50,
-                                          "params": ["binding": theirs, "steps": press]]))
-        try expect(code(reply(idle)) == "queue_timeout", "a queued request expires while the worker is occupied")
-        let expiredAct = try reply(second)
-        try expect(expiredAct["id"] as? String == "budget-only" && code(expiredAct) == "queue_timeout",
-                   "an act without queueWaitMs can expire before the worker is free")
+        try sendBytes(fd, Wire.frame(["v": 1, "id": "hold", "method": "act",
+                                      "params": ["binding": first, "steps": press], "queueWaitMs": 2_000]))
+        try expect(try reply()["event"] as? String == "started", "an act holds the worker")
+        try expect(windows.holding.wait(timeout: .now() + .seconds(2)) == .success, "the held act waits")
+        try sendBytes(fd, Wire.frame(["v": 1, "id": "queued", "method": "act", "queueWaitMs": 50,
+                                      "params": ["binding": second, "steps": press]]))
+        let expired = try reply()
+        try expect(expired["id"] as? String == "queued" && code(expired) == "queue_timeout",
+                   "a queued request expires while the worker is occupied")
         blocked.signal()
-        try expect(try reply(other)["id"] as? String == "hold", "the running act finishes first")
-        try expect(try reply(other)["event"] as? String == "started" && binding(reply(other)).isEmpty == false,
-                   "the first live request gets its execution notice and the contested window")
-        try expect(try reply(second)["event"] as? String == "started" && reply(second)["ok"] as? Bool == true,
-                   "the queued act runs after its predecessor")
-        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_950 },
-                   "the worker passes only the remaining execution budget")
-        try expect(try reply(second)["event"] as? String == "started" && code(reply(second)) == "window_in_use",
-                   "the next host executes second and the expired request never takes the window")
-        try expect(worker.sync { (windows.lastBindBudget ?? 2_000) < 2_000 },
-                   "the bind spends its execution budget in the shared queue")
-        try expect(rpc(other, "act", ["binding": fresh, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
-                   "queue contention keeps existing sessions usable")
-        try expect(rpc(idle, "act", ["binding": idleBinding, "steps": [["type": "key_press", "key": "a"]]])["ok"] as? Bool == true,
-                   "the host whose queued call timed out keeps its earlier session")
+        try expect(try reply()["id"] as? String == "hold", "the running act finishes")
 
-        let beforeObserve = DispatchSemaphore(value: 0)
-        worker.sync { windows.holdAction = beforeObserve }
-        try sendBytes(other, Wire.frame(["v": 1, "id": "before-observe", "method": "act", "queueWaitMs": 4_500,
-                                         "params": ["binding": fresh, "steps": press]]))
-        try expect(try reply(other)["event"] as? String == "started", "another host holds the worker")
-        try sendBytes(idle, Wire.frame(["v": 1, "id": "observe-after-act", "method": "act",
-                                        "params": ["binding": idleBinding, "steps": press, "observe": true],
-                                        "queueWaitMs": 4_500, "budgetMs": 4_500]))
-        _ = try rpc(idle, "status")
-        beforeObserve.signal()
-        try expect(try reply(other)["ok"] as? Bool == true, "the other host finishes its act")
-        try expect(try reply(idle)["event"] as? String == "started", "the waiting act starts on the same connection")
-        let observed = try reply(idle)["result"] as? [String: Any]
-        try expect(observed?["settled"] as? Bool == false && observed?["tree"] as? String == "window" &&
-                   worker.sync { (windows.observationElapsedMs ?? Int.max) <= (windows.lastActBudget ?? 0) },
-                   "a queued act reads a moving window before its remaining budget expires")
-        try expect(try act(idle, idleBinding) && act(other, fresh), "both hosts reuse their bindings after the observation")
-
-        let checking = try connect(includeAccess: true)
-        try sendBytes(checking, Wire.frame(["v": 1, "id": "probe", "method": "open_permission_guide"]))
+        // A permission probe holds the permission queue and spends the queued calls' deadlines.
+        try sendBytes(fd, Wire.frame(["v": 1, "id": "probe", "method": "recheck_access"]))
         try expect(probing.wait(timeout: .now() + .seconds(2)) == .success, "the probe holds the permission queue")
-        let previousInputs = windows.inputCount
-        try sendBytes(second, Wire.frame(["v": 1, "id": "with-wait", "method": "act", "queueWaitMs": 50, "budgetMs": 2_000,
-                                          "params": ["binding": theirs, "steps": press]]))
-        try sendBytes(idle, Wire.frame(["v": 1, "id": "without-wait", "method": "act", "budgetMs": 50,
-                                        "params": ["binding": idleBinding, "steps": press]]))
-        try sendBytes(other, Wire.frame(["v": 1, "id": "remaining", "method": "act", "budgetMs": 2_000,
-                                         "params": ["binding": fresh, "steps": press]]))
-        usleep(250_000)
         resumeProbe.signal()
-        try expect(try reply(checking)["ok"] as? Bool == true, "the simulated grants remain available")
-        let withWait = try reply(second), withoutWait = try reply(idle), remaining = try reply(other)
-        try expect(code(withWait) == "queue_timeout" && code(withoutWait) == "queue_timeout",
-                   "the permission wait spends both deadlines: with queueWaitMs \(withWait), without it \(withoutWait)")
-        try expect(remaining["ok"] as? Bool == true && windows.inputCount == previousInputs + 1,
-                   "only the act with time remaining sends input, without a started event")
-        try expect(worker.sync { (windows.lastActBudget ?? 2_000) <= 1_900 },
-                   "an act without queueWaitMs spends its budget from receipt")
-        close(checking)
+        try expect(try reply()["ok"] as? Bool == true, "the simulated grants remain available")
 
-        // A host leaves, and a capture ends while its binding is released.
-        let leaving = try connect()
-        _ = try binding(rpc(leaving, "bind", ["window": 7]))
-        let holding = worker.sync { windows.bindingCount }
+        // Closing the connection releases every binding and ends the helper.
         _ = windows.released()
-        worker.sync { windows.whileReleasing = { [unowned windows] in windows.endCapture(fresh) } }
-        close(leaving)
-        try expect(waitFor { worker.sync { windows.bindingCount } == holding - 1 },
-                   "the closed host's binding is released although a capture ended")
-        worker.sync { windows.whileReleasing = nil }
-        try expect(windows.released() == ["7"], "only the closed host's window is released")
-        try expect(try binding(rpc(other, "bind", ["window": 7])).isEmpty == false,
-                   "a host that stays connected binds the released window")
-        try expect(try act(other, fresh), "the session whose capture ended runs its next call")
-        close(other)
-        close(second)
-        close(idle)
-        try expect(done.wait(timeout: .now() + .seconds(3)) == .success, "the helper exits after the last host and session")
-        try expect(!FileManager.default.fileExists(atPath: path + "/helper.sock"), "the idle helper removes its socket")
-
-        let cutoff = try Listener(state: StateDirectory(path))
-        let justConnected = try sessionSocket(path)
-        let accepted = try require(cutoff.lastConnectionOrClose(), "the idle cutoff drains an arriving host")
-        try sendBytes(justConnected, Data([1]))
-        try expect(try readBytes(accepted, count: 1) == Data([1]) && cutoff.intact, "an accepted connection survives the idle decision")
-        close(accepted)
-        close(justConnected)
-        try expect(cutoff.lastConnectionOrClose() == nil && !cutoff.intact, "the socket is withdrawn before idle exit")
+        close(fd)
+        open = false
+        try expect(waitFor { worker.sync { windows.bindingCount } == 0 }, "the app's closed connection releases every session")
+        try expect(Set(windows.released()) == ["1", "2"], "both windows are released")
+        try expect(link.done.wait(timeout: .now() + .seconds(3)) == .success, "the helper ends with the app's connection")
 
         // Another user's process is closed before the helper reads its request.
-        let foreign = try Listener(state: StateDirectory(path), backlog: 16)
-        defer { foreign.removeSocket() }
         let foreignAdmission = Admission()
-        let foreignDone = DispatchGroup()
-        foreignDone.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { foreignDone.leave() }
-            HelperHub(listener: foreign, admission: foreignAdmission, desktop: nil, idleGrace: 2,
-                      credentials: { _, uid, gid in
-                          uid?.pointee = getuid() + 1
-                          gid?.pointee = getgid()
-                          return 0
-                      }).run()
-        }
+        let foreign = try linkPair(admission: foreignAdmission, permissions: nil, accessWatchdogInterval: .seconds(1),
+                                   worker: DispatchQueue(label: "self-test.foreign-window"),
+                                   credentials: { _, uid, gid in
+                                       uid?.pointee = getuid() + 1
+                                       gid?.pointee = getgid()
+                                       return 0
+                                   }, windows: nil)
         defer {
+            close(foreign.client)
             foreignAdmission.terminate()
-            _ = foreignDone.wait(timeout: .now() + .seconds(3))
+            _ = foreign.done.wait(timeout: .now() + .seconds(3))
         }
-        let stranger = try sessionSocket(path)
-        defer { close(stranger) }
-        try? sendBytes(stranger, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 5]]))
-        var event = pollfd(fd: stranger, events: Int16(POLLIN), revents: 0)
+        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 5]]))
+        var event = pollfd(fd: foreign.client, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
-        try expect(poll(&event, 1, 2_000) > 0 && recv(stranger, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
+        try expect(poll(&event, 1, 2_000) > 0 && recv(foreign.client, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
     }
 
-    private func execConnection(_ path: String, executable: String) throws {
-        let admission = Admission()
-        let listener = try Listener(state: StateDirectory(path))
-        defer { listener.removeSocket() }
-        let command = Pipe()
-        let ready = Pipe()
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: executable)
-        child.arguments = ["--self-test-exec-peer", path + "/helper.sock"]
-        child.standardInput = command
-        child.standardOutput = ready
-        try child.run()
-        defer {
-            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
-        }
-        func marker(_ expected: UInt8) throws {
-            let fd = ready.fileHandleForReading.fileDescriptor
-            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            try expect(poll(&event, 1, 3_000) > 0, "exec fixture responds")
-            try expect(try readBytes(fd, count: 1) == Data([expected]), "exec fixture reaches expected phase")
-        }
-        try marker(1)
-        let original = try ProcessIdentity.read(child.processIdentifier)
-        let (fd, peer) = try listener.acceptHost(original, admission: admission, signed: false)
-        let connection = try Connection(fd: fd, listener: listener, peer: peer, admission: admission)
-        try connection.verify()
-        try command.fileHandleForWriting.write(contentsOf: Data([1]))
-        try marker(2)
-        let current = try ProcessIdentity.read(child.processIdentifier)
-        try expect(current.pid == original.pid && current.uid == original.uid &&
-                   current.executable == original.executable && current.seconds == original.seconds &&
-                   current.microseconds == original.microseconds, "same-path exec preserves the legacy identity")
-        try expect(current.generation.idVersion != original.generation.idVersion, "exec advances the audit PID version")
-        try rejects("process_identity_changed") { try connection.verify() }
-        try rejects("process_identity_changed") { try admission.begin() }
-        child.waitUntilExit()
-        try expect(child.terminationStatus == 0, "the inherited socket observes the server closing it")
-        print("Same-path exec with an inherited socket is rejected.")
+    enum ServedMode {
+        case notHello, localStop, disconnect, terminate
     }
 
-    static func execPeer(_ socket: String) throws -> Never {
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0, try socketAddress(socket, { connect(fd, $0, $1) }) == 0 else {
-            throw Failure("self-test: exec fixture connection")
-        }
-        try FileHandle.standardOutput.write(contentsOf: Data([1]))
-        _ = try readBytes(STDIN_FILENO, count: 1)
+    /// Starts this test build with `--self-test-serve` and a socket on descriptor 3, as the app does.
+    private func servedProcess(_ mode: ServedMode) throws {
+        var pair: [Int32] = [-1, -1]
+        try expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "served pair")
+        var fd = pair[1]
+        defer { if fd >= 0 { close(fd) } }
+        var noSignal: Int32 = 1
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        try expect(setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 &&
+                   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
+                   "bound served socket")
         let executable = try ProcessIdentity.read(getpid()).executable
-        var arguments = [strdup(executable), strdup("--self-test-exec-ready"), strdup(String(fd)), nil]
-        defer { arguments.forEach { free($0) } }
-        _ = arguments.withUnsafeMutableBufferPointer { execv(executable, $0.baseAddress!) }
-        throw Failure("self-test: same-path exec failed")
-    }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, pair[0], 3)
+        posix_spawn_file_actions_addclose(&actions, pair[1])
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+        var pid: pid_t = 0
+        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(executable), strdup("--self-test-serve"), nil]
+        defer { argv.forEach { free($0) } }
+        try expect(posix_spawn(&pid, executable, &actions, nil, argv, environ) == 0, "start the served helper")
+        close(pair[0])
+        var exited = false
+        defer { if !exited { kill(pid, SIGKILL); var status: Int32 = 0; waitpid(pid, &status, 0) } }
 
-    static func inheritedSocket(_ fd: Int32) throws {
-        var address = sockaddr_un()
-        var length = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let connected = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &length) }
-        }
-        guard connected == 0 else { throw Failure("self-test: missing inherited connection") }
-        try FileHandle.standardOutput.write(contentsOf: Data([2]))
-        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        var byte: UInt8 = 0
-        guard poll(&event, 1, 3_000) > 0, recv(fd, &byte, 1, MSG_DONTWAIT) == 0 else {
-            throw Failure("self-test: inherited connection stayed open")
-        }
-    }
-
-    private enum Mode {
-        case notHello, localStop, replaceSocket, disconnect, terminate, shared, outdated
-    }
-
-    private func connectHelper(_ socket: String, while running: () -> Bool) throws -> Int32 {
-        let deadline = DispatchTime.now() + .seconds(5)
-        while running(), DispatchTime.now() < deadline {
-            let candidate = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-            guard candidate >= 0 else { throw Failure("self-test: socket") }
-            if try socketAddress(socket, { connect(candidate, $0, $1) }) == 0 {
-                var noSignal: Int32 = 1
-                var timeout = timeval(tv_sec: 5, tv_usec: 0)
-                try expect(setsockopt(candidate, SOL_SOCKET, SO_NOSIGPIPE, &noSignal,
-                                      socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 &&
-                           setsockopt(candidate, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-                                      socklen_t(MemoryLayout.size(ofValue: timeout))) == 0, "bound test socket")
-                return candidate
-            }
-            close(candidate)
-            usleep(10_000)
-        }
-        throw Failure("self-test: connect to helper")
-    }
-
-    private func runServer(_ path: String, socket: String, mode: Mode) throws {
-        // The launcher is the helper's parent. Any process of this user connects as a host.
-        let host = try ProcessIdentity.read(getpid())
-        let child = Process()
-        let pidOutput = Pipe()
-        child.executableURL = URL(fileURLWithPath: "/bin/sh")
-        child.arguments = ["-c", #""$@" >/dev/null & server=$!; printf '%s\n' "$server"; exec >&-; wait "$server""#,
-                           "rome-native-test", host.executable, "--self-test-server", path]
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = pidOutput
-        try child.run()
-        var helper: pid_t?
-        defer {
-            if child.isRunning { kill(helper ?? child.processIdentifier, SIGKILL) }
-            child.waitUntilExit()
-        }
-        guard let output = try pidOutput.fileHandleForReading.read(upToCount: 32),
-              let pid = pid_t(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
-              pid > 0 else { throw Failure("self-test: missing helper pid") }
-        helper = pid
-
-        var fd = try connectHelper(socket) { child.isRunning }
-        var others: [Int32] = []
-        defer {
-            if fd >= 0 { close(fd) }
-            others.forEach { close($0) }
-        }
-        if mode == .disconnect {
-            let lock = open(path + "/helper.lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC)
-            defer { if lock >= 0 { close(lock) } }
-            try expect(lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK,
-                       "helper holds the per-user lock")
-        }
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        try expect(proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size &&
-                   info.pbi_ppid == UInt32(child.processIdentifier), "host and launcher have different PIDs")
-        let target = try ProcessIdentity.read(pid)
-        let peer = try Peer.authenticate(fd, expecting: target, signed: false)
-        try expect(peer.identity == target, "host verifies helper peer")
-
-        func response(_ fd: Int32, _ method: String) throws -> [String: Any] {
+        func response(_ method: String) throws -> [String: Any] {
             let (length, binary) = try Wire.lengths(readBytes(fd, count: 8), request: false)
             let data = try readBytes(fd, count: length)
             guard binary == 0, let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   result["id"] as? String == method else { throw Failure("self-test: bad \(method) reply") }
             return result
         }
-
-        func rpc(_ fd: Int32, _ method: String, params: [String: Any] = [:]) throws -> [String: Any] {
+        func rpc(_ method: String, params: [String: Any] = [:]) throws -> [String: Any] {
             try sendBytes(fd, Wire.frame(["v": 1, "id": method, "method": method, "params": params]))
-            return try response(fd, method)
+            return try response(method)
         }
-
-        func closed(_ fd: Int32, _ message: String) throws {
+        func closed(_ message: String) throws {
             var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             var byte: UInt8 = 0
             try expect(poll(&event, 1, 3_000) > 0 && recv(fd, &byte, 1, 0) == 0, message)
         }
 
-        func hello(_ fd: Int32, _ params: [String: Any] = [:]) throws -> [String: Any] {
-            try rpc(fd, "hello", params: params.merging(["sessionApi": 5]) { _, required in required })
-        }
-
         if mode == .notHello {
-            let reply = try rpc(fd, "handshake")
+            let reply = try rpc("handshake")
             try expect((reply["error"] as? [String: String])?["code"] == "invalid_request", "the first request must be hello")
-            try closed(fd, "a connection that skips hello closes")
+            try closed("a connection that skips hello closes")
         } else {
-            let reply = try hello(fd)
+            let reply = try rpc("hello", params: ["sessionApi": 5])
             let result = try require(reply["result"] as? [String: Any], "hello result")
-            let instance = try require(result["instance"] as? String, "instance")
-            try expect(result["helperPid"] as? Int32 == pid && result["build"] as? Int == HelperHub.ownBuild &&
-                       result["nonce"] == nil && result["helperProof"] == nil,
-                       "hello needs no secret and reports the helper process and build")
+            try expect(result["helperPid"] as? Int32 == pid && result["build"] == nil && result["helperProof"] == nil,
+                       "hello needs no secret and reports the helper process")
             for method in ["windows", "bind", "unbind", "observe", "act"] {
-                let refused = try rpc(fd, method)
+                let refused = try rpc(method)
                 try expect((refused["error"] as? [String: String])?["code"] == "desktop_disabled",
                            "test helper refuses \(method) (\(mode))")
             }
-            if mode == .localStop {
+            switch mode {
+            case .localStop:
                 try expect(kill(pid, SIGUSR1) == 0, "send local stop signal")
                 let header = try readBytes(fd, count: 8)
                 let (length, _) = try Wire.lengths(header, request: false)
@@ -4661,85 +3947,24 @@ final class SelfTest {
                            "SIGUSR1 ends the session with session_stopped, never stopped")
                 var byte: UInt8 = 0
                 try expect(recv(fd, &byte, 1, 0) == 0, "nothing follows the end of the session")
-            } else if mode == .terminate {
+            case .terminate:
                 try expect(kill(pid, SIGTERM) == 0, "send terminate signal")
-                try closed(fd, "terminate closes the active socket with no data")
-            } else if mode == .replaceSocket {
-                try expect(rename(socket, socket + ".old") == 0, "unlink old socket name")
-                let replacement = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-                guard replacement >= 0 else { throw Failure("self-test: replacement socket") }
-                defer { close(replacement) }
-                let oldMask = umask(0o177)
-                defer { umask(oldMask) }
-                try expect(try socketAddress(socket, { bind(replacement, $0, $1) }) == 0, "replace socket inode")
-                try closed(fd, "replaced socket does not service requests")
-            } else if mode == .shared {
-                let second = try connectHelper(socket) { child.isRunning }
-                others.append(second)
-                let joined = try require(hello(second)["result"] as? [String: Any], "second hello")
-                try expect(joined["instance"] as? String == instance && joined["helperPid"] as? Int32 == pid,
-                           "a second host joins the same helper")
-                close(fd)
-                fd = -1
-                usleep(300_000)
-                try expect(child.isRunning, "the helper keeps serving while another host stays connected")
-                let status = try rpc(second, "status")
-                try expect((status["result"] as? [String: Any])?["instance"] as? String == instance,
-                           "the remaining host keeps its connection")
-            } else if mode == .outdated {
-                let newer = try connectHelper(socket) { child.isRunning }
-                others.append(newer)
-                let refused = try hello(newer, ["build": HelperHub.ownBuild + 1])
-                try expect((refused["error"] as? [String: String])?["code"] == "helper_outdated",
-                           "a host with a newer staged build is refused")
-                // No window is bound, so the old helper exits and the next start runs the upgrade.
-                try closed(fd, "the outdated helper releases hosts without sessions")
+                try closed("terminate closes the connection with no data")
+            default:
+                break
             }
         }
-
-        if fd >= 0 { close(fd) }
+        close(fd)
         fd = -1
-        others.forEach { close($0) }
-        others = []
         let exitDeadline = DispatchTime.now() + .seconds(4)
-        while child.isRunning, DispatchTime.now() < exitDeadline { usleep(10_000) }
-        try expect(!child.isRunning && child.terminationStatus == 0, "helper exits after \(mode)")
-        if mode == .replaceSocket {
-            try expect(FileManager.default.fileExists(atPath: socket), "helper preserves replacement socket")
-            try expect(unlink(socket) == 0, "clean replacement test socket")
-        } else {
-            try expect(!FileManager.default.fileExists(atPath: socket), "helper cleans its socket")
+        var status: Int32 = 0
+        while DispatchTime.now() < exitDeadline {
+            if waitpid(pid, &status, WNOHANG) == pid { exited = true; break }
+            usleep(10_000)
         }
+        try expect(exited && status == 0, "helper exits once the app's connection closes (\(mode))")
     }
 
-    private func runtimeDirectory(_ home: String) throws {
-        defer { try? FileManager.default.removeItem(atPath: home) }
-        try expect(mkdir(home, 0o700) == 0, "create a fixture home")
-        let run = try RuntimeDirectory.agent(home: home)
-        var info = stat()
-        try expect(run == home + "/.rome-computer-use/run" && lstat(run, &info) == 0 &&
-                   StateDirectory.userOwnsPrivateDirectory(info), "the run folder is private to the user")
-        try expect(lstat(home + "/.rome-computer-use", &info) == 0 && info.st_mode & 0o777 == 0o755,
-                   "the bundle folder stays readable")
-        let stale = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        defer { close(stale) }
-        let mask = umask(0o177)
-        try expect(try socketAddress(run + "/helper.sock", { bind(stale, $0, $1) }) == 0, "leave a stale socket")
-        umask(mask)
-        let (state, lock) = try RuntimeDirectory.prepare(run)
-        try expect(!FileManager.default.fileExists(atPath: run + "/helper.sock"), "a stale socket is replaced")
-        try rejects("helper_running") { _ = try RuntimeDirectory.prepare(run) }
-        close(lock)
-        withExtendedLifetime(state) {}
-        try expect(chmod(run, 0o755) == 0, "loosen the run folder")
-        try rejects("unsafe_state_directory") { _ = try RuntimeDirectory.prepare(run) }
-        try expect(chmod(run, 0o700) == 0 && unlink(run + "/helper.lock") == 0 && rmdir(run) == 0 && symlink(home, run) == 0,
-                   "replace the run folder with a link")
-        try rejects("unsafe_state_directory") { _ = try RuntimeDirectory.prepare(run) }
-        try expect(unlink(run) == 0 && mkdir(run, 0o700) == 0, "restore the run folder")
-        try expect(mkdir(run + "/helper.sock", 0o700) == 0, "put a folder where the socket goes")
-        try rejects("unsafe_state_directory") { _ = try RuntimeDirectory.prepare(run) }
-    }
 }
 
 #endif

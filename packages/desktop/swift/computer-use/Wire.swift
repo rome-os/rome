@@ -145,8 +145,6 @@ struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
     let promptCode: Bool
-    /** The lowest helper build the host's staged copy holds, if it read one. */
-    let build: Int?
 
     private struct Envelope: Decodable {
         let params: Options
@@ -157,7 +155,6 @@ struct Hello {
         let locale: String?
         let includeAccess: Bool?
         let promptCode: Bool?
-        let build: Int?
     }
 
     init(_ data: Data, preferred: [String]) throws {
@@ -168,8 +165,6 @@ struct Hello {
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false
-        guard (options.build ?? 1) > 0 else { throw Failure("invalid_request") }
-        build = options.build
     }
 }
 
