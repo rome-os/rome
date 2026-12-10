@@ -395,9 +395,9 @@ func notificationBannerFrames(_ row: [String: Any], bounds: CGRect) -> [CGRect]?
     }
     var result: [CGRect] = []
     for window in windows {
-        guard let frame = boundsOfElement(window) else { return found([]) }
+        guard let frame = boundsOfElement(window) else { return found(result) }
         if !frame.intersects(bounds) { continue }
-        guard let banners = frames(window) else { return found([]) }
+        guard let banners = frames(window) else { return found(result) }
         result += banners
     }
     return found(result)
@@ -1437,9 +1437,10 @@ final class Windows: @unchecked Sendable {
                     // A key-window record leaves the window where it is. Without one, set the main window.
                     let bound = { focusedRoot(app).map { CFEqual($0, match.root) } == true }
                     let keyed = try SkyLight.shared.map { sky in
-                        try whileCurrent { sky.makeKey(pid: row.pid, window: row.id, until: bound) }
+                        try sky.makeKey(pid: row.pid, window: row.id, until: bound, deadline: requestDeadline,
+                                        dispatch: { try whileCurrent($0) })
                     } ?? false
-                    if !keyed {
+                    if !keyed || !bound() {
                         guard try whileCurrent({ AXUIElementSetAttributeValue(match.root, kAXMainAttribute as CFString, kCFBooleanTrue) })
                                 == .success else { return nil }
                     }
@@ -1495,8 +1496,8 @@ final class Windows: @unchecked Sendable {
                 // Keeps a background window where it is. A refused record falls back to the public path.
                 try requireAccessibility()
                 let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                if try whileCurrent({ sky.click(pid: row.pid, window: target, at: point, state: click.state,
-                                                flags: click.flags, frontmost: front) }) { return }
+                if try sky.click(pid: row.pid, window: target, at: point, state: click.state, flags: click.flags,
+                                 frontmost: front, check: { try live() }, dispatch: { try whileCurrent($0) }) { return }
             }
             try post(events, to: row.pid)
         }, release: { event in

@@ -93,9 +93,13 @@ struct SkyLight {
 
     /// Sends one left click to a window at a global point. Returns false before sending anything
     /// if the events cannot be built or Window Server refuses the activation record.
+    /// `dispatch` wraps each post, so the caller's lock covers no pause. `check` runs before the
+    /// activation and before the mouse-down. After a failure, a pressed button is released and the
+    /// activation ends without going through `dispatch`.
     func click(pid: pid_t, window: WindowRow, at point: CGPoint, state: Int64, flags: CGEventFlags, frontmost: pid_t?,
-               post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
-               sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) -> Bool {
+               check: () throws -> Void = {}, dispatch: (() -> Void) throws -> Void = { $0() },
+               post: @escaping (CGEvent, pid_t) -> Void = { $0.postToPid($1) },
+               sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
         let local = CGPoint(x: point.x - window.bounds.minX, y: point.y - window.bounds.minY)
         let primer = CGPoint(x: -1, y: -1)
@@ -120,49 +124,71 @@ struct SkyLight {
         }
         let activate = frontmost != pid
         if activate {
-            let status = postRecord(pid, Self.activation(window: window.id, active: true))
+            try check()
+            var status: Int32 = 0
+            try dispatch { status = postRecord(pid, Self.activation(window: window.id, active: true)) }
             guard status == 0 else {
                 Self.log.error("Window Server refused the activation record (\(status, privacy: .public)). Using public events.")
                 return false
             }
-            sleep(0.01)
         }
-        for (event, pause) in events {
+        func send(_ event: CGEvent) {
             postEvent(event, pid)
             post(event, pid)
-            if pause > 0 { sleep(pause) }
+        }
+        var release: CGEvent?
+        do {
+            if activate { sleep(0.01) }
+            for (index, (event, pause)) in events.enumerated() {
+                if index == 3 { try check() }
+                try dispatch { send(event) }
+                release = event.type == .leftMouseDown ? events[index + 1].0 : nil
+                if pause > 0 { sleep(pause) }
+            }
+        } catch {
+            if let release { send(release) }
+            if activate { deactivate(pid: pid, window: window.id) }
+            throw error
         }
         if activate {
             // Delivery is asynchronous. Chromium needs the active state until it handles the mouse-up.
             sleep(0.1)
-            let status = postRecord(pid, Self.activation(window: window.id, active: false))
-            if status != 0 { Self.log.error("Window Server refused the deactivation record (\(status, privacy: .public)).") }
+            deactivate(pid: pid, window: window.id)
         }
         return true
     }
 
     /// Makes a window the key window inside a background app without raising it, then ends the
-    /// activation. Returns false if Window Server refuses a record before the key change.
-    func makeKey(pid: pid_t, window: CGWindowID, until focused: () -> Bool,
-                 sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) -> Bool {
-        guard postRecord(pid, Self.activation(window: window, active: true)) == 0 else {
+    /// activation. Returns false if Window Server refuses a record. It waits for the focus change
+    /// outside `dispatch` for up to 300 ms and never past the deadline.
+    func makeKey(pid: pid_t, window: CGWindowID, until focused: () -> Bool, deadline: TimeInterval,
+                 now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                 dispatch: (() -> Void) throws -> Void = { $0() },
+                 sleep: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:)) throws -> Bool {
+        var status: Int32 = 0
+        try dispatch { status = postRecord(pid, Self.activation(window: window, active: true)) }
+        guard status == 0 else {
             Self.log.error("Window Server refused the activation record. Using the main window attribute.")
             return false
         }
-        let made = Self.keyWindow(window: window).allSatisfy { postRecord(pid, $0) == 0 }
-        if made {
-            var waits = 0
-            while waits < 30, !focused() {
-                sleep(0.01)
-                waits += 1
-            }
-        } else {
-            Self.log.error("Window Server refused the key-window record. Using the main window attribute.")
+        defer {
+            deactivate(pid: pid, window: window)
+            sleep(0.01)
         }
+        var made = false
+        try dispatch { made = Self.keyWindow(window: window).allSatisfy { postRecord(pid, $0) == 0 } }
+        guard made else {
+            Self.log.error("Window Server refused the key-window record. Using the main window attribute.")
+            return false
+        }
+        let end = min(deadline, now() + 0.3)
+        while now() < end, !focused() { sleep(0.01) }
+        return true
+    }
+
+    private func deactivate(pid: pid_t, window: CGWindowID) {
         if postRecord(pid, Self.activation(window: window, active: false)) != 0 {
             Self.log.error("Window Server refused the deactivation record.")
         }
-        sleep(0.01)
-        return made
     }
 }

@@ -1415,16 +1415,28 @@ final class SelfTest {
         var posted: [CGEvent] = []
         let window = WindowRow(id: 31, pid: 42, bounds: CGRect(x: 100, y: 50, width: 300, height: 200))
         let point = CGPoint(x: 160, y: 90)
-        func click(front: pid_t?, flags: CGEventFlags = []) -> Bool {
+        var checks = 0, dispatches = 0
+        var failCheck = 0, failDispatch = 0
+        func click(front: pid_t?, flags: CGEventFlags = []) throws -> Bool {
             calls.removeAll()
             posted.removeAll()
             sleeps.removeAll()
-            return sky.click(pid: 42, window: window, at: point, state: 2, flags: flags, frontmost: front, post: { event, pid in
+            checks = 0
+            dispatches = 0
+            return try sky.click(pid: 42, window: window, at: point, state: 2, flags: flags, frontmost: front, check: {
+                checks += 1
+                if checks == failCheck { throw Failure("request_timeout") }
+            }, dispatch: { post in
+                dispatches += 1
+                if dispatches == failDispatch { throw Failure("binding_unavailable") }
+                post()
+            }, post: { event, pid in
                 calls.append("public \(pid) \(event.type.rawValue)")
                 posted.append(event)
             }, sleep: { sleeps.append($0) })
         }
         try expect(click(front: 7, flags: .maskCommand), "a background click takes the private path")
+        try expect(checks == 2 && dispatches == 6, "the click checks before the activation and the mouse-down, and wraps each post")
         let types = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp].map(\.rawValue)
         try expect(calls == ["record 42 13 1"] + types.flatMap { ["sky 42 \($0)", "public 42 \($0)"] } + ["record 42 13 2"],
                    "the click activates the target, posts each event on both channels and then deactivates the target")
@@ -1448,6 +1460,17 @@ final class SelfTest {
         try expect(!click(front: 7) && calls == ["record 42 13 1"] && posted.isEmpty,
                    "a refused activation record sends nothing so the caller can use public events")
         refused = 0
+        let pair = { (type: CGEventType) in ["sky 42 \(type.rawValue)", "public 42 \(type.rawValue)"] }
+        failCheck = 2
+        try rejects("request_timeout") { _ = try click(front: 7) }
+        try expect(calls == ["record 42 13 1"] + pair(.mouseMoved) + pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"],
+                   "an expired request stops before the mouse-down and still ends the activation")
+        failCheck = 0
+        failDispatch = 6
+        try rejects("binding_unavailable") { _ = try click(front: 7) }
+        try expect(calls.suffix(5) == pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"] &&
+                   posted.last?.location == point, "a refused mouse-up post still releases the button and ends the activation")
+        failDispatch = 0
 
         let down = try require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
                                "mouse-down")
@@ -1461,15 +1484,34 @@ final class SelfTest {
                    SkyLight.leftClick([down]) == nil && SkyLight.leftClick([right, up]) == nil && SkyLight.leftClick([]) == nil,
                    "only a left click batch takes the private path")
 
-        calls.removeAll()
-        sleeps.removeAll()
+        var clock: TimeInterval = 0
+        func makeKey(deadline: TimeInterval = .infinity, until focused: @escaping () -> Bool,
+                     dispatch: @escaping (() -> Void) throws -> Void = { $0() }) throws -> Bool {
+            calls.removeAll()
+            sleeps.removeAll()
+            clock = 0
+            return try sky.makeKey(pid: 42, window: 31, until: focused, deadline: deadline, now: { clock },
+                                   dispatch: dispatch, sleep: { sleeps.append($0); clock += $0 })
+        }
         var polls = 0
-        try expect(sky.makeKey(pid: 42, window: 31, until: { polls += 1; return polls == 3 }, sleep: { sleeps.append($0) }) &&
+        var wrapped = 0
+        try expect(makeKey(until: { polls += 1; return polls == 3 }, dispatch: { wrapped += 1; $0() }) &&
                    calls == ["record 42 13 1", "record 42 1 0", "record 42 2 0", "record 42 13 2"] &&
-                   polls == 3 && sleeps == [0.01, 0.01, 0.01], "the key change activates, sends both key records, waits for focus and deactivates")
-        calls.removeAll()
+                   polls == 3 && wrapped == 2 && sleeps == [0.01, 0.01, 0.01],
+                   "the key change activates, sends both key records, waits for focus outside the dispatch and deactivates")
+        try expect(makeKey(until: { false }) && clock >= 0.3 && clock < 0.33, "an ignored key record stops waiting after 300 ms")
+        try expect(makeKey(deadline: 0.05, until: { false }) && clock < 0.08, "the focus wait ends at the request deadline")
+        try rejects("binding_unavailable") {
+            var posts = 0
+            _ = try makeKey(until: { true }, dispatch: { post in
+                posts += 1
+                if posts == 2 { throw Failure("binding_unavailable") }
+                post()
+            })
+        }
+        try expect(calls == ["record 42 13 1", "record 42 13 2"], "a refused key-record post still ends the activation")
         refused = -600
-        try expect(!sky.makeKey(pid: 42, window: 31, until: { true }, sleep: { _ in }) && calls == ["record 42 13 1"],
+        try expect(!makeKey(until: { true }) && calls == ["record 42 13 1"],
                    "a refused activation record leaves the main window fallback")
     }
 
@@ -1532,7 +1574,7 @@ final class SelfTest {
             print("back-window click check skipped: the self-test could not become the front app")
             return
         }
-        try expect(sky.click(pid: pid, window: target, at: CGPoint(x: target.bounds.maxX - 12, y: target.bounds.midY),
+        try expect(try sky.click(pid: pid, window: target, at: CGPoint(x: target.bounds.maxX - 12, y: target.bounds.midY),
                              state: 1, flags: [], frontmost: getpid()), "Window Server accepts the activation record")
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         try expect(front() == getpid(), "a back-window click keeps the front app")
