@@ -136,6 +136,7 @@ import {
   type ChatComposerSnapshot,
 } from "@/components/chat/ChatComposer";
 import { ConciergeComposer } from "@/components/chat/composer/ConciergeComposer";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { VoiceHeardBubble } from "@/components/chat/VoiceHeardBubble";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import {
@@ -1326,6 +1327,9 @@ export function Chat({
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
 
+  // A Rome with Agent only lists no ordinary chat, so a blank one is no
+  // place to land.
+  const agentOnly = useChatListLayout() === "agent_only";
   // Delete the current chat from the navbar's "⋯" menu, then refresh the
   // sidebar list and drop back to a fresh chat. `stopWork` ends a topic
   // chat's follows and open tasks instead of moving them to the main chat.
@@ -1347,9 +1351,9 @@ export function Chat({
       }
       // `forkable` holds for a common or fork chat, the ordinary chats. Leaving
       // one for the main chat's page would switch the chat list to Concierge.
-      navigate(forkable ? "/chat" : MAIN_CHAT_PATH);
+      navigate(forkable && !agentOnly ? "/chat" : MAIN_CHAT_PATH);
     },
-    [forkable, mainSessionId, notifySessionsChanged, navigate, inPane],
+    [forkable, agentOnly, mainSessionId, notifySessionsChanged, navigate, inPane],
   );
 
   // Archive (read-only soft-hide) or restore the current chat. Archiving does

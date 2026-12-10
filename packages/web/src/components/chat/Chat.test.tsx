@@ -1,5 +1,7 @@
 // @rstest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
+import { withChatListLayout } from "@/test/chat-list-mode";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, memo, useImperativeHandle, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -627,14 +629,19 @@ function pane(children: ReactNode) {
 const queries = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 /** Wraps what a test renders, and every rerender of it, in a query client of its own. */
-function withQueries() {
-  const client = queries();
+/** A client holding the settings read with `layout`, as the shell has them before a chat opens. */
+function withQueries(layout: ChatListLayout = "chat_and_agent") {
+  const client = withChatListLayout(layout, queries());
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
 }
 
-function renderChat(children: ReactNode, live?: LiveEventsClient) {
+function renderChat(
+  children: ReactNode,
+  live?: LiveEventsClient,
+  layout: ChatListLayout = "chat_and_agent",
+) {
   const routed = <MemoryRouter>{pane(children)}</MemoryRouter>;
   return render(
     live ? (
@@ -642,7 +649,7 @@ function renderChat(children: ReactNode, live?: LiveEventsClient) {
     ) : (
       routed
     ),
-    { wrapper: withQueries() },
+    { wrapper: withQueries(layout) },
   );
 }
 
@@ -1968,7 +1975,10 @@ describe("Chat turn stream lifecycle", () => {
   });
 
   describe("after deleting the open chat", () => {
-    const whereTo = async (identity: { forkable?: boolean }) => {
+    const whereTo = async (
+      identity: { forkable?: boolean },
+      layout: ChatListLayout = "chat_and_agent",
+    ) => {
       mockUseSessionIdentity.mockReturnValue({
         sessionName: null,
         pinnedAgentMention: null,
@@ -1984,6 +1994,8 @@ describe("Chat turn stream lifecycle", () => {
           <Chat sessionId="session-1" />
           <Where />
         </>,
+        undefined,
+        layout,
       );
       await user.click(screen.getByRole("button", { name: "navbar.more" }));
       await user.click(screen.getByRole("menuitem", { name: "navbar.delete" }));
@@ -1999,6 +2011,10 @@ describe("Chat turn stream lifecycle", () => {
 
     it("opens the main chat when it was not an ordinary chat", async () => {
       expect(await whereTo({ forkable: false })).toBe("/message");
+    });
+
+    it("opens the main chat after an ordinary chat on a Rome with Agent only", async () => {
+      expect(await whereTo({ forkable: true }, "agent_only")).toBe("/message");
     });
   });
 

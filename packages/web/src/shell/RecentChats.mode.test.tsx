@@ -191,13 +191,13 @@ describe("the Chat / Concierge switch", () => {
   });
 
   describe("on a Rome with Agent only", () => {
-    it("shows the Concierge's chats with no switch, whatever the device stored", async () => {
+    it("shows the Concierge's chats with no switch and no title, whatever the device stored", async () => {
       seedChatListMode({ mode: "chat", lastChat: "mine" });
       serve([mainChat(), chat("mine", "My chat")], { chatListLayout: "agent_only" });
       open("/message");
       await screen.findByRole("link", { name: "Main chat" });
       expect(screen.queryByRole("radiogroup")).toBeNull();
-      expect(screen.getByText("Chats")).toBeTruthy();
+      expect(screen.queryByText("Chats")).toBeNull();
       expect(screen.getByRole("link", { name: "New topic" })).toBeTruthy();
       expect(screen.queryByRole("link", { name: "My chat" })).toBeNull();
     });

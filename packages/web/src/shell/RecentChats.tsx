@@ -494,8 +494,9 @@ export function RecentChats({
   const conciergeAvailable = hasConcierge || conciergeLoading;
   const showSwitcher = conciergeAvailable && layout === "chat_and_agent";
   const mode = chatListModeOf({ layout, conciergeAvailable, stored: storedMode });
-  // The list's title stands in for the switch, but not while the layout loads.
-  const showTitle = !showSwitcher && (!conciergeAvailable || layout !== null);
+  // The title stands in for the switch only without a Concierge. A Rome with
+  // Agent only has one list, which needs no title.
+  const showTitle = !conciergeAvailable;
   // The router renders a navigation as a transition, so the location stays
   // on the old chat until the new one has rendered, which takes a moment
   // when the old one is long. The row a click opens is marked at once, as an
