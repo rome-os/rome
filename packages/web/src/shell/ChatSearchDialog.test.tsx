@@ -862,6 +862,24 @@ describe("ChatSearchDialog agent messaging", () => {
     );
   });
 
+  it("offers no agents after @ on a Rome with Agent only, and searches for the text", async () => {
+    const { spy } = mockAgentMessaging();
+    const user = userEvent.setup();
+    renderSearch("/message", true, "agent_only");
+
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "@expl",
+    );
+
+    await waitFor(() =>
+      expect(spy.mock.calls.some(([input]) => String(input).includes("/sessions/search"))).toBe(
+        true,
+      ),
+    );
+    expect(screen.queryByRole("listbox", { name: "Agents" })).toBeNull();
+  });
+
   it("pins the picked agent, then starts a new chat with the typed message on Enter", async () => {
     const { requests } = mockAgentMessaging();
     const user = userEvent.setup();

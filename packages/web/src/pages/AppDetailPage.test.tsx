@@ -1,5 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
+import { withChatListLayout } from "@/test/chat-list-mode";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -169,8 +171,14 @@ interface SeedUpgradeCandidate {
   targetSource: { mode: string; path: string };
 }
 
-function renderPage(appId: string, options?: { seedUpdates?: SeedUpgradeCandidate[] }) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+function renderPage(
+  appId: string,
+  options?: { seedUpdates?: SeedUpgradeCandidate[]; layout?: ChatListLayout },
+) {
+  const client = withChatListLayout(
+    options?.layout ?? "chat_and_agent",
+    new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
+  );
   // The details page never fires the updates probe; a candidate is only
   // visible when a previous apps-grid visit left one in the cache. Seed that.
   if (options?.seedUpdates) {
@@ -396,6 +404,29 @@ describe("AppDetailPage", () => {
     expect(within(agents).getByText("Failed to load")).toBeTruthy();
     expect(within(agents).getByLabelText("Chat with forecaster")).toBeTruthy();
     expect(within(agents).queryByLabelText("Chat with broken")).toBeNull();
+  });
+
+  it("offers no chat with an app's agent on a Rome with Agent only", async () => {
+    mockBackend({
+      installed: [
+        installedCard({
+          id: "weather",
+          displayName: "Weather",
+          capabilityDetails: {
+            agents: [{ name: "forecaster", description: "Predicts weather." }],
+            actions: [],
+            skills: [],
+            hooks: [],
+          },
+        }),
+      ],
+    });
+
+    renderPage("weather", { layout: "agent_only" });
+
+    const agents = await screen.findByRole("region", { name: "Agents" });
+    expect(within(agents).getByText("forecaster")).toBeTruthy();
+    expect(within(agents).queryByLabelText("Chat with forecaster")).toBeNull();
   });
 
   it("shows a not-found message for an app id that is not installed", async () => {

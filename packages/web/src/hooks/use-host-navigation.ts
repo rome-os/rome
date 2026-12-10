@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useBlankChatState } from "@/hooks/use-chat-list-mode";
 import { isChatPath } from "@/lib/chat-session";
 
 const HOST_NAVIGATE_EVENT = "rome:host-navigate";
@@ -24,12 +25,22 @@ interface HostNavigateDetail {
  */
 export function useHostNavigation(): void {
   const navigate = useNavigate();
+  // Read from the cache alone: this runs on the sign-in pages too, which
+  // have no settings to read.
+  const blankChatState = useBlankChatState(false);
   useEffect(() => {
     function navigateToDetail(detail: HostNavigateDetail | undefined) {
       if (typeof detail?.path === "string" && detail.path.length > 0) {
         // `state` becomes location.state on the target route (e.g. a chat
         // composer draft from `navigateRome({ path: "chat/new", draft })`).
-        navigate(detail.path, detail.state !== undefined ? { state: detail.state } : undefined);
+        // A blank chat is a topic chat on a Rome with Agent only.
+        const given = detail.state;
+        const state =
+          detail.path === "/chat" && (given === undefined || (typeof given === "object" && given))
+            ? blankChatState(given ?? {})
+            : given;
+        const empty = given === undefined && Object.keys(state ?? {}).length === 0;
+        navigate(detail.path, empty ? undefined : { state });
       }
     }
 
@@ -54,5 +65,5 @@ export function useHostNavigation(): void {
       window.removeEventListener(HOST_NAVIGATE_EVENT, onHostNavigate);
       window.removeEventListener("message", onHostNavigateMessage);
     };
-  }, [navigate]);
+  }, [navigate, blankChatState]);
 }

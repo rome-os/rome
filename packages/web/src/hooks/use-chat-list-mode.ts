@@ -6,7 +6,7 @@ import {
 } from "@rome/api-types/chat-list-layout";
 import type { ConciergeChatsResponse } from "@rome/api-types/concierge";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { findCachedChatSession } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
@@ -115,6 +115,24 @@ export function useChatListLayout(enabled = true): ChatListLayout | null {
   const { data, isError } = useSettings(enabled);
   if (data) return chatListLayoutOf(data[CHAT_LIST_LAYOUT_SETTING_KEY]);
   return isError ? DEFAULT_CHAT_LIST_LAYOUT : null;
+}
+
+/**
+ * Adds to the history state of a navigation to a blank chat (`/chat`) what
+ * makes it a blank topic chat on a Rome with Agent only, whose list shows no
+ * common chat. A topic chat's composer takes the same `draft` and `skill`.
+ * While the layout is unknown the chat stays a common one. With `enabled`
+ * false it reads only what the cache holds.
+ */
+export function useBlankChatState(
+  enabled = true,
+): <T extends object>(state: T) => T | (T & { conciergeTopic: true }) {
+  const agentOnly = useChatListLayout(enabled) === "agent_only";
+  return useCallback(
+    <T extends object>(state: T) =>
+      agentOnly ? { ...state, conciergeTopic: true as const } : state,
+    [agentOnly],
+  );
 }
 
 /**

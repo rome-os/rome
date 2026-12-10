@@ -244,7 +244,10 @@ export function ChatComponent({
   ]);
 
   const hideSidebar = new URLSearchParams(location.search).get("hideSidebar") === "1";
-  const agentOnly = useChatListLayout() === "agent_only";
+  const layout = useChatListLayout();
+  // The missing chat this surface still has to leave, while the layout that
+  // decides where to is not read yet.
+  const [missing, setMissing] = useState<string | null>(null);
   const handleSessionNotFound = useCallback(
     (missingSessionId: string) => {
       if (missingSessionId !== sessionId) return;
@@ -252,18 +255,23 @@ export function ChatComponent({
         onSessionNotFound();
         return;
       }
-      // On a Rome with Agent only, in Agent mode, or for the Concierge chat
-      // last opened, a missing chat lands on the main chat, so the list stays
-      // in Agent mode; in Chat mode it lands on a blank chat.
-      const concierge =
-        agentOnly ||
-        readChatListMode() === "concierge" ||
-        readLastConciergeChatId() === missingSessionId;
-      const home = concierge ? MAIN_CHAT_PATH : "/chat";
-      navigate(hideSidebar ? `${home}?hideSidebar=1` : home, { replace: true });
+      setMissing(missingSessionId);
     },
-    [sessionId, onSessionNotFound, navigate, hideSidebar, agentOnly],
+    [sessionId, onSessionNotFound],
   );
+  useEffect(() => {
+    if (missing === null || missing !== sessionId || layout === null) return;
+    setMissing(null);
+    // On a Rome with Agent only, in Agent mode, or for the Concierge chat
+    // last opened, a missing chat lands on the main chat, so the list stays
+    // in Agent mode; in Chat mode it lands on a blank chat.
+    const concierge =
+      layout === "agent_only" ||
+      readChatListMode() === "concierge" ||
+      readLastConciergeChatId() === missing;
+    const home = concierge ? MAIN_CHAT_PATH : "/chat";
+    navigate(hideSidebar ? `${home}?hideSidebar=1` : home, { replace: true });
+  }, [missing, sessionId, layout, navigate, hideSidebar]);
   const [cloudQuickEntryDefinitions, setCloudQuickEntryDefinitions] = useState<
     RomeNewsDefinition[]
   >([]);

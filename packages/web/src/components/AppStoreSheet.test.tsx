@@ -1,8 +1,10 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
+import { withChatListLayout } from "@/test/chat-list-mode";
 import { AppStoreSheet } from "./AppStoreSheet";
 
 rs.mock("@/lib/app-store-url", () => ({ APP_STORE_BROWSE_URL: "https://store.example/store" }));
@@ -32,10 +34,12 @@ function setup(open = true) {
     ),
   );
   render(
-    <MemoryRouter>
-      <AppStoreSheet open={open} onClose={onClose} onInstalled={rs.fn()} />
-      <Location />
-    </MemoryRouter>,
+    <QueryClientProvider client={withChatListLayout("chat_and_agent")}>
+      <MemoryRouter>
+        <AppStoreSheet open={open} onClose={onClose} onInstalled={rs.fn()} />
+        <Location />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   const iframe = document.querySelector("iframe");
   const message = (

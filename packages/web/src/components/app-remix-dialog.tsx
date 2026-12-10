@@ -2,6 +2,7 @@ import { GitFork } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { useBlankChatState } from "@/hooks/use-chat-list-mode";
 import type { TFunction } from "i18next";
 import type { InstalledAppCard } from "@rome/api-types/apps";
 import { LISTING_HANDLE_PATTERN, parseListingId } from "@/lib/app-listing-id";
@@ -40,6 +41,7 @@ interface AppRemixDialogProps {
 export function AppRemixDialog({ app, onClose }: AppRemixDialogProps) {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
+  const blankChatState = useBlankChatState();
   const { data: identity } = useDashboardIdentity();
   const [error, setError] = useState<string | null>(null);
   const guardianHandle =
@@ -64,10 +66,10 @@ export function AppRemixDialog({ app, onClose }: AppRemixDialogProps) {
     }
     close();
     navigate("/chat", {
-      state: {
+      state: blankChatState({
         draft: appRemixDraft(app, target, t),
         skill: APP_REMIX_SKILL,
-      },
+      }),
     });
   };
 

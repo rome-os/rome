@@ -46,6 +46,23 @@ function serve(stored: Record<string, unknown>, putStatus = 200) {
 }
 
 describe("the chat list layout in Settings", () => {
+  it("stays disabled with no value when the settings fail to load", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ error: "down" }, { status: 500 })) as typeof fetch);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <FormRows>
+          <ChatListLayoutRow />
+        </FormRows>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.getQueryState(["settings"])?.status).toBe("error"));
+    const field = screen.getByRole("combobox", { name: "Chat list" });
+    expect(field.hasAttribute("disabled")).toBe(true);
+    expect(field.textContent).toBe("");
+  });
+
   it("shows Agent only on a Rome that stores no layout", async () => {
     const { field } = serve({});
     await waitFor(() => expect(field().textContent).toBe("Agent only"));

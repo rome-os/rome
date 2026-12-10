@@ -1,6 +1,7 @@
 import {
   CHAT_LIST_LAYOUT_SETTING_KEY,
   type ChatListLayout,
+  chatListLayoutOf,
   isChatListLayout,
 } from "@rome/api-types/chat-list-layout";
 import { useMutation } from "@tanstack/react-query";
@@ -22,8 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useChatListLayout } from "@/hooks/use-chat-list-mode";
-import { useInvalidateSettings, usePatchSettings } from "@/hooks/use-settings";
+import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
 import { fetchJson } from "@/lib/fetch-json";
 
 /**
@@ -34,7 +34,10 @@ import { fetchJson } from "@/lib/fetch-json";
 export function ChatListLayoutRow() {
   const { t } = useTranslation("settings");
   const uid = useId();
-  const layout = useChatListLayout();
+  // Only a layout the settings were read with: the default the chat list
+  // falls back on when they fail to load is no stored value to show.
+  const { data } = useSettings();
+  const layout = data ? chatListLayoutOf(data[CHAT_LIST_LAYOUT_SETTING_KEY]) : null;
   const patchSettings = usePatchSettings();
   const invalidateSettings = useInvalidateSettings();
   const saveFailed = t("page.saveFailedFallback");

@@ -3,6 +3,7 @@ import { Spinner } from "@rome-os/ui/spinner";
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
+import { useBlankChatState } from "@/hooks/use-chat-list-mode";
 import type { AppViewState, InstalledAppCard } from "@rome/api-types/apps";
 import { Button } from "@/components/ui/button";
 import {
@@ -291,6 +292,7 @@ export default function AppsIndexPage() {
   const { t } = useTranslation("apps");
   const { t: tCommon } = useTranslation("common");
   const navigate = useNavigate();
+  const blankChatState = useBlankChatState();
   const { apps, error: appsError } = useAppsList();
   const invalidateApps = useInvalidateApps();
   const lifecycle = useAppLifecycle(apps);
@@ -462,7 +464,7 @@ export default function AppsIndexPage() {
   // draft — app creation is an agent task (app_management create), not a
   // dashboard form.
   const startNewAppDraft = () =>
-    navigate("/chat", { state: { draft: t("sections.my.newAppDraft") } });
+    navigate("/chat", { state: blankChatState({ draft: t("sections.my.newAppDraft") }) });
 
   const tileGridClass =
     "grid grid-cols-4 gap-x-2 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]";

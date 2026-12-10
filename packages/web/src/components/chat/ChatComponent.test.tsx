@@ -234,7 +234,12 @@ function renderChatComponent(
   ) => {
     const url = String(input);
     if (url === "/api/settings") {
-      return Response.json({ guardianName: "Ada", agentName: "Atlas", ...homeData?.settings });
+      return Response.json({
+        guardianName: "Ada",
+        agentName: "Atlas",
+        chatListLayout: "chat_and_agent",
+        ...homeData?.settings,
+      });
     }
     if (url === "/api/auth/me") {
       return Response.json(
@@ -557,21 +562,25 @@ describe("ChatComponent missing sessions", () => {
     chatStub.enabled = true;
   });
 
-  it.each(["", "?hideSidebar=1"])("replaces a missing chat URL with home%s", (search) => {
+  it.each(["", "?hideSidebar=1"])("replaces a missing chat URL with home%s", async (search) => {
     renderChatComponent({ sessionId: "session-1" }, undefined, `/chat/session-1${search}`);
 
     fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
 
-    expect(screen.getByTestId("chat-location").textContent).toBe(`/chat${search} REPLACE`);
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe(`/chat${search} REPLACE`),
+    );
   });
 
-  it("lands a missing Concierge chat on the main chat, so Agent mode stays", () => {
+  it("lands a missing Concierge chat on the main chat, so Agent mode stays", async () => {
     seedChatListMode({ mode: "concierge", lastConcierge: "session-1" });
     renderChatComponent({ sessionId: "session-1" }, undefined, "/chat/session-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
 
-    expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE"),
+    );
     expect(localStorage.getItem(LAST_CONCIERGE_KEY)).toBe("session-1");
   });
 
@@ -582,12 +591,12 @@ describe("ChatComponent missing sessions", () => {
       { sessions: [], projects: [], settings: { chatListLayout: "agent_only" } },
       "/chat/session-1",
     );
-    // The settings are read once the agent's name shows.
-    await waitFor(() => expect(screen.getByTestId("session-chat").textContent).toBe("Atlas"));
-
+    // Missing before the settings are read: it waits for the layout.
     fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
 
-    expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE"),
+    );
   });
 
   it("keeps the chat open when another session is missing", () => {
