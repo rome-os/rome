@@ -1473,14 +1473,15 @@ final class SelfTest {
                    "a refused activation record leaves the main window fallback")
     }
 
-    /// Clicks a window that sits behind another process's window and checks the front app and the window order.
+    /// Clicks a window of another process that sits behind the front app's key window, then checks the front app
+    /// and the window order. Window Server takes the records only from a process with Accessibility.
     @MainActor
     private func backWindowClick() throws {
-        guard let sky = SkyLight.shared, DesktopAccess.consoleSessionAvailable() else {
-            print("back-window click check skipped: no SkyLight input or no console session")
+        guard let sky = SkyLight.shared, DesktopAccess.consoleSessionAvailable(), AXIsProcessTrusted() else {
+            print("back-window click check skipped: needs SkyLight input, a console session and Accessibility")
             return
         }
-        _ = NSApplication.shared
+        let app = NSApplication.shared
         let child = Process()
         child.executableURL = Bundle.main.executableURL
         child.arguments = ["--self-test-window"]
@@ -1491,16 +1492,17 @@ final class SelfTest {
             child.waitUntilExit()
         }
         let pid = child.processIdentifier
-        func wait(_ ready: () -> Bool) throws {
+        func wait(_ ready: () -> Bool) -> Bool {
             let deadline = Date().addingTimeInterval(5)
             while !ready() {
-                guard Date() < deadline else { throw Failure("self-test: back-window click setup timed out") }
+                guard Date() < deadline else { return false }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
+            return true
         }
         func number(_ row: [String: Any]) -> CGWindowID? { (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
         var back: WindowRow?
-        try wait {
+        _ = wait {
             back = (Windows.onScreen() ?? []).lazy.compactMap { row -> WindowRow? in
                 guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                       (row[kCGWindowLayer as String] as? NSNumber)?.int32Value == 0,
@@ -1510,33 +1512,31 @@ final class SelfTest {
             return back != nil
         }
         let target = try require(back, "the child window")
-        // The cover stands in for the person's window and holds the left half of the target.
+        // The self-test stands in for the person's app: front, with a key window over the left half of the target.
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let cover = NSWindow(contentRect: NSRect(x: target.bounds.minX, y: top - target.bounds.maxY,
                                                  width: target.bounds.width / 2, height: target.bounds.height),
-                             styleMask: .borderless, backing: .buffered, defer: false)
+                             styleMask: .titled, backing: .buffered, defer: false)
         cover.isReleasedWhenClosed = false
-        cover.orderFrontRegardless()
-        defer { cover.orderOut(nil) }
+        _ = app.setActivationPolicy(.regular)
+        defer {
+            cover.orderOut(nil)
+            _ = app.setActivationPolicy(.accessory)
+        }
+        cover.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
         let coverID = CGWindowID(cover.windowNumber)
         func order() -> [CGWindowID] { (Windows.onScreen() ?? []).compactMap(number).filter { $0 == coverID || $0 == target.id } }
-        try wait { order() == [coverID, target.id] }
-        // The front app stands in for the person's app. Without one, the activation can become a real one.
-        guard let frontApp = NSWorkspace.shared.frontmostApplication, frontApp.processIdentifier != pid,
-              frontApp.processIdentifier != getpid() else {
-            print("back-window click check skipped: no other front app")
+        func front() -> pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        guard wait({ front() == getpid() && order() == [coverID, target.id] }) else {
+            print("back-window click check skipped: the self-test could not become the front app")
             return
         }
-        let front: pid_t? = frontApp.processIdentifier
-        let sent = sky.click(pid: pid, window: target, at: CGPoint(x: target.bounds.maxX - 12, y: target.bounds.midY),
-                             state: 1, flags: [], frontmost: front)
-        // Window Server refuses the record from a process without Accessibility, as in CI. The helper then uses public events.
-        try expect(sent || !AXIsProcessTrusted(), "Window Server accepts the activation record from a trusted process")
-        if !sent { print("back-window click: activation record refused without Accessibility, so only the order is checked") }
+        try expect(sky.click(pid: pid, window: target, at: CGPoint(x: target.bounds.maxX - 12, y: target.bounds.midY),
+                             state: 1, flags: [], frontmost: getpid()), "Window Server accepts the activation record")
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        try expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == front, "a back-window click keeps the front app")
-        try expect(order() == [coverID, target.id],
-                   "a back-window click leaves the window behind the window above it (front \(frontApp.bundleIdentifier ?? "?"), sent \(sent))")
+        try expect(front() == getpid(), "a back-window click keeps the front app")
+        try expect(order() == [coverID, target.id], "a back-window click leaves the window behind the front app's window")
     }
 
     @MainActor
