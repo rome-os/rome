@@ -13,6 +13,7 @@ import {
 } from "../../access/auth.js";
 import { CLOUD_GUARDIAN_PASSWORD_SENTINEL } from "../../access/guardian-auth-state.js";
 import { mayEnter } from "../../access/entry.js";
+import { visitorPerson } from "../../access/session-person.js";
 import { entryRefusal } from "../../access/require-entry.js";
 import {
   readSessionActor,
@@ -270,10 +271,12 @@ export function authRoutes(deps: ApiDeps): Hono {
     }
 
     if (actor) {
+      const person = await visitorPerson(deps.db, actor.email);
       const identity: DashboardIdentity = {
         kind: "visitor",
         accountId: actor.accountId,
         email: actor.email,
+        displayName: person?.name || null,
         avatarUrl: resolveVisitorSession(c)?.avatarUrl ?? null,
       };
       return c.json(identity);

@@ -7,5 +7,12 @@ export type DashboardIdentity =
       displayName: string | null;
       avatarUrl: string | null;
     }
-  | { kind: "visitor"; accountId: string; email: string; avatarUrl: string | null }
+  | {
+      kind: "visitor";
+      accountId: string;
+      email: string;
+      /** The name of the person who holds `email`, or null when they have none. */
+      displayName: string | null;
+      avatarUrl: string | null;
+    }
   | { kind: "anonymous" };
