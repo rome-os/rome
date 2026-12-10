@@ -28,31 +28,30 @@ export function connectWithDeviceSwitch(
   ) => Promise<void>,
 ) {
   let current: SwitchState | undefined;
+  let computerUseEnabled: boolean | undefined;
   let active: AbortController | undefined;
   let changed = false;
   let connection: Promise<void> | undefined;
   function readSwitch() {
-    const saved = readHostConfig(path);
-    const next = {
-      ...saved,
-      computerUseEnabled:
-        saved.computerUseEnabled && !hasComputerUseHelper() ? undefined : saved.computerUseEnabled,
-    };
+    const next = readHostConfig(path);
     const replaceConnection =
       current?.executionEnabled !== next.executionEnabled ||
       current.computerUseEnabled !== next.computerUseEnabled ||
       current.executionGeneration !== next.executionGeneration;
     if (replaceConnection || current?.diagnostic !== next.diagnostic) {
       current = next;
+      // Helper availability can change during an update. Only settings replace the connection.
+      computerUseEnabled =
+        next.computerUseEnabled && !hasComputerUseHelper() ? undefined : next.computerUseEnabled;
       // Let queued helper calls send their refusal through the promise chain before this socket closes.
       const previous = active;
       if (replaceConnection && previous) {
         changed = true;
         setImmediate(() => previous.abort());
       }
-      onState(next);
+      onState({ ...next, computerUseEnabled });
     }
-    return next;
+    return { executionEnabled: next.executionEnabled, computerUseEnabled };
   }
 
   let watcher: FSWatcher | undefined;

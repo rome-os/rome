@@ -3,7 +3,17 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -256,6 +266,7 @@ async function fixture(computerUse = false) {
     cli,
     caller,
     reconnect,
+    hostSocket: () => online.get(deviceA),
     setPermission,
     revoke,
     firstHost: firstHost!,
@@ -612,6 +623,22 @@ it.skipIf(process.platform === "win32")(
     await until(() => !existsSync(socketPath));
   },
   30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the host connected during helper updates",
+  async () => {
+    const f = await fixture(true);
+    const originalSocket = f.hostSocket();
+    const helper = join(f.root, "Rome Computer Use.app");
+    await rename(helper, join(f.root, "updating.app"));
+
+    const info = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    expect(JSON.parse(info.stdout.toString())).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    expect(f.hostSocket()).toBe(originalSocket);
+  },
 );
 
 it.skipIf(process.platform === "win32")("preserves legacy off with split permissions", async () => {

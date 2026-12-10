@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { actionError, isRecord, type ActionResponse, type BinaryActionResult } from "./actions.js";
 import { AUDIT_PUSH_BYTES, type AuditOutcome, type AuditStore } from "./audit.js";
 import { computerUseAuditFields } from "./computer-use/audit-fields.js";
+import { COMPUTER_USE_USAGE } from "./computer-use/guide.js";
 import { ComputerUseHost, type HelperOptions } from "./computer-use/host.js";
 import { ExecProcessTrees } from "./exec-process-tree.js";
 import {
@@ -424,7 +425,8 @@ export function createExecutor(
     const started = Date.now();
     const privateAction = action.startsWith("computer.");
     const input = canUseComputer ? computer.prepare(action, peer, args, body) : undefined;
-    const recordAction = privateAction && !input ? "computer.unsupported" : action;
+    const recordAction =
+      privateAction && !Object.hasOwn(COMPUTER_USE_USAGE, action) ? "computer.unsupported" : action;
     const transport = body === undefined ? "json" : "binary";
     const notes: Notes = { fields: {}, content: {} };
     if (privateAction) Object.assign(notes.fields, computerUseAuditFields(action, args));
