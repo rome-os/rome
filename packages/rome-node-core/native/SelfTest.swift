@@ -1460,16 +1460,18 @@ final class SelfTest {
         try expect(!click(front: 7) && calls == ["record 42 13 1"] && posted.isEmpty,
                    "a refused activation record sends nothing so the caller can use public events")
         refused = 0
-        let pair = { (type: CGEventType) in ["sky 42 \(type.rawValue)", "public 42 \(type.rawValue)"] }
+        func pair(_ type: CGEventType) -> [String] { ["sky 42 \(type.rawValue)", "public 42 \(type.rawValue)"] }
+        let primerCalls: [String] = pair(.mouseMoved) + pair(.leftMouseDown) + pair(.leftMouseUp)
+        let releaseCalls: [String] = pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"]
         failCheck = 2
         try rejects("request_timeout") { _ = try click(front: 7) }
-        try expect(calls == ["record 42 13 1"] + pair(.mouseMoved) + pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"],
-                   "an expired request stops before the mouse-down and still ends the activation")
+        let expired: [String] = ["record 42 13 1"] + primerCalls + ["record 42 13 2"]
+        try expect(calls == expired, "an expired request stops before the mouse-down and still ends the activation")
         failCheck = 0
         failDispatch = 6
         try rejects("binding_unavailable") { _ = try click(front: 7) }
-        try expect(calls.suffix(5) == pair(.leftMouseDown) + pair(.leftMouseUp) + ["record 42 13 2"] &&
-                   posted.last?.location == point, "a refused mouse-up post still releases the button and ends the activation")
+        try expect(Array(calls.suffix(5)) == releaseCalls && posted.last?.location == point,
+                   "a refused mouse-up post still releases the button and ends the activation")
         failDispatch = 0
 
         let down = try require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
