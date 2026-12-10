@@ -23,9 +23,12 @@ export function signedByGateway(body: Uint8Array, signature: string | undefined,
 
 /**
  * Take one deposit. 200 once what changed is stored, or when there is nothing
- * this Rome watches to read; 401 for a deposit the gateway did not sign; 503
- * when Gmail could not be read, so the relay delivers it again. Past the relay's
- * retries, the next announcement or the follower's next check reads it.
+ * to read: a mailbox this Rome does not watch, or a Google connection that is
+ * gone or broken. 401 for a deposit the gateway did not sign. 503 only when a
+ * read failed that may work in seconds, so the relay delivers it again; the
+ * relay holds later deposits behind one it retries, so a deposit that cannot
+ * be read soon is never retried. A read missed either way is caught up by the
+ * next announcement or the follower's next check.
  */
 export async function handleGoogleDeposit(
   ctx: Pick<RomeAppContext, "db" | "log" | "runAction">,
@@ -48,6 +51,8 @@ export async function handleGoogleDeposit(
     const outcome = await syncMailbox(ctx, emailAddress);
     if (outcome.kind === "not_watched")
       ctx.log.info("google deposit for a mailbox not watched", {});
+    if (outcome.kind === "no_connection")
+      ctx.log.warn("google deposit dropped: Google is not connected or needs reconnecting", {});
     return Response.json({ ok: true, ...outcome });
   } catch (error) {
     ctx.log.warn("google deposit not read", {

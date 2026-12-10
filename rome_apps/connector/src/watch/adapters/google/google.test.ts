@@ -212,6 +212,19 @@ describe("Google deposits", () => {
     expect((await deposit(body, sign(body))).status).toBe(503);
   });
 
+  it("acknowledges, without a retry, a deposit Google's connection cannot read", async () => {
+    for (const error of [
+      "gmail_not_connected: No Rome-managed Google connection.",
+      "gmail_connection_broken: Gmail connection unavailable.",
+    ]) {
+      handlers["core:gmail_read /gmail/v1/users/me/history"] = () => ({ status: "error", error });
+      const body = JSON.stringify({ emailAddress: ME, historyId: "12" });
+      const response = await deposit(body, sign(body));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, kind: "no_connection" });
+    }
+  });
+
   it("refuses a deposit before any secret was made", async () => {
     await new SettingsStore(db).delete("googleWebhookSecret");
     const body = JSON.stringify({ emailAddress: ME, historyId: "12" });

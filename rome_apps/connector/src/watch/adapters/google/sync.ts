@@ -150,6 +150,8 @@ export type SyncOutcome =
   | { kind: "read"; stored: number }
   /** No cursor for this mailbox through this connection: nothing is watched here. */
   | { kind: "not_watched" }
+  /** Google is not connected, or needs reconnecting: nothing can be read until it is. */
+  | { kind: "no_connection" }
   /** Gmail no longer keeps history that old; reading starts again from now. */
   | { kind: "restarted" };
 
@@ -178,6 +180,9 @@ export async function syncMailbox(ctx: SyncContext, emailAddress: string): Promi
     if (!reply) {
       // https://developers.google.com/workspace/gmail/api/guides/sync#limitations
       if (result.error?.includes("HTTP 404")) return restart(ctx, emailAddress);
+      // Asking again within seconds cannot help: the guardian has to connect Google again.
+      if (/^gmail_(not_connected|connection_broken):/.test(result.error ?? ""))
+        return { kind: "no_connection" };
       throw new Error(`Gmail history could not be read: ${result.error ?? result.status}`);
     }
     // The cursor belongs to another connection's mailbox: this one is not watched yet.
