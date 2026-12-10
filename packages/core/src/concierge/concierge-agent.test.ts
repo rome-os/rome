@@ -348,6 +348,24 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("One task per request");
   });
 
+  it("starts a task that turns repeated work into a tool, and names lasting changes in results", () => {
+    const reuse = line("- Make repeated work reusable.");
+    for (const text of [
+      "because it repeats work handed off before (`chat_list` with `includeEnded` shows it) or will clearly recur, and you know of no such tool",
+      "start a second task besides the one doing the work, to build it: an action, skill, workflow or app",
+      "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
+      "Start it with no message: its result tells the guardian what it built",
+      "When a tool made for the work exists, name it in the brief, so the task uses it",
+    ])
+      expect(reuse).toContain(text);
+    expect(section("## Discussion or work")).toContain(
+      "apart from a task that makes repeated work reusable (see Yourself or a task)",
+    );
+    expect(section("## Results")).toContain(
+      "An app, action, skill, workflow or routine the task added or changed they do need to know: name it, with its link when the answer gives one",
+    );
+  });
+
   it("gives its view when asked, and asks first only when unclear work would change something", () => {
     const discussion = section("## Discussion or work");
     for (const text of [
