@@ -148,6 +148,15 @@ const configSchema = z.object({
     .default("https://github.romeos.io")
     .transform((value) => new URL(value).origin),
 
+  // The Google gateway Worker: Pub/Sub pushes Gmail's new-mail announcements
+  // of Rome's Google connection to it, and it passes them to this instance's
+  // relay mailbox. A test environment points it at its own Worker.
+  googleGatewayUrl: z
+    .string()
+    .url()
+    .default("https://google.romeos.io")
+    .transform((value) => new URL(value).origin),
+
   // Webhook relay drainer. Absent unless explicitly configured. When present, a
   // persistent WS client drains buffered webhooks from the Cloudflare relay and
   // replays them into the target app handler. Core stays app-neutral: this holds
@@ -268,6 +277,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
 
   if (env.SLACK_GATEWAY_URL) raw.slackGatewayUrl = env.SLACK_GATEWAY_URL;
   if (env.GITHUB_GATEWAY_URL) raw.githubGatewayUrl = env.GITHUB_GATEWAY_URL;
+  if (env.GOOGLE_GATEWAY_URL) raw.googleGatewayUrl = env.GOOGLE_GATEWAY_URL;
 
   // Webhook relay drainer. Build the object only when a RELAY_DRAIN_* var is
   // set, then let the schema enforce that BOTH fields are present — a partial

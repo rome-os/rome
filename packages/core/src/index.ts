@@ -277,6 +277,12 @@ import { registerPersonalDataActions } from "./personal-data/actions.js";
 import { PersonalDataRepository } from "./personal-data/repository.js";
 import { DeviceConnectionsRepository } from "./connections/device/repository.js";
 import { GMAIL_SEND_ACTION, registerGmailActions } from "./connections/gmail/actions.js";
+import {
+  GMAIL_WATCHES_KEY,
+  type GmailWatch,
+  registerGmailWatchAction,
+  startGmailWatchRenewal,
+} from "./connections/gmail/watch.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
   GITHUB_APP_WATCHES_KEY,
@@ -1949,6 +1955,13 @@ async function main() {
     claimApprovedSend: (id, argsHash) =>
       approvalsRepo.claimApprovedEffect(id, OUTLOOK_SEND_ACTION, argsHash),
   });
+  const gmailWatches = registerGmailWatchAction(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.googleGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<GmailWatch[]>(GMAIL_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(GMAIL_WATCHES_KEY, watches),
+    },
+  });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: {
@@ -2804,6 +2817,7 @@ async function main() {
   // token the connector reads from its custody file as rejected.
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
+  const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -3443,6 +3457,7 @@ async function main() {
 
     stopExpiringCredentialRenewal();
     stopGithubAppWatchRenewal();
+    stopGmailWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

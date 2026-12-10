@@ -9,6 +9,7 @@ import {
   GMAIL_SEND_ACTION,
   registerGmailActions,
 } from "../connections/gmail/actions.js";
+import { GMAIL_WATCH_ACTION, registerGmailWatchActionProxy } from "../connections/gmail/watch.js";
 import {
   OUTLOOK_READ_ACTION,
   OUTLOOK_SEND_ACTION,
@@ -18,7 +19,13 @@ import {
 const METHOD = "mail.execute";
 const paramsSchema = z
   .object({
-    name: z.enum([GMAIL_READ_ACTION, GMAIL_SEND_ACTION, OUTLOOK_READ_ACTION, OUTLOOK_SEND_ACTION]),
+    name: z.enum([
+      GMAIL_READ_ACTION,
+      GMAIL_SEND_ACTION,
+      GMAIL_WATCH_ACTION,
+      OUTLOOK_READ_ACTION,
+      OUTLOOK_SEND_ACTION,
+    ]),
     args: z.record(z.string(), z.unknown()),
     approvalId: z.string().min(1).optional(),
   })
@@ -40,6 +47,9 @@ export function registerMailActionProxies(
       call(METHOD, { name, args, ...(approvalId ? { approvalId } : {}) }, { timeoutMs: 65_000 }),
   };
   registerGmailActions(actions, undefined, options);
+  registerGmailWatchActionProxy(actions, (args) =>
+    call(METHOD, { name: GMAIL_WATCH_ACTION, args }, { timeoutMs: 65_000 }),
+  );
   registerOutlookActions(actions, undefined, options);
 }
 

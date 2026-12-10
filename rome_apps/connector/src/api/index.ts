@@ -41,6 +41,11 @@ import {
   processVerifiedWebhook,
   publishPendingEvents,
 } from "./process-webhook.js";
+import {
+  GOOGLE_DEPOSIT_HEADER,
+  GOOGLE_SIGNATURE_HEADER,
+  handleGoogleDeposit,
+} from "./google-webhook.js";
 import { resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
@@ -899,6 +904,16 @@ class ComposioApiHandler implements RomeAppApiHandler {
     // registered — never Composio's.
     if (rawHeader(request.headers, GITHUB_EVENT_HEADER)) {
       return await this.handleGithubWebhook(request);
+    }
+
+    // Gmail's announcements for Rome's Google connection, deposited by Rome
+    // Cloud's Google gateway and signed with this instance's own secret.
+    if (rawHeader(request.headers, GOOGLE_DEPOSIT_HEADER) === "1") {
+      return await handleGoogleDeposit(
+        this.ctx,
+        request.body ?? new Uint8Array(0),
+        rawHeader(request.headers, GOOGLE_SIGNATURE_HEADER),
+      );
     }
 
     const webhookSecret = await this.settings.get("webhookSecret");

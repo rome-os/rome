@@ -29,6 +29,8 @@ const EVENT_SOURCE = "connector";
 
 /** The provider of the events GitHub's own webhook delivers. */
 const GITHUB_PROVIDER = "github";
+/** The provider of the events Rome's Google connection announces (watch/adapters/google). */
+const GOOGLE_PROVIDER = "google";
 
 /**
  * The key a Composio event's bus payload carries its stored delivery id under:
@@ -39,10 +41,11 @@ const GITHUB_PROVIDER = "github";
  */
 export const DELIVERY_ID_KEY = "_deliveryId";
 
-/** The bus payload of a stored event. */
+/** The bus payload of a stored event. A Google mailbox event names its message,
+ *  which one message only ever is, so it needs no delivery id either. */
 function busPayload(event: { provider: string; eventId: string; payloadJson: string }): unknown {
   const payload = JSON.parse(event.payloadJson) as unknown;
-  if (event.provider === GITHUB_PROVIDER) return payload;
+  if (event.provider === GITHUB_PROVIDER || event.provider === GOOGLE_PROVIDER) return payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
   return { ...payload, [DELIVERY_ID_KEY]: event.eventId };
 }
