@@ -545,7 +545,8 @@ function MoreServices({
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           onClick={onToggle}
-          className="w-full text-muted-foreground"
+          // Expanded is not selected here, so it keeps the closed row's look.
+          className="w-full text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted"
         >
           {label}
           <ChevronDown
