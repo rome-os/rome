@@ -303,7 +303,7 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -1439,18 +1439,20 @@ async function main() {
   // Whether the guardian is at a web dashboard, from the same socket; while
   // they are, the Concierge pushes nothing to the phone.
   const dashboardActivity = new DashboardActivity();
-  // Each task's repeating schedule. A run acts in its owner's zone, which
-  // following keeps; before following starts it is the guardian's.
+  // An owner's zone, which following keeps; before following starts it is
+  // the guardian's.
+  const ownerTimezone = async (owner: ConciergeOwner): Promise<string> => {
+    try {
+      return await concierge.following.timezone(owner);
+    } catch {
+      return resolveGuardianTimezone(settingsRepo);
+    }
+  };
+  // Each task's repeating schedule. A run acts in its owner's zone.
   const taskSchedules = new TaskSchedules({
     routines: routinesRepo,
     routineEngine,
-    timezoneOf: async (owner): Promise<string> => {
-      try {
-        return await concierge.following.timezone(owner);
-      } catch {
-        return resolveGuardianTimezone(settingsRepo);
-      }
-    },
+    timezoneOf: ownerTimezone,
     // As the schedule trigger resolves a floating schedule's zone.
     floatingZone: () => resolveGuardianTimezone(settingsRepo),
     ownerOf: async (taskId) => (await conciergeTasksRepo.getWithChat(taskId))?.owner ?? null,
@@ -1640,6 +1642,8 @@ async function main() {
         sessionTools: (context) => buildConciergeTools(concierge, context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
+        // A repeating check fires in its owner's zone, as their task schedules do.
+        ownerTimezone: (ownerKey) => ownerTimezone(ownerKey ?? GUARDIAN_OWNER),
         deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);

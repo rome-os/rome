@@ -12,6 +12,18 @@ const MINUTE_MS = 60_000;
 export type WakeUp =
   | { kind: "time"; name: string; note: string; fireAtMs: number; chatId?: string }
   | {
+      /** Wakes again and again, at a local time, every day or on some weekdays. */
+      kind: "repeat";
+      name: string;
+      note: string;
+      /** Local time "HH:MM". */
+      at: string;
+      /** The weekdays it wakes on; every day when absent. */
+      days?: DeferWeekday[];
+      /** A fixed IANA zone; absent, the owner's zone. */
+      tzid?: string;
+    }
+  | {
       kind: "event";
       name: string;
       note: string;
@@ -23,6 +35,9 @@ export type WakeUp =
       deadlineMs?: number;
       chatId?: string;
     };
+
+export const DEFER_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type DeferWeekday = (typeof DEFER_WEEKDAYS)[number];
 
 export type ParsedDefer = { ok: true; wakeUp: WakeUp } | { ok: false; error: string };
 
@@ -65,7 +80,38 @@ const WAITING_FOR_REQUIRED =
 const DEADLINE_REQUIRED =
   "defer.event.deadline is required — when to wake anyway if the event never comes";
 
+const EVERY_WITH_TASK =
+  "defer.every names no task: work that repeats is a task's schedule, which chat_start or chat_update sets";
+
 type DeferEvent = z.infer<typeof deferEventSchema>;
+
+// Strict, like the event object.
+const deferEverySchema = z.strictObject({
+  at: z
+    .string()
+    .transform((value) => value.trim())
+    .refine((value) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(value), {
+      message: 'defer.every.at must be a local time "HH:MM", such as "11:00"',
+    }),
+  days: z.array(z.enum(DEFER_WEEKDAYS)).min(1).optional(),
+  tzid: z
+    .string()
+    .transform((value) => value.trim())
+    .refine((value) => isIanaZone(value), {
+      message: 'defer.every.tzid must be an IANA time zone, such as "Asia/Taipei"',
+    })
+    .optional(),
+});
+
+function isIanaZone(value: string): boolean {
+  if (!value || /^[+-]/.test(value)) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The `defer` tool input. The MCP boundary already validates the model's call
  * against the advertised JSON schema,
@@ -93,6 +139,7 @@ const deferInputSchema = z
     afterMinutes: z.number().int().min(1).optional(),
     at: z.string().optional(),
     event: deferEventSchema.optional(),
+    every: deferEverySchema.optional(),
     chatId: z
       .string()
       .transform((value) => value.trim())
@@ -100,7 +147,9 @@ const deferInputSchema = z
       .optional(),
   })
   .refine(
-    (value) => [value.afterMinutes, value.at, value.event].filter((v) => v != null).length === 1,
+    (value) =>
+      [value.afterMinutes, value.at, value.event, value.every].filter((v) => v != null).length ===
+      1,
     {
       message:
         'defer needs exactly one of "afterMinutes", "at" (an ISO 8601 instant) or "event" (an event to wait for)',
@@ -116,9 +165,13 @@ export function parseDeferInput(
   now: number,
   options: { taskChecks?: boolean } = {},
 ): ParsedDefer {
-  // Only an agent whose policy checks tasks (the Concierge) links one.
+  // Only an agent whose policy checks tasks (the Concierge) links one, or
+  // wakes again and again.
   if (!options.taskChecks && input && typeof input === "object" && "chatId" in input) {
     return { ok: false, error: "defer.chatId is not available to this agent" };
+  }
+  if (!options.taskChecks && input && typeof input === "object" && "every" in input) {
+    return { ok: false, error: "defer.every is not available to this agent" };
   }
   const parsed = deferInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -130,8 +183,28 @@ export function parseDeferInput(
     const error = issue.message.startsWith("defer") ? issue.message : `${where}: ${issue.message}`;
     return { ok: false, error };
   }
-  const { name, note, afterMinutes, at, event, chatId } = parsed.data;
+  const { name, note, afterMinutes, at, event, every, chatId } = parsed.data;
   const task = chatId ? { chatId } : {};
+
+  if (every) {
+    // A task repeats by its own schedule, which a task chat runs.
+    if (chatId) return { ok: false, error: EVERY_WITH_TASK };
+    const [hour, minute] = every.at.split(":");
+    const days = every.days
+      ? DEFER_WEEKDAYS.filter((day) => every.days?.includes(day))
+      : undefined;
+    return {
+      ok: true,
+      wakeUp: {
+        kind: "repeat",
+        name,
+        note,
+        at: `${hour.padStart(2, "0")}:${minute}`,
+        ...(days && days.length < DEFER_WEEKDAYS.length ? { days } : {}),
+        ...(every.tzid ? { tzid: every.tzid } : {}),
+      },
+    };
+  }
 
   if (event) {
     const { deadline, waitingFor, ...match } = event;

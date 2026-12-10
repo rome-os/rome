@@ -197,11 +197,13 @@ describe("the Concierge agent", () => {
     expect(rule).toContain("nor change one so it does, nor ask a task chat to");
   });
 
-  it("keeps every reminder its own: a check once, a scheduled task again and again, never a task", () => {
+  it("keeps every reminder its own: words by `defer`, once or again and again, work by a scheduled task", () => {
     const rule = line("- Telling the guardian something at a later time");
-    expect(rule).toContain("is yours, never a task's, and a reminder starts no task");
-    expect(rule).toContain("`defer` with no `chatId`");
-    expect(rule).toContain("recurring work below, with the reminder as the brief");
+    expect(rule).toContain("is yours, never a task's: pick by whether that time needs work");
+    expect(rule).toContain("`defer` with no `chatId`, at that time");
+    expect(rule).toContain("`defer` with `every`");
+    expect(rule).toContain("a wake-up that needs work starts a task, as a request does");
+    expect(rule).toContain("Work to do at that time, such as summing up the day's PRs: recurring work below");
     expect(rule).toContain("When a task's answer asks to tell them something at a later time");
     // A reminder is no task, so the task model rule names none.
     expect(line("- Pick `model` and `effort`")).not.toContain("reminder");

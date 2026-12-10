@@ -194,3 +194,56 @@ describe("parseDeferInput with an event", () => {
     ).toBe(false);
   });
 });
+
+describe("parseDeferInput with every", () => {
+  const taskChecks = { taskChecks: true };
+
+  it("wakes again and again at a local time, every day or on some weekdays", () => {
+    expect(
+      parseDeferInput({ name: "Drink water", note: "n", every: { at: "9:05" } }, NOW, taskChecks),
+    ).toEqual({
+      ok: true,
+      wakeUp: { kind: "repeat", name: "Drink water", note: "n", at: "09:05" },
+    });
+    const weekly = parseDeferInput(
+      { name: "Report", note: "n", every: { at: "09:00", days: ["fri", "mon"], tzid: "Asia/Taipei" } },
+      NOW,
+      taskChecks,
+    );
+    expect(weekly).toMatchObject({
+      ok: true,
+      wakeUp: { kind: "repeat", days: ["mon", "fri"], tzid: "Asia/Taipei" },
+    });
+    // Every weekday named is every day.
+    const all = parseDeferInput(
+      {
+        name: "Stretch",
+        note: "n",
+        every: { at: "08:00", days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+      },
+      NOW,
+      taskChecks,
+    );
+    expect(all.ok && all.wakeUp.kind === "repeat" && all.wakeUp.days).toBeUndefined();
+  });
+
+  it("is the Concierge's alone, names no task, and takes a real time and zone", () => {
+    expect(parseDeferInput({ name: "x", note: "n", every: { at: "11:00" } }, NOW)).toEqual({
+      ok: false,
+      error: "defer.every is not available to this agent",
+    });
+    expect(
+      parseDeferInput(
+        { name: "x", note: "n", every: { at: "11:00" }, chatId: "task-1" },
+        NOW,
+        taskChecks,
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("a task's schedule") });
+    for (const every of [{ at: "25:00" }, { at: "11:00", tzid: "+08:00" }, { at: "11:00", days: [] }])
+      expect(parseDeferInput({ name: "x", note: "n", every }, NOW, taskChecks).ok).toBe(false);
+    expect(
+      parseDeferInput({ name: "x", note: "n", every: { at: "11:00" }, afterMinutes: 5 }, NOW, taskChecks)
+        .ok,
+    ).toBe(false);
+  });
+});

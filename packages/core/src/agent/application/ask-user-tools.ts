@@ -97,6 +97,25 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
         },
         ...(defer.taskChecks
           ? {
+              every: {
+                type: "object",
+                description:
+                  "Wake here again and again, at a local time every day or on some weekdays, until the routine is deleted, with the same note each time. Names no task. Provide exactly one of afterMinutes, at, event, or every.",
+                required: ["at"],
+                properties: {
+                  at: { type: "string", description: 'Local time "HH:MM", such as "11:00".' },
+                  days: {
+                    type: "array",
+                    items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+                    description: "The weekdays it wakes on. Omit for every day.",
+                  },
+                  tzid: {
+                    type: "string",
+                    description:
+                      'A fixed IANA time zone, such as "Asia/Taipei". Omit to follow the owner\'s zone.',
+                  },
+                },
+              },
               chatId: {
                 type: "string",
                 description:

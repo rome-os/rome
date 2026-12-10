@@ -48,6 +48,8 @@ export interface RomeToolPortsDeps {
    * only a task chat of its own chat's owner. When absent, no check names one.
    */
   taskOwner?: (chatId: string) => Promise<string | null>;
+  /** The zone of owner `ownerKey`, which a repeating `defer` fires in. When absent, UTC. */
+  ownerTimezone?: (ownerKey: string | undefined) => Promise<string>;
   /** The device kinds `connect_service` connects. When absent, none. */
   deviceKinds?: () => readonly DeviceKind[];
   /** How a device kind stands for a turn, on its asking device alone when it has one. */
@@ -159,6 +161,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               turnId: turn.turnId(),
               scheduledAt: new Date(),
             },
+            ...(deps.ownerTimezone ? { timezoneOf: deps.ownerTimezone } : {}),
             createRoutine: async (createArgs) => {
               const result = await actionEngine.run(
                 "system:create_routine",
