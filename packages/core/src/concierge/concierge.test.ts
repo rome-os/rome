@@ -7700,9 +7700,11 @@ describe("Concierge tasks started for a guardian message", () => {
         landsNext(s, "queued");
         s.inTurn("follow-up");
         guardianSays(s, "g2", "follow-up");
-        expect((await s.tool("chat_send", { chatId, text: "Also X" })).content[0].text).toBe(
-          "Sent; the task chat takes it as input.",
+        const result = JSON.parse(
+          (await s.tool("chat_send", { chatId, text: "Also X" })).content[0].text,
         );
+        expect(result.waits).toBeUndefined();
+        expect(result.link).toContain(`(#rome-task=${encodeURIComponent(chatId)})`);
         expect(await startKeyOf(s, taskId)).toBe("g1");
       });
 
@@ -7739,9 +7741,11 @@ describe("Concierge tasks started for a guardian message", () => {
         landsNext(s, "steered");
         s.inTurn("follow-up");
         guardianSays(s, "g2", "follow-up");
-        expect((await s.tool("chat_send", { chatId, text: "Faster" })).content[0].text).toBe(
-          "Sent; the task chat takes it as input.",
+        const result = JSON.parse(
+          (await s.tool("chat_send", { chatId, text: "Faster" })).content[0].text,
         );
+        expect(result.waits).toBeUndefined();
+        expect(result.link).toContain(`(#rome-task=${encodeURIComponent(chatId)})`);
       });
 
       it("only for a message the guardian sent, not an automated input", async () => {
@@ -8650,6 +8654,27 @@ describe("Concierge tasks started for a guardian message", () => {
       expect([await statusOf(s, "g1"), await statusOf(s, "g2")]).toEqual([null, "working"]);
       await finishTask(s, chatId, "error");
       expect([await statusOf(s, "g1"), await statusOf(s, "g2")]).toEqual([null, "failed"]);
+    });
+
+    it("keeps a follow-up working after the line that names the task it went to, until its result is told", async () => {
+      const s = setup({ said: false });
+      guardianSays(s, "g1");
+      const { chatId } = await started(s);
+      await finishTask(s, chatId);
+      s.inTurn("follow-up");
+      guardianSays(s, "g2", "follow-up");
+      await taken(s, "g2", "follow-up");
+      const { link } = JSON.parse(
+        (await s.tool("chat_send", { chatId, text: "And tomorrow?" })).content[0].text,
+      );
+      await s.tool("say", { text: `On it ${link}`, replyTo: "g2" });
+      await conciergeEnds(s, "completed", "follow-up");
+      await s.settle();
+      expect(await statusOf(s, "g2")).toBe("working");
+      await finishTask(s, chatId, "completed", { reported: false });
+      expect(await statusOf(s, "g2")).toBe("working");
+      await reportEnds(s, chatId);
+      expect(await statusOf(s, "g2")).toBeNull();
     });
 
     it("works again when a stopped turn is continued", async () => {

@@ -1626,7 +1626,8 @@ export async function buildConciergeTools(
       description:
         "Send a follow-up to a task chat started from this Concierge chat: more detail, a correction, or the guardian's answer to its question. " +
         "A running task takes it as input, so it does not restart. " +
-        "It answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn that takes no message, such as an app's or an action's, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
+        "It answers the task's `link`, to paste as it is into the line that tells the guardian which task took their message. " +
+        "It also answers `waits` when the task chat cannot read it yet: `behind: turn` when it is in a turn that takes no message, such as an app's or an action's, and reads this only once that turn ends; `behind: tool` when it is inside one tool call that has run long. `runningForMinutes` says for how long so far.",
       inputSchema: {
         type: "object",
         required: ["chatId", "text"],
@@ -1649,7 +1650,7 @@ export async function buildConciergeTools(
           const sender = context.captureTaskInput?.();
           currentTurn();
           const chatId = requireString(args, "chatId");
-          await requireOwnTaskChat(chatId);
+          const chat = await requireOwnTaskChat(chatId);
           const task = await tasks.repo.findBySession(chatId);
           const text = requireString(args, "text");
           // The guardian message whose words go on. It shows working while
@@ -1743,9 +1744,12 @@ export async function buildConciergeTools(
             await tasks.repo.write(task.id, { note: withDecided(now.note, decided) });
             log.info("concierge.decided", { chatId: currentTurn().chatId, taskChatId: chatId });
           }
+          // The line that tells the guardian which task took their message names it by this link.
+          const link = taskLink(chat.name, chatId);
           if (waits) {
             return {
               sent: true,
+              link,
               waits,
               note:
                 waits.behind === "turn"
@@ -1753,7 +1757,7 @@ export async function buildConciergeTools(
                   : "The task chat is inside one tool call and reads this when that call returns.",
             };
           }
-          return "Sent; the task chat takes it as input.";
+          return { sent: true, link, note: "The task chat takes it as input." };
         }),
     },
     {
