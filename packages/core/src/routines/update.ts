@@ -21,6 +21,10 @@ import { isSyncedRoutineKey } from "./synced-routine-key.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import type { Routine, Trigger } from "./types.js";
 
+/** Why a task chat's routine keeps an action that names its chat. */
+export const TASK_CHAT_ROUTINE_ACTION_REFUSAL =
+  "A task chat's routine cannot change to an action that names no chat, such as system:summon. To tell the guardian something at a later time, the Concierge sets it, with `defer`, once or with `every` again and again, or a task's schedule for work.";
+
 export type UpdateRoutineResult =
   | { status: "updated"; routine: Routine }
   | { status: "not-found" }
@@ -74,13 +78,13 @@ export interface RoutineChangeRequest {
 
 /** Changes a routine's name, what it runs or when, each by the rules a new
  * routine meets. A routine an app manages, or one core keeps in line with the
- * Concierge's records, keeps what it runs and when, and a routine keeps the
- * chat it works for. */
+ * Concierge's records, keeps what it runs and when, a routine keeps the chat
+ * it works for, and a task chat's routine keeps an action that names a chat. */
 export async function changeRoutine(
   deps: Parameters<typeof updateRoutine>[0] &
     Pick<
       CreateRoutineDeps,
-      "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType"
+      "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType" | "isTaskChat"
     >,
   id: string,
   request: RoutineChangeRequest,
@@ -121,6 +125,16 @@ export async function changeRoutine(
         error:
           "A routine keeps the chat it works for. Create a new routine to send into another chat.",
       };
+    }
+    // A task chat's routine cannot move to an action that names no chat, such
+    // as `system:summon`, whose run could then send anywhere.
+    if (
+      !chat &&
+      action.value !== routine.actionName &&
+      row.chatId &&
+      (await deps.isTaskChat?.(row.chatId))
+    ) {
+      return { status: "refused", error: TASK_CHAT_ROUTINE_ACTION_REFUSAL };
     }
     changes.actionName = action.value;
     changes.args = args;

@@ -4,7 +4,9 @@
 // to wait for, plus a note-to-self. We create a one-off routine that, when it
 // fires, resumes the *same* session through `system:resume_session` — so the agent
 // wakes in its own conversation with full context. A time wakeup is a dated
-// schedule routine; an event wakeup is a `once` event-bus routine.
+// schedule routine; an event wakeup is a `once` event-bus routine. A
+// repeating one (the Concierge's alone) is a daily or weekly schedule routine
+// that wakes the chat at each run until it is deleted.
 //
 // This module shapes the `system:create_routine` args from the parsed wake-up. The side
 // effects (reading the live thread context, subscribing to the event's source,
@@ -41,6 +43,10 @@ export interface DeferDeps {
    * (or throws on a domain error). Injected so this module never touches the
    * action engine directly. */
   createRoutine: (args: Record<string, unknown>) => Promise<unknown>;
+  /** The zone a repeating wake-up of owner `ownerKey`'s chat fires in when it
+   *  names none, and whether it follows the owner when their zone changes.
+   *  Absent, UTC, fixed. */
+  zoneOf?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
   /** Make sure an event wait can fire: subscribe through the app that
    * declares the event, or confirm an undeclared event is known. Called
    * before the routine is created; on `ok: false` no routine is created.
@@ -55,6 +61,13 @@ export interface DeferDeps {
 }
 
 export type DeferResult =
+  | {
+      ok: true;
+      name: string;
+      /** When it wakes, again and again, in words, such as "every day at 11:00". */
+      repeats: string;
+      routineId?: string;
+    }
   | {
       ok: true;
       /** The name stored on the one-off routine (shown on the Routines page). */
@@ -92,7 +105,7 @@ function buildResumeArgs(
     sessionId: context.sessionId,
     // The task chat the check is for: the task's "later" time is read from
     // here, and stopping the task cancels it.
-    ...(wakeUp.chatId ? { chatId: wakeUp.chatId } : {}),
+    ...(wakeUp.kind !== "repeat" && wakeUp.chatId ? { chatId: wakeUp.chatId } : {}),
     channel: channelContext?.channel,
     threadId: channelContext?.threadId,
     channelUserId: channelContext?.channelUserId,
@@ -108,12 +121,32 @@ function buildResumeArgs(
  * a newer one with none of that turn in its context.
  */
 function wakePrompt(headline: string, wakeUp: WakeUp, context: DeferContext): string {
+  const chatId = wakeUp.kind === "repeat" ? undefined : wakeUp.chatId;
   const attrs = [
     `scheduled_at="${context.scheduledAt.toISOString()}"`,
     ...(context.turnId ? [`turn_id="${xmlAttr(context.turnId)}"`] : []),
-    ...(wakeUp.chatId ? [`chat_id="${xmlAttr(wakeUp.chatId)}"`] : []),
+    ...(chatId ? [`chat_id="${xmlAttr(chatId)}"`] : []),
+    // It wakes again on its own: no `defer` again for the next one.
+    ...(wakeUp.kind === "repeat" ? [`repeats="${xmlAttr(repeatsOf(wakeUp))}"`] : []),
   ].join(" ");
   return `${headline}\n<defer_note ${attrs}>\n${wakeUp.note}\n</defer_note>`;
+}
+
+/** The iCal weekday code of each weekday. */
+const RRULE_DAY: Record<string, string> = {
+  mon: "MO",
+  tue: "TU",
+  wed: "WE",
+  thu: "TH",
+  fri: "FR",
+  sat: "SA",
+  sun: "SU",
+};
+
+/** When a repeating wake-up fires, in words, such as "every mon, fri at 09:00". */
+function repeatsOf(wakeUp: Extract<WakeUp, { kind: "repeat" }>): string {
+  const when = wakeUp.days ? `every ${wakeUp.days.join(", ")}` : "every day";
+  return `${when} at ${wakeUp.at}${wakeUp.tzid ? ` ${wakeUp.tzid}` : ""}`;
 }
 
 /**
@@ -181,6 +214,39 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
         : {}),
       ...(prepared.subscription ? { subscription: prepared.subscription } : {}),
       ...(prepared.warning ? { warning: prepared.warning } : {}),
+      ...(routineId ? { routineId } : {}),
+    };
+  }
+
+  if (parsed.kind === "repeat") {
+    // A zone it names stays put; else it fires in the owner's zone.
+    const zone = parsed.tzid
+      ? { tzid: parsed.tzid, floating: false }
+      : ((await deps.zoneOf?.(deps.context.ownerKey)) ?? { tzid: "UTC", floating: false });
+    const { tzid, floating } = zone;
+    const data = await deps.createRoutine({
+      name: parsed.name,
+      trigger: {
+        type: "schedule" as const,
+        tzid,
+        tzMode: floating ? ("floating" as const) : ("fixed" as const),
+        localTime: parsed.at,
+        rrule: parsed.days
+          ? `FREQ=WEEKLY;BYDAY=${parsed.days.map((day) => RRULE_DAY[day]).join(",")}`
+          : "FREQ=DAILY",
+      },
+      actionName: RESUME_SESSION_ACTION,
+      args: buildResumeArgs(
+        deps.context,
+        { text: wakePrompt(`⏰ Time's up: ${headlineName(parsed.name)}`, parsed, deps.context) },
+        parsed,
+      ),
+    });
+    const routineId = (data as { routineId?: string } | null | undefined)?.routineId;
+    return {
+      ok: true,
+      name: parsed.name,
+      repeats: `${repeatsOf(parsed)}${parsed.tzid ? "" : ` ${tzid}`}`,
       ...(routineId ? { routineId } : {}),
     };
   }

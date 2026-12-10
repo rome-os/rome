@@ -28,6 +28,11 @@ export function isConciergeAgent(agentName: string | null | undefined): boolean 
   return agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
 }
 
+/** Whether a dashboard chat is a task chat the Concierge started. */
+export function isTaskChat(chat: { triggerKind?: string | null } | null | undefined): boolean {
+  return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND;
+}
+
 /** Whether a dashboard chat is a Concierge chat: the main chat, or a topic chat. */
 export function isConciergeChat(
   chat: { id: string; agentName?: string | null } | null | undefined,

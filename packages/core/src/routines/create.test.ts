@@ -11,6 +11,7 @@ import type { Routine, Trigger } from "./types.js";
 import { resolveOneOffDate as resolveInZone } from "./schedule-trigger-provider.js";
 import { guardianAuth } from "../db/schema.js";
 import { createRoutine } from "./create.js";
+import { TASK_CHAT_SEND_REFUSAL } from "./task-chat-sends.js";
 
 /** Run `fn` as if invoked by app `callerAppId` via its app-context runAction —
  * the runtime signal create_routine reads to attribute a routine's `managedBy`. */
@@ -330,6 +331,34 @@ describe("create_routine — engine activation", () => {
 });
 
 describe("create_routine — validation and fail-closed", () => {
+  it("refuses a message into a task chat, which nobody would hear of, and takes one elsewhere", async () => {
+    const engine = makeFakeEngine();
+    const create = (threadId: string) =>
+      createRoutine(
+        {
+          name: "Call Mom",
+          trigger: { type: "schedule", tzid: "UTC", tzMode: "fixed", localTime: "23:00" },
+          actionName: "system:send_message",
+          args: { channel: "webchat", threadId, text: "Time to call Mom." },
+        },
+        {
+          routinesRepo: repo,
+          actionRegistry: allActions,
+          routineEngine: engine,
+          resolveOneOffDate,
+          isTaskChat: async (chatId) => chatId === "task-1",
+        },
+      );
+
+    const refused = await create("task-1");
+    if (refused.status !== "error") throw new Error(`expected error, got ${refused.status}`);
+    expect(refused.error).toBe(TASK_CHAT_SEND_REFUSAL);
+    expect(await repo.findAll()).toHaveLength(0);
+
+    expect((await create("plain")).status).toBe("ok");
+    expect(await repo.findAll()).toHaveLength(1);
+  });
+
   it("rejects a routine bound to an unregistered action, persisting nothing", async () => {
     const engine = makeFakeEngine();
     // Registry knows the built-ins but not a workflow action that hasn't been built.

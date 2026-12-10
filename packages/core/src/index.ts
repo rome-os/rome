@@ -111,10 +111,11 @@ import type {
 } from "@rome-os/app-runtime";
 import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
+import { taskChatSendGuard } from "./routines/task-chat-sends.js";
 import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
-import { CONCIERGE_AGENT_ID, isConciergeChat } from "./webchat/privacy.js";
+import { CONCIERGE_AGENT_ID, isConciergeChat, isTaskChat } from "./webchat/privacy.js";
 
 const log = createLogger("startup");
 
@@ -302,7 +303,7 @@ import { openChannelChat } from "./connections/open-chat.js";
 import { VisitorProfilesRepository } from "./access/visitor-profiles.js";
 import { createConciergeOwners, recipientOf } from "./concierge/owners.js";
 import { privateChildren, privateOwnerOf } from "./webchat/privacy.js";
-import { ownerOf, ownerOfChat } from "./webchat/owner.js";
+import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, ownerOfChat } from "./webchat/owner.js";
 import { actorOfOwner } from "./access/owner-actor.js";
 import { legacyRoutineActor } from "./routines/legacy-actor.js";
 import { continuationActor } from "./webchat/continuation-actor.js";
@@ -1438,18 +1439,20 @@ async function main() {
   // Whether the guardian is at a web dashboard, from the same socket; while
   // they are, the Concierge pushes nothing to the phone.
   const dashboardActivity = new DashboardActivity();
-  // Each task's repeating schedule. A run acts in its owner's zone, which
-  // following keeps; before following starts it is the guardian's.
+  // An owner's zone, which following keeps; before following starts it is
+  // the guardian's.
+  const ownerTimezone = async (owner: ConciergeOwner): Promise<string> => {
+    try {
+      return await concierge.following.timezone(owner);
+    } catch {
+      return resolveGuardianTimezone(settingsRepo);
+    }
+  };
+  // Each task's repeating schedule. A run acts in its owner's zone.
   const taskSchedules = new TaskSchedules({
     routines: routinesRepo,
     routineEngine,
-    timezoneOf: async (owner): Promise<string> => {
-      try {
-        return await concierge.following.timezone(owner);
-      } catch {
-        return resolveGuardianTimezone(settingsRepo);
-      }
-    },
+    timezoneOf: ownerTimezone,
     // As the schedule trigger resolves a floating schedule's zone.
     floatingZone: () => resolveGuardianTimezone(settingsRepo),
     ownerOf: async (taskId) => (await conciergeTasksRepo.getWithChat(taskId))?.owner ?? null,
@@ -1639,6 +1642,12 @@ async function main() {
         sessionTools: (context) => buildConciergeTools(concierge, context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
+        // A repeating check fires in its owner's zone, as their task schedules
+        // do: the guardian's follows their zone, another owner's stays put.
+        repeatZone: async (ownerKey) => {
+          const owner = ownerKey ?? GUARDIAN_OWNER;
+          return { tzid: await ownerTimezone(owner), floating: owner === GUARDIAN_OWNER };
+        },
         deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);
@@ -1995,6 +2004,7 @@ async function main() {
       resolveOneOffDate: (trigger: Trigger) =>
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
+      isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     // The service the Devices page calls, and what each device reported.
     devices: {
@@ -2107,17 +2117,22 @@ async function main() {
         : null) ?? { sourceType: null, name: null },
     runSystemTurn: (chatId, prompt, options) => concierge.runSystemTurn(chatId, prompt, options),
   });
+  // Only a task chat's own turns write in it. A routine's or an app's send
+  // there would start no turn, so nobody would hear of it.
+  const isTaskChatId = async (chatId: string) => isTaskChat(await webchatRepo.getSession(chatId));
+  const intoTaskChat = taskChatSendGuard(isTaskChatId);
   // Built on the service, not spread from it, so the removed members still
   // answer with their migration message.
   const appChannelsService = Object.create(channelsService) as ChannelsService;
   Object.defineProperty(appChannelsService, "send", {
-    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) =>
-      (await intoConciergeChat(
-        target,
-        chatId,
-        message,
-        actionExecutionContext.getStore()?.agentName,
-      )) ?? channelsService.send(target, chatId, message),
+    value: async (...[target, chatId, message]: Parameters<ChannelsService["send"]>) => {
+      const context = actionExecutionContext.getStore();
+      await intoTaskChat(target, chatId, context?.channelContext);
+      return (
+        (await intoConciergeChat(target, chatId, message, context?.agentName)) ??
+        channelsService.send(target, chatId, message)
+      );
+    },
   });
   const routineCreation = routineCreationService({
     routinesRepo,
@@ -2127,6 +2142,7 @@ async function main() {
     resolveOneOffDate: (trigger: Trigger) =>
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
+    isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
     agentRunner,
@@ -2901,6 +2917,7 @@ async function main() {
         chatSettings,
         agentNames: agentNameResolver,
         intoConciergeChat,
+        intoTaskChat,
       }),
       ...sessionWorkerCalls({
         backendTurnRunner,

@@ -19,7 +19,7 @@ import { changeRoutine, updateRoutine } from "./update.js";
 export interface RoutineToolDeps
   extends Pick<
     CreateRoutineDeps,
-    "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType"
+    "actionRegistry" | "agentRunner" | "resolveOneOffDate" | "hasTriggerType" | "isTaskChat"
   > {
   routines: Pick<RoutinesRepository, "findAll" | "findById" | "update">;
   engine: Pick<RoutineEngine, "activate" | "deactivate" | "runNow" | "cancelRun">;

@@ -98,6 +98,15 @@ export interface ChatWorkerCallsDeps {
     message: OutgoingMessage,
     agentName: string | undefined,
   ) => Promise<MessageReceipt | null>;
+  /**
+   * Throws for a send into a task chat that the chat's own turn does not
+   * make, such as a routine's. Absent, every send goes on.
+   */
+  intoTaskChat?: (
+    target: Account | string,
+    chatId: string,
+    from: ThreadContext | undefined,
+  ) => Promise<void>;
 }
 
 /** The chat calls an app's worker makes, keyed by method name. */
@@ -113,6 +122,8 @@ export function chatWorkerCalls(
         SendParams,
         params,
       );
+      // Only a task chat's own turns write in it.
+      await deps.intoTaskChat?.(channel, chatId, caller?.callerActionContext?.channelContext);
       // Only the Concierge writes in a Concierge chat: another agent's or an
       // app's send there wakes it instead.
       const taken = await deps.intoConciergeChat?.(
