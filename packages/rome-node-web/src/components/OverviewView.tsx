@@ -325,15 +325,15 @@ export function OverviewView({
           <CardContent className="flex-1 px-0">
             <List>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.uptime}</ListRowDescription>
                 </ListRowContent>
-                <span className="shrink-0 font-mono text-ui tabular-nums text-foreground">
+                <span className="min-w-0 truncate font-mono text-ui tabular-nums text-foreground">
                   {formatDuration(Math.max(0, now - snapshot.since))}
                 </span>
               </ListRow>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.deviceName}</ListRowDescription>
                 </ListRowContent>
                 <span className="min-w-0 truncate text-ui text-foreground">
@@ -341,7 +341,7 @@ export function OverviewView({
                 </span>
               </ListRow>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.deviceId}</ListRowDescription>
                 </ListRowContent>
                 <span className="min-w-0 truncate font-mono text-aux text-foreground">
@@ -349,7 +349,7 @@ export function OverviewView({
                 </span>
               </ListRow>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.cloudOrigin}</ListRowDescription>
                 </ListRowContent>
                 <a
@@ -366,23 +366,23 @@ export function OverviewView({
                 </a>
               </ListRow>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.platform}</ListRowDescription>
                 </ListRowContent>
-                <span className="shrink-0 font-mono text-aux text-foreground">
+                <span className="min-w-0 truncate font-mono text-aux text-foreground">
                   {snapshot.platform}
                   {snapshot.version ? ` · v${snapshot.version}` : ""}
                 </span>
               </ListRow>
               <ListRow size="sm" className="px-4">
-                <ListRowContent>
+                <ListRowContent className="min-w-max">
                   <ListRowDescription>{t.overview.auditState}</ListRowDescription>
                 </ListRowContent>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <Badge variant={auditOk ? "success" : "destructive"}>
                     {auditOk ? t.overview.auditOk : t.overview.auditUnavailable}
                   </Badge>
-                  <span className="text-aux tabular-nums text-muted-foreground">
+                  <span className="min-w-0 truncate text-aux tabular-nums text-muted-foreground">
                     {formatBytes(snapshot.audit.bytes)} · {snapshot.audit.requests}
                   </span>
                 </div>
