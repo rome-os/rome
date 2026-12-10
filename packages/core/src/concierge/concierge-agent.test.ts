@@ -354,7 +354,7 @@ describe("the Concierge agent", () => {
       "because the work repeats work handed off before (`chat_list` with `includeEnded` shows it) or will clearly recur, and neither the answer nor anything you know names one",
       "start a task that builds it: an action, skill, workflow or app",
       "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
-      "Start it with no message: its result tells the guardian what it built",
+      "Start it with no message: its result tells the guardian what it built, and when it built nothing or failed, send nothing",
       "Never for a scheduled run or a builder's own result, nor when an earlier task already tried to build one for that work",
     ])
       expect(build).toContain(text);
