@@ -101,6 +101,9 @@ do {
     if arguments.count == 2, arguments[0] == "--self-test-server" {
         try MainActor.assumeIsolated { try launch(path: arguments[1], desktop: false, idleGrace: 1) }
     }
+    if arguments == ["--self-test-window"] {
+        MainActor.assumeIsolated { SelfTest.showWindow() }
+    }
     if arguments.count == 2, arguments[0] == "--self-test-exec-peer" {
         try SelfTest.execPeer(arguments[1])
     }

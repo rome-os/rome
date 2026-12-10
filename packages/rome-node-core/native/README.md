@@ -88,7 +88,7 @@ staged copy. If `build` is higher than its own, the helper answers
 window stays bound. Sessions that are open keep running until they end. The
 host then starts the staged upgrade.
 
-This host requires helper build 12 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, build 11 adds act and window budgets that include time in the shared queue, and build 12 blocks all of System Settings and keeps Stop Sharing from interrupting a running act observation. It checks the signed bundle's build before startup and reports
+This host requires helper build 13 or later. Build 9 added scroll area sizing and the shared session limit, build 10 lets calls go on through a capture end, build 11 adds act and window budgets that include time in the shared queue, build 12 blocks all of System Settings and keeps Stop Sharing from interrupting a running act observation, and build 13 clicks background windows without raising them. It checks the signed bundle's build before startup and reports
 `unsupported_version` with an update hint if the bundle cannot serve it. Update the host and
 helper together. A private helper started by an older host keeps its own
 socket and sessions until that host disconnects or the helper exits. The
@@ -107,7 +107,7 @@ both connections reach the same helper.
 `includeAccess`, `promptCode` and `build` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. The minimum helper build that the host
-accepts is `12`. The build and session API use independent version numbers.
+accepts is `13`. The build and session API use independent version numbers.
 The macOS grants give permission to use the helper. A successful reply
 carries `instance`, `helperPid`, `build`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`.
@@ -212,8 +212,9 @@ clicks.
 
 For a display-sized Notification Center window, the helper reads banner and alert
 frames from Accessibility. Pointer input checks the requested point. Keyboard input
-checks the bound window. If it cannot identify the frames, the helper checks the
-whole overlay.
+checks the bound window. If it cannot identify the frames, the overlay does not
+block input. Events go to the target process, so the transparent window cannot
+catch them, and macOS 26 can leave it on screen with no banner.
 
 Window input can also exempt the system Dock at the `.dockWindow` level.
 The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
@@ -399,8 +400,8 @@ Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
 Before dispatch, the helper checks the host, console, Screen Recording grant, and target
 process identity. Pointer events name the bound window. Keyboard events
 require the bound window to be the target app's focused Accessibility
-window. Before the first key batch, the helper can set the main window
-inside a background app and check that its focused window now matches
+window. Before the first key batch, the helper can make the bound window
+key inside a background app and check that its focused window now matches
 the binding. If the app keeps focus elsewhere, focus the bound window
 before sending keys, or use an Accessibility action such as `set_value`
 or an element `click`.
@@ -410,7 +411,18 @@ can still block dispatch, including menus at pointer coordinates.
 The system cursor and verified click-through system Dock windows are exempt
 for both kinds of input.
 
-The helper sends the events to the verified PID. It checks each stage of a
+The helper sends the events to the verified PID. A left click on a background
+app keeps the window in place and leaves the front app active. The helper
+posts a Window Server activation record that makes only the target process act
+as active, a move and a primer click outside every window, then the click with
+the window number and window-local coordinates through both the private and
+the public PID channel. It ends the activation 100 ms later. The key change
+above uses the same activation with a key-window record. These private SkyLight
+functions are resolved at run time. If one is missing, the helper logs it under
+the `com.rome.computer-use` subsystem and uses public events, which can raise
+the window, and sets the main window for the key change. Other buttons, drags
+and scrolls always use public events. An app can still bring itself forward
+when the input opens a new window. It checks each stage of a
 drag and each batch of up to 16 key pairs before dispatch. If a drag
 stops after mouse-down, the helper sends mouse-up at the last dispatched
 point if the process identity still matches. A failure can leave earlier
