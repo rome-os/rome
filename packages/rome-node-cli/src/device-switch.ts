@@ -32,17 +32,27 @@ export function connectWithDeviceSwitch(
   let active: AbortController | undefined;
   let changed = false;
   let connection: Promise<void> | undefined;
-  function readSwitch() {
+  function readSwitch(retryHelper = false) {
     const next = readHostConfig(path);
-    const replaceConnection =
+    const settingsChanged =
       current?.executionEnabled !== next.executionEnabled ||
       current.computerUseEnabled !== next.computerUseEnabled ||
       current.executionGeneration !== next.executionGeneration;
+    // Only a window-only node in limited mode needs to wait for the helper.
+    const waitingForHelper =
+      retryHelper &&
+      !next.executionEnabled &&
+      next.computerUseEnabled &&
+      computerUseEnabled === undefined;
+    let nextComputerUseEnabled = computerUseEnabled;
+    if (settingsChanged || waitingForHelper) {
+      nextComputerUseEnabled =
+        next.computerUseEnabled && !hasComputerUseHelper() ? undefined : next.computerUseEnabled;
+    }
+    const replaceConnection = settingsChanged || computerUseEnabled !== nextComputerUseEnabled;
     if (replaceConnection || current?.diagnostic !== next.diagnostic) {
       current = next;
-      // Helper availability can change during an update. Only settings replace the connection.
-      computerUseEnabled =
-        next.computerUseEnabled && !hasComputerUseHelper() ? undefined : next.computerUseEnabled;
+      computerUseEnabled = nextComputerUseEnabled;
       // Let queued helper calls send their refusal through the promise chain before this socket closes.
       const previous = active;
       if (replaceConnection && previous) {
@@ -64,7 +74,7 @@ export function connectWithDeviceSwitch(
   } catch {
     // The directory may not exist yet. Polling also covers filesystems without watch support.
   }
-  const poll = setInterval(readSwitch, 500);
+  const poll = setInterval(() => readSwitch(true), 500);
   poll.unref();
   const closeObserver = () => {
     clearInterval(poll);

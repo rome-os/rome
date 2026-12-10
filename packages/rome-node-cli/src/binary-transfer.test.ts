@@ -641,6 +641,32 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "restores window-only mode when the helper returns",
+  async () => {
+    const f = await fixture(true);
+    const helper = join(f.root, "Rome Computer Use.app");
+    const updating = join(f.root, "updating.app");
+    await f.setPermission("computer-use", "off");
+    await f.setPermission("computer-use", "on");
+    await rename(helper, updating);
+    await f.setPermission("execution", "off");
+
+    const limitedSocket = f.hostSocket();
+    const limited = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    expect(JSON.parse(limited.stdout.toString())).toMatchObject({ result: { actions: [] } });
+
+    await rename(updating, helper);
+    await expect
+      .poll(() => f.hostSocket() ?? limitedSocket, { timeout: 2_500 })
+      .not.toBe(limitedSocket);
+    const restored = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    const { actions } = JSON.parse(restored.stdout.toString()).result;
+    expect(actions).toContain("computer.windows");
+    expect(actions).not.toContain("exec");
+  },
+);
+
 it.skipIf(process.platform === "win32")("preserves legacy off with split permissions", async () => {
   const f = await fixture(true);
   async function request(action: string) {
