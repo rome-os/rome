@@ -14,6 +14,7 @@ export type { HostCredential, HostEvent };
 export interface HostOptions extends HostConnectionOptions {
   /** Every remote request is recorded here before it runs. An unavailable log refuses them. */
   audit: HostAudit;
+  computerUseEnabled?: boolean;
   computerUseHelperPath?: string;
   computerUseLocale?: () => string | undefined;
   ensureComputerUseHelper?: EnsureComputerUseHelper;
@@ -34,6 +35,8 @@ export function connectHost(options: HostOptions): Promise<void> {
       options.computerUseHelperPath,
       {
         executionEnabled: options.executionEnabled,
+        remoteExecutionEnabled: options.remoteExecutionEnabled,
+        computerUseEnabled: options.computerUseEnabled,
         ensureHelper: options.ensureComputerUseHelper,
         helperAvailable: options.computerUseHelperAvailable,
         computerUseLocale: options.computerUseLocale,

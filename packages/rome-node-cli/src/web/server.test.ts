@@ -506,7 +506,7 @@ describe("rome-node web server", () => {
     await writeFile(path, "{");
     await controller.disconnect();
     expect(JSON.parse(await readFile(path, "utf8")).executionEnabled).toBe(false);
-    await controller.setExecutionEnabled(true);
+    await controller.setPermission("executionEnabled", true);
     expect(JSON.parse(await readFile(path, "utf8")).executionEnabled).toBe(true);
   });
 
@@ -564,8 +564,8 @@ describe("rome-node web server", () => {
       },
     );
     try {
-      await writer.setExecutionEnabled(false);
-      await writer.setExecutionEnabled(true);
+      await writer.setPermission("executionEnabled", false);
+      await writer.setPermission("executionEnabled", true);
       // A slow observer can miss both rename events and read only the final config.
       await writeFile(observed + ".next", await readFile(join(dir, "web-config.json")));
       await rename(observed + ".next", observed);
@@ -608,6 +608,14 @@ describe("rome-node web server", () => {
       body: JSON.stringify({ password: "test-password" }),
     });
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const status = await fetch(running.url + "/api/status", { headers: { cookie } });
+    expect(await status.json()).toMatchObject({ computerUseEnabled: null });
+    const unsupported = await fetch(running.url + "/api/host/computer-use", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(unsupported.status).toBe(400);
     expect(await mock.sendRpc("system.info")).toMatchObject({
       result: { actions: expect.arrayContaining(["exec"]) },
     });
@@ -1709,7 +1717,7 @@ describe("rome-node web server", () => {
       expect(connectCalls).toBe(0);
     }
 
-    // 4. Concurrent setExecutionEnabled(false) during credentials.save must not be overwritten by authorize completion.
+    // 4. Turning execution off during credentials.save must survive authorization.
     {
       const configDir = await mkdtemp(join(tmpdir(), "rome-node-concurrent-exec-"));
       cleanup.push(() => rm(configDir, { recursive: true, force: true }));
@@ -1767,7 +1775,7 @@ describe("rome-node web server", () => {
 
       await controller.authorize();
       await saveEntered;
-      await controller.setExecutionEnabled(false);
+      await controller.setPermission("executionEnabled", false);
       finishSave();
 
       await until(() => controller.snapshot().phase === "online");

@@ -17,7 +17,7 @@ import {
   MAX_FRAME_BYTES,
   type Frame,
 } from "./frame.js";
-import { COMPUTER_USE_OFF } from "./limited.js";
+import { COMPUTER_USE_OFF, REMOTE_EXECUTION_OFF } from "./limited.js";
 import type { InboundEnvelope, OutboundEnvelope } from "./protocol.js";
 import { parseTransferMessage, TRANSFER_VERSION, TransferHost } from "./transfer.js";
 
@@ -201,12 +201,16 @@ export function createExecutor(
   secrets: string[] = [],
   sendFrame: (frame: Frame) => boolean = () => false,
   computerUseHelperPath?: string,
-  helperOptions?: HelperOptions,
+  options?: HelperOptions & { remoteExecutionEnabled?: boolean },
 ) {
+  const canExecute = options?.remoteExecutionEnabled !== false;
+  const canUseComputer = options?.computerUseEnabled !== false;
+  const executionOff =
+    options?.remoteExecutionEnabled === undefined ? COMPUTER_USE_OFF : REMOTE_EXECUTION_OFF;
   const computer = new ComputerUseHost({
     bundledAppPath: computerUseHelperPath,
     hasExistingGrant: () => audit.hasComputerUseGrant?.() ?? false,
-    ...helperOptions,
+    ...options,
   });
   const children = new Set<ChildProcess>();
   const trees = new ExecProcessTrees();
@@ -222,10 +226,10 @@ export function createExecutor(
         platform:
           platform() === "darwin" ? "macos" : platform() === "win32" ? "windows" : platform(),
         // transfer.open belongs to the transfer protocol, advertised by transferVersion.
-        actions: [...Object.keys(handlers), ...actions],
+        actions: [...(canExecute ? Object.keys(handlers) : ["system.info"]), ...actions],
         ...(actions.length ? { usage } : {}),
         frameVersion: 1,
-        transferVersion: TRANSFER_VERSION,
+        ...(canExecute ? { transferVersion: TRANSFER_VERSION } : {}),
         capabilities: [capability],
         audit: await audit.status(),
       },
@@ -418,8 +422,8 @@ export function createExecutor(
   ) {
     const current = generation;
     const started = Date.now();
-    const input = computer.prepare(action, peer, args, body);
     const privateAction = action.startsWith("computer.");
+    const input = canUseComputer ? computer.prepare(action, peer, args, body) : undefined;
     const recordAction = privateAction && !input ? "computer.unsupported" : action;
     const transport = body === undefined ? "json" : "binary";
     const notes: Notes = { fields: {}, content: {} };
@@ -491,8 +495,11 @@ export function createExecutor(
       }
       // The switch can change while the audit write is pending.
       const refusal =
-        action !== "system.info" && helperOptions?.executionEnabled?.() === false
-          ? COMPUTER_USE_OFF
+        action !== "system.info" &&
+        (!(privateAction ? canUseComputer : canExecute) || options?.executionEnabled?.() === false)
+          ? privateAction
+            ? COMPUTER_USE_OFF
+            : executionOff
           : seq === null
             ? refused()
             : undefined;

@@ -3,13 +3,10 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Ellipsis,
   ExternalLink,
-  KeyRound,
   Link2,
-  Power,
-  RefreshCw,
   ShieldAlert,
-  Trash2,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@rome-os/ui/alert";
 import { Badge, type BadgeProps } from "@rome-os/ui/badge";
@@ -19,7 +16,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@rome-os/ui/card";
@@ -33,18 +29,13 @@ import {
 } from "@rome-os/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FormError } from "@rome-os/ui/field";
 import { Input } from "@rome-os/ui/input";
-import {
-  List,
-  ListRow,
-  ListRowContent,
-  ListRowDescription,
-  ListRowTitle,
-} from "@rome-os/ui/list-row";
+import { List, ListRow, ListRowContent, ListRowDescription } from "@rome-os/ui/list-row";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Switch } from "@rome-os/ui/switch";
 import { api } from "../api";
 import { formatBytes, formatDuration, type Messages } from "../i18n";
 import type { AuthSession, HostPhase, HostSnapshot, PasswordSource } from "../types";
+import { IconMenu, type IconMenuItem } from "./IconMenu.js";
 
 export interface OverviewViewProps {
   t: Messages;
@@ -95,6 +86,22 @@ export function OverviewView({
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const permissions = [
+    {
+      id: "execution",
+      enabled: snapshot.executionEnabled,
+      label: t.overview.executionLabel,
+      hint: snapshot.executionEnabled ? t.overview.executionOnHint : t.overview.executionOffHint,
+      localHint: t.overview.executionLocalHint,
+    },
+    {
+      id: "computer-use",
+      enabled: snapshot.computerUseEnabled,
+      label: t.overview.computerUseLabel,
+      hint: t.overview.computerUseHint,
+      localHint: t.overview.computerUseLocalHint,
+    },
+  ] as const;
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -218,6 +225,40 @@ export function OverviewView({
     snapshot.phase === "online" || snapshot.phase === "connecting" || snapshot.phase === "retrying";
   const auditOk = snapshot.audit.status.state === "ok";
   const showAuthorizeForm = !snapshot.configured || snapshot.phase === "revoked";
+  const showNodeControls = !pending && !showAuthorizeForm;
+  const canEditPassword = passwordSource === "none" || passwordSource === "file";
+  const needsPassword = passwordSource === "none";
+  const connectionAction = isConnectedOrActive ? "disconnect" : "connect";
+  const nodeActions: IconMenuItem[] = [];
+  if (showNodeControls) {
+    nodeActions.push({
+      label: snapshot.phase === "superseded" ? t.overview.reconnect : t.overview[connectionAction],
+      disabled: busyAction !== null,
+      onSelect: () => void runAction(connectionAction, api[connectionAction]),
+    });
+  }
+  if (canEditPassword) {
+    nodeActions.push({
+      label: passwordSource === "file" ? t.password.changeAction : t.password.setAction,
+      onSelect: () => openPasswordDialog("set"),
+    });
+  }
+  if (passwordSource === "file" && canRemovePassword) {
+    nodeActions.push({
+      label: t.password.removeAction,
+      destructive: true,
+      onSelect: () => openPasswordDialog("remove"),
+    });
+  }
+  if (showNodeControls) {
+    nodeActions.push({
+      label: t.overview.resetAction,
+      destructive: true,
+      separator: true,
+      disabled: busyAction !== null,
+      onSelect: () => setResetDialogOpen(true),
+    });
+  }
   const cloudDashboardUrl = `${snapshot.cloudUrl.replace(/\/+$/, "")}/dashboard`;
 
   return (
@@ -258,14 +299,28 @@ export function OverviewView({
         </Alert>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className={showNodeControls ? undefined : "grid gap-6 lg:grid-cols-2"}>
         <Card>
-          <CardHeader>
-            <CardTitle>{t.overview.statusTitle}</CardTitle>
-            <CardDescription>{t.overview.statusDescription}</CardDescription>
-            <CardAction>
+          <CardHeader className="grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2">
+            <CardTitle className="col-start-1 row-start-1">{t.overview.statusTitle}</CardTitle>
+            <div
+              className={
+                needsPassword
+                  ? "col-span-full row-start-2 flex flex-wrap items-center gap-2 @sm/card-header:col-span-1 @sm/card-header:col-start-2 @sm/card-header:row-start-1"
+                  : "col-start-2 row-start-1"
+              }
+            >
               <Badge variant={phaseBadgeVariant(snapshot.phase)}>{t.phase[snapshot.phase]}</Badge>
-            </CardAction>
+              {needsPassword ? <Badge variant="warning">{t.password.needsPassword}</Badge> : null}
+            </div>
+            {nodeActions.length ? (
+              <IconMenu
+                className="col-start-3 row-start-1"
+                label={t.overview.actions}
+                icon={busyAction === connectionAction ? <Spinner size="sm" /> : <Ellipsis />}
+                items={nodeActions}
+              />
+            ) : null}
           </CardHeader>
           <CardContent className="flex-1 px-0">
             <List>
@@ -332,7 +387,36 @@ export function OverviewView({
                   </span>
                 </div>
               </ListRow>
+              {showNodeControls
+                ? permissions.map(({ id, enabled, label, hint, localHint }) =>
+                    typeof enabled === "boolean" ? (
+                      <ListRow key={id} size="sm" className="px-4">
+                        <ListRowContent>
+                          <ListRowDescription>{label}</ListRowDescription>
+                          <ListRowDescription id={`node-${id}-hint`}>
+                            {hint}
+                            {!enabled && !canEnableExecution && ` ${localHint}`}
+                          </ListRowDescription>
+                        </ListRowContent>
+                        <Switch
+                          aria-label={label}
+                          aria-describedby={`node-${id}-hint`}
+                          checked={enabled}
+                          disabled={(!enabled && !canEnableExecution) || busyAction !== null}
+                          onCheckedChange={(checked) => {
+                            void runAction(id, () => api.setPermission(id, checked));
+                          }}
+                        />
+                      </ListRow>
+                    ) : null,
+                  )
+                : null}
             </List>
+            {showNodeControls && actionError ? (
+              <div className="px-4 pt-3">
+                <FormError>{actionError}</FormError>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -447,140 +531,8 @@ export function OverviewView({
               </form>
             </CardContent>
           </Card>
-        ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t.overview.controlsTitle}</CardTitle>
-              <CardDescription>{t.overview.controlsDescription}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 px-0">
-              <List>
-                <ListRow size="md" className="px-4">
-                  <ListRowContent>
-                    <ListRowTitle>{t.overview.executionLabel}</ListRowTitle>
-                    <ListRowDescription>
-                      {snapshot.executionEnabled
-                        ? t.overview.executionOnHint
-                        : t.overview.executionOffHint}
-                      {!canEnableExecution && ` ${t.overview.executionLocalHint}`}
-                    </ListRowDescription>
-                  </ListRowContent>
-                  <Switch
-                    aria-label={t.overview.executionLabel}
-                    checked={snapshot.executionEnabled}
-                    disabled={
-                      (!snapshot.executionEnabled && !canEnableExecution) || busyAction !== null
-                    }
-                    onCheckedChange={(checked) => {
-                      void runAction("execution", () => api.setExecution(checked));
-                    }}
-                  />
-                </ListRow>
-                <ListRow size="md" className="px-4">
-                  <ListRowContent>
-                    <ListRowTitle>{t.overview.resetTitle}</ListRowTitle>
-                    <ListRowDescription>{t.overview.resetDescription}</ListRowDescription>
-                  </ListRowContent>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={busyAction !== null}
-                    onClick={() => setResetDialogOpen(true)}
-                  >
-                    <Trash2 data-icon="inline-start" />
-                    {t.overview.resetButton}
-                  </Button>
-                </ListRow>
-              </List>
-              {actionError ? (
-                <div className="px-4 pt-3">
-                  <FormError>{actionError}</FormError>
-                </div>
-              ) : null}
-            </CardContent>
-            <CardFooter className="border-t border-border-subtle">
-              {isConnectedOrActive ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="md"
-                  disabled={busyAction !== null}
-                  onClick={() => void runAction("disconnect", () => api.disconnect())}
-                >
-                  {busyAction === "disconnect" ? (
-                    <Spinner size="sm" data-icon="inline-start" />
-                  ) : (
-                    <Power data-icon="inline-start" />
-                  )}
-                  {t.overview.disconnect}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  size="md"
-                  disabled={busyAction !== null}
-                  onClick={() => void runAction("connect", () => api.connect())}
-                >
-                  {busyAction === "connect" ? (
-                    <Spinner size="sm" data-icon="inline-start" />
-                  ) : (
-                    <RefreshCw data-icon="inline-start" />
-                  )}
-                  {snapshot.phase === "superseded" ? t.overview.reconnect : t.overview.connect}
-                </Button>
-              )}
-            </CardFooter>
-          </Card>
-        )}
+        ) : null}
       </div>
-
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle>{t.password.title}</CardTitle>
-            <Badge variant={passwordSource === "none" ? "muted" : "success"}>
-              {passwordSource === "env"
-                ? t.password.badgeEnv
-                : passwordSource === "file"
-                  ? t.password.badgeFile
-                  : t.password.badgeNone}
-            </Badge>
-          </div>
-          <CardDescription>
-            {passwordSource === "env"
-              ? t.password.descriptionEnv
-              : passwordSource === "file"
-                ? t.password.descriptionFile
-                : t.password.descriptionNone}
-          </CardDescription>
-          {passwordSource !== "env" ? (
-            <CardAction className="self-center">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => openPasswordDialog("set")}
-                >
-                  <KeyRound data-icon="inline-start" />
-                  {passwordSource === "file" ? t.password.changeButton : t.password.setButton}
-                </Button>
-                {passwordSource === "file" && canRemovePassword ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => openPasswordDialog("remove")}
-                  >
-                    {t.password.removeButton}
-                  </Button>
-                ) : null}
-              </div>
-            </CardAction>
-          ) : null}
-        </CardHeader>
-      </Card>
 
       <Dialog open={resetDialogOpen} onClose={() => setResetDialogOpen(false)} modal size="sm">
         <DialogHeader onClose={() => setResetDialogOpen(false)}>

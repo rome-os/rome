@@ -1,11 +1,20 @@
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
+import { findInstalledHelper } from "@rome-os/node-core/host";
 import { readHostConfig } from "./host-config.js";
+
+export function hasComputerUseHelper(): boolean {
+  try {
+    return Boolean(findInstalledHelper());
+  } catch {
+    return false;
+  }
+}
 
 type SwitchState = Pick<
   ReturnType<typeof readHostConfig>,
   "executionEnabled" | "executionGeneration" | "diagnostic"
->;
+> & { computerUseEnabled?: boolean };
 
 export function connectWithDeviceSwitch(
   path: string,
@@ -14,7 +23,8 @@ export function connectWithDeviceSwitch(
   connect: (
     enabled: boolean,
     signal: AbortSignal,
-    executionEnabled: () => boolean,
+    acceptsActions: () => boolean,
+    permissions: Pick<SwitchState, "executionEnabled" | "computerUseEnabled">,
   ) => Promise<void>,
 ) {
   let current: SwitchState | undefined;
@@ -22,9 +32,15 @@ export function connectWithDeviceSwitch(
   let changed = false;
   let connection: Promise<void> | undefined;
   function readSwitch() {
-    const next = readHostConfig(path);
+    const saved = readHostConfig(path);
+    const next = {
+      ...saved,
+      computerUseEnabled:
+        saved.computerUseEnabled && !hasComputerUseHelper() ? undefined : saved.computerUseEnabled,
+    };
     const replaceConnection =
       current?.executionEnabled !== next.executionEnabled ||
+      current.computerUseEnabled !== next.computerUseEnabled ||
       current.executionGeneration !== next.executionGeneration;
     if (replaceConnection || current?.diagnostic !== next.diagnostic) {
       current = next;
@@ -36,7 +52,7 @@ export function connectWithDeviceSwitch(
       }
       onState(next);
     }
-    return next.executionEnabled;
+    return next;
   }
 
   let watcher: FSWatcher | undefined;
@@ -63,15 +79,19 @@ export function connectWithDeviceSwitch(
   async function run() {
     try {
       while (!signal.aborted) {
-        const enabled = readSwitch();
+        const { executionEnabled, computerUseEnabled } = readSwitch();
         const controller = new AbortController();
         active = controller;
         changed = false;
         try {
           connection = connect(
-            enabled,
+            executionEnabled || computerUseEnabled === true,
             controller.signal,
-            () => readSwitch() && !changed && !controller.signal.aborted,
+            () => {
+              readSwitch();
+              return !changed && !controller.signal.aborted;
+            },
+            { executionEnabled, computerUseEnabled },
           );
           await connection;
         } catch (error) {

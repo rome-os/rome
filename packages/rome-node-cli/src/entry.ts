@@ -140,9 +140,8 @@ async function main(): Promise<void> {
     );
     return;
   }
-  if (positionals[0] === "computer-use") {
+  if (positionals[0] === "computer-use" && positionals[1] === "setup") {
     if (
-      positionals[1] !== "setup" ||
       positionals.length !== 2 ||
       Object.keys(values).some((flag) => flag !== "pane" && flag !== "locale")
     ) {
@@ -248,10 +247,32 @@ async function main(): Promise<void> {
       throw new Error("Usage: rome-node execution [on|off]");
     }
     const path = join(config.directory, WEB_CONFIG_FILE);
-    if (mode !== undefined) await updateHostConfig(path, { executionEnabled: mode === "on" });
+    if (mode !== undefined) {
+      const { hasComputerUseHelper } = await import("./device-switch.js");
+      await updateHostConfig(path, { executionEnabled: mode === "on" }, hasComputerUseHelper());
+    }
     const { executionEnabled, diagnostic } = readHostConfig(path);
     process.stdout.write(
       (diagnostic ?? `Remote execution is ${executionEnabled ? "on" : "off"}.`) + "\n",
+    );
+    return;
+  }
+  if (positionals[0] === "computer-use") {
+    const [, mode] = positionals;
+    if (positionals.length > 2 || (mode !== undefined && mode !== "on" && mode !== "off")) {
+      throw new Error("Usage: rome-node computer-use [on|off|setup]");
+    }
+    const { hasComputerUseHelper } = await import("./device-switch.js");
+    if (!hasComputerUseHelper()) {
+      const message = "Computer Use requires the Rome Computer Use helper on macOS.";
+      if (mode !== undefined) throw new Error(message);
+      process.stdout.write(message + "\n");
+      return;
+    }
+    const path = join(config.directory, WEB_CONFIG_FILE);
+    if (mode !== undefined) await updateHostConfig(path, { computerUseEnabled: mode === "on" });
+    process.stdout.write(
+      `Computer Use is ${readHostConfig(path).computerUseEnabled ? "on" : "off"}.\n`,
     );
     return;
   }
@@ -433,16 +454,20 @@ async function main(): Promise<void> {
         connectWithDeviceSwitch(
           join(config.directory, WEB_CONFIG_FILE),
           shutdown,
-          ({ diagnostic, executionEnabled }) => {
+          ({ diagnostic, executionEnabled, computerUseEnabled }) => {
             if (diagnostic) process.stderr.write(diagnostic + "\n");
             if (!executionEnabled)
               process.stderr.write(
-                "Remote execution is off. Connecting in limited mode (computer_use_off).\n",
+                computerUseEnabled
+                  ? "Remote execution is off.\n"
+                  : "Remote execution is off. Connecting in limited mode.\n",
               );
           },
-          (enabled, signal, executionEnabled) => {
+          (enabled, signal, acceptsActions, permissions) => {
             const hostOptions = {
-              executionEnabled,
+              executionEnabled: acceptsActions,
+              remoteExecutionEnabled: permissions.executionEnabled,
+              computerUseEnabled: permissions.computerUseEnabled,
               cloudUrl: cloud,
               name,
               signal,
@@ -467,9 +492,12 @@ async function main(): Promise<void> {
               ) => {
                 if (event.type === "authorization_required")
                   process.stderr.write(
-                    enabled
+                    (permissions.executionEnabled
                       ? "While connect is running, Rome instances in your account can execute programs and read or change files as your OS user.\n"
-                      : "Remote execution is disabled in web-config.json; this device will connect in limited mode and refuse remote actions.\n",
+                      : "This device will refuse remote commands and file operations.\n") +
+                      (permissions.computerUseEnabled
+                        ? "Rome instances in your account can use the Mac's windows with macOS permission.\n"
+                        : ""),
                   );
                 else if (event.type === "retrying")
                   process.stderr.write(

@@ -232,6 +232,21 @@ async function fixture(computerUse = false) {
     previous?.close(1012);
     await until(() => online.has(deviceA) && online.get(deviceA) !== previous);
   };
+  const setPermission = async (permission: "execution" | "computer-use", mode: "on" | "off") => {
+    const previous = online.get(deviceA);
+    const command = spawnCli(
+      [permission, mode],
+      join(root, "host-a"),
+      root,
+      undefined,
+      helper?.preload,
+      {
+        ROME_NODE_COMPUTER_USE_HELPER: helper?.appPath,
+      },
+    );
+    expect(await command.exited).toBe(0);
+    await until(() => online.has(deviceA) && online.get(deviceA) !== previous);
+  };
   const revoke = () => online.get(deviceA)?.close(4001);
   return {
     root,
@@ -241,6 +256,7 @@ async function fixture(computerUse = false) {
     cli,
     caller,
     reconnect,
+    setPermission,
     revoke,
     firstHost: firstHost!,
     binaryFrames: () => binaryFrames,
@@ -597,6 +613,33 @@ it.skipIf(process.platform === "win32")(
   },
   30_000,
 );
+
+it.skipIf(process.platform === "win32")("enforces each Node permission independently", async () => {
+  const f = await fixture(true);
+  async function request(action: string) {
+    const result = await f.cli(["device", "run", f.deviceA, action]);
+    return JSON.parse(result.stdout.toString());
+  }
+
+  await f.setPermission("execution", "off");
+  const windowOnly = (await request("system.info")).result;
+  expect(windowOnly.actions).toContain("computer.windows");
+  expect(windowOnly.actions).not.toContain("exec");
+  expect(windowOnly).not.toHaveProperty("transferVersion");
+  expect(await request("fs.list")).toMatchObject({
+    error: { message: expect.stringContaining("Remote execution is turned off") },
+  });
+  expect(await request("computer.windows")).toMatchObject({ ok: true });
+
+  await f.setPermission("computer-use", "off");
+  expect(await request("system.info")).toMatchObject({ result: { actions: [] } });
+  await f.setPermission("execution", "on");
+  const executionOnly = (await request("system.info")).result;
+  expect(executionOnly.actions).toContain("exec");
+  expect(executionOnly.actions).not.toContain("computer.windows");
+  expect(executionOnly).toHaveProperty("transferVersion");
+  expect(await request("computer.windows")).toMatchObject({ error: { code: "computer_use_off" } });
+});
 
 describe("binary transfers through Gateway frames", () => {
   it("pushes and pulls a multi-chunk file with fs streams and replaces existing files", async () => {
