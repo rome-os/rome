@@ -1064,10 +1064,13 @@ export function startConciergeFollowing(
 
   /**
    * Moves the follows of a source that is gone to the source that names it in
-   * `replaces`, keeping each follow's target, chat, owner and preference, and
-   * the kinds and options the new source has. The old source's routines go and
-   * the new one's are made; the periodic check then subscribes at the source.
-   * A follow its owner already has at the new source stays as it is.
+   * `replaces`, keeping each follow's chat, owner and preference, and the kinds
+   * and options the new source has. A source with no target follows the
+   * account it reads now, so the moved follow takes that account, and an
+   * owner keeps one follow of it: one they already have stays as it is. The
+   * new routines are made before anything is stored, so a failure leaves the
+   * follows where they were for the next check to move again. The periodic
+   * check then subscribes at the source.
    */
   const moveReplacedFollows = async (sources: WatchSource[]) => {
     const stored = await readStored();
@@ -1078,44 +1081,60 @@ export function startConciergeFollowing(
     const moving = stored.follows.filter((follow) => successorOf(follow));
     if (moving.length === 0) return;
     const follows = stored.follows.filter((follow) => !moving.includes(follow));
-    const moved: { source: WatchSource; target: string }[] = [];
+    const moved: { from: FollowRecord; source: WatchSource; target: string }[] = [];
     for (const old of moving) {
       const source = successorOf(old);
       if (!source) continue;
-      const prefix = `${FOLLOW_KEY_PREFIX}${old.source}:${old.target}:`;
-      for (const routine of await deps.routines.listRoutines()) {
-        if (routine.key?.startsWith(prefix)) await removeRoutine(routine.id);
-      }
       const owner = ownerOfFollow(old);
+      const account = source.target === null && source.account ? source.account : null;
+      const target = account ?? old.target;
       const kept = follows.some(
-        (f) => f.source === source.source && f.target === old.target && ownerOfFollow(f) === owner,
+        (f) =>
+          f.source === source.source &&
+          ownerOfFollow(f) === owner &&
+          (source.target === null || f.target === target),
       );
       if (!kept) {
         const optionKeys = new Set(source.options.map((option) => option.key));
         follows.push({
           ...old,
           source: source.source,
+          target,
+          ...(account ? { account } : {}),
           kinds: old.kinds.filter((kind) => source.kinds.some((k) => k.kind === kind)),
           options: Object.fromEntries(
             Object.entries(old.options).filter(([key]) => optionKeys.has(key)),
           ),
         });
       }
-      moved.push({ source, target: old.target });
+      moved.push({ from: old, source, target });
       log.info("follow moved to the source that replaced its own", {
         from: old.source,
         to: source.source,
-        target: old.target,
+        target,
         kept,
       });
     }
-    await writeStored({ ...stored, follows });
     for (const { source, target } of moved) {
       await syncRoutines(
         source,
         { source: source.source, target },
         follows.filter((f) => f.source === source.source && f.target === target),
       );
+    }
+    await writeStored({ ...stored, follows });
+    // The old routines go last: one left behind finds no follow and does nothing.
+    for (const { from } of moved) {
+      const prefix = `${FOLLOW_KEY_PREFIX}${from.source}:${from.target}:`;
+      for (const routine of await deps.routines.listRoutines()) {
+        if (!routine.key?.startsWith(prefix)) continue;
+        await removeRoutine(routine.id).catch((error: unknown) =>
+          log.warn("old follow routine not removed", {
+            key: routine.key,
+            error: messageOf(error),
+          }),
+        );
+      }
     }
   };
 
@@ -1519,7 +1538,12 @@ export function startConciergeFollowing(
       await keepNoPayloads();
       if ((await readStored()).follows.length === 0) return;
       const sources = await readSources(true);
-      await exclusive(() => moveReplacedFollows(sources));
+      // A failed move leaves the follows where they were; the rest still runs.
+      await exclusive(() => moveReplacedFollows(sources)).catch((error: unknown) =>
+        log.warn("follows not moved to the source that replaced theirs", {
+          error: messageOf(error),
+        }),
+      );
       const { follows } = await readStored();
       for (const follow of follows) {
         const source = sources.find((s) => s.source === follow.source);

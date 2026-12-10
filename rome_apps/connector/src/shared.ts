@@ -39,6 +39,12 @@ const ROME_CONNECTION_KIND: Readonly<Record<string, string>> = {
   gmail: "google",
 };
 
+/** The action that sends mail through a Rome-managed mail toolkit: its proxy only reads. */
+const ROME_MAIL_SEND_ACTION: Readonly<Record<string, string>> = {
+  gmail: "core:gmail_send",
+  outlook: "core:outlook_send",
+};
+
 export function isRomeManagedToolkit(toolkit: string): boolean {
   return ROME_MANAGED_TOOLKITS.has(toolkit.toLowerCase());
 }
@@ -258,7 +264,11 @@ export function romeManagedConnectHint(toolkit: string): string {
  *  for a Rome-managed toolkit. These have no Composio tools — they're driven by
  *  `connector:connector_proxy` against the provider's native API with Rome's OAuth token. */
 export function romeManagedToolExecuteHint(toolkit: string): string {
-  return `${toolkit} is managed by Rome and has no Composio tools. Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead. If it is not connected: ${romeManagedConnectHint(toolkit)}`;
+  const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
+  const reads = send
+    ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`
+    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.`;
+  return `${toolkit} is managed by Rome and has no Composio tools. ${reads} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
 }
 
 /** Guidance for an agent that reached a Composio surface for GitHub. GitHub has

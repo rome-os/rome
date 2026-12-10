@@ -50,7 +50,7 @@ describe("AppManifestSchema eventSources", () => {
       new URL("../../../../../rome_apps/connector/app.yaml", import.meta.url),
     );
     const manifest = AppManifestSchema.parse(parseYaml(await readFile(path, "utf-8")));
-    const [github, ...composio] = manifest.eventSources ?? [];
+    const [github, ...exact] = manifest.eventSources ?? [];
     expect(github).toEqual(
       expect.objectContaining({
         events: "provider:event:github.*",
@@ -58,11 +58,12 @@ describe("AppManifestSchema eventSources", () => {
         ensureAction: "connector_event_ensure",
       }),
     );
-    // Every Composio event is declared by its exact name, with no key.
-    expect(composio.map((source) => source.events)).toContain(
-      "provider:event:gmail.gmail_new_gmail_message",
-    );
-    for (const source of composio) {
+    // Every other event is declared by its exact name, with no key. Gmail's new
+    // mail comes from Rome's own connection, no longer through Composio.
+    const names = exact.map((source) => source.events);
+    expect(names).toContain("provider:event:google.gmail_new_message");
+    expect(names).not.toContain("provider:event:gmail.gmail_new_gmail_message");
+    for (const source of exact) {
       expect(source).toEqual({
         events: expect.stringMatching(/^provider:event:[a-z]+\.[a-z_]+$/),
         ensureAction: "connector_event_ensure",

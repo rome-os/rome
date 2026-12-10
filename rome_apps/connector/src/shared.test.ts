@@ -6,6 +6,7 @@ import {
   buildProxyEndpoint,
   isSupportedToolkit,
   romeManagedConnectHint,
+  romeManagedToolExecuteHint,
   ROME_MANAGED_TOOLKITS,
   SUPPORTED_TOOLKITS,
   subscribeTriggerFeed,
@@ -428,5 +429,14 @@ describe("romeManagedConnectHint", () => {
     expect(romeManagedConnectHint("github")).toContain(
       'connect_service tool with {"kind":"github"}',
     );
+  });
+});
+
+describe("romeManagedToolExecuteHint", () => {
+  it("sends a mail toolkit's sends to its approved send action, since its proxy only reads", () => {
+    expect(romeManagedToolExecuteHint("gmail")).toContain("send it with core:gmail_send");
+    expect(romeManagedToolExecuteHint("gmail")).toContain('{"kind":"google"}');
+    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with core:outlook_send");
+    expect(romeManagedToolExecuteHint("github")).not.toContain("send it with");
   });
 });

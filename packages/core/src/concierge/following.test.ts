@@ -191,6 +191,8 @@ function setup(
     catalog?: ProviderSources;
     /** Holds every read of the sources until it settles, as a slow provider does. */
     sourcesHeld?: Promise<void>;
+    /** While on, making a routine fails. */
+    routineCreateFails?: { on: boolean };
   } = {},
 ) {
   /** The Concierge chats that exist and are not archived; "calendar" is a topic chat. */
@@ -258,6 +260,7 @@ function setup(
     timezoneMoved: async (owner, timezone) => void movedZones.push([owner, timezone]),
     routines: {
       create: async (data) => {
+        if (options.routineCreateFails?.on) throw new Error("routine store unavailable");
         const id = `r${nextId++}`;
         const { createdBy, ...stored } = data;
         creators.set(data.key, createdBy);
@@ -1967,8 +1970,8 @@ describe("follows in several Concierge chats", () => {
 });
 
 describe("a source that replaces another", () => {
-  /** The catalog once Gmail moved from the `gmail` source to `google`. */
-  const movedToGoogle = (): ProviderSources => {
+  /** The catalog once Gmail moved from the `gmail` source to `google`, reading `account`. */
+  const movedToGoogle = (account = "me@example.com"): ProviderSources => {
     const base = sources();
     const gmail = base.watch.find((w) => w.service === "gmail")!;
     return {
@@ -1978,6 +1981,7 @@ describe("a source that replaces another", () => {
         {
           ...gmail,
           service: "google",
+          account,
           replaces: ["gmail"],
           kinds: gmail.kinds.map((kind) => ({
             ...kind,
@@ -2053,6 +2057,69 @@ describe("a source that replaces another", () => {
     await s.following().reconcile();
 
     expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
+    s.stop();
+  });
+
+  it("moves nothing when the new routines cannot be made, and moves them on the next check", async () => {
+    const options: Parameters<typeof setup>[0] = { routineCreateFails: { on: false } };
+    const s = setup(options);
+    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
+    options.catalog = movedToGoogle();
+    options.routineCreateFails!.on = true;
+
+    await s.following().reconcile();
+    expect(follows(s).map((f) => f.source)).toEqual(["gmail"]);
+    expect(keys(s)).toEqual([
+      "concierge-follow:gmail:me@example.com:provider:event:gmail.gmail_new_gmail_message",
+    ]);
+
+    options.routineCreateFails!.on = false;
+    await s.following().reconcile();
+    expect(follows(s).map((f) => [f.source, f.preference])).toEqual([
+      ["google", "Only my landlord."],
+    ]);
+    expect(keys(s)).toEqual([
+      "concierge-follow:google:me@example.com:provider:event:google.gmail_new_message",
+    ]);
+    s.stop();
+  });
+
+  it("follows the mailbox the new source reads, and keeps one follow of it per owner", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail", preference: "Old wish." });
+    options.catalog = movedToGoogle("new@example.com");
+
+    await s.following().reconcile();
+    expect(follows(s).map((f) => [f.source, f.target, f.account, f.preference])).toEqual([
+      ["google", "new@example.com", "new@example.com", "Old wish."],
+    ]);
+    expect(keys(s)).toEqual([
+      "concierge-follow:google:new@example.com:provider:event:google.gmail_new_message",
+    ]);
+
+    // A stale record of the old mailbox's follow is dropped, not added as a second follow.
+    const stored = s.settings.get("conciergeFollowing") as Stored;
+    s.settings.set("conciergeFollowing", {
+      ...stored,
+      follows: [
+        ...stored.follows,
+        {
+          ...stored.follows[0]!,
+          source: "gmail",
+          target: "me@example.com",
+          account: "me@example.com",
+          preference: "Stale.",
+        },
+      ],
+    });
+    await s.following().reconcile();
+    expect(follows(s).map((f) => [f.source, f.target, f.preference])).toEqual([
+      ["google", "new@example.com", "Old wish."],
+    ]);
+    expect(keys(s)).toEqual([
+      "concierge-follow:google:new@example.com:provider:event:google.gmail_new_message",
+    ]);
     s.stop();
   });
 });
