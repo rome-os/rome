@@ -2415,16 +2415,6 @@
         }
       }
     },
-    "Context tidied up · %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已整理上下文 · %@"
-          }
-        }
-      }
-    },
     "Copy" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8661,16 +8651,6 @@
         }
       }
     },
-    "after a quiet period" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "闲置后"
-          }
-        }
-      }
-    },
     "and %lld more" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8751,32 +8731,12 @@
         }
       }
     },
-    "conversation got long" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对话较长"
-          }
-        }
-      }
-    },
     "Could not change the default" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "未能更改默认"
-          }
-        }
-      }
-    },
-    "daily reset" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每日重置"
           }
         }
       }
@@ -8837,16 +8797,6 @@
         }
       }
     },
-    "setup updated" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "设定已更新"
-          }
-        }
-      }
-    },
     "status.needsYou" : {
       "localizations" : {
         "en" : {
@@ -8859,16 +8809,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等你回复"
-          }
-        }
-      }
-    },
-    "working folder gone" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "工作目录不存在"
           }
         }
       }

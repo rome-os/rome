@@ -32,7 +32,7 @@ A continuity key is the value that whatever opens a session, and comes back to i
 - A wake-up an agent schedules for itself carries the agent's own note: why it waits, what to do on waking, and what it concerns, with when and from which turn it was set. The woken turn reads the note whichever session wakes. When the wake-up reaches a newer session than the one that set it, its turn also carries the [continuation](#continuation) notice. A wake-up set before notes existed carries none, and reaches the current session with the notice.
 - A reset happens only when a session is opened cold. See [Renewal](#renewal).
 - An approval holds its session for a day: a pending one from when it was asked for, an executing one from when it was approved. A request never answered, or an execution a crash left running, would otherwise keep the chat on one session for good. The cost is that an approval answered after a day resumes in a newer session, which reads the chat's earlier messages through the [continuation](#continuation) notice rather than holding them in context.
-- A chat shows nothing where its session was replaced: which session answers is Rome's business, not the reader's. The new session's first turn still records the replacement and its reason.
+- A chat shows nothing where its session was replaced, on the dashboard and in the iOS app: which session answers is Rome's business, not the reader's. The replacement stays findable: the retired session records why it was superseded, the new session's first turn records the replacement and its reason in its trace summary (`sessionRenewal`), and the server logs `provider_session.rotated` with the chat, both sessions and the reason.
 - Sessions never reads what a continuity key means. Only the code that minted it may parse it.
 - A session can have no continuity key. A subagent and a one-shot fork are found only by their id.
 - Where the continuity key is stored is a storage decision, separate from this contract. Today it is a column on the session (`channel_thread_key`).
@@ -57,7 +57,7 @@ Memory, follows and tasks are not part of it, since a session reads them while i
 - A change to an agent's setup reaches a session only when a fresh session opens. A resumed thread is not one: Claude answers from the system prompt a thread started with, whatever its resume passes.
 - An agent whose policy asks for it gets a fresh session in the same chat when its setup changed since its stored session opened, the next time the chat opens it cold ([Renewal](#renewal)). The Concierge's chats work this way, since one of them could otherwise run on one session for days.
 - A session that recorded no setup opened before setups were recorded, and is replaced on its next cold open under such a policy.
-- A replacement for a changed setup sends no message or push: the chat shows only the line where the session was renewed. It carries the [continuation](#continuation) notice until a turn of its own succeeds.
+- A replacement for a changed setup sends no message or push, and the chat shows nothing where it happened. It carries the [continuation](#continuation) notice until a turn of its own succeeds.
 - Memory and the guardian's profile are read on each cold open, but a resumed Claude thread reads them only once its session renews.
 
 ## Renewal
