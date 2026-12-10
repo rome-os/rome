@@ -355,6 +355,7 @@ describe("the Concierge agent", () => {
       "start a task that builds it: an action, skill, workflow or app",
       "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
       "Start it with no message: its result tells the guardian what it built",
+      "Never for a scheduled run or a builder's own result, nor when an earlier task already tried to build one for that work",
     ])
       expect(build).toContain(text);
     expect(section("## Results")).toContain(build);
