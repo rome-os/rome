@@ -9,12 +9,24 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import { UserMessageBubble } from "../UserMessageBubble";
 import { AskRomeSelection } from "./AskRomeSelection";
 import { QuoteScope } from "./QuoteScope";
 import { selectionQuotes } from "./quote-scope";
 import { ReplyDraftProvider, type ReplyDraft } from "./reply-draft";
+
+// A sent comment's note is Markdown, which reads the theme and may hold links.
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider>
+      <MemoryRouter>{children}</MemoryRouter>
+    </ThemeProvider>
+  );
+}
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -351,6 +363,7 @@ describe("a sent comment", () => {
           ]),
         }}
       />,
+      { wrapper: Page },
     );
 
     const comment = document.querySelector("[data-comment]") as HTMLElement;
