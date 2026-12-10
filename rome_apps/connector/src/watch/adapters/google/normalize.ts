@@ -31,6 +31,11 @@ export async function normalizeGoogleMail(
 ): Promise<Normalized> {
   const messageId = str(payload.messageId);
   if (!messageId || !/^[A-Za-z0-9_-]+$/.test(messageId)) return drop("no message id");
+  // A follow of the mailbox Google connected before reads only that mailbox's mail: the
+  // connection may read another one now.
+  const mailbox = str(payload.emailAddress);
+  if (mailbox && mailbox.toLowerCase() !== account.toLowerCase())
+    return drop("mail of another mailbox");
   const result = (await ctx.runAction(GMAIL_READ_ACTION, {
     path: `/gmail/v1/users/me/messages/${messageId}`,
     // Every header, and the snippet; no body.

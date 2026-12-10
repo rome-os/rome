@@ -342,6 +342,17 @@ describe("normalizeGoogleMail", () => {
     await expect(normalizeGoogleMail(ctx(), { messageId: "m1" }, ME)).rejects.toThrow();
   });
 
+  it("drops another mailbox's mail for a follow of the mailbox connected before", async () => {
+    expect(
+      await normalizeGoogleMail(ctx(), { messageId: "m1", emailAddress: "new@example.com" }, ME),
+    ).toEqual({ keep: false, reason: "mail of another mailbox" });
+    expect(calls).toEqual([]);
+    handlers["core:gmail_read /gmail/v1/users/me/messages/m1"] = () => read({ id: "m1" });
+    expect(
+      await normalizeGoogleMail(ctx(), { messageId: "m1", emailAddress: "Mei@Example.com" }, ME),
+    ).toMatchObject({ keep: true });
+  });
+
   it("reads no path a payload could smuggle in", async () => {
     expect(await normalizeGoogleMail(ctx(), { messageId: "../profile" }, ME)).toEqual({
       keep: false,
