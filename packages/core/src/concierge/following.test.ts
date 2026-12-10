@@ -1971,9 +1971,9 @@ describe("follows in several Concierge chats", () => {
 
 describe("a source that replaces another", () => {
   /** The catalog once Gmail moved from the `gmail` source to `google`, reading `account`. */
-  const movedToGoogle = (account = "me@example.com"): ProviderSources => {
+  const movedToGoogle = (account: string | null = "me@example.com"): ProviderSources => {
     const base = sources();
-    const gmail = base.watch.find((w) => w.service === "gmail")!;
+    const { account: _old, ...gmail } = base.watch.find((w) => w.service === "gmail")!;
     return {
       services: base.services.filter((service) => service.service !== "gmail"),
       watch: [
@@ -1981,7 +1981,9 @@ describe("a source that replaces another", () => {
         {
           ...gmail,
           service: "google",
-          account,
+          ...(account
+            ? { account }
+            : { status: "not_connected" as const, statusReason: "Gmail is not connected." }),
           replaces: ["gmail"],
           kinds: gmail.kinds.map((kind) => ({
             ...kind,
@@ -2120,6 +2122,31 @@ describe("a source that replaces another", () => {
     expect(keys(s)).toEqual([
       "concierge-follow:google:new@example.com:provider:event:google.gmail_new_message",
     ]);
+    s.stop();
+  });
+
+  it("waits for the new source to read a mailbox before moving a follow to it", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail", preference: "Only my landlord." });
+    options.catalog = movedToGoogle(null);
+
+    await s.following().reconcile();
+    expect(follows(s).map((f) => [f.source, f.target])).toEqual([["gmail", "me@example.com"]]);
+
+    options.catalog = movedToGoogle("new@example.com");
+    await s.following().reconcile();
+    expect(follows(s).map((f) => [f.source, f.target, f.account, f.preference])).toEqual([
+      ["google", "new@example.com", "new@example.com", "Only my landlord."],
+    ]);
+    s.stop();
+  });
+
+  it("follows the source that replaced a gone one when asked by the old name", async () => {
+    const options: Parameters<typeof setup>[0] = { catalog: movedToGoogle() };
+    const s = setup(options);
+    await s.following().follow({ source: "gmail" });
+    expect(follows(s).map((f) => [f.source, f.target])).toEqual([["google", "me@example.com"]]);
     s.stop();
   });
 });

@@ -603,8 +603,11 @@ export function startConciergeFollowing(
     (await readProviders(fresh)).watch;
   const sourceOf = async (name: string, fresh = false) => {
     const sources = await readSources(fresh);
-    // A service the list names under another source (`github_app`) follows through it.
-    const found = sources.find((s) => s.source === watchSourceOf(name));
+    // A service the list names under another source (`github_app`) follows through it,
+    // and a source that is gone (`gmail`) through the one that replaced it.
+    const found =
+      sources.find((s) => s.source === watchSourceOf(name)) ??
+      sources.find((s) => s.replaces?.includes(name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -1066,18 +1069,21 @@ export function startConciergeFollowing(
    * Moves the follows of a source that is gone to the source that names it in
    * `replaces`, keeping each follow's chat, owner and preference, and the kinds
    * and options the new source has. A source with no target follows the
-   * account it reads now, so the moved follow takes that account, and an
-   * owner keeps one follow of it: one they already have stays as it is. The
+   * account it reads now, so its follows wait until it names one, the moved
+   * follow takes that account, and an owner keeps one follow of it: one they
+   * already have stays as it is. The
    * new routines are made before anything is stored, so a failure leaves the
    * follows where they were for the next check to move again. The periodic
    * check then subscribes at the source.
    */
   const moveReplacedFollows = async (sources: WatchSource[]) => {
     const stored = await readStored();
-    const successorOf = (follow: FollowRecord) =>
-      sources.some((s) => s.source === follow.source)
-        ? undefined
-        : sources.find((s) => s.replaces?.includes(follow.source));
+    const successorOf = (follow: FollowRecord) => {
+      if (sources.some((s) => s.source === follow.source)) return undefined;
+      const source = sources.find((s) => s.replaces?.includes(follow.source));
+      // Until it reads an account, a source with no target cannot say which one to follow.
+      return source && (source.target !== null || source.account) ? source : undefined;
+    };
     const moving = stored.follows.filter((follow) => successorOf(follow));
     if (moving.length === 0) return;
     const follows = stored.follows.filter((follow) => !moving.includes(follow));
@@ -1086,7 +1092,7 @@ export function startConciergeFollowing(
       const source = successorOf(old);
       if (!source) continue;
       const owner = ownerOfFollow(old);
-      const account = source.target === null && source.account ? source.account : null;
+      const account = source.target === null ? (source.account ?? null) : null;
       const target = account ?? old.target;
       const kept = follows.some(
         (f) =>
