@@ -65,6 +65,9 @@ export interface SetupForm {
   instructions?: string;
   /** A numbered how-to shown above the fields (e.g. the BotFather walkthrough). */
   steps?: SetupViewStep[];
+  /** The guardian cannot fill the fields without these steps, so a dialog
+   *  that leaves out how-to copy still shows them. */
+  stepsNeeded?: boolean;
   /** Labeled external links shown with the guide (e.g. @BotFather, the Portal). */
   links?: SetupViewLink[];
   fields: SetupFormField[];

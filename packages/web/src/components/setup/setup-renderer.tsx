@@ -207,7 +207,7 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   return (
     <div className="space-y-3" data-testid="setup-input">
       {instructions && <p className="text-aux text-muted-foreground">{instructions}</p>}
-      {plain ? null : <StepList steps={form.steps} />}
+      {plain && !form.stepsNeeded ? null : <StepList steps={form.steps} />}
       <LinkList links={form.links} />
       {fields.map((field) => {
         const fieldLabel = translateFormText(`fields.${field.name}.label`, field.label);

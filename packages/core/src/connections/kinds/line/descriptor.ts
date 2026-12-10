@@ -128,6 +128,17 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
     for (;;) {
       const answers = await interact.prompt({
         links: [{ label: "Open LINE Official Account Manager", url: "https://manager.line.biz/" }],
+        steps: [
+          {
+            text: "In LINE Official Account Manager, open Settings › Messaging API and enable it.",
+          },
+          { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
+          {
+            text: "In Response settings, turn on Webhook and turn off auto-response and greeting messages.",
+          },
+          { text: "In Account settings, allow the account to join group chats." },
+        ],
+        stepsNeeded: true,
         fields: [
           { name: "channelId", label: "Channel ID", secret: false },
           { name: "channelSecret", label: "Channel secret", secret: true },
