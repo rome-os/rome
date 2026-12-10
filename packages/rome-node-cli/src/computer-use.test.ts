@@ -98,10 +98,7 @@ it("shows device help whatever the daemon port, and reports the port when a comm
   expect(help.status).toBe(0);
   for (const term of ["exec", "fs.list", "--args", "computer.bind"])
     expect(help.stdout).toContain(term);
-  const command = run(["device", "run", "device-id", "computer.windows"], "darwin",
-    personal,
-    port,
-  );
+  const command = run(["device", "run", "device-id", "computer.windows"], "darwin", personal, port);
   expect(command.status).toBe(1);
   expect(command.stderr).toContain("daemon port");
 });

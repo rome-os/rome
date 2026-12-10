@@ -1,29 +1,23 @@
-import { existsSync } from "node:fs";
-import {
-  isComputerUseOptedIn,
-  launchPermissionSetup,
-  probeHelperPermissions,
-  setComputerUseOptIn,
-} from "@rome-os/node-core/host";
+import { launchPermissionSetup, probeHelperPermissions } from "@rome-os/node-core/host";
 import { shell } from "electron";
 import { beforeEach, expect, it, rs } from "@rstest/core";
-import { createComputerUseSettings } from "./computer-use-settings";
+import type { SettingsAccess } from "./app-shims/store";
+import { COMPUTER_USE_REQUESTED_KEY, createComputerUseSettings } from "./computer-use-settings";
 
-rs.mock("node:fs", () => ({ existsSync: rs.fn() }));
 import * as hostApi from "@rome-os/node-core/host" with { rstest: "importActual" };
 
 rs.mock("@rome-os/node-core/host", () => ({
   ...hostApi,
-  isComputerUseOptedIn: rs.fn(),
-  setComputerUseOptIn: rs.fn(),
   launchPermissionSetup: rs.fn(),
   probeHelperPermissions: rs.fn(),
 }));
 rs.mock("electron", () => ({
-  shell: { openExternal: rs.fn(), showItemInFolder: rs.fn() },
+  shell: { openExternal: rs.fn() },
 }));
 
-const helperPath = "/Users/test/.rome-computer-use/Rome Computer Use.app";
+const helperPath = "/Applications/Rome.app/Contents/MacOS/rome-computer-use";
+let present = true;
+let store: SettingsAccess & { values: Map<string, string> };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -33,16 +27,35 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/** Computer Use settings over an in-memory store, with the helper present and set up by default. */
+function create(
+  enabled: () => boolean,
+  options: Omit<NonNullable<Parameters<typeof createComputerUseSettings>[2]>, "settings"> = {},
+) {
+  return createComputerUseSettings(helperPath, enabled, {
+    available: () => present,
+    settings: store,
+    ...options,
+  });
+}
+
 beforeEach(() => {
   rs.resetAllMocks();
-  rs.mocked(isComputerUseOptedIn).mockReturnValue(true);
+  present = true;
+  const values = new Map<string, string>([[COMPUTER_USE_REQUESTED_KEY, "true"]]);
+  store = {
+    values,
+    read: (key) => values.get(key) ?? null,
+    write: (key, value) => {
+      values.set(key, value);
+    },
+  };
 });
 
-it("reads the preference and bundle status passively and reveals an installed helper", () => {
+it("reads the choice and the helper's presence passively", () => {
   let enabled = false;
-  const { status, revealHelper } = createComputerUseSettings(helperPath, () => enabled);
-
-  rs.mocked(existsSync).mockReturnValue(false);
+  const { status } = create(() => enabled);
+  present = false;
   expect(status()).toEqual({
     enabled: false,
     helperPresent: false,
@@ -51,10 +64,9 @@ it("reads the preference and bundle status passively and reveals an installed he
     permissionsGranted: false,
     state: "off",
   });
-  revealHelper();
-  expect(shell.showItemInFolder).not.toHaveBeenCalled();
   enabled = true;
-  rs.mocked(existsSync).mockReturnValue(true);
+  expect(status().state).toBe("unavailable");
+  present = true;
   expect(status()).toEqual({
     enabled: true,
     helperPresent: true,
@@ -63,180 +75,107 @@ it("reads the preference and bundle status passively and reveals an installed he
     permissionsGranted: false,
     state: "needs_permission",
   });
-  expect(existsSync).toHaveBeenCalledWith(`${helperPath}/Contents/MacOS/RomeComputerUse`);
+  store.values.delete(COMPUTER_USE_REQUESTED_KEY);
+  expect(status().state).toBe("not_set_up");
   expect(shell.openExternal).not.toHaveBeenCalled();
   expect(launchPermissionSetup).not.toHaveBeenCalled();
-  revealHelper();
-  expect(shell.showItemInFolder).toHaveBeenCalledWith(helperPath);
 });
 
-it("opens the same native guide for full and focused setup", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
-  const { setup, open } = createComputerUseSettings(helperPath, () => false);
+it("records the choice and opens the same guide for full and focused setup", async () => {
+  store.values.delete(COMPUTER_USE_REQUESTED_KEY);
+  const { setup, open } = create(() => false);
   await setup();
+  expect(store.values.get(COMPUTER_USE_REQUESTED_KEY)).toBe("true");
   await open("accessibility");
   await open("screenRecording");
-  expect(setComputerUseOptIn).toHaveBeenCalledTimes(3);
-  expect(setComputerUseOptIn).toHaveBeenLastCalledWith(true, { source: "tray" });
-  expect(launchPermissionSetup).toHaveBeenNthCalledWith(1, { appPath: helperPath });
-  expect(launchPermissionSetup).toHaveBeenNthCalledWith(2, {
-    appPath: helperPath,
-    pane: "accessibility",
-  });
+  expect(launchPermissionSetup).toHaveBeenNthCalledWith(1, { helperPath });
+  expect(launchPermissionSetup).toHaveBeenNthCalledWith(2, { helperPath, pane: "accessibility" });
   expect(launchPermissionSetup).toHaveBeenNthCalledWith(3, {
-    appPath: helperPath,
+    helperPath,
     pane: "screen-recording",
   });
   expect(shell.openExternal).not.toHaveBeenCalled();
 });
 
 it("opens the macOS privacy pane when the helper is missing or fails to launch", async () => {
-  const { setup, open } = createComputerUseSettings(helperPath, () => false);
-  rs.mocked(existsSync).mockReturnValue(false);
+  const { setup, open } = create(() => false);
+  present = false;
   await setup();
   await open("accessibility");
   expect(launchPermissionSetup).not.toHaveBeenCalled();
-  rs.mocked(existsSync).mockReturnValue(true);
-  rs.mocked(launchPermissionSetup).mockRejectedValueOnce(new Error("signature failed"));
+  present = true;
+  rs.mocked(launchPermissionSetup).mockRejectedValueOnce(new Error("console unavailable"));
   await setup();
-  rs.mocked(launchPermissionSetup).mockRejectedValueOnce(new Error("LaunchServices failed"));
+  rs.mocked(launchPermissionSetup).mockRejectedValueOnce(new Error("spawn failed"));
   await open("screenRecording");
   expect(launchPermissionSetup).toHaveBeenCalledTimes(2);
-  expect(shell.openExternal).toHaveBeenNthCalledWith(
-    1,
+  expect(rs.mocked(shell.openExternal).mock.calls.map(([url]) => url)).toEqual([
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-  );
-  expect(shell.openExternal).toHaveBeenNthCalledWith(
-    2,
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-  );
-  expect(shell.openExternal).toHaveBeenNthCalledWith(
-    3,
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-  );
-  expect(shell.openExternal).toHaveBeenNthCalledWith(
-    4,
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-  );
+  ]);
 });
 
-it.each([
-  "setup",
-  "open",
-  "revealHelper",
-] as const)("repairs a deleted staged helper on %s", async (action) => {
-  rs.mocked(existsSync).mockReturnValue(false);
-  const ensureHelper = rs.fn(async () => {
-    rs.mocked(existsSync).mockReturnValue(true);
-    return true;
-  });
-  const settings = createComputerUseSettings(helperPath, () => true, { ensureHelper });
-  expect(settings.status().helperPresent).toBe(false);
-  expect(ensureHelper).not.toHaveBeenCalled();
-  if (action === "open") await settings.open("screenRecording");
-  else await settings[action]();
-  expect(ensureHelper).toHaveBeenCalledTimes(1);
-  if (action === "revealHelper") expect(shell.showItemInFolder).toHaveBeenCalledWith(helperPath);
-  else
-    expect(launchPermissionSetup).toHaveBeenCalledWith(
-      action === "setup"
-        ? { appPath: helperPath }
-        : { appPath: helperPath, pane: "screen-recording" },
-    );
-  expect(shell.openExternal).not.toHaveBeenCalled();
-});
-
-it("keeps a rejected staged bundle unavailable when repair fails", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
-    helperReady: () => false,
-    ensureHelper: async () => {
-      throw new Error("unsafe directory");
-    },
-  });
-  expect(settings.status().helperPresent).toBe(false);
-  await settings.revealHelper();
-  await settings.open("screenRecording");
-  expect(shell.showItemInFolder).not.toHaveBeenCalled();
-  expect(launchPermissionSetup).not.toHaveBeenCalled();
-  expect(shell.openExternal).toHaveBeenCalledWith(expect.stringContaining("Privacy_ScreenCapture"));
-});
-
-it("probes the staged bundle only while enabled and ready", async () => {
+it("probes the helper only while enabled and present", async () => {
   let enabled = false;
-  let ready = false;
-  const settings = createComputerUseSettings(helperPath, () => enabled, {
-    helperReady: () => ready,
-    helperAvailable: () => true,
-  });
-  rs.mocked(existsSync).mockReturnValue(true);
-  await settings.refreshPermissions();
+  const status = create(() => enabled);
+  present = false;
+  await status.refreshPermissions();
   enabled = true;
-  await settings.refreshPermissions();
+  await status.refreshPermissions();
   expect(probeHelperPermissions).not.toHaveBeenCalled();
-  expect(settings.status().state).toBe("needs_permission");
+  expect(status.status().state).toBe("unavailable");
 
-  ready = true;
+  present = true;
   rs.mocked(probeHelperPermissions).mockResolvedValue(true);
-  await settings.refreshPermissions();
+  await status.refreshPermissions();
   expect(probeHelperPermissions).toHaveBeenCalledExactlyOnceWith(helperPath);
-  expect(settings.status()).toMatchObject({ permissionsGranted: true, state: "on" });
+  expect(status.status()).toMatchObject({ permissionsGranted: true, state: "on" });
 
   enabled = false;
-  await settings.refreshPermissions();
-  expect(settings.status().state).toBe("off");
+  await status.refreshPermissions();
+  expect(status.status().state).toBe("off");
   enabled = true;
-  await settings.refreshPermissions();
+  await status.refreshPermissions();
   expect(probeHelperPermissions).toHaveBeenCalledTimes(2);
 });
 
-it("coalesces probes per path and caches results from the time of completion", async () => {
+it("coalesces probes and caches results from the time of completion", async () => {
   let now = 0;
-  let path = helperPath;
   const pending = deferred<boolean>();
   const probePermissions = rs
     .fn(async (_path: string) => false)
     .mockReturnValueOnce(pending.promise);
-  const settings = createComputerUseSettings(
-    () => path,
-    () => true,
-    {
-      probePermissions,
-      permissionCacheTtlMs: 10,
-      forceCooldownMs: 0,
-      now: () => now,
-    },
-  );
-  rs.mocked(existsSync).mockReturnValue(true);
-  const first = settings.refreshPermissions();
+  const computerUse = create(() => true, {
+    probePermissions,
+    permissionCacheTtlMs: 10,
+    forceCooldownMs: 0,
+    now: () => now,
+  });
+  const first = computerUse.refreshPermissions();
   now = 20;
-  const same = settings.refreshPermissions({ force: true });
-  path = "/another/Rome Computer Use.app";
-  await settings.refreshPermissions();
-  expect(probePermissions.mock.calls).toEqual([[helperPath], [path]]);
+  const same = computerUse.refreshPermissions({ force: true });
+  expect(probePermissions.mock.calls).toEqual([]);
   pending.resolve(true);
   await Promise.all([first, same]);
-  expect(settings.status().state).toBe("needs_permission");
-
-  path = helperPath;
+  expect(probePermissions.mock.calls).toEqual([[helperPath]]);
+  expect(computerUse.status().state).toBe("on");
   now = 29;
-  await settings.refreshPermissions();
-  expect(probePermissions).toHaveBeenCalledTimes(2);
-  expect(settings.status().state).toBe("on");
+  await computerUse.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(1);
   now = 30;
-  await settings.refreshPermissions();
+  await computerUse.refreshPermissions();
+  expect(probePermissions).toHaveBeenCalledTimes(2);
+  expect(computerUse.status().state).toBe("needs_permission");
+  await computerUse.refreshPermissions({ force: true });
   expect(probePermissions).toHaveBeenCalledTimes(3);
-  expect(settings.status().state).toBe("needs_permission");
-
-  await settings.refreshPermissions({ force: true });
-  expect(probePermissions).toHaveBeenCalledTimes(4);
 });
 
 it("honors the TTL for window focus and cools down forced activation probes", async () => {
   let now = 0;
   const probePermissions = rs.fn(async () => true);
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
+  const settings = create(() => true, {
     probePermissions,
     now: () => now,
   });
@@ -269,8 +208,7 @@ it("keeps the previous grant during revalidation and publishes only a changed re
     .fn(async () => true)
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(pending.promise);
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
+  const settings = create(() => true, {
     probePermissions,
     permissionCacheTtlMs: 60_000,
     now: () => now,
@@ -297,26 +235,23 @@ it("keeps the previous grant during revalidation and publishes only a changed re
 });
 
 it("keeps the preference off when a pending permission probe succeeds after opt-out", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
   const pending = deferred<boolean>();
   rs.mocked(probeHelperPermissions).mockReturnValueOnce(pending.promise);
-  const settings = createComputerUseSettings(helperPath, () => true);
+  const settings = create(() => true);
   const refresh = settings.refreshPermissions();
   await Promise.resolve();
   expect(probeHelperPermissions).toHaveBeenCalledTimes(1);
-  rs.mocked(isComputerUseOptedIn).mockReturnValue(false);
+  store.values.set(COMPUTER_USE_REQUESTED_KEY, "false");
   pending.resolve(true);
   await refresh;
   expect(settings.status().state).toBe("not_set_up");
-  expect(setComputerUseOptIn).not.toHaveBeenCalled();
 });
 
 it("shares results and invalidation with a consumer of the same cache", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
   const pending = deferred<boolean>();
   const probe = rs.fn(async () => false).mockReturnValueOnce(pending.promise);
   const permissionCache = hostApi.createHelperPermissionCache({ probe });
-  const settings = createComputerUseSettings(helperPath, () => true, { permissionCache });
+  const settings = create(() => true, { permissionCache });
 
   const refresh = settings.refreshPermissions();
   const hostCheck = permissionCache.check(helperPath);
@@ -333,7 +268,6 @@ it("shares results and invalidation with a consumer of the same cache", async ()
 });
 
 it("re-checks permissions when another consumer invalidates the shared cache", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
   const recheck = deferred<boolean>();
   const probe = rs
     .fn<() => Promise<boolean | undefined>>(async () => undefined)
@@ -341,7 +275,7 @@ it("re-checks permissions when another consumer invalidates the shared cache", a
     .mockReturnValueOnce(recheck.promise)
     .mockResolvedValueOnce(undefined);
   const permissionCache = hostApi.createHelperPermissionCache({ probe });
-  const settings = createComputerUseSettings(helperPath, () => true, { permissionCache });
+  const settings = create(() => true, { permissionCache });
   const onChange = rs.fn(() => settings.status().state);
   settings.onChange(onChange);
 
@@ -367,17 +301,16 @@ it("re-checks permissions when another consumer invalidates the shared cache", a
   expect(settings.status().state).toBe("needs_permission");
 });
 
-it("drops cached grants when the helper disappears", async () => {
+it("drops cached grants when the helper stops being available", async () => {
   const probePermissions = rs.fn(async () => true);
-  const settings = createComputerUseSettings(helperPath, () => true, { probePermissions });
-  rs.mocked(existsSync).mockReturnValue(true);
+  const settings = create(() => true, { probePermissions });
   await settings.refreshPermissions();
   expect(settings.status().state).toBe("on");
 
-  rs.mocked(existsSync).mockReturnValue(false);
+  present = false;
   await settings.refreshPermissions();
-  expect(settings.status().state).toBe("helper_missing");
-  rs.mocked(existsSync).mockReturnValue(true);
+  expect(settings.status().state).toBe("unavailable");
+  present = true;
   expect(settings.status().state).toBe("needs_permission");
   await settings.refreshPermissions();
   expect(probePermissions).toHaveBeenCalledTimes(2);
@@ -389,8 +322,7 @@ it.each([
   undefined,
   new Error("TCC probe failed"),
 ])("never shows On when the probe returns %s", async (value) => {
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
+  const settings = create(() => true, {
     probePermissions: () => {
       if (value instanceof Error) throw value;
       return Promise.resolve(value);
@@ -401,9 +333,8 @@ it.each([
 });
 
 it("publishes changed status and discards a superseded result", async () => {
-  rs.mocked(existsSync).mockReturnValue(true);
   const stale = deferred<boolean>();
-  const settings = createComputerUseSettings(helperPath, () => true, {
+  const settings = create(() => true, {
     probePermissions: rs.fn(async () => true).mockReturnValueOnce(stale.promise),
   });
   const listener = rs.fn(() => settings.status().state);
@@ -427,7 +358,6 @@ it.each([
   "guide",
   "system settings",
 ] as const)("invalidates permission status and refreshes without waiting after opening %s", async (surface) => {
-  rs.mocked(existsSync).mockReturnValue(true);
   const finished = deferred<void>();
   const probe = deferred<boolean>();
   rs.mocked(probeHelperPermissions).mockResolvedValueOnce(true).mockReturnValueOnce(probe.promise);
@@ -436,13 +366,13 @@ it.each([
     rs.mocked(launchPermissionSetup).mockRejectedValueOnce(new Error("helper launch failed"));
     rs.mocked(shell.openExternal).mockReturnValueOnce(finished.promise);
   }
-  const settings = createComputerUseSettings(helperPath, () => true, { getLocale: () => "ja" });
+  const settings = create(() => true, { getLocale: () => "ja" });
   await settings.refreshPermissions();
   expect(settings.status().state).toBe("on");
   const opening = settings.open("screenRecording");
   expect(settings.status().state).toBe("needs_permission");
   expect(launchPermissionSetup).toHaveBeenCalledWith({
-    appPath: helperPath,
+    helperPath,
     pane: "screen-recording",
     locale: "ja",
   });
@@ -455,22 +385,11 @@ it.each([
   expect(settings.status().state).toBe("on");
 });
 
-it("keeps startup, focus and cache invalidation passive until opt-in", async () => {
-  let optedIn = false;
-  const ensureHelper = rs.fn(async () => true);
+it("keeps startup, focus and cache invalidation passive until the person sets it up", async () => {
+  store.values.delete(COMPUTER_USE_REQUESTED_KEY);
   const probe = rs.fn(async () => true);
   const permissionCache = hostApi.createHelperPermissionCache({ probe });
-  const settings = createComputerUseSettings(helperPath, () => true, {
-    isOptedIn: () => optedIn,
-    setOptedIn: (value, source) => {
-      expect(source).toBe("tray");
-      optedIn = value;
-    },
-    helperAvailable: () => true,
-    ensureHelper,
-    permissionCache,
-  });
-  rs.mocked(existsSync).mockReturnValue(true);
+  const settings = create(() => true, { permissionCache });
   permissionCache.invalidate(helperPath);
   settings.refreshForLifecycle();
   settings.refreshForLifecycle({ activate: true });
@@ -480,7 +399,6 @@ it("keeps startup, focus and cache invalidation passive until opt-in", async () 
     optedIn: false,
     permissionsGranted: false,
   });
-  expect(ensureHelper).not.toHaveBeenCalled();
   expect(probe).not.toHaveBeenCalled();
   expect(launchPermissionSetup).not.toHaveBeenCalled();
 
@@ -490,7 +408,6 @@ it("keeps startup, focus and cache invalidation passive until opt-in", async () 
   await settings.setup();
   await settings.refreshPermissions();
   expect(settings.status()).toMatchObject({ state: "on", optedIn: true });
-  expect(ensureHelper).toHaveBeenCalledTimes(1);
   expect(probe).toHaveBeenCalledExactlyOnceWith(helperPath);
 });
 
@@ -498,8 +415,7 @@ it("keeps focus non-blocking and only activation with missing permissions bypass
   let now = 0;
   const pending = deferred<boolean>();
   const probePermissions = rs.fn(async () => false).mockReturnValueOnce(pending.promise);
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
+  const settings = create(() => true, {
     probePermissions,
     now: () => now,
   });
@@ -537,16 +453,11 @@ it("keeps focus non-blocking and only activation with missing permissions bypass
 });
 
 it("does not re-probe on shared cache invalidation after an opt-out", async () => {
-  let optedIn = true;
   const probe = rs.fn(async () => true);
   const permissionCache = hostApi.createHelperPermissionCache({ probe });
-  rs.mocked(existsSync).mockReturnValue(true);
-  const settings = createComputerUseSettings(helperPath, () => true, {
-    isOptedIn: () => optedIn,
-    permissionCache,
-  });
+  const settings = create(() => true, { permissionCache });
   await settings.refreshPermissions();
-  optedIn = false;
+  settings.setOptedIn(false);
   permissionCache.invalidate(helperPath);
   await settings.refreshPermissions();
   expect(probe).toHaveBeenCalledTimes(1);

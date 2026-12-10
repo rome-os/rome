@@ -50,11 +50,7 @@ function runDirectory(): string {
 }
 
 function mockHelper(
-  options: {
-    handshake?: HandshakeMode;
-    autoStatus?: boolean;
-    autoStart?: boolean;
-  } = {},
+  options: { handshake?: HandshakeMode; autoStatus?: boolean; autoStart?: boolean } = {},
 ) {
   const events = new EventEmitter();
   const sockets = new WeakMap<JsonObject, Socket>();

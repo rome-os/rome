@@ -908,7 +908,11 @@ it("reports interrupted when the helper exits while rechecking the grants", asyn
 
 it("starts a new helper when the running one ends to see a new Screen Recording grant", async () => {
   const stale = fakeHelper();
-  stale.initialAccess = { status: "needs_system_permission", revision: 1, missing: ["screen_recording"] };
+  stale.initialAccess = {
+    status: "needs_system_permission",
+    revision: 1,
+    missing: ["screen_recording"],
+  };
   stale.recheckAccess.mockImplementation(async () => {
     stale.close(new ComputerUseError("restart_required"));
     throw new ComputerUseError("restart_required");
@@ -1504,10 +1508,7 @@ it("expires a queued call at its deadline and preserves the order of later calls
   }
 });
 
-it.each([
-  "launch",
-  "guide",
-])("bounds helper readiness while waiting for %s", async (phase) => {
+it.each(["launch", "guide"])("bounds helper readiness while waiting for %s", async (phase) => {
   rs.useFakeTimers();
   const host = makeHost();
   try {

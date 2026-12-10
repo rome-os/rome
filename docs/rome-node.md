@@ -191,7 +191,7 @@ command: ["connect", "--device-code", "--name", "My Container"]
 ```
 
 Both `rome-node connect` and the Web UI host read the device switch from `web-config.json` on the shared volume.
-The Linux container offers remote execution for commands and files. Computer Use requires a macOS host with the signed helper.
+Rome Node offers remote execution for commands and files. Window control runs in the Rome Mac app.
 Turning remote execution off stops active work. While off, the host answers `system.info` with an empty action list and refuses other actions with `computer_use_off`.
 Turning it on restores service without a restart.
 Run `rome-node execution` to read the switch and `rome-node execution off` to turn it off. An unreadable file or invalid switch value disables remote execution. Run `rome-node execution on` to repair the saved switch and allow remote execution.
@@ -644,8 +644,9 @@ starts a second authorization: a rejected credential signs it out instead.
 
 After the first successful sign-in from the welcome window, **Set up this Mac**
 offers notifications, the microphone, and Accessibility for sending selected text
-to Rome. **Enable now** for Computer Use opens the helper's own permission guide.
-The guide asks for Accessibility and Screen Recording. With Computer Use enabled
+to Rome. **Enable now** for Computer Use opens the permission guide beside
+System Settings. The guide asks for Accessibility and Screen Recording for Rome
+itself. Accessibility is the same grant that sending selected text uses. With Computer Use enabled
 and both macOS grants in place, the first bind proceeds without a separate
 approval. **Skip** and **Open Rome** both continue to Rome.
 
@@ -1117,8 +1118,9 @@ replacement connection.
 
 ## Screen control on macOS
 
-Full Rome Node hosts on macOS register the `computer.*` actions for window
-control. Any caller runs them like other device actions, with
+The Rome Mac app registers the `computer.*` actions for window control. A
+`rome-node connect` host offers no window control and answers them with
+`unsupported_action`. Any caller runs them like other device actions, with
 `rome-node device run`, and nobody approves a call. The
 [Computer Use design](design/computer-use.md) describes sessions, capture and
 access. The browser extension's `computer_use` connection serves
@@ -1184,56 +1186,37 @@ A refusal carries `error.kind`, a message and a specific code in `error.details.
 | `blocked` | Choose an allowed window, or ask the person to clear the obstruction named in the message. |
 | `unavailable` | Follow the message about the device switch, connection, permissions, occupied window or required update. For an unknown action outcome, observe before deciding what to do next. |
 
-For `needs_system_permission`, `details.missing` lists the permissions and
-`details.guideOpened` says whether the guide opened. If it did not open,
-ask the person at the Mac to run:
+For `needs_system_permission`, `details.missing` lists the missing permissions
+when the Mac knows them. Ask the person at the Mac to open Rome's account menu
+and choose **Grant access** next to **Computer use**. A window call never opens
+anything on the Mac.
 
-```sh
-rome-node computer-use setup
-```
+The Mac app carries the helper at `Rome.app/Contents/MacOS/rome-computer-use`
+and starts it as its own child process, so macOS checks Rome's own
+Accessibility and Screen Recording grants. The helper exits when the app closes
+the connection, after three minutes with no session. Started by any other
+program, the helper has that program's grants instead.
 
-Rome Desktop bundles the signed helper on macOS arm64. The CLI package gets
-it from the optional platform package. Both hosts stage the shared copy at
-`~/.rome-computer-use/Rome Computer Use.app`. The first window call starts
-the per-user helper on demand. It exits when idle.
-
-With the helper installed on a Mac, the Rome Node Web UI shows **Allow remote
-execution** for commands and files and **Allow Computer Use** for window actions.
-Read or change the window switch with `rome-node computer-use [on|off]`.
-The CLI can turn Computer Use off while the helper is unavailable.
-An authenticated Web session can turn either switch off. To turn a switch on,
-use a loopback Web session or the CLI on the Mac. Each switch keeps its own
-value. If the config has no `computerUseEnabled` field, Computer Use follows
-`executionEnabled` until a switch change saves a separate value. If that
-first change turns off remote execution, it also turns off Computer Use.
-Changing either switch reconnects the node and ends work on the departing
-connection. With both switches off, the node stays connected in limited mode.
-
-In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
-tray menu to open the same guide. Use **Accessibility Settings…** or **Screen
-Recording Settings…** to start at a specific pane. For the CLI, pass
-`--pane accessibility` or `--pane screen-recording`. The guide uses the system
-language by default. The CLI accepts `--locale <tag>` to select a language.
-
-Turn on **Rome Computer Use** in each pane. If the app is missing from the list,
-drag it from the guide into System Settings.
+While Computer use is on and a grant is missing, the account menu shows
+**Grant access** in place of the Computer use switch. It opens the permission
+guide beside System Settings, as **Set Up Permissions…** in the tray menu's
+**Computer Use** does. Use **Accessibility Settings…** or **Screen Recording
+Settings…** there to start at a specific pane. Turn on **Rome** in each pane. If
+Rome is missing from the list, drag it from the guide into System Settings. If
+macOS offers **Quit & Reopen** after the Screen Recording grant, **Later** is
+enough: the next window call starts a new helper that sees the grant.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
-`prefix: "computer"`, and `personal: true`. With a helper installed, it also
-carries `guide`, the agent's instructions for window control, and `system.info`
-carries `usage` for each `computer.*` action. Both come from
+`prefix: "computer"`, and `personal: true`. In the Mac app it also carries
+`guide`, the agent's instructions for window control, and `system.info` carries
+`usage` for each `computer.*` action. Both come from
 `packages/rome-node-core/src/computer-use/guide.ts`, which `rome-node help
 device run` also prints. Core's system prompt only points the agent to
-`rome-node device describe`. With a helper installed, the
-capability reports `not_set_up` until the Mac opts in. The host tries to record
-opt-in when a new helper connection provides its initial access state, even if
-macOS permissions are missing. Both `computer.windows` and `computer.bind` can
-open that connection. Local setup can also record opt-in. When the Mac has
-no saved choice, a successful window-control action in the audit log can
-restore opt-in. The host skips background permission checks before opt-in.
-After opt-in, the host reports `on` when it has both grants and
-`needs_permission` when permissions are missing. It reports `off` when
-the helper is unavailable.
+`rome-node device describe`. The capability reports `not_set_up` until the
+person turns Computer Use on in the app, and the app checks no grant before
+that. It then reports `on` when Rome has both grants and `needs_permission`
+when one is missing. It reports `off` on a Mac that cannot run the helper, such
+as macOS 13 or an Intel Mac, and on a `rome-node` host.
 
 The native helper's `access_status` can report `authorized` after macOS revokes
 permission, until its watchdog observes the change.
@@ -1242,7 +1225,8 @@ With remote execution on, `exec` can also run local system tools. For example,
 `{"command":"screencapture","args":["-x","/tmp/rome-screen.png"]}` saves a
 full-screen image. Fetch it with `rome-node cp <device-id>:/tmp/rome-screen.png
 ./screen.png`. macOS applies the permissions of the app that started the host
-when it runs these tools.
+when it runs these tools. In the Mac app that is Rome, so once Rome has Screen
+Recording for Computer Use, such a tool records the screen without a prompt.
 
 ## Failure and shutdown
 
@@ -1251,7 +1235,7 @@ return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
 an unknown outcome. The protocol has no offline queue or automatic replay.
 To stop remote execution and window control in the Mac app, turn off its device
-switch. In Rome Node, turn off both **Allow remote execution** and **Allow Computer Use**.
+switch. In Rome Node, turn off **Allow remote execution**.
 
 On connection loss, revocation, supersession, or shutdown, the executor stops
 the programs it started. On POSIX, it sends each program's process group

@@ -29,7 +29,7 @@ export function helperAvailable(path: string | undefined): path is string {
   }
 }
 
-export async function untilAbort<T>(
+async function untilAbort<T>(
   runOperation: () => T | Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
@@ -63,7 +63,8 @@ export interface LaunchOptions {
  * that one connection and exits when it closes, so closing the socket ends the helper.
  */
 export async function launchHelper(options: LaunchOptions): Promise<Socket> {
-  if (!helperAvailable(options.helperPath)) throw new ComputerUseError("computer_use_helper_missing");
+  if (!helperAvailable(options.helperPath))
+    throw new ComputerUseError("computer_use_helper_missing");
   const deadline = AbortSignal.timeout(options.startupTimeoutMs ?? 10_000);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   const child = spawn(options.helperPath, ["--serve"], {
@@ -104,7 +105,8 @@ const SETUP_FAILURES = new Set(["invalid_request", "console_unavailable"]);
  * front at the pane instead. Resolves once the guide is on screen.
  */
 export async function launchPermissionSetup(options: PermissionSetupOptions): Promise<void> {
-  if (!helperAvailable(options.helperPath)) throw new ComputerUseError("computer_use_helper_missing");
+  if (!helperAvailable(options.helperPath))
+    throw new ComputerUseError("computer_use_helper_missing");
   const args = ["--setup-permissions"];
   if (options.pane !== undefined) args.push(options.pane);
   if (options.locale !== undefined) args.push("--locale", options.locale);
@@ -140,7 +142,10 @@ export async function launchPermissionSetup(options: PermissionSetupOptions): Pr
       finish(new ComputerUseError("computer_use_helper_missing", { cause })),
     );
     child.once("exit", () => {
-      const code = stderr.trim().split(/\r?\n/).find((line) => SETUP_FAILURES.has(line.trim()));
+      const code = stderr
+        .trim()
+        .split(/\r?\n/)
+        .find((line) => SETUP_FAILURES.has(line.trim()));
       finish(
         code
           ? new ComputerUseError(code as "invalid_request" | "console_unavailable")

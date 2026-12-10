@@ -14,7 +14,10 @@ import { buildComputerUse } from "./build-computer-use.mjs";
 const directory = mkdtempSync(join(tmpdir(), "rome-computer-use-test-"));
 const binary = join(directory, "rome-computer-use-test");
 try {
-  assert.ok(buildComputerUse({ output: binary, selfTest: true }), "Run this on an Apple silicon Mac.");
+  assert.ok(
+    buildComputerUse({ output: binary, selfTest: true }),
+    "Run this on an Apple silicon Mac.",
+  );
   const native = spawnSync(binary, ["--self-test"], { stdio: "inherit" });
   assert.equal(native.status, 0, "The native self-test failed.");
   await nodeHandshake(binary);

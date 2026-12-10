@@ -8,8 +8,10 @@ const unavailable: Record<string, string> = {
     "Ask the person to turn on Computer Use on the Mac and continue in chat until it is available.",
   computer_use_unsupported_platform: "Choose a Mac with Computer Use enabled.",
   computer_use_helper_missing: "Ask the person to update the Rome app on the Mac.",
-  unsupported_version: "Ask the person to update the Rome app on the Mac before using window sessions.",
-  method_unavailable: "Ask the person to update the Rome app on the Mac before using window sessions.",
+  unsupported_version:
+    "Ask the person to update the Rome app on the Mac before using window sessions.",
+  method_unavailable:
+    "Ask the person to update the Rome app on the Mac before using window sessions.",
   unsupported_action:
     "Check the available actions and update the device host if window sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
@@ -123,16 +125,14 @@ function guidance(
     case "permissions_expired":
     case "needs_system_permission": {
       const missing = Array.isArray(details.missing) ? details.missing : [];
-      const names =
-        [
-          (missing.includes("accessibility") || code === "accessibility_permission_required") &&
-            "Accessibility",
-          (missing.includes("screen_recording") ||
-            code === "screen_recording_permission_required") &&
-            "Screen Recording",
-        ]
-          .filter(Boolean)
-          .join(" and ");
+      const names = [
+        (missing.includes("accessibility") || code === "accessibility_permission_required") &&
+          "Accessibility",
+        (missing.includes("screen_recording") || code === "screen_recording_permission_required") &&
+          "Screen Recording",
+      ]
+        .filter(Boolean)
+        .join(" and ");
       const ask = names
         ? `Ask the person to grant ${names} to Rome on the Mac`
         : "Ask the person to set up Computer use on the Mac";

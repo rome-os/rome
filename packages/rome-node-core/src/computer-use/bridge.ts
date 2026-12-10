@@ -125,7 +125,10 @@ export class ComputerUseBridge {
       throw new ComputerUseError("invalid_request");
     }
     const deadline = performance.now() + startupTimeout;
-    const socket = await (options.connect ?? launchHelper)({ ...options, startupTimeoutMs: startupTimeout });
+    const socket = await (options.connect ?? launchHelper)({
+      ...options,
+      startupTimeoutMs: startupTimeout,
+    });
     const bridge = new ComputerUseBridge(socket, requestTimeout);
     const abort =
       options.signal &&

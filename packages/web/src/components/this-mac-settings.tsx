@@ -75,75 +75,75 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
         {rows
           .filter(({ id }) => id !== "computerUse" || permissions?.computerUseAvailable !== false)
           .map(({ id, Icon }) => {
-          const deviceDisabled =
-            id === "computerUse" && permissions?.computerUseDeviceEnabled === false;
-          const state = deviceDisabled
-            ? "off"
-            : id === "notifications" && permissions
-              ? permissions.notificationsPreference && permissions.notificationsRequested
-                ? "on"
-                : "off"
-              : permissions?.[id];
-          const regrant = !deviceDisabled && state === "denied" && id === "computerUse";
-          const openSettings =
-            !deviceDisabled &&
-            ((state === "denied" && !regrant) || (id === "notifications" && state === "on"));
-          const action = deviceDisabled
-            ? "openDevices"
-            : state === "off"
-              ? "turnOn"
-              : regrant
-                ? "regrant"
-                : openSettings
-                  ? "openSettings"
-                  : null;
-          return (
-            <FormRow key={id}>
-              <FormRowIcon>
-                <Icon aria-hidden />
-              </FormRowIcon>
-              <FormRowHeading>
-                <FormRowLabel>{t(`thisMac.rows.${id}.title`)}</FormRowLabel>
-                <FormRowDescription>{t(`thisMac.rows.${id}.description`)}</FormRowDescription>
-              </FormRowHeading>
-              {(state === "on" || state === "waiting" || state === "denied" || action) && (
-                <FormRowControl className="flex flex-col items-end gap-1 text-right">
-                  {state === "on" && <Badge variant="success">{t("thisMac.on")}</Badge>}
-                  {regrant && <Badge variant="warning">{t("thisMac.needsRegrant")}</Badge>}
-                  {(state === "waiting" ||
-                    (openSettings && state === "denied") ||
-                    deviceDisabled) && (
-                    <span
-                      className="whitespace-nowrap text-aux text-muted-foreground"
-                      role="status"
-                    >
-                      {t(
-                        deviceDisabled
-                          ? "thisMac.deviceDisabled"
-                          : state === "waiting"
-                            ? "thisMac.waiting"
-                            : "thisMac.denied",
-                      )}
-                    </span>
-                  )}
-                  {action && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!!busy}
-                      onClick={() => {
-                        if (deviceDisabled) navigate("/settings/devices");
-                        else void run(id, openSettings);
-                      }}
-                    >
-                      {t(`thisMac.${action}`)}
-                    </Button>
-                  )}
-                </FormRowControl>
-              )}
-            </FormRow>
-          );
-        })}
+            const deviceDisabled =
+              id === "computerUse" && permissions?.computerUseDeviceEnabled === false;
+            const state = deviceDisabled
+              ? "off"
+              : id === "notifications" && permissions
+                ? permissions.notificationsPreference && permissions.notificationsRequested
+                  ? "on"
+                  : "off"
+                : permissions?.[id];
+            const regrant = !deviceDisabled && state === "denied" && id === "computerUse";
+            const openSettings =
+              !deviceDisabled &&
+              ((state === "denied" && !regrant) || (id === "notifications" && state === "on"));
+            const action = deviceDisabled
+              ? "openDevices"
+              : state === "off"
+                ? "turnOn"
+                : regrant
+                  ? "regrant"
+                  : openSettings
+                    ? "openSettings"
+                    : null;
+            return (
+              <FormRow key={id}>
+                <FormRowIcon>
+                  <Icon aria-hidden />
+                </FormRowIcon>
+                <FormRowHeading>
+                  <FormRowLabel>{t(`thisMac.rows.${id}.title`)}</FormRowLabel>
+                  <FormRowDescription>{t(`thisMac.rows.${id}.description`)}</FormRowDescription>
+                </FormRowHeading>
+                {(state === "on" || state === "waiting" || state === "denied" || action) && (
+                  <FormRowControl className="flex flex-col items-end gap-1 text-right">
+                    {state === "on" && <Badge variant="success">{t("thisMac.on")}</Badge>}
+                    {regrant && <Badge variant="warning">{t("thisMac.needsRegrant")}</Badge>}
+                    {(state === "waiting" ||
+                      (openSettings && state === "denied") ||
+                      deviceDisabled) && (
+                      <span
+                        className="whitespace-nowrap text-aux text-muted-foreground"
+                        role="status"
+                      >
+                        {t(
+                          deviceDisabled
+                            ? "thisMac.deviceDisabled"
+                            : state === "waiting"
+                              ? "thisMac.waiting"
+                              : "thisMac.denied",
+                        )}
+                      </span>
+                    )}
+                    {action && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!!busy}
+                        onClick={() => {
+                          if (deviceDisabled) navigate("/settings/devices");
+                          else void run(id, openSettings);
+                        }}
+                      >
+                        {t(`thisMac.${action}`)}
+                      </Button>
+                    )}
+                  </FormRowControl>
+                )}
+              </FormRow>
+            );
+          })}
       </FormRows>
       {error && (
         <p className="text-aux text-destructive" role="alert">

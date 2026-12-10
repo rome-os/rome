@@ -245,7 +245,6 @@ async function fixture() {
   };
 }
 
-
 it.skipIf(process.platform === "win32")(
   "a rome-node host offers no window control: the Rome Mac app hosts it",
   async () => {
@@ -253,7 +252,9 @@ it.skipIf(process.platform === "win32")(
     const described = await f.cli(["device", "describe", f.deviceA]);
     const result = JSON.parse(described.stdout.toString()).result;
     expect(result.actions.some((action: string) => action.startsWith("computer."))).toBe(false);
-    expect(result.capabilities).toEqual([expect.objectContaining({ id: "computer_use", state: "off" })]);
+    expect(result.capabilities).toEqual([
+      expect.objectContaining({ id: "computer_use", state: "off" }),
+    ]);
     const refused = await f.cli(["device", "run", f.deviceA, "computer.windows"]);
     expect(refused.code).toBe(1);
     expect(JSON.parse(refused.stdout.toString())).toMatchObject({

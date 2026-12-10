@@ -8,25 +8,26 @@
 
 **What does a session hold?** A **session** gives access to one window and the app's menu bar, menus, popovers, sheets and alerts. An **observation** shows the window as a numbered accessibility tree. An observation also lists the **covering windows** of other apps and of macOS that lie over the window. Not yet true. The agent can ask for a screenshot or send steps that act on what it sees.
 
-**Who controls access?** The **device switch** controls remote actions on the Mac. The helper needs **macOS permissions** to read the window and send input. While a session's capture runs, macOS shows a capture indicator. The indicator is only a notice: the person can choose **Stop Sharing** there to hide it, and the agent's calls go on. The indicator and Stop Sharing still need verification on a real Mac. Partly checked.
+**Who controls access?** The **device switch** controls remote actions on the Mac. The Rome Mac app needs **macOS permissions** to read the window and send input, and the person grants them in the app. A window call never asks for them. While a session's capture runs, macOS shows a capture indicator. The indicator is only a notice: the person can choose **Stop Sharing** there to hide it, and the agent's calls go on. The indicator and Stop Sharing still need verification on a real Mac. Partly checked.
 
 | Word | What it is |
 | --- | --- |
 | Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
 | Covering window | A window of another process, a system dialog included, that lies above the session's window and overlaps it. Not yet true. |
-| Device switch | The Mac app's **Computer use** setting or Rome Node's **Allow Computer Use** setting (`rome-node computer-use`). Rome Node has a separate **Allow remote execution** setting (`rome-node execution`) for commands and files. |
-| macOS permissions | Accessibility and Screen Recording grants for the helper. |
+| Device switch | The Mac app's **Computer use** setting. Rome Node hosts offer no window control; their **Allow remote execution** setting (`rome-node execution`) covers commands and files. |
+| macOS permissions | Accessibility and Screen Recording grants for the Rome Mac app. Its helper runs as the app's child and uses them. |
+| Helper | The native program inside the Mac app that reads windows and sends input, `Contents/MacOS/rome-computer-use`. |
 | Stop Sharing | The macOS control that stops the helper's captures and hides the indicator. Calls and sessions go on. |
 
 ## Constraints
 
-- **One window belongs to at most one session.** Each host can hold eight sessions. The shared helper can hold 32 across all hosts. An expired session keeps its slot until the helper releases the window.
+- **One window belongs to at most one session.** The Mac app can hold eight sessions. An expired session keeps its slot until the helper releases the window.
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or observation, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
 - **Background idle release does not hold the host queue.** It uses a 60-second deadline and leaves the host queue once sent so it does not stall other calls. Binding the same window, or any window at the host limit, waits for that release within its 45-second deadline.
 - **The capture only shows the indicator.** Reading the accessibility tree, sending input, screenshots, waiting for the window to settle and occlusion checks never read the capture's frames and never stop when it ends. Each session keeps its own capture running until the session ends or a capture end stops it. A call on a session whose capture stopped starts it again first, so the indicator shows while the call runs. Tests cover calls that go on after a capture end. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
-- **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart and ends active window sessions. In the Mac app it also blocks commands and files. In Rome Node, the separate switches decide which actions the host accepts after it reconnects. See [Rome Node](../rome-node.md#screen-control-on-macos).
-- **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, System Settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
+- **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart, ends active window sessions and blocks commands and files. See [Rome Node](../rome-node.md#screen-control-on-macos).
+- **The helper excludes protected apps.** These include Rome, iPhone Mirroring, System Settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
 
 ## Behavior at the edges
 
@@ -40,7 +41,7 @@
 9. **Stopping a turn leaves its sessions open.** A later turn can use a session ID from an earlier turn or unbind it. The agent unbinds a window when it is done.
 10. **A capture end only hides the indicator.** Stop Sharing, or any other capture end, stops the helper's captures. The call that runs at that moment completes as usual. Every session stays, and the next call on any session starts its capture again, so the indicator comes back. If its window is gone, the next call answers `stale`.
 11. **A helper that stops ends its sessions.** If the helper exits, stops on the Mac or misses a hard deadline, the running call answers `interrupted`. Later calls on that host connection's session IDs answer `stale`.
-12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. Revoking a macOS permission ends the sessions. Calls using those IDs return `stale` without reopening the permission guide. A bind still waiting for its reply returns `unavailable` if the grant is missing or `stale` if it has returned. A protected or covered target gives `blocked`. A macOS password prompt gives `blocked` when the host requests a distinct prompt error at connection time. Other hosts receive `unavailable`. Once the person resolves it, the same session can send input again. A locked Mac gives `unavailable`. A notification banner covers only its visible frame when the helper can read it, and nothing when it cannot. A missing permission, occupied window or disabled device gives `unavailable`. At its limit, a host gets `too_many_sessions` for a new binding. Below that limit, it gets `device_sessions_full` if the helper has no free slots.
+12. **A refusal names its kind and tells the agent what to do.** A lost window, element or session gives `stale`. Revoking a macOS permission ends the sessions. Calls using those IDs return `stale`. A missing grant gives `unavailable` and names the grants when the Mac knows them, and the agent asks the person to choose **Grant access** in the Mac app. A bind still waiting for its reply returns `unavailable` if the grant is missing or `stale` if it has returned. A protected or covered target gives `blocked`. A macOS password prompt gives `blocked` when the host requests a distinct prompt error at connection time. Other hosts receive `unavailable`. Once the person resolves it, the same session can send input again. A locked Mac gives `unavailable`. A notification banner covers only its visible frame when the helper can read it, and nothing when it cannot. A missing permission, occupied window or disabled device gives `unavailable`. At its limit, a host gets `too_many_sessions` for a new binding. Below that limit, it gets `device_sessions_full` if the helper has no free slots.
 13. **A scroll page uses the nearest scroll area's visible extent on the requested axis.** A listed page action on a scroll area runs through accessibility first. If the app rejects the action as unsupported or failed, the helper tries one page of wheel input. An unknown outcome stops the action. The helper checks the requested point or the center of the visible element. A hit without a matching area uses the visible window or popup frame. If accessibility finds no element in the bound window or its popups, or lacks hit testing, a point uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes stop the scroll.
 14. **The agent answers what covers its window.** Element actions work on the covering tree, and a click at a point inside the window that a covering window holds goes to that window. Keys go only to the session's window, and an alert over it refuses them. The Dock, notifications and other system-wide surfaces never cover, and input at a point they hold or under a screen shield is refused. Not yet true.
 
@@ -49,6 +50,7 @@
 - **macOS supplies window access and the capture indicator.** The helper reads accessibility elements and uses ScreenCaptureKit to keep the window capture running.
 - **Private Window Server functions keep a clicked window in place.** A left click and the first key change on a background app go through SkyLight functions resolved at run time. Without them the helper uses public events, which can raise the window.
 - **Rome Node carries window calls over the device connection.** Core keeps no Computer Use state and sends nothing to the Mac when a turn stops.
+- **macOS attributes a child process to the app that started it.** The helper's Accessibility, input and Screen Recording checks are Rome's, and System Settings lists Rome. A new process sees a Screen Recording grant that a running one misses.
 
 ## Design decisions
 
@@ -58,9 +60,9 @@
 - **The Mac host publishes the Computer Use guide with its action usage.** The system prompt points agents to `rome-node device describe` only, so agents load the rules on demand and match the connected host.
 - **Window sessions stay scoped to one window instead of the whole desktop.** Global surfaces such as the Dock, menu bar extras, Spotlight and Notification Center stay out of reach. Agents open or switch apps through remote execution.
 
-- **One helper serves a macOS user.** The Mac app and Rome Node share a verified copy. Only a higher build replaces it, so starting an older host preserves the installed build.
-- **The host starts the helper on demand.** It uses `launchctl kickstart`. The helper exits once idle, so an unused host can stay connected without keeping the helper running.
-- **The helper checks the local user's identity.** Its socket directory belongs to that user with mode 0700, and the helper checks the peer's user ID.
+- **The helper runs inside the Mac app as its child.** The app starts it on the first window call with a socket on descriptor 3, and the helper serves that one connection. It exits when the app closes the connection, three minutes after the last session. See [the ADR](../adrs/computer-use-runs-inside-the-mac-app.md).
+- **The person grants access in the Mac app.** The account menu's Computer use switch turns into **Grant access** while a grant is missing and opens the permission guide. A window call refuses instead of opening anything on the Mac.
+- **A new helper sees a new Screen Recording grant.** A helper that misses a grant that a fresh check sees exits with `restart_required`, and the next call starts another.
 
 ### Decided against
 
@@ -78,8 +80,8 @@
 
 ### Accepted limits
 
-- **Any program running as the same macOS user can drive the helper.** Its reach includes every accessible window outside the blocked list, even while the device switch is off. Revoking macOS permissions stops all local callers.
-- **Any caller of the Mac can send window actions while the device switch is on.** A caller with remote execution can also start programs as the local user. The Rome Node window switch only controls window actions sent through the device connection.
+- **Every program the Mac app starts has Rome's grants.** That includes a program the agent runs through remote execution, such as `screencapture` or a script that uses Accessibility, outside the session, blocked list and capture indicator. The device switch covers both remote execution and window control. Revoking Rome's grants stops all of them.
+- **Any caller of the Mac can send window actions while the device switch is on.** A caller with remote execution can also start programs as the local user.
 - **Turning off the device switch does not stop detached local processes.** Signaling a remote command's process group stops ordinary background tasks, not a same-user process that detached into its own session or persisted through `launchd`.
 - **Any caller with a session ID can use that session.** One chat can use or unbind a session that another chat opened.
 - **A screenshot can remain in the agent's files and trace.** It has the same lifetime as other tool output.
@@ -90,3 +92,4 @@
 - **An agent in a browser can reach Rome's own pages.** The person may be signed in there.
 - **The helper counts its queue and execution budgets from frame receipt, not from host send.** Delay before the helper reads the frame sits outside the helper's clock.
 - **Permission changes between polls can go unnoticed until the next check.** Opening the permission guide has no hard cancellation once started.
+- **Accessibility is one grant for two features.** Turning it off for Rome stops both Computer Use and sending selected text.

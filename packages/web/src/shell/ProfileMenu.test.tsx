@@ -385,6 +385,56 @@ describe("ProfileMenu", () => {
       await waitFor(() => expect(row.hasAttribute("data-disabled")).toBe(false));
     });
 
+    function installPermissions(computerUse: string, extra: Record<string, unknown> = {}) {
+      const permissions = {
+        notifications: "unknown",
+        microphone: "off",
+        shareSelection: "off",
+        computerUse,
+        notificationsPreference: true,
+        notificationsRequested: false,
+        computerUseDeviceEnabled: true,
+        computerUseAvailable: true,
+        ...extra,
+      };
+      const macPermissions = {
+        getAll: rs.fn(async () => permissions),
+        request: rs.fn(async () => undefined),
+        openSystemSettings: rs.fn(async () => undefined),
+        onChange: rs.fn(() => () => {}),
+      };
+      (window.rome as Record<string, unknown>).macPermissions = macPermissions;
+      return macPermissions;
+    }
+
+    it.each([
+      "off",
+      "denied",
+    ])("turns the switch into Grant access while a macOS grant is %s, and opens the guide", async (computerUse) => {
+      guardian();
+      installBridge(status("connected"));
+      const permissions = installPermissions(computerUse);
+      renderMenu();
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      const row = await screen.findByRole("menuitem", { name: /Grant access/ });
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Computer use" })).toBeNull();
+      await userEvent.click(row);
+      expect(permissions.request).toHaveBeenCalledWith("computerUse");
+    });
+
+    it("keeps the switch once the grants are on, or where this Mac cannot run Computer Use", async () => {
+      guardian();
+      installBridge(status("connected"));
+      installPermissions("on");
+      renderMenu();
+      expect(await openMenu()).toBeTruthy();
+      cleanup();
+      installBridge(status("connected"));
+      installPermissions("off", { computerUseAvailable: false });
+      renderMenu();
+      expect(await openMenu()).toBeTruthy();
+    });
+
     it("leaves the Computer use log to the app's own menus", async () => {
       guardian();
       installBridge(status("connected"));
