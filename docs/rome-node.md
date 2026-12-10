@@ -1202,10 +1202,11 @@ execution** for commands and files and **Allow Computer Use** for window actions
 Read or change the window switch with `rome-node computer-use [on|off]`.
 An authenticated Web session can turn either switch off. To turn a switch on,
 use a loopback Web session or the CLI on the Mac. Each switch keeps its own
-value. If the config has no `computerUseEnabled` field, it takes its value from
-`executionEnabled` until either switch is set on a Mac with the helper. Changing either switch reconnects
-the node and ends work on the departing connection. With both switches off,
-the node stays connected in limited mode.
+value. If the config has no `computerUseEnabled` field, Computer Use follows
+`executionEnabled` until either switch is set on a Mac with the helper. If that
+first change turns off remote execution, it also turns off Computer Use.
+Changing either switch reconnects the node and ends work on the departing
+connection. With both switches off, the node stays connected in limited mode.
 
 In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
 tray menu to open the same guide. Use **Accessibility Settings…** or **Screen

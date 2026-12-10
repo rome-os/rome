@@ -614,13 +614,27 @@ it.skipIf(process.platform === "win32")(
   30_000,
 );
 
-it.skipIf(process.platform === "win32")("enforces each Node permission independently", async () => {
+it.skipIf(process.platform === "win32")("preserves legacy off with split permissions", async () => {
   const f = await fixture(true);
   async function request(action: string) {
     const result = await f.cli(["device", "run", f.deviceA, action]);
     return JSON.parse(result.stdout.toString());
   }
 
+  await writePrivateJson(join(f.root, "host-a", "web-config.json"), { executionEnabled: true });
+  await f.setPermission("execution", "off");
+  expect(await request("system.info")).toMatchObject({ result: { actions: [] } });
+
+  await f.setPermission("execution", "on");
+  const executionOnly = (await request("system.info")).result;
+  expect(executionOnly.actions).toContain("exec");
+  expect(executionOnly.actions).not.toContain("computer.windows");
+  expect(executionOnly).toHaveProperty("transferVersion");
+  expect(await request("computer.windows")).toMatchObject({
+    error: { code: "computer_use_off" },
+  });
+
+  await f.setPermission("computer-use", "on");
   await f.setPermission("execution", "off");
   const windowOnly = (await request("system.info")).result;
   expect(windowOnly.actions).toContain("computer.windows");
@@ -633,12 +647,6 @@ it.skipIf(process.platform === "win32")("enforces each Node permission independe
 
   await f.setPermission("computer-use", "off");
   expect(await request("system.info")).toMatchObject({ result: { actions: [] } });
-  await f.setPermission("execution", "on");
-  const executionOnly = (await request("system.info")).result;
-  expect(executionOnly.actions).toContain("exec");
-  expect(executionOnly.actions).not.toContain("computer.windows");
-  expect(executionOnly).toHaveProperty("transferVersion");
-  expect(await request("computer.windows")).toMatchObject({ error: { code: "computer_use_off" } });
 });
 
 describe("binary transfers through Gateway frames", () => {

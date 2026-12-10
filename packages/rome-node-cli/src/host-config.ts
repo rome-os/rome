@@ -18,7 +18,11 @@ export function updateHostConfig(
   return writePrivateJson(path, () => {
     const saved = readHostConfig(path);
     const executionEnabled = changes.executionEnabled ?? saved.executionEnabled;
-    const computerUseEnabled = changes.computerUseEnabled ?? saved.computerUseEnabled;
+    // Keep the combined off switch for configs that have no separate Computer Use setting.
+    const legacyExecutionOff =
+      changes.executionEnabled === false && !Object.hasOwn(saved.fields, "computerUseEnabled");
+    const computerUseEnabled =
+      changes.computerUseEnabled ?? (legacyExecutionOff ? false : saved.computerUseEnabled);
     // A host may see only the last rename in an off/on cycle. The generation ends its old work.
     const executionGeneration =
       (executionEnabled && !saved.executionEnabled) ||
