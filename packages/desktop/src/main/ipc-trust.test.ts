@@ -67,7 +67,8 @@ it("accepts the guide's language picker only from the app's own pages", () => {
   registerLocaleHandler(() => "https://ray.romeos.cc", setPreference);
   const [, pick] = rs
     .mocked(ipcMain.handle)
-    .mock.calls.findLast(([channel]) => channel === "locale:set")!;
+    .mock.calls.filter(([channel]) => channel === "locale:set")
+    .at(-1)!;
   const sender = (url: string) =>
     ({ senderFrame: { url, parent: null } }) as Parameters<typeof pick>[0];
   pick(sender("file:///Rome.app/onboarding.html"), "zh-Hant");
