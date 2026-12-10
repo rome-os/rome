@@ -119,6 +119,8 @@ describe("listWatchSources", () => {
       ["outlook", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
       ["stripe", "ready", "Acme Inc"],
+      // Rome's own Google connection is read through core, which this case has not.
+      ["google", "not_connected", undefined],
     ]);
     expect(watch[1]?.kinds[0]?.triggers[0]?.eventName).toBe(
       "provider:event:gmail.gmail_new_gmail_message",
@@ -175,6 +177,7 @@ describe("listWatchSources", () => {
       ["outlook", "error"],
       ["notion", "not_connected"],
       ["stripe", "error"],
+      ["google", "not_connected"],
     ]);
     expect(watch[1]?.statusReason).toBe(COMPOSIO_WEBHOOK_ELSEWHERE_REASON);
     expect(target).toHaveBeenCalledTimes(1);

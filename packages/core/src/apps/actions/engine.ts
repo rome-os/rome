@@ -166,6 +166,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // the mail credentials.
   "core:gmail_read",
   "core:gmail_send",
+  // Asking Rome Cloud's Google gateway for the mailbox's new-mail announcements
+  // (connections/gmail/watch.ts). It uses the Google connection main holds.
+  "core:gmail_watch",
   "core:outlook_read",
   "core:outlook_send",
   // Following a repository through Rome's GitHub App (connections/github-app).

@@ -70,12 +70,128 @@ describe("Gmail API boundary", () => {
       actor()
         .operations()
         .map((operation) => operation.name),
-    ).toEqual(["read", "send"]);
+    ).toEqual(["read", "send", "watch"]);
     expect(
       actor()
         .operations()
         .every((operation) => operation.appAccess === undefined),
     ).toBe(true);
+  });
+
+  it("reads history from a history id, and still nothing outside the enumerated paths", async () => {
+    const fetch = rs.fn().mockResolvedValue(Response.json({ historyId: "12" }));
+    rs.stubGlobal("fetch", fetch);
+    await actor().invoke({
+      operation: "read",
+      input: {
+        path: "/gmail/v1/users/me/history",
+        query: { startHistoryId: "10", historyTypes: "messageAdded", labelId: "INBOX" },
+      },
+    });
+    const [url, init] = fetch.mock.calls[0];
+    expect(url.pathname).toBe("/gmail/v1/users/me/history");
+    expect(url.searchParams.get("startHistoryId")).toBe("10");
+    expect(init.method).toBe("GET");
+    for (const path of ["/gmail/v1/users/me/history/1", "/gmail/v1/users/me/watch"]) {
+      await expect(actor().invoke({ operation: "read", input: { path } })).rejects.toThrow();
+    }
+  });
+
+  it("watches through the gateway with the connection's token, then asks Gmail to announce the inbox", async () => {
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ emailAddress: "mei@example.com", topicName: "projects/p/topics/gmail" }),
+      )
+      .mockResolvedValueOnce(Response.json({ historyId: "4321", expiration: "1765900000000" }));
+    rs.stubGlobal("fetch", fetch);
+    const result = await actor().invoke({
+      operation: "watch",
+      input: {
+        gatewayUrl: "https://google.gateway.test",
+        instanceToken: "instance-jwt",
+        depositUrl: "https://relay.test/h/mailbox.signature",
+        depositSecret: "s".repeat(64),
+      },
+    });
+    expect(result).toEqual({
+      ok: true,
+      emailAddress: "mei@example.com",
+      topicName: "projects/p/topics/gmail",
+      historyId: "4321",
+      expiration: "1765900000000",
+    });
+    const [gatewayUrl, gateway] = fetch.mock.calls[0];
+    expect(String(gatewayUrl)).toBe("https://google.gateway.test/v1/watch");
+    expect(gateway.headers.Authorization).toBe("Bearer instance-jwt");
+    expect(JSON.parse(gateway.body)).toEqual({
+      depositUrl: "https://relay.test/h/mailbox.signature",
+      depositSecret: "s".repeat(64),
+      userToken: "test-token",
+    });
+    const [watchUrl, watch] = fetch.mock.calls[1];
+    expect(watchUrl.href).toBe("https://gmail.googleapis.com/gmail/v1/users/me/watch");
+    expect(watch.method).toBe("POST");
+    expect(watch.headers.Authorization).toBe("Bearer test-token");
+    expect(JSON.parse(watch.body)).toEqual({
+      topicName: "projects/p/topics/gmail",
+      labelIds: ["INBOX"],
+      labelFilterBehavior: "include",
+    });
+  });
+
+  it("only asks the gateway on a dry run, and passes its refusal on", async () => {
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ emailAddress: "mei@example.com", topicName: "projects/p/topics/gmail" }),
+      )
+      .mockResolvedValueOnce(Response.json({ error: "gateway_unconfigured" }, { status: 503 }));
+    rs.stubGlobal("fetch", fetch);
+    const input = {
+      gatewayUrl: "https://google.gateway.test",
+      instanceToken: "instance-jwt",
+      dryRun: true,
+    };
+    await expect(actor().invoke({ operation: "watch", input })).resolves.toEqual({
+      ok: true,
+      emailAddress: "mei@example.com",
+      topicName: "projects/p/topics/gmail",
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      userToken: "test-token",
+      dryRun: true,
+    });
+    await expect(actor().invoke({ operation: "watch", input })).resolves.toEqual({
+      ok: false,
+      status: 503,
+      body: { error: "gateway_unconfigured" },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says when Gmail refuses the watch the gateway allowed", async () => {
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ emailAddress: "mei@example.com", topicName: "projects/p/topics/gmail" }),
+      )
+      .mockResolvedValueOnce(Response.json({ error: { code: 403 } }, { status: 403 }));
+    rs.stubGlobal("fetch", fetch);
+    const result = await actor().invoke({
+      operation: "watch",
+      input: {
+        gatewayUrl: "https://google.gateway.test",
+        instanceToken: "instance-jwt",
+        depositUrl: "https://relay.test/h/mailbox.signature",
+        depositSecret: "s".repeat(64),
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      status: 403,
+      body: { error: "gmail_watch_refused" },
+    });
   });
 
   it("sends only generated MIME to the one send endpoint, with the approved sender", async () => {
