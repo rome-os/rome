@@ -253,7 +253,7 @@ describe("runDefer", () => {
 
   it("wakes the guardian's chat every day at a local time in their floating zone, until deleted", async () => {
     const createRoutine = rs.fn().mockResolvedValue({ routineId: "r-rep" });
-    const timezoneOf = rs.fn().mockResolvedValue("Asia/Shanghai");
+    const zoneOf = rs.fn().mockResolvedValue({ tzid: "Asia/Shanghai", floating: true });
     const result = await runDefer(
       {
         kind: "repeat",
@@ -261,7 +261,7 @@ describe("runDefer", () => {
         note: "Tell the guardian to drink water.",
         at: "11:00",
       },
-      { context: { ...baseContext, ownerKey: "guardian" }, createRoutine, timezoneOf },
+      { context: { ...baseContext, ownerKey: "guardian" }, createRoutine, zoneOf },
     );
 
     expect(result).toEqual({
@@ -288,7 +288,7 @@ describe("runDefer", () => {
 
   it("pins a repeating wake-up on weekdays to the zone named, or another owner's zone", async () => {
     const createRoutine = rs.fn().mockResolvedValue({ routineId: "r-rep" });
-    const timezoneOf = rs.fn().mockResolvedValue("Europe/Paris");
+    const zoneOf = rs.fn().mockResolvedValue({ tzid: "Europe/Paris", floating: false });
     await runDefer(
       {
         kind: "repeat",
@@ -298,11 +298,11 @@ describe("runDefer", () => {
         days: ["mon"],
         tzid: "Asia/Taipei",
       },
-      { context: baseContext, createRoutine, timezoneOf },
+      { context: baseContext, createRoutine, zoneOf },
     );
     await runDefer(
       { kind: "repeat", name: "Stretch", note: "Remind them to stretch.", at: "08:30" },
-      { context: { ...baseContext, ownerKey: "visitor:v1" }, createRoutine, timezoneOf },
+      { context: { ...baseContext, ownerKey: "visitor:v1" }, createRoutine, zoneOf },
     );
 
     expect(createRoutine.mock.calls[0][0].trigger).toEqual({
@@ -312,7 +312,7 @@ describe("runDefer", () => {
       localTime: "09:00",
       rrule: "FREQ=WEEKLY;BYDAY=MO",
     });
-    expect(timezoneOf).toHaveBeenCalledTimes(1);
+    expect(zoneOf).toHaveBeenCalledTimes(1);
     expect(createRoutine.mock.calls[1][0].trigger).toMatchObject({
       tzid: "Europe/Paris",
       tzMode: "fixed",

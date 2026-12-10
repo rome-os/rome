@@ -48,8 +48,9 @@ export interface RomeToolPortsDeps {
    * only a task chat of its own chat's owner. When absent, no check names one.
    */
   taskOwner?: (chatId: string) => Promise<string | null>;
-  /** The zone of owner `ownerKey`, which a repeating `defer` fires in. When absent, UTC. */
-  ownerTimezone?: (ownerKey: string | undefined) => Promise<string>;
+  /** The zone a repeating `defer` of owner `ownerKey` fires in, and whether it
+   *  follows the owner's zone. When absent, UTC. */
+  repeatZone?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
   /** The device kinds `connect_service` connects. When absent, none. */
   deviceKinds?: () => readonly DeviceKind[];
   /** How a device kind stands for a turn, on its asking device alone when it has one. */
@@ -146,10 +147,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
           // A check names only a task chat of the owner whose dashboard chat
           // schedules it. A chat on a connection is every member's, as its
           // task list is, so a check there names any task chat.
-          if (wakeUp.chatId) {
-            const owner = (await deps.taskOwner?.(wakeUp.chatId)) ?? null;
+          const taskChatId = wakeUp.kind === "repeat" ? undefined : wakeUp.chatId;
+          if (taskChatId) {
+            const owner = (await deps.taskOwner?.(taskChatId)) ?? null;
             if (owner === null || (ownerKey !== undefined && owner !== ownerKey)) {
-              throw new Error(`No task chat ${wakeUp.chatId}. Use chat_list to find it.`);
+              throw new Error(`No task chat ${taskChatId}. Use chat_list to find it.`);
             }
           }
           return runDefer(wakeUp, {
@@ -161,7 +163,7 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
               turnId: turn.turnId(),
               scheduledAt: new Date(),
             },
-            ...(deps.ownerTimezone ? { timezoneOf: deps.ownerTimezone } : {}),
+            ...(deps.repeatZone ? { zoneOf: deps.repeatZone } : {}),
             createRoutine: async (createArgs) => {
               const result = await actionEngine.run(
                 "system:create_routine",

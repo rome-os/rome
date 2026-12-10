@@ -1,20 +1,14 @@
 // Who writes in a task chat: only its own turns. A message anything else sends
 // there, such as a routine's, starts no turn, so the Concierge never hears of
-// it and the guardian never reads it (docs/architecture/concierge.md). A leaf
-// module, so the routine and action layers can ask without loading the
-// Concierge.
+// it and the guardian never reads it (docs/architecture/concierge.md). Both a
+// new routine and an app's send follow this rule; which chats are task chats
+// is asked of the caller.
 
 import type { ThreadContext } from "@rome-os/app-runtime";
-import { TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
 
 /** Why Rome refuses a message into a task chat, and what to do instead. */
 export const TASK_CHAT_SEND_REFUSAL =
   "Only a task chat's own turns write in it: a message sent there from a routine, an app or another chat starts no turn, so its Concierge never hears of it and the guardian never reads it. To tell the guardian something at a later time, the task chat says so in its answer and the Concierge sets it, with `defer` once or a task's schedule again and again. A task chat that comes back to its own work later uses `defer`.";
-
-/** Whether a dashboard chat is a task chat the Concierge started. */
-export function isTaskChat(chat: { triggerKind?: string | null } | null | undefined): boolean {
-  return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND;
-}
 
 /**
  * The dashboard chat a `system:send_message` call puts a message in, or null

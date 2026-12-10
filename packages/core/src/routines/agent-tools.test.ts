@@ -19,7 +19,7 @@ import {
   stopRoutineRun,
 } from "./agent-tools.js";
 import { TASK_CHAT_ROUTINE_ACTION_REFUSAL } from "./update.js";
-import { TASK_CHAT_SEND_REFUSAL } from "../webchat/task-chat-sends.js";
+import { TASK_CHAT_SEND_REFUSAL } from "./task-chat-sends.js";
 
 let testDb: TestDb;
 let routines: RoutinesRepository;

@@ -11,7 +11,7 @@ import type { Routine, Trigger } from "./types.js";
 import { resolveOneOffDate as resolveInZone } from "./schedule-trigger-provider.js";
 import { guardianAuth } from "../db/schema.js";
 import { createRoutine } from "./create.js";
-import { TASK_CHAT_SEND_REFUSAL } from "../webchat/task-chat-sends.js";
+import { TASK_CHAT_SEND_REFUSAL } from "./task-chat-sends.js";
 
 /** Run `fn` as if invoked by app `callerAppId` via its app-context runAction —
  * the runtime signal create_routine reads to attribute a routine's `managedBy`. */

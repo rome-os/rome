@@ -47,9 +47,10 @@ export interface DeferDeps {
    * declares the event, or confirm an undeclared event is known. Called
    * before the routine is created; on `ok: false` no routine is created.
    * Absent = no check. */
-  /** The zone a repeating wake-up of owner `ownerKey`'s chat fires in, when
-   *  it names none. Absent, the server's guardian zone, as UTC. */
-  timezoneOf?: (ownerKey: string | undefined) => Promise<string>;
+  /** The zone a repeating wake-up of owner `ownerKey`'s chat fires in when it
+   *  names none, and whether it follows the owner when their zone changes.
+   *  Absent, UTC, fixed. */
+  zoneOf?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
   prepareEventWait?: (
     eventName: string,
     filter: { field: string; equals: string }[],
@@ -219,11 +220,11 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "repeat") {
-    // The guardian's own floats with their zone, as their task schedules do.
-    // Another owner's stays in the zone they have now.
-    const owner = deps.context.ownerKey;
-    const floating = !parsed.tzid && (owner === undefined || owner === "guardian");
-    const tzid = parsed.tzid ?? (await deps.timezoneOf?.(owner)) ?? "UTC";
+    // A zone it names stays put; else it fires in the owner's zone.
+    const zone = parsed.tzid
+      ? { tzid: parsed.tzid, floating: false }
+      : ((await deps.zoneOf?.(deps.context.ownerKey)) ?? { tzid: "UTC", floating: false });
+    const { tzid, floating } = zone;
     const data = await deps.createRoutine({
       name: parsed.name,
       trigger: {

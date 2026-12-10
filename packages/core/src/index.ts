@@ -111,11 +111,11 @@ import type {
 } from "@rome-os/app-runtime";
 import { isSendRefused } from "@rome-os/app-runtime";
 import { conciergeChatGuard } from "./concierge/automated-input.js";
-import { isTaskChat, taskChatSendGuard } from "./webchat/task-chat-sends.js";
+import { taskChatSendGuard } from "./routines/task-chat-sends.js";
 import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
-import { CONCIERGE_AGENT_ID, isConciergeChat } from "./webchat/privacy.js";
+import { CONCIERGE_AGENT_ID, isConciergeChat, isTaskChat } from "./webchat/privacy.js";
 
 const log = createLogger("startup");
 
@@ -1642,8 +1642,12 @@ async function main() {
         sessionTools: (context) => buildConciergeTools(concierge, context),
         taskOwner: async (taskId) =>
           (await concierge.deps.tasks.repo.get(taskId))?.ownerKey ?? null,
-        // A repeating check fires in its owner's zone, as their task schedules do.
-        ownerTimezone: (ownerKey) => ownerTimezone(ownerKey ?? GUARDIAN_OWNER),
+        // A repeating check fires in its owner's zone, as their task schedules
+        // do: the guardian's follows their zone, another owner's stays put.
+        repeatZone: async (ownerKey) => {
+          const owner = ownerKey ?? GUARDIAN_OWNER;
+          return { tzid: await ownerTimezone(owner), floating: owner === GUARDIAN_OWNER };
+        },
         deviceKinds: () => deviceKinds(deviceConnectionsRepo.list()),
         guardianLanguage: async () => {
           const stored = await settingsRepo.get(GUARDIAN_LANGUAGE_SETTING_KEY);

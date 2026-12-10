@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { routines } from "../../db/schema.js";
 import { publicRoutineRow } from "../../db/repositories/routines.js";
 import { ownerOfChat } from "../../webchat/owner.js";
-import { isTaskChat } from "../../webchat/task-chat-sends.js";
+import { isTaskChat } from "../../webchat/privacy.js";
 import { resolveOneOffDate } from "../../routines/schedule-trigger-provider.js";
 import { resolveGuardianTimezone } from "../../instance/timezone.js";
 import type { ApiDeps } from "../deps.js";

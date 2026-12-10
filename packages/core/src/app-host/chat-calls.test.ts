@@ -5,12 +5,8 @@ import { conciergeChatGuard } from "../concierge/automated-input.js";
 import { createTestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import { webchatChannel } from "../webchat/dashboard-account.js";
-import { isConciergeChat, TASK_CHAT_TRIGGER_KIND } from "../webchat/privacy.js";
-import {
-  isTaskChat,
-  TASK_CHAT_SEND_REFUSAL,
-  taskChatSendGuard,
-} from "../webchat/task-chat-sends.js";
+import { isConciergeChat, isTaskChat, TASK_CHAT_TRIGGER_KIND } from "../webchat/privacy.js";
+import { TASK_CHAT_SEND_REFUSAL, taskChatSendGuard } from "../routines/task-chat-sends.js";
 
 function makeCalls(overrides: Partial<ChatWorkerCallsDeps> = {}) {
   return chatWorkerCalls({
