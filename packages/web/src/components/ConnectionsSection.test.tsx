@@ -183,6 +183,11 @@ const namesIn = (region: HTMLElement) =>
       .map((button) => button.getAttribute("aria-label")),
   );
 
+/** Opens More services under Add, where the Composio services wait. */
+async function openMoreServices() {
+  fireEvent.click(await screen.findByRole("button", { name: "More services" }));
+}
+
 describe("Connection app access visibility", () => {
   it("keeps app access off the connections list even with a configured bot", () => {
     const view = renderSection([
@@ -650,18 +655,22 @@ describe("ConnectionsSection — Telegram fold card status", () => {
 });
 
 describe("ConnectionsSection — Composio account", () => {
-  it("shows no Composio card until the CLI is installed", () => {
+  it("shows no Composio card or More services until the CLI is installed", () => {
     // composio null (default) — the broker card is absent.
     renderSection();
     expect(screen.queryByText("Composio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
   });
 
-  it("offers a Composio sign-in under Add while signed out", async () => {
+  it("offers the Composio sign-in in More services while signed out", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    await screen.findByLabelText("Search connections");
     // The sign-in stands in for the signed-out account card, even before any
     // Composio service is listed.
+    await openMoreServices();
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
+    expect(
+      within(addList()).getByText("These connect through Composio. Sign in first."),
+    ).toBeTruthy();
     expect(within(addList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
@@ -675,10 +684,15 @@ describe("ConnectionsSection — Composio account", () => {
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
 
-  it("lists the Composio account under Connected when signed in", async () => {
+  it("opens the signed-in Composio account from More services, not from a card", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: true }));
-    await screen.findByLabelText("Search connections");
-    fireEvent.click(within(connectedList()).getByRole("button", { name: "Open Composio" }));
+    await openMoreServices();
+    expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
+    expect(
+      within(addList()).getByText("These connect through your Composio account."),
+    ).toBeTruthy();
+    fireEvent.click(within(addList()).getByRole("button", { name: "Manage" }));
     // Connected card: the ✓ enablement bullet and a Disconnect action, no ceremony.
     expect(
       screen.getByText("Act through the third-party apps you connect via Composio"),
@@ -688,7 +702,8 @@ describe("ConnectionsSection — Composio account", () => {
 
   it("the Composio sign-in opens the connect ceremony", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    await openMoreServices();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(within(screen.getByRole("dialog")).getByText("Connect")).toBeTruthy();
   });
 });
@@ -969,6 +984,7 @@ describe("ConnectionsSection — Composio services", () => {
 
   it("lists connected Composio services under Connected and the rest under Add", async () => {
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
     expect(namesIn(addList())).toEqual(["Connect Linear"]);
     const gmail = within(connectedList()).getByRole("button", { name: "Open Gmail" });
@@ -1000,6 +1016,7 @@ describe("ConnectionsSection — Composio services", () => {
   it("moves a Composio card to Connected after connecting during a name search", async () => {
     const open = rs.spyOn(window, "open").mockReturnValue(null);
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "linear" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
@@ -1029,6 +1046,7 @@ describe("ConnectionsSection — Composio services", () => {
       return fetch(input, init);
     });
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     const row = await screen.findByRole("button", { name: "Connect Linear" });
     fireEvent.click(row);
     expect(row.hasAttribute("disabled")).toBe(true);
@@ -1037,7 +1055,7 @@ describe("ConnectionsSection — Composio services", () => {
     await waitFor(() => expect(row.hasAttribute("disabled")).toBe(false));
   });
 
-  it("lists connected Composio services beside Rome's own without route labels, broken ones leading", async () => {
+  it("lists connected Composio services beside Rome's own, broken ones leading, and no Composio account card", async () => {
     renderSection([oauth("github", "authorized")], signedIn());
     await screen.findByRole("button", { name: "Open Gmail" });
     const names = (group: HTMLElement) =>
@@ -1047,7 +1065,7 @@ describe("ConnectionsSection — Composio services", () => {
     // A broken Composio service needs attention like a broken Rome one, and
     // the bridged GitHub account never shows as a Composio row.
     expect(names(attentionList())).toEqual(["Open Notion"]);
-    expect(names(connectedList())).toEqual(["Open GitHub", "Open Composio", "Open Gmail"]);
+    expect(names(connectedList())).toEqual(["Open GitHub", "Open Gmail"]);
     const notion = within(attentionList()).getByRole("button", { name: "Open Notion" });
     expect(within(attentionList()).queryByText("via Composio")).toBeNull();
     expect(within(notion).getByText("Broken")).toBeTruthy();
@@ -1062,9 +1080,11 @@ describe("ConnectionsSection — Composio services", () => {
   it("offers the rest under Add, and starts a connect in a new tab", async () => {
     const open = rs.spyOn(window, "open").mockReturnValue(null);
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
     const group = addList();
-    expect(within(group).queryByText("Sign in to Composio to connect these services.")).toBeNull();
+    expect(within(group).getByText("These connect through your Composio account.")).toBeTruthy();
+    expect(within(group).queryByRole("button", { name: "Sign in" })).toBeNull();
     fireEvent.click(within(group).getByRole("button", { name: "Connect Linear" }));
     await waitFor(() =>
       expect(open).toHaveBeenCalledWith(
@@ -1078,16 +1098,32 @@ describe("ConnectionsSection — Composio services", () => {
 
   it("asks for a Composio sign-in first, and lists no connected services while signed out", async () => {
     renderSection([oauth("github", "authorized")], signedOut());
-    await screen.findByLabelText("Search connections");
+    await openMoreServices();
     const group = addList();
-    expect(within(group).getByText("Sign in to Composio to connect these services.")).toBeTruthy();
-    const gmail = await within(group).findByRole("button", { name: "Connect Gmail" });
-    expect(gmail.hasAttribute("disabled")).toBe(true);
+    expect(within(group).getByText("These connect through Composio. Sign in first.")).toBeTruthy();
+    // Signed out, a service only shows its name: the sign-in is the one action.
+    expect(await within(group).findByText("Gmail")).toBeTruthy();
+    expect(within(group).queryByRole("button", { name: "Connect Gmail" })).toBeNull();
     // The banner stands in for the signed-out Composio account row.
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
     expect(calls.some((call) => call.url === "/api/apps/connector/connectors")).toBe(false);
     fireEvent.click(within(group).getByRole("button", { name: "Sign in" }));
     expect(within(screen.getByRole("dialog")).getByText("Connect")).toBeTruthy();
+  });
+
+  it("keeps More services closed until opened, and shows a search's matches in it", async () => {
+    renderSection([oauth("github", "authorized")], signedIn());
+    const more = await screen.findByRole("button", { name: "More services" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByRole("button", { name: "Connect Linear" })).toBeTruthy();
+    fireEvent.click(more);
+    expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "lin" } });
+    expect(within(addList()).getByRole("button", { name: "Connect Linear" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
   });
 
   it("disconnects a connected service only after confirming", async () => {
@@ -1113,6 +1149,7 @@ describe("ConnectionsSection — Composio services", () => {
 
   it("finds a Composio service by what it does", async () => {
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
     fireEvent.change(screen.getByLabelText("Search connections"), {
       target: { value: "issues" },
@@ -1149,6 +1186,7 @@ describe("ConnectionsSection — Composio services", () => {
     const open = rs.spyOn(window, "open").mockReturnValue(null);
     rs.mocked(toast).mockClear();
     renderSection([oauth("github", "authorized")], signedIn());
+    await openMoreServices();
     fireEvent.click(await screen.findByRole("button", { name: "Connect Linear" }));
     await waitFor(() => expect(toast).toHaveBeenCalled());
     const options = rs.mocked(toast).mock.calls[0]?.[1] as {
@@ -1258,6 +1296,7 @@ describe("ConnectionsSection — Composio services", () => {
     // Connected Gmail must not show as one to connect while its account loads.
     expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
     release();
+    await openMoreServices();
     expect(await screen.findByRole("button", { name: "Connect Linear" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
   });
