@@ -3,7 +3,17 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { existsSync } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -232,6 +242,21 @@ async function fixture(computerUse = false) {
     previous?.close(1012);
     await until(() => online.has(deviceA) && online.get(deviceA) !== previous);
   };
+  const setPermission = async (permission: "execution" | "computer-use", mode: "on" | "off") => {
+    const previous = online.get(deviceA);
+    const command = spawnCli(
+      [permission, mode],
+      join(root, "host-a"),
+      root,
+      undefined,
+      helper?.preload,
+      {
+        ROME_NODE_COMPUTER_USE_HELPER: helper?.appPath,
+      },
+    );
+    expect(await command.exited).toBe(0);
+    await until(() => online.has(deviceA) && online.get(deviceA) !== previous);
+  };
   const revoke = () => online.get(deviceA)?.close(4001);
   return {
     root,
@@ -241,6 +266,8 @@ async function fixture(computerUse = false) {
     cli,
     caller,
     reconnect,
+    hostSocket: () => online.get(deviceA),
+    setPermission,
     revoke,
     firstHost: firstHost!,
     binaryFrames: () => binaryFrames,
@@ -597,6 +624,83 @@ it.skipIf(process.platform === "win32")(
   },
   30_000,
 );
+
+it.skipIf(process.platform === "win32")(
+  "keeps the host connected during helper updates",
+  async () => {
+    const f = await fixture(true);
+    const originalSocket = f.hostSocket();
+    const helper = join(f.root, "Rome Computer Use.app");
+    await rename(helper, join(f.root, "updating.app"));
+
+    const info = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    expect(JSON.parse(info.stdout.toString())).toMatchObject({
+      result: { actions: expect.arrayContaining(["exec"]) },
+    });
+    expect(f.hostSocket()).toBe(originalSocket);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "restores window-only mode when the helper returns",
+  async () => {
+    const f = await fixture(true);
+    const helper = join(f.root, "Rome Computer Use.app");
+    const updating = join(f.root, "updating.app");
+    await f.setPermission("computer-use", "off");
+    await f.setPermission("computer-use", "on");
+    await rename(helper, updating);
+    await f.setPermission("execution", "off");
+
+    const limitedSocket = f.hostSocket();
+    const limited = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    expect(JSON.parse(limited.stdout.toString())).toMatchObject({ result: { actions: [] } });
+
+    await rename(updating, helper);
+    await expect
+      .poll(() => f.hostSocket() ?? limitedSocket, { timeout: 2_500 })
+      .not.toBe(limitedSocket);
+    const restored = await f.cli(["device", "run", f.deviceA, "system.info"]);
+    const { actions } = JSON.parse(restored.stdout.toString()).result;
+    expect(actions).toContain("computer.windows");
+    expect(actions).not.toContain("exec");
+  },
+);
+
+it.skipIf(process.platform === "win32")("preserves legacy off with split permissions", async () => {
+  const f = await fixture(true);
+  async function request(action: string) {
+    const result = await f.cli(["device", "run", f.deviceA, action]);
+    return JSON.parse(result.stdout.toString());
+  }
+
+  await writePrivateJson(join(f.root, "host-a", "web-config.json"), { executionEnabled: true });
+  await f.setPermission("execution", "off");
+  expect(await request("system.info")).toMatchObject({ result: { actions: [] } });
+
+  await f.setPermission("execution", "on");
+  const executionOnly = (await request("system.info")).result;
+  expect(executionOnly.actions).toContain("exec");
+  expect(executionOnly.actions).not.toContain("computer.windows");
+  expect(executionOnly).toHaveProperty("transferVersion");
+  expect(await request("computer.windows")).toMatchObject({
+    error: { code: "computer_use_off" },
+  });
+
+  await f.setPermission("computer-use", "on");
+  await f.setPermission("execution", "off");
+  const windowOnly = (await request("system.info")).result;
+  expect(windowOnly.actions).toContain("computer.windows");
+  expect(windowOnly.actions).not.toContain("exec");
+  expect(windowOnly).not.toHaveProperty("transferVersion");
+  expect(await request("fs.list")).toMatchObject({
+    error: { message: expect.stringContaining("Remote execution is turned off") },
+  });
+  expect(await request("computer.windows")).toMatchObject({ ok: true });
+
+  await f.setPermission("computer-use", "off");
+  expect(await request("system.info")).toMatchObject({ result: { actions: [] } });
+});
 
 describe("binary transfers through Gateway frames", () => {
   it("pushes and pulls a multi-chunk file with fs streams and replaces existing files", async () => {

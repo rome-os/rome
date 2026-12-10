@@ -14,6 +14,12 @@ export const COMPUTER_USE_OFF = actionError(
   "Computer use is turned off on this Mac, so it did not run the request.",
 );
 
+// Keep the refusal code stable for existing Node callers.
+export const REMOTE_EXECUTION_OFF = actionError(
+  "computer_use_off",
+  "Remote execution is turned off on this Rome Node, so it did not run the request.",
+);
+
 const empty = new Uint8Array();
 
 /**
@@ -25,6 +31,7 @@ export function createLimitedResponder(
   name: string,
   send: (message: OutboundEnvelope) => boolean,
   sendFrame: (frame: Frame) => boolean = () => false,
+  executionOff = COMPUTER_USE_OFF,
 ) {
   const info = (): ActionResponse => ({
     type: "response",
@@ -38,8 +45,12 @@ export function createLimitedResponder(
       frameVersion: 1,
     },
   });
-  const answer = (action: string): ActionResponse =>
-    action === "system.info" ? info() : classifyComputerResponse(action, COMPUTER_USE_OFF);
+  const answer = (action: string): ActionResponse => {
+    if (action === "system.info") return info();
+    return action.startsWith("computer.")
+      ? classifyComputerResponse(action, COMPUTER_USE_OFF)
+      : executionOff;
+  };
   return {
     receive(message: InboundEnvelope): void {
       const request = message.payload;
@@ -61,8 +72,8 @@ export function createLimitedResponder(
         response = {
           type: "transfer",
           kind: "abort",
-          code: "computer_use_off",
-          message: COMPUTER_USE_OFF.error.message,
+          code: executionOff.error.code,
+          message: executionOff.error.message,
         };
       } else if (request.type === "request" && typeof request.action === "string") {
         response = answer(request.action);

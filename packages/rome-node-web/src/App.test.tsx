@@ -58,6 +58,12 @@ async function selectLanguage(triggerName: string, optionName: string) {
   fireEvent.click(item);
 }
 
+async function openNodeActions() {
+  const trigger = await screen.findByRole("button", { name: "Node actions" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  return screen.findByRole("menu");
+}
+
 describe("Rome Node Web UI", () => {
   const originalFetch = globalThis.fetch;
 
@@ -119,7 +125,7 @@ describe("Rome Node Web UI", () => {
     expect(screen.getByRole("button", { name: "Lock UI" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Switch language" })).toBeTruthy();
     expect(screen.getAllByText("Online")).toHaveLength(1);
-    expect(screen.getByText("Password set")).toBeTruthy();
+    expect(screen.queryByText("Web UI password needed")).toBeNull();
   });
 
   it("allows setting a custom password from local passwordless mode", async () => {
@@ -143,18 +149,19 @@ describe("Rome Node Web UI", () => {
 
     render(<App />);
 
-    expect(await screen.findByText("Local passwordless")).toBeTruthy();
+    expect(await screen.findByText("Web UI password needed")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Lock UI" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Set password" }));
+    await openNodeActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Set password…" }));
     fireEvent.change(screen.getByLabelText("New password"), { target: { value: "custom-pass-1" } });
     fireEvent.change(screen.getByLabelText("Confirm password"), {
       target: { value: "custom-pass-1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save password" }));
 
-    expect(await screen.findByText("Password set")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Lock UI" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Lock UI" })).toBeTruthy();
+    expect(screen.queryByText("Web UI password needed")).toBeNull();
   });
 
   it("starts OAuth2 Device Code authorization and shows user code + verification link", async () => {
@@ -194,7 +201,8 @@ describe("Rome Node Web UI", () => {
   });
 
   it("lets a remote session turn execution off and shows how to turn it back on locally", async () => {
-    let snapshot = makeSnapshot({ configured: true, phase: "online" });
+    localStorage.setItem("rome-node-locale", "zh-CN");
+    let snapshot = makeSnapshot({ configured: true, phase: "online", computerUseEnabled: null });
     const writes: boolean[] = [];
     globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/auth/session")
@@ -207,15 +215,38 @@ describe("Rome Node Web UI", () => {
       return jsonResponse(snapshot);
     }) as typeof fetch;
     render(<App />);
-    const toggle = await screen.findByRole("switch", { name: "Allow remote execution" });
+    const toggle = await screen.findByRole("switch", { name: "允许远程执行" });
+    expect(screen.getAllByRole("switch")).toEqual([toggle]);
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(toggle.hasAttribute("disabled")).toBe(false);
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
     expect(toggle.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/拒绝远程命令和文件操作/)).toBeTruthy();
     expect(screen.getByText(/rome-node execution on/)).toBeTruthy();
     fireEvent.click(toggle);
     expect(writes).toEqual([false]);
+  });
+
+  it("shows separate switches when the host supports Computer Use", async () => {
+    let snapshot = makeSnapshot({ configured: true, phase: "online", computerUseEnabled: false });
+    globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/auth/session") {
+        return jsonResponse({ authenticated: true, authRequired: false, canEnableExecution: true });
+      }
+      if (String(input) === "/api/host/computer-use") {
+        snapshot = { ...snapshot, computerUseEnabled: JSON.parse(String(init?.body)).enabled };
+      }
+      return jsonResponse(snapshot);
+    }) as typeof fetch;
+
+    render(<App />);
+    const computerUse = await screen.findByRole("switch", { name: "Allow Computer Use" });
+    const execution = screen.getByRole("switch", { name: "Allow remote execution" });
+    expect(computerUse.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(computerUse);
+    await waitFor(() => expect(computerUse.getAttribute("aria-checked")).toBe("true"));
+    expect(execution.getAttribute("aria-checked")).toBe("true");
   });
 
   it("toggles execution and links configured nodes to Rome Cloud for full activity logs", async () => {
@@ -268,6 +299,50 @@ describe("Rome Node Web UI", () => {
     expect(cloudLink.getAttribute("href")).toBe("https://rome.ai/dashboard");
   });
 
+  it("disconnects, connects, and asks before clearing credentials from Node actions", async () => {
+    let snapshot = makeSnapshot({ configured: true, phase: "online", deviceId: "dev_123" });
+    const actions: string[] = [];
+    globalThis.fetch = rstest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/auth/session") {
+        return jsonResponse({ authRequired: true, authenticated: true, passwordSource: "file" });
+      }
+      if (init?.method === "POST") {
+        actions.push(url);
+        if (url === "/api/host/disconnect") snapshot = { ...snapshot, phase: "disconnected" };
+        if (url === "/api/host/connect") snapshot = { ...snapshot, phase: "online" };
+        if (url === "/api/host/credentials/clear") snapshot = makeSnapshot();
+      }
+      return jsonResponse(snapshot);
+    }) as typeof fetch;
+
+    render(<App />);
+    expect(await screen.findByText("Online")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset credential…" })).toBeNull();
+
+    await openNodeActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Disconnect" }));
+    expect(await screen.findByText("Disconnected")).toBeTruthy();
+    await openNodeActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Connect" }));
+    expect(await screen.findByText("Online")).toBeTruthy();
+
+    await openNodeActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reset credential…" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Reset local device credential?" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(actions).toEqual(["/api/host/disconnect", "/api/host/connect"]);
+
+    await openNodeActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reset credential…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset credential" }));
+    expect(await screen.findByRole("button", { name: "Authorize device" })).toBeTruthy();
+    expect(actions.at(-1)).toBe("/api/host/credentials/clear");
+  });
+
   it("shows the setup countdown, validates passwords, and unlocks without offering password removal", async () => {
     const snapshot = makeSnapshot();
 
@@ -300,9 +375,9 @@ describe("Rome Node Web UI", () => {
     expect(screen.getByRole("alert").textContent).toBe("Password must be at least 6 characters.");
     submitSetup();
 
-    expect(await screen.findByText("Password set")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Change password" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove password" })).toBeNull();
+    await openNodeActions();
+    expect(screen.getByRole("menuitem", { name: "Change password…" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Remove password…" })).toBeNull();
   });
 
   it("shows the locked state on arrival and reopens setup when the server reports a new window", async () => {

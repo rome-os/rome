@@ -626,7 +626,9 @@ describe("fs.mkdir", () => {
 });
 
 describe("audit log", () => {
-  async function auditedExecutor(options: { failStarts?: boolean; secrets?: string[] } = {}) {
+  async function auditedExecutor(
+    options: { failStarts?: boolean; secrets?: string[]; computerUseEnabled?: boolean } = {},
+  ) {
     const dir = await mkdtemp(join(tmpdir(), "rome-node-executor-audit-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const audit = await AuditStore.open({
@@ -656,6 +658,8 @@ describe("audit log", () => {
         frames.push(frame);
         return true;
       },
+      undefined,
+      { computerUseEnabled: options.computerUseEnabled },
     );
     cleanups.push(async () => executor.disconnect());
     const json = (id: string, action: string, args: unknown = {}) =>
@@ -671,6 +675,16 @@ describe("audit log", () => {
     return { dir, audit, executor, replies, frames, json, frame, requests };
   }
   const node = (code: string) => ({ command: process.execPath, args: ["-e", code] });
+
+  it("records refused known window actions under their own names", async () => {
+    const { json, replies, requests } = await auditedExecutor({ computerUseEnabled: false });
+    await json("known", "computer.windows");
+    await json("unknown", "computer.unknown");
+    expect(replies[0].payload).toMatchObject({ ok: false, error: { code: "computer_use_off" } });
+    const actions = requests().map((request) => request.action);
+    expect(actions).toContain("computer.windows");
+    expect(actions).toContain("computer.unsupported");
+  });
 
   it("refuses to run anything it cannot record, and system.info says why", async () => {
     const { dir, json, replies, executor, frame, frames, requests } = await auditedExecutor({

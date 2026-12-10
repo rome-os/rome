@@ -153,7 +153,7 @@ volumes:
 
 To change the Web UI password, update `ROME_NODE_UI_PASSWORD` and recreate the container.
 
-When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local access stays passwordless until you set a password.
+When running `rome-node web` directly on a loopback bind (`127.0.0.1`), local access stays passwordless until you set a password. Choose **Set password** in the **Node actions** menu in **Host status** to set one.
 
 If you run `rome-node web` on a non-loopback address without a password, anyone
 who can reach an allowed host can claim the first password during the 10-minute
@@ -170,13 +170,13 @@ If a container bridge presents a non-loopback peer, run `docker compose exec rom
 After approval, the container connects to the account Gateway and appears on
 **Settings → Devices** and in `rome-node device`. From the Web UI you can:
 
-- Connect or disconnect without removing the stored credential.
-- View **Allow remote execution** and turn it off from any authenticated Web session. To turn it on, use a loopback Web session on the machine running Rome Node or run `rome-node execution on` there.
+- Connect or disconnect from **Node actions** while keeping the stored credential.
+- View **Allow remote execution** in **Host status** and turn it off from any authenticated Web session. To turn it on, use a loopback Web session on the machine running Rome Node or run `rome-node execution on` there.
 - Inspect the local **Audit log** (`/log`) directly in the Web UI —
   including the 24-hour activity chart, status filters, command/folder search,
   request metadata, and bounded `stdin`/`stdout`/`stderr`/file previews — or
   jump to Rome **Settings → Devices** (or run `rome-node audit` inside the container).
-- Clear the local credential to re-authorize under another identity.
+- Choose **Reset credential** from **Node actions** to re-authorize under another identity.
 
 Recreating the container with the same volume keeps the device identity and
 audit log. The container reconnects without another approval. If the device is
@@ -191,7 +191,8 @@ command: ["connect", "--device-code", "--name", "My Container"]
 ```
 
 Both `rome-node connect` and the Web UI host read the device switch from `web-config.json` on the shared volume.
-Turning it off stops active work. While off, the host answers `system.info` with an empty action list and refuses other actions with `computer_use_off`.
+The Linux container offers remote execution for commands and files. Computer Use requires a macOS host with the signed helper.
+Turning remote execution off stops active work. While off, the host answers `system.info` with an empty action list and refuses other actions with `computer_use_off`.
 Turning it on restores service without a restart.
 Run `rome-node execution` to read the switch and `rome-node execution off` to turn it off. An unreadable file or invalid switch value disables remote execution. Run `rome-node execution on` to repair the saved switch and allow remote execution.
 
@@ -1196,6 +1197,18 @@ it from the optional platform package. Both hosts stage the shared copy at
 `~/.rome-computer-use/Rome Computer Use.app`. The first window call starts
 the per-user helper on demand. It exits when idle.
 
+With the helper installed on a Mac, the Rome Node Web UI shows **Allow remote
+execution** for commands and files and **Allow Computer Use** for window actions.
+Read or change the window switch with `rome-node computer-use [on|off]`.
+The CLI can turn Computer Use off while the helper is unavailable.
+An authenticated Web session can turn either switch off. To turn a switch on,
+use a loopback Web session or the CLI on the Mac. Each switch keeps its own
+value. If the config has no `computerUseEnabled` field, Computer Use follows
+`executionEnabled` until a switch change saves a separate value. If that
+first change turns off remote execution, it also turns off Computer Use.
+Changing either switch reconnects the node and ends work on the departing
+connection. With both switches off, the node stays connected in limited mode.
+
 In Rome Desktop, choose **Set Up Permissions…** from **Computer Use** in the
 tray menu to open the same guide. Use **Accessibility Settings…** or **Screen
 Recording Settings…** to start at a specific pane. For the CLI, pass
@@ -1237,7 +1250,8 @@ The CLI daemon waits up to 60 seconds for an action response. Timeout and connec
 return `unknown_outcome`. The remote program may have started or completed.
 A local timeout does not cancel it. Never automatically repeat an operation after
 an unknown outcome. The protocol has no offline queue or automatic replay.
-To keep remote execution and window control off, turn off the device switch on the Mac.
+To stop remote execution and window control in the Mac app, turn off its device
+switch. In Rome Node, turn off both **Allow remote execution** and **Allow Computer Use**.
 
 On connection loss, revocation, supersession, or shutdown, the executor stops
 the programs it started. On POSIX, it sends each program's process group

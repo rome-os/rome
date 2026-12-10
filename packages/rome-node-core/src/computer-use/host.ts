@@ -100,6 +100,7 @@ export type EnsureComputerUseHelper = (options?: { force?: boolean }) => Promise
 
 export interface HelperOptions {
   executionEnabled?: () => boolean;
+  computerUseEnabled?: boolean;
   computerUseLocale?: () => string | undefined;
   ensureHelper?: EnsureComputerUseHelper;
   helperAvailable?: () => boolean;
@@ -353,9 +354,11 @@ export class ComputerUseHost {
   } satisfies Record<keyof typeof COMPUTER_USE_USAGE, Operation>;
 
   async info() {
+    const enabled = this.deps.computerUseEnabled !== false;
     let optedIn = this.isOptedIn();
-    let presentPath = this.installedHelperPath();
+    let presentPath = enabled ? this.installedHelperPath() : undefined;
     if (
+      enabled &&
       optedIn &&
       !(presentPath && this.permissionCache.peek(presentPath, HELPER_PERMISSION_TTL_MS))
     ) {
@@ -378,7 +381,8 @@ export class ComputerUseHost {
     }
     const live = this.helper?.access.status === "authorized" && !this.helper.bridge.closed;
     const installed =
-      Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live);
+      enabled &&
+      (Boolean(presentPath || this.deps.helperAvailable?.()) || (!this.deps.ensureHelper && live));
     const permitted = presentPath ? this.permissionCache.peek(presentPath)?.result : undefined;
     const state = !installed
       ? "off"
@@ -396,7 +400,7 @@ export class ComputerUseHost {
         state,
         optedIn,
         personal: true,
-        actions: Object.keys(this.operations),
+        actions: enabled ? Object.keys(this.operations) : [],
         ...(installed ? { guide: COMPUTER_USE_GUIDE } : {}),
       },
       actions: installed ? Object.keys(this.operations) : [],

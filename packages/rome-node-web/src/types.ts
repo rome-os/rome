@@ -96,6 +96,7 @@ export interface HostSnapshot {
   since: number;
   configured: boolean;
   executionEnabled: boolean;
+  computerUseEnabled?: boolean | null;
   autoConnect: boolean;
   cloudUrl: string;
   deviceName: string;
@@ -124,7 +125,7 @@ export interface AuthSession {
   authenticated: boolean;
   passwordSource: PasswordSource;
   canRemovePassword?: boolean;
-  /** Whether this session can turn remote execution on. */
+  /** Whether this session can turn remote execution or Computer Use on. */
   canEnableExecution?: boolean;
   setup?: AuthSetupWindow;
 }

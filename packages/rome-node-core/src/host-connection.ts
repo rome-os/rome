@@ -5,7 +5,7 @@ import { connectGateway } from "./client.js";
 import { createNodeSocket } from "./socket.js";
 import type { DeviceSession } from "./login.js";
 import type { CredentialStore } from "./storage.js";
-import { createLimitedResponder } from "./limited.js";
+import { createLimitedResponder, REMOTE_EXECUTION_OFF } from "./limited.js";
 import type { Frame } from "./frame.js";
 import type { HostAudit } from "./executor.js";
 import {
@@ -35,6 +35,8 @@ export interface HostConnectionOptions {
   onEvent?(event: HostEvent): void;
   /** Read before dispatching each envelope or frame. False routes it to the limited responder. */
   executionEnabled?(): boolean;
+  /** When set, commands and files have their own switch on this host. */
+  remoteExecutionEnabled?: boolean;
   /**
    * Rome Cloud asked this computer to show a notification. Without a handler, as in the
    * `rome-node` CLI, it is dropped.
@@ -123,7 +125,12 @@ export async function runHostConnection(
     const send = (message: OutboundEnvelope): boolean => connection.send(message);
     const sendFrame = (frame: Frame): boolean => connection.sendFrame(frame);
     const executor = responder(active, send, sendFrame, [active.token]);
-    const limited = createLimitedResponder(active.name, send, sendFrame);
+    const limited = createLimitedResponder(
+      active.name,
+      send,
+      sendFrame,
+      options.remoteExecutionEnabled === undefined ? undefined : REMOTE_EXECUTION_OFF,
+    );
     const currentResponder = () => (options.executionEnabled?.() === false ? limited : executor);
     let finished = false;
     const finish = (error?: Error) => {

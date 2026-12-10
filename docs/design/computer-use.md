@@ -15,7 +15,7 @@
 | Session | Access to one bound window until release, expiry or the helper's exit. |
 | Observation | The window's accessibility text, one line per element, with an optional screenshot. |
 | Covering window | A window of another process, a system dialog included, that lies above the session's window and overlaps it. Not yet true. |
-| Device switch | The Mac app's **Computer use** setting, the host Web UI's **Allow remote execution** setting or `rome-node execution`. |
+| Device switch | The Mac app's **Computer use** setting or Rome Node's **Allow Computer Use** setting (`rome-node computer-use`). Rome Node has a separate **Allow remote execution** setting (`rome-node execution`) for commands and files. |
 | macOS permissions | Accessibility and Screen Recording grants for the helper. |
 | Stop Sharing | The macOS control that stops the helper's captures and hides the indicator. Calls and sessions go on. |
 
@@ -25,7 +25,7 @@
 - **The host runs calls one at a time.** Another call cannot insert a step between two steps of the same act. A window call has 45 seconds from arrival at the host. Writing the audit record, waiting for earlier calls, starting the helper, checking permissions and waiting for the window worker all count. If the audit write takes the full 45 seconds, the host answers `request_timeout` and skips the window call. For a list, bind, unbind or observation, the host reserves three seconds for execution when setting the helper queue deadline. If the worker is still busy, the helper answers `queue_timeout` and the sessions stay open.
 - **Background idle release does not hold the host queue.** It uses a 60-second deadline and leaves the host queue once sent so it does not stall other calls. Binding the same window, or any window at the host limit, waits for that release within its 45-second deadline.
 - **The capture only shows the indicator.** Reading the accessibility tree, sending input, screenshots, waiting for the window to settle and occlusion checks never read the capture's frames and never stop when it ends. Each session keeps its own capture running until the session ends or a capture end stops it. A call on a session whose capture stopped starts it again first, so the indicator shows while the call runs. Tests cover calls that go on after a capture end. The effect on the visible macOS indicator still needs a real Mac check. Partly checked.
-- **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart, ends active window sessions and signals active remote command process groups. While it is off, the host blocks remote window control and remote execution until the person turns it on.
+- **Only the person at the Mac can turn the device switch on.** Turning it off takes effect without a restart and ends active window sessions. In the Mac app it also blocks commands and files. In Rome Node, the separate switches decide which actions the host accepts after it reconnects. See [Rome Node](../rome-node.md#screen-control-on-macos).
 - **The helper excludes protected apps.** These include Rome, its helper, iPhone Mirroring, System Settings, Keychain Access, known password managers, system security prompts and known terminals. Binding a floating window of a protected app also gives `blocked`. Browsers are ordinary apps. A protected app's covering window shows without a title or tree and refuses input. Not yet true.
 
 ## Behavior at the edges
@@ -79,7 +79,7 @@
 ### Accepted limits
 
 - **Any program running as the same macOS user can drive the helper.** Its reach includes every accessible window outside the blocked list, even while the device switch is off. Revoking macOS permissions stops all local callers.
-- **Any caller of the Mac can use Computer Use while the device switch is on.** That reach includes window calls and local programs started through remote execution.
+- **Any caller of the Mac can send window actions while the device switch is on.** A caller with remote execution can also start programs as the local user. The Rome Node window switch only controls window actions sent through the device connection.
 - **Turning off the device switch does not stop detached local processes.** Signaling a remote command's process group stops ordinary background tasks, not a same-user process that detached into its own session or persisted through `launchd`.
 - **Any caller with a session ID can use that session.** One chat can use or unbind a session that another chat opened.
 - **A screenshot can remain in the agent's files and trace.** It has the same lifetime as other tool output.
