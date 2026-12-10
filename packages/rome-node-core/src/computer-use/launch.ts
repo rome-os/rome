@@ -29,10 +29,7 @@ export function helperAvailable(path: string | undefined): path is string {
   }
 }
 
-async function untilAbort<T>(
-  runOperation: () => T | Promise<T>,
-  signal: AbortSignal,
-): Promise<T> {
+async function untilAbort<T>(runOperation: () => T | Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   let abort!: () => void;
   const stopped = new Promise<never>((_, reject) => {
