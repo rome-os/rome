@@ -1655,7 +1655,7 @@ async function openSession(
     get sessionId() {
       return refs.sessionId;
     },
-    isSubagent: opts.isSubagent === true || init.isSubagent === true,
+    isSubagent: opts.isSubagent === true,
     // Read on every call, so a grant or a revoke applies from the next turn
     // in the same session. An agent whose definition omits its actions, or
     // that the catalog no longer holds, may call none: never the list it
