@@ -31,11 +31,12 @@ export function isLineFrame(frame: { headers: Record<string, string>; path: stri
 }
 
 /** Hands a LINE call to the connection whose account it is for, answering an
- *  HTTP status the drain acts on. */
+ *  HTTP status the drain acts on. Null when no running LINE connection takes
+ *  it, so the call goes on to the app that takes the mailbox's other calls. */
 export async function deliverLineFrame(
   registry: Pick<ConnectionRegistry, "all" | "ingest">,
   frame: { headers: Record<string, string>; body: Uint8Array | null },
-): Promise<{ status: number }> {
+): Promise<{ status: number } | null> {
   const input = {
     body: frame.body ?? new Uint8Array(0),
     signature: headerOf(frame.headers, SIGNATURE_HEADER) ?? "",
@@ -54,6 +55,5 @@ export async function deliverLineFrame(
       });
     }
   }
-  log.warn("line frame dropped: no running LINE connection takes it");
-  return { status: 200 };
+  return null;
 }

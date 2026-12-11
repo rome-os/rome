@@ -53,9 +53,8 @@ describe("deliverLineFrame", () => {
     });
   });
 
-  it("acks a call no LINE connection takes, so it does not hold the mailbox", async () => {
-    expect(await deliverLineFrame(registry({ a: () => ({ status: 401 }) }), frame)).toEqual({
-      status: 200,
-    });
+  it("leaves a call no LINE connection takes to the mailbox's app", async () => {
+    expect(await deliverLineFrame(registry({ a: () => ({ status: 401 }) }), frame)).toBeNull();
+    expect(await deliverLineFrame(registry({}), frame)).toBeNull();
   });
 });
