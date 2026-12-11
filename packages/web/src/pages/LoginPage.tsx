@@ -90,12 +90,13 @@ export default function LoginPage() {
   );
   const autoStartCloud = (hint === "cloud" || unprompted) && !cloudError && !callbackFailed;
   // Rome Cloud's link is the person asking to sign in, the same as a click.
-  // Its start counts as the automatic one, so Back from it waits for the click.
+  // A start from either of its links counts as the automatic one, so Back from
+  // it waits for the click. A Rome with a local password has no cloud start.
+  const startsFromLink = (hint === "cloud" && autoStartCloud && cloudPrimary) || autoStartVisitor;
   useEffect(() => {
-    if (hint !== "cloud") return;
-    clearSignedOut();
-    if (autoStartCloud) markAutoStarted();
-  }, [hint, autoStartCloud]);
+    if (hint === "cloud") clearSignedOut();
+    if (startsFromLink) markAutoStarted();
+  }, [hint, startsFromLink]);
   useEffect(() => {
     if (!searchParams.has("via")) return;
     const next = new URLSearchParams(searchParams);
@@ -109,7 +110,9 @@ export default function LoginPage() {
   // shows only that it is signing in: buttons nobody is asked to press would
   // flash by. They come back when the start fails, when Back restores the
   // page, and when the trip has not begun after a few seconds.
-  const [waitingQuietly, setWaitingQuietly] = useState(autoStartCloud || autoStartVisitor);
+  const [waitingQuietly, setWaitingQuietly] = useState(
+    (autoStartCloud && cloudPrimary) || autoStartVisitor,
+  );
   useEffect(() => {
     if (!waitingQuietly) return;
     const show = () => setWaitingQuietly(false);

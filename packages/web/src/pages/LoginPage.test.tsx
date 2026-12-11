@@ -157,6 +157,23 @@ describe("auto sign-in from Rome Cloud", () => {
     expect(screen.getByRole("button", { name: "Continue with Rome Cloud" })).toBeTruthy();
   });
 
+  it("waits for the click when the page reopens right after a visitor start", async () => {
+    window.localStorage.clear();
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((() => new Promise<Response>(() => {})) as typeof fetch);
+    const starts = (path: string) =>
+      fetchSpy.mock.calls.filter(([input]) => String(input) === path).length;
+
+    const first = renderLogin("/login?via=visitor");
+    await waitFor(() => expect(starts("/api/auth/visitor/start")).toBe(1));
+    first.unmount();
+
+    renderLogin("/login");
+    await screen.findByRole("button", { name: "Continue with Rome Cloud" });
+    expect(starts("/api/auth/cloud/start")).toBe(0);
+  });
+
   it("takes a click again when Back restores the page mid-start", async () => {
     window.localStorage.clear();
     // The start never answers, as when the browser has already left for Rome Cloud.
@@ -304,6 +321,9 @@ describe("auto sign-in from Rome Cloud", () => {
 
     await screen.findByLabelText("Password");
     expect(cloudStartCalls(fetchSpy)).toBe(0);
+    // Nothing starts, so the password form is not hidden behind "Signing in…".
+    expect(screen.getByRole("heading", { name: "Sign in to Rome" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 });
 
