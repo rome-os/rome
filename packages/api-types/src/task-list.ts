@@ -59,9 +59,9 @@ export interface TaskListFollowItem {
   label: string;
   target: string;
   /**
-   * From the stored follow only: `off` when every kind is off, else `active`.
-   * The list no longer says `unavailable`; whether the source is ready now is
-   * in `GET /concierge/connectors`.
+   * `active`, `off` when every kind is off, or `unavailable` while its source
+   * cannot deliver it, as the sources read last say. When a newer read says
+   * otherwise, the list's live topic tells clients to read it again.
    */
   state: ConciergeFollowDto["state"];
   /** When its owner's digest comes each day, `HH:mm` in their zone, sorted. */
