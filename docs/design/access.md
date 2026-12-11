@@ -71,8 +71,6 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 ### Accepted limits
 
-- **The older member callback does not check that a sign-in ends in the browser that started it.** It serves the dashboard's member button, the Open link of a Rome shared with you, the fallback when Rome Cloud cannot vouch for any account in one trip, invite links and shared apps. Accepted as threat T3 in [threats/sign-in.md](../threats/sign-in.md).
-
 - **A forwarded invite link lets in whoever uses it first.** The guardian is told who joined and can remove them.
 
 - **An open live connection is asked about once, when it opens.** A member who is removed while the dashboard is open keeps that connection until it closes.
