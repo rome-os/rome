@@ -159,7 +159,14 @@
       "previous30Days": "Previous 30 days",
       "older": "Older"
     },
-    "newAppChat": "New chat with {{name}}"
+    "newAppChat": "New chat with {{name}}",
+    "agentOnlyPrompt": {
+      "card": "Meet your proactive agent",
+      "upgrade": "Upgrade",
+      "title": "Switch to proactive agent?",
+      "body": "It follows up on its own and tells you when things change. Your chat list will be hidden; switch back anytime in Settings.",
+      "notNow": "Not now"
+    }
   },
   "language": {
     "label": "Language"

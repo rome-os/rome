@@ -81,6 +81,7 @@ import {
 } from "@/hooks/use-concierge";
 import { useDesktop } from "@/hooks/use-desktop";
 import { chatSessionTopic, chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
+import { AgentOnlyPrompt } from "./AgentOnlyPrompt";
 import { ConciergeChats } from "./ConciergeEntry";
 import { emitSessionsChanged, useArchiveSession, useSessionsChanged } from "@/lib/session-events";
 import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
@@ -1226,6 +1227,11 @@ export function RecentChats({
               </section>
             )}
           </ScrollArea>
+          {/* Only on a Rome that has a Concierge to switch to. Upgrading moves
+          the list to Agent, as the switch does. */}
+          {hasConcierge && layout === "chat_and_agent" ? (
+            <AgentOnlyPrompt onUpgraded={() => switchMode("concierge")} />
+          ) : null}
         </div>
         <RomeConfirmDialog
           open={pendingDeleteId !== null}

@@ -17,9 +17,15 @@ interface RomeConfirmDialogProps {
   confirmLabel: string;
   description?: string;
   destructive?: boolean;
+  // Lets Escape and a click outside close the dialog, which answers as Cancel
+  // does. Off by default, so a confirm is answered with one of its buttons.
+  dismissible?: boolean;
   // Overrides the default Rome logo above the title — e.g. a paired
   // Rome + integration lockup for a connect/disconnect dialog.
   icon?: ReactNode;
+  // Puts the icon on the title's line, centered on it, with the description
+  // under the title rather than under the icon.
+  iconBesideTitle?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   open: boolean;
@@ -33,7 +39,9 @@ export function RomeConfirmDialog({
   confirmLabel,
   description,
   destructive = false,
+  dismissible = false,
   icon,
+  iconBesideTitle = false,
   onCancel,
   onConfirm,
   open,
@@ -48,19 +56,23 @@ export function RomeConfirmDialog({
     <Dialog
       open={open}
       onClose={onCancel}
-      modal
+      modal={!dismissible}
       size="sm"
       ariaLabel={title}
       initialFocusRef={destructive ? cancelButtonRef : confirmButtonRef}
       className="p-6"
     >
-      <div>
-        <div className="mb-2">
+      <div
+        className={iconBesideTitle ? "grid grid-cols-[auto_1fr] items-center gap-x-3" : undefined}
+      >
+        <div className={iconBesideTitle ? undefined : "mb-2"}>
           {icon ?? <RomeLogo className="block h-8 w-8 text-foreground" aria-hidden />}
         </div>
         <DialogTitle>{title}</DialogTitle>
         {description ? (
-          <DialogDescription className="mt-2">{description}</DialogDescription>
+          <DialogDescription className={iconBesideTitle ? "col-start-2 mt-2" : "mt-2"}>
+            {description}
+          </DialogDescription>
         ) : (
           <DialogDescription className="sr-only">{title}</DialogDescription>
         )}
