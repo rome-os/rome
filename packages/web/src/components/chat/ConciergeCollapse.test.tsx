@@ -144,8 +144,14 @@ const region = (toggle: HTMLElement) =>
   document.getElementById(toggle.getAttribute("aria-controls") ?? "") as HTMLElement;
 
 describe("Concierge long message collapse", () => {
-  it("cuts a message taller than the threshold and keeps all of its text in the page", () => {
+  it("shows a long message whole, and cuts it on demand keeping all of its text in the page", () => {
     render(transcript([agentRow(agent("a1", [text(LONG)]))]));
+    const [open] = toggles();
+    expect(open.textContent).toBe("Show less");
+    expect(open.getAttribute("aria-expanded")).toBe("true");
+    expect(region(open).style.maxHeight).toBe("");
+
+    fireEvent.click(open);
 
     const [toggle] = toggles();
     expect(toggle.textContent).toBe("Show full text");
@@ -156,39 +162,37 @@ describe("Concierge long message collapse", () => {
     expect(within(region(toggle)).getByText(/^Line 20\.+$/)).toBeTruthy();
   });
 
-  it("opens and closes it from one button that switches its label", () => {
+  it("closes and opens it from one button that switches its label", () => {
     render(transcript([agentRow(agent("a1", [text(LONG)]))]));
 
     fireEvent.click(toggles()[0]);
+    const [closed] = toggles();
+    expect(closed.textContent).toBe("Show full text");
+    expect(closed.getAttribute("aria-expanded")).toBe("false");
+    expect(region(closed).style.maxHeight).toBe("20rem");
+
+    fireEvent.click(closed);
     const [open] = toggles();
     expect(open.textContent).toBe("Show less");
     expect(open.getAttribute("aria-expanded")).toBe("true");
     expect(region(open).style.maxHeight).toBe("");
     expect(region(open).className).not.toContain("overflow-hidden");
-
-    fireEvent.click(open);
-    const [closed] = toggles();
-    expect(closed.textContent).toBe("Show full text");
-    expect(closed.getAttribute("aria-expanded")).toBe("false");
-    expect(region(closed).style.maxHeight).toBe("20rem");
   });
 
-  it("fades the cut with an overlay that blocks no pointer, and drops it when open", () => {
+  it("fades the cut with an overlay that blocks no pointer, and has none when open", () => {
     render(transcript([agentRow(agent("a1", [text(LONG)]))]));
     const fade = () =>
       region(toggles()[0]).querySelector<HTMLElement>("[aria-hidden=true].absolute.bottom-0");
-
-    expect(fade()?.className).toContain("pointer-events-none");
-    expect(fade()?.className).toContain("from-surface-muted");
+    expect(fade()).toBeNull();
 
     fireEvent.click(toggles()[0]);
 
-    expect(fade()).toBeNull();
+    expect(fade()?.className).toContain("pointer-events-none");
+    expect(fade()?.className).toContain("from-surface-muted");
   });
 
   it("puts no overflow container on an open message, or on one that needs no cut", () => {
     render(transcript([agentRow(agent("a1", [text(LONG)]), agent("a2", [text(SHORT)]))]));
-    fireEvent.click(toggles()[0]);
 
     // The sticky controls of a code block stick to the transcript, not to a clip.
     expect(document.querySelector(".overflow-hidden[id]")).toBeNull();
@@ -225,11 +229,11 @@ describe("Concierge long message collapse", () => {
 
     it("is the same bar in the same slot, cut or open, so opening moves nothing", () => {
       render(transcript([agentRow(agent("a1", [text(LONG)]))]));
-      const cut = slots(toggles()[0]);
+      const open = slots(toggles()[0]);
 
       fireEvent.click(toggles()[0]);
 
-      const open = slots(toggles()[0]);
+      const cut = slots(toggles()[0]);
       // A zero-height marker, the content, then the bar: the same slots, with nothing added above the content.
       expect(open.map((slot) => ({ ...slot, id: "" }))).toEqual(
         cut.map((slot) => ({ ...slot, id: "" })),
@@ -274,7 +278,6 @@ describe("Concierge long message collapse", () => {
           (button) => /Show less/.test(button.textContent ?? ""),
         );
       const deepInside = () => {
-        fireEvent.click(toggles()[0]);
         act(() => {
           bar(false);
           top(true);
@@ -283,7 +286,6 @@ describe("Concierge long message collapse", () => {
 
       it("floats a Show less pill that takes no room", () => {
         render(transcript([agentRow(agent("a1", [text(LONG)]))]));
-        fireEvent.click(toggles()[0]);
         expect(pill()).toBeUndefined();
 
         act(() => {
@@ -304,7 +306,6 @@ describe("Concierge long message collapse", () => {
 
       it("waits while the top of the message is in view, so it covers no first line", () => {
         render(transcript([agentRow(agent("a1", [text(LONG)]))]));
-        fireEvent.click(toggles()[0]);
 
         act(() => {
           bar(false);
@@ -347,7 +348,7 @@ describe("Concierge long message collapse", () => {
     });
   });
 
-  it("keeps the choice of each message, and a new long message arrives cut", () => {
+  it("keeps the choice of each message, and a new long message arrives open", () => {
     const first = agent("a1", [text(LONG)]);
     const { rerender } = render(transcript([agentRow(first)]));
     fireEvent.click(toggles()[0]);
@@ -355,12 +356,12 @@ describe("Concierge long message collapse", () => {
     rerender(transcript([agentRow(first, agent("a2", [text(paragraphs(20, "Other"))]))]));
 
     expect(toggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual([
-      "true",
       "false",
+      "true",
     ]);
   });
 
-  it("starts a message from earlier history cut too, and leaves the open ones open", () => {
+  it("starts a message from earlier history open too, and leaves the cut ones cut", () => {
     // History pages by turn, and a turn starts with the guardian's message, so a
     // page of older turns is groups of its own.
     const newer = [guardianRow("u2", "turn-2"), agentRow(agent("a2", [text(LONG)], "turn-2"))];
@@ -376,8 +377,8 @@ describe("Concierge long message collapse", () => {
     );
 
     expect(toggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual([
-      "false",
       "true",
+      "false",
     ]);
   });
 
@@ -421,11 +422,11 @@ describe("Concierge long message collapse", () => {
       expect(toggles()).toHaveLength(1);
     });
 
-    it("cuts a long message in the commit that mounts it, not on a later frame", () => {
+    it("gives a long message its toggle in the commit that mounts it, not on a later frame", () => {
       render(transcript([agentRow(agent("a1", [text(LONG)]))]));
 
       // No frame has passed: the transcript pins itself to the bottom in this
-      // commit, so a cut that waited for the observer would pin to the wrong heights.
+      // commit, so a toggle that waited for the observer would push the end down later.
       expect(toggles()).toHaveLength(1);
     });
 
@@ -463,6 +464,7 @@ describe("Concierge long message collapse", () => {
 
   it("opens when the browser's find scrolls the cut text into view", () => {
     render(transcript([agentRow(agent("a1", [text(LONG)]))]));
+    fireEvent.click(toggles()[0]);
     const [toggle] = toggles();
 
     Object.defineProperty(region(toggle), "scrollTop", { configurable: true, value: 120 });
@@ -514,6 +516,8 @@ describe("Concierge long message collapse", () => {
     it("puts the bubble's top back where it was when the message opens", async () => {
       const scroller = pageWithScroller(400);
       render(transcript([agentRow(agent("a1", [text(LONG)]))]), { container: scroller });
+      press();
+      await settle();
       shift = 30;
       shiftWhenOpen = true;
 
@@ -527,8 +531,6 @@ describe("Concierge long message collapse", () => {
     it("puts the bubble's top back where it was when the message closes with its top in view", async () => {
       const scroller = pageWithScroller(400);
       render(transcript([agentRow(agent("a1", [text(LONG)]))]), { container: scroller });
-      press();
-      await settle();
       shift = -25;
       shiftWhenOpen = false;
 
@@ -541,8 +543,6 @@ describe("Concierge long message collapse", () => {
     it("brings the top of a bubble that closes from deep inside it to a step below the transcript's top edge", async () => {
       const scroller = pageWithScroller(400);
       render(transcript([agentRow(agent("a1", [text(LONG)]))]), { container: scroller });
-      press();
-      await settle();
       // Reading the middle: the top is 800px above the screen.
       scroller.scrollTop = 1500;
       shift = 0;
@@ -557,6 +557,9 @@ describe("Concierge long message collapse", () => {
     it("does not snap a bubble that opens with its top above the screen", async () => {
       const scroller = pageWithScroller(1500);
       render(transcript([agentRow(agent("a1", [text(LONG)]))]), { container: scroller });
+      press();
+      await settle();
+      scroller.scrollTop = 1500;
 
       press();
       await settle();
@@ -567,6 +570,8 @@ describe("Concierge long message collapse", () => {
     it("corrects layout that settles late", async () => {
       const scroller = pageWithScroller(400);
       render(transcript([agentRow(agent("a1", [text(LONG)]))]), { container: scroller });
+      press();
+      await settle();
 
       press();
       // Code highlighting makes the page move the bubble a frame later.
@@ -594,6 +599,7 @@ describe("Concierge long message collapse", () => {
     it("replies with the whole message from a cut bubble", () => {
       const draft = draftOf();
       render(transcript([agentRow(agent("a1", [text(LONG)]))], draft));
+      fireEvent.click(toggles()[0]);
       expect(toggles()[0].getAttribute("aria-expanded")).toBe("false");
 
       fireEvent.click(screen.getByRole("button", { name: "Reply" }));
@@ -609,6 +615,7 @@ describe("Concierge long message collapse", () => {
     it("quotes a selection made in the cut part", () => {
       const draft = draftOf();
       render(transcript([agentRow(agent("a1", [text(LONG)]))], draft));
+      fireEvent.click(toggles()[0]);
       const cut = screen.getByText(/^Line 18\.+$/);
       window.getSelection()?.selectAllChildren(cut);
 
@@ -630,7 +637,7 @@ describe("Concierge forwarded report", () => {
     });
   const bubbles = () => Array.from(document.querySelectorAll<HTMLElement>("div.rounded-16"));
 
-  it("is one bubble with the report cut inside, no task header and no quote edge", () => {
+  it("is one bubble with the report and its toggle inside, no task header and no quote edge", () => {
     render(transcript([agentRow(agent("a1", [forwarded()]))]));
 
     expect(bubbles()).toHaveLength(1);

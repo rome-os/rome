@@ -78,8 +78,8 @@ function sharedObserver(): ResizeObserver {
 }
 
 /**
- * A message's content, cut to {@link COLLAPSED_MAX_HEIGHT_REM} with a fade and a
- * toggle when it is taller. The cut is a plain height limit: it may fall through
+ * A message's content, shown whole, with a toggle that cuts it to
+ * {@link COLLAPSED_MAX_HEIGHT_REM} with a fade when it is taller. The cut is a plain height limit: it may fall through
  * a line, a code block, or a table, and the fade covers it. Whether the content
  * is tall enough is measured on the content itself, which the cut never clips,
  * and again whenever it or its width changes, since markdown with tables and
@@ -92,7 +92,7 @@ function sharedObserver(): ResizeObserver {
  * The cut text stays in the page (clipped, not removed), so it can be selected
  * and found with the browser's find. A scroll inside the cut, which is how find
  * reaches a match, opens the content. The open state is local: a message starts
- * cut and keeps its choice until it unmounts.
+ * open and keeps its choice until it unmounts.
  *
  * The toggle is a small text button under the content, at its start edge, in
  * the same slot whether the message is cut or open: only its label and the
@@ -130,7 +130,7 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
     viewportTop: number;
     collapsing: boolean;
   } | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [collapsible, setCollapsible] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
   const [barVisible, setBarVisible] = useState(true);
@@ -139,9 +139,9 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content) return;
-    // The first measurement is now, before the first paint: the transcript pins
-    // itself to the bottom in this same commit, and it must pin to the folded
-    // heights. The observer takes over for what changes after.
+    // The first measurement is now, before the first paint, so the toggle is
+    // there in the commit that mounts the message and the transcript pins itself
+    // to the bottom with it. The observer takes over for what changes after.
     const collapsible = isTallEnough(content, remInPixels());
     setCollapsible(collapsible);
     if (typeof ResizeObserver === "undefined") return;
