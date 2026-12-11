@@ -60,10 +60,10 @@ describe("COMPOSIO_SERVICES", () => {
     expect(offered).toContain("notion");
   });
 
-  it("names each service and its mark as the Connector shows them", () => {
+  it("names Google Calendar apart from the phone's Calendar, with the Connector's mark", () => {
     expect(COMPOSIO_SERVICES.find((s) => s.toolkit === "googlecalendar")).toEqual({
       toolkit: "googlecalendar",
-      name: "Calendar",
+      name: "Google Calendar",
       glyph: "calendar",
     });
   });

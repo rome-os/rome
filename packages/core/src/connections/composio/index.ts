@@ -38,6 +38,12 @@ const CONNECTED_BY_ROME = new Set([
   "linkedin",
 ]);
 
+/** Names that would read as another connection's, such as the phone's own
+ *  Calendar. */
+const NAME_OF: Readonly<Record<string, string>> = {
+  googlecalendar: "Google Calendar",
+};
+
 /** Marks whose name differs from the service's. */
 const GLYPH_OF: Readonly<Record<string, string>> = {
   googlecalendar: "calendar",
@@ -53,7 +59,7 @@ export const COMPOSIO_SERVICES: readonly ComposioService[] = SUPPORTED_CONNECTOR
   (connector) => !CONNECTED_BY_ROME.has(connector.toolkit),
 ).map((connector) => ({
   toolkit: connector.toolkit,
-  name: connector.displayName,
+  name: NAME_OF[connector.toolkit] ?? connector.displayName,
   glyph: GLYPH_OF[connector.toolkit] ?? connector.toolkit,
 }));
 
