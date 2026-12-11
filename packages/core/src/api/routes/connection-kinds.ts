@@ -37,8 +37,11 @@ export interface KindEntry {
 }
 
 /** A kind offered under another kind's tile while neither is connected:
- *  GitHub for the whole account, under Rome's GitHub App. */
-const OFFERED_UNDER: Record<string, string> = { github: "github_app" };
+ *  GitHub for the whole account, under Rome's GitHub App. The tile takes the
+ *  name of the account both reach, and each way says how it connects. */
+const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
+  github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
+};
 
 /** Broken needs the guardian most, then needs setup. */
 const URGENCY: Record<ConnectionStatus["state"], number> = {
@@ -114,16 +117,15 @@ export function kindEntries(
       accounts,
     });
   }
-  for (const [kind, under] of Object.entries(OFFERED_UNDER)) {
+  for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {
     const entry = entries.get(kind);
     const host = entries.get(under);
     if (!entry || !host || entry.accounts.length > 0 || host.accounts.length > 0) continue;
     entries.delete(kind);
-    // The tile stands for the account both reach, so it takes the plain name.
     entries.set(under, {
       ...host,
-      name: entry.name,
-      otherWays: [...(host.otherWays ?? []), entry],
+      name: tile,
+      otherWays: [...(host.otherWays ?? []), { ...entry, name: way }],
     });
   }
   return [...entries.values()];
