@@ -97,7 +97,6 @@ function connectionState(states: GrantState[]): ApiConnection["state"] {
   return states.every((state) => state === "authorized") ? "working" : null;
 }
 
-/** One mock ConnectionView row. Grants map name → state (+ optional display). */
 /** What core would answer for a fixture with nothing to say beyond its state. */
 function fixtureStatus(state: ApiConnection["state"]): ApiConnection["status"] {
   if (state === "working") return { state: "working" };
@@ -105,6 +104,7 @@ function fixtureStatus(state: ApiConnection["state"]): ApiConnection["status"] {
   return null;
 }
 
+/** One mock ConnectionView row. Grants map name → state (+ optional display). */
 function apiConnection(
   service: string,
   grants: Record<string, { state: GrantState; display?: Partial<GrantDisplay> }>,

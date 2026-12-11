@@ -10,7 +10,7 @@ import {
 } from "@/components/connection-slot-card";
 import type { ConnectionAccountType, ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 const slot = (
   key: ConnectionSlot["key"],
@@ -22,6 +22,7 @@ const slot = (
   connectionId: "conn-1",
   grant: key === "session" ? "session" : "bot",
   state: stateOfGrants({ [key]: state }),
+  status: statusOfState(stateOfGrants({ [key]: state })),
   accountType,
   display: null,
   identity,
