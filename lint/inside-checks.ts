@@ -15,8 +15,13 @@ import ts from "typescript";
 /** Words that decide by whether someone is the guardian, then by personal data or the audience. */
 const LOOKS: readonly RegExp[] = [
   /[!=]==?\s*"(guardian|visitor)"|"(guardian|visitor)"\s*[!=]==?|\bcase\s+"(guardian|visitor)"|"guardian"\]\.includes|\bvia\s*[!=]==?\s*"(cookie|loopback)"|\b(is|needs|only)_?[Gg]uardian|guardian_?[Oo]nly|GUARDIAN_ONLY/,
-  /isPersonalDataAction|readsPersonalData|PERSONAL_DATA_(?!SOURCES\b|CATALOG_ACTION\b|QUERY_ACTION\b)\w+|\.personal\b|\b\w*[Aa]udience(?!_mismatch)\w*|AUDIENCE|private_only/,
+  /isPersonalDataAction|readsPersonalData|PERSONAL_DATA_(?!SOURCES\b|CATALOG_ACTION\b|QUERY_ACTION\b)\w+|\b\w*[Aa]udience(?!_mismatch)\w*|AUDIENCE|private_only/,
 ];
+
+/** Reads of a field that decides by personal data. A field is read in code
+ *  only, so these are matched with the text of strings left out: a string
+ *  such as a setting's id `github-app.permissions.personal` reads nothing. */
+const FIELD_READS: readonly RegExp[] = [/\.personal\b/];
 
 const ROOTS = ["packages/core/src", "packages/rome-node-cli/src"];
 
@@ -215,9 +220,11 @@ const namesOnly = (node: ts.Node) =>
 export function hitsIn(text: string): Hit[] {
   const source = ts.createSourceFile("x.ts", text, ts.ScriptTarget.Latest, true);
   const code = text.split("");
-  const blank = (start: number, end: number) => {
-    for (let at = start; at < end; at++) if (code[at] !== "\n") code[at] = " ";
+  const blank = (start: number, end: number, chars = code) => {
+    for (let at = start; at < end; at++) if (chars[at] !== "\n") chars[at] = " ";
   };
+  // The same text with each string's content left out too, its quotes kept.
+  const strings: Array<[number, number]> = [];
   const visit = (node: ts.Node) => {
     for (const range of [
       ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
@@ -226,19 +233,27 @@ export function hitsIn(text: string): Hit[] {
       blank(range.pos, range.end);
     }
     if (node !== source && namesOnly(node)) blank(node.getStart(source), node.end);
-    else for (const child of node.getChildren(source)) visit(child);
+    else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      strings.push([node.getStart(source) + 1, node.end - 1]);
+    } else for (const child of node.getChildren(source)) visit(child);
   };
   visit(source);
+  const codeOnly = [...code];
+  for (const [start, end] of strings) blank(start, end, codeOnly);
   // Matched over the whole text, so a comparison split across lines counts on
   // the line it starts on.
   const kept = code.join("");
   const lines = kept.split("\n");
   const starts = new Set<number>();
-  for (const pattern of LOOKS) {
-    for (const { index } of kept.matchAll(new RegExp(pattern.source, "g"))) {
-      starts.add(kept.slice(0, index).split("\n").length);
+  const find = (patterns: readonly RegExp[], within: string) => {
+    for (const pattern of patterns) {
+      for (const { index } of within.matchAll(new RegExp(pattern.source, "g"))) {
+        starts.add(within.slice(0, index).split("\n").length);
+      }
     }
-  }
+  };
+  find(LOOKS, kept);
+  find(FIELD_READS, codeOnly.join(""));
   return [...starts]
     .sort((a, b) => a - b)
     .map((line) => ({ line, text: lines[line - 1]!.replace(/\s+/g, " ").trim() }));

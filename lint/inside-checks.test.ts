@@ -30,6 +30,8 @@ describe("checks inside Rome", () => {
       'import { placeAudience } from "./place-audience.js";',
       'type Who = { kind: "guardian" } | { audience: Audience };',
       "function f(turn: TurnAudience): void {}",
+      'const id = "github-app.permissions.personal";',
+      "const key = `github-app.permissions.personal`;",
     ].join("\n");
     expect(lines(text)).toEqual([]);
   });
