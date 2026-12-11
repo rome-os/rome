@@ -9,8 +9,9 @@ const DATA_API = "https://api-data.line.me";
 /** Where the API and the files people send are, at LINE or at a fake LINE
  *  that serves both from `apiUrl`. */
 function hostsOf(apiUrl: string | undefined): { api: string; data: string } {
-  if (!apiUrl || new URL(apiUrl).origin === API) return { api: API, data: DATA_API };
-  return { api: apiUrl, data: apiUrl };
+  if (!apiUrl) return { api: API, data: DATA_API };
+  const origin = new URL(apiUrl).origin;
+  return origin === API ? { api: API, data: DATA_API } : { api: origin, data: origin };
 }
 
 /** A token is minted again this long before LINE says it expires. */

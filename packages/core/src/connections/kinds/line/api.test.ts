@@ -44,7 +44,7 @@ describe("LineApi", () => {
     await line.botInfo();
     await line.content("m1");
     await new LineApi(credentials, fetchFn, Date.now, "https://api.line.me/").botInfo();
-    const fake = new LineApi(credentials, fetchFn, Date.now, "http://fake-line:4000");
+    const fake = new LineApi(credentials, fetchFn, Date.now, "http://fake-line:4000/");
     await fake.botInfo();
     await fake.content("m1");
     expect(calls.map((call) => new URL(call.url).origin)).toEqual([
@@ -57,6 +57,7 @@ describe("LineApi", () => {
       "http://fake-line:4000", // bot info
       "http://fake-line:4000", // a file someone sent
     ]);
+    expect(calls.slice(-1)[0]?.url).toBe("http://fake-line:4000/v2/bot/message/m1/content");
   });
 
   it("reads a refused id and secret as a refused credential", async () => {
