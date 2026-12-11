@@ -15,10 +15,12 @@ function signed(body: object, secret = SECRET) {
   return { bytes, signature: createHmac("sha256", secret).update(bytes).digest("base64") };
 }
 
+const SENT_AT = 1_700_000_000_000;
+
 function textEvent(over: Record<string, unknown> = {}) {
   return {
     type: "message",
-    timestamp: 1_700_000_000_000,
+    timestamp: SENT_AT,
     source: { type: "user", userId: USER },
     replyToken: "reply-1",
     message: { id: "m1", type: "text", text: "hello", quoteToken: "q1" },
@@ -50,14 +52,16 @@ class FakeApi extends LineApi {
 }
 
 function setup() {
-  let now = 0;
+  let now = SENT_AT;
   const api = new FakeApi();
   const adapter = new LineAdapter({ api, channelSecret: SECRET, botUserId: BOT, now: () => now });
   const heard: Message[] = [];
+  const refused = new Set<string>();
   const deliver = (message: Message) => {
+    if (refused.has(message.id)) throw new Error("store is down");
     heard.push(message);
   };
-  return { api, adapter, heard, deliver, advance: (ms: number) => (now += ms) };
+  return { api, adapter, heard, deliver, refused, advance: (ms: number) => (now += ms) };
 }
 
 describe("LineAdapter.ingest", () => {
@@ -119,11 +123,35 @@ describe("LineAdapter.ingest", () => {
     await adapter.ingest(bytes, signature, deliver);
     expect(heard[0]?.content).toEqual({ text: "", attachments: [{ type: "image", url: "m3" }] });
   });
+
+  it("delivers each message once when LINE sends the call again", async () => {
+    const { adapter, heard, deliver } = setup();
+    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
+    await adapter.ingest(bytes, signature, deliver);
+    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
+    expect(heard.map((message) => message.id)).toEqual(["m1"]);
+  });
+
+  it("answers 500 when a message fails, and delivers only it when the call comes again", async () => {
+    const { adapter, heard, deliver, refused } = setup();
+    const second = textEvent({ message: { id: "m2", type: "text", text: "two" } });
+    const { bytes, signature } = signed({ destination: BOT, events: [textEvent(), second] });
+    refused.add("m1");
+    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 500 });
+    expect(heard.map((message) => message.id)).toEqual(["m2"]);
+    refused.clear();
+    expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
+    expect(heard.map((message) => message.id)).toEqual(["m2", "m1"]);
+  });
 });
 
 describe("LineAdapter.send", () => {
-  async function heardOne(s: ReturnType<typeof setup>) {
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
+  async function heardOne(s: ReturnType<typeof setup>, id = "m1", replyToken = "reply-1") {
+    const event = textEvent({
+      replyToken,
+      message: { id, type: "text", text: "hello", quoteToken: `q-${id}` },
+    });
+    const { bytes, signature } = signed({ destination: BOT, events: [event] });
     await s.adapter.ingest(bytes, signature, s.deliver);
   }
 
@@ -132,7 +160,7 @@ describe("LineAdapter.send", () => {
     await heardOne(s);
     const receipt = await s.adapter.send(USER as ChatId, { text: "hi", replyToMessageId: "m1" });
     expect(s.api.calls).toEqual([
-      { via: "reply", to: "reply-1", messages: [{ type: "text", text: "hi", quoteToken: "q1" }] },
+      { via: "reply", to: "reply-1", messages: [{ type: "text", text: "hi", quoteToken: "q-m1" }] },
     ]);
     expect(receipt).toEqual({ chatId: USER, messageId: "r0" });
   });
@@ -142,10 +170,33 @@ describe("LineAdapter.send", () => {
     await heardOne(s);
     await s.adapter.send(USER as ChatId, { text: "one" });
     await s.adapter.send(USER as ChatId, { text: "two" });
-    await heardOne(s);
+    await heardOne(s, "m2", "reply-2");
     s.advance(REPLY_TOKEN_MS);
     await s.adapter.send(USER as ChatId, { text: "three" });
     expect(s.api.calls.map((call) => call.via)).toEqual(["reply", "push", "push"]);
+  });
+
+  it("spends one reply token for each message heard in a burst", async () => {
+    const s = setup();
+    await heardOne(s, "m1", "reply-1");
+    await heardOne(s, "m2", "reply-2");
+    await s.adapter.send(USER as ChatId, { text: "one" });
+    await s.adapter.send(USER as ChatId, { text: "two" });
+    await s.adapter.send(USER as ChatId, { text: "three" });
+    expect(s.api.calls.map((call) => [call.via, call.to])).toEqual([
+      ["reply", "reply-1"],
+      ["reply", "reply-2"],
+      ["push", USER],
+    ]);
+  });
+
+  it("refuses to quote a message whose quote token it no longer holds, calling LINE not at all", async () => {
+    const s = setup();
+    await heardOne(s);
+    await expect(
+      s.adapter.send(USER as ChatId, { text: "hi", replyToMessageId: "gone" }),
+    ).rejects.toMatchObject({ reason: "reply_unaddressable" });
+    expect(s.api.calls).toEqual([]);
   });
 
   it("pushes when LINE refuses the reply token", async () => {
@@ -176,5 +227,9 @@ describe("splitText", () => {
 
   it("cuts where it must when no line break falls late enough", () => {
     expect(splitText("a".repeat(25), 10)).toEqual(["a".repeat(10), "a".repeat(10), "a".repeat(5)]);
+  });
+
+  it("never cuts an emoji in half", () => {
+    expect(splitText(`${"a".repeat(9)}😀b`, 10)).toEqual(["a".repeat(9), "😀b"]);
   });
 });

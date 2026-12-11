@@ -4,12 +4,13 @@
 // otherwise as a push, which counts against the account's monthly allowance.
 
 import { randomUUID } from "node:crypto";
-import type {
-  Attachment,
-  ChannelMessage,
-  ChatId,
-  MessageReceipt,
-  OutgoingMessage,
+import {
+  type Attachment,
+  type ChannelMessage,
+  type ChatId,
+  type MessageReceipt,
+  type OutgoingMessage,
+  SendRefused,
 } from "@rome-os/app-runtime";
 import { createLogger } from "../../../logger.js";
 import {
@@ -33,6 +34,9 @@ export const TEXT_LIMIT = 5000;
 const MESSAGES_PER_CALL = 5;
 /** How many messages' quote tokens are kept, newest last. */
 const QUOTE_TOKENS_KEPT = 500;
+/** How many delivered messages are remembered, so a call LINE or the relay
+ *  sends again delivers none of them twice. */
+const DELIVERED_KEPT = 5000;
 
 export interface LineAdapterConfig {
   api: LineApi;
@@ -49,7 +53,10 @@ export function splitText(text: string, limit = TEXT_LIMIT): string[] {
   let rest = text.trim();
   while (rest.length > limit) {
     const cut = rest.lastIndexOf("\n", limit);
-    const at = cut > limit / 2 ? cut : limit;
+    let at = cut > limit / 2 ? cut : limit;
+    // Never between the two halves of a character such as an emoji.
+    const code = rest.charCodeAt(at - 1);
+    if (code >= 0xd800 && code <= 0xdbff) at -= 1;
     pieces.push(rest.slice(0, at).trimEnd());
     rest = rest.slice(at).trimStart();
   }
@@ -58,8 +65,11 @@ export function splitText(text: string, limit = TEXT_LIMIT): string[] {
 }
 
 export class LineAdapter {
-  private readonly replyTokens = new Map<ChatId, { token: string; at: number }>();
+  /** Each chat's reply tokens that may still be good, oldest first, stamped
+   *  with when LINE sent the message that left them. */
+  private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
+  private readonly delivered = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly config: LineAdapterConfig) {
@@ -67,7 +77,9 @@ export class LineAdapter {
   }
 
   /** Takes one webhook call: checks LINE signed it, then delivers its
-   *  messages in the order LINE gave them. Answers the HTTP status for it. */
+   *  messages in the order LINE gave them, each once. Answers 500 when a
+   *  message failed to deliver, so the call comes again and delivers only
+   *  what is still missing. */
   async ingest(
     body: Uint8Array,
     signature: string,
@@ -77,26 +89,41 @@ export class LineAdapter {
     const call = parseWebhookBody(body);
     if (!call) return { status: 400 };
     if (call.destination !== this.config.botUserId) return { status: 401 };
+    let status = 200;
     for (const event of call.events) {
-      if (!isMessageEvent(event)) continue;
+      if (!isMessageEvent(event) || this.delivered.has(event.message.id)) continue;
       const chatId = messageOf(event, this.config.botUserId).where.chatId;
-      if (event.replyToken)
-        this.replyTokens.set(chatId, { token: event.replyToken, at: this.now() });
-      if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
       const senderName = event.source.userId
         ? await this.nameOf(chatId, event.source.userId)
         : undefined;
-      await deliver(messageOf(event, this.config.botUserId, senderName));
+      try {
+        await deliver(messageOf(event, this.config.botUserId, senderName));
+      } catch (error) {
+        log.warn("line message not delivered", {
+          messageId: event.message.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        status = 500;
+        continue;
+      }
+      this.remember(this.delivered, event.message.id, DELIVERED_KEPT);
+      if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
+      if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
     }
-    return { status: 200 };
+    return { status };
   }
 
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
     refuseAttachments("LINE", message);
     const pieces = splitText(textToSend("LINE", message));
-    const quoteToken = message.replyToMessageId
-      ? this.quoteTokens.get(message.replyToMessageId)
-      : undefined;
+    const replyTo = message.replyToMessageId;
+    const quoteToken = replyTo ? this.quoteTokens.get(replyTo) : undefined;
+    if (replyTo && !quoteToken) {
+      throw new SendRefused(
+        "reply_unaddressable",
+        `LINE cannot quote message "${replyTo}": Rome no longer holds its quote token`,
+      );
+    }
     const outgoing: LineOutgoing[] = pieces.map((text, index) => ({
       type: "text",
       text,
@@ -107,6 +134,10 @@ export class LineAdapter {
     for (let start = 0; start < outgoing.length; start += MESSAGES_PER_CALL) {
       const sent = await this.sendBatch(chatId, outgoing.slice(start, start + MESSAGES_PER_CALL));
       firstId ??= sent.sentMessages?.[0]?.id;
+      // A message Rome sent can be quoted later too.
+      for (const own of sent.sentMessages ?? []) {
+        if (own.quoteToken) this.keepQuoteToken(own.id, own.quoteToken);
+      }
     }
     return { chatId, ...(firstId ? { messageId: firstId } : {}) };
   }
@@ -142,12 +173,17 @@ export class LineAdapter {
     return saveIncomingAttachmentPayloads({ ...message, channel: "line" }, payloads);
   }
 
-  /** The first call answering a chat spends its reply token while it is still
-   *  good; every other call is a push. */
+  /** A call spends the chat's oldest reply token that is still good, so a
+   *  burst of messages pays for no answer while any token lasts; a call with
+   *  none left is a push. */
   private async sendBatch(chatId: ChatId, messages: LineOutgoing[]): Promise<LineSent> {
-    const held = this.replyTokens.get(chatId);
-    this.replyTokens.delete(chatId);
-    if (held && this.now() - held.at < REPLY_TOKEN_MS) {
+    const good = (this.replyTokens.get(chatId) ?? []).filter(
+      (held) => this.now() - held.at < REPLY_TOKEN_MS,
+    );
+    const held = good.shift();
+    if (good.length > 0) this.replyTokens.set(chatId, good);
+    else this.replyTokens.delete(chatId);
+    if (held) {
       try {
         return await this.config.api.reply(held.token, messages);
       } catch (error) {
@@ -171,11 +207,25 @@ export class LineAdapter {
     }
   }
 
+  private keepReplyToken(chatId: ChatId, token: string, sentAt: number): void {
+    const held = (this.replyTokens.get(chatId) ?? []).filter(
+      (entry) => this.now() - entry.at < REPLY_TOKEN_MS,
+    );
+    held.push({ token, at: sentAt });
+    this.replyTokens.set(chatId, held);
+  }
+
   private keepQuoteToken(messageId: string, quoteToken: string): void {
     this.quoteTokens.set(messageId, quoteToken);
-    if (this.quoteTokens.size > QUOTE_TOKENS_KEPT) {
-      const oldest = this.quoteTokens.keys().next().value;
-      if (oldest !== undefined) this.quoteTokens.delete(oldest);
+    this.remember(this.quoteTokens, messageId, QUOTE_TOKENS_KEPT);
+  }
+
+  /** Adds `key` to a store kept to `kept` entries, dropping the oldest. */
+  private remember(store: Set<string> | Map<string, unknown>, key: string, kept: number): void {
+    if (store instanceof Set) store.add(key);
+    if (store.size > kept) {
+      const oldest = store.keys().next().value;
+      if (oldest !== undefined) store.delete(oldest);
     }
   }
 }
