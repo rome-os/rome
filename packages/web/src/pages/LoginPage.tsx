@@ -52,10 +52,10 @@ export default function LoginPage() {
   const dashboardVisitorAccess = signin?.dashboardVisitorAccess === true;
   const [showLocalForm, setShowLocalForm] = useState(!cloudPrimary);
 
-  // Both callbacks bounce failures back here — the cloud-login callback as
-  // ?cloud=error&reason=… and the visitor callback (which the cloud flow
-  // dispatches a non-owner into) as ?visitor=error&reason=…. One button, one
-  // error slot: surface whichever arrived until the next attempt clears it.
+  // The sign-in callback sends failures back here: the guardian's attempt as
+  // ?cloud=error&reason=… and a member's as ?visitor=error&reason=…. One
+  // button, one error slot: surface whichever arrived until the next attempt
+  // clears it.
   const cloudCallbackError =
     searchParams.get("cloud") === "error" ? t(cloudErrorReasonKey(searchParams.get("reason"))) : "";
   const rejectedEmail = new URLSearchParams(hash.slice(1)).get("email")?.trim();
