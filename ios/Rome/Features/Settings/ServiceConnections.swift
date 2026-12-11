@@ -79,11 +79,22 @@ final class ServiceConnectionsStore {
     /// Connected services, the ones that need the guardian first.
     var connected: [ServiceEntry] {
         let list = (services ?? []).filter(\.isConnected)
-        return list.filter(\.state.isBroken) + list.filter { !$0.state.isBroken }
+        return list.filter(\.state.needsAttention) + list.filter { !$0.state.needsAttention }
     }
 
-    /// Services not connected yet, by name.
+    /// Rome's own connections not connected yet, by name. A retired kind is
+    /// offered no more.
     var available: [ServiceEntry] {
+        notConnected.filter { !$0.throughComposio && !$0.isRetired }
+    }
+
+    /// Composio's services not connected yet, by name: Connections lists
+    /// them behind More services, apart from Rome's own.
+    var moreServices: [ServiceEntry] {
+        notConnected.filter(\.throughComposio)
+    }
+
+    private var notConnected: [ServiceEntry] {
         (services ?? []).filter { !$0.isConnected }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -185,10 +196,27 @@ final class ServiceConnectionsStore {
 
 /// One service as Connections reads it.
 struct ServiceEntry: Identifiable, Equatable, Sendable {
+    /// How the service stands, as the instance answers it.
     enum State: Equatable, Sendable {
-        case working, broken, notConnected
-        var isBroken: Bool { self == .broken }
+        case working
+        /// A setting on the platform stops some or all of what it does.
+        case needsSetup([ConnectorStatus.NeededSetting])
+        /// Only a reconnect fixes it.
+        case broken
+        case notConnected
+
+        var needsAttention: Bool {
+            switch self {
+            case .needsSetup, .broken: return true
+            case .working, .notConnected: return false
+            }
+        }
     }
+
+    /// Kinds Rome no longer offers, by their key, and the name each shows
+    /// where one is still connected: an own Discord bot, which Rome's
+    /// Discord app replaced.
+    private static let retired = ["connection/discord": String(localized: "Discord (legacy)")]
 
     let key: String
     /// The key of its kind, without a connection's id.
@@ -219,14 +247,26 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         key = entry.key
         kindKey = entry.kindKey
         service = entry.service
-        name = entry.name
+        name = Self.retired[entry.kindKey] ?? entry.name
         iconURLs = entry.iconURLs
         origin = entry.origin
         connectionId = entry.connectionId
-        state = entry.working ? .working : entry.broken ? .broken : .notConnected
+        state = switch entry.status {
+        case .working: .working
+        case .needsSetup(let settings): .needsSetup(settings)
+        case .broken: .broken
+        case nil: .notConnected
+        }
         account = entry.account
         connect = entry.connect
     }
+
+    /// A kind Rome no longer offers to connect.
+    var isRetired: Bool { Self.retired[kindKey] != nil }
+
+    /// A Composio service, which connects through the guardian's Composio
+    /// account.
+    var throughComposio: Bool { origin == "composio" }
 
     /// Whether this phone can give access: through a sign-in in the browser
     /// sheet. Bots, tokens and pairings are set up on the web.
@@ -251,17 +291,42 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
 
 /// Connections' second group: every account and service of the Rome, the
 /// connected ones first (those that need the guardian at the top), then the
-/// rest by name.
+/// rest by name. Composio's services wait behind More services at the end.
 struct ServiceAccountsSection: View {
     let store: ServiceConnectionsStore
     let onService: (String) -> Void
+    @State private var showsMore = false
 
     var body: some View {
         SettingsGroup(header: "Accounts and services") {
-            if let entries = store.services.map({ _ in store.connected + store.available }) {
+            if store.services != nil {
+                let more = store.moreServices
+                let entries = store.connected + store.available + (showsMore ? more : [])
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    Button { onService(entry.key) } label: { ServiceRow(entry: entry, title: store.title(of: entry), last: index == entries.count - 1) }
-                        .buttonStyle(RowPressStyle())
+                    if showsMore, entry.id == more.first?.id {
+                        Text("These connect through your Composio account.")
+                            .romeFont(15)
+                            .foregroundStyle(Palette.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 14)
+                            .padding(.bottom, 6)
+                    }
+                    Button { onService(entry.key) } label: {
+                        ServiceRow(entry: entry, title: store.title(of: entry), last: more.isEmpty && index == entries.count - 1)
+                    }
+                    .buttonStyle(RowPressStyle())
+                }
+                if !more.isEmpty {
+                    Button { withAnimation(.snappy) { showsMore.toggle() } } label: {
+                        PlainRow(title: showsMore ? "Fewer services" : "More services") {
+                            Image(systemName: showsMore ? "chevron.up" : "chevron.down")
+                                .romeFont(13, .semibold)
+                                .foregroundStyle(Palette.sub)
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
                 }
             } else if store.failed {
                 Button { Task { await store.load() } } label: {
@@ -357,13 +422,16 @@ struct ServiceRow: View {
     /// A service this phone cannot connect or reconnect, as only the web
     /// sets it up, says so on its row.
     private var note: String? {
-        entry.state != .working && entry.setsUpOnWeb ? String(localized: "On the web") : nil
+        switch entry.state {
+        case .broken, .notConnected: return entry.setsUpOnWeb ? String(localized: "On the web") : nil
+        case .working, .needsSetup: return nil
+        }
     }
 
     private var dot: ConnectionDot? {
         switch entry.state {
         case .working: return .on
-        case .broken: return .attention
+        case .needsSetup, .broken: return .attention
         case .notConnected: return nil
         }
     }
@@ -371,6 +439,7 @@ struct ServiceRow: View {
     private var state: String {
         switch entry.state {
         case .working: return String(localized: "Connected")
+        case .needsSetup: return String(localized: "Needs setup")
         case .broken: return String(localized: "Needs reconnecting")
         case .notConnected: return String(localized: "Not connected")
         }
@@ -429,6 +498,11 @@ struct ServiceConnectionScreen: View {
             Group {
                 switch entry.state {
                 case .working: Text(verbatim: entry.account ?? String(localized: "Connected"))
+                case .needsSetup:
+                    VStack(spacing: 4) {
+                        if let account = entry.account { Text(verbatim: account) }
+                        Text("Needs setup").foregroundStyle(Palette.warningText)
+                    }
                 case .broken:
                     VStack(spacing: 4) {
                         if let account = entry.account { Text(verbatim: account) }
@@ -452,7 +526,10 @@ struct ServiceConnectionScreen: View {
     private func actions(_ entry: ServiceEntry) -> some View {
         let phase = store.phases[key]
         VStack(alignment: .leading, spacing: 12) {
-            if entry.state != .working {
+            if case .needsSetup(let settings) = entry.state {
+                NeededSettingsGroup(settings: settings)
+            }
+            if entry.state == .broken || entry.state == .notConnected {
                 if entry.connectsHere {
                     PrimaryButton(
                         title: entry.state == .broken ? "Reconnect" : "Connect",
@@ -503,6 +580,58 @@ struct ServiceConnectionScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
             }
+        }
+    }
+}
+
+/// What a connection that needs setup asks the guardian to change on the
+/// platform, each opening the platform's page for it.
+private struct NeededSettingsGroup: View {
+    let settings: [ConnectorStatus.NeededSetting]
+
+    var body: some View {
+        SettingsGroup(header: "Change on the platform") {
+            ForEach(Array(settings.enumerated()), id: \.offset) { index, setting in
+                if let url = setting.url {
+                    Link(destination: url) { row(setting, opens: true, last: index == settings.count - 1) }
+                        .buttonStyle(RowPressStyle())
+                } else {
+                    row(setting, opens: false, last: index == settings.count - 1)
+                }
+            }
+        }
+    }
+
+    private func row(_ setting: ConnectorStatus.NeededSetting, opens: Bool, last: Bool) -> some View {
+        HStack(spacing: 10) {
+            Text(verbatim: Self.wording(setting))
+                .romeFont(17)
+                .foregroundStyle(Palette.fg)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if opens {
+                Image(systemName: "arrow.up.right")
+                    .romeFont(13, .semibold)
+                    .foregroundStyle(Palette.sub)
+            }
+        }
+        .padding(.vertical, 14)
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(Palette.hair).frame(height: 0.5) }
+        }
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+    }
+
+    /// A setting in this app's language, by its id; the instance's English
+    /// for an id this app does not know.
+    static func wording(_ setting: ConnectorStatus.NeededSetting) -> String {
+        let login = setting.params["login"] ?? ""
+        switch setting.id {
+        case "github-app.install": return String(localized: "Install Rome's GitHub App on a repository")
+        case "github-app.permissions.personal": return String(localized: "Approve the new permissions for \(login)")
+        case "github-app.permissions.organization": return String(localized: "An owner of \(login) approves the new permissions")
+        default: return setting.text
         }
     }
 }

@@ -9552,6 +9552,96 @@
           }
         }
       }
+    },
+    "Discord (legacy)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discord（旧版）"
+          }
+        }
+      }
+    },
+    "These connect through your Composio account." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些服务通过你的 Composio 账户连接。"
+          }
+        }
+      }
+    },
+    "More services" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多服务"
+          }
+        }
+      }
+    },
+    "Fewer services" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起服务"
+          }
+        }
+      }
+    },
+    "Needs setup" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要设置"
+          }
+        }
+      }
+    },
+    "Change on the platform" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在平台上更改"
+          }
+        }
+      }
+    },
+    "Install Rome's GitHub App on a repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在一个仓库上安装 Rome 的 GitHub App"
+          }
+        }
+      }
+    },
+    "Approve the new permissions for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准 %@ 的新权限"
+          }
+        }
+      }
+    },
+    "An owner of %@ approves the new permissions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 %@ 的所有者批准新权限"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

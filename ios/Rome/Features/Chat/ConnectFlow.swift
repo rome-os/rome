@@ -14,6 +14,54 @@ struct ConnectReply: Sendable {
     let body: JSONValue
 }
 
+/// How a connected service stands, and so the one step that fixes it:
+/// none, a setting changed on the platform, or a reconnect
+/// (docs/design/connections.md).
+enum ConnectorStatus: Sendable, Equatable {
+    case working
+    case needsSetup([NeededSetting])
+    case broken
+
+    /// A setting on the platform that stops some or all of what the
+    /// connection does.
+    struct NeededSetting: Sendable, Equatable {
+        /// Which setting, such as `github-app.install`, for wording it here.
+        let id: String
+        /// The values its wording names, such as `login`.
+        var params: [String: String] = [:]
+        /// The instance's English wording, for an `id` this app does not know.
+        let text: String
+        /// The platform's page where it is changed.
+        var url: URL? = nil
+    }
+
+    /// An older instance's `state`: `working`, `broken`, or nil.
+    init?(state: String?) {
+        switch state {
+        case "working": self = .working
+        case "broken": self = .broken
+        default: return nil
+        }
+    }
+
+    /// `status` as the instance sends it; nil for null and for a state this
+    /// app does not know.
+    init?(json value: JSONValue) {
+        switch value["state"]?.string {
+        case "working": self = .working
+        case "broken": self = .broken
+        case "needs-setup":
+            self = .needsSetup((value["settings"]?.array ?? []).compactMap { setting in
+                guard let id = setting["id"]?.string, let text = setting["text"]?.string else { return nil }
+                var params: [String: String] = [:]
+                for (key, param) in setting["params"]?.object ?? [:] { params[key] = param.string }
+                return NeededSetting(id: id, params: params, text: text, url: setting["url"]?.string.flatMap(URL.init(string:)))
+            })
+        default: return nil
+        }
+    }
+}
+
 /// One service in `GET /api/concierge/connectors`, as a connect card reads it.
 struct ConnectorState: Sendable, Equatable {
     let service: String
@@ -33,6 +81,10 @@ struct ConnectorState: Sendable, Equatable {
     var origin: String? = nil
     /// The Rome connection's id, for one that exists.
     var connectionId: String? = nil
+    /// How the service stands and the one step that fixes it, as the
+    /// instance answers it. Nil when not connected. An instance that predates
+    /// `status` sends only `state`, which reads as working or broken.
+    var status: ConnectorStatus? = nil
 
     /// A service's watch capability, as a follow row reads it.
     struct Watch: Sendable, Equatable {
@@ -56,7 +108,7 @@ struct ConnectorState: Sendable, Equatable {
     /// Telegram bots, so a connection adds its own id.
     var key: String { connectionId.map { "\(kindKey)#\($0)" } ?? kindKey }
 
-    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, iconURLs: ConnectorIconURLs? = nil, origin: String? = nil, connectionId: String? = nil) {
+    init(service: String, state: String?, account: String? = nil, connect: MessagePart.ConnectEntry? = nil, watch: Watch? = nil, label: String? = nil, iconURLs: ConnectorIconURLs? = nil, origin: String? = nil, connectionId: String? = nil, status: ConnectorStatus? = nil) {
         self.service = service
         self.state = state
         self.account = account
@@ -66,6 +118,7 @@ struct ConnectorState: Sendable, Equatable {
         self.iconURLs = iconURLs
         self.origin = origin
         self.connectionId = connectionId
+        self.status = status ?? ConnectorStatus(state: state)
     }
 
     init?(json value: JSONValue) {
@@ -78,6 +131,8 @@ struct ConnectorState: Sendable, Equatable {
         origin = value["origin"]?.string
         connectionId = value["connectionId"]?.string
         connect = value["connect"].flatMap { $0 == .null ? nil : MessagePart.ConnectEntry(json: $0) }
+        // A state this app does not know yet reads as `state` says.
+        status = value["status"].flatMap(ConnectorStatus.init(json:)) ?? ConnectorStatus(state: state)
         if let watch = value["capabilities"]?["watch"], let state = watch["state"]?.string {
             var follows: [String: String] = [:]
             for follow in watch["follows"]?.array ?? [] {

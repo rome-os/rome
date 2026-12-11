@@ -20,20 +20,54 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
 }
 
 @Suite @MainActor struct ServiceConnectionsTests {
-    /// Connected services, the broken ones first; the rest by name.
-    @Test func listsBrokenFirstAndTheRestByName() async {
+    /// Connected services, the ones that need the guardian first; Rome's
+    /// own by name; Composio's apart, behind More services.
+    @Test func listsAttentionFirstAndComposioApart() async {
+        let setup = ConnectorStatus.needsSetup([.init(id: "line.use-webhook", text: "Turn on Use webhook")])
         let backend = FakeBackend()
         backend.connectorReads = [[
             ConnectorState(service: "github", state: "working", account: "lin-dev", label: "GitHub", origin: "connection", connectionId: "c-1"),
             ConnectorState(service: "notion", state: nil, connect: toolkit, label: "Notion", origin: "composio"),
             ConnectorState(service: "google", state: "broken", connect: oauth, label: "Google", origin: "connection", connectionId: "c-2"),
+            ConnectorState(service: "line", state: "working", label: "LINE", origin: "connection", connectionId: "c-3", status: setup),
+            ConnectorState(service: "telegram", state: nil, connect: .dashboard, label: "Telegram", origin: "connection"),
             ConnectorState(service: "linear", state: nil, connect: toolkit, label: "Linear", origin: "composio"),
         ]]
         let store = store(backend)
         await store.load()
-        #expect(store.connected.map(\.name) == ["Google", "GitHub"])
-        #expect(store.available.map(\.name) == ["Linear", "Notion"])
+        #expect(store.connected.map(\.name) == ["Google", "LINE", "GitHub"])
+        #expect(store.available.map(\.name) == ["Telegram"])
+        #expect(store.moreServices.map(\.name) == ["Linear", "Notion"])
         #expect(store.service("connection/google#c-2")?.state == .broken)
+    }
+
+    /// An own Discord bot is offered no more, and one still connected is
+    /// named apart from Rome's Discord app.
+    @Test func retiresTheOwnDiscordBot() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[
+            ConnectorState(service: "discord", state: nil, connect: .dashboard, label: "Discord", origin: "connection"),
+            ConnectorState(service: "discord_app", state: nil, connect: oauth, label: "Discord", origin: "connection"),
+        ]]
+        let store = store(backend)
+        await store.load()
+        #expect(store.available.map(\.kindKey) == ["connection/discord_app"])
+        let connected = ServiceEntry(ConnectorState(service: "discord", state: "working", account: "Mochi", label: "Discord", origin: "connection", connectionId: "c-1"))
+        #expect(connected.name == "Discord (legacy)")
+    }
+
+    /// The instance's `status` decides the state. An older instance's
+    /// `state` stands in where it sends none, or one this app does not know.
+    @Test func readsTheStatusTheInstanceAnswers() throws {
+        func read(_ json: String) throws -> ConnectorState? {
+            ConnectorState(json: try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        }
+        let setup = try read(#"{"service":"github_app","state":"working","status":{"state":"needs-setup","settings":[{"id":"github-app.permissions.organization","params":{"login":"acme"},"text":"Approve","url":"https://github.com/organizations/acme/settings/installations/1"}]}}"#)
+        #expect(setup?.status == .needsSetup([.init(id: "github-app.permissions.organization", params: ["login": "acme"], text: "Approve", url: URL(string: "https://github.com/organizations/acme/settings/installations/1"))]))
+        #expect(try read(#"{"service":"feishu","state":"broken","status":{"state":"broken","reason":"account-unknown"}}"#)?.status == .broken)
+        #expect(try read(#"{"service":"feishu","state":"working"}"#)?.status == .working)
+        #expect(try read(#"{"service":"feishu","state":"working","status":{"state":"paused"}}"#)?.status == .working)
+        #expect(try read(#"{"service":"feishu","state":null,"status":null}"#)?.status == nil)
     }
 
     /// A sign-in in the sheet connects here; a bot or a pairing is set up on the web.
