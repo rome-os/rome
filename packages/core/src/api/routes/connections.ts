@@ -157,6 +157,10 @@ export interface ConnectionView
   status: ConnectionStatus | null;
 }
 
+/** A connection's view before the facts read from outside Rome join it, and
+ *  its status with them. */
+type ConnectionViewBase = Omit<ConnectionView, "status" | "install">;
+
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
 interface GrantDetailView {
@@ -213,7 +217,7 @@ function buildConnectionView(
   setupOf: SetupLookup,
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
-): ConnectionView {
+): ConnectionViewBase {
   const revive = registry.getDescriptor(conn.connectionKind)?.reviveProfile;
   const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
@@ -253,12 +257,6 @@ function buildConnectionView(
     platform: account?.platform ?? null,
     account,
     ...(channel ? { accountUnknown: channel.platformAccountId === null } : {}),
-    // GitHub's settings join it once the view knows the app's installations.
-    status: connectionStatus({
-      grant: conn.state(),
-      accountUnknown: channel !== null && channel.platformAccountId === null,
-      settings: [],
-    }),
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
@@ -292,7 +290,7 @@ async function serializeConnection(
   conn: Connection,
   setupOf: SetupLookup,
   channels: ChannelRecordsRepository,
-): Promise<ConnectionView> {
+): Promise<ConnectionViewBase> {
   return buildConnectionView(
     registry,
     conn,
@@ -311,7 +309,7 @@ function placeholderView(
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
-): ConnectionView {
+): ConnectionViewBase {
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
@@ -348,7 +346,6 @@ function placeholderView(
     severalAccounts: descriptor.severalAccounts === true,
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
-    status: null,
   };
 }
 
@@ -357,7 +354,10 @@ function placeholderView(
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
-function placeholderViews(registry: ConnectionRegistry, setupOf: SetupLookup): ConnectionView[] {
+function placeholderViews(
+  registry: ConnectionRegistry,
+  setupOf: SetupLookup,
+): ConnectionViewBase[] {
   return registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
@@ -369,7 +369,7 @@ function placeholderViews(registry: ConnectionRegistry, setupOf: SetupLookup): C
       const descriptor = registry.getDescriptor(connectionKind);
       return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
     })
-    .filter((view): view is ConnectionView => view !== null);
+    .filter((view): view is ConnectionViewBase => view !== null);
 }
 
 /**
@@ -380,7 +380,7 @@ function placeholderViews(registry: ConnectionRegistry, setupOf: SetupLookup): C
  * account, so it lists no placeholders.
  */
 export async function listConnectionViews(
-  deps: Pick<ApiDeps, "connectionRegistry" | "setupManager" | "db">,
+  deps: Pick<ApiDeps, "connectionRegistry" | "setupManager" | "db" | "githubAppInstall">,
   filter: { platform?: string; accountId?: string } = {},
 ): Promise<ConnectionView[]> {
   const registry = requireConnectionRegistry(deps as ApiDeps);
@@ -400,24 +400,32 @@ export async function listConnectionViews(
   // Stable ordering for the UI: by connection kind, then label, then id — the
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
-  return [...connected, ...placeholders].sort(
-    (a, b) =>
-      a.connectionKind.localeCompare(b.connectionKind) ||
-      a.label.localeCompare(b.label) ||
-      (a.id ?? "").localeCompare(b.id ?? ""),
+  return finishConnectionViews(
+    [...connected, ...placeholders].sort(
+      (a, b) =>
+        a.connectionKind.localeCompare(b.connectionKind) ||
+        a.label.localeCompare(b.label) ||
+        (a.id ?? "").localeCompare(b.id ?? ""),
+    ),
+    deps.githubAppInstall,
   );
 }
 
-/** The view with its status, read from what the view already holds. */
-function withStatus<T extends ConnectionView>(view: T): T {
-  return {
+/** The views with what the platforms tell of them, and each one's status
+ *  worked out from all of it. Every surface that serves a view finishes it
+ *  here, so the status is the same answer on each. */
+async function finishConnectionViews(
+  views: ConnectionViewBase[],
+  install: ApiDeps["githubAppInstall"],
+): Promise<ConnectionView[]> {
+  return (await withGithubAppInstall(views, install)).map((view) => ({
     ...view,
     status: connectionStatus({
       grant: view.state,
       accountUnknown: view.accountUnknown === true,
       settings: view.install ? githubAppSettings(view.install) : [],
     }),
-  };
+  }));
 }
 
 export function connectionsRoutes(deps: ApiDeps): Hono {
@@ -435,12 +443,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    const connections = (
-      await withGithubAppInstall(
-        await listConnectionViews(deps, { platform, accountId }),
-        deps.githubAppInstall,
-      )
-    ).map(withStatus);
+    const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
     return c.json({ connections });
   });
@@ -450,10 +453,9 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const conn = findConnection(registry, c.req.param("id"));
     if (!conn) return c.json({ error: "Unknown connection." }, 404);
     const record = await loadGrant(registry, conn);
-    c.header("Cache-Control", "no-store");
-    return c.json({
-      connection: {
-        ...buildConnectionView(
+    const [view] = await finishConnectionViews(
+      [
+        buildConnectionView(
           registry,
           conn,
           record,
@@ -461,9 +463,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           channels.byConnection(conn.id) ?? null,
           agentOfKindIn(registry)(conn.connectionKind),
         ),
-        grantDetails: buildGrantDetails(conn, record),
-      },
-    });
+      ],
+      deps.githubAppInstall,
+    );
+    c.header("Cache-Control", "no-store");
+    return c.json({ connection: { ...view, grantDetails: buildGrantDetails(conn, record) } });
   });
 
   app.delete("/connections/:id/grants/:name", async (c) => {

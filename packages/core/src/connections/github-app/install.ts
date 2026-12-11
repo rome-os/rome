@@ -387,11 +387,24 @@ export async function withGithubAppInstall<T extends { connectionKind: string; s
  *  permissions the app asks for since. Unknown counts ask for nothing. */
 export function githubAppSettings(install: GithubAppInstall): NeededSetting[] {
   if (install.installations === 0) {
-    return [{ text: "Install Rome's GitHub App on a repository", url: install.url }];
+    return [
+      {
+        id: "github-app.install",
+        params: {},
+        text: "Install Rome's GitHub App on a repository",
+        url: install.url,
+      },
+    ];
   }
   return (install.accounts ?? [])
     .filter((account) => (account.newPermissions?.length ?? 0) > 0)
     .map((account) => ({
+      // Only an organization's owners approve its permissions, so its wording
+      // names who does it.
+      id: account.organization
+        ? "github-app.permissions.organization"
+        : "github-app.permissions.personal",
+      params: { login: account.login },
       text: `Approve the new permissions for ${account.login}`,
       url: account.settingsUrl,
     }));

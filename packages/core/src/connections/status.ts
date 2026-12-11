@@ -7,7 +7,12 @@ import type { ConnectionState } from "./types.js";
 /** One setting on the platform that stops some or all of what a connection
  *  does, with where the guardian changes it. */
 export interface NeededSetting {
-  /** What to change, such as "Install Rome's GitHub App on a repository". */
+  /** Which setting, as `<kind>.<setting>` such as `github-app.install`, so a
+   *  client words it in its own language. */
+  id: string;
+  /** The values its wording names, such as the GitHub account's `login`. */
+  params: Record<string, string>;
+  /** The setting in English, for a client that knows no wording for `id`. */
   text: string;
   /** The platform's page where it is changed, or null when the platform
    *  names none. */

@@ -291,7 +291,7 @@ import {
   registerGithubAppActions,
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
-import { githubAppInstall, withGithubAppInstall } from "./connections/github-app/install.js";
+import { githubAppInstall } from "./connections/github-app/install.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -2014,11 +2014,13 @@ async function main() {
     },
     // The projection `GET /connections` serves, and the Connections page's disconnect.
     connections: {
-      connections: async () =>
-        withGithubAppInstall(
-          await listConnectionViews({ connectionRegistry, setupManager, db }),
-          readGithubAppInstall,
-        ),
+      connections: () =>
+        listConnectionViews({
+          connectionRegistry,
+          setupManager,
+          db,
+          githubAppInstall: readGithubAppInstall,
+        }),
       registry: connectionRegistry,
     },
     // The copy of this instance's telemetry that every Rome process writes.
@@ -2061,7 +2063,13 @@ async function main() {
       actionEngine.run(name, args, { initiator: "agent:core:concierge", ...options }),
     settings: settingsRepo,
     // The same projection `GET /connections` serves, so both read one model.
-    connections: () => listConnectionViews({ connectionRegistry, setupManager, db }),
+    connections: () =>
+      listConnectionViews({
+        connectionRegistry,
+        setupManager,
+        db,
+        githubAppInstall: readGithubAppInstall,
+      }),
     items: new ConciergeFollowItemsRepository(db),
     agentRunner,
     triageRecord: webchatRepo,

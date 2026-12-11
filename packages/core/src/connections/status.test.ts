@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@rstest/core";
 import { connectionStatus } from "./status.js";
 
-const setting = { text: "Turn on Use webhook", url: "https://manager.line.biz/" };
+const setting = {
+  id: "line.webhook",
+  params: {},
+  text: "Turn on Use webhook",
+  url: "https://manager.line.biz/",
+};
 
 describe("connectionStatus", () => {
   it("is working when the grant is accepted and nothing is missing", () => {

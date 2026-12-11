@@ -434,6 +434,8 @@ describe("GET /connections, Rome's GitHub App", () => {
       state: "needs-setup",
       settings: [
         {
+          id: "github-app.install",
+          params: {},
           text: "Install Rome's GitHub App on a repository",
           url: "https://github.com/apps/rome-os/installations/new",
         },
@@ -443,7 +445,7 @@ describe("GET /connections, Rome's GitHub App", () => {
     expect(byKind("github").status).toBeNull();
   });
 
-  it("needs setup while an installation has not approved the app's new permissions", async () => {
+  it("needs setup on the list and on the connection while installations have not approved the app's new permissions", async () => {
     const fixture = makeBotAll();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
@@ -451,7 +453,7 @@ describe("GET /connections, Rome's GitHub App", () => {
     await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
     const githubAppInstall = async () => ({
       url: "https://github.com/apps/rome-os/installations/new",
-      installations: 2,
+      installations: 3,
       accounts: [
         {
           login: "acme",
@@ -469,22 +471,71 @@ describe("GET /connections, Rome's GitHub App", () => {
           repositoryCount: null,
           organization: false,
           settingsUrl: null,
+          newPermissions: ["actions"],
+        },
+        {
+          login: "quiet",
+          allRepositories: true,
+          repositories: null,
+          repositoryCount: null,
+          organization: false,
+          settingsUrl: null,
           newPermissions: [],
         },
       ],
       accountPermissions: [],
     });
 
-    const res = await makeApp(registry, { githubAppInstall }).request("/connections");
-    const [view] = (await res.json()).connections;
+    const app = makeApp(registry, { githubAppInstall });
+    const [listed] = (await (await app.request("/connections")).json()).connections;
+    const { connection } = await (await app.request(`/connections/${conn.id}`)).json();
 
-    expect(view.state).toBe("working");
-    expect(view.status).toEqual({
+    for (const view of [listed, connection]) {
+      expect(view.state).toBe("working");
+      expect(view.status).toEqual({
+        state: "needs-setup",
+        settings: [
+          {
+            id: "github-app.permissions.organization",
+            params: { login: "acme" },
+            text: "Approve the new permissions for acme",
+            url: "https://github.com/organizations/acme/settings/installations/1",
+          },
+          {
+            id: "github-app.permissions.personal",
+            params: { login: "ouou" },
+            text: "Approve the new permissions for ouou",
+            url: null,
+          },
+        ],
+      });
+    }
+  });
+
+  it("needs setup on the connection while the app is installed nowhere", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
+    const conn = await registry.connect("github_app", "GitHub");
+    await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
+    const githubAppInstall = async () => ({
+      url: "https://github.com/apps/rome-os/installations/new",
+      installations: 0,
+      accounts: [],
+      accountPermissions: [],
+    });
+
+    const res = await makeApp(registry, { githubAppInstall }).request(`/connections/${conn.id}`);
+    const { connection } = await res.json();
+
+    expect(connection.status).toEqual({
       state: "needs-setup",
       settings: [
         {
-          text: "Approve the new permissions for acme",
-          url: "https://github.com/organizations/acme/settings/installations/1",
+          id: "github-app.install",
+          params: {},
+          text: "Install Rome's GitHub App on a repository",
+          url: "https://github.com/apps/rome-os/installations/new",
         },
       ],
     });
