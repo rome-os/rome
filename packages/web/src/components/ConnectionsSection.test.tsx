@@ -1105,6 +1105,10 @@ describe("ConnectionsSection — Composio services", () => {
     // Signed out, a service only shows its name: the sign-in is the one action.
     expect(await within(group).findByText("Gmail")).toBeTruthy();
     expect(within(group).queryByRole("button", { name: "Connect Gmail" })).toBeNull();
+    // It still says what the service does, which a search matches.
+    expect(within(group).getByText("Gmail").closest("[title]")?.getAttribute("title")).toBe(
+      "Reads and sends your email.",
+    );
     // The banner stands in for the signed-out Composio account row.
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
     expect(calls.some((call) => call.url === "/api/apps/connector/connectors")).toBe(false);

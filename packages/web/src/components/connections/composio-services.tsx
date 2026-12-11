@@ -201,7 +201,11 @@ export function ComposioServiceRowButton({
   // the tiles is the one thing to do.
   if (variant === "tile" && disabled) {
     return (
-      <div className="flex w-full items-center gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 text-left">
+      <div
+        // What the service does, which a search also matches.
+        title={row.scope || undefined}
+        className="flex w-full items-center gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 text-left"
+      >
         <ComposioServiceBadge glyph={row.glyph} />
         <span className="truncate text-ui text-foreground">{row.name}</span>
       </div>
