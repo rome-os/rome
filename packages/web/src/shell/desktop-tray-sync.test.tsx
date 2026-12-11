@@ -2,25 +2,25 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
-
-const fetchJson = rs.hoisted(() => rs.fn());
-rs.mock("@/lib/fetch-json", () => ({ fetchJson }));
-rs.mock("@/hooks/use-apps", () => ({ useAppsList: () => ({ apps: [] }) }));
-
+import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
+import "@/i18n";
 import { DesktopTraySync } from "./desktop-tray";
+
+const realFetch = globalThis.fetch;
 
 afterEach(() => {
   cleanup();
-  fetchJson.mockReset();
+  globalThis.fetch = realFetch;
 });
 
 describe("DesktopTraySync", () => {
   it("sends nothing until the chats load, then sends them", async () => {
-    let answer!: (value: unknown) => void;
-    fetchJson.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    // Requests never answer: the test hands the chats to the cache itself.
+    globalThis.fetch = rs.fn(() => new Promise<Response>(() => {})) as typeof fetch;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const setChats = rs.fn(async () => {});
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <DesktopTraySync tray={{ setChats }} />
       </QueryClientProvider>,
     );
@@ -28,7 +28,9 @@ describe("DesktopTraySync", () => {
     expect(setChats).not.toHaveBeenCalled();
 
     await act(async () => {
-      answer({ chats: [{ id: "main", name: "", main: true, unread: 2 }] });
+      queryClient.setQueryData(CONCIERGE_CHATS_QUERY_KEY, {
+        chats: [{ id: "main", name: "", main: true, unread: 2 }],
+      });
     });
     expect(setChats).toHaveBeenCalledTimes(1);
     expect(setChats).toHaveBeenCalledWith([

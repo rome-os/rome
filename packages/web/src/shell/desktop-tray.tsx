@@ -2,13 +2,13 @@
 // What the icon shows: docs/domains/chats.md#tray.
 
 import type { ConciergeChatDto, ConciergeChatsResponse } from "@rome/api-types/concierge";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppsList } from "@/hooks/use-apps";
 import { findCachedChatSession } from "@/hooks/use-chat-sessions";
-import { CONCIERGE_CHATS_QUERY_KEY, useConciergeChats } from "@/hooks/use-concierge";
+import { CONCIERGE_CHATS_QUERY_KEY, useConciergeChatsQuery } from "@/hooks/use-concierge";
 import { appDisplayName } from "@/lib/app-display-name";
 import { chatKind } from "@/lib/chat-session";
 import type { DesktopTrayBridge, DesktopTrayChat } from "@/lib/electron-shell";
@@ -71,15 +71,14 @@ export function recountTrayChats(queryClient: QueryClient): void {
 /** Sends the Concierge chats to the menu bar icon each time they change. */
 export function DesktopTraySync({ tray }: { tray: DesktopTrayBridge }) {
   const { t } = useTranslation("common");
-  const chats = useConciergeChats();
-  // The list is empty until it first loads, which would read as no chats.
-  const loaded = useQueryClient().getQueryData(CONCIERGE_CHATS_QUERY_KEY) !== undefined;
+  // Nothing is sent until the list loads, so a loading list never reads as no chats.
+  const chats = useConciergeChatsQuery().data?.chats;
   const { apps } = useAppsList();
   useEffect(() => {
-    if (!loaded) return;
+    if (!chats) return;
     tray.setChats(trayChats(chats, apps, t)).catch(() => {
       // The icon keeps what it had; the next change sends the list again.
     });
-  }, [tray, loaded, chats, apps, t]);
+  }, [tray, chats, apps, t]);
   return null;
 }
