@@ -314,9 +314,7 @@ function GeneralSection() {
   return (
     <Measure>
       <Section className="gap-8">
-        <SettingsGroup title={t("aiTools.title")}>
-          <AiToolsPanel showRomeCredits showUsage={showUsage} />
-        </SettingsGroup>
+        <AiToolsPanel showRomeCredits showUsage={showUsage} />
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
         </SettingsGroup>

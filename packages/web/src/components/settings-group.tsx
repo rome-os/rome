@@ -1,4 +1,4 @@
-import { Section, SectionHeader, SectionTitle } from "@rome-os/ui/page";
+import { Section, SectionActions, SectionHeader, SectionTitle } from "@rome-os/ui/page";
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -7,6 +7,9 @@ export interface SettingsGroupProps extends Omit<ComponentProps<typeof Section>,
   title: ReactNode;
   /** Optional id for the heading when a caller links `aria-labelledby` explicitly. */
   titleId?: string;
+  /** Controls at the right end of the heading's line. On a narrow screen they
+   *  wrap below it, stay on the right, and long text in them wraps. */
+  actions?: ReactNode;
 }
 
 /**
@@ -18,6 +21,7 @@ export interface SettingsGroupProps extends Omit<ComponentProps<typeof Section>,
 export function SettingsGroup({
   title,
   titleId,
+  actions,
   className,
   children,
   "aria-label": ariaLabel,
@@ -34,10 +38,13 @@ export function SettingsGroup({
       className={cn("gap-1", className)}
       {...props}
     >
-      <SectionHeader>
+      <SectionHeader className={actions ? "items-center" : undefined}>
         <SectionTitle id={headingId} className="text-section text-foreground">
           {title}
         </SectionTitle>
+        {actions ? (
+          <SectionActions className="ml-auto min-w-0 shrink justify-end">{actions}</SectionActions>
+        ) : null}
       </SectionHeader>
       {children}
     </Section>

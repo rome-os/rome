@@ -24,6 +24,7 @@ import {
   type AiToolBrandIconName,
 } from "@/components/brand-icons/ai-tool-icons";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
+import { SettingsGroup } from "@/components/settings-group";
 import {
   LabeledCheckbox,
   MakeDefaultProviderButton,
@@ -459,6 +460,8 @@ interface AiToolsPanelProps {
   /** Credits the caller already read. The panel then shows these and does not
    *  read or poll them itself. */
   romeCredits?: RomeCreditsView | null;
+  /** Show the "AI Tools" heading with Refresh beside it, and the default
+   *  provider note above the sign-ins. */
   showHeader?: boolean;
   onConnectedChange?: (connected: boolean) => void;
 }
@@ -1208,7 +1211,7 @@ export function AiToolsPanel({
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
-  return (
+  const panel = (
     <PanelMeasure>
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
@@ -1495,33 +1498,6 @@ export function AiToolsPanel({
             );
           })}
         </div>
-
-        {/* Below the list rather than in a header row of its own, so the list
-          starts right under the tabs like the other settings tabs. */}
-        {showHeader && (
-          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-            {refreshError ? (
-              <p role="alert" className="text-ui text-destructive">
-                {refreshError}
-              </p>
-            ) : null}
-            {showUsage && <LastChecked at={lastCheckedAt} />}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void handleRefresh()}
-              disabled={refreshPending}
-              className={AI_TOOL_ACTION_BUTTON_CLASS}
-            >
-              {refreshPending ? (
-                <Spinner data-icon="inline-start" size="sm" aria-hidden />
-              ) : (
-                <RefreshCw data-icon="inline-start" className="size-4" aria-hidden />
-              )}
-              {refreshPending ? t("aiTools.refreshing") : t("aiTools.refresh")}
-            </Button>
-          </div>
-        )}
 
         <Dialog
           open={anthropicProviderDialogOpen}
@@ -1833,5 +1809,40 @@ export function AiToolsPanel({
         )}
       </PanelSection>
     </PanelMeasure>
+  );
+
+  if (!showHeader) return panel;
+
+  return (
+    <SettingsGroup
+      title={t("aiTools.title")}
+      actions={
+        <>
+          {refreshError ? (
+            <p role="alert" className="text-ui text-destructive">
+              {refreshError}
+            </p>
+          ) : null}
+          {showUsage && <LastChecked at={lastCheckedAt} />}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleRefresh()}
+            disabled={refreshPending}
+            className="text-muted-foreground"
+          >
+            {refreshPending ? (
+              <Spinner data-icon="inline-start" size="sm" aria-hidden />
+            ) : (
+              <RefreshCw data-icon="inline-start" className="size-4" aria-hidden />
+            )}
+            {refreshPending ? t("aiTools.refreshing") : t("aiTools.refresh")}
+          </Button>
+        </>
+      }
+    >
+      {panel}
+    </SettingsGroup>
   );
 }
