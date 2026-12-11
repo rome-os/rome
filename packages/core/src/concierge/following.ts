@@ -579,11 +579,8 @@ export function startConciergeFollowing(
     return owner;
   };
 
-  let sourcesCache: {
-    at: number;
-    services: ProviderService[];
-    watch: WatchSource[];
-  } | null = null;
+  type SourcesRead = { at: number; services: ProviderService[]; watch: WatchSource[] };
+  let sourcesCache: SourcesRead | null = null;
   /** Every provider's services and watch sections, the first provider winning a shared service. */
   const readProviders = async (fresh = false) => {
     if (!fresh && sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS) return sourcesCache;
@@ -615,7 +612,6 @@ export function startConciergeFollowing(
     void tellIfFollowsChanged(previous, sourcesCache);
     return sourcesCache;
   };
-  type SourcesRead = NonNullable<typeof sourcesCache>;
   /**
    * A follow as the task list shows it, from sources read: its source's label,
    * and its state. `unavailable` while its source cannot deliver it, else
