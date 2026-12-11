@@ -8,6 +8,8 @@
 // to this generic surface.
 
 import { Hono } from "hono";
+import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
+import { KIND_GATES } from "../kinds-on-trial.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
@@ -347,6 +349,27 @@ describe("GET /connections", () => {
       expect(connections[0].id).toBeNull();
     } finally {
       if (prev !== undefined) process.env.SHOW_GOOGLE_OAUTH = prev;
+    }
+  });
+
+  it("offers a kind on trial only where its feature gate is on", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({
+      connectionKind: "line",
+      grant: "bot",
+      auth: tokenPaste({ label: "token", validate: async () => {} }),
+      capabilities: {},
+    });
+    const offered = async () => {
+      const { connections } = await (await makeApp(registry).request("/connections")).json();
+      return connections.map((c: { service: string }) => c.service);
+    };
+    try {
+      expect(await offered()).toEqual([]);
+      setGateOverride(KIND_GATES.line as string, true);
+      expect(await offered()).toEqual(["line"]);
+    } finally {
+      resetFeatureGates();
     }
   });
 
