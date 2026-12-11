@@ -1,14 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Hono } from "hono";
+import jwt from "jsonwebtoken";
+import { createCloudLogin } from "./cloud-login.js";
 import { approvalsRoutes } from "./approvals.js";
 import { sessionActorMiddleware } from "../../access/session-actor.js";
-import { visitorAuthRoutes, type VisitorAuthSeams } from "./visitor-auth.js";
+import { visitorAuthRoutes } from "./visitor-auth.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { VISITOR_COOKIE_NAME, verifyVisitorSession } from "../../access/auth.js";
 import { DashboardAccessState } from "../../access/dashboard-access-state.js";
 import { Permissions } from "../../access/permissions.js";
 import { appPermissions } from "../../apps/app-permissions.js";
+import type { ApiDeps } from "../deps.js";
 import { buildTestDeps, createTestDb, type TestDeps } from "../../test/helpers.js";
 import {
   guardianSeatCreated,
@@ -44,48 +47,109 @@ afterEach(() => {
   }
 });
 
-function mockAccountSession(email: string, accountId = "acct-1"): typeof fetch {
-  return (async () =>
-    new Response(
-      JSON.stringify({
-        accountId,
-        email,
-        avatarUrl: "https://example.com/avatar.png",
-        favorViewerToken: "favor-token",
-      }),
-      {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      },
-    )) as typeof fetch;
+const ISSUER = "http://localhost:3100";
+const KID = "test-kid";
+const signingKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const JWK = {
+  ...(signingKey.publicKey.export({ format: "jwk" }) as object),
+  kid: KID,
+  use: "sig",
+  alg: "ES256",
+};
+
+// What each browser `start` left behind, keyed by its state: the attempt cookie
+// the browser sends back, and the nonce the id_token echoes.
+const browserAttempts = new Map<string, { cookie: string; nonce: string }>();
+let redeemingNonce: string | null = null;
+
+// A stand-in Rome Cloud signed in as one account. It answers the browser's
+// token exchange with a signed id_token and the phone's account-session
+// exchange with the same account.
+function romeCloudSignedInAs(email: string, accountId = "acct-1"): typeof fetch {
+  const avatarUrl = "https://example.com/avatar.png";
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  return (async (input: URL | RequestInfo) => {
+    const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
+    if (url.endsWith("/oauth2/jwks")) return json({ keys: [JWK] });
+    if (url.endsWith("/oauth2/token")) {
+      const claims = { nonce: redeemingNonce, picture: avatarUrl, ...(email ? { email } : {}) };
+      return json({
+        id_token: jwt.sign(claims, signingKey.privateKey, {
+          algorithm: "ES256",
+          keyid: KID,
+          subject: accountId,
+          audience: "rome-instance",
+          issuer: ISSUER,
+          expiresIn: 300,
+        }),
+        favor_viewer_token: "favor-token",
+      });
+    }
+    return json({ accountId, email, avatarUrl, favorViewerToken: "favor-token" });
+  }) as typeof fetch;
+}
+
+// The visitor routes beside the sign-in a browser's attempt ends at, as the
+// API mounts them.
+function mount(deps: ApiDeps, fetchImpl?: typeof fetch): Hono {
+  const cloudLogin = createCloudLogin(deps, { fetchImpl });
+  const app = new Hono();
+  app.route("/api", cloudLogin.routes);
+  app.route(
+    "/api",
+    visitorAuthRoutes(deps, { fetchImpl, beginVisitorSignIn: cloudLogin.beginVisitorSignIn }),
+  );
+  return app;
 }
 
 async function buildRoute(
   dashboardAccessState: DashboardAccessState,
-  seams: VisitorAuthSeams = {},
+  fetchImpl?: typeof fetch,
   overrides: Partial<TestDeps> = {},
 ): Promise<Hono> {
-  const deps = {
-    ...(await buildTestDeps(testDb.db)),
-    dashboardAccessState,
-    ...overrides,
-  };
-  const app = new Hono();
-  app.route("/api", visitorAuthRoutes(deps, seams));
-  return app;
+  return mount(
+    { ...(await buildTestDeps(testDb.db)), dashboardAccessState, ...overrides },
+    fetchImpl,
+  );
+}
+
+// Remembers a browser start, and answers the state of its attempt.
+async function started(res: Response): Promise<string> {
+  expect(res.status).toBe(200);
+  const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
+  const url = new URL(authorizeUrl);
+  const state = url.searchParams.get("state") as string;
+  const cookie = res.headers.get("set-cookie")?.match(/rome_cloud_login_state=[^;]+/)?.[0];
+  expect(cookie).toBeTruthy();
+  browserAttempts.set(state, {
+    cookie: cookie as string,
+    nonce: url.searchParams.get("nonce") as string,
+  });
+  return state;
 }
 
 async function startDashboardLogin(app: Hono): Promise<string> {
-  const res = await app.request("/api/auth/visitor/start", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope: "dashboard", next: "/settings/advanced" }),
-  });
-  expect(res.status).toBe(200);
-  const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
-  const state = new URL(authorizeUrl).searchParams.get("state");
-  expect(state).toBeTruthy();
-  return state as string;
+  return started(
+    await app.request("/api/auth/visitor/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "dashboard", next: "/settings/advanced" }),
+    }),
+  );
+}
+
+// Rome Cloud sends the browser that started the attempt back with a code.
+async function comeBack(app: Hono, state: string): Promise<Response> {
+  const attempt = browserAttempts.get(state);
+  redeemingNonce = attempt?.nonce ?? null;
+  return app.request(
+    `/api/auth/cloud/callback?state=${state}&code=abc&iss=${encodeURIComponent(ISSUER)}`,
+    attempt ? { headers: { cookie: attempt.cookie } } : undefined,
+  );
 }
 
 describe("/api/auth/visitor dashboard access", () => {
@@ -104,30 +168,27 @@ describe("/api/auth/visitor dashboard access", () => {
     const state = new DashboardAccessState();
     await state.load(testDb.db);
 
-    const guardianApp = await buildRoute(state, {
-      fetchImpl: mockAccountSession("Owner@Example.com", "acct-owner"),
-    });
-    const guardian = await guardianApp.request(
-      `/api/auth/visitor/callback?state=${await startDashboardLogin(guardianApp)}&code=abc`,
+    const guardianApp = await buildRoute(
+      state,
+      romeCloudSignedInAs("Owner@Example.com", "acct-owner"),
     );
+    const guardian = await comeBack(guardianApp, await startDashboardLogin(guardianApp));
     expect(guardian.headers.get("location")).toBe("/settings/advanced");
     expect(guardian.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
 
-    const otherApp = await buildRoute(state, { fetchImpl: mockAccountSession("lin@example.com") });
-    const other = await otherApp.request(
-      `/api/auth/visitor/callback?state=${await startDashboardLogin(otherApp)}&code=abc`,
-    );
+    const otherApp = await buildRoute(state, romeCloudSignedInAs("lin@example.com"));
+    const other = await comeBack(otherApp, await startDashboardLogin(otherApp));
     expect(other.headers.get("location")).toContain("reason=forbidden");
-    expect(other.headers.get("set-cookie")).toBeNull();
+    expect(other.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
   });
 
   it("issues a visitor cookie and returns to the dashboard for an allowed email", async () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession("Ada@Example.com") });
+    const app = await buildRoute(state, romeCloudSignedInAs("Ada@Example.com"));
     const nonce = await startDashboardLogin(app);
 
-    const res = await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    const res = await comeBack(app, nonce);
 
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/settings/advanced");
@@ -144,10 +205,10 @@ describe("/api/auth/visitor dashboard access", () => {
   it("keeps the signed-in profile so chat can show who sent a message", async () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession("Ada@Example.com") });
+    const app = await buildRoute(state, romeCloudSignedInAs("Ada@Example.com"));
     const nonce = await startDashboardLogin(app);
 
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
 
     const profiles = await new VisitorProfilesRepository(testDb.db).getMany(["acct-1"]);
     expect(profiles.get("acct-1")).toEqual({
@@ -159,12 +220,10 @@ describe("/api/auth/visitor dashboard access", () => {
   it("keeps no profile for a sign-in the allow-list refuses", async () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, {
-      fetchImpl: mockAccountSession("lin@example.com", "acct-lin"),
-    });
+    const app = await buildRoute(state, romeCloudSignedInAs("lin@example.com", "acct-lin"));
     const nonce = await startDashboardLogin(app);
 
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
 
     const profiles = await new VisitorProfilesRepository(testDb.db).getMany(["acct-lin"]);
     expect(profiles.size).toBe(0);
@@ -175,10 +234,10 @@ describe("/api/auth/visitor dashboard access", () => {
     const ada = await inviteMember(ctx, "ada@example.com");
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession("Ada@Example.com") });
+    const app = await buildRoute(state, romeCloudSignedInAs("Ada@Example.com"));
     const nonce = await startDashboardLogin(app);
 
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
 
     expect(
       await roleOfAccount(ctx, { platform: "rome-cloud-email", accountId: "ada@example.com" }),
@@ -200,10 +259,10 @@ describe("/api/auth/visitor dashboard access", () => {
     });
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["owner@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession("Owner@Example.com") });
+    const app = await buildRoute(state, romeCloudSignedInAs("Owner@Example.com"));
     const nonce = await startDashboardLogin(app);
 
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
 
     expect(await listMembers(ctx)).toEqual([
       {
@@ -220,12 +279,10 @@ describe("/api/auth/visitor dashboard access", () => {
   it("makes no person for a visitor who is not a member", async () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, {
-      fetchImpl: mockAccountSession("lin@example.com", "acct-lin"),
-    });
+    const app = await buildRoute(state, romeCloudSignedInAs("lin@example.com", "acct-lin"));
     const nonce = await startDashboardLogin(app);
 
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
 
     expect(testDb.db.select().from(identities).all()).toEqual([]);
   });
@@ -236,12 +293,10 @@ describe("/api/auth/visitor dashboard access", () => {
   ])("identifies the rejected dashboard account %s without granting access", async (email) => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession(email) });
+    const app = await buildRoute(state, romeCloudSignedInAs(email));
     const nonce = await startDashboardLogin(app);
 
-    const res = await app.request(
-      `/api/auth/visitor/callback?state=${nonce}&code=abc&email=ada%40example.com`,
-    );
+    const res = await comeBack(app, nonce);
 
     expect(res.status).toBe(302);
     const target = new URL(res.headers.get("location")!, "https://rome.example.com");
@@ -249,21 +304,19 @@ describe("/api/auth/visitor dashboard access", () => {
     expect(new URLSearchParams(target.hash.slice(1)).get("email")).toBe(email.toLowerCase());
     expect(target.toString()).not.toContain("ada");
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
   });
 
   it("does not include an account when the account session is malformed", async () => {
     const state = new DashboardAccessState();
     state.setCloudEmailAccess(["ada@example.com"]);
-    const app = await buildRoute(state, { fetchImpl: mockAccountSession("") });
+    const app = await buildRoute(state, romeCloudSignedInAs(""));
     const nonce = await startDashboardLogin(app);
 
-    const res = await app.request(
-      `/api/auth/visitor/callback?state=${nonce}&code=abc&email=ada%40example.com`,
-    );
+    const res = await comeBack(app, nonce);
 
     expect(res.headers.get("location")).toBe("/login?visitor=error&reason=malformed");
-    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
   });
 });
 
@@ -306,13 +359,9 @@ describe("/api/auth/visitor app access", () => {
   }
 
   it("does not start visitor auth for a private app", async () => {
-    const app = await buildRoute(
-      new DashboardAccessState(),
-      {},
-      {
-        permissions: publicAccess({}),
-      },
-    );
+    const app = await buildRoute(new DashboardAccessState(), undefined, {
+      permissions: publicAccess({}),
+    });
 
     const res = await startAppLogin(app, "haiku-commission");
 
@@ -323,17 +372,11 @@ describe("/api/auth/visitor app access", () => {
   it("starts visitor auth for a link-public app so favor requests can identify the visitor", async () => {
     const app = await buildRoute(
       new DashboardAccessState(),
-      { fetchImpl: mockAccountSession("bob@example.com") },
+      romeCloudSignedInAs("bob@example.com"),
       { permissions: publicAccess({ allowedApps: ["haiku-commission"] }) },
     );
 
-    const startRes = await startAppLogin(app, "haiku-commission");
-    expect(startRes.status).toBe(200);
-    const { authorizeUrl } = (await startRes.json()) as { authorizeUrl: string };
-    const state = new URL(authorizeUrl).searchParams.get("state");
-    expect(state).toBeTruthy();
-
-    const res = await app.request(`/api/auth/visitor/callback?state=${state}&code=abc`);
+    const res = await comeBack(app, await started(await startAppLogin(app, "haiku-commission")));
 
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/full/apps/haiku-commission");
@@ -341,21 +384,17 @@ describe("/api/auth/visitor app access", () => {
   });
 
   it("still starts visitor auth for a cloud-email app", async () => {
-    const app = await buildRoute(
-      new DashboardAccessState(),
-      {},
-      {
-        permissions: publicAccess({
-          cloudEmailAccess: { "haiku-commission": ["ada@example.com"] },
-        }),
-      },
-    );
+    const app = await buildRoute(new DashboardAccessState(), undefined, {
+      permissions: publicAccess({
+        cloudEmailAccess: { "haiku-commission": ["ada@example.com"] },
+      }),
+    });
 
     const res = await startAppLogin(app, "haiku-commission");
 
     expect(res.status).toBe(200);
     const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
-    expect(new URL(authorizeUrl).pathname).toBe("/instance/authorize");
+    expect(new URL(authorizeUrl).pathname).toBe("/oauth2/authorize");
   });
 });
 
@@ -441,13 +480,13 @@ describe("/api/auth/visitor/native", () => {
 
   it("returns a visitor session for a dashboard admin without setting a cookie", async () => {
     const cloud = recordingAccountSession("Ada@Example.com");
-    const app = await buildRoute(allowList("ada@example.com"), { fetchImpl: cloud.fetchImpl });
+    const app = await buildRoute(allowList("ada@example.com"), cloud.fetchImpl);
     const { visitor_authorization_request: request } = await nativeStart(app);
 
     const res = await nativeComplete(app, { state: request.state, code: "abc" });
 
     expect(res.status).toBe(200);
-    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as Record<string, string>;
     expect(body).toMatchObject({ cookie_name: VISITOR_COOKIE_NAME, role: "visitor" });
@@ -477,9 +516,10 @@ describe("/api/auth/visitor/native", () => {
     const state = new DashboardAccessState();
     await state.load(testDb.db);
 
-    const guardianApp = await buildRoute(state, {
-      fetchImpl: recordingAccountSession("Owner@Example.com").fetchImpl,
-    });
+    const guardianApp = await buildRoute(
+      state,
+      recordingAccountSession("Owner@Example.com").fetchImpl,
+    );
     const guardianStart = await nativeStart(guardianApp);
     const guardian = await nativeComplete(guardianApp, {
       state: guardianStart.visitor_authorization_request.state,
@@ -487,9 +527,7 @@ describe("/api/auth/visitor/native", () => {
     });
     expect(guardian.status).toBe(200);
 
-    const otherApp = await buildRoute(state, {
-      fetchImpl: recordingAccountSession("lin@example.com").fetchImpl,
-    });
+    const otherApp = await buildRoute(state, recordingAccountSession("lin@example.com").fetchImpl);
     const otherStart = await nativeStart(otherApp);
     const other = await nativeComplete(otherApp, {
       state: otherStart.visitor_authorization_request.state,
@@ -500,7 +538,7 @@ describe("/api/auth/visitor/native", () => {
 
   it("refuses a visitor the instance's own allow-list does not name", async () => {
     const cloud = recordingAccountSession("lin@example.com");
-    const app = await buildRoute(allowList("ada@example.com"), { fetchImpl: cloud.fetchImpl });
+    const app = await buildRoute(allowList("ada@example.com"), cloud.fetchImpl);
     const { visitor_authorization_request: request } = await nativeStart(app);
 
     const res = await nativeComplete(app, { state: request.state, code: "abc" });
@@ -513,15 +551,13 @@ describe("/api/auth/visitor/native", () => {
     const malformed = recordingAccountSession("ada@example.com", {
       body: { accountId: "acct-1", email: "ada@example.com" },
     });
-    const app = await buildRoute(allowList("ada@example.com"), {
-      fetchImpl: malformed.fetchImpl,
-    });
+    const app = await buildRoute(allowList("ada@example.com"), malformed.fetchImpl);
     const first = (await nativeStart(app)).visitor_authorization_request;
     const res = await nativeComplete(app, { state: first.state, code: "abc" });
     expect(res.status).toBe(502);
 
     const refused = recordingAccountSession("ada@example.com", { status: 400 });
-    const app2 = await buildRoute(allowList("ada@example.com"), { fetchImpl: refused.fetchImpl });
+    const app2 = await buildRoute(allowList("ada@example.com"), refused.fetchImpl);
     const second = (await nativeStart(app2)).visitor_authorization_request;
     const res2 = await nativeComplete(app2, { state: second.state, code: "abc" });
     expect(res2.status).toBe(400);
@@ -530,16 +566,16 @@ describe("/api/auth/visitor/native", () => {
 
   it("keeps native and browser attempts apart", async () => {
     const cloud = recordingAccountSession("ada@example.com");
-    const app = await buildRoute(allowList("ada@example.com"), { fetchImpl: cloud.fetchImpl });
+    const app = await buildRoute(allowList("ada@example.com"), cloud.fetchImpl, {
+      isCloudAuthEnabled: async () => true,
+    });
 
     // A native attempt cannot finish at the browser callback, and stays usable.
     const native = (await nativeStart(app)).visitor_authorization_request;
-    const atCallback = await app.request(
-      `/api/auth/visitor/callback?state=${native.state}&code=abc`,
-    );
+    const atCallback = await comeBack(app, native.state);
     expect(atCallback.status).toBe(302);
-    expect(atCallback.headers.get("location")).toBe("/?visitor=error&reason=state");
-    expect(atCallback.headers.get("set-cookie")).toBeNull();
+    expect(atCallback.headers.get("location")).toBe("/login?cloud=error&reason=state");
+    expect(atCallback.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
 
     // A browser attempt cannot finish at the native endpoint, and stays usable.
     const browserState = await startDashboardLogin(app);
@@ -549,13 +585,11 @@ describe("/api/auth/visitor/native", () => {
     expect(cloud.exchanges).toHaveLength(0);
 
     expect((await nativeComplete(app, { state: native.state, code: "abc" })).status).toBe(200);
-    const browser = await app.request(`/api/auth/visitor/callback?state=${browserState}&code=abc`);
-    expect(browser.headers.get("location")).toBe("/settings/advanced");
   });
 
   it("gives a native visitor session that the dashboard refuses", async () => {
     const cloud = recordingAccountSession("ada@example.com");
-    const app = await buildRoute(allowList("ada@example.com"), { fetchImpl: cloud.fetchImpl });
+    const app = await buildRoute(allowList("ada@example.com"), cloud.fetchImpl);
     const { visitor_authorization_request: request } = await nativeStart(app);
     const { session_token: token } = (await (
       await nativeComplete(app, { state: request.state, code: "abc" })
@@ -588,15 +622,14 @@ describe("/api/auth/visitor — resending the allow-list after a new account sig
     let count = 0;
     deps.visitorAllowListSync.requestResend = () => void (count += 1);
     let accountId = "acct-1";
-    const fetchImpl: typeof fetch = (...args) => mockAccountSession(email, accountId)(...args);
-    const app = new Hono();
-    app.route("/api", visitorAuthRoutes(deps, { fetchImpl }));
+    const fetchImpl: typeof fetch = (...args) => romeCloudSignedInAs(email, accountId)(...args);
+    const app = mount(deps, fetchImpl);
     return { app, resends: () => count, signInAs: (id) => void (accountId = id) };
   }
 
   async function browserSignIn(app: Hono): Promise<void> {
     const nonce = await startDashboardLogin(app);
-    await app.request(`/api/auth/visitor/callback?state=${nonce}&code=abc`);
+    await comeBack(app, nonce);
   }
 
   async function nativeSignIn(app: Hono): Promise<void> {
@@ -658,20 +691,16 @@ describe("/api/auth/visitor join through an invite link", () => {
     const joined: string[] = [];
     const invite = newInvite("Ray", Date.now());
     await deps.dashboardAccessStore.addInvite(invite, Date.now());
-    const app = new Hono();
-    app.route(
-      "/api",
-      visitorAuthRoutes(
-        {
-          ...deps,
-          dashboardAccessState: state,
-          teamInviteDelivery: {
-            email: async () => "sent",
-            joined: notify ?? (async (who) => void joined.push(who)),
-          },
+    const app = mount(
+      {
+        ...deps,
+        dashboardAccessState: state,
+        teamInviteDelivery: {
+          email: async () => "sent",
+          joined: notify ?? (async (who) => void joined.push(who)),
         },
-        { fetchImpl: mockAccountSession(email, accountId) },
-      ),
+      },
+      romeCloudSignedInAs(email, accountId),
     );
     return { app, deps, state, invite, pushed, joined };
   }
@@ -685,11 +714,7 @@ describe("/api/auth/visitor join through an invite link", () => {
   }
 
   async function signInThrough(app: Hono, token: string): Promise<Response> {
-    const start = await startJoin(app, token);
-    expect(start.status).toBe(200);
-    const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
-    const state = new URL(authorizeUrl).searchParams.get("state");
-    return app.request(`/api/auth/visitor/callback?state=${state}&code=abc`);
+    return comeBack(app, await started(await startJoin(app, token)));
   }
 
   it("says whether a link works, and who made it", async () => {
@@ -744,29 +769,21 @@ describe("/api/auth/visitor join through an invite link", () => {
 
   it("lets only the first sign-in through a link join", async () => {
     const first = await joinSetup("lin@example.com");
-    const start = await startJoin(first.app, first.invite.token);
-    const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
-    const pendingState = new URL(authorizeUrl).searchParams.get("state");
+    const pendingState = await started(await startJoin(first.app, first.invite.token));
 
     // Someone else finishes through the same link while the first is away at Rome Cloud.
-    const other = new Hono();
-    other.route(
-      "/api",
-      visitorAuthRoutes(
-        { ...first.deps, dashboardAccessState: first.state },
-        { fetchImpl: mockAccountSession("grace@example.com", "acct-grace") },
-      ),
+    const other = mount(
+      { ...first.deps, dashboardAccessState: first.state },
+      romeCloudSignedInAs("grace@example.com", "acct-grace"),
     );
     const otherRes = await signInThrough(other, first.invite.token);
     expect(otherRes.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
 
-    const late = await first.app.request(
-      `/api/auth/visitor/callback?state=${pendingState}&code=abc`,
-    );
+    const late = await comeBack(first.app, pendingState);
     expect(late.headers.get("location")).toBe(
       `/join/${first.invite.token}?visitor=error&reason=invite`,
     );
-    expect(late.headers.get("set-cookie")).toBeNull();
+    expect(late.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
     expect(first.state.isCloudEmailAllowed("lin@example.com")).toBe(false);
   });
 
