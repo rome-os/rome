@@ -67,6 +67,7 @@ export const ConnectedBot: Story = {
       ...telegramBot,
       connectionId: "storybook-telegram",
       state: "working",
+      status: { state: "working" },
       identity: "@rome_bot",
     },
     state: "connected",

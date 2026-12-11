@@ -37,6 +37,7 @@ const connected: ConnectionCard = {
       ...notConnected.slots[0],
       connectionId: "storybook-discord",
       state: "working",
+      status: { state: "working" },
       identity: "Rome Bot",
     },
   ],
