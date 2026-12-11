@@ -63,8 +63,8 @@ function sharedObserver(): ResizeObserver {
           if (collapsible !== watcher.collapsible) changed.push([watcher, collapsible]);
         }
         if (changed.length === 0) return;
-        // Rendered now, not after the frame is painted: a long message that
-        // shows whole for a frame and then folds would jump under the reader.
+        // Rendered now, not after the frame is painted: a toggle that appears a
+        // frame late would push the transcript down under the reader.
         flushSync(() => {
           for (const [watcher, collapsible] of changed) {
             watcher.collapsible = collapsible;
@@ -97,10 +97,12 @@ function sharedObserver(): ResizeObserver {
  * The toggle is a small text button under the content, at its start edge, in
  * the same slot whether the message is cut or open: only its label and the
  * revealed text differ, so opening or closing moves nothing above the cut.
- * While the message is open and
+ * While a message the reader opened from its cut is open and
  * that button is off screen and the top of the message has scrolled out of view, a
  * small "Show less" pill floats at the top right of the visible part of the
- * message. With the top in view it would sit over the first line, so it waits. It sits in a zero-height sticky wrapper, so
+ * message. A message that starts open has no pill: cutting it is the rare
+ * choice, and a pill on every long message would be noise. With the top in
+ * view it would sit over the first line, so it waits. It sits in a zero-height sticky wrapper, so
  * it takes no room and its coming and going moves nothing. It is hidden from
  * assistive technology and the tab order, which keep the button as the one toggle.
  * Top, not bottom, because the composer floats over the bottom of the
@@ -132,6 +134,8 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
   } | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [collapsible, setCollapsible] = useState(false);
+  // Whether the reader has opened this message from its cut; only then does the pill float.
+  const [openedFromCut, setOpenedFromCut] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
   const [barVisible, setBarVisible] = useState(true);
   const [topAbove, setTopAbove] = useState(false);
@@ -190,7 +194,8 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
   useEffect(() => {
     const bar = barRef.current;
     const top = topRef.current;
-    if (!expanded || !bar || !top || typeof IntersectionObserver === "undefined") return;
+    if (!expanded || !openedFromCut || !bar || !top || typeof IntersectionObserver === "undefined")
+      return;
     const root = findScrollableYAncestor(bar);
     const watch = (
       target: Element,
@@ -210,7 +215,7 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
     return () => {
       for (const observer of observers) observer.disconnect();
     };
-  }, [expanded, collapsible]);
+  }, [expanded, openedFromCut, collapsible]);
 
   const press = (event: MouseEvent<HTMLButtonElement>) => {
     event.currentTarget.dispatchEvent(new CustomEvent(HOLD_STICK_EVENT, { bubbles: true }));
@@ -226,6 +231,7 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
         collapsing: expanded,
       };
     }
+    if (!expanded) setOpenedFromCut(true);
     setExpanded(!expanded);
   };
 
@@ -235,7 +241,7 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
   return (
     <div ref={rootRef} style={{ overflowAnchor: "none" }}>
       <div ref={topRef} aria-hidden className="h-0" />
-      {expanded && collapsible && !barVisible && topAbove ? (
+      {expanded && openedFromCut && collapsible && !barVisible && topAbove ? (
         <div className="sticky top-2 z-10 h-0">
           <div className="absolute top-0 right-0">
             <Button
@@ -260,7 +266,10 @@ export function CollapsibleBubbleContent({ children }: { children: ReactNode }) 
         className={collapsed ? "relative overflow-hidden" : undefined}
         style={collapsed ? { maxHeight: `${COLLAPSED_MAX_HEIGHT_REM}rem` } : undefined}
         onScroll={(event) => {
-          if (collapsed && event.currentTarget.scrollTop > 0) setExpanded(true);
+          if (collapsed && event.currentTarget.scrollTop > 0) {
+            setOpenedFromCut(true);
+            setExpanded(true);
+          }
         }}
       >
         <div ref={contentRef}>{children}</div>

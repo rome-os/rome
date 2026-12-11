@@ -246,6 +246,7 @@ describe("Concierge long message collapse", () => {
       // Two observers watch an open message: one on the bar, one on the top edge.
       let bar: (visible: boolean) => void;
       let top: (above: boolean) => void;
+      let observed = 0;
       beforeEach(() => {
         rs.stubGlobal(
           "IntersectionObserver",
@@ -255,6 +256,7 @@ describe("Concierge long message collapse", () => {
               this.callback = callback;
             }
             observe(target: Element) {
+              observed += 1;
               if (target.tagName === "BUTTON") {
                 bar = (isIntersecting) => this.callback([{ isIntersecting }]);
               } else {
@@ -277,7 +279,13 @@ describe("Concierge long message collapse", () => {
         Array.from(document.querySelectorAll<HTMLElement>("button[aria-hidden=true]")).find(
           (button) => /Show less/.test(button.textContent ?? ""),
         );
+      // The reader cuts the message and opens it again: only then can the pill float.
+      const reopen = () => {
+        fireEvent.click(toggles()[0]);
+        fireEvent.click(toggles()[0]);
+      };
       const deepInside = () => {
+        reopen();
         act(() => {
           bar(false);
           top(true);
@@ -286,6 +294,7 @@ describe("Concierge long message collapse", () => {
 
       it("floats a Show less pill that takes no room", () => {
         render(transcript([agentRow(agent("a1", [text(LONG)]))]));
+        reopen();
         expect(pill()).toBeUndefined();
 
         act(() => {
@@ -306,6 +315,7 @@ describe("Concierge long message collapse", () => {
 
       it("waits while the top of the message is in view, so it covers no first line", () => {
         render(transcript([agentRow(agent("a1", [text(LONG)]))]));
+        reopen();
 
         act(() => {
           bar(false);
@@ -335,6 +345,14 @@ describe("Concierge long message collapse", () => {
         fireEvent.click(pill() as HTMLElement);
 
         expect(toggles()[0].getAttribute("aria-expanded")).toBe("false");
+        expect(pill()).toBeUndefined();
+      });
+
+      it("does not watch, or float on, a message that started open", () => {
+        observed = 0;
+        render(transcript([agentRow(agent("a1", [text(LONG)]))]));
+
+        expect(observed).toBe(0);
         expect(pill()).toBeUndefined();
       });
 
