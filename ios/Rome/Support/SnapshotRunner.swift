@@ -512,9 +512,9 @@ enum SnapshotRunner {
             await capture("13-connections", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections]) }
             model.debugCommand = .settings(nil)
             try? await Task.sleep(for: .seconds(0.6))
-            // Accounts and services: one working, one to reconnect, and one
-            // only the web sets up.
-            for (name, key) in [("13k-service-working", "connection/github#c-github"), ("13l-service-broken", "connection/google#c-google"), ("13m-service-web-only", "connection/telegram")] {
+            // Accounts and services: one working, one to reconnect, a kind
+            // with two accounts, and one waiting on a setting on its platform.
+            for (name, key) in [("13k-service-working", "github"), ("13l-service-broken", "google"), ("13m-service-accounts", "telegram"), ("13n-service-needs-setup", "line")] {
                 await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .service(key)]) }
                 model.debugCommand = .settings(nil)
                 try? await Task.sleep(for: .seconds(0.6))

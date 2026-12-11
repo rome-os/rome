@@ -1,0 +1,166 @@
+import Foundation
+
+// `GET /api/connections` as the Connections screen reads it: one entry per
+// kind, with its accounts inside, and every rule already answered by the
+// instance (docs/design/connections-api.md). The app draws what it reads and
+// works out no state, name or offer of its own.
+
+/// One kind of connection, drawn as one row: "Telegram", "Gmail".
+struct ConnectionKind: Identifiable, Equatable, Sendable {
+    /// Who holds the access: Rome, or the guardian's Composio account.
+    enum Origin: String, Sendable { case rome, composio }
+
+    /// The kind's id, such as `telegram` or `composio:gmail`.
+    let kind: String
+    let name: String
+    let iconURLs: ConnectorIconURLs
+    let origin: Origin
+    /// The account that most needs the guardian; nil with no account.
+    let status: ConnectionStatus?
+    /// How to connect a new account; nil when none can be added.
+    let connect: ConnectAction?
+    /// Other kinds that reach the same accounts, such as GitHub's whole
+    /// account next to Rome's GitHub App.
+    let otherWays: [ConnectionKind]
+    let accounts: [ConnectionAccount]
+
+    var id: String { kind }
+
+    init(kind: String, name: String, iconURLs: ConnectorIconURLs = ConnectorIconURLs(light: nil), origin: Origin = .rome, status: ConnectionStatus? = nil, connect: ConnectAction? = nil, otherWays: [ConnectionKind] = [], accounts: [ConnectionAccount] = []) {
+        self.kind = kind
+        self.name = name
+        self.iconURLs = iconURLs
+        self.origin = origin
+        self.status = status
+        self.connect = connect
+        self.otherWays = otherWays
+        self.accounts = accounts
+    }
+
+    init?(json value: JSONValue) {
+        guard let kind = value["kind"]?.string, let name = value["name"]?.string else { return nil }
+        self.kind = kind
+        self.name = name
+        let icon = value["icon"]
+        iconURLs = ConnectorIconURLs(light: icon?["url"]?.string, dark: icon?["darkUrl"]?.string)
+        origin = value["origin"]?.string.flatMap(Origin.init(rawValue:)) ?? .rome
+        status = value["status"].flatMap(ConnectionStatus.init(json:))
+        connect = value["connect"].flatMap(ConnectAction.init(json:))
+        otherWays = (value["otherWays"]?.array ?? []).compactMap(ConnectionKind.init(json:))
+        accounts = (value["accounts"]?.array ?? []).compactMap(ConnectionAccount.init(json:))
+    }
+}
+
+/// One account a kind reaches: a Telegram bot, a Gmail address.
+struct ConnectionAccount: Identifiable, Equatable, Sendable {
+    /// The connection's id, which Disconnect names.
+    let id: String
+    let name: String?
+    let handle: String?
+    let status: ConnectionStatus
+    /// What fixes a broken account; nil otherwise.
+    let reconnect: ConnectAction?
+
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil) {
+        self.id = id
+        self.name = name
+        self.handle = handle
+        self.status = status
+        self.reconnect = reconnect
+    }
+
+    init?(json value: JSONValue) {
+        guard let id = value["id"]?.string, let status = value["status"].flatMap(ConnectionStatus.init(json:)) else { return nil }
+        self.id = id
+        name = value["name"]?.string
+        handle = value["handle"]?.string
+        self.status = status
+        reconnect = value["reconnect"].flatMap(ConnectAction.init(json:))
+    }
+
+    /// How a person tells it apart: its handle, else its name.
+    var label: String? { handle ?? name }
+}
+
+/// How a connection stands, and so the one step that fixes it: none, a
+/// setting changed on the platform, or a reconnect (docs/design/connections.md).
+enum ConnectionStatus: Equatable, Sendable {
+    case working
+    case needsSetup([NeededSetting])
+    case broken
+
+    /// A setting on the platform that stops some or all of what the
+    /// connection does.
+    struct NeededSetting: Equatable, Sendable {
+        /// Which setting, such as `github-app.install`, for wording it here.
+        let id: String
+        var params: [String: String] = [:]
+        /// The instance's English wording, for an `id` this app does not know.
+        let text: String
+        /// The platform's page where it is changed.
+        var url: URL? = nil
+    }
+
+    var needsAttention: Bool { self != .working }
+
+    /// Nil for null and for a state this app does not know.
+    init?(json value: JSONValue) {
+        switch value["state"]?.string {
+        case "working": self = .working
+        case "broken": self = .broken
+        case "needs-setup":
+            self = .needsSetup((value["settings"]?.array ?? []).compactMap { setting in
+                guard let id = setting["id"]?.string, let text = setting["text"]?.string else { return nil }
+                var params: [String: String] = [:]
+                for (key, param) in setting["params"]?.object ?? [:] { params[key] = param.string }
+                return NeededSetting(id: id, params: params, text: text, url: setting["url"]?.string.flatMap(URL.init(string:)))
+            })
+        default: return nil
+        }
+    }
+}
+
+/// How to connect or reconnect: a setup to start, or why this Rome cannot.
+enum ConnectAction: Equatable, Sendable {
+    /// The path to POST to start the setup.
+    case start(String)
+    case unavailable(String)
+
+    init?(json value: JSONValue) {
+        if let path = value["start"]?.string {
+            self = .start(path)
+        } else if let reason = value["unavailable"]?.string {
+            self = .unavailable(reason)
+        } else {
+            return nil
+        }
+    }
+}
+
+/// What a setup asks next, as `GET /api/setups/:cid` answers it.
+enum SetupStep: Equatable, Sendable {
+    /// Open this page: a sign-in or an install. It may be relative to the
+    /// instance.
+    case openPage(String)
+    /// The setup works on its own; ask again.
+    case wait
+    /// It asks for a form or shows a view that only the web draws.
+    case onTheWeb
+    case done
+    case failed(String?)
+    case cancelled
+
+    init(state value: JSONValue?) {
+        switch value?["status"]?.string {
+        case "awaiting-redirect":
+            self = value?["url"]?.string.map(SetupStep.openPage) ?? .failed(nil)
+        case "presenting":
+            self = value?["view"]?["progress"]?.bool == true ? .wait : .onTheWeb
+        case "awaiting-input": self = .onTheWeb
+        case "done": self = .done
+        case "failed": self = .failed(value?["reason"]?.string)
+        case "cancelled": self = .cancelled
+        default: self = .failed(nil)
+        }
+    }
+}

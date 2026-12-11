@@ -739,7 +739,7 @@ struct MainShell: View {
                             onService: { settingsPath.append(.service($0)) }
                         )
                     case .service(let key):
-                        ServiceConnectionScreen(store: workspace.services, key: key)
+                        ServiceConnectionScreen(store: workspace.services, key: key, onOpen: { settingsPath.append(.service($0)) })
                     case .connection(let id):
                         ConnectionScreen(
                             id: id,

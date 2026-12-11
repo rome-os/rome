@@ -5,12 +5,10 @@ import Testing
 @MainActor
 private final class SilentBrowser: ConnectBrowser {
     var opened: [URL] = []
+    var closed = 0
     func open(_ url: URL) { opened.append(url) }
-    func close() {}
+    func close() { closed += 1 }
 }
-
-private let oauth = MessagePart.ConnectEntry.romeOAuth(url: "/api/oauth/google/start?reconnect=1", available: true, unavailableReason: nil)
-private let toolkit = MessagePart.ConnectEntry.composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string("notion")]), needsLogin: false, login: nil)
 
 @MainActor
 private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrowser()) -> ServiceConnectionsStore {
@@ -19,191 +17,253 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
     return store
 }
 
+private let working: JSONValue = .object(["state": .string("working")])
+private let broken: JSONValue = .object(["state": .string("broken"), "reason": .string("access-refused")])
+
+private func account(_ id: String, _ handle: String, _ status: JSONValue = working, reconnect: String? = nil) -> JSONValue {
+    var fields: [String: JSONValue] = ["id": .string(id), "name": .string(handle), "handle": .string(handle), "status": status]
+    if let reconnect { fields["reconnect"] = .object(["start": .string(reconnect)]) }
+    return .object(fields)
+}
+
+private func kind(_ id: String, _ name: String, origin: String = "rome", status: JSONValue? = nil, connect: JSONValue? = nil, accounts: [JSONValue] = []) -> JSONValue {
+    .object([
+        "kind": .string(id),
+        "name": .string(name),
+        "icon": .object(["url": .string("/icons/\(id).svg")]),
+        "origin": .string(origin),
+        "status": status ?? .null,
+        "connect": connect ?? .null,
+        "accounts": .array(accounts),
+    ])
+}
+
+private func list(_ kinds: JSONValue...) -> ConnectReply {
+    ConnectReply(ok: true, body: .object(["kinds": .array(kinds)]))
+}
+
+private func setup(_ state: [String: JSONValue]) -> ConnectReply {
+    ConnectReply(ok: true, body: .object(["state": .object(state)]))
+}
+
 @Suite @MainActor struct ServiceConnectionsTests {
-    /// Connected services, the broken ones first; the rest by name.
-    @Test func listsBrokenFirstAndTheRestByName() async {
+    /// Kinds sort into the page's groups from what the instance says:
+    /// attention first in its order, working ones, Rome's own to add by name,
+    /// and Composio's behind More services.
+    @Test func groupsKindsByWhatTheInstanceSays() async {
         let backend = FakeBackend()
-        backend.connectorReads = [[
-            ConnectorState(service: "github", state: "working", account: "lin-dev", label: "GitHub", origin: "connection", connectionId: "c-1"),
-            ConnectorState(service: "notion", state: nil, connect: toolkit, label: "Notion", origin: "composio"),
-            ConnectorState(service: "google", state: "broken", connect: oauth, label: "Google", origin: "connection", connectionId: "c-2"),
-            ConnectorState(service: "linear", state: nil, connect: toolkit, label: "Linear", origin: "composio"),
-        ]]
+        backend.replies["/api/connections"] = [list(
+            kind("github", "GitHub", status: working, accounts: [account("c-1", "lin-dev")]),
+            kind("telegram", "Telegram", connect: .object(["start": .string("/api/connections/telegram/start")])),
+            kind("google", "Google", status: broken, accounts: [account("c-2", "lin@example.com", broken)]),
+            kind("notion", "Notion", origin: "composio", connect: .object(["start": .string("/api/connections/composio:notion/start")])),
+            kind("discord", "Discord (legacy)", connect: .object(["unavailable": .string("Replaced by the Discord app")])),
+            kind("line", "LINE", status: .object(["state": .string("needs-setup"), "settings": .array([])]), accounts: [account("l-1", "Rome Bot")]),
+        )]
         let store = store(backend)
         await store.load()
-        #expect(store.connected.map(\.name) == ["Google", "GitHub"])
-        #expect(store.available.map(\.name) == ["Linear", "Notion"])
-        #expect(store.service("connection/google#c-2")?.state == .broken)
+        #expect(store.needAttention.map(\.kind) == ["google", "line"])
+        #expect(store.connected.map(\.kind) == ["github"])
+        #expect(store.available.map(\.kind) == ["discord", "telegram"])
+        #expect(store.moreServices.map(\.kind) == ["notion"])
+        #expect(store.kind("discord")?.name == "Discord (legacy)")
+        #expect(store.kind("discord")?.connect == .unavailable("Replaced by the Discord app"))
+        #expect(store.kind("google")?.accounts.first?.status == .broken)
     }
 
-    /// A sign-in in the sheet connects here; a bot or a pairing is set up on the web.
-    @Test func connectsHereOnlyThroughASignIn() {
-        #expect(ServiceEntry(ConnectorState(service: "google", state: nil, connect: oauth)).connectsHere)
-        #expect(ServiceEntry(ConnectorState(service: "notion", state: nil, connect: toolkit)).connectsHere)
-        #expect(!ServiceEntry(ConnectorState(service: "telegram", state: nil, connect: .dashboard)).connectsHere)
-        let unavailable = ServiceEntry(ConnectorState(service: "slack", state: nil, connect: .romeOAuth(url: nil, available: false, unavailableReason: "Not on this Rome")))
-        #expect(!unavailable.connectsHere)
-        #expect(unavailable.unavailableReason == "Not on this Rome")
-    }
-
-    /// A Rome connection gives up its grant, as the web's Disconnect does,
-    /// and a warning from the instance stays on the page.
-    @Test func disconnectsAConnectionByItsGrant() async {
+    /// The other ways to a kind, such as GitHub's OAuth, open as pages of
+    /// their own.
+    @Test func findsAKindAmongOtherWays() async {
         let backend = FakeBackend()
-        backend.connectorReads = [
-            [ConnectorState(service: "github", state: "working", label: "GitHub", origin: "connection", connectionId: "c-1")],
-            [ConnectorState(service: "github", state: nil, connect: oauth, label: "GitHub", origin: "connection")],
-        ]
+        var github = kind("github", "GitHub", connect: .object(["start": .string("/api/connections/github/start")]))
+        if case .object(var fields) = github {
+            fields["otherWays"] = .array([kind("github_oauth", "GitHub (OAuth)", connect: .object(["start": .string("/api/connections/github_oauth/start")]))])
+            github = .object(fields)
+        }
+        backend.replies["/api/connections"] = [list(github)]
+        let store = store(backend)
+        await store.load()
+        #expect(store.kind("github_oauth")?.name == "GitHub (OAuth)")
+        #expect(store.available.map(\.kind) == ["github"])
+    }
+
+    /// An instance without the list shows the failure, not an empty page.
+    @Test func aMissingListFails() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [ConnectReply(ok: false, body: .object(["error": .string("Not found")]))]
+        let store = store(backend)
+        await store.load()
+        #expect(store.kinds == nil)
+        #expect(store.failed)
+    }
+
+    /// A needs-setup status carries what to change, each with its link.
+    @Test func readsNeededSettings() {
+        let status = ConnectionStatus(json: .object([
+            "state": .string("needs-setup"),
+            "settings": .array([.object([
+                "id": .string("line.webhook"),
+                "params": .object(["bot": .string("Rome Bot")]),
+                "text": .string("Turn on the webhook"),
+                "url": .string("https://developers.line.biz/console/"),
+            ])]),
+        ]))
+        guard case .needsSetup(let settings) = status else {
+            Issue.record("expected needs-setup")
+            return
+        }
+        #expect(settings.map(\.id) == ["line.webhook"])
+        #expect(settings.first?.params["bot"] == "Rome Bot")
+        #expect(settings.first?.url?.host() == "developers.line.biz")
+        #expect(status?.needsAttention == true)
+        #expect(ConnectionStatus(json: working)?.needsAttention == false)
+    }
+
+    /// A sign-in opens in the sheet, the setup is read until done, and the
+    /// list reloads with the new account.
+    @Test func connectFollowsASignInUntilDone() async {
+        let backend = FakeBackend()
+        let start = "/api/connections/google/start"
         backend.replies = [
-            "/api/connections/c-1": [ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["oauth": .string("authorized")])])]))],
-            "/api/connections/c-1/grants/oauth": [ConnectReply(ok: true, body: .object(["ok": .bool(true), "warning": .string("Remove Rome on GitHub too.")]))],
+            "/api/connections": [
+                list(kind("google", "Google", connect: .object(["start": .string(start)]))),
+                list(kind("google", "Google", status: working, accounts: [account("c-9", "lin@example.com")])),
+            ],
+            start: [ConnectReply(ok: true, body: .object([
+                "cid": .string("setup-1"),
+                "state": .object(["status": .string("awaiting-redirect"), "url": .string("https://accounts.example.com/authorize?state=s")]),
+            ]))],
+            "/api/setups/setup-1": [
+                setup(["status": .string("awaiting-redirect"), "url": .string("https://accounts.example.com/authorize?state=s")]),
+                setup(["status": .string("done")]),
+            ],
         ]
-        let store = store(backend)
-        await store.load()
-        await store.disconnect("connection/github#c-1")
-        #expect(backend.connectCalls.map(\.method) == ["GET", "DELETE"])
-        #expect(backend.connectCalls.map(\.path) == ["/api/connections/c-1", "/api/connections/c-1/grants/oauth"])
-        #expect(store.notes["connection/github#c-1"] == "Remove Rome on GitHub too.")
-        #expect(store.service("connection/github#c-1")?.isConnected == false)
-    }
-
-    /// A Composio toolkit leaves the Composio account.
-    @Test func disconnectsAToolkitThroughTheConnectorApp() async {
-        let backend = FakeBackend()
-        backend.connectorReads = [[ConnectorState(service: "notion", state: "working", label: "Notion", origin: "composio")]]
-        backend.replies = ["/api/apps/connector/connectors/notion": [ConnectReply(ok: false, body: .object(["message": .string("Composio did not answer")]))]]
-        let store = store(backend)
-        await store.load()
-        await store.disconnect("composio/notion")
-        #expect(backend.connectCalls.map(\.method) == ["DELETE"])
-        #expect(backend.connectCalls.map(\.path) == ["/api/apps/connector/connectors/notion"])
-        #expect(store.notes["composio/notion"] == "Composio did not answer")
-    }
-
-    /// Connect runs until the list says it works, then leaves no phase: the
-    /// page reads Connected from the list.
-    @Test func connectReloadsTheListOnceItWorks() async {
-        let backend = FakeBackend()
-        backend.origin = URL(string: "https://me.romeos.cc")
         let browser = SilentBrowser()
-        backend.connectorReads = [
-            [ConnectorState(service: "google", state: "broken", connect: oauth, label: "Google", origin: "connection", connectionId: "c-2")],
-            [ConnectorState(service: "google", state: "broken", connect: oauth, label: "Google", origin: "connection", connectionId: "c-2")],
-            [ConnectorState(service: "google", state: "working", account: "lin@example.com", label: "Google", origin: "connection", connectionId: "c-2")],
-        ]
         let store = store(backend, browser)
         await store.load()
-        store.connect("connection/google#c-2")
-        #expect(store.phases["connection/google#c-2"] == .connecting)
-        for _ in 0..<200 where store.phases["connection/google#c-2"] != nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(store.phases["connection/google#c-2"] == nil)
-        #expect(store.service("connection/google#c-2")?.state == .working)
-        #expect(backend.oauthStarts.map(\.reconnect) == [true])
-        #expect(browser.opened.count == 1)
+        store.start(store.kind("google")?.connect, for: "google")
+        for _ in 0..<200 where store.phases["google"] != nil { await Task.yield() }
+        #expect(store.phases["google"] == nil)
+        #expect(browser.opened.map(\.absoluteString) == ["https://accounts.example.com/authorize?state=s"])
+        #expect(browser.closed >= 1)
+        #expect(store.connected.map(\.kind) == ["google"])
+        #expect(backend.connectCalls.filter { $0.method == "POST" }.map(\.path) == [start])
     }
 
-    /// Two bots of one kind are two entries: each row opens its own page,
-    /// and Disconnect ends the one the guardian opened.
-    @Test func twoAccountsOfOneKindStayApart() async {
+    /// A setup that asks for a form, such as a bot token, is finished on the
+    /// web, and nothing opens here.
+    @Test func aFormSendsTheGuardianToTheWeb() async {
         let backend = FakeBackend()
-        backend.connectorReads = [[
-            ConnectorState(service: "telegram", state: "working", account: "@first_bot", connect: nil, label: "Telegram bot", origin: "connection", connectionId: "t-1"),
-            ConnectorState(service: "telegram", state: "working", account: "@second_bot", connect: nil, label: "Telegram bot", origin: "connection", connectionId: "t-2"),
-        ]]
+        let start = "/api/connections/telegram/start"
         backend.replies = [
-            "/api/connections/t-2": [ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["bot": .string("authorized")])])]))],
-            "/api/connections/t-2/grants/bot": [ConnectReply(ok: false, body: .object(["error": .string("Unknown grant.")]))],
+            "/api/connections": [list(kind("telegram", "Telegram", connect: .object(["start": .string(start)])))],
+            start: [ConnectReply(ok: true, body: .object([
+                "cid": .string("setup-2"),
+                "state": .object(["status": .string("awaiting-input"), "form": .object([:])]),
+            ]))],
         ]
-        let store = store(backend)
-        await store.load()
-        #expect(Set(store.connected.map(\.key)).count == 2)
-        #expect(store.service("connection/telegram#t-2")?.account == "@second_bot")
-        await store.disconnect("connection/telegram#t-2")
-        #expect(backend.connectCalls.map(\.path) == ["/api/connections/t-2", "/api/connections/t-2/grants/bot"])
-        #expect(store.notes["connection/telegram#t-2"] == "Unknown grant.")
-    }
-
-    /// A page keeps its service when its key changes: a connect gives the
-    /// placeholder an id, a disconnect takes it away.
-    @Test func aPageFindsItsServiceAfterTheKeyChanges() async {
-        let backend = FakeBackend()
-        backend.connectorReads = [
-            [ConnectorState(service: "google", state: "working", account: "lin@example.com", origin: "connection", connectionId: "c-9")],
-            [ConnectorState(service: "google", state: nil, connect: oauth, origin: "connection")],
-        ]
-        let store = store(backend)
-        await store.load()
-        #expect(store.service("connection/google")?.connectionId == "c-9")
-        await store.load()
-        #expect(store.service("connection/google#c-9")?.isConnected == false)
-    }
-
-    /// A reconnect to another account makes a new connection: the page
-    /// follows it instead of going blank.
-    @Test func aReconnectThatMakesANewConnectionKeepsThePage() async {
-        let backend = FakeBackend()
-        backend.origin = URL(string: "https://me.romeos.cc")
-        backend.connectorReads = [
-            [ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")],
-            [ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")],
-            [ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")],
-        ]
-        let store = store(backend)
-        await store.load()
-        store.connect("connection/google#c-old")
-        for _ in 0..<200 where store.phases["connection/google#c-old"] != nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(store.service("connection/google#c-old")?.account == "new@example.com")
-    }
-
-    /// Disconnecting one of two bots leaves no placeholder: the page still
-    /// shows that bot as ended, with what the instance said.
-    @Test func disconnectingOneOfTwoAccountsKeepsItsPage() async {
-        let backend = FakeBackend()
-        let second = ConnectorState(service: "telegram", state: "working", account: "@second_bot", origin: "connection", connectionId: "t-2")
-        let first = ConnectorState(service: "telegram", state: "working", account: "@first_bot", origin: "connection", connectionId: "t-1")
-        backend.connectorReads = [[first, second], [first]]
-        backend.replies = [
-            "/api/connections/t-2": [ConnectReply(ok: true, body: .object(["connection": .object(["grants": .object(["bot": .string("authorized")])])]))],
-            "/api/connections/t-2/grants/bot": [ConnectReply(ok: true, body: .object(["warning": .string("Remove Rome in Telegram too.")]))],
-        ]
-        let store = store(backend)
-        await store.load()
-        await store.disconnect("connection/telegram#t-2")
-        let page = store.service("connection/telegram#t-2")
-        #expect(page?.connectionId == "t-2")
-        #expect(page?.isConnected == false)
-        #expect(page?.connectsHere == false)
-        #expect(store.notes["connection/telegram#t-2"] == "Remove Rome in Telegram too.")
-        #expect(store.connected.map(\.key) == ["connection/telegram#t-1"])
-    }
-
-    /// The guardian closes the sheet right after switching accounts: the
-    /// page still follows the new connection.
-    @Test func closingTheSheetAfterAReconnectKeepsThePage() async {
-        let backend = FakeBackend()
-        backend.origin = URL(string: "https://me.romeos.cc")
         let browser = SilentBrowser()
-        let old = ConnectorState(service: "google", state: "broken", connect: oauth, origin: "connection", connectionId: "c-old")
-        backend.connectorReads = [[old], [old], [old], [ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")]]
-        let store = ServiceConnectionsStore(backend: backend, browser: browser)
-        store.sleep = { _ in try? await Task.sleep(for: .seconds(60)) }
+        let store = store(backend, browser)
         await store.load()
-        store.connect("connection/google#c-old")
-        for _ in 0..<200 where browser.opened.isEmpty {
-            try? await Task.sleep(for: .milliseconds(10))
+        store.start(store.kind("telegram")?.connect, for: "telegram")
+        for _ in 0..<200 where store.phases["telegram"] == .connecting { await Task.yield() }
+        #expect(store.phases["telegram"] == .failed("Finish connecting in Settings → Connections on the web, from a computer."))
+        #expect(browser.opened.isEmpty)
+        #expect(!backend.connectCalls.contains { $0.path.hasPrefix("/api/setups/") })
+    }
+
+    /// A start the instance refuses says why.
+    @Test func aRefusedStartSaysWhy() async {
+        let backend = FakeBackend()
+        let start = "/api/connections/slack/start"
+        backend.replies = [
+            "/api/connections": [list(kind("slack", "Slack", connect: .object(["start": .string(start)])))],
+            start: [ConnectReply(ok: false, body: .object(["error": .string("Slack is not set up on this Rome")]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        store.start(store.kind("slack")?.connect, for: "slack")
+        for _ in 0..<200 where store.phases["slack"] == .connecting { await Task.yield() }
+        #expect(store.phases["slack"] == .failed("Slack is not set up on this Rome"))
+    }
+
+    /// A kind that can't be added starts nothing.
+    @Test func anUnavailableConnectStartsNothing() async {
+        let backend = FakeBackend()
+        let store = store(backend)
+        store.start(.unavailable("Replaced by the Discord app"), for: "discord")
+        #expect(store.phases["discord"] == nil)
+        #expect(backend.connectCalls.isEmpty)
+    }
+
+    /// A broken account reconnects under its own page key, apart from its
+    /// kind's Connect.
+    @Test func reconnectRunsUnderTheAccount() async {
+        let backend = FakeBackend()
+        let reconnect = "/api/connections/c-2/start"
+        backend.replies = [
+            "/api/connections": [
+                list(kind("google", "Google", status: broken, accounts: [account("c-2", "lin@example.com", broken, reconnect: reconnect)])),
+                list(kind("google", "Google", status: working, accounts: [account("c-2", "lin@example.com")])),
+            ],
+            reconnect: [ConnectReply(ok: true, body: .object(["cid": .string("setup-3"), "state": .object(["status": .string("done")])]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        let lin = store.kind("google")?.accounts.first
+        #expect(lin?.reconnect == .start(reconnect))
+        store.start(lin?.reconnect, for: "google#c-2")
+        #expect(store.phases["google#c-2"] == .connecting)
+        #expect(store.phases["google"] == nil)
+        for _ in 0..<200 where store.phases["google#c-2"] != nil { await Task.yield() }
+        #expect(store.kind("google")?.status == .working)
+    }
+
+    /// Disconnect ends the account by its id, a Composio service's too, and
+    /// a warning from the instance stays on the page.
+    @Test func disconnectsByAccountId() async {
+        let backend = FakeBackend()
+        backend.replies = [
+            "/api/connections": [
+                list(kind("notion", "Notion", origin: "composio", status: working, accounts: [account("composio:notion", "Notion")])),
+                list(kind("notion", "Notion", origin: "composio")),
+            ],
+            "/api/connections/composio:notion": [ConnectReply(ok: true, body: .object(["ok": .bool(true), "warning": .string("Remove Rome on Notion too.")]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        guard let notion = store.kind("notion")?.accounts.first else {
+            Issue.record("expected an account")
+            return
         }
-        backend.connectorReads = [[ConnectorState(service: "google", state: "working", account: "new@example.com", origin: "connection", connectionId: "c-new")]]
-        backend.connectorReadCount = 0
-        store.debugSheetClosed()
-        for _ in 0..<200 where store.service("connection/google#c-old")?.account != "new@example.com" {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(store.service("connection/google#c-old")?.account == "new@example.com")
-        #expect(store.phases["connection/google#c-old"] == nil)
+        await store.disconnect(notion)
+        #expect(backend.connectCalls.filter { $0.method == "DELETE" }.map(\.path) == ["/api/connections/composio:notion"])
+        #expect(store.notes["composio:notion"] == "Remove Rome on Notion too.")
+        #expect(store.moreServices.map(\.kind) == ["notion"])
+        #expect(store.disconnecting.isEmpty)
+    }
+
+    /// A refused disconnect says why.
+    @Test func aRefusedDisconnectSaysWhy() async {
+        let backend = FakeBackend()
+        backend.replies = [
+            "/api/connections": [list(kind("github", "GitHub", status: working, accounts: [account("c-1", "lin-dev")]))],
+            "/api/connections/c-1": [ConnectReply(ok: false, body: .object(["message": .string("Only the guardian can disconnect")]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        await store.disconnect(store.kind("github")!.accounts[0])
+        #expect(store.notes["c-1"] == "Only the guardian can disconnect")
+    }
+
+    /// A setup's state reads as the phone's next step.
+    @Test func readsSetupSteps() {
+        #expect(SetupStep(state: .object(["status": .string("awaiting-redirect"), "url": .string("/oauth")])) == .openPage("/oauth"))
+        #expect(SetupStep(state: .object(["status": .string("presenting"), "view": .object(["progress": .bool(true)])])) == .wait)
+        #expect(SetupStep(state: .object(["status": .string("presenting"), "view": .object(["qr": .string("x")])])) == .onTheWeb)
+        #expect(SetupStep(state: .object(["status": .string("failed"), "reason": .string("Denied")])) == .failed("Denied"))
+        #expect(SetupStep(state: .object(["status": .string("cancelled")])) == .cancelled)
+        #expect(SetupStep(state: .object(["status": .string("unknown")])) == .failed(nil))
     }
 
     /// A device row's dot: none until connected, then on, off, or attention.
@@ -213,19 +273,5 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .off) == .off)
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .synced(.now)) == .on)
         #expect(ConnectionRowValue.dot(connected: true, live: true, sync: .needsSignIn) == .attention)
-    }
-
-    /// Two bots of one kind read apart by their accounts; a lone account
-    /// shows its name alone.
-    @Test func twinAccountsShowTheirAccount() async {
-        let backend = FakeBackend()
-        backend.connectorReads = [[
-            ConnectorState(service: "telegram", state: "working", account: "@first_bot", label: "Telegram bot", origin: "connection", connectionId: "t-1"),
-            ConnectorState(service: "telegram", state: "broken", account: "@second_bot", label: "Telegram bot", origin: "connection", connectionId: "t-2"),
-            ConnectorState(service: "github", state: "working", account: "lin-dev", label: "GitHub", origin: "connection", connectionId: "g-1"),
-        ]]
-        let store = store(backend)
-        await store.load()
-        #expect(store.connected.map { store.title(of: $0) } == ["Telegram bot · @second_bot", "Telegram bot · @first_bot", "GitHub"])
     }
 }

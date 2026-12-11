@@ -1,37 +1,29 @@
 import SwiftUI
 
-/// The open Rome's accounts and services, as `GET /concierge/connectors`
-/// lists them, and what this phone does to each: connect, reconnect and
-/// disconnect. A service that only the web can set up, such as a Telegram bot,
-/// shows its state and can be disconnected here.
+/// The open Rome's connections, as `GET /api/connections` lists them: one
+/// entry per kind, its accounts inside (docs/design/connections-api.md). This
+/// phone connects, reconnects and disconnects through the setups the
+/// instance answers. A setup that asks for a form, such as a bot token,
+/// is finished on the web.
 @Observable
 @MainActor
 final class ServiceConnectionsStore {
-    /// Every service, as the list reads; nil until it loads.
-    private(set) var services: [ServiceEntry]?
+    /// Every kind, as the list reads; nil until it loads.
+    private(set) var kinds: [ConnectionKind]?
     private(set) var failed = false
-    /// A connect running or ended, by the service's key.
+    /// A connect or reconnect running or ended, by the page key that started
+    /// it: a kind's id, or `kind#account`.
     private(set) var phases: [String: ConnectPhase] = [:]
-    /// Services being disconnected now, by key.
+    /// Accounts being disconnected now, by id.
     private(set) var disconnecting: Set<String> = []
-    /// What a disconnect left to say on the service's page: why it failed,
-    /// or that the service may still hold the access.
+    /// What a disconnect left to say, by account id: why it failed, or that
+    /// the platform may still hold the access.
     private(set) var notes: [String: String] = [:]
 
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
-    /// Each running connect's kind and the entries of that kind before it,
-    /// so the connection it makes is found however the wait ends.
-    @ObservationIgnored private var starts: [String: (kind: String, before: Set<String>)] = [:]
-    /// A page's key that a connect replaced: a reconnect to another account
-    /// ends the connection and makes a new one, with a new id.
-    private var movedTo: [String: String] = [:]
-    /// A connection this phone disconnected that left no placeholder, as
-    /// when another account of its kind stays: its page still shows it, and
-    /// what the disconnect said.
-    private var ended: [String: ServiceEntry] = [:]
-    /// Waits between a connect's checks; tests skip them.
+    /// Waits between a setup's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     init(backend: RomeBackend, browser: ConnectBrowser? = nil) {
@@ -48,127 +40,129 @@ final class ServiceConnectionsStore {
     func load() async {
         failed = false
         do {
-            services = try await backend.connectors().map(ServiceEntry.init)
+            let reply = try await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
+            guard reply.ok, let list = reply.body["kinds"]?.array else {
+                if kinds == nil { failed = true }
+                return
+            }
+            kinds = list.compactMap(ConnectionKind.init(json:))
         } catch {
-            if services == nil { failed = true }
+            if kinds == nil { failed = true }
         }
     }
 
-    /// The entry a page shows. Connecting gives a placeholder an id and
-    /// disconnecting takes it away, so a key that is gone finds the entry
-    /// that took its place: the connection a connect made, the placeholder a
-    /// connection left, or the connection as it was when it ended.
-    func service(_ key: String) -> ServiceEntry? {
-        guard let services else { return nil }
-        if let exact = services.first(where: { $0.key == key }) { return exact }
-        if let moved = movedTo[key], let entry = services.first(where: { $0.key == moved }) { return entry }
-        let kind = String(key.prefix { $0 != "#" })
-        let same = services.filter { $0.kindKey == kind }
-        let replacing = key.contains("#") ? same.first { $0.connectionId == nil } : same.count == 1 ? same.first : nil
-        return replacing ?? ended[key]
+    /// The kind a page shows, one of the list's or another way to one of
+    /// them.
+    func kind(_ id: String) -> ConnectionKind? {
+        let all = kinds ?? []
+        return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
     }
 
-    /// The entry's name, with its account when another account of its kind
-    /// is listed too, so two Telegram bots read apart.
-    func title(of entry: ServiceEntry) -> String {
-        let twins = (services ?? []).filter { $0.kindKey == entry.kindKey && $0.isConnected }.count > 1
-        guard twins, entry.isConnected, let account = entry.account, !account.isEmpty else { return entry.name }
-        return "\(entry.name) · \(account)"
+    /// Kinds whose account needs the guardian, in the instance's order.
+    var needAttention: [ConnectionKind] {
+        (kinds ?? []).filter { $0.status?.needsAttention == true }
     }
 
-    /// Connected services, the ones that need the guardian first.
-    var connected: [ServiceEntry] {
-        let list = (services ?? []).filter(\.isConnected)
-        return list.filter(\.state.isBroken) + list.filter { !$0.state.isBroken }
+    /// Kinds whose accounts all work.
+    var connected: [ConnectionKind] {
+        (kinds ?? []).filter { $0.status == .working }
     }
 
-    /// Services not connected yet, by name.
-    var available: [ServiceEntry] {
-        (services ?? []).filter { !$0.isConnected }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    /// Rome's own kinds with no account yet, by name.
+    var available: [ConnectionKind] {
+        notConnected.filter { $0.origin == .rome }
     }
 
-    /// Sends the guardian to give access, then waits until the service works.
-    func connect(_ key: String) {
-        guard let entry = service(key), entry.connectsHere else { return }
+    /// Composio's services with no account yet, by name: listed behind More
+    /// services, apart from Rome's own.
+    var moreServices: [ConnectionKind] {
+        notConnected.filter { $0.origin == .composio }
+    }
+
+    private var notConnected: [ConnectionKind] {
+        (kinds ?? []).filter(\.accounts.isEmpty).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Starts the setup `action` names and follows it until the account
+    /// works: a sign-in opens in the browser sheet, and a form sends the
+    /// guardian to the web.
+    func start(_ action: ConnectAction?, for key: String) {
+        guard case .start(let path) = action else { return }
         runs[key]?.cancel()
-        notes[key] = nil
         phases[key] = .connecting
-        starts[key] = (entry.kindKey, Set((services ?? []).filter { $0.kindKey == entry.kindKey }.map(\.key)))
-        // The demo has no origin: its host stands in, as for shared links.
-        let origin = backend.origin ?? URL(string: "https://\(backend.displayOrigin)")
-        var runner = ConnectRunner(backend: backend, browser: browser, openDashboard: { _ in }, origin: origin)
-        runner.sleep = sleep
         runs[key] = Task { [weak self] in
-            let phase = await runner.run(service: entry.service, chatId: nil, origin: entry.origin)
-            guard !Task.isCancelled, let self else { return }
+            guard let self else { return }
+            let phase = await self.follow(path)
+            guard !Task.isCancelled else { return }
             self.runs[key] = nil
             await self.load()
-            self.follow(key)
-            // The page reads Connected from the list; only a failure stays.
+            // The page reads the account from the list; only a failure stays.
             if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
         }
+    }
+
+    private func follow(_ path: String) async -> ConnectPhase {
+        defer { browser.close() }
+        guard let apiPath = ConnectRunner.apiPath(path) else { return .failed(String(localized: "This connection cannot start here")) }
+        let returnOrigin = backend.origin.map { JSONValue.string($0.absoluteString) } ?? .null
+        guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(["returnOrigin": returnOrigin])) else {
+            return .failed(String(localized: "Connection did not start"))
+        }
+        guard started.ok, let cid = started.body["cid"]?.string else {
+            return .failed(started.body["error"]?.string ?? String(localized: "Connection did not start"))
+        }
+        var step = SetupStep(state: started.body["state"])
+        var opened: String?
+        for _ in 0..<ConnectTiming.attempts {
+            switch step {
+            case .done: return .connected(account: nil)
+            case .failed(let reason): return .failed(reason)
+            case .cancelled: return .idle
+            case .onTheWeb: return .failed(String(localized: "Finish connecting in Settings → Connections on the web, from a computer."))
+            case .openPage(let page):
+                if page != opened {
+                    guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return .failed(String(localized: "Connection did not start")) }
+                    browser.open(url)
+                    opened = page
+                }
+            case .wait: break
+            }
+            await sleep(ConnectTiming.interval)
+            if Task.isCancelled { return .idle }
+            if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(Self.segment(cid))", body: nil), read.ok {
+                step = SetupStep(state: read.body["state"])
+            }
+        }
+        return .failed(nil)
     }
 
     /// The guardian closed the sign-in sheet: stop waiting, and read the list
     /// once, in case they finished just before.
     private func stopConnecting() {
-        let stopped = Array(runs.keys)
         for (key, run) in runs {
             run.cancel()
             phases[key] = nil
         }
         runs = [:]
-        Task {
-            await load()
-            for key in stopped { follow(key) }
-        }
+        Task { await load() }
     }
 
-    /// After a connect: when its page's key is gone, as a reconnect to
-    /// another account makes a new connection, the page follows the
-    /// connection that appeared.
-    private func follow(_ key: String) {
-        guard let start = starts.removeValue(forKey: key), services?.contains(where: { $0.key == key }) != true,
-              let made = services?.first(where: { $0.kindKey == start.kind && $0.isConnected && !start.before.contains($0.key) })
-        else { return }
-        movedTo[key] = made.key
-    }
-
-    /// Ends the connection, as the web's Disconnect does.
-    func disconnect(_ key: String) async {
-        guard let entry = service(key), entry.isConnected else { return }
-        disconnecting.insert(key)
-        notes[key] = nil
-        defer { disconnecting.remove(key) }
+    /// Ends the account's connection, a Composio service's too.
+    func disconnect(_ account: ConnectionAccount) async {
+        disconnecting.insert(account.id)
+        notes[account.id] = nil
+        defer { disconnecting.remove(account.id) }
         do {
-            let reply = try await disconnectCall(entry)
+            let reply = try await backend.connectCall(method: "DELETE", apiPath: "/api/connections/\(Self.segment(account.id))", body: nil)
             if !reply.ok {
-                // Rome's routes say why in `error`, the connector app in `message`.
-                notes[key] = reply.body["message"]?.string ?? reply.body["error"]?.string ?? String(localized: "Could not disconnect")
+                notes[account.id] = reply.body["message"]?.string ?? reply.body["error"]?.string ?? String(localized: "Could not disconnect")
             } else if let warning = reply.body["warning"]?.string, !warning.isEmpty {
-                notes[key] = warning
+                notes[account.id] = warning
             }
         } catch {
-            notes[key] = String(localized: "Could not disconnect")
+            notes[account.id] = String(localized: "Could not disconnect")
         }
         await load()
-        ended[key] = service(key) == nil ? entry.ended : nil
-    }
-
-    /// A Rome connection gives up its grant, as the web's Disconnect does:
-    /// the connection ends, and a live setup for it stops first. A Composio
-    /// toolkit is removed from the Composio account.
-    private func disconnectCall(_ entry: ServiceEntry) async throws -> ConnectReply {
-        if entry.origin == "composio" {
-            return try await backend.appCall(appId: "connector", method: "DELETE", path: "connectors/\(Self.segment(entry.service))", body: nil)
-        }
-        guard let id = entry.connectionId else { return ConnectReply(ok: false, body: .object([:])) }
-        let base = "/api/connections/\(Self.segment(id))"
-        let read = try await backend.connectCall(method: "GET", apiPath: base, body: nil)
-        guard read.ok, let grant = read.body["connection"]?["grants"]?.object?.keys.sorted().first else {
-            return read.ok ? ConnectReply(ok: false, body: .object([:])) : read
-        }
-        return try await backend.connectCall(method: "DELETE", apiPath: "\(base)/grants/\(Self.segment(grant))", body: nil)
     }
 
     private static func segment(_ value: String) -> String {
@@ -183,85 +177,44 @@ final class ServiceConnectionsStore {
     #endif
 }
 
-/// One service as Connections reads it.
-struct ServiceEntry: Identifiable, Equatable, Sendable {
-    enum State: Equatable, Sendable {
-        case working, broken, notConnected
-        var isBroken: Bool { self == .broken }
-    }
-
-    let key: String
-    /// The key of its kind, without a connection's id.
-    let kindKey: String
-    let service: String
-    let name: String
-    let iconURLs: ConnectorIconURLs?
-    let origin: String?
-    let connectionId: String?
-    private(set) var state: State
-    private(set) var account: String?
-    private(set) var connect: MessagePart.ConnectEntry?
-
-    var id: String { key }
-    var isConnected: Bool { state != .notConnected }
-
-    /// The connection as it is once it ended: not connected, and connected
-    /// again only on the web, since a new connection would be another entry.
-    var ended: ServiceEntry {
-        var copy = self
-        copy.state = .notConnected
-        copy.account = nil
-        copy.connect = nil
-        return copy
-    }
-
-    init(_ entry: ConnectorState) {
-        key = entry.key
-        kindKey = entry.kindKey
-        service = entry.service
-        name = entry.name
-        iconURLs = entry.iconURLs
-        origin = entry.origin
-        connectionId = entry.connectionId
-        state = entry.working ? .working : entry.broken ? .broken : .notConnected
-        account = entry.account
-        connect = entry.connect
-    }
-
-    /// Whether this phone can give access: through a sign-in in the browser
-    /// sheet. Bots, tokens and pairings are set up on the web.
-    var connectsHere: Bool {
-        switch connect {
-        case .romeOAuth(let url, let available, _): return available && !(url ?? "").isEmpty
-        case .composio: return true
-        case .dashboard, nil: return false
-        }
-    }
-
-    /// Only the web sets it up: a bot, a token or a pairing. A service that
-    /// Rome Cloud cannot offer says why instead (`unavailableReason`).
-    var setsUpOnWeb: Bool { !connectsHere && unavailableReason == nil }
-
-    /// Why this phone cannot connect it, where Rome Cloud said.
-    var unavailableReason: String? {
-        if case .romeOAuth(_, false, let reason) = connect { return reason }
-        return nil
-    }
-}
-
-/// Connections' second group: every account and service of the Rome, the
-/// connected ones first (those that need the guardian at the top), then the
-/// rest by name.
+/// Connections' second group: one row per kind. Kinds that need the guardian
+/// come first, then the connected ones, then Rome's own to add. Composio's
+/// services wait behind More services at the end.
 struct ServiceAccountsSection: View {
     let store: ServiceConnectionsStore
     let onService: (String) -> Void
+    @State private var showsMore = false
 
     var body: some View {
         SettingsGroup(header: "Accounts and services") {
-            if let entries = store.services.map({ _ in store.connected + store.available }) {
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    Button { onService(entry.key) } label: { ServiceRow(entry: entry, title: store.title(of: entry), last: index == entries.count - 1) }
-                        .buttonStyle(RowPressStyle())
+            if store.kinds != nil {
+                let more = store.moreServices
+                let rows = store.needAttention + store.connected + store.available + (showsMore ? more : [])
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, kind in
+                    if showsMore, kind.id == more.first?.id {
+                        Text("These connect through your Composio account.")
+                            .romeFont(15)
+                            .foregroundStyle(Palette.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 14)
+                            .padding(.bottom, 6)
+                    }
+                    Button { onService(kind.kind) } label: {
+                        KindRow(kind: kind, last: more.isEmpty && index == rows.count - 1)
+                    }
+                    .buttonStyle(RowPressStyle())
+                }
+                if !more.isEmpty {
+                    Button { withAnimation(.snappy) { showsMore.toggle() } } label: {
+                        PlainRow(title: showsMore ? "Fewer services" : "More services") {
+                            Image(systemName: showsMore ? "chevron.up" : "chevron.down")
+                                .romeFont(13, .semibold)
+                                .foregroundStyle(Palette.sub)
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
                 }
             } else if store.failed {
                 Button { Task { await store.load() } } label: {
@@ -278,6 +231,19 @@ struct ServiceAccountsSection: View {
         }
         .task { await store.load() }
     }
+}
+
+/// How an account stands, in words and as a row's dot.
+extension ConnectionStatus {
+    var words: String {
+        switch self {
+        case .working: return String(localized: "Connected")
+        case .needsSetup: return String(localized: "Needs setup")
+        case .broken: return String(localized: "Needs reconnecting")
+        }
+    }
+
+    var dot: ConnectionDot { self == .working ? .on : .attention }
 }
 
 /// A connection's state, as the small dot at the end of its row. No dot:
@@ -340,62 +306,74 @@ struct ConnectionListRow<Mark: View>: View {
     }
 }
 
-/// One service's row: its mark, its name and its state's dot. The account
-/// and what to do show on its page.
-struct ServiceRow: View {
-    let entry: ServiceEntry
-    /// Its name, and its account when its kind has several.
-    var title: String? = nil
+/// One kind's row: its mark, its name and the dot of the account that most
+/// needs the guardian. With one account the row names it too; with several,
+/// only the kind.
+struct KindRow: View {
+    let kind: ConnectionKind
     var last = false
 
     var body: some View {
-        ConnectionListRow(title: Text(verbatim: title ?? entry.name), dot: dot, state: state, note: note, last: last) {
-            ConnectorMark(urls: entry.iconURLs, label: entry.name, size: 30)
-        }
-    }
-
-    /// A service this phone cannot connect or reconnect, as only the web
-    /// sets it up, says so on its row.
-    private var note: String? {
-        entry.state != .working && entry.setsUpOnWeb ? String(localized: "On the web") : nil
-    }
-
-    private var dot: ConnectionDot? {
-        switch entry.state {
-        case .working: return .on
-        case .broken: return .attention
-        case .notConnected: return nil
-        }
-    }
-
-    private var state: String {
-        switch entry.state {
-        case .working: return String(localized: "Connected")
-        case .broken: return String(localized: "Needs reconnecting")
-        case .notConnected: return String(localized: "Not connected")
+        ConnectionListRow(
+            title: Text(verbatim: kind.name),
+            dot: kind.status?.dot,
+            state: kind.status?.words ?? String(localized: "Not connected"),
+            note: kind.accounts.count == 1 ? kind.accounts[0].label : nil,
+            last: last
+        ) {
+            ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 30)
         }
     }
 }
 
-/// One service's page: its mark, name and account; Connect, Reconnect or
-/// Disconnect; and where its data goes.
+/// A kind's page, or one account's. With no account it offers Connect; with
+/// one, that account's state, its fix and Disconnect; with several, the
+/// accounts, each opening its own page. `key` is the kind's id, or
+/// `kind#account` for one account of several.
 struct ServiceConnectionScreen: View {
     let store: ServiceConnectionsStore
     let key: String
-    @State private var confirmDisconnect = false
+    let onOpen: (String) -> Void
+    @State private var confirming: ConnectionAccount?
+
+    private var kindId: String { String(key.prefix { $0 != "#" }) }
+
+    /// The account this page shows: the one its key names, or a kind's only
+    /// one. Nil on a kind's page with none or with several.
+    private func account(of kind: ConnectionKind) -> ConnectionAccount? {
+        if let hash = key.firstIndex(of: "#") {
+            let id = String(key[key.index(after: hash)...])
+            return kind.accounts.first { $0.id == id }
+        }
+        return kind.accounts.count == 1 ? kind.accounts[0] : nil
+    }
 
     var body: some View {
         ScrollView {
-            if let entry = store.service(key) {
+            if let kind = store.kind(kindId) {
+                let account = account(of: kind)
                 VStack(alignment: .leading, spacing: 26) {
-                    header(entry)
-                    actions(entry)
-                    ServiceDataFlow(entry: entry)
+                    header(kind, account)
+                    if let account {
+                        accountActions(account)
+                    } else if kind.accounts.count > 1 {
+                        accountList(kind)
+                    }
+                    connectNew(kind)
+                    if !kind.otherWays.isEmpty {
+                        SettingsGroup(header: "Other ways to connect") {
+                            ForEach(Array(kind.otherWays.enumerated()), id: \.element.id) { index, way in
+                                Button { onOpen(way.kind) } label: { KindRow(kind: way, last: index == kind.otherWays.count - 1) }
+                                    .buttonStyle(RowPressStyle())
+                            }
+                        }
+                    }
+                    ServiceDataFlow(name: kind.name)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
                 .padding(.bottom, 32)
-            } else if store.services == nil {
+            } else if store.kinds == nil {
                 Spinner(size: 20, color: Palette.sub).frame(maxWidth: .infinity).padding(.top, 80)
             }
         }
@@ -403,38 +381,44 @@ struct ServiceConnectionScreen: View {
         .floatingTopBar { PageHeader(title: "", inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
-        .task { if store.services == nil { await store.load() } }
+        .task { if store.kinds == nil { await store.load() } }
+        // Back from the platform's page, where a setting may have changed.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await store.load() }
+        }
         // An alert, not an action sheet, as Sign out: on current iOS an action
         // sheet opens as a popover at the button and drops Cancel.
         .alert(
-            Text("Disconnect \(store.service(key).map { entry in entry.account.map { "\(entry.name) (\($0))" } ?? entry.name } ?? "")?"),
-            isPresented: $confirmDisconnect
-        ) {
-            Button("Disconnect", role: .destructive) { Task { await store.disconnect(key) } }
+            Text("Disconnect \(confirming?.label ?? store.kind(kindId)?.name ?? "")?"),
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+            presenting: confirming
+        ) { account in
+            Button("Disconnect", role: .destructive) { Task { await store.disconnect(account) } }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("Your Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.")
         }
     }
 
-    private func header(_ entry: ServiceEntry) -> some View {
+    private func header(_ kind: ConnectionKind, _ account: ConnectionAccount?) -> some View {
         VStack(spacing: 10) {
-            ConnectorMark(urls: entry.iconURLs, label: entry.name, size: 72)
+            ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 72)
                 .accessibilityHidden(true)
-            Text(verbatim: entry.name)
+            Text(verbatim: kind.name)
                 .romeFont(28, .bold)
                 .tracking(-0.6)
                 .foregroundStyle(Palette.fg)
                 .multilineTextAlignment(.center)
-            Group {
-                switch entry.state {
-                case .working: Text(verbatim: entry.account ?? String(localized: "Connected"))
-                case .broken:
-                    VStack(spacing: 4) {
-                        if let account = entry.account { Text(verbatim: account) }
-                        Text("Needs reconnecting").foregroundStyle(Palette.destructive)
+            VStack(spacing: 4) {
+                if let account {
+                    if let label = account.label { Text(verbatim: label) }
+                    switch account.status {
+                    case .working: if account.label == nil { Text("Connected") }
+                    case .needsSetup: Text("Needs setup").foregroundStyle(Palette.warningText)
+                    case .broken: Text("Needs reconnecting").foregroundStyle(Palette.destructive)
                     }
-                case .notConnected: Text("Not connected")
+                } else if kind.accounts.isEmpty {
+                    Text("Not connected")
                 }
             }
             .romeFont(15)
@@ -448,56 +432,93 @@ struct ServiceConnectionScreen: View {
         .padding(.bottom, 4)
     }
 
+    /// One account: the settings it needs, or its reconnect, then Disconnect.
     @ViewBuilder
-    private func actions(_ entry: ServiceEntry) -> some View {
-        let phase = store.phases[key]
+    private func accountActions(_ account: ConnectionAccount) -> some View {
+        let phaseKey = "\(kindId)#\(account.id)"
         VStack(alignment: .leading, spacing: 12) {
-            if entry.state != .working {
-                if entry.connectsHere {
-                    PrimaryButton(
-                        title: entry.state == .broken ? "Reconnect" : "Connect",
-                        loading: phase == .connecting
-                    ) { store.connect(key) }
-                } else {
-                    Group {
-                        if let reason = entry.unavailableReason {
-                            Text(verbatim: reason)
-                        } else {
-                            Text("Connect it in Settings → Connections on the web, from a computer.")
-                        }
-                    }
-                        .romeFont(15)
-                        .foregroundStyle(Palette.sub)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                }
-                if case .failed(let reason) = phase {
-                    Text(verbatim: reason ?? String(localized: "Not connected yet"))
-                        .romeFont(13, .medium)
-                        .foregroundStyle(Palette.destructive)
-                        .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
-                }
+            switch account.status {
+            case .needsSetup(let settings) where !settings.isEmpty:
+                NeededSettingsGroup(settings: settings)
+            case .broken:
+                action(account.reconnect, title: "Reconnect", phaseKey: phaseKey)
+            default:
+                EmptyView()
             }
-            if entry.isConnected {
-                SettingsGroup {
-                    Button { confirmDisconnect = true } label: {
-                        HStack(spacing: 10) {
-                            if store.disconnecting.contains(key) {
-                                Spinner(size: 16, color: Palette.destructive)
-                            }
-                            Text("Disconnect")
-                                .romeFont(17, .medium)
-                                .foregroundStyle(Palette.destructive)
+            SettingsGroup {
+                Button { confirming = account } label: {
+                    HStack(spacing: 10) {
+                        if store.disconnecting.contains(account.id) {
+                            Spinner(size: 16, color: Palette.destructive)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .contentShape(Rectangle())
+                        Text("Disconnect")
+                            .romeFont(17, .medium)
+                            .foregroundStyle(Palette.destructive)
                     }
-                    .buttonStyle(RowPressStyle())
-                    .disabled(store.disconnecting.contains(key) || phase == .connecting)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(RowPressStyle())
+                .disabled(store.disconnecting.contains(account.id) || store.phases[phaseKey] == .connecting)
             }
-            if let note = store.notes[key] {
+            if let note = store.notes[account.id] {
                 Text(verbatim: note)
+                    .romeFont(13, .medium)
+                    .foregroundStyle(Palette.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+            }
+        }
+    }
+
+    /// A kind's accounts, each opening its own page. No count: the rows say it.
+    private func accountList(_ kind: ConnectionKind) -> some View {
+        SettingsGroup(header: "Accounts") {
+            ForEach(Array(kind.accounts.enumerated()), id: \.element.id) { index, account in
+                Button { onOpen("\(kind.kind)#\(account.id)") } label: {
+                    ConnectionListRow(
+                        title: Text(verbatim: account.label ?? kind.name),
+                        dot: account.status.dot,
+                        state: account.status.words,
+                        last: index == kind.accounts.count - 1
+                    ) {
+                        ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 30)
+                    }
+                }
+                .buttonStyle(RowPressStyle())
+            }
+        }
+    }
+
+    /// Connect, or Add another account, where the kind takes a new one. Not
+    /// on one account's own page.
+    @ViewBuilder
+    private func connectNew(_ kind: ConnectionKind) -> some View {
+        if !key.contains("#"), kind.connect != nil {
+            action(kind.connect, title: kind.accounts.isEmpty ? "Connect" : "Add another account", phaseKey: kind.kind)
+        }
+    }
+
+    /// A setup to start, as a button with what it came to; or why this Rome
+    /// cannot start it.
+    @ViewBuilder
+    private func action(_ action: ConnectAction?, title: LocalizedStringKey, phaseKey: String) -> some View {
+        let phase = store.phases[phaseKey]
+        VStack(alignment: .leading, spacing: 12) {
+            switch action {
+            case .start:
+                PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
+            case .unavailable(let reason):
+                Text(verbatim: reason)
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+            case nil:
+                EmptyView()
+            }
+            if case .failed(let reason) = phase {
+                Text(verbatim: reason ?? String(localized: "Not connected yet"))
                     .romeFont(13, .medium)
                     .foregroundStyle(Palette.destructive)
                     .fixedSize(horizontal: false, vertical: true)
@@ -507,14 +528,66 @@ struct ServiceConnectionScreen: View {
     }
 }
 
+/// What an account that needs setup asks the guardian to change on the
+/// platform, each opening the platform's page for it.
+private struct NeededSettingsGroup: View {
+    let settings: [ConnectionStatus.NeededSetting]
+
+    var body: some View {
+        SettingsGroup(header: "Change on the platform") {
+            ForEach(Array(settings.enumerated()), id: \.offset) { index, setting in
+                if let url = setting.url {
+                    Link(destination: url) { row(setting, opens: true, last: index == settings.count - 1) }
+                        .buttonStyle(RowPressStyle())
+                } else {
+                    row(setting, opens: false, last: index == settings.count - 1)
+                }
+            }
+        }
+    }
+
+    private func row(_ setting: ConnectionStatus.NeededSetting, opens: Bool, last: Bool) -> some View {
+        HStack(spacing: 10) {
+            Text(verbatim: Self.wording(setting))
+                .romeFont(17)
+                .foregroundStyle(Palette.fg)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if opens {
+                Image(systemName: "arrow.up.right")
+                    .romeFont(13, .semibold)
+                    .foregroundStyle(Palette.sub)
+            }
+        }
+        .padding(.vertical, 14)
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(Palette.hair).frame(height: 0.5) }
+        }
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+    }
+
+    /// A setting in this app's language, by its id; the instance's English
+    /// for an id this app does not know.
+    static func wording(_ setting: ConnectionStatus.NeededSetting) -> String {
+        let login = setting.params["login"] ?? ""
+        switch setting.id {
+        case "github-app.install": return String(localized: "Install Rome's GitHub App on a repository")
+        case "github-app.permissions.personal" where !login.isEmpty: return String(localized: "Approve the new permissions for \(login)")
+        case "github-app.permissions.organization" where !login.isEmpty: return String(localized: "An owner of \(login) approves the new permissions")
+        default: return setting.text
+        }
+    }
+}
+
 /// Where a service's data goes: the service, the Rome, the AI model.
 private struct ServiceDataFlow: View {
-    let entry: ServiceEntry
+    let name: String
 
     var body: some View {
         SettingsGroup(header: "Where your data goes") {
             HStack(alignment: .top, spacing: 4) {
-                FlowNode(symbol: "globe", label: Text(verbatim: entry.name))
+                FlowNode(symbol: "globe", label: Text(verbatim: name))
                 FlowArrow()
                 FlowNode(symbol: "server.rack", label: Text("Your Rome"))
                 FlowArrow()
@@ -524,7 +597,7 @@ private struct ServiceDataFlow: View {
             .padding(.vertical, 16)
             .overlay(alignment: .bottom) { Rectangle().fill(Palette.hair).frame(height: 0.5) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("From \(entry.name) to your Rome, then to your AI model"))
+            .accessibilityLabel(Text("From \(name) to your Rome, then to your AI model"))
             Text("Read when a chat or task needs it, and sent to the AI model your Rome uses, from Anthropic (Claude) or OpenAI (ChatGPT), whose terms apply · [Privacy Policy](https://romeos.cc/privacy)")
                 .romeFont(15)
                 .foregroundStyle(Palette.sub)

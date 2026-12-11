@@ -1103,9 +1103,19 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts; GitHub and Feishu are from the start.
-    private var connected: [String: String] = ["github": "lin-dev", "feishu": demoText("Rome 助手", "Rome Assistant")]
+    private var connected: [String: String] = ["github": "lin-dev", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
     /// Connected services whose access stopped working.
     private var brokenServices: Set<String> = ["google"]
+    /// Connected services that wait on a setting on their platform.
+    private static let setupServices: [String: JSONValue] = [
+        "line": .array([.object([
+            "id": .string("line.use-webhook"),
+            "text": .string("Turn on Use webhook in the LINE Developers Console"),
+            "url": .string("https://developers.line.biz/console/"),
+        ])]),
+    ]
+    /// Kinds that hold several accounts in the demo, past the first one.
+    private var moreAccounts: [String: [String]] = ["telegram": ["@family_helper_bot"]]
 
     /// The demo's services: Rome's own connections, then Composio's toolkits.
     private static let services: [(service: String, label: String, icon: String?, origin: String, kind: String)] = [
@@ -1113,7 +1123,10 @@ final class DemoBackend: RomeBackend {
         ("google", "Gmail", "brand:google", "connection", "oauth"),
         ("microsoft", "Microsoft", nil, "connection", "oauth"),
         ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
-        ("telegram", "Telegram bot", "brand:telegram", "connection", "dashboard"),
+        ("telegram", "Telegram", "brand:telegram", "connection", "dashboard"),
+        ("line", "LINE", nil, "connection", "dashboard"),
+        ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
+        ("discord_app", "Discord", nil, "connection", "oauth"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1171,6 +1184,7 @@ final class DemoBackend: RomeBackend {
 
     func connectCall(method: String, apiPath: String, body: JSONValue?) async throws -> ConnectReply {
         try await pause(0.4)
+        if let reply = connectionKindsCall(method: method, apiPath: apiPath) { return reply }
         // A connection's page, then its grant given up: the demo's Disconnect.
         if apiPath.hasPrefix("/api/connections/c-") {
             let service = String(apiPath.dropFirst("/api/connections/c-".count).prefix { $0 != "/" })
@@ -1188,6 +1202,89 @@ final class DemoBackend: RomeBackend {
             connected[provider] = "lin@example.com"
         }
         return ConnectReply(ok: true, body: .object(["redirectUrl": .string("https://example.com/connect/\(provider)")]))
+    }
+
+    /// `GET /api/connections` by kind, a setup started from it, and its
+    /// polls. A sign-in connects a few seconds after its page opens; a bot
+    /// asks for a form, which only the web draws.
+    private func connectionKindsCall(method: String, apiPath: String) -> ConnectReply? {
+        if method == "GET", apiPath == "/api/connections" {
+            return ConnectReply(ok: true, body: .object(["kinds": .array(Self.services.compactMap(demoKind))]))
+        }
+        if method == "POST", apiPath.hasPrefix("/api/connections/"), apiPath.hasSuffix("/start") {
+            let target = String(apiPath.dropFirst("/api/connections/".count).dropLast("/start".count))
+            let service = target.hasPrefix("c-") ? String(target.dropFirst(2)) : target.replacingOccurrences(of: "composio:", with: "")
+            guard Self.services.first(where: { $0.service == service })?.kind != "dashboard" else {
+                return ConnectReply(ok: true, body: .object(["cid": .string("setup-\(service)"), "state": .object(["status": .string("awaiting-input"), "form": .object(["fields": .array([])])])]))
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                brokenServices.remove(service)
+                connected[service] = connected[service] ?? "lin@example.com"
+            }
+            return ConnectReply(ok: true, body: .object(["cid": .string("setup-\(service)"), "state": .object(["status": .string("awaiting-redirect"), "url": .string("https://example.com/connect/\(service)")])]))
+        }
+        if method == "GET", apiPath.hasPrefix("/api/setups/setup-") {
+            let service = String(apiPath.dropFirst("/api/setups/setup-".count))
+            let done = connected[service] != nil && !brokenServices.contains(service)
+            let state: JSONValue = done ? .object(["status": .string("done")]) : .object(["status": .string("awaiting-redirect"), "url": .string("https://example.com/connect/\(service)")])
+            return ConnectReply(ok: true, body: .object(["state": state]))
+        }
+        if method == "DELETE", apiPath.hasPrefix("/api/connections/composio:") {
+            connected[String(apiPath.dropFirst("/api/connections/composio:".count))] = nil
+            return ConnectReply(ok: true, body: .object(["ok": .bool(true)]))
+        }
+        if method == "DELETE", apiPath.hasPrefix("/api/connections/t-") {
+            let handle = String(apiPath.dropFirst("/api/connections/t-".count))
+            moreAccounts["telegram"]?.removeAll { $0 == handle }
+            return ConnectReply(ok: true, body: .object(["ok": .bool(true)]))
+        }
+        return nil
+    }
+
+    /// One demo service as `GET /api/connections` lists its kind. An own
+    /// Discord bot is listed only while it is connected, and offers no other.
+    private func demoKind(_ entry: (service: String, label: String, icon: String?, origin: String, kind: String)) -> JSONValue? {
+        let composio = entry.origin == "composio"
+        let kind = composio ? "composio:\(entry.service)" : entry.service
+        let retired = entry.service == "discord"
+        func status(_ service: String) -> JSONValue {
+            if brokenServices.contains(service) { return .object(["state": .string("broken"), "reason": .string("access-refused")]) }
+            if let settings = Self.setupServices[service] { return .object(["state": .string("needs-setup"), "settings": settings]) }
+            return .object(["state": .string("working")])
+        }
+        var accounts: [JSONValue] = []
+        if let handle = connected[entry.service] {
+            let id = composio ? kind : "c-\(entry.service)"
+            var account: [String: JSONValue] = ["id": .string(id), "name": .null, "handle": .string(handle), "status": status(entry.service)]
+            if brokenServices.contains(entry.service) { account["reconnect"] = .object(["start": .string("/api/connections/\(id)/start")]) }
+            accounts.append(.object(account))
+        }
+        for handle in moreAccounts[entry.service] ?? [] where connected[entry.service] != nil {
+            accounts.append(.object(["id": .string("t-\(handle)"), "name": .null, "handle": .string(handle), "status": .object(["state": .string("working")])]))
+        }
+        if retired && accounts.isEmpty { return nil }
+        let severalAccounts = entry.service == "telegram"
+        let connect: JSONValue = retired || (!accounts.isEmpty && !severalAccounts) ? .null : .object(["start": .string("/api/connections/\(kind)/start")])
+        let urls = DemoServiceMarks.urls(entry.icon)
+        let worst = accounts.compactMap { $0["status"] }.max { rank($0) < rank($1) } ?? .null
+        return .object([
+            "kind": .string(kind),
+            "name": .string(entry.label),
+            "icon": .object(["url": urls.light.map(JSONValue.string) ?? .null, "darkUrl": urls.dark.map(JSONValue.string) ?? .null]),
+            "origin": .string(composio ? "composio" : "rome"),
+            "status": worst,
+            "connect": connect,
+            "accounts": .array(accounts),
+        ])
+    }
+
+    private func rank(_ status: JSONValue) -> Int {
+        switch status["state"]?.string {
+        case "broken": return 2
+        case "needs-setup": return 1
+        default: return 0
+        }
     }
 
     /// The meal planner app's API, for its card in `topic-meals`.
