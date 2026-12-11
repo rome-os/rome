@@ -1631,9 +1631,8 @@ export function startConciergeFollowing(
     async followsIn(chatId, owner) {
       // The panel answers at once from the sources read last: asking the
       // providers costs a round trip to each service. When that read is
-      // stale it starts another, and tells the list if a follow's state changed.
+      // stale it starts another, and tells the list if a follow shows otherwise.
       const stored = await readStored();
-      refreshSourcesIfStale();
       const { digestTimes } = rulesOf(stored, owner);
       // When the owner's next digest comes: the soonest of their digest routines.
       const digestKeys = new Set(
@@ -1664,6 +1663,8 @@ export function startConciergeFollowing(
           ...(follow.createdAt !== undefined ? { createdAt: follow.createdAt } : {}),
         });
       }
+      // A chat with no follows shows nothing the sources decide.
+      if (items.length > 0) refreshSourcesIfStale();
       return items;
     },
     onChange(listener) {

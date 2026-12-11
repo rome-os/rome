@@ -1719,6 +1719,11 @@ describe("follows in several Concierge chats", () => {
     expect((await s.following().followsIn!("calendar", GUARDIAN_OWNER))[0]?.label).toBe(
       "Google Mail",
     );
+    // A chat with no follows reads no source, however old the last read.
+    rs.setSystemTime(Date.now() + 31_000);
+    const asking = asked();
+    expect(await s.following().followsIn!("concierge", GUARDIAN_OWNER)).toEqual([]);
+    expect(asked()).toBe(asking);
     stop();
     s.stop();
   });
