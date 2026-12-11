@@ -119,7 +119,12 @@ export function kindEntries(
     const host = entries.get(under);
     if (!entry || !host || entry.accounts.length > 0 || host.accounts.length > 0) continue;
     entries.delete(kind);
-    host.otherWays = [...(host.otherWays ?? []), entry];
+    // The tile stands for the account both reach, so it takes the plain name.
+    entries.set(under, {
+      ...host,
+      name: entry.name,
+      otherWays: [...(host.otherWays ?? []), entry],
+    });
   }
   return [...entries.values()];
 }

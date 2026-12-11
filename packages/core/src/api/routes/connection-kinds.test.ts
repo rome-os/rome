@@ -113,6 +113,7 @@ describe("kindEntries", () => {
       const entries = kindEntries([view("github"), view("github_app")], excludes);
       expect(entries.map((entry) => entry.kind)).toEqual(["github_app"]);
       expect(entries[0]!.otherWays?.map((entry) => entry.kind)).toEqual(["github"]);
+      expect(entries[0]!.name).toBe("GITHUB");
     });
 
     it("lists only the connected one once either is connected", () => {
