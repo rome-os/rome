@@ -1128,6 +1128,7 @@ final class DemoBackend: RomeBackend {
         ("line", "LINE", nil, "connection", "dashboard"),
         ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
         ("discord_app", "Discord", nil, "connection", "oauth"),
+        ("whatsapp", "WhatsApp", nil, "connection", "unavailable"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1155,6 +1156,7 @@ final class DemoBackend: RomeBackend {
             let connect: MessagePart.ConnectEntry? = switch (state, entry.kind) {
             case ("working", _): nil
             case (_, "oauth"): .romeOAuth(url: "/api/oauth/\(entry.service)/start\(state == "broken" ? "?reconnect=1" : "")", available: true, unavailableReason: nil)
+            case (_, "unavailable"): .romeOAuth(url: nil, available: false, unavailableReason: demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))
             case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]), needsLogin: false, login: nil)
             default: .dashboard
             }
@@ -1266,7 +1268,13 @@ final class DemoBackend: RomeBackend {
         }
         if retired && accounts.isEmpty { return nil }
         let severalAccounts = entry.service == "telegram"
-        let connect: JSONValue = retired || (!accounts.isEmpty && !severalAccounts) ? .null : .object(["start": .string("/api/connections/\(kind)/start")])
+        let connect: JSONValue = if entry.kind == "unavailable" {
+            .object(["unavailable": .string(demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))])
+        } else if retired || (!accounts.isEmpty && !severalAccounts) {
+            .null
+        } else {
+            .object(["start": .string("/api/connections/\(kind)/start")])
+        }
         let urls = DemoServiceMarks.urls(entry.icon)
         let worst = accounts.compactMap { $0["status"] }.max { rank($0) < rank($1) } ?? .null
         return .object([
