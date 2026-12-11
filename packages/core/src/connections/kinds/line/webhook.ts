@@ -5,6 +5,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Attachment, ChatId } from "@rome-os/app-runtime";
 import type { Message } from "../../message.js";
 
+export const LINE_KIND = "line";
+
+/** Where LINE posts an account's events: this path under the relay mailbox's
+ *  public address, which the drain hands to the LINE connections (drain.ts). */
+export const LINE_WEBHOOK_PATH = "/line";
+
 /** Whether `signature` is LINE's signature of `body` under the account's secret. */
 export function signedByLine(secret: string, body: Uint8Array, signature: string): boolean {
   const expected = createHmac("sha256", secret).update(body).digest();
