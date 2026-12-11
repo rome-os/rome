@@ -349,13 +349,12 @@ describe("the Concierge agent", () => {
   });
 
   it("builds a tool for repeated work after the result, reuses existing ones, and names lasting changes", () => {
-    const build = line("- After you tell a result, make repeated work reusable.");
+    const build = line("- After you tell a result, start a task that builds a tool for that work");
     for (const text of [
-      "because the work repeats work handed off before (`chat_list` with `includeEnded` shows it) or will clearly recur, and neither the answer nor anything you know names one",
-      "start a task that builds it: an action, skill, workflow or app",
+      "when one would save real work next time: the work repeats earlier tasks or will clearly recur, and no tool for it exists yet",
       "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
-      "Start it with no message: its result tells the guardian what it built, and when it built nothing or failed, send nothing",
-      "Never for a scheduled run or a builder's own result, nor when an earlier task already tried to build one for that work",
+      "Start one at most once per kind of work, and never for a scheduled run or a builder's own result",
+      "Start it with no message, and tell its result only when it built something",
     ])
       expect(build).toContain(text);
     expect(section("## Results")).toContain(build);
@@ -363,10 +362,10 @@ describe("the Concierge agent", () => {
       "name it in the brief, so the task uses it",
     );
     expect(section("## Discussion or work")).toContain(
-      "apart from a task that makes repeated work reusable (see Results)",
+      "apart from a task that builds a tool for repeated work (see Results)",
     );
     expect(section("## Results")).toContain(
-      "An app, action, skill, workflow or routine the task added or changed they do need to know: name it, with its link when the answer gives one",
+      "A lasting change the task made, such as a new app, skill or workflow, they do need to know: name it and where it is",
     );
   });
 
