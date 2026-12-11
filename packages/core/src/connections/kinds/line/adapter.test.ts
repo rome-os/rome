@@ -132,16 +132,40 @@ describe("LineAdapter.ingest", () => {
     expect(heard.map((message) => message.id)).toEqual(["m1"]);
   });
 
-  it("answers 500 when a message fails, and delivers only it when the call comes again", async () => {
+  it("answers 500 when a message fails, and holds back its chat's later messages", async () => {
     const { adapter, heard, deliver, refused } = setup();
-    const second = textEvent({ message: { id: "m2", type: "text", text: "two" } });
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent(), second] });
+    const event = (id: string, source: object) =>
+      textEvent({ source, message: { id, type: "text", text: id } });
+    const direct = { type: "user", userId: USER };
+    const group = { type: "group", groupId: GROUP, userId: USER };
+    const { bytes, signature } = signed({
+      destination: BOT,
+      events: [event("m1", direct), event("m2", direct), event("g1", group)],
+    });
     refused.add("m1");
     expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 500 });
-    expect(heard.map((message) => message.id)).toEqual(["m2"]);
+    expect(heard.map((message) => message.id)).toEqual(["g1"]);
     refused.clear();
     expect(await adapter.ingest(bytes, signature, deliver)).toEqual({ status: 200 });
-    expect(heard.map((message) => message.id)).toEqual(["m2", "m1"]);
+    expect(heard.map((message) => message.id)).toEqual(["g1", "m1", "m2"]);
+  });
+
+  it("delivers a message once when the same call arrives while it is still delivering", async () => {
+    const { adapter, heard } = setup();
+    let release = () => {};
+    const slow = async (message: Message) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      heard.push(message);
+    };
+    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
+    const first = adapter.ingest(bytes, signature, slow);
+    const again = adapter.ingest(bytes, signature, slow);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    expect(await Promise.all([first, again])).toEqual([{ status: 200 }, { status: 200 }]);
+    expect(heard.map((message) => message.id)).toEqual(["m1"]);
   });
 });
 
@@ -174,6 +198,18 @@ describe("LineAdapter.send", () => {
     s.advance(REPLY_TOKEN_MS);
     await s.adapter.send(USER as ChatId, { text: "three" });
     expect(s.api.calls.map((call) => call.via)).toEqual(["reply", "push", "push"]);
+  });
+
+  it("answers with the reply token while the message is still being delivered", async () => {
+    const s = setup();
+    const answering = async (message: Message) => {
+      await s.adapter.send(USER as ChatId, { text: "hi", replyToMessageId: message.id });
+    };
+    const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
+    await s.adapter.ingest(bytes, signature, answering);
+    expect(s.api.calls).toEqual([
+      { via: "reply", to: "reply-1", messages: [{ type: "text", text: "hi", quoteToken: "q1" }] },
+    ]);
   });
 
   it("spends one reply token for each message heard in a burst", async () => {

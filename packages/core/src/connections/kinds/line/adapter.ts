@@ -22,7 +22,13 @@ import {
 import type { Message } from "../../message.js";
 import { refuseAttachments, textToSend } from "../../outbound/send-refusals.js";
 import { type LineApi, LineApiError, type LineOutgoing, type LineSent } from "./api.js";
-import { isMessageEvent, messageOf, parseWebhookBody, signedByLine } from "./webhook.js";
+import {
+  isMessageEvent,
+  type LineWebhookBody,
+  messageOf,
+  parseWebhookBody,
+  signedByLine,
+} from "./webhook.js";
 
 const log = createLogger("line");
 
@@ -70,6 +76,7 @@ export class LineAdapter {
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
   private readonly delivered = new Set<string>();
+  private ingesting: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
   constructor(private readonly config: LineAdapterConfig) {
@@ -77,9 +84,11 @@ export class LineAdapter {
   }
 
   /** Takes one webhook call: checks LINE signed it, then delivers its
-   *  messages in the order LINE gave them, each once. Answers 500 when a
-   *  message failed to deliver, so the call comes again and delivers only
-   *  what is still missing. */
+   *  messages in the order LINE gave them, each once. Calls are taken one at
+   *  a time, so a call sent again while the first is still delivering waits
+   *  for it. Answers 500 when a message failed to deliver, and holds back the
+   *  rest of that chat's messages, so the call comes again and delivers what
+   *  is still missing in order. */
   async ingest(
     body: Uint8Array,
     signature: string,
@@ -89,10 +98,23 @@ export class LineAdapter {
     const call = parseWebhookBody(body);
     if (!call) return { status: 400 };
     if (call.destination !== this.config.botUserId) return { status: 401 };
-    let status = 200;
-    for (const event of call.events) {
+    const turn = this.ingesting.then(() => this.deliverAll(call.events, deliver));
+    this.ingesting = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async deliverAll(
+    events: LineWebhookBody["events"],
+    deliver: (message: Message) => void | Promise<void>,
+  ): Promise<{ status: number }> {
+    const heldBack = new Set<ChatId>();
+    for (const event of events) {
       if (!isMessageEvent(event) || this.delivered.has(event.message.id)) continue;
       const chatId = messageOf(event, this.config.botUserId).where.chatId;
+      if (heldBack.has(chatId)) continue;
+      // An answer sent while the message is being delivered can spend these.
+      if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
+      if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
       const senderName = event.source.userId
         ? await this.nameOf(chatId, event.source.userId)
         : undefined;
@@ -103,14 +125,12 @@ export class LineAdapter {
           messageId: event.message.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        status = 500;
+        heldBack.add(chatId);
         continue;
       }
       this.remember(this.delivered, event.message.id, DELIVERED_KEPT);
-      if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
-      if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
     }
-    return { status };
+    return { status: heldBack.size > 0 ? 500 : 200 };
   }
 
   async send(chatId: ChatId, message: OutgoingMessage): Promise<MessageReceipt> {
@@ -211,7 +231,8 @@ export class LineAdapter {
     const held = (this.replyTokens.get(chatId) ?? []).filter(
       (entry) => this.now() - entry.at < REPLY_TOKEN_MS,
     );
-    held.push({ token, at: sentAt });
+    // A call sent again carries the same token; keep it once.
+    if (!held.some((entry) => entry.token === token)) held.push({ token, at: sentAt });
     this.replyTokens.set(chatId, held);
   }
 
