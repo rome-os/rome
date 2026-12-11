@@ -356,11 +356,16 @@ export interface ConciergeFollowing {
   ): Promise<number>;
   /**
    * The owner's follows whose alerts go to Concierge chat `chatId`, with the
-   * owner's digest times, read without asking the sources again. A follow of
-   * a chat that is archived or gone counts as its owner's main chat's.
+   * owner's digest times. Each follow's state comes from the sources read
+   * last, without waiting for them; when that read is stale another starts,
+   * and `onChange` tells when it changes a state answered here. A follow of a
+   * chat that is archived or gone counts as its owner's main chat's.
    */
   followsIn?(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]>;
-  /** Calls `listener` whenever a follow or the rules are written. Returns the unsubscribe. */
+  /**
+   * Calls `listener` whenever a follow or the rules are written, or a read of
+   * the sources changes a follow's state. Returns the unsubscribe.
+   */
   onChange?(listener: () => void): () => void;
   /** What `owner` follows that reports to Concierge chat `chatId`, with each source's label. */
   followsOfChat(
@@ -531,6 +536,9 @@ export function startConciergeFollowing(
   const changeListeners = new Set<() => void>();
   const writeStored = async (next: StoredFollowing) => {
     await deps.settings.set(CONCIERGE_FOLLOWING_SETTING_KEY, next);
+    tellChanged();
+  };
+  const tellChanged = () => {
     for (const listener of changeListeners) {
       try {
         listener();
@@ -603,7 +611,46 @@ export function startConciergeFollowing(
       }
     }
     sourcesCache = { at: now(), services, watch };
+    void tellIfStatesChanged();
     return sourcesCache;
+  };
+  /**
+   * Each follow's state as `followsIn` last answered it, by `followKey`. A
+   * read of the sources that changes one tells the task lists, so a client
+   * never works out from the connector list whether a follow is delivered.
+   */
+  const answered = new Map<string, ConciergeFollowDto["state"]>();
+  const followKey = (follow: FollowRecord) =>
+    JSON.stringify([ownerOfFollow(follow), follow.source, follow.target]);
+  /**
+   * A follow's state as the task list shows it, from the sources read last:
+   * `unavailable` while its source cannot deliver it, else `off` with no kind
+   * on, else `active`. Before the first read, only `off` or `active`.
+   */
+  const followStateOf = (follow: FollowRecord): ConciergeFollowDto["state"] => {
+    if (!sourcesCache) return follow.kinds.length === 0 ? "off" : "active";
+    const source = sourcesCache.watch.find((s) => s.source === follow.source);
+    if (!source) return "unavailable";
+    return toDto(source, follow, { id: "", name: "", main: false }).state;
+  };
+  const tellIfStatesChanged = async () => {
+    if (answered.size === 0) return;
+    const { follows } = await readStored().catch(() => ({ follows: [] as FollowRecord[] }));
+    const changed = follows.some((follow) => {
+      const before = answered.get(followKey(follow));
+      return before !== undefined && before !== followStateOf(follow);
+    });
+    if (changed) tellChanged();
+  };
+  /** The sources read again in the background while their read is stale, one read at a time. */
+  let refreshing: Promise<unknown> | null = null;
+  const refreshSourcesIfStale = () => {
+    if (refreshing || (sourcesCache && now() - sourcesCache.at < SOURCES_TTL_MS)) return;
+    refreshing = readProviders(true)
+      .catch((error: unknown) => log.warn("watch sources not read", { error: messageOf(error) }))
+      .finally(() => {
+        refreshing = null;
+      });
   };
   const readSources = async (fresh = false): Promise<WatchSource[]> =>
     (await readProviders(fresh)).watch;
@@ -1581,14 +1628,11 @@ export function startConciergeFollowing(
   const following: ConciergeFollowing = {
     ...unserialized,
     async followsIn(chatId, owner) {
-      // The panel reads only what is stored: asking the providers costs a
-      // round trip to each service, so this never reads the sources. A label
-      // comes from sources read before. Sources read within their TTL also
-      // say whether each source can deliver now, for clients that do not read
-      // `GET /concierge/connectors`; past it, a follow reads off or active.
+      // The panel answers at once from the sources read last: asking the
+      // providers costs a round trip to each service. When that read is
+      // stale it starts another, and tells the list if a follow's state changed.
       const stored = await readStored();
-      const known = sourcesCache?.watch ?? [];
-      const fresh = sourcesCache !== null && now() - sourcesCache.at < SOURCES_TTL_MS;
+      refreshSourcesIfStale();
       const { digestTimes } = rulesOf(stored, owner);
       // When the owner's next digest comes: the soonest of their digest routines.
       const digestKeys = new Set(
@@ -1607,18 +1651,15 @@ export function startConciergeFollowing(
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         if ((await chatRefOf(follow.chat, owner)).id !== chatId) continue;
-        const source = known.find((s) => s.source === follow.source);
-        const stored = follow.kinds.length === 0 ? "off" : "active";
+        const source = sourcesCache?.watch.find((s) => s.source === follow.source);
+        const state = followStateOf(follow);
+        answered.set(followKey(follow), state);
         items.push({
           kind: "follow",
           source: follow.source,
           label: source?.label ?? follow.source,
           target: follow.target,
-          state: !fresh
-            ? stored
-            : source
-              ? toDto(source, follow, { id: chatId, name: "", main: false }).state
-              : "unavailable",
+          state,
           digestTimes,
           nextAt,
           ...(follow.createdAt !== undefined ? { createdAt: follow.createdAt } : {}),
