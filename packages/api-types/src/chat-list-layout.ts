@@ -27,3 +27,31 @@ export function isChatListLayout(value: unknown): value is ChatListLayout {
 export function chatListLayoutOf(value: unknown): ChatListLayout {
   return isChatListLayout(value) ? value : DEFAULT_CHAT_LIST_LAYOUT;
 }
+
+/**
+ * The `/api/settings` key that holds the version of the Agent-only prompt
+ * someone on this Rome last answered, a number. None means none answered.
+ */
+export const AGENT_ONLY_PROMPT_SETTING_KEY = "agentOnlyPromptVersion";
+
+/**
+ * The version of the prompt that offers a Rome with `chat_and_agent` the
+ * `agent_only` layout. It shows while the stored version is lower, so raising
+ * this shows it once more to every Rome that still has both.
+ */
+export const AGENT_ONLY_PROMPT_VERSION = 1;
+
+/** Whether a stored value is a version the prompt can store. */
+export function isAgentOnlyPromptVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Whether a Rome with these settings shows the Agent-only prompt: it has
+ * `chat_and_agent`, and the version answered is lower than the current one.
+ */
+export function showsAgentOnlyPrompt(settings: Record<string, unknown>): boolean {
+  if (chatListLayoutOf(settings[CHAT_LIST_LAYOUT_SETTING_KEY]) !== "chat_and_agent") return false;
+  const answered = settings[AGENT_ONLY_PROMPT_SETTING_KEY];
+  return (isAgentOnlyPromptVersion(answered) ? answered : 0) < AGENT_ONLY_PROMPT_VERSION;
+}

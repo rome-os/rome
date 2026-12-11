@@ -17,6 +17,9 @@ interface RomeConfirmDialogProps {
   confirmLabel: string;
   description?: string;
   destructive?: boolean;
+  // Lets Escape and a click outside close the dialog, which answers as Cancel
+  // does. Off by default, so a confirm is answered with one of its buttons.
+  dismissible?: boolean;
   // Overrides the default Rome logo above the title — e.g. a paired
   // Rome + integration lockup for a connect/disconnect dialog.
   icon?: ReactNode;
@@ -33,6 +36,7 @@ export function RomeConfirmDialog({
   confirmLabel,
   description,
   destructive = false,
+  dismissible = false,
   icon,
   onCancel,
   onConfirm,
@@ -48,7 +52,7 @@ export function RomeConfirmDialog({
     <Dialog
       open={open}
       onClose={onCancel}
-      modal
+      modal={!dismissible}
       size="sm"
       ariaLabel={title}
       initialFocusRef={destructive ? cancelButtonRef : confirmButtonRef}

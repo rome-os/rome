@@ -21,8 +21,10 @@ import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import {
+  AGENT_ONLY_PROMPT_SETTING_KEY,
   CHAT_LIST_LAYOUT_SETTING_KEY,
   CHAT_LIST_LAYOUTS,
+  isAgentOnlyPromptVersion,
   isChatListLayout,
 } from "@rome/api-types/chat-list-layout";
 import {
@@ -110,6 +112,16 @@ export function settingsRoutes(deps: ApiDeps): Hono {
         {
           error: `${CHAT_LIST_LAYOUT_SETTING_KEY} must be one of ${CHAT_LIST_LAYOUTS.join(", ")}`,
         },
+        400,
+      );
+    }
+
+    if (
+      AGENT_ONLY_PROMPT_SETTING_KEY in body &&
+      !isAgentOnlyPromptVersion(body[AGENT_ONLY_PROMPT_SETTING_KEY])
+    ) {
+      return c.json(
+        { error: `${AGENT_ONLY_PROMPT_SETTING_KEY} must be a whole number of 0 or more` },
         400,
       );
     }

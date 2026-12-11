@@ -69,6 +69,19 @@ describe("Settings API", () => {
     }
   });
 
+  it("stores the Agent-only prompt version answered and refuses anything but a whole number", async () => {
+    for (const bad of [-1, 1.5, "1", null]) {
+      expect((await putSettings(app, { agentOnlyPromptVersion: bad })).status).toBe(400);
+    }
+    expect(await deps.settingsRepo.get("agentOnlyPromptVersion")).toBeNull();
+    // Upgrade writes the layout and the version in one request.
+    expect(
+      (await putSettings(app, { chatListLayout: "agent_only", agentOnlyPromptVersion: 1 })).status,
+    ).toBe(200);
+    expect(await deps.settingsRepo.get("chatListLayout")).toBe("agent_only");
+    expect(await deps.settingsRepo.get("agentOnlyPromptVersion")).toBe(1);
+  });
+
   it("defaults agent reports ON, reads the current boolean and leaves guardian reports enabled", async () => {
     expect(
       await deps.feedback.send({

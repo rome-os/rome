@@ -78,15 +78,27 @@ const task = (id: string, name: string, extra: Partial<Row> = {}) =>
 
 /** What `/api/settings` answers: Chat and Agent unless a test says otherwise. */
 let served: Record<string, unknown> = {};
+/** The bodies of each `PUT /api/settings`, which the server stores unless `settingsSaveFails`. */
+let settingsPuts: Array<Record<string, unknown>> = [];
+let settingsSaveFails = false;
 
 function serve(rows: Row[], settings: Record<string, unknown> = {}) {
   served = { chatListLayout: "chat_and_agent", ...settings };
+  settingsPuts = [];
+  settingsSaveFails = false;
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
   ) => {
     const url = String(input);
     if (init?.method === "DELETE") return Response.json({ ok: true });
+    if (url === "/api/settings" && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      settingsPuts.push(body);
+      if (settingsSaveFails) return Response.json({ error: "Disk full" }, { status: 500 });
+      served = { ...served, ...body };
+      return Response.json({ ok: true });
+    }
     if (url === "/api/settings") return Response.json(served);
     if (url.startsWith("/api/chat/sessions")) {
       return Response.json(
@@ -700,5 +712,94 @@ describe("the dots on the switch", () => {
     await screen.findByRole("link", { name: "Main chat" });
     await act(async () => {});
     expect(screen.queryByRole("img", { name: "A chat is replying" })).toBeNull();
+  });
+});
+
+describe("the Agent-only prompt", () => {
+  const card = () => screen.queryByText("Meet your proactive agent");
+  const upgradeOnCard = () =>
+    within(card()?.parentElement as HTMLElement).getByRole("button", { name: "Upgrade" });
+
+  beforeEach(() => {
+    rs.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(min-width: 48rem)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+
+  it("asks to confirm, then stores Agent only and the version and opens the main chat", async () => {
+    seedChatListMode({ mode: "chat", lastChat: "mine" });
+    serve([mainChat(), chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    await userEvent.click(upgradeOnCard());
+    const dialog = await screen.findByRole("dialog", { name: "Switch to proactive agent?" });
+    expect(within(dialog).getByText(/It follows up on its own/)).toBeTruthy();
+    expect(settingsPuts).toEqual([]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Upgrade" }));
+    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe("/message"));
+    expect(settingsPuts).toEqual([{ chatListLayout: "agent_only", agentOnlyPromptVersion: 1 }]);
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(screen.getByRole("link", { name: /^New topic/ })).toBeTruthy();
+    expect(card()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stores only the version on Not now, and keeps both modes", async () => {
+    serve([mainChat(), chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    await userEvent.click(upgradeOnCard());
+    await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(card()).toBeNull());
+    expect(settingsPuts).toEqual([{ agentOnlyPromptVersion: 1 }]);
+    expect(screen.getByRole("radiogroup", { name: "Chat list mode" })).toBeTruthy();
+    expect(screen.getByTestId("path").textContent).toBe("/chat/mine");
+  });
+
+  it("counts closing the confirm with Escape as Not now", async () => {
+    serve([mainChat(), chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    await userEvent.click(upgradeOnCard());
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(card()).toBeNull());
+    expect(settingsPuts).toEqual([{ agentOnlyPromptVersion: 1 }]);
+  });
+
+  it("shows again when the Not now save fails", async () => {
+    serve([mainChat(), chat("mine", "My chat")]);
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    settingsSaveFails = true;
+    await userEvent.click(upgradeOnCard());
+    await userEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(settingsPuts).toHaveLength(1));
+    expect(await screen.findByText("Meet your proactive agent")).toBeTruthy();
+  });
+
+  it("shows while the version answered is older than the current one", async () => {
+    serve([mainChat(), chat("mine", "My chat")], { agentOnlyPromptVersion: 0 });
+    open("/chat/mine");
+    await screen.findByRole("link", { name: "My chat" });
+    expect(card()).toBeTruthy();
+  });
+
+  it("is absent once the current version is answered, on Agent only and without a Concierge", async () => {
+    for (const [settings, chatId] of [
+      [{ agentOnlyPromptVersion: 1 }, "concierge"],
+      [{ chatListLayout: "agent_only" }, "concierge"],
+      [{}, null],
+    ] as const) {
+      concierge.chatId = chatId;
+      serve([mainChat(), chat("mine", "My chat")], settings);
+      open("/chat/mine");
+      await screen.findAllByRole("link", { name: /^(Main chat|My chat)$/ });
+      expect(card()).toBeNull();
+      cleanup();
+    }
   });
 });
