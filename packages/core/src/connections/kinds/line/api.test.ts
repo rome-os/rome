@@ -40,12 +40,18 @@ describe("LineApi", () => {
   it("calls LINE at its own hosts, or a fake LINE at the one address it is given", async () => {
     const { calls, fetchFn } = fakeFetch();
     const credentials = { channelId: "123", channelSecret: "s" };
-    await new LineApi(credentials, fetchFn).botInfo();
+    const line = new LineApi(credentials, fetchFn);
+    await line.botInfo();
+    await line.content("m1");
+    await new LineApi(credentials, fetchFn, Date.now, "https://api.line.me/").botInfo();
     const fake = new LineApi(credentials, fetchFn, Date.now, "http://fake-line:4000");
     await fake.botInfo();
     await fake.content("m1");
     expect(calls.map((call) => new URL(call.url).origin)).toEqual([
       "https://api.line.me", // token
+      "https://api.line.me", // bot info
+      "https://api-data.line.me", // a file someone sent
+      "https://api.line.me", // token, LINE named with a trailing slash
       "https://api.line.me", // bot info
       "http://fake-line:4000", // token
       "http://fake-line:4000", // bot info
