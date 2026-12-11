@@ -1,11 +1,13 @@
-// A stand-in for Rome Cloud's two visitor-grant endpoints, on a loopback port.
-// `/instance/authorize` plays the browser already signed in to Rome Cloud as
+// A stand-in for the Rome Cloud sign-in a browser makes, on a loopback port.
+// `/oauth2/authorize` plays the browser already signed in to Rome Cloud as
 // `account`: it issues a code bound to the PKCE challenge and redirects back.
-// `/api/account/session` redeems the code for that account only when the
-// verifier matches the challenge. Every other path answers 503.
+// `/oauth2/token` redeems the code for that account's id_token only when the
+// verifier matches the challenge, and `/oauth2/jwks` serves the key that
+// signed it. Every other path answers 503.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import jwt from "jsonwebtoken";
 import { allowVerifierServer } from "./network.js";
 
 export interface CloudAccount {
@@ -22,23 +24,31 @@ export interface StandInCloud {
 
 const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null> {
+const KEY_ID = "stand-in";
+
+async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
 export async function startStandInCloud(): Promise<StandInCloud> {
   let account: CloudAccount | null = null;
-  const codes = new Map<string, { challenge: string; account: CloudAccount }>();
+  let origin = "";
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: KEY_ID, use: "sig", alg: "ES256" };
+  const codes = new Map<
+    string,
+    { challenge: string; nonce: string | null; account: CloudAccount }
+  >();
+  const json = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://stand-in");
-    if (req.method === "GET" && url.pathname === "/instance/authorize") {
+    if (req.method === "GET" && url.pathname === "/oauth2/authorize") {
       const redirectUri = url.searchParams.get("redirect_uri");
       const state = url.searchParams.get("state");
       const challenge = url.searchParams.get("code_challenge");
@@ -47,33 +57,39 @@ export async function startStandInCloud(): Promise<StandInCloud> {
         return;
       }
       const code = randomBytes(16).toString("base64url");
-      codes.set(code, { challenge, account });
+      codes.set(code, { challenge, nonce: url.searchParams.get("nonce"), account });
       const back = new URL(redirectUri);
       back.searchParams.set("code", code);
       back.searchParams.set("state", state);
+      back.searchParams.set("iss", origin);
       res.writeHead(302, { location: back.toString() }).end();
       return;
     }
-    if (req.method === "POST" && url.pathname === "/api/account/session") {
-      const body = await readJson(req);
-      const code = typeof body?.code === "string" ? body.code : "";
-      const verifier = typeof body?.code_verifier === "string" ? body.code_verifier : "";
+    if (req.method === "GET" && url.pathname === "/oauth2/jwks") {
+      json(res, 200, { keys: [jwk] });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/oauth2/token") {
+      const form = await readForm(req);
+      const code = form.get("code") ?? "";
       const grant = codes.get(code);
       codes.delete(code);
-      if (!grant || challengeOf(verifier) !== grant.challenge) {
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_grant" }));
+      if (!grant || challengeOf(form.get("code_verifier") ?? "") !== grant.challenge) {
+        json(res, 400, { error: "invalid_grant" });
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          accountId: grant.account.accountId,
-          email: grant.account.email,
-          favorViewerToken: `favor-${grant.account.accountId}`,
-          avatarUrl: null,
+      json(res, 200, {
+        id_token: jwt.sign({ nonce: grant.nonce, email: grant.account.email }, privateKey, {
+          algorithm: "ES256",
+          keyid: KEY_ID,
+          subject: grant.account.accountId,
+          audience: form.get("client_id") ?? "",
+          issuer: origin,
+          expiresIn: 300,
         }),
-      );
+        token_type: "Bearer",
+        favor_viewer_token: `favor-${grant.account.accountId}`,
+      });
       return;
     }
     res.writeHead(503).end();
@@ -86,8 +102,9 @@ export async function startStandInCloud(): Promise<StandInCloud> {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("stand-in cloud has no port");
   const disallow = allowVerifierServer(address.port);
+  origin = `http://127.0.0.1:${address.port}`;
   return {
-    origin: `http://127.0.0.1:${address.port}`,
+    origin,
     signInAs(next) {
       account = next;
     },

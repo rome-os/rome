@@ -39,6 +39,7 @@ import {
   type ConnectionSlot,
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
+import { KIND_LABELS } from "@/test/kind-labels";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const noop = () => {};
@@ -118,6 +119,7 @@ function apiConnection(
   return {
     id: options.placeholder ? null : `fixture-${service}-${fixtureId++}`,
     connectionKind: service,
+    kindLabel: KIND_LABELS[service] ?? service,
     label: service,
     state: connectionState(Object.values(grantStates)),
     grants: grantStates,

@@ -6,7 +6,8 @@ import type { ConnectionCard } from "../src/lib/connection-cards";
 
 const notConnected: ConnectionCard = {
   service: "discord",
-  label: "Discord",
+  kindLabel: "Discord (legacy)",
+  label: "Discord (legacy)",
   kind: "channel",
   degradation: null,
   slots: [
