@@ -1103,9 +1103,13 @@ final class DemoBackend: RomeBackend {
     // MARK: Connect cards
 
     /// Services connected so far, with their accounts; GitHub and Feishu are from the start.
-    private var connected: [String: String] = ["github": "lin-dev", "feishu": demoText("Rome 助手", "Rome Assistant")]
+    private var connected: [String: String] = ["github": "lin-dev", "feishu": demoText("Rome 助手", "Rome Assistant"), "discord": "Mochi", "line": "Rome Bot"]
     /// Connected services whose access stopped working.
     private var brokenServices: Set<String> = ["google"]
+    /// Connected services that wait on a setting on their platform.
+    private static let setupServices: [String: ConnectorStatus] = [
+        "line": .needsSetup([.init(id: "line.use-webhook", text: "Turn on Use webhook in the LINE Developers Console", url: URL(string: "https://developers.line.biz/console/"))]),
+    ]
 
     /// The demo's services: Rome's own connections, then Composio's toolkits.
     private static let services: [(service: String, label: String, icon: String?, origin: String, kind: String)] = [
@@ -1114,6 +1118,9 @@ final class DemoBackend: RomeBackend {
         ("microsoft", "Microsoft", nil, "connection", "oauth"),
         ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
         ("telegram", "Telegram bot", "brand:telegram", "connection", "dashboard"),
+        ("line", "LINE", nil, "connection", "dashboard"),
+        ("discord", "Discord", nil, "connection", "dashboard"),
+        ("discord_app", "Discord", nil, "connection", "oauth"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),
         ("slack", "Slack", "brand:slack", "composio", "composio"),
@@ -1147,7 +1154,8 @@ final class DemoBackend: RomeBackend {
             return ConnectorState(
                 service: entry.service, state: state, account: connected[entry.service], connect: connect,
                 label: entry.label, iconURLs: DemoServiceMarks.urls(entry.icon), origin: entry.origin,
-                connectionId: entry.origin == "connection" && state != nil ? "c-\(entry.service)" : nil
+                connectionId: entry.origin == "connection" && state != nil ? "c-\(entry.service)" : nil,
+                status: state == "working" ? Self.setupServices[entry.service] : nil
             )
         }
     }
