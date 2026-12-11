@@ -87,6 +87,7 @@ export function AgentOnlyPrompt({ onUpgraded }: { onUpgraded?: () => void }) {
       <RomeConfirmDialog
         open={confirming}
         dismissible
+        iconBesideTitle
         icon={
           <span className="flex size-10 items-center justify-center rounded-12 bg-brand/15 text-brand">
             <Sparkle className="size-4 fill-current" aria-hidden />
