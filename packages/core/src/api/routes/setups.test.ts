@@ -7,6 +7,8 @@
 // cancel, idempotent late delivery, and the same-origin guard.
 
 import { runWithSessionActor } from "../../access/session-actor.js";
+import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags";
+import { KIND_GATES } from "../kinds-on-trial.js";
 import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -112,6 +114,21 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     expect(json.reattached).toBe(false);
     expect(json.state.status).toBe("awaiting-input");
     expect(json.cid).toBeTruthy();
+  });
+
+  it("refuses to start a new connection of a kind on trial while its gate is off", async () => {
+    const { app, registry } = harness();
+    const line = makePasteTalk().descriptor;
+    line.connectionKind = "line";
+    line.auth.setup = setupFn;
+    registry.register(line);
+    try {
+      expect((await start(app, "line")).res.status).toBe(404);
+      setGateOverride(KIND_GATES.line as string, true);
+      expect((await start(app, "line")).res.status).toBe(200);
+    } finally {
+      resetFeatureGates();
+    }
   });
 
   it("re-attaches a second start to the same live setup", async () => {

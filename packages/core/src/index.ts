@@ -456,6 +456,7 @@ import { registerBuiltinConnections } from "./connections/integrations/index.js"
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
+import { deliverLineFrame, isLineFrame, line } from "./connections/kinds/line/index.js";
 import {
   DISCORD_APP_KIND,
   deliverDiscordFrame,
@@ -2332,6 +2333,7 @@ async function main() {
       );
     }
     if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
+    if (isLineFrame(event.headers)) return deliverLineFrame(connectionRegistry, event);
     if (!drain.targetAppId) {
       log.warn("relay webhook dropped: no installed app takes it");
       return { status: 404 };
@@ -2557,6 +2559,14 @@ async function main() {
         },
         unlinked: (personId, teamId) => teamSlackAccounts.unlinked(personId, teamId),
       },
+    }),
+    line({
+      depositUrl: async () => {
+        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+      },
+      claimMailbox: () => mailboxClaims.claim(),
+      apiUrl: config.lineApiUrl,
     }),
     linkedin({
       syncSink: refreshingAfter(
