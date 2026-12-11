@@ -41,6 +41,7 @@ import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
+import { kindOffered } from "../kinds-on-trial.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -360,18 +361,21 @@ function placeholderView(
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
-function placeholderViews(
+async function placeholderViews(
   registry: ConnectionRegistry,
   setupOf: SetupLookup,
-): ConnectionViewBase[] {
-  return registry
+): Promise<ConnectionViewBase[]> {
+  const kinds = registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
     .filter((connectionKind) => !registry.getDescriptor(connectionKind)?.deprecated)
     .filter(
       (connectionKind) =>
         !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind),
-    )
+    );
+  const offered = await Promise.all(kinds.map(kindOffered));
+  return kinds
+    .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
       return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
@@ -403,7 +407,7 @@ export async function listConnectionViews(
       (platform === undefined || view.account?.platform === platform) &&
       (accountId === undefined || view.account?.id === accountId),
   );
-  const placeholders = platform === undefined ? placeholderViews(registry, setupOf) : [];
+  const placeholders = platform === undefined ? await placeholderViews(registry, setupOf) : [];
   // Stable ordering for the UI: by connection kind, then label, then id — the
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
