@@ -142,9 +142,15 @@ function isWidgetIcon(name: string): name is WidgetUiIcon {
   return (WIDGET_UI_ICONS as readonly string[]).includes(name);
 }
 
-/** A device kind's name and summary in the guardian's language, else in English. */
+/**
+ * A device kind's name and summary in the guardian's language, else in English.
+ * Traditional Chinese reads the Simplified words before English, since devices
+ * may not have Traditional ones.
+ */
 export function deviceWords(device: DeviceKind, language?: string | null): DeviceLabel {
-  const local = (language && device.labels?.[language]) || undefined;
+  const local =
+    (language && device.labels?.[language]) ||
+    (language === "zh-TW" ? device.labels?.["zh-CN"] : undefined);
   if (local) return local;
   const english = device.labels?.en;
   return {
@@ -296,7 +302,7 @@ function deviceCardRequest(
   device: DeviceKind,
   /** The device the guardian asks from: the card's checks read its connection alone. */
   askingDeviceId?: string,
-  /** The guardian's language (`en`, `zh-CN`): the card's words follow it where the device has them. */
+  /** The guardian's language (`en`, `zh-CN`, `zh-TW`): the card's words follow it where the device has them. */
   language?: string | null,
 ): ConnectCardAnswer {
   const words = deviceWords(device, language);

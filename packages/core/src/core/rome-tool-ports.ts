@@ -55,7 +55,7 @@ export interface RomeToolPortsDeps {
   deviceKinds?: () => readonly DeviceKind[];
   /** How a device kind stands for a turn, on its asking device alone when it has one. */
   deviceState?: (kind: string, turn: LiveTurn) => DeviceKindState | undefined;
-  /** The guardian's language (`en`, `zh-CN`), which a device connect card's words follow. */
+  /** The guardian's language (`en`, `zh-CN`, `zh-TW`), which a device connect card's words follow. */
   guardianLanguage?: () => Promise<string | null>;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;

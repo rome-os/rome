@@ -1,5 +1,7 @@
 // @rstest-environment jsdom
 import { describe, expect, it, rs } from "@rstest/core";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import i18n, {
   clearExplicitAppLanguage,
   getExplicitAppLanguage,
@@ -9,6 +11,7 @@ import i18n, {
   selectAppLanguage,
   SUPPORTED_LANGUAGES,
 } from "./index";
+import { traditionalBundles } from "./zh-tw";
 
 type Resource = Record<string, unknown>;
 
@@ -58,6 +61,28 @@ describe("i18n resources", () => {
   }
 });
 
+describe("zh-TW locale files", () => {
+  const locales = fileURLToPath(new URL("./locales/", import.meta.url));
+  const files = readdirSync(`${locales}zh-CN`).filter((name) => name.endsWith(".json"));
+
+  it("has one file for each zh-CN file", () => {
+    expect(readdirSync(`${locales}zh-TW`).sort()).toEqual(files.sort());
+  });
+
+  const read = (language: string, file: string) =>
+    JSON.parse(readFileSync(`${locales}${language}/${file}`, "utf8"));
+  // Throws when an override's zh-CN string changed or no longer exists.
+  const generated = traditionalBundles(
+    Object.fromEntries(files.map((file) => [file.replace(/\.json$/, ""), read("zh-CN", file)])),
+  );
+
+  it.each(files)("%s matches what pnpm i18n:zh-TW generates", (file) => {
+    expect(read("zh-TW", file), "zh-TW is stale: run `pnpm i18n:zh-TW` in packages/web").toEqual(
+      generated[file.replace(/\.json$/, "")],
+    );
+  });
+});
+
 describe("i18n default policy", () => {
   it("prefers the last displayed language, then the system language, then falls back to en", () => {
     expect(i18n.options.fallbackLng).toEqual(["en"]);
@@ -75,18 +100,24 @@ describe("i18n default policy", () => {
 
   const resolutionCases: Array<[string[], string]> = [
     [["zh-CN", "zh"], "zh-CN"],
-    [["zh-TW"], "zh-CN"],
+    [["zh-SG"], "zh-CN"],
     [["zh-Hans-CN", "zh-Hans", "zh"], "zh-CN"],
+    [["zh-TW"], "zh-TW"],
+    [["zh-HK", "zh"], "zh-TW"],
+    [["zh-MO"], "zh-TW"],
+    [["zh-Hant-TW", "zh-Hant"], "zh-TW"],
     [["en-US", "en"], "en"],
     [["en-GB"], "en"],
     // The primary system language wins even when a lower-priority entry is an
     // exact supported code…
     [["en-US", "zh-CN"], "en"],
-    [["zh-TW", "en"], "zh-CN"],
+    [["zh-TW", "en"], "zh-TW"],
+    [["zh-CN", "zh-TW"], "zh-CN"],
     // …including when the primary is a language Rome doesn't ship: it resolves
     // to English rather than letting a secondary zh-CN take over.
     [["ja-JP", "zh-CN"], "en"],
     [["ko-KR", "zh-CN", "zh"], "en"],
+    [["ja-JP", "zh-TW"], "en"],
     // Neither English nor Chinese → English.
     [["ja-JP", "ja"], "en"],
     [["fr-FR", "fr"], "en"],

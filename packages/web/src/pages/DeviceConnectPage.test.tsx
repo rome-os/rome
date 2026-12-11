@@ -76,6 +76,12 @@ describe("DeviceConnectPage", () => {
     expect(screen.getByText("你的 Rome 读取这部手机的电量和网络。")).toBeTruthy();
   });
 
+  it("uses the device's Simplified words for Traditional Chinese when it has no Traditional ones", async () => {
+    await i18n.changeLanguage("zh-TW");
+    renderAt("device", listing([phoneDevice]));
+    expect(await screen.findByText("你的 Rome 读取这部手机的电量和网络。")).toBeTruthy();
+  });
+
   it("never pairs a translated name with an English summary", async () => {
     await i18n.changeLanguage("zh-CN");
     renderAt("device", listing([{ ...phoneDevice, labels: { "zh-CN": { title: "设备状态" } } }]));

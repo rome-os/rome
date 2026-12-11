@@ -1,0 +1,88 @@
+{
+  "page": {
+    "title": "Rome"
+  },
+  "account": {
+    "tagline": "設定用於解鎖這台 Rome 的帳號。一台 Rome，一個守護者。",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "passwordHint": "至少 8 個字元。",
+    "showPassword": "顯示密碼",
+    "hidePassword": "隱藏密碼",
+    "submit": "繼續",
+    "submitting": "繼續中…",
+    "errorFallback": "設定帳號失敗。",
+    "errorUsernameRequired": "請填寫使用者名稱。",
+    "errorPasswordTooShort": "密碼至少 8 個字元。",
+    "networkError": "網路錯誤，請重試。"
+  },
+  "codexDeviceLogin": {
+    "title": "用裝置碼登入",
+    "cancel": "取消",
+    "steps": {
+      "enable": "開啟",
+      "copy": "複製裝置碼"
+    },
+    "back": "上一步",
+    "enable": {
+      "title": "開啟裝置碼登入",
+      "body": "在 ChatGPT 中開啟「<settingsLink>設定 → 安全性</settingsLink>」，啟用「Enable device code authorization for Codex」。這個步驟只需執行一次。",
+      "openSettings": "前往啟用",
+      "confirm": "我已完成",
+      "pointer": "在 ChatGPT 設定裡開啟這個",
+      "adminNotice": "使用 ChatGPT Team 或 Enterprise 帳號時，此設定由管理員管理。"
+    },
+    "copyCode": {
+      "title": "複製你的裝置碼",
+      "body": "複製裝置碼，到驗證頁面貼上即可完成。"
+    },
+    "copy": "複製裝置碼",
+    "copied": "已複製",
+    "preparing": "正在產生裝置碼……",
+    "retrying": "正在產生新的裝置碼……",
+    "openButton": "開啟驗證頁面",
+    "copyFirst": "請先複製裝置碼",
+    "retry": "換一個裝置碼",
+    "connectedTitle": "已登入 ChatGPT",
+    "connectedBody": "設定完成，此視窗將自動關閉。",
+    "errors": {
+      "title": "登入未能完成",
+      "startFailed": "無法啟動 ChatGPT 裝置碼登入。請重試或改用瀏覽器方式。"
+    }
+  },
+  "chatgptLogin": {
+    "title": "用 ChatGPT 登入",
+    "iframeTitle": "Rome 伺服器瀏覽器",
+    "stepIndicator": "第 {{current}} 步 / 共 {{total}} 步",
+    "cancel": "取消",
+    "preparingBrowser": "正在開啟瀏覽器……",
+    "starting": "正在啟動 ChatGPT 登入……",
+    "retrying": "正在重試 ChatGPT 登入……",
+    "privacyNote": "你的密碼直接傳送給 OpenAI，Rome 不會讀取或儲存。",
+    "steps": {
+      "login": {
+        "title": "登入 ChatGPT",
+        "cta": "我已登入",
+        "notice": {
+          "title": "請先在下方瀏覽器裡登入 ChatGPT",
+          "body": "請在下方瀏覽器中登入 ChatGPT。完成後點選「我已登入」繼續下一步。"
+        }
+      },
+      "authorize": {
+        "title": "授權 ChatGPT",
+        "waiting": "等待 OpenAI 完成……",
+        "retry": "重試",
+        "back": "返回",
+        "notice": {
+          "title": "請在下方瀏覽器中授權 ChatGPT",
+          "body": "如果頁面沒開啟或出了問題，可以點「重試」重新啟動授權流程，或者點「返回」回到 ChatGPT 登入頁。"
+        }
+      }
+    },
+    "errors": {
+      "navigateFailed": "無法開啟伺服器瀏覽器。請改用終端機方式。",
+      "codexStartFailed": "無法啟動 ChatGPT 登入。請改用終端機方式。",
+      "codexExitedWithoutAuth": "ChatGPT 登入在完成前已關閉。請重試或改用終端機方式。"
+    }
+  }
+}

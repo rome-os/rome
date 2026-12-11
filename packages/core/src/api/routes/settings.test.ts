@@ -196,6 +196,17 @@ describe("Settings API", () => {
     expect(await deps.settingsRepo.getAll()).toEqual({ ...choice, theme: "dark" });
   });
 
+  it.each([
+    ["an automatic", { guardianLanguageSource: "auto" }],
+    ["a source-less", {}],
+  ])("replaces %s language with a later detection", async (_, source) => {
+    await deps.settingsRepo.set("guardianLanguage", "zh-CN");
+    for (const [key, value] of Object.entries(source)) await deps.settingsRepo.set(key, value);
+    const detected = { guardianLanguage: "zh-TW", guardianLanguageSource: "auto" };
+    expect((await putSettings(app, detected)).status).toBe(200);
+    expect(await deps.settingsRepo.getAll()).toEqual(detected);
+  });
+
   it("treats an iOS language write without a source as explicit", async () => {
     await putSettings(app, { guardianLanguage: "en", guardianLanguageSource: "auto" });
     expect((await putSettings(app, { guardianLanguage: "zh-CN" })).status).toBe(200);
