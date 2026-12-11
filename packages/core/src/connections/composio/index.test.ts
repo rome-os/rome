@@ -54,7 +54,7 @@ const notion = composioServiceOf("composio:notion")!;
 describe("COMPOSIO_SERVICES", () => {
   it("offers no service Rome connects itself", () => {
     const offered = COMPOSIO_SERVICES.map((s) => s.toolkit);
-    for (const own of ["github", "slack", "shopify", "gmail", "outlook"]) {
+    for (const own of ["github", "slack", "shopify", "gmail", "outlook", "discord", "linkedin"]) {
       expect(offered).not.toContain(own);
     }
     expect(offered).toContain("notion");

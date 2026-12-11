@@ -25,10 +25,18 @@ export interface ComposioService {
   glyph: string;
 }
 
-/** Services Rome connects itself, never through Composio. Gmail and Outlook
- *  were once connected through Composio; a leftover account there is not
- *  listed either. */
-const CONNECTED_BY_ROME = new Set(["github", "slack", "shopify", "outlook", "gmail"]);
+/** Services Rome connects itself, never through Composio, so the guardian
+ *  sees each service once. A leftover Composio account for one of them, such
+ *  as Gmail or Outlook from before Rome connected them, is not listed either. */
+const CONNECTED_BY_ROME = new Set([
+  "github",
+  "slack",
+  "shopify",
+  "outlook",
+  "gmail",
+  "discord",
+  "linkedin",
+]);
 
 /** Marks whose name differs from the service's. */
 const GLYPH_OF: Readonly<Record<string, string>> = {
