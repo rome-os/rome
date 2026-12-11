@@ -402,8 +402,8 @@ export function githubAppSettings(install: GithubAppInstall): NeededSetting[] {
       // Only an organization's owners approve its permissions, so its wording
       // names who does it.
       id: account.organization
-        ? "github-app.permissions.organization"
-        : "github-app.permissions.personal",
+        ? "github-app.permissions-organization"
+        : "github-app.permissions-personal",
       params: { login: account.login },
       text: `Approve the new permissions for ${account.login}`,
       url: account.settingsUrl,
