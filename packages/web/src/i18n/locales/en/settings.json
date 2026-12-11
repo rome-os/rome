@@ -146,7 +146,11 @@
     },
     "composioServices": {
       "viaLong": "Rome reaches this service through your Composio account.",
-      "signInBanner": "Sign in to Composio to connect these services.",
+      "more": "More services",
+      "fewer": "Fewer services",
+      "signInBanner": "These connect through Composio. Sign in first.",
+      "connectedVia": "These connect through your Composio account.",
+      "manage": "Manage",
       "signIn": "Sign in",
       "authorize": "Authorize {{name}} in the new tab, then come back.",
       "alreadyConnected": "{{name}} is already connected.",
