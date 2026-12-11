@@ -76,7 +76,7 @@ export interface ReplyDraft {
   restore: (target: ReplyTarget | undefined, since?: number, comments?: DraftComment[]) => void;
   /** The comments the next message sends, in the order they were added. */
   comments?: DraftComment[];
-  /** Adds a comment after the others. */
+  /** Adds a comment after the others and focuses the composer, so Enter sends it. */
   addComment?: (comment: Omit<DraftComment, "id">) => void;
   /** Changes a comment's note. */
   editComment?: (id: string, note: string) => void;
@@ -140,7 +140,7 @@ function stored(chatId: string | undefined) {
 /**
  * The draft state for one composer. The reply and the comments are part of
  * `chatId`'s draft, so they are there again when the chat opens again.
- * Picking a reply focuses the composer through `focusComposer`.
+ * Picking a reply or adding a comment focuses the composer through `focusComposer`.
  */
 export function useReplyDraftState({
   chatId,
@@ -255,8 +255,9 @@ export function useReplyDraftState({
     (comment: Omit<DraftComment, "id">) => {
       changes.current += 1;
       changeComments((current) => [...current, { ...comment, id: randomUUID() }]);
+      focus();
     },
-    [changeComments],
+    [focus, changeComments],
   );
   const editComment = useCallback(
     (id: string, note: string) => {

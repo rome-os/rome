@@ -38,6 +38,15 @@ describe("the draft's comments", () => {
   const hook = (chatId: string) =>
     useReplyDraftState({ chatId, sessionId: chatId, jump: () => {}, focusComposer: () => {} });
 
+  it("focuses the composer once a comment is added, so Enter sends it", async () => {
+    const focusComposer = rs.fn();
+    const { result } = renderHook(() =>
+      useReplyDraftState({ chatId: "c1", sessionId: "c1", jump: () => {}, focusComposer }),
+    );
+    act(() => result.current.addComment?.({ quotes: [quote], note: "short" }));
+    await waitFor(() => expect(focusComposer).toHaveBeenCalledTimes(1));
+  });
+
   it("adds, edits and drops comments, and a send clears them with the reply", () => {
     const { result } = renderHook(() => hook("c1"));
     act(() => result.current.addComment?.({ quotes: [quote], note: "short" }));
