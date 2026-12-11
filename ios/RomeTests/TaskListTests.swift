@@ -143,11 +143,13 @@ private let listJSON = #"""
         #expect(named == ["t1"] && !shown)
     }
 
-    /// A follow shows the state core gives, `unavailable` included, and the
-    /// tab reads no connector list for it, not even when a follow changes.
+    /// A follow shows the state core gives, and the tab reads no connector
+    /// list for it, not even when a follow changes.
     @Test func aFollowShowsTheStateCoreGives() async throws {
         let backend = FakeBackend()
         backend.taskLists["concierge"] = try decoded()
+        // A read would be counted: the fake counts only when it has an answer.
+        backend.connectorReads = [[ConnectorState(service: "github", state: "broken")]]
         let store = TaskListStore(chatId: "concierge", backend: backend)
         store.open()
         for _ in 0..<50 where !store.loaded { try? await Task.sleep(for: .milliseconds(10)) }
