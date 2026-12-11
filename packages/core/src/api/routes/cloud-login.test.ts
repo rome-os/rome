@@ -53,7 +53,7 @@ rs.mock("../../profile-memory.js", () => ({
   GUARDIAN_PROFILE_PATH: "memory/relationship/GUARDIAN.md",
 }));
 
-import { type CloudLoginSeams, cloudLoginRoutes } from "./cloud-login.js";
+import { type CloudLoginSeams, cloudLoginRoutes, createCloudLogin } from "./cloud-login.js";
 import { AGENT_PRESETS } from "../../lib/agent-presets.js";
 import { visitorAuthRoutes } from "./visitor-auth.js";
 import {
@@ -64,6 +64,9 @@ import {
   verifySession,
 } from "../../access/auth.js";
 import { DashboardAccessState } from "../../access/dashboard-access-state.js";
+import { Permissions } from "../../access/permissions.js";
+import { newInvite } from "../../access/team-invites.js";
+import { appPermissions } from "../../apps/app-permissions.js";
 import {
   INSTANCE_TOKEN_SETTING_KEY,
   isInstanceLinked,
@@ -1450,6 +1453,141 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     expect((await start(app)).scope).toBe("openid");
     expect((await start(app)).scope).toBe("openid");
     expect(lookups).toBe(1);
+  });
+
+  // An app, an invite link and the member sign-in start at
+  // `/auth/visitor/start` and come back through the guardian's callback.
+  describe("a visitor's sign-in", () => {
+    beforeEach(() => {
+      insertGuardian({ accountId: "OWNER" });
+      setInstanceTokenInMemory("romeinst_existing");
+    });
+
+    async function visitorApp(
+      romeCloud: { fetch: typeof fetch },
+      opts: { members?: string[]; sharedApps?: string[] } = {},
+    ) {
+      const dashboardAccessState = new DashboardAccessState();
+      await dashboardAccessState.load(testDb.db);
+      dashboardAccessState.setCloudEmailAccess(opts.members ?? []);
+      const permissions = new Permissions();
+      permissions.replace(
+        appPermissions({ allowedApps: opts.sharedApps ?? [], cloudEmailAccess: {} }),
+      );
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        isCloudAuthEnabled: async () => true,
+        dashboardAccessState,
+        permissions,
+        teamInviteDelivery: { email: async () => "sent" as const, joined: async () => {} },
+      };
+      const cloudLogin = createCloudLogin(deps, { fetchImpl: romeCloud.fetch });
+      const app = new Hono();
+      app.route("/api", cloudLogin.routes);
+      app.route(
+        "/api",
+        visitorAuthRoutes(deps, {
+          fetchImpl: romeCloud.fetch,
+          beginVisitorSignIn: cloudLogin.beginVisitorSignIn,
+        }),
+      );
+      return { app, deps, dashboardAccessState };
+    }
+
+    async function startVisitor(app: Hono, body: Record<string, string>) {
+      const res = await app.request("/api/auth/visitor/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      const url = new URL(((await res.json()) as { authorizeUrl: string }).authorizeUrl);
+      const state = url.searchParams.get("state") as string;
+      const cookie = res.headers.get("set-cookie")?.match(/rome_cloud_login_state=[^;]+/)?.[0];
+      if (cookie) loginCookies.set(state, cookie);
+      return { url, state, nonce: url.searchParams.get("nonce") };
+    }
+
+    async function signInVisitor(
+      romeCloud: ReturnType<typeof anyAccountRomeCloud>,
+      app: Hono,
+      body: Record<string, string>,
+    ): Promise<Response> {
+      const { url, state, nonce } = await startVisitor(app, body);
+      expect(url.pathname).toBe("/oauth2/authorize");
+      expect(url.searchParams.get("scope")).toBe("openid rome:any_account");
+      romeCloud.setNonce(nonce as string);
+      return callback(app, `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`);
+    }
+
+    it("signs a visitor in to a shared app and takes them back to it", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const res = await signInVisitor(romeCloud, app, {
+        appId: "haiku",
+        next: "/full/apps/haiku?x=1",
+      });
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku?x=1");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      expect(sessionUserId(res)).toBeNull();
+    });
+
+    it("gives the guardian's own account a visitor session and leaves the seat alone", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "OWNER", email: "owner@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const res = await signInVisitor(romeCloud, app, { appId: "haiku" });
+
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      expect(sessionUserId(res)).toBeNull();
+    });
+
+    it("refuses a callback opened in a browser that did not start the attempt", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const { state, nonce } = await startVisitor(app, { appId: "haiku" });
+      romeCloud.setNonce(nonce as string);
+      const res = await app.request(`/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`);
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku?visitor=error&reason=state");
+      expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
+    });
+
+    it("signs a member in to the dashboard and turns a stranger away", async () => {
+      const member = anyAccountRomeCloud({ sub: "B", email: "invitee@example.com" });
+      const first = await visitorApp(member, { members: ["invitee@example.com"] });
+      const res = await signInVisitor(member, first.app, { scope: "dashboard", next: "/files" });
+      expect(res.headers.get("location")).toBe("/files");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+
+      const stranger = anyAccountRomeCloud({ sub: "S", email: "stranger@example.com" });
+      const second = await visitorApp(stranger, { members: ["invitee@example.com"] });
+      const refused = await signInVisitor(stranger, second.app, { scope: "dashboard" });
+      expect(refused.headers.get("location")).toBe(
+        "/login?visitor=error&reason=forbidden#email=stranger%40example.com",
+      );
+      expect(refused.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
+    });
+
+    it("makes the account that signs in through an invite link a member, once", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "J", email: "lin@example.com" });
+      const { app, deps, dashboardAccessState } = await visitorApp(romeCloud);
+      const invite = newInvite("Ray", Date.now());
+      await deps.dashboardAccessStore.addInvite(invite, Date.now());
+      const res = await signInVisitor(romeCloud, app, { scope: "join", token: invite.token });
+
+      expect(res.headers.get("location")).toBe("/");
+      expect(dashboardAccessState.isCloudEmailAllowed("lin@example.com")).toBe(true);
+      expect(await deps.dashboardAccessStore.invites(Date.now())).toHaveLength(0);
+    });
+
+    it("starts on the older path while Rome Cloud does not list the scope", async () => {
+      const fetchImpl = (async () => new Response("down", { status: 503 })) as typeof fetch;
+      const { app } = await visitorApp({ fetch: fetchImpl }, { sharedApps: ["haiku"] });
+      const { url } = await startVisitor(app, { appId: "haiku" });
+
+      expect(url.pathname).toBe("/instance/authorize");
+    });
   });
 
   describe("on a hosted box", () => {

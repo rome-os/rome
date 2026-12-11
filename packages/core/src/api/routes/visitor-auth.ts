@@ -43,7 +43,7 @@ type PendingVisitorLogin = PendingVisitorLoginDraft & {
 
 // `join` is a sign-in through an invite link: the account joins the team
 // unless it is on it already.
-type PendingVisitorLoginDraft =
+export type PendingVisitorLoginDraft =
   | { scope: "app"; appId: string; next: string }
   | { scope: "dashboard"; next: string; replacesGuardian?: boolean }
   | { scope: "join"; token: string; next: string };
@@ -57,6 +57,9 @@ interface AccountSessionResponse {
 
 export interface VisitorAuthSeams {
   fetchImpl?: typeof fetch;
+  /** Starts the attempt on the sign-in the guardian uses. Answers null when
+   *  that cannot carry it, and the attempt starts on the older path. */
+  beginVisitorSignIn?: (c: Context, entry: PendingVisitorLoginDraft) => Promise<string | null>;
 }
 
 const pending = new Map<string, PendingVisitorLogin>();
@@ -87,11 +90,12 @@ function errorRedirect(appId: string, reason: string): string {
   return `/full/apps/${encodeURIComponent(appId)}?visitor=error&reason=${encodeURIComponent(reason)}`;
 }
 
-function dashboardErrorRedirect(reason: string): string {
+export function dashboardErrorRedirect(reason: string): string {
   return `/login?visitor=error&reason=${encodeURIComponent(reason)}`;
 }
 
-function pendingErrorRedirect(entry: PendingVisitorLogin, reason: string): string {
+/** Where a failed attempt lands: the page that started it, with the reason. */
+export function pendingErrorRedirect(entry: PendingVisitorLoginDraft, reason: string): string {
   if (entry.scope === "app") return errorRedirect(entry.appId, reason);
   if (entry.scope === "join") {
     return `${invitePath(entry.token)}?visitor=error&reason=${encodeURIComponent(reason)}`;
@@ -221,6 +225,35 @@ export function beginDashboardVisitorFlow(c: Context, next?: string): string | n
   );
 }
 
+export type VisitorAdmission =
+  | { ok: true }
+  | { ok: false; reason: "forbidden"; email: string }
+  | { ok: false; reason: "invite" };
+
+/** Whether the account may finish the attempt it came back from, checked
+ *  against this Rome's own record. An admitted sign-in is recorded. */
+export async function admitVisitor(
+  deps: ApiDeps,
+  visitorProfiles: VisitorProfilesRepository,
+  entry: PendingVisitorLoginDraft,
+  who: { accountId: string; email: string; avatarUrl: string | null },
+): Promise<VisitorAdmission> {
+  const { email } = who;
+  if (entry.scope === "dashboard" && !deps.dashboardAccessState.isCloudEmailAllowed(email)) {
+    return { ok: false, reason: "forbidden", email };
+  }
+  // Someone already on the team signs in and leaves the link working.
+  if (
+    entry.scope === "join" &&
+    !deps.dashboardAccessState.isCloudEmailAllowed(email) &&
+    !(await redeemInvite(deps, entry.token, email))
+  ) {
+    return { ok: false, reason: "invite" };
+  }
+  await recordVisitorSignIn(deps, visitorProfiles, who);
+  return { ok: true };
+}
+
 /** What every sign-in of a Rome Cloud account that is not the guardian leaves
  *  behind: the profile, the account on the list, and the member's avatar. */
 export async function recordVisitorSignIn(
@@ -305,19 +338,12 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       return { ok: false, reason: "malformed" };
     }
 
-    if (entry.scope === "dashboard" && !deps.dashboardAccessState.isCloudEmailAllowed(email)) {
-      return { ok: false, reason: "forbidden", email };
-    }
-    // Someone already on the team signs in and leaves the link working.
-    if (
-      entry.scope === "join" &&
-      !deps.dashboardAccessState.isCloudEmailAllowed(email) &&
-      !(await redeemInvite(deps, entry.token, email))
-    ) {
-      return { ok: false, reason: "invite" };
-    }
-
-    await recordVisitorSignIn(deps, visitorProfiles, { accountId, email, avatarUrl });
+    const admitted = await admitVisitor(deps, visitorProfiles, entry, {
+      accountId,
+      email,
+      avatarUrl,
+    });
+    if (!admitted.ok) return admitted;
     return { ok: true, accountId, email, avatarUrl, favorViewerToken };
   }
 
@@ -384,7 +410,8 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       };
     }
 
-    const authorizeUrl = beginVisitorFlow(pendingEntry);
+    const authorizeUrl =
+      (await seams.beginVisitorSignIn?.(c, pendingEntry)) ?? beginVisitorFlow(pendingEntry);
     if (!authorizeUrl) {
       return c.json({ error: "pantheon_origin_unconfigured" }, 503);
     }

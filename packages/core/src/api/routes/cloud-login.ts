@@ -48,7 +48,14 @@ import type { ApiDeps } from "../deps.js";
 import { issueVisitorSession } from "../../access/auth.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
-import { beginDashboardVisitorFlow, recordVisitorSignIn } from "./visitor-auth.js";
+import {
+  admitVisitor,
+  beginDashboardVisitorFlow,
+  dashboardErrorRedirect,
+  type PendingVisitorLoginDraft,
+  pendingErrorRedirect,
+  recordVisitorSignIn,
+} from "./visitor-auth.js";
 
 const log = createLogger("api:cloud-login");
 
@@ -111,6 +118,9 @@ interface PendingLogin {
   channel: "browser" | "native";
   /** The request carried `ANY_ACCOUNT_SCOPE`, so the code may name any account. */
   anyAccount: boolean;
+  /** Set when an app, an invite link or the member sign-in started the
+   *  attempt: it ends in a visitor session and never touches the seat. */
+  visitor?: PendingVisitorLoginDraft;
   verifier: string;
   nonce: string;
   redirectUri: string;
@@ -125,6 +135,7 @@ function createPendingLogin(
   channel: PendingLogin["channel"],
   redirectUri: string,
   anyAccount = false,
+  visitor?: PendingVisitorLoginDraft,
   now = Date.now(),
 ): { state: string; nonce: string; challenge: string; expiresAt: number } {
   sweepExpired(now);
@@ -135,6 +146,7 @@ function createPendingLogin(
   pending.set(state, {
     channel,
     anyAccount,
+    visitor,
     verifier: pkce.verifier,
     nonce,
     redirectUri,
@@ -205,6 +217,17 @@ export interface CloudLoginSeams {
 }
 
 export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Hono {
+  return createCloudLogin(deps, seams).routes;
+}
+
+export interface CloudLogin {
+  routes: Hono;
+  /** Starts a visitor's attempt on this sign-in. Answers null when Rome Cloud
+   *  cannot name any account for this box yet. */
+  beginVisitorSignIn(c: Context, entry: PendingVisitorLoginDraft): Promise<string | null>;
+}
+
+export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): CloudLogin {
   const app = new Hono();
   const fetchImpl = seams.fetchImpl ?? globalThis.fetch;
   const surveyTimeoutMs = seams.surveyTimeoutMs ?? DEFAULT_SURVEY_TIMEOUT_MS;
@@ -238,6 +261,21 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         ? `openid ${ANY_ACCOUNT_SCOPE}`
         : "openid";
 
+    const authorizeUrl = authorizeRequest(origin, redirectUri, scope, attempt);
+    // "Use another account" on the login page: Rome Cloud lets the person
+    // choose an account instead of signing in the one it already has.
+    const body = (await c.req.json().catch(() => null)) as { chooseAccount?: unknown } | null;
+    if (body?.chooseAccount === true) authorizeUrl.searchParams.set("prompt", "select_account");
+
+    return c.json({ authorizeUrl: authorizeUrl.toString() });
+  });
+
+  function authorizeRequest(
+    origin: string,
+    redirectUri: string,
+    scope: string,
+    attempt: { state: string; nonce: string; challenge: string },
+  ): URL {
     const authorizeUrl = new URL("/oauth2/authorize", origin);
     authorizeUrl.searchParams.set("response_type", "code");
     authorizeUrl.searchParams.set("client_id", OAUTH_CLIENT_ID);
@@ -248,13 +286,23 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     authorizeUrl.searchParams.set("code_challenge_method", "S256");
     authorizeUrl.searchParams.set("nonce", attempt.nonce);
     authorizeUrl.searchParams.set("instance_name", hostname());
-    // "Use another account" on the login page: Rome Cloud lets the person
-    // choose an account instead of signing in the one it already has.
-    const body = (await c.req.json().catch(() => null)) as { chooseAccount?: unknown } | null;
-    if (body?.chooseAccount === true) authorizeUrl.searchParams.set("prompt", "select_account");
+    return authorizeUrl;
+  }
 
-    return c.json({ authorizeUrl: authorizeUrl.toString() });
-  });
+  // An app, an invite link and the member sign-in start here, so they make the
+  // same round trip as the guardian and are bound to the browser the same way.
+  async function beginVisitorSignIn(
+    c: Context,
+    entry: PendingVisitorLoginDraft,
+  ): Promise<string | null> {
+    const origin = getRomeCloudOrigin();
+    if (!origin || !isInstanceLinked() || !(await deps.isCloudAuthEnabled())) return null;
+    if (!(await listsAnyAccountScope(origin))) return null;
+    const redirectUri = new URL(CALLBACK_PATH, getInstanceOrigin()).toString();
+    const attempt = createPendingLogin("browser", redirectUri, true, entry);
+    setLoginStateCookie(c, attempt.state);
+    return authorizeRequest(origin, redirectUri, `openid ${ANY_ACCOUNT_SCOPE}`, attempt).toString();
+  }
 
   // Native does not open the instance callback in a WebView. It asks Core for
   // the same PKCE-bound request, has Rome Cloud mint a code for an owned hosted
@@ -396,14 +444,18 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     // Consumed whatever the cookie says: a callback that reached a real
     // attempt from the wrong browser burns it, so it can't be replayed.
     pending.delete(state);
+    // A visitor's failed attempt goes back to the page that started it.
+    const visitor = entry.visitor;
+    const fail = (reason: string) =>
+      c.redirect(visitor ? pendingErrorRedirect(visitor, reason) : errorRedirect(reason));
     // Expiry first: the attempt cookie expires with the attempt, so checking it
     // first would report a slow sign-in as a mismatch instead of a timeout.
     if (entry.expiresAt <= Date.now()) {
-      return c.redirect(errorRedirect("expired"));
+      return fail("expired");
     }
     if (readLoginStateCookie(c) !== state) {
       log.warn("cloud login callback state not bound to this browser");
-      return c.redirect(errorRedirect("state"));
+      return fail("state");
     }
     clearLoginStateCookie(c);
     if (oauthError || !code) {
@@ -419,18 +471,18 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
             expected: issuer,
             got: issParam ?? null,
           });
-          return c.redirect(errorRedirect("iss"));
+          return fail("iss");
         }
-        return notOwnerRedirect(c);
+        return visitor ? fail("denied") : notOwnerRedirect(c);
       }
-      return c.redirect(errorRedirect("denied"));
+      return fail("denied");
     }
 
     // The `id_token` issuer is Rome Cloud's origin — the same origin we fetch JWKS
     // from and validate the redirect's `iss` against. Must be known.
     const issuer = getRomeCloudOrigin();
     if (!issuer) {
-      return c.redirect(errorRedirect("unconfigured"));
+      return fail("unconfigured");
     }
 
     // RFC 9207 mix-up protection: Rome Cloud always appends `iss` to the redirect,
@@ -440,7 +492,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     const issParam = c.req.query("iss");
     if (!issParam || issParam !== issuer) {
       log.warn("cloud login iss missing or mismatch", { expected: issuer, got: issParam ?? null });
-      return c.redirect(errorRedirect("iss"));
+      return fail("iss");
     }
 
     try {
@@ -453,14 +505,15 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       });
       if (!exchange.ok || typeof exchange.tokens.id_token !== "string") {
         log.warn("token exchange failed or returned no id_token");
-        return c.redirect(errorRedirect("exchange"));
+        return fail("exchange");
       }
       const tokens = exchange.tokens;
 
       const identity = await verifyCloudIdentity(tokens, issuer, entry);
       if (!identity) {
-        return c.redirect(errorRedirect("unverified"));
+        return fail("unverified");
       }
+      if (visitor) return await signInVisitor(c, visitor, identity, tokens);
       const { accountId, email: accountEmail, avatarUrl: accountAvatarUrl } = identity;
 
       // Checked before a vanilla box persists the instance token, so a refused
@@ -483,7 +536,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       // A seat with no account is linked by its guardian signing in with the
       // password first. An invited member still goes on to the visitor flow.
       const member = accountEmail && deps.dashboardAccessState.isCloudEmailAllowed(accountEmail);
-      if (refusal === "link_required" && !member) return c.redirect(errorRedirect("link_required"));
+      if (refusal === "link_required" && !member) return fail("link_required");
       if (refusal) {
         if (entry.anyAccount && member) {
           const signedIn = await signInMember(c, identity, tokens);
@@ -491,7 +544,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         }
         // Already known to be neither the guardian nor a member, so a second
         // trip could only refuse them again.
-        if (entry.anyAccount && !member) return c.redirect(errorRedirect("not_owner"));
+        if (entry.anyAccount && !member) return fail("not_owner");
         return notOwnerRedirect(c);
       }
 
@@ -500,10 +553,10 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       if (vanilla) {
         const instanceToken = tokens.instance_token;
         if (!isValidInstanceToken(typeof instanceToken === "string" ? instanceToken : null)) {
-          return c.redirect(errorRedirect("malformed"));
+          return fail("malformed");
         }
         const linked = await persistInstanceToken(deps.settingsRepo, instanceToken as string);
-        if (linked?.status === "key_conflict") return c.redirect(errorRedirect("key_conflict"));
+        if (linked?.status === "key_conflict") return fail("key_conflict");
         if (linked && linked.status !== "ok") {
           log.warn("cloud login enrolled but the signer key is not registered yet", {
             status: linked.status,
@@ -525,7 +578,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       log.warn("cloud login errored", {
         error: err instanceof Error ? err.message : String(err),
       });
-      return c.redirect(errorRedirect("network"));
+      return fail("network");
     }
   });
 
@@ -604,6 +657,45 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
 
   const visitorProfiles = new VisitorProfilesRepository(deps.db);
 
+  // Ends a visitor's attempt: this Rome's own record decides, and the seat is
+  // left alone whichever account came back.
+  async function signInVisitor(
+    c: Context,
+    entry: PendingVisitorLoginDraft,
+    identity: CloudIdentity,
+    tokens: TokenResponse,
+  ) {
+    const email = normalizeVisitorEmail(identity.email);
+    const favorViewerToken = favorViewerTokenOf(tokens);
+    if (!email || !favorViewerToken) {
+      return c.redirect(pendingErrorRedirect(entry, "malformed"));
+    }
+    const avatarUrl = identity.avatarUrl ?? null;
+    const admitted = await admitVisitor(deps, visitorProfiles, entry, {
+      accountId: identity.accountId,
+      email,
+      avatarUrl,
+    });
+    if (!admitted.ok) {
+      if (admitted.reason === "forbidden") {
+        // The fragment keeps the rejected email out of request URLs and referrers.
+        c.header("Cache-Control", "no-store");
+        return c.redirect(
+          `${dashboardErrorRedirect("forbidden")}#email=${encodeURIComponent(admitted.email)}`,
+        );
+      }
+      return c.redirect(pendingErrorRedirect(entry, admitted.reason));
+    }
+    issueVisitorSession(c, identity.accountId, email, favorViewerToken, avatarUrl);
+    return c.redirect(entry.next);
+  }
+
+  function favorViewerTokenOf(tokens: TokenResponse): string | null {
+    return typeof tokens.favor_viewer_token === "string" && tokens.favor_viewer_token.trim()
+      ? tokens.favor_viewer_token
+      : null;
+  }
+
   // Signs in an invited member from the identity this callback already
   // verified, in place of a second trip to Rome Cloud. This callback is bound
   // to the browser that chose the account, so the member's session replaces a
@@ -611,10 +703,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
   // nothing to sign the member in with, and the second trip goes on.
   async function signInMember(c: Context, identity: CloudIdentity, tokens: TokenResponse) {
     const email = normalizeVisitorEmail(identity.email);
-    const favorViewerToken =
-      typeof tokens.favor_viewer_token === "string" && tokens.favor_viewer_token.trim()
-        ? tokens.favor_viewer_token
-        : null;
+    const favorViewerToken = favorViewerTokenOf(tokens);
     if (!email || !favorViewerToken) return null;
     const avatarUrl = identity.avatarUrl ?? null;
     await recordVisitorSignIn(deps, visitorProfiles, {
@@ -831,5 +920,5 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     return c.redirect(successRedirect());
   }
 
-  return app;
+  return { routes: app, beginVisitorSignIn };
 }
