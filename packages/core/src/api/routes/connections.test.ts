@@ -513,13 +513,13 @@ describe("GET /connections, Rome's GitHub App", () => {
         state: "needs-setup",
         settings: [
           {
-            id: "github-app.permissions-organization",
+            id: "github-app.permissions.organization",
             params: { login: "acme" },
             text: "Approve the new permissions for acme",
             url: "https://github.com/organizations/acme/settings/installations/1",
           },
           {
-            id: "github-app.permissions-personal",
+            id: "github-app.permissions.personal",
             params: { login: "ouou" },
             text: "Approve the new permissions for ouou",
             url: null,
