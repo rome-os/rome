@@ -216,7 +216,7 @@ describe("ConnectionsSection — tiles", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("offers no Connect where core says none can be added, and says why where the host cannot", () => {
+  it("offers no Connect where core says none can be added, and says why in the detail where the host cannot", () => {
     renderSection([], {
       kinds: [
         kindOf("discord", { connect: null }),
@@ -224,10 +224,10 @@ describe("ConnectionsSection — tiles", () => {
       ],
     });
     expect(within(tile("discord")).queryByRole("button", { name: /^Connect/ })).toBeNull();
-    const unavailable = within(tile("shopify")).getByText("Unavailable");
-    expect(unavailable.closest("[title]")?.getAttribute("title")).toBe(
-      "Shopify is not set up on this host.",
-    );
+    expect(within(tile("shopify")).queryByRole("button", { name: /^Connect/ })).toBeNull();
+    expect(within(tile("shopify")).queryByText("Shopify is not set up on this host.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Shopify" }));
+    expect(screen.getByText("Shopify is not set up on this host.")).toBeTruthy();
   });
 
   it("opens a kind's detail from its name under Add, beside its Connect", () => {
@@ -238,16 +238,16 @@ describe("ConnectionsSection — tiles", () => {
 });
 
 describe("ConnectionsSection — one account", () => {
-  it("shows only the kind's name and its status on the tile, under Connected while it works", () => {
+  it("shows only the kind's name on the tile, under Connected while it works", () => {
     renderSection([telegramBot("authorized", "@rome_bot")]);
     const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
     expect(card).toBeTruthy();
     expect(within(tile("telegram")).queryByText(/@rome_bot/)).toBeNull();
-    expect(within(tile("telegram")).getByText("Working")).toBeTruthy();
+    expect(within(tile("telegram")).getAllByRole("button")).toEqual([card]);
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
-  it("gives a broken account's access again from its tile, where core says", async () => {
+  it("resolves a broken account from its tile, through its detail", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       requests.push(`${init?.method ?? "GET"} ${String(input)}`);
       return new Response(
@@ -260,10 +260,12 @@ describe("ConnectionsSection — one account", () => {
       onRefresh,
     });
 
-    fireEvent.click(within(tile("github")).getByRole("button", { name: "Reconnect GitHub" }));
+    expect(within(tile("github")).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+    fireEvent.click(within(tile("github")).getByRole("button", { name: "Resolve GitHub" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
-    expect(requests).toContain("POST /api/connections/conn-github/reconnect");
+    expect(requests).toContain("POST /api/connections/conn-github/grants/user/setup");
   });
 
   it("says why a broken account cannot be given access again in its detail, not on its tile", () => {
@@ -310,7 +312,7 @@ describe("ConnectionsSection — one account", () => {
     });
     expect(within(tile("github_app")).queryByRole("link")).toBeNull();
     fireEvent.click(
-      within(tile("github_app")).getByRole("button", { name: "Finish setting up Ada" }),
+      within(tile("github_app")).getByRole("button", { name: "Resolve GitHub (by repository)" }),
     );
     const link = screen.getByRole("link", { name: "Install Rome's GitHub App on a repository." });
     expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
@@ -328,14 +330,14 @@ describe("ConnectionsSection — one account", () => {
 describe("ConnectionsSection — several accounts", () => {
   const second = () => telegramBot("degraded", "@ops_bot", "conn-telegram-2");
 
-  it("shows only the kind's name and a dot while one of them needs the guardian", () => {
+  it("shows only the kind's name and Resolve while one of them needs the guardian", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), second()]);
 
     const card = within(attentionList()).getByRole("button", { name: "Open Telegram" });
     // No account count, and no account on the tile.
     expect(card.textContent).not.toMatch(/\d|rome_bot|ops_bot/);
-    expect(within(card).getByText("Broken").classList.contains("sr-only")).toBe(true);
-    expect(within(tile("telegram")).getAllByRole("button")).toEqual([card]);
+    const resolve = within(tile("telegram")).getByRole("button", { name: "Resolve Telegram" });
+    expect(within(tile("telegram")).getAllByRole("button")).toEqual([card, resolve]);
   });
 
   it("shows no dot while every account works", () => {

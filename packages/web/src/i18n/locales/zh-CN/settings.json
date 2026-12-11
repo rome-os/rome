@@ -187,6 +187,10 @@
       "disconnectConfirm": "断开 {{name}}",
       "disconnected": "已断开 {{name}}。"
     },
+    "tile": {
+      "fix": "处理",
+      "fixOf": "处理 {{name}}"
+    },
     "advanced": {
       "github_app": "高级"
     },

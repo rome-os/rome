@@ -2,7 +2,7 @@ import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import {
@@ -10,7 +10,7 @@ import {
   useComposioReturnNotice,
 } from "@/components/connections/composio-services";
 import { DetailPane } from "@/components/connections/detail-pane";
-import { AccountFix, KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
+import { KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,18 +25,14 @@ import {
   sortKinds,
   viewRoute,
 } from "@/lib/connection-cards";
-import { connectionStatus, StatusDot, StatusIndicator } from "@/lib/connection-status";
+import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
-import type { Account, ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
+import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
-/** A tile that is itself a button: a kind of several accounts. */
-const CARD = "h-16 w-full bg-surface p-3 text-left hover:bg-accent";
-/** Every tile is the same height: the kind's name, at most one line under it,
- *  and at most one action. */
-/** A tile that holds actions of its own (Connect, Reconnect, Finish setup), so
- *  is not itself a button. Its name opens the detail from anywhere on it but
+/** A tile: the kind's mark and name, and at most one thing on the right. It is
+ *  not itself a button, since that thing can be one (Resolve, Connect). Its name opens the detail from anywhere on it but
  *  its own actions (`TILE_ACTIONS`), and it darkens as a card does only while
  *  the pointer is on the name, so an action never looks like it opens the
  *  detail. */
@@ -207,69 +203,30 @@ export function ConnectionsSection({
       </div>,
     );
 
-  // One account: the kind's name, with the account's status or the button
-  // that fixes it. The account itself, what it needs set up, and why it cannot
-  // reconnect show in its detail.
-  const renderAccountTile = (kind: Kind, account: Account) => {
-    const canReconnect =
-      account.status.state === "broken" && account.reconnect && "start" in account.reconnect;
-    return actionTile(
-      kind,
-      <span className="truncate text-ui text-foreground">{kind.name}</span>,
-      account.status.state === "needs-setup" || canReconnect ? (
-        <AccountFix
-          kind={kind}
-          account={account}
-          onSetUp={() => select(kind.kind)}
-          onRefresh={refreshInBackground}
-          onFlash={onFlash}
-        />
-      ) : (
-        <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
-      ),
-    );
-  };
-
-  // Several accounts: only the kind's name, and a dot while one of them needs
-  // the guardian. Its detail lists them.
-  const renderSeveralTile = (kind: Kind) => {
-    const status = connectionStatus(kind.status);
-    return tileSlot(
-      kind.kind,
-      <Button
-        type="button"
-        variant="outline"
-        size="default"
-        align="between"
-        onClick={() => select(kind.kind)}
-        className={CARD}
-        aria-label={`Open ${kind.name}`}
-      >
-        <span className="flex min-w-0 items-center gap-3">
-          <KindBadge kind={kind} />
-          <span className="truncate text-ui text-foreground">{kind.name}</span>
-        </span>
-        {needsAttention(kind) ? (
-          <span title={status.title} className="flex items-center">
-            <StatusDot tone="attention" />
-            <span className="sr-only">{status.label}</span>
-          </span>
-        ) : null}
-      </Button>,
-    );
-  };
-
-  const renderConnected = (kind: Kind) =>
-    kind.accounts.length === 1
-      ? renderAccountTile(kind, kind.accounts[0]!)
-      : renderSeveralTile(kind);
-
-  // No account: Connect on the tile, or why this host cannot.
-  const renderAddTile = (kind: Kind) =>
-    actionTile(
-      kind,
-      <span className="truncate text-ui text-foreground">{kind.name}</span>,
-      kind.connect === null ? null : "start" in kind.connect ? (
+  // Every tile reads the same way: the kind's mark and name, then at most one
+  // thing on the right, which says what the guardian can do. Fix while the
+  // kind needs them, Connect while it has no account, a chevron into its
+  // detail while it works. The details of each live in the kind's detail.
+  const renderTile = (kind: Kind) => {
+    const unavailable =
+      kind.accounts.length === 0 && kind.connect !== null && "unavailable" in kind.connect;
+    let action: ReactNode = null;
+    if (needsAttention(kind)) {
+      action = (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => select(kind.kind)}
+          aria-label={t("connections.tile.fixOf", { name: kind.name })}
+        >
+          {t("connections.tile.fix")}
+        </Button>
+      );
+    } else if (kind.accounts.length > 0) {
+      action = <ChevronRight className="size-4 text-subtle-foreground" aria-hidden />;
+    } else if (kind.connect && "start" in kind.connect) {
+      action = (
         <TileConnect
           service={kind.kind}
           name={kind.name}
@@ -277,10 +234,22 @@ export function ConnectionsSection({
           onRefresh={refreshInBackground}
           onFlash={onFlash}
         />
-      ) : (
-        <StatusIndicator status={connectionStatus(null, kind.connect)} />
-      ),
+      );
+    }
+    return actionTile(
+      kind,
+      <span
+        className={
+          unavailable
+            ? "truncate text-ui text-muted-foreground"
+            : "truncate text-ui text-foreground"
+        }
+      >
+        {kind.name}
+      </span>,
+      action,
     );
+  };
 
   // A freshly added account is not listed until the lists refetch, so
   // refetch first and point the pane at it only once it is listed.
@@ -370,7 +339,7 @@ export function ConnectionsSection({
                   {t("connections.sections.attention")}
                 </h3>
                 <ListCollection className={TILE_GRID}>
-                  {shownAttention.map(renderConnected)}
+                  {shownAttention.map(renderTile)}
                 </ListCollection>
               </section>
             ) : null}
@@ -380,7 +349,7 @@ export function ConnectionsSection({
                   {t("connections.sections.connected", { count: workingKinds.length })}
                 </h3>
                 <ListCollection className={TILE_GRID}>
-                  {shownConnected.map(renderConnected)}
+                  {shownConnected.map(renderTile)}
                 </ListCollection>
               </section>
             ) : null}
@@ -391,7 +360,7 @@ export function ConnectionsSection({
                 </h3>
                 {shownAvailable.length > 0 ? (
                   <ListCollection className={TILE_GRID}>
-                    {shownAvailable.map(renderAddTile)}
+                    {shownAvailable.map(renderTile)}
                   </ListCollection>
                 ) : null}
                 {showMore ? (
@@ -411,7 +380,7 @@ export function ConnectionsSection({
                       : null}
                     {shownMore.length > 0 ? (
                       <ListCollection className={TILE_GRID}>
-                        {shownMore.map(renderAddTile)}
+                        {shownMore.map(renderTile)}
                       </ListCollection>
                     ) : null}
                   </MoreServices>

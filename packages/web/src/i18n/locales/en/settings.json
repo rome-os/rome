@@ -187,6 +187,10 @@
       "disconnectConfirm": "Disconnect {{name}}",
       "disconnected": "Disconnected {{name}}."
     },
+    "tile": {
+      "fix": "Resolve",
+      "fixOf": "Resolve {{name}}"
+    },
     "advanced": {
       "github_app": "Advanced"
     },
