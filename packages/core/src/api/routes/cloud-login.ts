@@ -91,8 +91,9 @@ const LOGIN_STATE_COOKIE = "rome_cloud_login_state";
 // constant, not a per-instance value; it becomes the `id_token` audience.
 const OAUTH_CLIENT_ID = "rome-instance";
 // Asks Rome Cloud to name whichever account signs in, not only the owner. A
-// Rome Cloud without it refuses a request that carries an unknown scope, so it
-// is sent only when Rome Cloud lists it.
+// Rome Cloud without it refuses a request that carries an unknown scope, so
+// the guardian's sign-in sends it only when Rome Cloud lists it. A visitor's
+// sign-in always sends it, because it has no other request to make.
 const ANY_ACCOUNT_SCOPE = "rome:any_account";
 const DISCOVERY_TTL_MS = 10 * 60_000;
 const DISCOVERY_TIMEOUT_MS = 3_000;
