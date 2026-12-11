@@ -26,6 +26,7 @@ import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
 import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
+import { markSignedOut } from "@/lib/login-autostart";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
 
@@ -130,6 +131,7 @@ export function ProfileMenu({
     invalidateNewChatDrafts();
     clearAllChatDrafts();
     clearAllPinnedMessages();
+    markSignedOut();
     window.location.assign("/login");
   }
 

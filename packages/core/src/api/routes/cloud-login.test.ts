@@ -53,7 +53,7 @@ rs.mock("../../profile-memory.js", () => ({
   GUARDIAN_PROFILE_PATH: "memory/relationship/GUARDIAN.md",
 }));
 
-import { type CloudLoginSeams, cloudLoginRoutes } from "./cloud-login.js";
+import { type CloudLoginSeams, cloudLoginRoutes, createCloudLogin } from "./cloud-login.js";
 import { AGENT_PRESETS } from "../../lib/agent-presets.js";
 import { visitorAuthRoutes } from "./visitor-auth.js";
 import {
@@ -64,6 +64,9 @@ import {
   verifySession,
 } from "../../access/auth.js";
 import { DashboardAccessState } from "../../access/dashboard-access-state.js";
+import { Permissions } from "../../access/permissions.js";
+import { newInvite } from "../../access/team-invites.js";
+import { appPermissions } from "../../apps/app-permissions.js";
 import {
   INSTANCE_TOKEN_SETTING_KEY,
   isInstanceLinked,
@@ -656,7 +659,7 @@ describe("/api/auth/cloud — bound instance", () => {
     expect(row.accountId).toBe(linked);
   });
 
-  it("sends an invited member on to the visitor flow on a seat with no recorded account", async () => {
+  it("sends an invited member on to a second trip on a seat with no recorded account", async () => {
     insertGuardian({ accountId: null });
     setInstanceTokenInMemory("romeinst_existing");
     const dashboardAccessState = new DashboardAccessState();
@@ -673,7 +676,8 @@ describe("/api/auth/cloud — bound instance", () => {
 
     expect(sessionUserId(res)).toBeNull();
     const target = new URL(res.headers.get("location") as string);
-    expect(`${target.origin}${target.pathname}`).toBe(`${ISSUER}/instance/authorize`);
+    expect(`${target.origin}${target.pathname}`).toBe(`${ISSUER}/oauth2/authorize`);
+    expect(target.searchParams.get("scope")).toBe("openid rome:any_account");
     const [row] = testDb.db.select().from(guardianAuth).all();
     expect(row.accountId).toBeNull();
   });
@@ -716,7 +720,7 @@ describe("/api/auth/cloud — bound instance", () => {
     expect(row).toMatchObject({ accountId: "A", email: "owner@example.com" });
   });
 
-  it("sends a refused account that is an invited member on to the visitor flow", async () => {
+  it("sends a refused account that is an invited member on to a second trip", async () => {
     insertGuardian({ accountId: "A" });
     setInstanceTokenInMemory("romeinst_existing");
     const dashboardAccessState = new DashboardAccessState();
@@ -733,8 +737,8 @@ describe("/api/auth/cloud — bound instance", () => {
 
     expect(sessionUserId(res)).toBeNull();
     const target = new URL(res.headers.get("location") as string);
-    expect(`${target.origin}${target.pathname}`).toBe(`${ISSUER}/instance/authorize`);
-    expect(target.searchParams.get("intent")).toBe("signin");
+    expect(`${target.origin}${target.pathname}`).toBe(`${ISSUER}/oauth2/authorize`);
+    expect(target.searchParams.get("scope")).toBe("openid rome:any_account");
     const [row] = testDb.db.select().from(guardianAuth).all();
     expect(row.accountId).toBe("A");
   });
@@ -1422,7 +1426,8 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     );
 
     const target = new URL(res.headers.get("location") as string);
-    expect(target.pathname).toBe("/instance/authorize");
+    expect(target.pathname).toBe("/oauth2/authorize");
+    expect(target.searchParams.get("scope")).toBe("openid rome:any_account");
     expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=ey`);
   });
 
@@ -1450,6 +1455,158 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     expect((await start(app)).scope).toBe("openid");
     expect((await start(app)).scope).toBe("openid");
     expect(lookups).toBe(1);
+  });
+
+  // An app, an invite link and the member sign-in start at
+  // `/auth/visitor/start` and come back through the guardian's callback.
+  describe("a visitor's sign-in", () => {
+    beforeEach(() => {
+      insertGuardian({ accountId: "OWNER" });
+      setInstanceTokenInMemory("romeinst_existing");
+    });
+
+    async function visitorApp(
+      romeCloud: { fetch: typeof fetch },
+      opts: { members?: string[]; sharedApps?: string[]; guardianUsesPassword?: boolean } = {},
+    ) {
+      const dashboardAccessState = new DashboardAccessState();
+      await dashboardAccessState.load(testDb.db);
+      dashboardAccessState.setCloudEmailAccess(opts.members ?? []);
+      const permissions = new Permissions();
+      permissions.replace(
+        appPermissions({ allowedApps: opts.sharedApps ?? [], cloudEmailAccess: {} }),
+      );
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        isCloudAuthEnabled: async () => !opts.guardianUsesPassword,
+        dashboardAccessState,
+        permissions,
+        teamInviteDelivery: { email: async () => "sent" as const, joined: async () => {} },
+      };
+      const cloudLogin = createCloudLogin(deps, { fetchImpl: romeCloud.fetch });
+      const app = new Hono();
+      app.route("/api", cloudLogin.routes);
+      app.route(
+        "/api",
+        visitorAuthRoutes(deps, {
+          fetchImpl: romeCloud.fetch,
+          beginVisitorSignIn: cloudLogin.beginVisitorSignIn,
+        }),
+      );
+      return { app, deps, dashboardAccessState };
+    }
+
+    async function startVisitor(app: Hono, body: Record<string, string>) {
+      const res = await app.request("/api/auth/visitor/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      const url = new URL(((await res.json()) as { authorizeUrl: string }).authorizeUrl);
+      const state = url.searchParams.get("state") as string;
+      const cookie = res.headers.get("set-cookie")?.match(/rome_cloud_login_state=[^;]+/)?.[0];
+      if (cookie) loginCookies.set(state, cookie);
+      return { url, state, nonce: url.searchParams.get("nonce") };
+    }
+
+    async function signInVisitor(
+      romeCloud: ReturnType<typeof anyAccountRomeCloud>,
+      app: Hono,
+      body: Record<string, string>,
+    ): Promise<Response> {
+      const { url, state, nonce } = await startVisitor(app, body);
+      expect(url.pathname).toBe("/oauth2/authorize");
+      expect(url.searchParams.get("scope")).toBe("openid rome:any_account");
+      romeCloud.setNonce(nonce as string);
+      return callback(app, `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`);
+    }
+
+    it("signs a visitor in to a shared app and takes them back to it", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const res = await signInVisitor(romeCloud, app, {
+        appId: "haiku",
+        next: "/full/apps/haiku?x=1",
+      });
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku?x=1");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      expect(sessionUserId(res)).toBeNull();
+    });
+
+    it("signs a visitor in on a Rome whose guardian signs in with a password", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, {
+        sharedApps: ["haiku"],
+        guardianUsesPassword: true,
+      });
+      const res = await signInVisitor(romeCloud, app, { appId: "haiku" });
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      // The guardian's own sign-in stays off there.
+      const guardian = await app.request("/api/auth/cloud/callback?state=none&code=abc");
+      expect(guardian.status).toBe(404);
+    });
+
+    it("gives the guardian's own account a visitor session and leaves the seat alone", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "OWNER", email: "owner@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const res = await signInVisitor(romeCloud, app, { appId: "haiku" });
+
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      expect(sessionUserId(res)).toBeNull();
+    });
+
+    it("refuses a callback opened in a browser that did not start the attempt", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, { sharedApps: ["haiku"] });
+      const { state, nonce } = await startVisitor(app, { appId: "haiku" });
+      romeCloud.setNonce(nonce as string);
+      const res = await app.request(`/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`);
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku?visitor=error&reason=state");
+      expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
+    });
+
+    it("signs a member in to the dashboard and turns a stranger away", async () => {
+      const member = anyAccountRomeCloud({ sub: "B", email: "invitee@example.com" });
+      const first = await visitorApp(member, { members: ["invitee@example.com"] });
+      const res = await signInVisitor(member, first.app, { scope: "dashboard", next: "/files" });
+      expect(res.headers.get("location")).toBe("/files");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+
+      const stranger = anyAccountRomeCloud({ sub: "S", email: "stranger@example.com" });
+      const second = await visitorApp(stranger, { members: ["invitee@example.com"] });
+      const refused = await signInVisitor(stranger, second.app, { scope: "dashboard" });
+      expect(refused.headers.get("location")).toBe(
+        "/login?visitor=error&reason=forbidden#email=stranger%40example.com",
+      );
+      expect(refused.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
+    });
+
+    it("makes the account that signs in through an invite link a member, once", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "J", email: "lin@example.com" });
+      const { app, deps, dashboardAccessState } = await visitorApp(romeCloud);
+      const invite = newInvite("Ray", Date.now());
+      await deps.dashboardAccessStore.addInvite(invite, Date.now());
+      const res = await signInVisitor(romeCloud, app, { scope: "join", token: invite.token });
+
+      expect(res.headers.get("location")).toBe("/");
+      expect(dashboardAccessState.isCloudEmailAllowed("lin@example.com")).toBe(true);
+      expect(await deps.dashboardAccessStore.invites(Date.now())).toHaveLength(0);
+    });
+
+    it("starts the same way when Rome Cloud does not say what it lists, or does not know this Rome", async () => {
+      const fetchImpl = (async () => new Response("down", { status: 503 })) as typeof fetch;
+      setInstanceTokenInMemory(null);
+      const { app } = await visitorApp({ fetch: fetchImpl }, { sharedApps: ["haiku"] });
+      const { url } = await startVisitor(app, { appId: "haiku" });
+
+      expect(url.pathname).toBe("/oauth2/authorize");
+      expect(url.searchParams.get("scope")).toBe("openid rome:any_account");
+    });
   });
 
   describe("on a hosted box", () => {
@@ -1515,12 +1672,11 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
 // fork: with a member invited, re-route into the visitor attestation flow;
 // without one, surface not_owner. Never a guardian session either way.
 describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
-  // Mount the cloud and visitor routers together so the dispatch can be
-  // followed end-to-end: the pending entry the dispatch mints must be
-  // redeemable at the visitor callback.
+  // The second trip the dispatch starts ends at this same callback, so the
+  // dispatch can be followed end-to-end.
   async function buildApps(
     opts: { emails?: string[]; accountEmail?: string; accountId?: string } = {},
-  ): Promise<Hono> {
+  ): Promise<{ app: Hono; setNonce(nonce: string | null): void }> {
     const dashboardAccessState = new DashboardAccessState();
     await dashboardAccessState.load(testDb.db);
     dashboardAccessState.setCloudEmailAccess(opts.emails ?? []);
@@ -1529,130 +1685,120 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
       isCloudAuthEnabled: async () => true,
       dashboardAccessState,
     };
-    const fetchImpl = (async (input: URL | RequestInfo) => {
-      const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
-      if (url.endsWith("/api/account/session")) {
-        return new Response(
-          JSON.stringify({
-            accountId: opts.accountId ?? "acct-visitor",
-            email: opts.accountEmail ?? "invitee@example.com",
-            favorViewerToken: "favor-token",
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
+    const romeCloud = fakeRomeCloud((nonce) => ({
+      id_token: signIdToken({
+        sub: opts.accountId ?? "acct-visitor",
+        nonce,
+        email: opts.accountEmail ?? "invitee@example.com",
+      }),
+      favor_viewer_token: "favor-token",
+    }));
     const app = new Hono();
-    app.route("/api", cloudLoginRoutes(deps, { fetchImpl }));
-    app.route("/api", visitorAuthRoutes(deps, { fetchImpl }));
-    return app;
+    app.route("/api", cloudLoginRoutes(deps, { fetchImpl: romeCloud.fetch }));
+    return { app, setNonce: romeCloud.setNonce };
   }
 
-  it("dispatches into the dashboard admin flow and completes it end-to-end", async () => {
+  // Rome Cloud refuses the guardian's sign-in, and the browser follows the
+  // second trip to its end. `sameBrowser` replays the cookie the dispatch set,
+  // as the browser that chose the account would.
+  async function secondTrip(
+    apps: Awaited<ReturnType<typeof buildApps>>,
+    opts: { signedIn?: boolean; sameBrowser?: boolean } = {},
+  ): Promise<{ dispatch: Response; authorizeUrl: URL; done: Response }> {
+    const { state } = await start(apps.app);
+    const dispatch = await callback(
+      apps.app,
+      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
+      { signedIn: opts.signedIn },
+    );
+    const authorizeUrl = new URL(dispatch.headers.get("location") as string);
+    const attempt = dispatch.headers.get("set-cookie")?.match(/rome_cloud_login_state=[^;]+/)?.[0];
+    expect(attempt).toBeTruthy();
+    apps.setNonce(authorizeUrl.searchParams.get("nonce"));
+    const cookies = [
+      opts.signedIn ? `${COOKIE_NAME}=${createGuardianSession("guardian").token}` : null,
+      opts.sameBrowser === false ? null : attempt,
+    ].filter(Boolean);
+    const done = await apps.app.request(
+      `/api/auth/cloud/callback?state=${authorizeUrl.searchParams.get("state")}&code=xyz&iss=${ISS}`,
+      { headers: { cookie: cookies.join("; ") } },
+    );
+    return { dispatch, authorizeUrl, done };
+  }
+
+  it("starts the member's sign-in and completes it end-to-end", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({ emails: ["invitee@example.com"] });
+    const apps = await buildApps({ emails: ["invitee@example.com"] });
 
-    const { state } = await start(app);
-    const res = await callback(
-      app,
-      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
-    );
+    const { dispatch, authorizeUrl, done } = await secondTrip(apps);
 
-    expect(res.status).toBe(302);
-    expect(sessionUserId(res)).toBeNull();
-    const authorizeUrl = new URL(res.headers.get("location") as string);
+    expect(dispatch.status).toBe(302);
+    expect(sessionUserId(dispatch)).toBeNull();
     expect(authorizeUrl.origin).toBe(ISSUER);
-    expect(authorizeUrl.pathname).toBe("/instance/authorize");
-    expect(authorizeUrl.searchParams.get("intent")).toBe("signin");
+    expect(authorizeUrl.pathname).toBe("/oauth2/authorize");
+    expect(authorizeUrl.searchParams.get("scope")).toBe("openid rome:any_account");
     const redirectUri = authorizeUrl.searchParams.get("redirect_uri");
-    expect(new URL(redirectUri as string).pathname).toBe("/api/auth/visitor/callback");
+    expect(new URL(redirectUri as string).pathname).toBe("/api/auth/cloud/callback");
 
-    const visitorState = authorizeUrl.searchParams.get("state") as string;
-    const done = await app.request(`/api/auth/visitor/callback?state=${visitorState}&code=xyz`);
     expect(done.status).toBe(302);
     // Where the guardian's sign-in lands, so the page follows the stored return.
     expect(done.headers.get("location")).toBe("/?cloud=success");
     expect(done.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
   });
 
-  // Follows the dispatch to the visitor callback and returns what it sets.
-  // `sameBrowser` replays the cookie the dispatch set, as the browser that
-  // chose the account would.
-  async function switchToMember(sameBrowser: boolean, accountId?: string): Promise<string> {
+  async function switchToMember(sameBrowser: boolean, accountId?: string): Promise<Response> {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({ emails: ["invitee@example.com"], accountId });
-
-    const { state } = await start(app);
-    const res = await callback(
-      app,
-      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
-      { signedIn: true },
-    );
-    const switchCookie = res.headers
-      .get("set-cookie")
-      ?.match(/rome_visitor_switch_state=[^;]+/)?.[0];
-    expect(switchCookie).toBeTruthy();
-    const visitorState = new URL(res.headers.get("location") as string).searchParams.get("state");
-    const guardian = `${COOKIE_NAME}=${createGuardianSession("guardian").token}`;
-    const done = await app.request(`/api/auth/visitor/callback?state=${visitorState}&code=xyz`, {
-      headers: { cookie: sameBrowser ? `${guardian}; ${switchCookie}` : guardian },
-    });
+    const apps = await buildApps({ emails: ["invitee@example.com"], accountId });
+    const { done } = await secondTrip(apps, { signedIn: true, sameBrowser });
     expect(done.status).toBe(302);
-    return done.headers.get("set-cookie") ?? "";
+    return done;
   }
 
   it("ends the guardian's session when the guardian switches to a member's account", async () => {
-    const setCookie = await switchToMember(true);
+    const setCookie = (await switchToMember(true)).headers.get("set-cookie") ?? "";
 
     expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
     expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
   it("keeps the guardian's session when the guardian's own account comes back", async () => {
-    const setCookie = await switchToMember(true, "OWNER");
+    const setCookie = (await switchToMember(true, "OWNER")).headers.get("set-cookie") ?? "";
 
     expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
-  it("keeps the guardian's session when the callback reaches a browser that did not choose the account", async () => {
-    const setCookie = await switchToMember(false);
+  it("signs nobody in when the callback reaches a browser that did not choose the account", async () => {
+    const done = await switchToMember(false);
 
-    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(done.headers.get("location")).toBe("/login?visitor=error&reason=state");
+    const setCookie = done.headers.get("set-cookie") ?? "";
+    expect(setCookie).not.toContain(`${VISITOR_COOKIE_NAME}=`);
     expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
-  it("still enforces the allow-list on the dispatched flow", async () => {
+  it("still enforces the allow-list on the second trip", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({
+    const apps = await buildApps({
       emails: ["invitee@example.com"],
       accountEmail: "stranger@example.com",
     });
 
-    const { state } = await start(app);
-    const res = await callback(
-      app,
-      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
-    );
-    const visitorState = new URL(res.headers.get("location") as string).searchParams.get(
-      "state",
-    ) as string;
+    const { done } = await secondTrip(apps);
 
-    const done = await app.request(`/api/auth/visitor/callback?state=${visitorState}&code=xyz`);
     expect(done.status).toBe(302);
     const target = new URL(done.headers.get("location") as string, "https://rome.example.com");
     expect(`${target.pathname}${target.search}`).toBe("/login?visitor=error&reason=forbidden");
     expect(new URLSearchParams(target.hash.slice(1)).get("email")).toBe("stranger@example.com");
-    expect(done.headers.get("set-cookie")).toBeNull();
+    expect(done.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=`);
   });
 
   it("surfaces not_owner when no member is invited, though the seat has an email", async () => {
     insertGuardian({ accountId: "OWNER", email: "owner@example.com" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps();
+    const { app } = await buildApps();
 
     const { state } = await start(app);
     const res = await callback(
@@ -1670,7 +1816,7 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   ])("rejects access_denied with a %s iss — no dispatch", async (_label, issQuery) => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({ emails: ["invitee@example.com"] });
+    const { app } = await buildApps({ emails: ["invitee@example.com"] });
 
     const { state } = await start(app);
     const res = await callback(
@@ -1685,7 +1831,7 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   it("keeps the generic denied reason for other oauth errors", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({ emails: ["invitee@example.com"] });
+    const { app } = await buildApps({ emails: ["invitee@example.com"] });
 
     const { state } = await start(app);
     const res = await callback(

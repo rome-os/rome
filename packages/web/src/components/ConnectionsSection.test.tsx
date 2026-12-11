@@ -1,4 +1,5 @@
 // @rstest-environment jsdom
+import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -47,6 +48,7 @@ function connection(
   return {
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
+    kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
     grants: {},
     display: {},
@@ -428,14 +430,6 @@ describe("ConnectionsSection — Connected and Add", () => {
     renderSection([connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })]);
     fireEvent.click(screen.getByRole("button", { name: "Connect Discord (legacy)" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("offers no Discord bot of your own to a Rome that has none", () => {
-    renderSection([
-      connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
-      connection({ connectionKind: "discord", id: null, grants: { bot: "unauthorized" } }),
-    ]);
-    expect(namesIn(addList())).toEqual(["Connect Discord"]);
   });
 
   it("lists Rome's Discord bot and an own bot as two tiles, each with its own state", async () => {

@@ -48,6 +48,7 @@ const EMAIL = {
   state: null,
   connectionKind: "email",
   label: "Email",
+  kindLabel: "Email",
   grants: { inbox: "unauthorized" },
   display: {},
   setups: {},
