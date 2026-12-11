@@ -6,6 +6,7 @@
 // docs/github-gateway.md.
 
 import { readGithubAccessTokenFile } from "../oauth/provider-token-files.js";
+import type { NeededSetting } from "../status.js";
 
 /** Rome's GitHub App on the connection's view. */
 export interface GithubAppInstall {
@@ -379,4 +380,32 @@ export async function withGithubAppInstall<T extends { connectionKind: string; s
         : view,
     ),
   );
+}
+
+/** What the guardian still sets on GitHub before the app does all it can: an
+ *  installation on some repository, and each installation's approval of the
+ *  permissions the app asks for since. Unknown counts ask for nothing. */
+export function githubAppSettings(install: GithubAppInstall): NeededSetting[] {
+  if (install.installations === 0) {
+    return [
+      {
+        id: "github-app.install",
+        params: {},
+        text: "Install Rome's GitHub App on a repository",
+        url: install.url,
+      },
+    ];
+  }
+  return (install.accounts ?? [])
+    .filter((account) => (account.newPermissions?.length ?? 0) > 0)
+    .map((account) => ({
+      // Only an organization's owners approve its permissions, so its wording
+      // names who does it.
+      id: account.organization
+        ? "github-app.permissions.organization"
+        : "github-app.permissions.personal",
+      params: { login: account.login },
+      text: `Approve the new permissions for ${account.login}`,
+      url: account.settingsUrl,
+    }));
 }
