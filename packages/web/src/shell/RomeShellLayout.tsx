@@ -402,7 +402,9 @@ export function RomeShellLayout() {
       data-rail-labelled={railNames ? "" : undefined}
     >
       <div
-        className={`flex shrink-0 items-center ${railNames ? (titlebar ? "justify-start px-2 pt-2" : "h-14 justify-start px-2") : `flex-col gap-1 pb-4 ${titlebar ? "pt-2" : "pt-5"}`}`}
+        // The 40px slot under pt-4 centres the logo 36px from the top, on the
+        // line the chat list's header and a chat's header share.
+        className={`flex shrink-0 items-center ${railNames ? (titlebar ? "justify-start px-2 pt-2" : "justify-start px-2 pt-4") : `flex-col gap-1 pb-4 ${titlebar ? "pt-2" : "pt-4"}`}`}
       >
         {/* A fixed slot, so swapping the logo link for the 32px expand
             button does not move every tile below it. */}

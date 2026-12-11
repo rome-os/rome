@@ -1097,8 +1097,10 @@ export function RecentChats({
     // once one has opened, strobing the list as the pointer runs down it.
     <TooltipProvider delayDuration={300} skipDelayDuration={0}>
       <div className="flex min-h-0 flex-1 flex-col">
+        {/* Its rows are 40px, so pt-4 centres them 36px from the top, the
+            line the rail's logo and a chat's header sit on too. */}
         <div
-          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : "h-14"}`}
+          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : "pt-4"}`}
         >
           <div className="flex h-10 min-w-0 items-center gap-1">
             {headerLeading}
@@ -1173,7 +1175,7 @@ export function RecentChats({
         <div className="flex min-h-0 flex-1 flex-col">
           <ScrollArea
             className="min-h-0 flex-1"
-            viewportClassName="px-2 pb-3 pt-2"
+            viewportClassName={`px-2 pb-3 ${belowTitlebar ? "pt-2" : "pt-3"}`}
             viewportProps={{ onClickCapture: markOpening }}
           >
             <NewChatRow
