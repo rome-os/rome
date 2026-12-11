@@ -10,6 +10,7 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
+import { kindEntries } from "./connection-kinds.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -452,7 +453,10 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     }
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    return c.json({ connections });
+    if (platform !== undefined) return c.json({ connections });
+    const registry = requireConnectionRegistry(deps);
+    const kinds = kindEntries(connections, (kind) => registry.getDescriptor(kind)?.excludes ?? []);
+    return c.json({ kinds, connections });
   });
 
   app.get("/connections/:id", async (c) => {

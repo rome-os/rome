@@ -75,6 +75,38 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
   });
 
+  // Connect what `GET /api/connections` lists: a kind, for a new account (its
+  // first, or another), or an account, to reconnect it. The kind's descriptor
+  // names the grant, so a client starts from the path it was given.
+  app.post("/connections/:idOrKind/start", async (c) => {
+    const blocked = crossOriginBlocked(c);
+    if (blocked) return blocked;
+    const registry = requireConnectionRegistry(deps);
+    const idOrKind = c.req.param("idOrKind");
+    const account = registry.all().find((conn) => conn.id === idOrKind);
+    const kind = account?.connectionKind ?? idOrKind;
+    const descriptor = registry.getDescriptor(kind);
+    if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
+    const body = await c.req
+      .json<{ returnOrigin?: unknown }>()
+      .catch(() => ({}) as { returnOrigin?: unknown });
+    const startedBy = await requestRomeCloudAccount();
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
+    const outcome = await startConnectionSetup(
+      { registry, manager: requireSetupManager(deps) },
+      {
+        idOrKind,
+        grant: descriptor.grant,
+        another: !account && registry.find(kind).some((conn) => conn.state() !== null),
+        ...(startedBy ? { startedBy } : {}),
+        ...(returnOrigin ? { returnOrigin } : {}),
+      },
+    );
+    if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
+    c.header("Cache-Control", "no-store");
+    return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+  });
+
   // Poll a setup's current state.
   app.get("/setups/:cid", (c) => {
     const manager = requireSetupManager(deps);
