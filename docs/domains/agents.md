@@ -30,6 +30,7 @@ How a chat treats one agent's turns: whether the agent's text reaches the chat, 
 Know-how an agent reads and follows. An agent has the skills its installed apps offer, and a slash command invokes one for a turn. What a skill is, is in [`concepts/skills.md`](../concepts/skills.md).
 
 - In code, `Skill` and the `SkillCatalog` port are in [`packages/core/src/agent/domain/skill.ts`](../../packages/core/src/agent/domain/skill.ts). The Apps context's `SkillLoader` in [`packages/core/src/app-host/skill-loader.ts`](../../packages/core/src/app-host/skill-loader.ts) fills it from the installed apps.
+- A custom skill is a skill of an app installed from source on this instance, not of one that ships with Rome or came from the App Store. It holds what the guardian or an agent kept from work done here, and the `user-skills` app carries most of them. A core agent that does its own work reads their names and descriptions in its [system prompt](#system-prompt), so it finds one without a search.
 
 ## Rome tools
 

@@ -13,6 +13,7 @@ A skill is a markdown document with front matter declaring its name, its descrip
 - Skills are owned by [apps](apps.md#rome-apps). Adding or modifying a skill takes effect on the next install of its owning app, and disabling an app removes its skills from the catalog.
 - The skill catalog is a flat index, not a hierarchy: skills from any app are equally discoverable.
 - Agents do not carry every skill in their prompt: skills are searched and injected on demand, so the catalog must stay cheap to traverse.
+- A core agent that does its own work does carry the [custom skills](../domains/agents.md#skill): the name and description of each, never the body. It describes at most 40 and only names the rest.
 
 **Not to be confused with:**
 

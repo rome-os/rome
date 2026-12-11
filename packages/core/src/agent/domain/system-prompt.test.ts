@@ -7,6 +7,8 @@ import {
   buildPromptPrefix,
   buildSystemPrompt,
   carriesMemory,
+  CUSTOM_SKILL_DESCRIPTION_CHAR_LIMIT,
+  CUSTOM_SKILLS_DESCRIBED_MAX,
   PROJECT_SUMMARY_CHAR_LIMIT,
   projectSummary,
   type PromptAgent,
@@ -28,6 +30,7 @@ const material: PromptMaterial = {
     docsDir: null,
   },
   installedApps: [{ appId: "weather", description: "Weather lookups" }],
+  customSkills: [],
 };
 
 describe("buildPromptPrefix", () => {
@@ -81,6 +84,64 @@ describe("buildPromptPrefix", () => {
         "- Rome's docs are in `/docs`. Search them before answering whether Rome supports something.",
       ].join("\n"),
     );
+  });
+
+  describe("the custom skills", () => {
+    const customSkills = [
+      { name: "user-skills:weekly-report", description: "Compile the weekly\n  sales report." },
+    ];
+    const sectionOf = (prefix: string) =>
+      prefix.split("\n\n---\n\n").find((section) => section.startsWith("# Custom Skills"));
+
+    it("come last, each on one line with what it says to read and correct", () => {
+      const prefix = buildPromptPrefix(agent, { ...material, customSkills });
+      expect(prefix.split("\n\n---\n\n").at(-1)).toBe(sectionOf(prefix));
+      const section = sectionOf(prefix) ?? "";
+      expect(section).toContain("read it with `read_skill` and follow it");
+      expect(section).toContain("correct it in its app's source, by `system:app-lifecycle`");
+      expect(section.split("\n").at(-1)).toBe(
+        "- `user-skills:weekly-report`: Compile the weekly sales report.",
+      );
+    });
+
+    it("add no section when there are none", () => {
+      expect(sectionOf(buildPromptPrefix(agent, material))).toBeUndefined();
+    });
+
+    it("stay out of a delegating agent's prompt and out of a session's setup", () => {
+      const delegating = { ...agent, policy: { loadMemory: true, delegatesWork: true } };
+      expect(
+        sectionOf(buildPromptPrefix(delegating, { ...material, customSkills })),
+      ).toBeUndefined();
+      expect(
+        sectionOf(buildPromptPrefix(agent, { ...material, customSkills }, { setup: true })),
+      ).toBeUndefined();
+    });
+
+    it("cut a long description at the limit", () => {
+      const long = [{ name: "notes:long", description: "x".repeat(500) }];
+      const line = sectionOf(buildPromptPrefix(agent, { ...material, customSkills: long }))
+        ?.split("\n")
+        .at(-1);
+      const description = line?.slice("- `notes:long`: ".length) ?? "";
+      expect(Array.from(description)).toHaveLength(CUSTOM_SKILL_DESCRIPTION_CHAR_LIMIT);
+      expect(description.endsWith("…")).toBe(true);
+    });
+
+    it("only name the skills past the described ones, so none is hidden", () => {
+      const many = Array.from({ length: CUSTOM_SKILLS_DESCRIBED_MAX + 2 }, (_, index) => ({
+        name: `user-skills:skill-${String(index).padStart(2, "0")}`,
+        description: `Does thing ${index}.`,
+      }));
+      const lines = sectionOf(buildPromptPrefix(agent, { ...material, customSkills: many }))
+        ?.split("\n")
+        .filter((line) => line.startsWith("- "));
+      expect(lines).toHaveLength(CUSTOM_SKILLS_DESCRIBED_MAX + 1);
+      expect(lines?.at(-2)).toBe("- `user-skills:skill-39`: Does thing 39.");
+      expect(lines?.at(-1)).toBe(
+        "- By name only, described by `search_skills`: `user-skills:skill-40`, `user-skills:skill-41`",
+      );
+    });
   });
 
   it("leaves a heading the identity already has", () => {

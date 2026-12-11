@@ -120,6 +120,7 @@ export type { WakeUp } from "./domain/defer.js";
 export {
   projectSummary,
   type PromptAgent,
+  type PromptMaterial,
   type PromptMemory,
   type PromptSources,
 } from "./domain/system-prompt.js";

@@ -1478,6 +1478,45 @@ describe("App lifecycle e2e", () => {
       );
       expect(fullSkill.content).toContain("# liveskill-demo");
     });
+
+    it("the system prompt lists a skill of an app installed from source, once it installs", async () => {
+      const systemPrompts = createTestSystemPrompts({
+        apps: harness.appCatalog,
+        skills: harness.skillCatalog,
+      });
+      const customSkills = () =>
+        systemPrompts
+          .build(
+            { name: "main", owner: "core", systemPromptPrefix: "You are main." },
+            { widgets: "plain_text" },
+          )
+          .split("\n\n---\n\n")
+          .find((section) => section.startsWith("# Custom Skills"))
+          // Memory follows the fixed part with no divider.
+          ?.split("\n\n# ")[0]
+          ?.split("\n")
+          .filter((line) => line.startsWith("- "));
+      expect(customSkills()).toBeUndefined();
+
+      const packed = await writeAppWithSkillFixture(workspaceParent, "packed-app", "packed_echo", {
+        dir: "packed-howto",
+        publicName: "packed-howto",
+        description: "Came packed",
+      });
+      await installWorkspace(harness, "packed-app", packed);
+      await writeAppWithSkillFixture(workspaceParent, "kept-app", "kept_echo", {
+        dir: "kept-howto",
+        publicName: "kept-howto",
+        description: "Kept from work done here",
+      });
+      await installSource(harness, "kept-app", join(workspaceParent, "kept-app.src"));
+      await waitFor(() => {
+        const names = harness.skillCatalog.list().map((skill) => skill.name);
+        return names.includes("packed-app:packed-howto") && names.includes("kept-app:kept-howto");
+      });
+
+      expect(customSkills()).toEqual(["- `kept-app:kept-howto`: Kept from work done here"]);
+    });
   });
 
   describe("L. Upgrade detection via GET /apps/updates", () => {

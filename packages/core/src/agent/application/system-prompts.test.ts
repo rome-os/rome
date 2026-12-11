@@ -34,6 +34,7 @@ function fakeSources() {
           docsDir: null,
         },
         installedApps: [],
+        customSkills: [],
       };
     },
     memory(): PromptMemory {

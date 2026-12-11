@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { AppCatalog } from "../apps/catalog.js";
+import type { ResolvedApp } from "../apps/state.js";
 import { getInternalApiBaseUrl } from "../internal-api-url.js";
 import {
   getCoreRoot,
@@ -13,11 +14,20 @@ import {
   getRepoDocsDir,
 } from "../paths.js";
 import { resolveWebchatProjectPath } from "../webchat/projects.js";
-import { projectSummary, type PromptMemory, type PromptSources } from "../agent/index.js";
+import {
+  projectSummary,
+  type PromptMaterial,
+  type PromptMemory,
+  type PromptSources,
+  type SkillCatalog,
+} from "../agent/index.js";
 
 /**
- * Reads a system prompt's material from the profile, the repo and the app catalog.
+ * Reads a system prompt's material from the profile, the repo, the app catalog
+ * and the skill catalog.
  *
+ * @param skills Read after the app catalog reports a change, so it must reload
+ * from that catalog before this is asked for material again.
  * @param emailAddress Rome's own provisioned inbox address. A getter because the
  * address is provisioned asynchronously at boot, after this is constructed.
  * @param publicOrigin This instance's own public web origin (`https://<slug>.<domain>`),
@@ -26,6 +36,7 @@ import { projectSummary, type PromptMemory, type PromptSources } from "../agent/
  */
 export function createPromptSources(options: {
   apps: Pick<AppCatalog, "listResolved" | "subscribe">;
+  skills: Pick<SkillCatalog, "list">;
   emailAddress?: () => string | undefined;
   publicOrigin?: () => string | undefined;
 }): PromptSources {
@@ -76,10 +87,28 @@ export function createPromptSources(options: {
     });
   }
 
+  /**
+   * A custom app is one installed from a source folder on this instance: what
+   * the guardian or an agent built here, the `user-skills` carrier included. An
+   * app that ships with Rome or came from the App Store is not.
+   */
+  function customSkills(apps: readonly ResolvedApp[]): PromptMaterial["customSkills"] {
+    const appsById = new Map(apps.map((app) => [app.appId, app]));
+    return options.skills
+      .list()
+      .filter((skill) => {
+        const app = skill.ownerType === "app" ? appsById.get(skill.ownerId) : undefined;
+        return app !== undefined && !app.firstParty && app.source.mode === "source";
+      })
+      .map((skill) => ({ name: skill.name, description: skill.description }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
   return {
     material() {
       const publicOrigin = options.publicOrigin?.()?.trim();
       const emailAddress = options.emailAddress?.()?.trim();
+      const apps = options.apps.listResolved();
       return {
         charter: readFileGracefully(join(coreRoot, "CHARTER.md")),
         identity: readFileGracefully(join(profileMemoryDir, "IDENTITY.md")),
@@ -94,9 +123,11 @@ export function createPromptSources(options: {
           ...(publicOrigin ? { publicOrigin } : {}),
           ...(emailAddress ? { emailAddress } : {}),
         },
-        installedApps: options.apps
-          .listResolved()
-          .map((app) => ({ appId: app.appId, description: app.manifest.description })),
+        installedApps: apps.map((app) => ({
+          appId: app.appId,
+          description: app.manifest.description,
+        })),
+        customSkills: customSkills(apps),
       };
     },
     memory() {
@@ -107,7 +138,8 @@ export function createPromptSources(options: {
     },
     // The installed-app list in the fixed part is a snapshot, and `listResolved()`
     // already excludes disabled apps, so a runtime enable, disable, install or
-    // uninstall must reach the next session opened. Boot's refresh storm needs
+    // uninstall must reach the next session opened. A skill changes only when
+    // its app is installed again, so the same event covers the custom skills. Boot's refresh storm needs
     // no signal: the composition root subscribes after it, and nothing is held
     // before the first turn.
     onChanged(listener) {
