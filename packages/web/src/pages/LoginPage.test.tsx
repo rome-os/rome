@@ -148,6 +148,15 @@ describe("auto sign-in from Rome Cloud", () => {
     expect(cloudStartCalls(fetchSpy)).toBe(1);
   });
 
+  it("shows the whole page after a sign-out", async () => {
+    stubCloudStart();
+
+    renderLogin("/login");
+
+    expect(await screen.findByRole("heading", { name: "Sign in to Rome" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue with Rome Cloud" })).toBeTruthy();
+  });
+
   it("takes a click again when Back restores the page mid-start", async () => {
     window.localStorage.clear();
     // The start never answers, as when the browser has already left for Rome Cloud.
@@ -158,7 +167,10 @@ describe("auto sign-in from Rome Cloud", () => {
     renderLogin("/login");
 
     await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
-    const other = screen.getByRole("button", { name: "Use another account" });
+    // Only "Signing in…" shows while the page leaves for Rome Cloud.
+    expect(screen.getByRole("heading", { name: "Signing in…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue with Rome Cloud" })).toBeNull();
+    const other = screen.getByRole("button", { name: "Use another account", hidden: true });
     expect((other as HTMLButtonElement).disabled).toBe(true);
 
     const restored = new Event("pageshow");
@@ -168,6 +180,7 @@ describe("auto sign-in from Rome Cloud", () => {
     });
 
     expect((other as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("heading", { name: "Sign in to Rome" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Continue with Rome Cloud" }));
     await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(2));
   });
@@ -276,7 +289,8 @@ describe("auto sign-in from Rome Cloud", () => {
 
     renderLogin("/login?via=visitor");
 
-    const busy = await screen.findByRole("button", { name: "Opening Rome Cloud…" });
+    // The controls are out of sight while the automatic start is under way.
+    const busy = await screen.findByRole("button", { name: "Opening Rome Cloud…", hidden: true });
     fireEvent.click(busy);
     expect(
       fetchSpy.mock.calls.filter(([input]) => String(input) === "/api/auth/cloud/start").length,
@@ -384,12 +398,14 @@ describe("one sign-in method at a time", () => {
     if (url === "/login") {
       fireEvent.click(screen.getByRole("button", { name: "Continue with Rome Cloud" }));
     }
-    await screen.findByRole("button", { name: "Opening Rome Cloud…" });
+    // Out of sight during an automatic start, so the lookups include hidden controls.
+    const hidden = url !== "/login";
+    await screen.findByRole("button", { name: "Opening Rome Cloud…", hidden });
 
-    fireEvent.click(screen.getByRole("button", { name: "Use local password" }));
-    fireEvent.click(screen.getByRole("button", { name: "Use Rome Cloud" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use local password", hidden }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Rome Cloud", hidden }));
 
-    const busy = await screen.findByRole("button", { name: "Opening Rome Cloud…" });
+    const busy = await screen.findByRole("button", { name: "Opening Rome Cloud…", hidden });
     fireEvent.click(busy);
     expect(
       fetchSpy.mock.calls.filter(([input]) => String(input) === "/api/auth/cloud/start").length,

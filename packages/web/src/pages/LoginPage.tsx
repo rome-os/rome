@@ -24,6 +24,9 @@ function envFlagEnabled(value: unknown): boolean {
 
 const showGoogleOAuth = envFlagEnabled(import.meta.env.SHOW_GOOGLE_OAUTH);
 
+// How long an automatic start may show nothing but "Signing in…".
+const QUIET_START_MS = 8_000;
+
 export default function LoginPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
@@ -101,6 +104,26 @@ export default function LoginPage() {
   }, [searchParams, setSearchParams]);
   const visitorErrorMessage = visitorError || visitorCallbackError;
   const visitorAutoStarted = useRef(false);
+
+  // An automatic start leaves for Rome Cloud within a moment, so the page
+  // shows only that it is signing in: buttons nobody is asked to press would
+  // flash by. They come back when the start fails, when Back restores the
+  // page, and when the trip has not begun after a few seconds.
+  const [waitingQuietly, setWaitingQuietly] = useState(autoStartCloud || autoStartVisitor);
+  useEffect(() => {
+    if (!waitingQuietly) return;
+    const show = () => setWaitingQuietly(false);
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) show();
+    };
+    const timer = window.setTimeout(show, QUIET_START_MS);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [waitingQuietly]);
+  const quiet = waitingQuietly && !cloudErrorMessage;
 
   const schema = z.object({
     userId: z.string().min(1, t("login.errorUsernameRequired")),
@@ -303,13 +326,16 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthScreen title={t("login.title")}>
-      {body}
-      {showGoogleOAuth && (
-        <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
-          <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
-        </Button>
-      )}
+    <AuthScreen title={quiet ? t("login.signingIn") : t("login.title")}>
+      {/* Hidden, not unmounted: the cloud button inside owns the start. */}
+      <div hidden={quiet} className="flex w-full flex-col items-center">
+        {body}
+        {showGoogleOAuth && (
+          <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
+            <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
+          </Button>
+        )}
+      </div>
     </AuthScreen>
   );
 }
