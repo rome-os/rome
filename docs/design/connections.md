@@ -24,7 +24,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
 | Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
-| Deprecated kind | A kind Rome no longer offers, such as the guardian's own Discord bot, which Rome's Discord app replaced. The guardian cannot connect a new account of it, and a connection already made keeps working until it is disconnected. |
+| Deprecated kind | A kind Rome does not offer for new accounts, such as the guardian's own Discord bot, whose place Rome's Discord app takes. The guardian cannot connect a new account of it, and a connection already made keeps working until it is disconnected. |
 | State | How a connection stands: working, needs setup or broken. Each state has one step that fixes it, and the guardian sees the state with that step. |
 | Working | Rome can do everything the connection's kind offers, such as hear, speak, act and watch. |
 | Needs setup | The platform accepts the access, but a setting on the platform stops some or all of what the connection does. The connection names each setting and where it is changed. Changing it there makes the connection working again. |
