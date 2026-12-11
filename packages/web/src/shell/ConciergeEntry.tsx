@@ -12,6 +12,7 @@ import {
   PinOff,
   Settings2,
   Plus,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -34,7 +35,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { archiveSession, deleteSession, pinSession } from "@/lib/chat-api";
 import { findScrollableYAncestor } from "@/lib/scroll-container";
 import { Badge } from "@/components/ui/badge";
-import { RomeLogo } from "@/components/logo";
 import {
   CONCIERGE_SESSION_QUERY_KEY,
   CONCIERGE_UNREAD_CAP,
@@ -183,7 +183,7 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          <RomeLogo className="size-4 shrink-0" aria-hidden />
+          <Sparkles className="size-4 shrink-0" aria-hidden />
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
         <span className="flex-1 truncate">{t("recentChats.mainChat")}</span>

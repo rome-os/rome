@@ -1,3 +1,4 @@
+import { useUiScale } from "@rome-os/ui/ui-scale";
 import {
   Archive,
   ArchiveRestore,
@@ -77,6 +78,7 @@ import {
   CONCIERGE_CHATS_QUERY_KEY,
   useConciergeChat,
   useConciergeChats,
+  useConciergeName,
   useRefreshTopicChats,
 } from "@/hooks/use-concierge";
 import { useDesktop } from "@/hooks/use-desktop";
@@ -411,6 +413,10 @@ export function RecentChats({
   // The New chat row shows its keyboard shortcut only where there is a keyboard.
   const wideWindow = useDesktop();
   const coarsePointer = useCoarsePointer();
+  // The header's rows shrink to 28px only where its buttons are 28px too: at
+  // the large scale they are 44px, and keep the 40px rows they always had.
+  const uiScale = useUiScale();
+  const compactHeader = !belowTitlebar && uiScale !== "large";
   const [scope, setScope] = useState<SessionScope>(() => readScope());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => readStatusFilter());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() =>
@@ -495,9 +501,14 @@ export function RecentChats({
   const conciergeAvailable = hasConcierge || conciergeLoading;
   const showSwitcher = conciergeAvailable && layout === "chat_and_agent";
   const mode = chatListModeOf({ layout, conciergeAvailable, stored: storedMode });
-  // The title stands in for the switch only without a Concierge. A Rome with
-  // Agent only has one list, which needs no title.
-  const showTitle = !conciergeAvailable;
+  // The title stands in for the switch: "Chats" without a Concierge, and the
+  // agent's name on a Rome with Agent only, whose one list is the agent's.
+  const conciergeName = useConciergeName();
+  const title = !conciergeAvailable
+    ? t("recentChats.title")
+    : layout === "agent_only"
+      ? conciergeName
+      : null;
   // The router renders a navigation as a transition, so the location stays
   // on the old chat until the new one has rendered, which takes a moment
   // when the old one is long. The row a click opens is marked at once, as an
@@ -1091,10 +1102,13 @@ export function RecentChats({
     // once one has opened, strobing the list as the pointer runs down it.
     <TooltipProvider delayDuration={300} skipDelayDuration={0}>
       <div className="flex min-h-0 flex-1 flex-col">
+        {/* Centred 28px from the top, the line the rail's logo and a chat's
+            header sit on too. A compact header's 28px rows end 6px above
+            New topic: the list moves up under the header's empty foot. */}
         <div
-          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : "h-14"}`}
+          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : compactHeader ? "-mb-2 h-14" : "h-14"}`}
         >
-          <div className="flex h-10 min-w-0 items-center gap-1">
+          <div className={`flex min-w-0 items-center gap-1 ${compactHeader ? "h-7" : "h-10"}`}>
             {headerLeading}
             {showSwitcher ? (
               <ChatModeSwitch
@@ -1103,13 +1117,17 @@ export function RecentChats({
                 conciergeUnread={conciergeUnread}
                 chatReplying={chatReplying}
               />
-            ) : showTitle ? (
-              <span className="truncate text-section text-foreground">
-                {t("recentChats.title")}
+            ) : title ? (
+              // Indented like a row's icon, so the title lines up with the
+              // icons below it.
+              <span
+                className={`truncate text-section text-foreground ${headerLeading ? "" : "pl-3"}`}
+              >
+                {title}
               </span>
             ) : null}
           </div>
-          <div className="flex h-10 shrink-0 items-center gap-1">
+          <div className={`flex shrink-0 items-center gap-1 ${compactHeader ? "h-7" : "h-10"}`}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton
@@ -1169,7 +1187,7 @@ export function RecentChats({
         <div className="flex min-h-0 flex-1 flex-col">
           <ScrollArea
             className="min-h-0 flex-1"
-            viewportClassName="px-2 pb-3 pt-2"
+            viewportClassName={`px-2 pb-3 ${compactHeader ? "pt-0" : "pt-2"}`}
             viewportProps={{ onClickCapture: markOpening }}
           >
             <NewChatRow
