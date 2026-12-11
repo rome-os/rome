@@ -16,6 +16,7 @@ import { mayEnter } from "../../access/entry.js";
 import { visitorPerson } from "../../access/session-person.js";
 import { entryRefusal } from "../../access/require-entry.js";
 import {
+  guardianSignedIn,
   readSessionActor,
   type SessionActor,
   sessionActorMaterial,
@@ -277,7 +278,10 @@ export function authRoutes(deps: ApiDeps): Hono {
         email: guardian?.email ?? null,
         // A seat with no account would be linked to whichever account the
         // guardian picked, so only a seat that already has one may switch.
-        canSwitchAccount: Boolean(guardian?.accountId) && (await cloudSignInReachable()),
+        // A caller on Rome's own machine is the guardian without a session,
+        // and stays the guardian whichever account signs in.
+        canSwitchAccount:
+          guardianSignedIn(actor) && Boolean(guardian?.accountId) && (await cloudSignInReachable()),
       };
       return c.json(identity);
     }

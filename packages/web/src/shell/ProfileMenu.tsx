@@ -24,7 +24,7 @@ import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
-import { markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
+import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
@@ -141,10 +141,23 @@ export function ProfileMenu({
     markAccountSwitch(identity);
     const result = await beginCloudLogin({ chooseAccount: true });
     if (!result.ok) {
+      cancelAccountSwitch();
       toast.error(t("profile.switchAccountError"));
       setSwitching(false);
     }
   }
+
+  // Back from Rome Cloud's account list can restore this page as it was left,
+  // with the item still disabled.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      cancelAccountSwitch();
+      setSwitching(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
 
   const avatar = (
     <Avatar>

@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { DashboardIdentity } from "@rome/api-types";
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
-import { markAccountSwitch, settleAccountSwitch, takeFailedSwitch } from "./account-switch";
+import {
+  cancelAccountSwitch,
+  markAccountSwitch,
+  settleAccountSwitch,
+  takeFailedSwitch,
+} from "./account-switch";
 
 const EVAN: DashboardIdentity = {
   kind: "guardian",
@@ -102,6 +107,17 @@ describe("settleAccountSwitch", () => {
     await settleAccountSwitch();
 
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft on an offline reload after a switch that never started", async () => {
+    rs.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    saveDraft();
+    markAccountSwitch(EVAN);
+    cancelAccountSwitch();
+
+    await settleAccountSwitch();
+
+    expect(loadNewChatDraft()).not.toBeNull();
   });
 
   it("drops the draft when it cannot tell who is signed in", async () => {

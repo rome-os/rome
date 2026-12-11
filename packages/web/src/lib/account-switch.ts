@@ -31,6 +31,11 @@ export function markAccountSwitch(identity: DashboardIdentity): void {
   }
 }
 
+/** The person never left, or came straight back: no switch is under way. */
+export function cancelAccountSwitch(): void {
+  takeSwitchingFrom();
+}
+
 function takeSwitchingFrom(): string | null {
   try {
     const from = sessionStorage.getItem(SWITCHING_FROM_KEY);

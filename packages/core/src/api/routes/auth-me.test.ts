@@ -244,6 +244,13 @@ describe("/api/auth/me", () => {
       expect(body).toMatchObject({ email: "owner@example.com", canSwitchAccount: true });
     });
 
+    it("offers no switch to a caller on Rome's own machine, who stays the guardian", async () => {
+      insertGuardian();
+      testDb.db.update(guardianAuth).set({ accountId: "A", email: "owner@example.com" }).run();
+      const body = await meRequest({ remoteAddress: "127.0.0.1", cloudAuth: true });
+      expect(body).toMatchObject({ kind: "guardian", canSwitchAccount: false });
+    });
+
     it("offers no switch on a seat with no account, which a switch would link", async () => {
       insertGuardian();
       const body = await meRequest({ cookies: [guardianCookie("u1")], ...proxied });
