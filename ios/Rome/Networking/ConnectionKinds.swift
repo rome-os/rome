@@ -155,7 +155,12 @@ enum SetupStep: Equatable, Sendable {
         case "awaiting-redirect":
             self = value?["url"]?.string.map(SetupStep.openPage) ?? .failed(nil)
         case "presenting":
-            self = value?["view"]?["progress"]?.bool == true ? .wait : .onTheWeb
+            // A working view still waits on the guardian when it gives them
+            // something to open, follow or scan, such as signing in to
+            // LinkedIn in Rome's browser.
+            let view = value?["view"]
+            let asks = ["links", "steps"].contains { !(view?[$0]?.array ?? []).isEmpty } || view?["qr"]?.string != nil
+            self = view?["progress"]?.bool == true && !asks ? .wait : .onTheWeb
         case "awaiting-input": self = .onTheWeb
         case "done": self = .done
         case "failed": self = .failed(value?["reason"]?.string)

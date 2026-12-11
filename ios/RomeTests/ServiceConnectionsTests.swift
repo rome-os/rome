@@ -261,6 +261,11 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(SetupStep(state: .object(["status": .string("awaiting-redirect"), "url": .string("/oauth")])) == .openPage("/oauth"))
         #expect(SetupStep(state: .object(["status": .string("presenting"), "view": .object(["progress": .bool(true)])])) == .wait)
         #expect(SetupStep(state: .object(["status": .string("presenting"), "view": .object(["qr": .string("x")])])) == .onTheWeb)
+        let browserSignIn: JSONValue = .object([
+            "progress": .bool(true),
+            "links": .array([.object(["label": .string("Open Rome's browser"), "url": .string("/desktop")])]),
+        ])
+        #expect(SetupStep(state: .object(["status": .string("presenting"), "view": browserSignIn])) == .onTheWeb)
         #expect(SetupStep(state: .object(["status": .string("failed"), "reason": .string("Denied")])) == .failed("Denied"))
         #expect(SetupStep(state: .object(["status": .string("cancelled")])) == .cancelled)
         #expect(SetupStep(state: .object(["status": .string("unknown")])) == .failed(nil))
