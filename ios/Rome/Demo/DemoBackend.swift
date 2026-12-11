@@ -1102,9 +1102,10 @@ final class DemoBackend: RomeBackend {
 
     // MARK: Connect cards
 
-    /// Services connected so far, with their accounts; GitHub and Feishu are from the start.
-    private var connected: [String: String] = ["github": "lin-dev", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
-    /// Connected services whose access stopped working.
+    /// Services connected so far, with their accounts.
+    private var connected: [String: String] = ["github": "lin-dev", "google": "lin@example.com", "feishu": demoText("Rome 助手", "Rome Assistant"), "telegram": "@rome_helper_bot", "line": "Rome Bot", "discord": "Mochi"]
+    /// Connected services whose access stopped working. Each one also has an
+    /// account in `connected`, since only an account can be broken.
     private var brokenServices: Set<String> = ["google"]
     /// Connected services that wait on a setting on their platform.
     private static let setupServices: [String: JSONValue] = [
