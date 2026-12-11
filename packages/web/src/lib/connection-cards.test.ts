@@ -1,3 +1,4 @@
+import { KIND_LABELS } from "@/test/kind-labels";
 import { describe, expect, it } from "@rstest/core";
 import {
   accountRoute,
@@ -28,6 +29,7 @@ function conn(
   return {
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
+    kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
     grants: {},
     display: {},
@@ -417,15 +419,13 @@ describe("buildConnectionCards — kind and labels", () => {
     expect(kindOf("email")).toBe("channel");
   });
 
-  it("uses brand labels for known services and capitalizes unknown ones", () => {
+  it("names each card by the kind's name core gives", () => {
     const cards = buildConnectionCards([
-      conn({ connectionKind: "github" }),
-      conn({ connectionKind: "whatsapp" }),
-      conn({ connectionKind: "zulip" }),
+      conn({ connectionKind: "discord", kindLabel: "Discord (legacy)" }),
+      conn({ connectionKind: "zulip", kindLabel: "Zulip" }),
     ]);
     const labelOf = (service: string) => cards.find((c) => c.service === service)?.label;
-    expect(labelOf("github")).toBe("GitHub");
-    expect(labelOf("whatsapp")).toBe("WhatsApp");
+    expect(labelOf("discord")).toBe("Discord (legacy)");
     expect(labelOf("zulip")).toBe("Zulip");
   });
 

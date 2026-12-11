@@ -1,0 +1,21 @@
+// Fixture data: the names core's descriptors give each kind of connection, so
+// fixtures carry the `kindLabel` a real core sends.
+
+/** Each kind's name, as core's descriptor `label` gives it. */
+export const KIND_LABELS: Record<string, string> = {
+  telegram: "Telegram",
+  telegram_user: "Telegram account",
+  whatsapp: "WhatsApp",
+  linkedin: "LinkedIn",
+  discord: "Discord (legacy)",
+  discord_app: "Discord",
+  email: "Email",
+  feishu: "Feishu",
+  github: "GitHub",
+  github_app: "GitHub (by repository)",
+  google: "Gmail",
+  microsoft: "Outlook",
+  slack: "Slack",
+  slack_app: "Slack",
+  shopify: "Shopify",
+};
