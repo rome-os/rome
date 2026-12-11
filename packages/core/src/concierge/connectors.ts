@@ -9,13 +9,13 @@ import type {
   ConciergeCapabilityStatus,
   ConciergeConnectEntry,
   ConciergeConnectorDto,
-  ConciergeConnectorStatus,
   ConciergeConnectorsResponse,
   ConciergeFollowDto,
   ConciergeFollowKindDto,
   ConciergeFollowOptionDto,
   ConciergeWatchCapability,
 } from "@rome/api-types/concierge";
+import type { ConnectionStatus } from "@rome/api-types/connection-status";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { ConnectionView } from "../api/routes/connections.js";
 
@@ -110,7 +110,7 @@ export const watchSourceOf = (service: string): string => WATCHED_AS[service] ??
 
 /** A Composio service's status. Composio's access is all or nothing, so it
  *  has no setting to name: it works, or only connecting again fixes it. */
-function composioStatus(state: ProviderService["state"]): ConciergeConnectorStatus | null {
+function composioStatus(state: ProviderService["state"]): ConnectionStatus | null {
   if (state === "working") return { state: "working" };
   if (state === "broken") return { state: "broken", reason: "access-refused" };
   return null;
