@@ -208,6 +208,21 @@ describe("ProfileMenu", () => {
     });
   });
 
+  it("shows the email of a guardian with no name, once", async () => {
+    mockIdentity({
+      kind: "guardian",
+      userId: "u1",
+      displayName: null,
+      avatarUrl: null,
+      email: "evan@example.com",
+    });
+    renderMenu();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    await screen.findByRole("menuitem", { name: "Log out" });
+    expect(screen.getAllByText("evan@example.com")).toHaveLength(1);
+  });
+
   it("offers no switch when Rome Cloud cannot sign another account in", async () => {
     mockIdentity({ kind: "guardian", userId: "u1", displayName: "Evan", avatarUrl: null });
     renderMenu();

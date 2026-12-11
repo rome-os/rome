@@ -76,12 +76,14 @@ export function ProfileMenu({
   const refocused = useRef(false);
   const statusId = useId();
 
-  // The guardian's row is just their name: the role goes without saying on
-  // their own instance. With no name there is no header, and the avatar shows
-  // the generic person icon. A visitor keeps the role under their email.
+  // The guardian's row is their name: the role goes without saying on their
+  // own instance. A guardian with no name is shown by their email, so the
+  // account is always told. With neither there is no header, and the avatar
+  // shows the generic person icon. A visitor keeps the role under their email.
+  const guardianEmail = identity?.kind === "guardian" ? (identity.email ?? null) : null;
   const title =
     identity?.kind === "guardian"
-      ? identity.displayName
+      ? (identity.displayName ?? guardianEmail)
       : identity?.kind === "visitor"
         ? identity.email
         : null;
@@ -89,8 +91,8 @@ export function ProfileMenu({
   const subtitle =
     identity?.kind === "visitor"
       ? t("profile.visitor")
-      : identity?.kind === "guardian"
-        ? (identity.email ?? null)
+      : guardianEmail !== title
+        ? guardianEmail
         : null;
   const canSwitchAccount =
     (identity?.kind === "guardian" || identity?.kind === "visitor") &&
