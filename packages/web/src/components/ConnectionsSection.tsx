@@ -45,6 +45,8 @@ const ACTION_TILE =
 const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
 /** Keeps a tile's own actions above its stretched name. */
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
+/** A full-width row under a tile's name, lined up with the name's text. */
+const TILE_BELOW = "relative z-10 basis-full pl-12";
 /** The route of the Composio account's own detail. */
 const COMPOSIO_ROUTE = "composio";
 
@@ -188,10 +190,10 @@ export function ConnectionsSection({
   const refreshInBackground = () => void onRefresh(true);
 
   // A tile whose name opens the kind and whose own actions sit beside it.
-  const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode) =>
+  const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode, below?: ReactNode) =>
     tileSlot(
       kind.kind,
-      <div className={ACTION_TILE}>
+      <div className={below ? `${ACTION_TILE} flex-wrap` : ACTION_TILE}>
         <button
           type="button"
           onClick={() => select(kind.kind)}
@@ -203,6 +205,7 @@ export function ConnectionsSection({
           {name}
         </button>
         {actions ? <span className={TILE_ACTIONS}>{actions}</span> : null}
+        {below ? <div className={TILE_BELOW}>{below}</div> : null}
       </div>,
     );
 
@@ -210,6 +213,8 @@ export function ConnectionsSection({
   const renderAccountTile = (kind: Kind, account: Account) => {
     const line = accountLine(account);
     const working = account.status.state === "working";
+    // The settings to fix are links in a sentence, too long for the actions slot.
+    const needsSetup = account.status.state === "needs-setup";
     const status = (
       <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
     );
@@ -222,7 +227,7 @@ export function ConnectionsSection({
       </span>,
       working ? (
         status
-      ) : (
+      ) : needsSetup ? null : (
         <AccountFix
           kind={kind}
           account={account}
@@ -230,6 +235,14 @@ export function ConnectionsSection({
           onFlash={onFlash}
         />
       ),
+      needsSetup ? (
+        <AccountFix
+          kind={kind}
+          account={account}
+          onRefresh={refreshInBackground}
+          onFlash={onFlash}
+        />
+      ) : null,
     );
   };
 
