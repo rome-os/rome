@@ -116,7 +116,7 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     expect(json.cid).toBeTruthy();
   });
 
-  it("refuses to start a new connection of a kind on trial while its gate is off", async () => {
+  it("starts a kind on trial by name only while its gate is on, and reconnects regardless", async () => {
     const { app, registry } = harness();
     const line = makePasteTalk().descriptor;
     line.connectionKind = "line";
@@ -125,7 +125,15 @@ describe("POST /connections/:id/grants/:name/setup", () => {
     try {
       expect((await start(app, "line")).res.status).toBe(404);
       setGateOverride(KIND_GATES.line as string, true);
-      expect((await start(app, "line")).res.status).toBe(200);
+      const first = await start(app, "line");
+      expect(first.res.status).toBe(200);
+      await submitInput(app, first.json.cid, "good");
+      const [conn] = registry.find("line");
+      setGateOverride(KIND_GATES.line as string, false);
+      // A start named by kind could still reach another account; a reconnect
+      // named by the connection's id goes ahead.
+      expect((await start(app, "line")).res.status).toBe(404);
+      expect((await start(app, conn!.id)).res.status).toBe(200);
     } finally {
       resetFeatureGates();
     }

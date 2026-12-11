@@ -139,6 +139,7 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
           { text: "In Account settings, allow the account to join group chats." },
         ],
         stepsNeeded: true,
+        links: [{ label: "LINE Official Account Manager", url: "https://manager.line.biz/" }],
         fields: [
           { name: "channelId", label: "Channel ID", secret: false },
           { name: "channelSecret", label: "Channel secret", secret: true },

@@ -60,12 +60,9 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       .catch(() => ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown });
     const registry = requireConnectionRegistry(deps);
     const idOrKind = c.req.param("id");
-    // A new connection of a kind on trial needs its gate; an existing one
-    // reconnects regardless.
-    const startsNew =
-      registry.registeredKinds().includes(idOrKind) &&
-      (registry.find(idOrKind).length === 0 || body.another === true);
-    if (startsNew && !(await kindOffered(idOrKind))) {
+    // A start named by kind can make a new connection, so a kind on trial needs
+    // its gate; a reconnect named by connection id does not.
+    if (registry.registeredKinds().includes(idOrKind) && !(await kindOffered(idOrKind))) {
       return c.json({ error: "This kind of connection is not offered yet." }, 404);
     }
     const startedBy = await requestRomeCloudAccount();

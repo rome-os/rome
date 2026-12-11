@@ -6,7 +6,7 @@
 
 import { createLogger } from "../../../logger.js";
 import type { ConnectionRegistry } from "../../registry.js";
-import { LINE_KIND } from "./descriptor.js";
+import { LINE_KIND, LINE_WEBHOOK_PATH } from "./descriptor.js";
 
 const log = createLogger("line");
 
@@ -17,9 +17,15 @@ function headerOf(headers: Record<string, string>, name: string): string | undef
   return key === undefined ? undefined : headers[key];
 }
 
-/** Whether a drained frame is a call LINE made. */
-export function isLineFrame(headers: Record<string, string>): boolean {
-  return headerOf(headers, SIGNATURE_HEADER) !== undefined;
+/** Whether a drained frame is a call LINE made to the address a LINE
+ *  connection set. A LINE call to any other address is left to the app that
+ *  takes the mailbox's other calls. */
+export function isLineFrame(frame: { headers: Record<string, string>; path: string }): boolean {
+  const path = frame.path.split("?")[0] ?? "";
+  return (
+    path.replace(/\/+$/, "").endsWith(LINE_WEBHOOK_PATH) &&
+    headerOf(frame.headers, SIGNATURE_HEADER) !== undefined
+  );
 }
 
 /** Hands a LINE call to the connection whose account it is for, answering an

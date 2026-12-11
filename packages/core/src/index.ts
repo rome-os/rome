@@ -2333,7 +2333,7 @@ async function main() {
       );
     }
     if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
-    if (isLineFrame(event.headers)) return deliverLineFrame(connectionRegistry, event);
+    if (isLineFrame(event)) return deliverLineFrame(connectionRegistry, event);
     if (!drain.targetAppId) {
       log.warn("relay webhook dropped: no installed app takes it");
       return { status: 404 };
