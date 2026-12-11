@@ -23,8 +23,10 @@ import { reachedAccount } from "../../connections/connection.js";
 import { actStatusOf } from "../../connections/acts-with-grant.js";
 import {
   type GithubAppInstall,
+  githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
+import { connectionStatus, type ConnectionStatus } from "../../connections/status.js";
 import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -150,6 +152,9 @@ export interface ConnectionView
   /** Rome's GitHub App (`github_app`) only: where to install it and pick
    *  repositories, and how many installations the connection reaches. */
   install?: GithubAppInstall;
+  /** How the connection stands and the step that fixes it. Null for a
+   *  placeholder, and for a connection a disconnect kept with no access. */
+  status: ConnectionStatus | null;
 }
 
 /** Per-grant extras for the detail view — grant envelope fields the list
@@ -248,6 +253,12 @@ function buildConnectionView(
     platform: account?.platform ?? null,
     account,
     ...(channel ? { accountUnknown: channel.platformAccountId === null } : {}),
+    // GitHub's settings join it once the view knows the app's installations.
+    status: connectionStatus({
+      grant: conn.state(),
+      accountUnknown: channel !== null && channel.platformAccountId === null,
+      settings: [],
+    }),
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
@@ -337,6 +348,7 @@ function placeholderView(
     severalAccounts: descriptor.severalAccounts === true,
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
+    status: null,
   };
 }
 
@@ -396,6 +408,18 @@ export async function listConnectionViews(
   );
 }
 
+/** The view with its status, read from what the view already holds. */
+function withStatus<T extends ConnectionView>(view: T): T {
+  return {
+    ...view,
+    status: connectionStatus({
+      grant: view.state,
+      accountUnknown: view.accountUnknown === true,
+      settings: view.install ? githubAppSettings(view.install) : [],
+    }),
+  };
+}
+
 export function connectionsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
@@ -411,10 +435,12 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
-    const connections = await withGithubAppInstall(
-      await listConnectionViews(deps, { platform, accountId }),
-      deps.githubAppInstall,
-    );
+    const connections = (
+      await withGithubAppInstall(
+        await listConnectionViews(deps, { platform, accountId }),
+        deps.githubAppInstall,
+      )
+    ).map(withStatus);
     c.header("Cache-Control", "no-store");
     return c.json({ connections });
   });

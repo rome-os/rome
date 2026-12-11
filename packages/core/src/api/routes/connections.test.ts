@@ -150,6 +150,7 @@ describe("GET /connections", () => {
       agent: "core:main",
       link: "own_account",
       severalAccounts: false,
+      status: { state: "working" },
       chatRules: ["session.reset"],
       chatRuleDefaults: expect.objectContaining({
         activation: { mode: "all", botMessages: "all", whenOthersMentioned: "respond" },
@@ -189,6 +190,7 @@ describe("GET /connections", () => {
     const [d] = connections;
 
     expect(d.state).toBe("broken");
+    expect(d.status).toEqual({ state: "broken", reason: "access-refused" });
     expect(d.grants).toEqual({ bot: "degraded" });
     expect(d.capabilities.chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
@@ -259,6 +261,7 @@ describe("GET /connections", () => {
       account: null,
       link: null,
       severalAccounts: false,
+      status: null,
       // A kind that declares no chat rules offers the session reset alone.
       chatRules: ["session.reset"],
       chatRuleDefaults: expect.objectContaining({
@@ -427,6 +430,64 @@ describe("GET /connections, Rome's GitHub App", () => {
     expect(byKind("github").install).toBeUndefined();
     // Asked once, for the working connection.
     expect(asked).toEqual([true]);
+    expect(byKind("github_app").status).toEqual({
+      state: "needs-setup",
+      settings: [
+        {
+          text: "Install Rome's GitHub App on a repository",
+          url: "https://github.com/apps/rome-os/installations/new",
+        },
+      ],
+    });
+    // A placeholder: nothing connected, so nothing stands.
+    expect(byKind("github").status).toBeNull();
+  });
+
+  it("needs setup while an installation has not approved the app's new permissions", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
+    const conn = await registry.connect("github_app", "GitHub");
+    await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
+    const githubAppInstall = async () => ({
+      url: "https://github.com/apps/rome-os/installations/new",
+      installations: 2,
+      accounts: [
+        {
+          login: "acme",
+          allRepositories: true,
+          repositories: null,
+          repositoryCount: null,
+          organization: true,
+          settingsUrl: "https://github.com/organizations/acme/settings/installations/1",
+          newPermissions: ["actions"],
+        },
+        {
+          login: "ouou",
+          allRepositories: true,
+          repositories: null,
+          repositoryCount: null,
+          organization: false,
+          settingsUrl: null,
+          newPermissions: [],
+        },
+      ],
+      accountPermissions: [],
+    });
+
+    const res = await makeApp(registry, { githubAppInstall }).request("/connections");
+    const [view] = (await res.json()).connections;
+
+    expect(view.state).toBe("working");
+    expect(view.status).toEqual({
+      state: "needs-setup",
+      settings: [
+        {
+          text: "Approve the new permissions for acme",
+          url: "https://github.com/organizations/acme/settings/installations/1",
+        },
+      ],
+    });
   });
 });
 
