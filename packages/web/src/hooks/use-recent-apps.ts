@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   type AppLastOpened,
   type RecentAppCandidate,
+  type SeenRecentApp,
   isUnopened,
   keepSeenOrder,
   parseAppLastOpened,
@@ -53,7 +54,7 @@ export function useAppLastOpened(): AppLastOpened {
 // module, not in a component, so a sidebar that remounts (collapsed, or
 // opened on a phone) keeps it, and a reload or a new window starts over by
 // recency.
-let seenOrder: string[] = [];
+let seenOrder: SeenRecentApp[] = [];
 
 /** Starts the order over, as a page load does. For tests. */
 export function forgetRecentAppsOrder(): void {
@@ -62,7 +63,7 @@ export function forgetRecentAppsOrder(): void {
 
 interface RecentApps<T> {
   /** Unpinned apps active within the window: most recent first when the page
-   *  loaded, then in the order already shown. */
+   *  loaded, then with the visible tiles held in place. */
   recent: T[];
   /** The subset of `recent` that was installed but never opened here. */
   unopenedIds: ReadonlySet<string>;

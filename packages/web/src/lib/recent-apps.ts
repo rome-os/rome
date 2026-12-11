@@ -4,8 +4,8 @@ import type { AppOrigin } from "@rome/api-types/apps";
 // function of the installed cards, the pin set, and a per-app "last opened"
 // map that lives in this browser (see hooks/use-recent-apps.ts). Everything
 // here takes `now` as an argument so the expiry edge is testable. The order
-// is by recency only when the page loads: after that, `keepSeenOrder` holds
-// it still until the next load.
+// is by recency when the page loads: after that, `keepSeenOrder` holds the
+// visible tiles still until the next load.
 
 /** Rail tiles shown before the More menu. */
 export const RECENT_APPS_VISIBLE = 3;
@@ -92,30 +92,70 @@ export function selectRecentApps<T extends RecentAppCandidate>(
   return rows.map((row) => row.app);
 }
 
+/** An app in the order the sidebar shows, with its activity time as last
+ *  seen and whether the last result listed it. */
+export interface SeenRecentApp {
+  id: string;
+  at: number;
+  shown: boolean;
+}
+
 /**
  * Puts `recent` (newest first) in the order the sidebar has already shown.
- * An app shown before keeps its place even after it is opened again, so a
- * click never moves a tile under the pointer. An app that joins goes in
- * before the first shown app it is newer than. `seen` keeps apps that left
- * the zone too, such as one pinned, so one that comes back returns to its
+ * The first `RECENT_APPS_VISIBLE` apps, the tiles on screen, keep their
+ * places even after one is opened again, so a click never moves a tile under
+ * the pointer. Any other app opened since it was last seen, from the More
+ * menu or the Apps page, moves to the top. An app that joins goes in before
+ * the first shown app it is newer than. `seen` keeps apps that left the zone
+ * too, such as one pinned, so one that comes back unopened returns to its
  * place. Returns the apps to show and the `seen` to pass next time.
  */
 export function keepSeenOrder<T extends RecentAppCandidate>(
   recent: readonly T[],
-  seen: readonly string[],
+  seen: readonly SeenRecentApp[],
   lastOpened: AppLastOpened,
-): { apps: T[]; seen: string[] } {
+): { apps: T[]; seen: SeenRecentApp[] } {
   const byId = new Map(recent.map((app) => [app.id, app]));
   const at = (app: T) => lastActiveMs(app, lastOpened) ?? 0;
-  const nextSeen = [...seen];
-  for (const app of recent) {
-    if (nextSeen.includes(app.id)) continue;
+  // The tiles on screen are the ones the last result put first, not the first
+  // ones listed now: an app that comes back from a pin was not on screen.
+  const tiles = new Set(
+    seen
+      .filter((entry) => entry.shown)
+      .slice(0, RECENT_APPS_VISIBLE)
+      .map((entry) => entry.id),
+  );
+  const moved: SeenRecentApp[] = [];
+  const kept: SeenRecentApp[] = [];
+  for (const entry of seen) {
+    const app = byId.get(entry.id);
+    if (app === undefined) {
+      kept.push({ ...entry, shown: false });
+      continue;
+    }
     const appAt = at(app);
-    const before = nextSeen.findIndex((id) => {
-      const other = byId.get(id);
+    // A tile takes in its new time, so it does not move up later when an
+    // app above it pushes it into the More menu.
+    if (tiles.has(entry.id)) kept.push({ id: entry.id, at: appAt, shown: true });
+    else if (appAt > entry.at) moved.push({ id: entry.id, at: appAt, shown: true });
+    else kept.push({ ...entry, shown: true });
+  }
+  moved.sort((x, y) => y.at - x.at);
+  const nextSeen = [...moved, ...kept];
+  const seenIds = new Set(nextSeen.map((entry) => entry.id));
+  for (const app of recent) {
+    if (seenIds.has(app.id)) continue;
+    const appAt = at(app);
+    const before = nextSeen.findIndex((entry) => {
+      const other = byId.get(entry.id);
       return other !== undefined && at(other) < appAt;
     });
-    nextSeen.splice(before === -1 ? nextSeen.length : before, 0, app.id);
+    nextSeen.splice(before === -1 ? nextSeen.length : before, 0, {
+      id: app.id,
+      at: appAt,
+      shown: true,
+    });
+    seenIds.add(app.id);
   }
-  return { apps: nextSeen.flatMap((id) => byId.get(id) ?? []), seen: nextSeen };
+  return { apps: nextSeen.flatMap((entry) => byId.get(entry.id) ?? []), seen: nextSeen };
 }
