@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import { LineApi, LineApiError, type LineCredentials } from "./api.js";
-import { makeLineSetup } from "./descriptor.js";
+import { directChatOf, makeLineSetup } from "./descriptor.js";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
@@ -104,5 +104,20 @@ describe("LINE setup", () => {
 
   it("refuses to start while the instance has no public mailbox", async () => {
     await expect(run([], null).result).rejects.toThrow("can't receive LINE messages yet");
+  });
+});
+
+describe("directChatOf", () => {
+  const user = `U${"0123456789abcdef".repeat(2)}`;
+
+  it("takes a LINE user's id as the one-to-one chat with them", () => {
+    expect(directChatOf(` ${user} `)).toBe(user);
+  });
+
+  it("refuses a group's or room's id, and anything else", () => {
+    expect(directChatOf(`C${"0123456789abcdef".repeat(2)}`)).toBeNull();
+    expect(directChatOf(`R${"0123456789abcdef".repeat(2)}`)).toBeNull();
+    expect(directChatOf("Uabc")).toBeNull();
+    expect(directChatOf("")).toBeNull();
   });
 });

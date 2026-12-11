@@ -286,19 +286,29 @@ function buildGrantDetails(
   return details;
 }
 
+/** A view with another account offered only where its kind is offered: a
+ *  connection made while a kind on trial was on offers none once it is off. */
+async function withOfferedAccounts(view: ConnectionViewBase): Promise<ConnectionViewBase> {
+  return view.severalAccounts && !(await kindOffered(view.connectionKind))
+    ? { ...view, severalAccounts: false }
+    : view;
+}
+
 async function serializeConnection(
   registry: ConnectionRegistry,
   conn: Connection,
   setupOf: SetupLookup,
   channels: ChannelRecordsRepository,
 ): Promise<ConnectionViewBase> {
-  return buildConnectionView(
-    registry,
-    conn,
-    await loadGrant(registry, conn),
-    setupOf,
-    channels.byConnection(conn.id) ?? null,
-    agentOfKindIn(registry)(conn.connectionKind),
+  return withOfferedAccounts(
+    buildConnectionView(
+      registry,
+      conn,
+      await loadGrant(registry, conn),
+      setupOf,
+      channels.byConnection(conn.id) ?? null,
+      agentOfKindIn(registry)(conn.connectionKind),
+    ),
   );
 }
 
@@ -466,13 +476,15 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const record = await loadGrant(registry, conn);
     const [view] = await finishConnectionViews(
       [
-        buildConnectionView(
-          registry,
-          conn,
-          record,
-          setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount()),
-          channels.byConnection(conn.id) ?? null,
-          agentOfKindIn(registry)(conn.connectionKind),
+        await withOfferedAccounts(
+          buildConnectionView(
+            registry,
+            conn,
+            record,
+            setupsStartedBy(deps.setupManager ?? null, await requestRomeCloudAccount()),
+            channels.byConnection(conn.id) ?? null,
+            agentOfKindIn(registry)(conn.connectionKind),
+          ),
         ),
       ],
       deps.githubAppInstall,

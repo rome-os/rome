@@ -24,6 +24,17 @@ const log = createLogger("line");
 
 export const LINE_KIND = "line";
 
+/** A LINE user's id: `U` and 32 hex digits. A group's starts `C`, a room's `R`. */
+const LINE_USER_ID = /^U[0-9a-f]{32}$/;
+
+/** The one-to-one chat with a LINE user, whose id is the user's own. Null for
+ *  anything else, a group's or room's id above all, since a message sent
+ *  there reaches everyone in it. */
+export function directChatOf(userId: string): ChatId | null {
+  const trimmed = userId.trim();
+  return LINE_USER_ID.test(trimmed) ? (trimmed as ChatId) : null;
+}
+
 /** Where LINE posts this account's events: a path under the mailbox's public
  *  address, which the drain hands to the LINE connections (drain.ts). */
 export const LINE_WEBHOOK_PATH = "/line";
@@ -270,13 +281,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             },
             typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
             inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
-            // A one-to-one chat's id is the user's own id.
-            directMessaging: {
-              async chatFor(userId) {
-                const trimmed = userId.trim();
-                return trimmed ? (trimmed as ChatId) : null;
-              },
-            },
+            directMessaging: { chatFor: async (userId) => directChatOf(userId) },
             send: (chatId, message) => adapter.send(chatId, message).catch(rejected),
           };
         },

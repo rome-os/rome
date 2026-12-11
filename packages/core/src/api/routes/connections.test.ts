@@ -373,6 +373,27 @@ describe("GET /connections", () => {
     }
   });
 
+  it("offers no other account of a kind on trial once its gate is off", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({
+      ...makePasteTalkWithProfile().descriptor,
+      connectionKind: "line",
+      severalAccounts: true,
+    });
+    await registry.connect("line", "LINE");
+    const severalAccounts = async () => {
+      const { connections } = await (await makeApp(registry).request("/connections")).json();
+      return connections[0].severalAccounts;
+    };
+    try {
+      expect(await severalAccounts()).toBe(false);
+      setGateOverride(KIND_GATES.line as string, true);
+      expect(await severalAccounts()).toBe(true);
+    } finally {
+      resetFeatureGates();
+    }
+  });
+
   it("resolves the Rome Cloud connect hint for OAuth-brokered services", async () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
