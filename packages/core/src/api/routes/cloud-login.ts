@@ -470,6 +470,9 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       // word that the account is not the owner counts on any hosted sign-in.
       // Without either, Rome Cloud hands a code at the hosted origin to the
       // owner only, and that owner's sign-in repairs a seat with no account.
+      // Off the hosted origin Rome Cloud has always handed a code to any
+      // account and names no owner, so there the guardian's own session
+      // links the seat, as it did before any account could be asked for.
       const hosted = hostedRedirect(entry.redirectUri);
       const ownerOnly = hosted && (entry.anyAccount || identity.romeOwner === false);
       const owner = identity.romeOwner === true;
