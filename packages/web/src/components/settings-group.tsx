@@ -8,7 +8,7 @@ export interface SettingsGroupProps extends Omit<ComponentProps<typeof Section>,
   /** Optional id for the heading when a caller links `aria-labelledby` explicitly. */
   titleId?: string;
   /** Controls at the right end of the heading's line. On a narrow screen they
-   *  wrap below it and stay on the right. */
+   *  wrap below it, stay on the right, and long text in them wraps. */
   actions?: ReactNode;
 }
 
@@ -42,7 +42,9 @@ export function SettingsGroup({
         <SectionTitle id={headingId} className="text-section text-foreground">
           {title}
         </SectionTitle>
-        {actions ? <SectionActions className="ml-auto">{actions}</SectionActions> : null}
+        {actions ? (
+          <SectionActions className="ml-auto min-w-0 shrink justify-end">{actions}</SectionActions>
+        ) : null}
       </SectionHeader>
       {children}
     </Section>
