@@ -545,7 +545,7 @@ describe("buildConnectionCards — several accounts per service", () => {
     ]);
     expect(cards[0].route).toBe("discord");
     // The bot the guardian makes; Rome's own Discord bot is "Discord".
-    expect(cards[0].label).toBe("Discord bot");
+    expect(cards[0].label).toBe("Discord (legacy)");
   });
 
   it("renders as before when the server omits the account fields", () => {
@@ -694,7 +694,7 @@ describe("buildConnectionCards — one card per Discord account", () => {
     const discord = cards.filter((card) => card.service.startsWith("discord"));
     expect(discord.map((card) => [card.route, card.label])).toEqual([
       ["discord_app", "Discord"],
-      ["discord", "Discord bot"],
+      ["discord", "Discord (legacy)"],
     ]);
     expect(discord.every((card) => card.advanced === undefined)).toBe(true);
     expect(discord.map(isConnectedCard)).toEqual([false, false]);
@@ -717,8 +717,8 @@ describe("buildConnectionCards — one card per Discord account", () => {
     ]);
     expect(cards.map((card) => [card.route, card.label])).toEqual([
       ["discord_app", "Discord"],
-      ["discord", "Discord bot · Mochi"],
-      ["ch-2", "Discord bot · Scout"],
+      ["discord", "Discord (legacy) · Mochi"],
+      ["ch-2", "Discord (legacy) · Scout"],
     ]);
   });
 
@@ -736,7 +736,9 @@ describe("buildConnectionCards — one card per Discord account", () => {
 
   it("leaves the own bot's card as it was when Rome's bot is not listed", () => {
     const cards = buildConnectionCards([bot("b1", "discord", "Mochi")]);
-    expect(cards.map((card) => [card.route, card.label])).toEqual([["discord", "Discord bot"]]);
+    expect(cards.map((card) => [card.route, card.label])).toEqual([
+      ["discord", "Discord (legacy)"],
+    ]);
     expect(cards[0].advanced).toBeUndefined();
   });
 });

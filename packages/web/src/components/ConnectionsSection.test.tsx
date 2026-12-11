@@ -416,8 +416,16 @@ describe("ConnectionsSection — Connected and Add", () => {
 
   it("opens a Discord bot's detail from Connect, which keeps Discord's setup steps", () => {
     renderSection([connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })]);
-    fireEvent.click(screen.getByRole("button", { name: /^Connect Discord/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Discord (legacy)" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("offers no Discord bot of your own to a Rome that has none", () => {
+    renderSection([
+      connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
+      connection({ connectionKind: "discord", id: null, grants: { bot: "unauthorized" } }),
+    ]);
+    expect(namesIn(addList())).toEqual(["Connect Discord"]);
   });
 
   it("lists Rome's Discord bot and an own bot as two tiles, each with its own state", async () => {
@@ -435,10 +443,12 @@ describe("ConnectionsSection — Connected and Add", () => {
       }),
     ]);
 
-    expect(namesIn(attentionList())).toEqual(["Open Discord bot"]);
+    expect(namesIn(attentionList())).toEqual(["Open Discord (legacy)"]);
     expect(namesIn(addList())).toEqual(["Connect Discord"]);
 
-    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }));
+    fireEvent.click(
+      within(attentionList()).getByRole("button", { name: "Reconnect Discord (legacy)" }),
+    );
 
     await waitFor(() => {
       const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));

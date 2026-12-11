@@ -134,7 +134,7 @@ const LABELS: Record<string, string> = {
   telegram: "Telegram",
   whatsapp: "WhatsApp",
   linkedin: "LinkedIn",
-  discord: "Discord bot",
+  discord: "Discord (legacy)",
   discord_app: "Discord",
   email: "Email",
   feishu: "Feishu",
@@ -462,6 +462,18 @@ function labelAccounts(cards: ConnectionCard[]): void {
     const identity = card.slots.find((slot) => slot.key !== "session")?.identity;
     if (identity) card.label = `${serviceLabel(card.service)} · ${identity}`;
   }
+}
+
+/** Kinds of connection Rome no longer offers to add. Rome's Discord app
+ *  replaced a Discord bot of the guardian's own. */
+const RETIRED_SERVICES = new Set(["discord"]);
+
+/** Whether the Add list offers a card. A retired kind lists only on a Rome
+ *  that already has its connection, so it can still be fixed or removed. */
+export function isOffered(card: ConnectionCard): boolean {
+  return (
+    !RETIRED_SERVICES.has(card.service) || card.slots.some((slot) => slot.connectionId !== null)
+  );
 }
 
 /** A card is connected while any of its accounts gives Rome access, working or
