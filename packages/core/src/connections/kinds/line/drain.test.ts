@@ -25,15 +25,17 @@ describe("deliverLineFrame", () => {
     const tried: string[] = [];
     return {
       tried,
-      all: () =>
-        [...Object.keys(answers), "other"].map(
-          (id) =>
-            ({
-              id,
-              connectionKind: id === "other" ? "telegram" : "line",
-              status: () => (starting.includes(id) ? { chat: { state: "unlocked" } } : stopped),
-            }) as unknown as Connection,
-        ),
+      find: (kind: string) =>
+        kind !== "line"
+          ? []
+          : Object.keys(answers).map(
+              (id) =>
+                ({
+                  id,
+                  connectionKind: "line",
+                  status: () => (starting.includes(id) ? { chat: { state: "unlocked" } } : stopped),
+                }) as unknown as Connection,
+            ),
       ingest: async (id: string) => {
         tried.push(id);
         return answers[id]?.();

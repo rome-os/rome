@@ -44,7 +44,7 @@ function isStarting(conn: Pick<Connection, "status">): boolean {
  *  Null when no LINE connection takes it or may yet, so the call goes on to
  *  the app that takes the mailbox's other calls. */
 export async function deliverLineFrame(
-  registry: Pick<ConnectionRegistry, "all" | "ingest">,
+  registry: Pick<ConnectionRegistry, "find" | "ingest">,
   frame: { headers: Record<string, string>; body: Uint8Array | null },
 ): Promise<{ status: number } | null> {
   const input = {
@@ -52,7 +52,7 @@ export async function deliverLineFrame(
     signature: headerOf(frame.headers, SIGNATURE_HEADER) ?? "",
   };
   let starting = false;
-  for (const conn of registry.all().filter((c) => c.connectionKind === LINE_KIND)) {
+  for (const conn of registry.find(LINE_KIND)) {
     try {
       const result = (await registry.ingest(conn.id, input)) as { status?: number } | null;
       // 401: signed with another account's secret, or for another account.
