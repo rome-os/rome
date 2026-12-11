@@ -748,6 +748,30 @@ describe("ChatComponent empty home", () => {
     expect((composer as HTMLTextAreaElement).value).toBe("Hello Rome");
   });
 
+  it("focuses the draft composer once the settings arrive after the page opens", async () => {
+    renderChatComponent({}, { sessions: [], projects: [], settingsUnread: true });
+
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+  });
+
+  it("sends an app's handed-over message once, after the settings arrive", async () => {
+    const { fetchSpy } = renderChatComponent(
+      {},
+      { sessions: [], projects: [], settingsUnread: true },
+      { pathname: "/chat", state: { appChatSend: "Plan my week" } },
+    );
+
+    await waitFor(() => {
+      const posts = fetchSpy.mock.calls.filter(
+        ([url, init]) =>
+          String(url) === "/api/chat/sessions/new-session/turns" && init?.method === "POST",
+      );
+      expect(posts.map(([, init]) => (init?.body as FormData).get("text"))).toEqual([
+        "Plan my week",
+      ]);
+    });
+  });
+
   it("does not autofocus the draft composer on touch devices", () => {
     stubCoarsePointer();
     renderChatComponent();

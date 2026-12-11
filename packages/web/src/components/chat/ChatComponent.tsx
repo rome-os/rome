@@ -211,8 +211,8 @@ export function ChatComponent({
 
   const composerRef = useRef<ChatComposerHandle>(null);
   useEffect(() => {
-    if (!sessionId && !coarsePointer) composerRef.current?.focus();
-  }, [sessionId, coarsePointer, topicDraft]);
+    if (!sessionId && !layoutPending && !coarsePointer) composerRef.current?.focus();
+  }, [sessionId, layoutPending, coarsePointer, topicDraft]);
 
   const navigate = useNavigate();
   useEffect(() => {
@@ -407,7 +407,8 @@ export function ChatComponent({
   // is replaced (React's development double run) sends it once.
   const appChatSentFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!appChatSend || appChatSentFor.current === location.key) return;
+    // A blank chat's composer is not there until the layout is read.
+    if (!appChatSend || layoutPending || appChatSentFor.current === location.key) return;
     appChatSentFor.current = location.key;
     const {
       appChatSend: _sent,
@@ -427,6 +428,7 @@ export function ChatComponent({
   }, [
     appChatSend,
     appChatPage,
+    layoutPending,
     location.key,
     location.pathname,
     location.search,
