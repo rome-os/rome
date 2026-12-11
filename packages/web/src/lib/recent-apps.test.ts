@@ -121,21 +121,62 @@ describe("selectRecentApps", () => {
 });
 
 describe("keepSeenOrder", () => {
-  const ids = (apps: readonly RecentAppCandidate[]) => apps.map((a) => a.id);
+  const ids = (list: readonly { id: string }[]) => list.map((a) => a.id);
+  /** `seen` as a page load would have left it: each app at its time in `opened`. */
+  const seenAt = (order: string[], opened: Record<string, string>) =>
+    order.map((id) => ({ id, at: Date.parse(opened[id]) }));
   const apps = [app("a"), app("b"), app("c")];
 
   it("starts from the order it is given", () => {
     const opened = { a: iso(NOW - HOUR), b: iso(NOW - 2 * HOUR), c: iso(NOW - 3 * HOUR) };
     const result = keepSeenOrder(apps, [], opened);
     expect(ids(result.apps)).toEqual(["a", "b", "c"]);
-    expect(result.seen).toEqual(["a", "b", "c"]);
+    expect(result.seen).toEqual(seenAt(["a", "b", "c"], opened));
   });
 
-  it("keeps an app in place when it is opened again", () => {
-    const opened = { a: iso(NOW - HOUR), b: iso(NOW), c: iso(NOW - 3 * HOUR) };
+  it("keeps a visible tile in place when it is opened again", () => {
+    const before = { a: iso(NOW - HOUR), b: iso(NOW - 2 * HOUR), c: iso(NOW - 3 * HOUR) };
+    const opened = { ...before, b: iso(NOW) };
     // Recency now says b, a, c; the sidebar already showed a, b, c.
     const live = [apps[1], apps[0], apps[2]];
-    expect(ids(keepSeenOrder(live, ["a", "b", "c"], opened).apps)).toEqual(["a", "b", "c"]);
+    expect(ids(keepSeenOrder(live, seenAt(["a", "b", "c"], before), opened).apps)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("moves an app opened from the More menu to the top", () => {
+    const before = {
+      a: iso(NOW - HOUR),
+      b: iso(NOW - 2 * HOUR),
+      c: iso(NOW - 3 * HOUR),
+      d: iso(NOW - 4 * HOUR),
+      e: iso(NOW - 5 * HOUR),
+    };
+    const opened = { ...before, e: iso(NOW) };
+    const live = ["e", "a", "b", "c", "d"].map((id) => app(id));
+    const result = keepSeenOrder(live, seenAt(["a", "b", "c", "d", "e"], before), opened);
+    expect(ids(result.apps)).toEqual(["e", "a", "b", "c", "d"]);
+  });
+
+  it("does not move a tile up after it was opened and then pushed into More", () => {
+    const before = {
+      a: iso(NOW - HOUR),
+      b: iso(NOW - 2 * HOUR),
+      c: iso(NOW - 3 * HOUR),
+      d: iso(NOW - 4 * HOUR),
+    };
+    const live = ["a", "b", "c", "d"].map((id) => app(id));
+    // c, a tile, is opened: it stays third and takes in its new time.
+    const clicked = { ...before, c: iso(NOW - 30 * 60_000) };
+    const first = keepSeenOrder(live, seenAt(["a", "b", "c", "d"], before), clicked);
+    expect(ids(first.apps)).toEqual(["a", "b", "c", "d"]);
+    // d is opened from More: it goes first and pushes c into More, where c stays.
+    const fromMore = { ...clicked, d: iso(NOW) };
+    const second = keepSeenOrder(live, first.seen, fromMore);
+    expect(ids(second.apps)).toEqual(["d", "a", "b", "c"]);
+    expect(ids(keepSeenOrder(live, second.seen, fromMore).apps)).toEqual(["d", "a", "b", "c"]);
   });
 
   it("puts an app that joins before the first shown app it is newer than", () => {
@@ -147,17 +188,17 @@ describe("keepSeenOrder", () => {
       old: iso(NOW - 4 * HOUR),
     };
     const live = [app("fresh"), app("a"), app("middle"), app("b"), app("old")];
-    const result = keepSeenOrder(live, ["a", "b"], opened);
+    const result = keepSeenOrder(live, seenAt(["a", "b"], opened), opened);
     expect(ids(result.apps)).toEqual(["fresh", "a", "middle", "b", "old"]);
-    expect(result.seen).toEqual(["fresh", "a", "middle", "b", "old"]);
+    expect(ids(result.seen)).toEqual(["fresh", "a", "middle", "b", "old"]);
   });
 
-  it("returns an app that left and came back to its place", () => {
+  it("returns an app that left and came back unopened to its place", () => {
     const opened = { a: iso(NOW - HOUR), b: iso(NOW - 2 * HOUR), c: iso(NOW - 3 * HOUR) };
     // b was pinned: it leaves the list but keeps its place in `seen`.
-    const without = keepSeenOrder([apps[0], apps[2]], ["a", "b", "c"], opened);
+    const without = keepSeenOrder([apps[0], apps[2]], seenAt(["a", "b", "c"], opened), opened);
     expect(ids(without.apps)).toEqual(["a", "c"]);
-    expect(without.seen).toEqual(["a", "b", "c"]);
+    expect(ids(without.seen)).toEqual(["a", "b", "c"]);
     expect(ids(keepSeenOrder(apps, without.seen, opened).apps)).toEqual(["a", "b", "c"]);
   });
 });

@@ -379,6 +379,37 @@ describe("Recent apps on the rail", () => {
     expect(recentLabels()).toEqual(["Bravo", "Alpha", "Charlie"]);
   });
 
+  it("moves an app opened from the More menu to the first tile", async () => {
+    seed(
+      [
+        fixture("a", "Alpha"),
+        fixture("b", "Bravo"),
+        fixture("c", "Charlie"),
+        fixture("d", "Delta"),
+      ],
+      { a: minutesAgo(1), b: minutesAgo(2), c: minutesAgo(3), d: minutesAgo(4) },
+    );
+    renderSidebar();
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(recentLabels()).toEqual(["Alpha", "Bravo", "Charlie"]);
+
+    // Opening Delta, which sits in the More menu.
+    localStorage.setItem(
+      LAST_OPENED_KEY,
+      JSON.stringify({
+        a: minutesAgo(1),
+        b: minutesAgo(2),
+        c: minutesAgo(3),
+        d: new Date().toISOString(),
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("rome-app-opened"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(recentLabels()).toEqual(["Delta", "Alpha", "Bravo"]);
+  });
+
   it("marks a never-opened app on its tile", async () => {
     seed([fixture("b", "Bravo", { installedAt: minutesAgo(1) })], {});
     renderSidebar();
