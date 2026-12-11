@@ -464,6 +464,10 @@ struct ServiceConnectionScreen: View {
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { if store.services == nil { await store.load() } }
+        // Back from the platform's page, where a setting may have changed.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await store.load() }
+        }
         // An alert, not an action sheet, as Sign out: on current iOS an action
         // sheet opens as a popover at the button and drops Cancel.
         .alert(
@@ -517,7 +521,7 @@ struct ServiceConnectionScreen: View {
     private func actions(_ entry: ServiceEntry) -> some View {
         let phase = store.phases[key]
         VStack(alignment: .leading, spacing: 12) {
-            if case .needsSetup(let settings) = entry.state {
+            if case .needsSetup(let settings) = entry.state, !settings.isEmpty {
                 NeededSettingsGroup(settings: settings)
             }
             if entry.state == .broken || entry.state == .notConnected {
