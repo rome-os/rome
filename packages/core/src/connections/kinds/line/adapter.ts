@@ -43,6 +43,8 @@ const QUOTE_TOKENS_KEPT = 500;
 /** How many delivered messages are remembered, so a call LINE or the relay
  *  sends again delivers none of them twice. */
 const DELIVERED_KEPT = 5000;
+/** How many senders' names are kept, so a busy chat asks LINE once each. */
+const NAMES_KEPT = 500;
 
 export interface LineAdapterConfig {
   api: LineApi;
@@ -76,6 +78,7 @@ export class LineAdapter {
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
   private readonly delivered = new Set<string>();
+  private readonly names = new Map<string, string>();
   private ingesting: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
@@ -88,7 +91,8 @@ export class LineAdapter {
    *  a time, so a call sent again while the first is still delivering waits
    *  for it. Answers 500 when a message failed to deliver, and holds back the
    *  rest of that chat's messages, so the call comes again and delivers what
-   *  is still missing in order. */
+   *  is still missing in order. Later calls cannot overtake it: the relay
+   *  sends nothing after a call until that call succeeds or is dropped. */
   async ingest(
     body: Uint8Array,
     signature: string,
@@ -107,6 +111,7 @@ export class LineAdapter {
     events: LineWebhookBody["events"],
     deliver: (message: Message) => void | Promise<void>,
   ): Promise<{ status: number }> {
+    this.dropLapsedReplyTokens();
     const heldBack = new Set<ChatId>();
     for (const event of events) {
       if (!isMessageEvent(event) || this.delivered.has(event.message.id)) continue;
@@ -216,8 +221,16 @@ export class LineAdapter {
   }
 
   private async nameOf(chatId: ChatId, userId: string): Promise<string | undefined> {
+    const key = `${chatId}:${userId}`;
+    const known = this.names.get(key);
+    if (known !== undefined) return known;
     try {
-      return await this.config.api.displayName(chatId, userId);
+      const name = await this.config.api.displayName(chatId, userId);
+      if (name !== undefined) {
+        this.names.set(key, name);
+        this.remember(this.names, key, NAMES_KEPT);
+      }
+      return name;
     } catch (error) {
       // A user who has not added the bot as a friend may hide their profile.
       log.info("line sender name unavailable", {
@@ -234,6 +247,15 @@ export class LineAdapter {
     // A call sent again carries the same token; keep it once.
     if (!held.some((entry) => entry.token === token)) held.push({ token, at: sentAt });
     this.replyTokens.set(chatId, held);
+  }
+
+  /** Forgets every chat whose reply tokens have all lapsed, so chats that were
+   *  never answered are not kept for good. */
+  private dropLapsedReplyTokens(): void {
+    for (const [chatId, held] of this.replyTokens) {
+      if (held.every((entry) => this.now() - entry.at >= REPLY_TOKEN_MS))
+        this.replyTokens.delete(chatId);
+    }
   }
 
   private keepQuoteToken(messageId: string, quoteToken: string): void {

@@ -32,11 +32,13 @@ function textEvent(over: Record<string, unknown> = {}) {
 class FakeApi extends LineApi {
   calls: { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[] = [];
   replyRefused = false;
+  nameLookups = 0;
 
   constructor() {
     super({ channelId: "1", channelSecret: SECRET });
   }
   override async displayName() {
+    this.nameLookups += 1;
     return "Aiko";
   }
   override async reply(token: string, messages: LineOutgoing[]) {
@@ -122,6 +124,15 @@ describe("LineAdapter.ingest", () => {
     const { bytes, signature } = signed({ destination: BOT, events: [event] });
     await adapter.ingest(bytes, signature, deliver);
     expect(heard[0]?.content).toEqual({ text: "", attachments: [{ type: "image", url: "m3" }] });
+  });
+
+  it("asks LINE for a sender's name once", async () => {
+    const { api, adapter, heard, deliver } = setup();
+    const second = textEvent({ message: { id: "m2", type: "text", text: "two" } });
+    const { bytes, signature } = signed({ destination: BOT, events: [textEvent(), second] });
+    await adapter.ingest(bytes, signature, deliver);
+    expect(heard.map((message) => message.sender.name)).toEqual(["Aiko", "Aiko"]);
+    expect(api.nameLookups).toBe(1);
   });
 
   it("delivers each message once when LINE sends the call again", async () => {
