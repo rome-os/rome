@@ -68,6 +68,12 @@ describe("the instruction every task chat gets", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain("a Markdown link to its absolute path");
   });
 
+  it("names anything lasting it added or changed", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain(
+      "Name anything lasting you added or changed, such as an app, skill or workflow, and where it is.",
+    );
+  });
+
   it("reports milestones only at their moments", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain("record a milestone with `progress_report`");
     expect(TASK_ANSWER_INSTRUCTION).toContain("Never on a timer");

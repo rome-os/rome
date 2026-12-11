@@ -348,6 +348,27 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("One task per request");
   });
 
+  it("builds a tool for repeated work after the result, reuses existing ones, and names lasting changes", () => {
+    const build = line("- After you tell a result, start a task that builds a tool for that work");
+    for (const text of [
+      "when one would save real work next time: the work repeats earlier tasks or will clearly recur, and no tool for it exists yet",
+      "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
+      "Start one at most once per kind of work, and never for a scheduled run or a builder's own result",
+      "Start it with no message, and tell its result only when it built something",
+    ])
+      expect(build).toContain(text);
+    expect(section("## Results")).toContain(build);
+    expect(line("- When a tool made for this kind of work exists")).toContain(
+      "name it in the brief, so the task uses it",
+    );
+    expect(section("## Discussion or work")).toContain(
+      "apart from a task that builds a tool for repeated work (see Results)",
+    );
+    expect(section("## Results")).toContain(
+      "A lasting change the task made, such as a new app, skill or workflow, they do need to know: name it and where it is",
+    );
+  });
+
   it("gives its view when asked, and asks first only when unclear work would change something", () => {
     const discussion = section("## Discussion or work");
     for (const text of [
