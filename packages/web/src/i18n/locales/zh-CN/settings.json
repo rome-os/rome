@@ -142,6 +142,7 @@
     "composioServices": {
       "viaLong": "Rome 通过你的 Composio 账号连接这个服务。",
       "more": "更多服务",
+      "fewer": "收起",
       "signInBanner": "这些服务通过 Composio 连接，请先登录。",
       "connectedVia": "这些服务通过你的 Composio 账号连接。",
       "manage": "管理",

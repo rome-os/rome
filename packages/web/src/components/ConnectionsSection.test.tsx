@@ -1120,7 +1120,7 @@ describe("ConnectionsSection — Composio services", () => {
     fireEvent.click(more);
     expect(more.getAttribute("aria-expanded")).toBe("true");
     expect(await screen.findByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("button", { name: "Fewer services" }));
     expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "lin" } });
     expect(within(moreList()).getByRole("button", { name: "Connect Linear" })).toBeTruthy();
