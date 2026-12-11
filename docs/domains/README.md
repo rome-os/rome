@@ -72,7 +72,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - A fix that reaches another account ends the connection and starts a new one to that account, in one step, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The dashboard says so when the setup finishes.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.
 - What a connection lets Rome do is fixed by its kind.
-- Working and broken are states of the connection, and the dashboard shows them.
+- Working, needs setup and broken are the states of a connection. Connections answers the state, and the dashboard shows it as given.
 - The dashboard chat is Rome's own channel, not a connection.
 - Rome's account record knows its platform and the platform's own id.
 - An account's connection is found by its platform and the platform's own id: the connection whose live grant reaches them.

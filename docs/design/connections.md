@@ -6,11 +6,15 @@ Connections holds the access that the guardian gave Rome to external accounts an
 
 ## Concepts
 
-The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account. It is **working** until the platform stops accepting that access. Then it is **broken** until the guardian **reconnects** it, and it ends when the guardian **disconnects**.
+The guardian **connects** an **account** by picking a **kind** of connection and giving Rome access. The **connection** then reaches that one account, and it ends when the guardian **disconnects**.
+
+**Can Rome use the connection, and if not, what does the guardian do?** A connection is in one **state**, and each state names the one step that fixes it. It is **working** when Rome can do everything its kind offers. It **needs setup** when the platform accepts the access but a **setting** on the platform stops part of what the connection does, as when LINE's Use webhook is off: the guardian changes the setting there, and the connection is working again with no reconnect. It is **broken** when the platform stops accepting the access, and only **reconnecting** fixes it. An error that passes by itself is not a state: Rome tries again and the connection stays working.
+
+**Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
 Through a working connection Rome hears each **message** that the platform delivers and each **command** that someone runs. Rome sends as the account, and it can send a **private message** to one person. Where the kind allows, Rome also acts on the external system, or **watches** it: the connection reports each **event** at a **source** to the **followers** of that source.
 
-A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device. The device connection is then working, and an agent can ask the device while it is online. It is **off** when Live access is off, and broken when the device's own permission is denied.
+A **device connection** is the same idea for one **capability** of one of the guardian's devices. The guardian turns on **Live access** on the device, which enables the device connection, and an agent can ask the device while it is online. Turning Live access off disables it. It needs setup when the device's own permission is denied.
 
 | Word | What it is |
 | --- | --- |
@@ -20,7 +24,12 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
 | Installation | One install of an official app into one place on its platform, such as a Slack workspace or a Discord server. Rome Cloud binds it to one Rome, and that Rome's connection reaches the app's account in that place. |
 | Kind | What the guardian picks when they connect, such as "Telegram bot" or "signed-in Telegram". It fixes the setup, what the guardian has to give, such as a bot token or a sign-in, and what the connection can do: chat as the account, act on the external system, or watch it. |
-| Working, broken | A connection is working while the platform accepts the access that the guardian gave, and Rome can hear and speak through it. It is broken when the platform stops accepting it, as when someone changes a Feishu app's secret, and Rome can do neither. |
+| State | How a connection stands: working, needs setup or broken. Each state has one step that fixes it, and the guardian sees the state with that step. |
+| Working | Rome can do everything the connection's kind offers, such as hear, speak, act and watch. |
+| Needs setup | The platform accepts the access, but a setting on the platform stops part of what the connection does. The connection names each setting and where it is changed. Changing it there makes the connection working again. |
+| Setting | One choice on the platform or the device that a connection needs, such as LINE's Use webhook, the repositories a GitHub App is installed on, or the iOS permission for Health. |
+| Broken | The platform stops accepting the access, as when someone changes a Feishu app's secret, and Rome can neither hear nor speak. Only reconnecting fixes it. |
+| Enable, disable | The guardian's choice whether Rome uses a connection. A disabled connection keeps its access. Only device connections can be disabled, through Live access. |
 | Connect, reconnect, disconnect | To connect, the guardian picks a kind and gives Rome access to one account. Reconnecting the same account keeps the same connection. Disconnecting ends it. |
 | Message | What a platform delivered through a connection: where it was said, who said it, what it says, whom it mentions and what it replies to, all in the platform's own ids. |
 | Command | What someone ran from a platform's own command menu, such as a Discord slash command: who ran it, in which chat, the command and its options. It comes with one way to answer. |
@@ -31,7 +40,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Follower | Whoever in Rome follows a source and gets its events. |
 | Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
 | Capability | One thing that a device can do for an agent, such as reading Apple Health. The device declares it. |
-| Live access | The switch on a device that lets agents use one capability. Together with the device's own permission, such as the iOS permission for Health, it is how the guardian gives Rome access on a device. |
+| Live access | The switch on a device that enables or disables the device connection for one capability. |
 
 ## Constraints
 
@@ -46,6 +55,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
 5. **It reports what the platform said and decides nothing from it, when an account connects as when a message arrives.** The text is what the sender wrote, with nothing added. It reports every message the platform delivered and leaves none out. Not yet true for Feishu messages with only media and no text, and for Discord system notices. It names an account by the platform's id, and who the account belongs to is for Rome to work out. A message that is only mentions and a command, such as `/stop`, reports the bare command as its text, with the mentions kept in `mentions`: that is reporting, not deciding. Partly checked: `reports-facts.test.ts` bans the addressing and bot fields. The rest is checked by review.
+6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own. Not yet true: the dashboard works out the state from grants and other facts.
 
 ## What it uses
 
@@ -59,12 +69,17 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 ### Chosen
 
-- **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Working or broken is always about that one grant.
+- **A connection has one grant.** The grant is the credential that the connection relies on, such as a bot token, a Feishu app's id and secret, or an OAuth sign-in. Broken is always about that one grant.
+- **Needs setup is about settings, and broken about the grant.** The two never hold together: while the platform refuses the grant, Rome cannot read the settings. Each kind reads its settings from the platform when the connection starts and again from time to time, and reports them as the platform says.
+- **A state names one step.** Working needs none, needs setup needs the named settings changed, and broken needs a reconnect. A disabled connection needs enabling, if the guardian wants it.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
 - **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 
 ### Decided against
 
+- **A state for an error that passes by itself, such as a poll that keeps failing.** It asks nothing of the guardian, so the connection stays working while Rome tries again. Once a person has to act, it needs setup or is broken.
+- **A state for a kind that this Rome cannot offer.** That is about whether a kind can be connected here, and no connection exists yet.
+- **Disabled as a state.** It is the guardian's choice, not a fault, so a disabled connection never shows as one that needs fixing.
 - **The dashboard chat as a connection.** It reaches no external account and no access was given for it, so there is nothing to reconnect or disconnect.
 - **A sign-in to Rome as a connection.** A guardian who disconnects an account expects to keep signing in, and a sign-in gives Rome no access that the guardian asked it to hold.
 - **A connection working out whom a message addresses.** Each connection did it its own way, and one message heard by two of Rome's accounts carried one answer for both.
