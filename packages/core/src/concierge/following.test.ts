@@ -622,6 +622,8 @@ describe("follow", () => {
     const again = await s.following().follow({ source: "gmail" });
     expect(again.state).toBe("active");
     expect(again.reason).toBeUndefined();
+    // The task list that write starts reads it delivered too.
+    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
 
     // A source that is not ready says why itself; the follow adds nothing.
     options.gmailStatus = "error";

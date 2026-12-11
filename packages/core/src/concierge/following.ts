@@ -1248,6 +1248,18 @@ export function startConciergeFollowing(
         }
       : source;
 
+  /**
+   * Marks these kinds of a source subscribed in the sources read last, so the
+   * task list read that a follow's write starts shows them delivered.
+   */
+  const armCached = (source: WatchSource, kinds: string[]) => {
+    if (!sourcesCache || kinds.length === 0) return;
+    sourcesCache = {
+      ...sourcesCache,
+      watch: sourcesCache.watch.map((s) => (s.source === source.source ? withArmed(s, kinds) : s)),
+    };
+  };
+
   /** Applies a change to a follow record, checked against its source. */
   const applyChange = (
     source: WatchSource,
@@ -1422,6 +1434,7 @@ export function startConciergeFollowing(
       // Check first, so a refusal (no admin rights for a webhook) leaves nothing behind.
       await ensure(source.provider, next, true);
       await ensure(source.provider, next, false);
+      armCached(source, next.kinds);
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({
         ...stored,
@@ -1449,6 +1462,7 @@ export function startConciergeFollowing(
       const added = next.kinds.filter((k) => !existing.kinds.includes(k));
       if (added.length > 0 && source.status === "ready") {
         await ensure(source.provider, { ...next, kinds: added }, false);
+        armCached(source, added);
       }
       await syncRoutines(source, next, [...othersOn(stored, source.source, target, owner), next]);
       await writeStored({
