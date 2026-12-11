@@ -609,7 +609,9 @@ export function startConciergeFollowing(
     }
     const previous = sourcesCache;
     sourcesCache = { at: now(), services, watch };
-    void tellIfFollowsChanged(previous, sourcesCache);
+    void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
+      log.warn("follow change check failed", { error: messageOf(error) }),
+    );
     return sourcesCache;
   };
   /**

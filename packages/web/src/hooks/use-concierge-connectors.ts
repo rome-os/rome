@@ -1,4 +1,4 @@
-import { type QueryClient, useQuery } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import type { ConciergeConnectorDto, ConciergeConnectorsResponse } from "@rome/api-types/concierge";
 import { fetchJson } from "@/lib/fetch-json";
 
@@ -18,11 +18,6 @@ export const conciergeConnectorsQuery = {
   staleTime: CONCIERGE_CONNECTORS_STALE_MS,
   refetchOnWindowFocus: false,
 } as const;
-
-/** The Concierge's connector list, one cached read shared by every caller. */
-export function useConciergeConnectors() {
-  return useQuery(conciergeConnectorsQuery);
-}
 
 export function refreshConciergeConnectors(client: QueryClient) {
   return client.invalidateQueries({ queryKey: CONCIERGE_CONNECTORS_QUERY_KEY });
