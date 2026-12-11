@@ -98,6 +98,13 @@ function connectionState(states: GrantState[]): ApiConnection["state"] {
 }
 
 /** One mock ConnectionView row. Grants map name → state (+ optional display). */
+/** What core would answer for a fixture with nothing to say beyond its state. */
+function fixtureStatus(state: ApiConnection["state"]): ApiConnection["status"] {
+  if (state === "working") return { state: "working" };
+  if (state === "broken") return { state: "broken", reason: "access-refused" };
+  return null;
+}
+
 function apiConnection(
   service: string,
   grants: Record<string, { state: GrantState; display?: Partial<GrantDisplay> }>,
@@ -122,6 +129,7 @@ function apiConnection(
     kindLabel: KIND_LABELS[service] ?? service,
     label: service,
     state: connectionState(Object.values(grantStates)),
+    status: fixtureStatus(connectionState(Object.values(grantStates))),
     grants: grantStates,
     display,
     // Capability statuses don't drive the card presentation (copy is

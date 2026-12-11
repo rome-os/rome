@@ -125,7 +125,31 @@ export interface ApiConnection extends ConnectionAccountFields {
   chatRuleDefaults?: ChatSettings | null;
   /** Rome's GitHub App only. Absent for every other kind. */
   install?: GithubAppInstall;
+  /** How the connection stands and the step that fixes it, as core answers
+   *  it. Null for a placeholder, and for a connection a disconnect kept with
+   *  no access. */
+  status: ApiConnectionStatus | null;
 }
+
+/** One setting on the platform that stops some or all of what a connection
+ *  does. `id` names it, such as `github-app.install`, so the dashboard can
+ *  word it; `text` is core's English wording. */
+export interface NeededSetting {
+  id: string;
+  params: Record<string, string>;
+  text: string;
+  /** Where the guardian changes it, or null when the platform names no page. */
+  url: string | null;
+}
+
+/** Why only reconnecting fixes a broken connection. */
+export type BrokenReason = "access-refused" | "account-unknown";
+
+/** Core's answer to how a connection stands (docs/design/connections.md). */
+export type ApiConnectionStatus =
+  | { state: "working" }
+  | { state: "needs-setup"; settings: NeededSetting[] }
+  | { state: "broken"; reason: BrokenReason };
 
 /**
  * Returns how long until the connections are read again: sooner while a
