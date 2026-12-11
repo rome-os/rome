@@ -457,37 +457,35 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {shownAvailable.length > 0 || showMore ? (
+            {shownAvailable.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
                 <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
                 </h3>
-                {shownAvailable.length > 0 ? (
+                <ListCollection className={TILE_GRID}>
+                  {shownAvailable.map(renderTile)}
+                </ListCollection>
+              </section>
+            ) : null}
+            {showMore ? (
+              <MoreServices
+                // A search shows its matches, so it has nothing to open.
+                open={needle !== "" || moreOpen}
+                onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
+              >
+                {cardSlot(
+                  "composio",
+                  <ComposioAccountBanner
+                    signedIn={composioSignedIn}
+                    onOpen={() => select("composio")}
+                  />,
+                )}
+                {shownAvailableServices.length > 0 ? (
                   <ListCollection className={TILE_GRID}>
-                    {shownAvailable.map(renderTile)}
+                    {shownAvailableServices.map(renderServiceTile)}
                   </ListCollection>
                 ) : null}
-                {showMore ? (
-                  <MoreServices
-                    // A search shows its matches, so it has nothing to open.
-                    open={needle !== "" || moreOpen}
-                    onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
-                  >
-                    {cardSlot(
-                      "composio",
-                      <ComposioAccountBanner
-                        signedIn={composioSignedIn}
-                        onOpen={() => select("composio")}
-                      />,
-                    )}
-                    {shownAvailableServices.length > 0 ? (
-                      <ListCollection className={TILE_GRID}>
-                        {shownAvailableServices.map(renderServiceTile)}
-                      </ListCollection>
-                    ) : null}
-                  </MoreServices>
-                ) : null}
-              </section>
+              </MoreServices>
             ) : null}
           </div>
         )}
@@ -519,9 +517,9 @@ export function ConnectionsSection({
   );
 }
 
-/** The services Rome reaches through Composio, under a row that opens and
- *  closes them. Without `onToggle` the row is a plain heading and the group
- *  stays as `open` says. */
+/** The services Rome reaches through Composio, as one more list under a
+ *  heading that opens and closes it. Without `onToggle` the heading is plain
+ *  and the list stays as `open` says. */
 function MoreServices({
   open,
   onToggle,
@@ -532,40 +530,38 @@ function MoreServices({
   children: ReactNode;
 }) {
   const { t } = useTranslation("settings");
+  const headingId = useId();
   const panelId = useId();
   const label = t("connections.composioServices.more");
   return (
-    // Set apart from Rome's own tiles above, as one list from the next.
-    <div className="mt-3 flex flex-col gap-2">
-      {onToggle ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          align="between"
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={onToggle}
-          // Lined up with the tiles, with no fill: the row reads as a heading
-          // that opens, and open is not a selected state.
-          className="w-full px-0 text-muted-foreground hover:bg-transparent hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground dark:hover:bg-transparent"
-        >
-          {label}
-          <ChevronDown
-            data-icon="inline-end"
-            className={open ? "rotate-180 transition-transform" : "transition-transform"}
-            aria-hidden
-          />
-        </Button>
-      ) : (
-        <h4 className="text-ui text-muted-foreground">{label}</h4>
-      )}
+    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
+      <h3 id={headingId} className="text-section text-foreground">
+        {onToggle ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            onClick={onToggle}
+            className="inline-flex items-center gap-1 rounded-sm hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {label}
+            <ChevronDown
+              className={
+                open ? "size-4 rotate-180 transition-transform" : "size-4 transition-transform"
+              }
+              aria-hidden
+            />
+          </button>
+        ) : (
+          label
+        )}
+      </h3>
       {open ? (
         <div id={panelId} className="flex flex-col gap-2">
           {children}
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }
 

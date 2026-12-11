@@ -168,6 +168,7 @@ const goBack = () =>
 const attentionList = () => screen.getByRole("region", { name: "Needs attention" });
 const connectedList = () => screen.getByRole("region", { name: /^Connected/ });
 const addList = () => screen.getByRole("region", { name: "Add a connection" });
+const moreList = () => screen.getByRole("region", { name: "More services" });
 /** The tile under Add a connection whose Connect names `label`. */
 const addTile = (label: string) =>
   within(addList())
@@ -669,16 +670,16 @@ describe("ConnectionsSection — Composio account", () => {
     await openMoreServices();
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
     expect(
-      within(addList()).getByText("These connect through Composio. Sign in first."),
+      within(moreList()).getByText("These connect through Composio. Sign in first."),
     ).toBeTruthy();
-    expect(within(addList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
   it("keeps the signed-out Composio sign-in when a search names Composio", async () => {
     renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
     const input = await screen.findByLabelText("Search connections");
     fireEvent.change(input, { target: { value: "composio" } });
-    expect(within(addList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByText(/No service matches/)).toBeNull();
     fireEvent.change(input, { target: { value: "telegram" } });
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
@@ -690,9 +691,9 @@ describe("ConnectionsSection — Composio account", () => {
     expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
     expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
     expect(
-      within(addList()).getByText("These connect through your Composio account."),
+      within(moreList()).getByText("These connect through your Composio account."),
     ).toBeTruthy();
-    fireEvent.click(within(addList()).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(moreList()).getByRole("button", { name: "Manage" }));
     // Connected card: the ✓ enablement bullet and a Disconnect action, no ceremony.
     expect(
       screen.getByText("Act through the third-party apps you connect via Composio"),
@@ -925,7 +926,7 @@ describe("ConnectionsSection — Composio services", () => {
     view.rerender(tree({ composio: signedIn() }));
     release();
     await screen.findByRole("button", { name: row });
-    const region = list === "connected" ? connectedList() : addList();
+    const region = list === "connected" ? connectedList() : moreList();
     expect(within(region).getByRole("button", { name: row })).toBeTruthy();
   });
 
@@ -982,16 +983,16 @@ describe("ConnectionsSection — Composio services", () => {
     expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
   });
 
-  it("lists connected Composio services under Connected and the rest under Add", async () => {
+  it("lists connected Composio services under Connected and the rest under More services", async () => {
     renderSection([oauth("github", "authorized")], signedIn());
     await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
-    expect(namesIn(addList())).toEqual(["Connect Linear"]);
+    expect(namesIn(moreList())).toEqual(["Connect Linear"]);
     const gmail = within(connectedList()).getByRole("button", { name: "Open Gmail" });
     expect(within(gmail).getByText("Working")).toBeTruthy();
     expect(within(gmail).queryByText("Reads and sends your email.")).toBeNull();
     expect(
-      within(addList()).getByRole("button", { name: "Connect Linear" }).getAttribute("title"),
+      within(moreList()).getByRole("button", { name: "Connect Linear" }).getAttribute("title"),
     ).toBe("Tracks issues and projects.");
     fireEvent.click(gmail);
     expect(
@@ -1077,12 +1078,12 @@ describe("ConnectionsSection — Composio services", () => {
     ).toBeTruthy();
   });
 
-  it("offers the rest under Add, and starts a connect in a new tab", async () => {
+  it("offers the rest under More services, and starts a connect in a new tab", async () => {
     const open = rs.spyOn(window, "open").mockReturnValue(null);
     renderSection([oauth("github", "authorized")], signedIn());
     await openMoreServices();
     await screen.findByRole("button", { name: "Connect Linear" });
-    const group = addList();
+    const group = moreList();
     expect(within(group).getByText("These connect through your Composio account.")).toBeTruthy();
     expect(within(group).queryByRole("button", { name: "Sign in" })).toBeNull();
     fireEvent.click(within(group).getByRole("button", { name: "Connect Linear" }));
@@ -1099,7 +1100,7 @@ describe("ConnectionsSection — Composio services", () => {
   it("asks for a Composio sign-in first, and lists no connected services while signed out", async () => {
     renderSection([oauth("github", "authorized")], signedOut());
     await openMoreServices();
-    const group = addList();
+    const group = moreList();
     expect(within(group).getByText("These connect through Composio. Sign in first.")).toBeTruthy();
     // Signed out, a service only shows its name: the sign-in is the one action.
     expect(await within(group).findByText("Gmail")).toBeTruthy();
@@ -1122,7 +1123,7 @@ describe("ConnectionsSection — Composio services", () => {
     fireEvent.click(more);
     expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "lin" } });
-    expect(within(addList()).getByRole("button", { name: "Connect Linear" })).toBeTruthy();
+    expect(within(moreList()).getByRole("button", { name: "Connect Linear" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
   });
 
