@@ -750,6 +750,22 @@ describe("ConnectionDetailBody — accounts", () => {
     expect(onRefresh).toHaveBeenCalled();
   });
 
+  it("offers a new account Connect alone when the account it is added beside is broken", async () => {
+    mockNewAccountSetup();
+    const broken = feishu({
+      grants: { app: "degraded" },
+      state: "broken",
+      status: { state: "broken", reason: "access-refused" },
+    });
+    renderAccountBody(cardFor([broken], "feishu"), { onOpenAccount: rs.fn() });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add another account" }));
+
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: /Reconnect/ })).toHaveLength(1);
+  });
+
   it("closes the new account's connect flow on Cancel", async () => {
     mockNewAccountSetup();
     renderAccountBody(cardFor([feishu()], "feishu"), { onOpenAccount: rs.fn() });
