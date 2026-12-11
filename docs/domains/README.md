@@ -108,3 +108,4 @@ Diffs still owed to the model, each a change of its own:
 - The channel record goes.
 - Email and WhatsApp accounts lose Rome's reach at disconnect like every other, and connecting again reaches the same connected account.
 - Messages, participants and apps name an account by platform and the platform's own id, never by a channel name.
+- Connections answers working, needs setup or broken for each connection, and the dashboard shows it as given. Today the dashboard works out the state from grants and other facts, and a device connection is working, off or broken.
