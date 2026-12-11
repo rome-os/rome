@@ -39,6 +39,7 @@ import {
   type ConnectionSlot,
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
+import { statusOfState } from "@/test/connection-state";
 import { KIND_LABELS } from "@/test/kind-labels";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
@@ -97,13 +98,6 @@ function connectionState(states: GrantState[]): ApiConnection["state"] {
   return states.every((state) => state === "authorized") ? "working" : null;
 }
 
-/** What core would answer for a fixture with nothing to say beyond its state. */
-function fixtureStatus(state: ApiConnection["state"]): ApiConnection["status"] {
-  if (state === "working") return { state: "working" };
-  if (state === "broken") return { state: "broken", reason: "access-refused" };
-  return null;
-}
-
 /** One mock ConnectionView row. Grants map name → state (+ optional display). */
 function apiConnection(
   service: string,
@@ -129,7 +123,7 @@ function apiConnection(
     kindLabel: KIND_LABELS[service] ?? service,
     label: service,
     state: connectionState(Object.values(grantStates)),
-    status: fixtureStatus(connectionState(Object.values(grantStates))),
+    status: statusOfState(connectionState(Object.values(grantStates))),
     grants: grantStates,
     display,
     // Capability statuses don't drive the card presentation (copy is
