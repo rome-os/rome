@@ -1,13 +1,13 @@
 import { Measure, Section } from "@rome-os/ui/page";
 import { ListCollection } from "@rome-os/ui/layout-list";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { ChevronDown, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import {
+  ComposioAccountBanner,
   ComposioServicePane,
   ComposioServiceRowButton,
-  ComposioSignInBanner,
   useComposioConnect,
   useComposioServices,
 } from "@/components/connections/composio-services";
@@ -57,14 +57,18 @@ export const COMPOSIO_WAIT_MS = 3_000;
  *
  * Needs attention and Connected list every service that gives Rome access,
  * Rome's own and Composio's, split by whether it needs the guardian; each card
- * shows its status and opens its
- * detail as a pane in place of the grids. Add lists the rest; each card
- * connects in place (`TileConnect`), and a Composio service starts its
- * authorization in a new tab. Composio services need the Composio account first, so while it is
- * signed out the Add grid leads with its sign-in and those cards stay disabled.
+ * shows its status and opens its detail as a pane in place of the grids.
  *
- * Search matches names in both lists, and also what an unconnected service
- * does, which its detail states.
+ * Add lists the rest of Rome's own services, each connecting in place
+ * (`TileConnect`). The services Rome reaches through Composio sit below them
+ * in More services, closed until the guardian opens it. It leads with the
+ * Composio account they all connect through: its sign-in while signed out,
+ * when the tiles only name the services, else a way to open the account.
+ * A Composio service then starts its authorization in a new tab.
+ *
+ * Search matches names in every list, and also what an unconnected service
+ * does, which its detail states. A search shows its matches in More services
+ * whether or not the guardian opened it.
  */
 export function ConnectionsSection({
   connections,
@@ -149,7 +153,9 @@ export function ConnectionsSection({
   const matchesService = (row: ComposioServiceRow, withScope: boolean) =>
     !needle || `${row.name} ${withScope ? row.scope : ""}`.toLocaleLowerCase().includes(needle);
 
-  const connectedCards = cards.filter(isConnectedCard);
+  // The Composio account is not a service Rome reaches, so it leads More
+  // services instead of taking a card of its own.
+  const connectedCards = cards.filter((card) => isConnectedCard(card) && card.kind !== "composio");
   const connectedServices = composioServices.rows.connected;
   const workingCards = connectedCards.filter((card) => !needsAttention(card));
   const workingServices = connectedServices.filter((row) => !row.needsAttention);
@@ -161,7 +167,6 @@ export function ConnectionsSection({
     ...workingCards.filter((card) => matches(card, false)),
     ...workingServices.filter((row) => matchesService(row, false)),
   ];
-  // Signed out, the Composio sign-in stands in for the Composio account tile.
   const shownAvailable = cards.filter(
     (card) =>
       !isConnectedCard(card) && card.kind !== "composio" && isOffered(card) && matches(card, true),
@@ -169,18 +174,18 @@ export function ConnectionsSection({
   const shownAvailableServices = composioServices.rows.available.filter((row) =>
     matchesService(row, true),
   );
-  // The sign-in shows with the Composio services it unlocks, and on its own
-  // for a search that names Composio.
+  // More services shows wherever Composio is installed, and during a search
+  // only for a match: a service in it, or Composio itself.
   const composioCard = cards.find((card) => card.kind === "composio");
-  const showComposioSignIn =
+  const showMore =
     composioInstalled &&
-    !composioSignedIn &&
     (!needle ||
       shownAvailableServices.length > 0 ||
       (composioCard !== undefined && matches(composioCard, false)));
+  const [moreOpen, setMoreOpen] = useState(false);
   const nothingMatches =
     needle !== "" &&
-    !showComposioSignIn &&
+    !showMore &&
     shownAttention.length === 0 &&
     shownConnected.length === 0 &&
     shownAvailable.length === 0 &&
@@ -453,36 +458,36 @@ export function ConnectionsSection({
                 </ListCollection>
               </section>
             ) : null}
-            {shownAvailable.length > 0 ||
-            shownAvailableServices.length > 0 ||
-            showComposioSignIn ? (
+            {shownAvailable.length > 0 || showMore ? (
               <section className="flex flex-col gap-2" aria-labelledby="add-heading">
                 <h3 id="add-heading" className="text-section text-foreground">
                   {t("connections.sections.add")}
                 </h3>
-                {/* Composio services need the Composio account. Signed out, its
-                  sign-in leads the tiles it unlocks, in a grid of their own;
-                  signed in, every tile shares one grid. */}
-                {showComposioSignIn ? (
-                  <>
-                    {shownAvailable.length > 0 ? (
-                      <ListCollection className={TILE_GRID}>
-                        {shownAvailable.map(renderTile)}
-                      </ListCollection>
-                    ) : null}
-                    <ComposioSignInBanner onSignIn={() => select("composio")} />
+                {shownAvailable.length > 0 ? (
+                  <ListCollection className={TILE_GRID}>
+                    {shownAvailable.map(renderTile)}
+                  </ListCollection>
+                ) : null}
+                {showMore ? (
+                  <MoreServices
+                    // A search shows its matches, so it has nothing to open.
+                    open={needle !== "" || moreOpen}
+                    onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
+                  >
+                    {cardSlot(
+                      "composio",
+                      <ComposioAccountBanner
+                        signedIn={composioSignedIn}
+                        onOpen={() => select("composio")}
+                      />,
+                    )}
                     {shownAvailableServices.length > 0 ? (
                       <ListCollection className={TILE_GRID}>
                         {shownAvailableServices.map(renderServiceTile)}
                       </ListCollection>
                     ) : null}
-                  </>
-                ) : (
-                  <ListCollection className={TILE_GRID}>
-                    {shownAvailable.map(renderTile)}
-                    {shownAvailableServices.map(renderServiceTile)}
-                  </ListCollection>
-                )}
+                  </MoreServices>
+                ) : null}
               </section>
             ) : null}
           </div>
@@ -512,6 +517,54 @@ export function ConnectionsSection({
         ) : null}
       </Section>
     </Measure>
+  );
+}
+
+/** The services Rome reaches through Composio, at the end of the Add list
+ *  behind a button that shows and hides them. Without `onToggle` there is no
+ *  button and the services stay as `open` says. */
+function MoreServices({
+  open,
+  onToggle,
+  children,
+}: {
+  open: boolean;
+  onToggle?: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("settings");
+  const panelId = useId();
+  return (
+    <>
+      {open ? (
+        <div
+          id={panelId}
+          role="region"
+          aria-label={t("connections.composioServices.more")}
+          className="flex flex-col gap-2"
+        >
+          {children}
+        </div>
+      ) : null}
+      {onToggle ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={onToggle}
+          className="self-start text-muted-foreground"
+        >
+          {t(open ? "connections.composioServices.fewer" : "connections.composioServices.more")}
+          <ChevronDown
+            data-icon="inline-end"
+            className={open ? "rotate-180 transition-transform" : "transition-transform"}
+            aria-hidden
+          />
+        </Button>
+      ) : null}
+    </>
   );
 }
 

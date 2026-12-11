@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   COOKIE_NAME,
+  VISITOR_COOKIE_NAME,
   createGuardianSession,
   issueGuardianSession,
   shouldSecureCookie,
@@ -526,7 +527,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     if (deps.dashboardAccessState.hasCloudEmailAccess()) {
       // Ends where the guardian's sign-in does, so the page the member was
       // sent to sign in from opens next (useCloudLoginReturn).
-      const authorizeUrl = beginDashboardVisitorFlow(successRedirect());
+      const authorizeUrl = beginDashboardVisitorFlow(c, successRedirect());
       if (authorizeUrl) {
         log.info("cloud login not-owner; dispatching to dashboard admin flow");
         return c.redirect(authorizeUrl);
@@ -695,6 +696,12 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       return c.redirect(conciergePath ?? SUCCESS_PATH);
     }
     issueGuardianSession(c, identity.accountId);
+    // A member who switches to the guardian's account leaves no member session behind.
+    deleteCookie(c, VISITOR_COOKIE_NAME, {
+      path: "/",
+      secure: shouldSecureCookie(c.req.raw),
+      sameSite: "Lax",
+    });
     deps.loginUsage.recordLogin("rome_cloud");
     log.info("cloud login signed in", { accountId: identity.accountId });
     return c.redirect(successRedirect());

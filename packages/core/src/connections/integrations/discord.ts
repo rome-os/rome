@@ -242,7 +242,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
 
   return {
     connectionKind: "discord",
-    label: "Discord",
+    label: "Discord (legacy)",
+    // Rome's Discord app took its place.
+    deprecated: true,
     severalAccounts: true,
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,

@@ -6,6 +6,10 @@ export type DashboardIdentity =
       /** Human-facing guardian name. Callers must not fall back to `userId` when it is null. */
       displayName: string | null;
       avatarUrl: string | null;
+      /** The Rome Cloud email the seat signs in with, or null on a password-only seat. */
+      email?: string | null;
+      /** Rome Cloud can sign another account in over this session. */
+      canSwitchAccount?: boolean;
     }
   | {
       kind: "visitor";
@@ -14,5 +18,7 @@ export type DashboardIdentity =
       /** The name of the person who holds `email`, or null when they have none. */
       displayName: string | null;
       avatarUrl: string | null;
+      /** Rome Cloud can sign another account in over this session. */
+      canSwitchAccount?: boolean;
     }
   | { kind: "anonymous" };

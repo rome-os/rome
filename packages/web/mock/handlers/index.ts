@@ -141,6 +141,8 @@ const identity: DashboardIdentity = {
   userId: "mock-guardian",
   displayName: "Rome Demo",
   avatarUrl: null,
+  email: "demo@example.com",
+  canSwitchAccount: true,
 };
 
 const skills: SkillSummary[] = [

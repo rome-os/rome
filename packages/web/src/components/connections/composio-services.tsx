@@ -204,6 +204,20 @@ export function ComposioServiceRowButton({
   variant?: "row" | "tile";
 }) {
   const { t } = useTranslation("settings");
+  // Signed out of Composio, a tile only names the service: the sign-in above
+  // the tiles is the one thing to do.
+  if (variant === "tile" && disabled) {
+    return (
+      <div
+        // What the service does, which a search also matches.
+        title={row.scope || undefined}
+        className="flex w-full items-center gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 text-left"
+      >
+        <ComposioServiceBadge glyph={row.glyph} />
+        <span className="truncate text-ui text-foreground">{row.name}</span>
+      </div>
+    );
+  }
   if (variant === "tile") {
     return (
       <Button
@@ -253,15 +267,30 @@ export function ComposioServiceRowButton({
   );
 }
 
-/** Above the Composio group while signed out: every service there needs a
- *  Composio sign-in first. */
-export function ComposioSignInBanner({ onSignIn }: { onSignIn: () => void }) {
+/** Leads the open More services group: the Composio account every service
+ *  in it connects through. Signed out, it offers the sign-in; signed in, it
+ *  opens the account. */
+export function ComposioAccountBanner({
+  signedIn,
+  onOpen,
+}: {
+  signedIn: boolean;
+  onOpen: () => void;
+}) {
   const { t } = useTranslation("settings");
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-8 border border-border bg-surface-muted px-4 py-3 text-ui">
-      <span>{t("connections.composioServices.signInBanner")}</span>
-      <Button type="button" size="sm" onClick={onSignIn}>
-        {t("connections.composioServices.signIn")}
+      <span>
+        {t(
+          signedIn
+            ? "connections.composioServices.connectedVia"
+            : "connections.composioServices.signInBanner",
+        )}
+      </span>
+      <Button type="button" size="sm" variant={signedIn ? "outline" : "default"} onClick={onOpen}>
+        {t(
+          signedIn ? "connections.composioServices.manage" : "connections.composioServices.signIn",
+        )}
       </Button>
     </div>
   );

@@ -308,6 +308,23 @@ describe("GET /connections", () => {
     });
   });
 
+  it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const telegram = makePasteTalkWithProfile();
+    registry.register({ ...telegram.descriptor, deprecated: true, severalAccounts: true });
+    registry.register({ ...makeBotAll().descriptor, deprecated: true });
+    const tg = await registry.connect("fake-telegram", "Telegram");
+
+    const res = await makeApp(registry).request("/connections");
+    const { connections } = await res.json();
+
+    expect(
+      connections.map((c: { service: string; id: string | null }) => [c.service, c.id]),
+    ).toEqual([["fake-telegram", tg.id]]);
+    // Nor another account of it.
+    expect(connections[0].severalAccounts).toBe(false);
+  });
+
   it("offers OAuth placeholders only for host-enabled providers", async () => {
     const prev = process.env.SHOW_GOOGLE_OAUTH;
     delete process.env.SHOW_GOOGLE_OAUTH;

@@ -577,6 +577,18 @@ describe("another account", () => {
     expect(registry.find("fake-telegram")).toHaveLength(1);
   });
 
+  it("refuses a new account of a deprecated kind before the guardian gives anything", async () => {
+    const { app, registry } = severalAccountsHarness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const descriptor = registry.getDescriptor("fake-telegram");
+    if (descriptor) descriptor.deprecated = true;
+
+    const { res } = await start(app, "fake-telegram", { another: true });
+    expect(res.status).toBe(409);
+    expect(registry.find("fake-telegram")).toHaveLength(1);
+  });
+
   it("refuses another account of a service that does not offer several", async () => {
     const { app, registry } = harness();
     const { res } = await start(app, "fake-telegram", { another: true });

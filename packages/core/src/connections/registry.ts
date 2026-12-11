@@ -519,6 +519,11 @@ export class ConnectionRegistry {
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
     }
+    if (minting && registered?.descriptor.deprecated) {
+      throw new Error(
+        `${registered.descriptor.label ?? connectionKind} is deprecated, so Rome connects no new one.`,
+      );
+    }
 
     const id = conn?.id ?? crypto.randomUUID();
     if (registered && account) {
