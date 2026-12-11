@@ -90,6 +90,7 @@ const OAUTH_CLIENT_ID = "rome-instance";
 const ANY_ACCOUNT_SCOPE = "rome:any_account";
 const DISCOVERY_TTL_MS = 10 * 60_000;
 const DISCOVERY_TIMEOUT_MS = 3_000;
+const DISCOVERY_RETRY_MS = 60_000;
 
 // Every callback outcome redirects to one of these constant internal paths —
 // never anything derived from the request — so the callback can't be turned into
@@ -340,7 +341,9 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
 
       // The phone carries no guardian session, so it links a seat only where
       // Rome Cloud has already checked the owner.
-      if (await seatRefuses(identity.accountId, "native", cloudCheckedOwner(entry.redirectUri))) {
+      // The native request never asks for any account, so on the hosted origin
+      // Rome Cloud hands a code to the owner only.
+      if (await seatRefuses(identity.accountId, "native", hostedRedirect(entry.redirectUri))) {
         return c.json({ error: "not_owner" }, 403);
       }
       const guardian = await getGuardianAuthState(deps.db);
@@ -463,18 +466,17 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       // Checked before a vanilla box persists the instance token, so a refused
       // account never links the box either.
       // A code that may name any account says nothing about who owns a hosted
-      // box, so there only Rome Cloud's own word makes or links the seat.
+      // box, so there only Rome Cloud's own word makes or links the seat. Its
+      // word that the account is not the owner counts on any hosted sign-in.
+      // Without either, Rome Cloud hands a code at the hosted origin to the
+      // owner only, and that owner's sign-in repairs a seat with no account.
       const hosted = hostedRedirect(entry.redirectUri);
-      const ownerOnly = entry.anyAccount && hosted;
+      const ownerOnly = hosted && (entry.anyAccount || identity.romeOwner === false);
+      const owner = identity.romeOwner === true;
       const mayLink = ownerOnly
-        ? identity.romeOwner
+        ? owner
         : hosted || (await resolveGuardianSession(c, deps.db)) !== null;
-      const refusal = await seatRefuses(
-        accountId,
-        "browser",
-        mayLink,
-        !ownerOnly || identity.romeOwner,
-      );
+      const refusal = await seatRefuses(accountId, "browser", mayLink, !ownerOnly || owner);
       // A seat with no account is linked by its guardian signing in with the
       // password first. An invited member still goes on to the visitor flow.
       const member = accountEmail && deps.dashboardAccessState.isCloudEmailAllowed(accountEmail);
@@ -484,6 +486,9 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
           const signedIn = await signInMember(c, identity, tokens);
           if (signedIn) return signedIn;
         }
+        // Already known to be neither the guardian nor a member, so a second
+        // trip could only refuse them again.
+        if (entry.anyAccount && !member) return c.redirect(errorRedirect("not_owner"));
         return notOwnerRedirect(c);
       }
 
@@ -555,14 +560,6 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     return guardian.accountId === null ? "link_required" : "not_owner";
   }
 
-  // Rome Cloud issues a code for its hosted `https://<slug>.<PANTHEON_DOMAIN>`
-  // origin only to the instance's owner, so a code delivered there names the
-  // owner. A hosted seat with no account (an old release, or provisioning) is
-  // repaired by that owner's sign-in.
-  function cloudCheckedOwner(redirectUri: string): boolean {
-    return hostedRedirect(redirectUri);
-  }
-
   /** Whether the code comes back to this box's hosted origin. */
   function hostedRedirect(redirectUri: string): boolean {
     const slug = resolveInstanceSlug();
@@ -571,8 +568,8 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
   }
 
   // Whether Rome Cloud lists the any-account scope. Kept for a while per
-  // origin. A failed lookup answers no and is asked again next time, so the
-  // sign-in goes on as it did before the scope existed.
+  // origin. A failed lookup answers no and is asked again within a minute, so
+  // the sign-in goes on as it did before the scope existed.
   const anyAccountListed = new Map<string, { listed: boolean; expiresAt: number }>();
   async function listsAnyAccountScope(origin: string): Promise<boolean> {
     const known = anyAccountListed.get(origin);
@@ -581,7 +578,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       const response = await fetchImpl(new URL("/.well-known/openid-configuration", origin), {
         signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
       });
-      if (!response.ok) return false;
+      if (!response.ok) return notListed(origin);
       const meta = (await response.json()) as { scopes_supported?: unknown };
       const listed =
         Array.isArray(meta.scopes_supported) && meta.scopes_supported.includes(ANY_ACCOUNT_SCOPE);
@@ -591,8 +588,15 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       log.warn("could not read Rome Cloud's supported scopes", {
         error: err instanceof Error ? err.message : String(err),
       });
-      return false;
+      return notListed(origin);
     }
+  }
+
+  // Remembered briefly, so a Rome Cloud that is slow or serves no discovery
+  // document does not hold up every sign-in.
+  function notListed(origin: string): false {
+    anyAccountListed.set(origin, { listed: false, expiresAt: Date.now() + DISCOVERY_RETRY_MS });
+    return false;
   }
 
   const visitorProfiles = new VisitorProfilesRepository(deps.db);
@@ -687,8 +691,9 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     avatarUrl?: string;
     /** The `name` claim, when Rome Cloud sends one. */
     name?: string;
-    /** Rome Cloud says this account owns the hosted instance the code went to. */
-    romeOwner: boolean;
+    /** Rome Cloud's word on whether this account owns the hosted instance the
+     *  code went to. Null when it says nothing. */
+    romeOwner: boolean | null;
   }
 
   async function verifyCloudIdentity(
@@ -711,7 +716,8 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         email: verified.email,
         avatarUrl: verified.picture,
         name: typeof name === "string" && name.trim() ? name.trim() : undefined,
-        romeOwner: verified.payload.rome_owner === true,
+        romeOwner:
+          typeof verified.payload.rome_owner === "boolean" ? verified.payload.rome_owner : null,
       };
     } catch (err) {
       log.warn("id_token verification failed; failing closed", {

@@ -1429,16 +1429,52 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
   it("refuses an account that is neither the guardian nor a member", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "stranger@example.com" }));
+    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "stranger@example.com" }), {
+      members: ["invitee@example.com"],
+    });
 
+    // No second trip to Rome Cloud, though the Rome has members.
     expect(res.headers.get("location")).toBe("/login?cloud=error&reason=not_owner");
     expect(sessionUserId(res)).toBeNull();
+  });
+
+  it("asks a Rome Cloud that failed the lookup again only after a while", async () => {
+    setInstanceTokenInMemory("romeinst_existing");
+    let lookups = 0;
+    const fetchImpl = (async (input: URL | RequestInfo) => {
+      if (String(input).endsWith("/.well-known/openid-configuration")) lookups += 1;
+      return new Response("down", { status: 503 });
+    }) as typeof fetch;
+    const app = await buildRoute({ fetchImpl });
+
+    expect((await start(app)).scope).toBe("openid");
+    expect((await start(app)).scope).toBe("openid");
+    expect(lookups).toBe(1);
   });
 
   describe("on a hosted box", () => {
     beforeEach(() => {
       hostAt("acme", "romeos.test");
       setInstanceTokenInMemory("romeinst_existing");
+    });
+
+    it("makes no seat on Rome Cloud's word against the account, also when the scope was not sent", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner: false });
+      const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) =>
+        String(input).endsWith("/.well-known/openid-configuration")
+          ? new Response("down", { status: 503 })
+          : romeCloud.fetch(input, init)) as typeof fetch;
+      const app = await buildRoute({ fetchImpl });
+      const { state, nonce, scope } = await start(app);
+      expect(scope).toBe("openid");
+      romeCloud.setNonce(nonce);
+      const res = await callback(
+        app,
+        `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`,
+      );
+
+      expect(sessionUserId(res)).toBeNull();
+      expect(testDb.db.select().from(guardianAuth).all()).toHaveLength(0);
     });
 
     it.each([
