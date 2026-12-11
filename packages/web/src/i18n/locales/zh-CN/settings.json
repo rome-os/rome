@@ -181,6 +181,8 @@
       "noAgentTitle": "无智能体",
       "agentNone": "Rome 不监听此账号",
       "open": "打开 {{name}}",
+      "finishSetup": "完成设置",
+      "finishSetupOf": "完成设置 {{name}}",
       "openShort": "打开",
       "disconnectConfirm": "断开 {{name}}",
       "disconnected": "已断开 {{name}}。"

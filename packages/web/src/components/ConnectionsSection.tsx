@@ -33,20 +33,20 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
 /** A tile that is itself a button: a kind of several accounts. */
-const CARD = "h-auto w-full bg-surface p-3 text-left hover:bg-accent";
-/** A tile that holds actions of its own (Connect, Reconnect, a setting), so
+const CARD = "h-16 w-full bg-surface p-3 text-left hover:bg-accent";
+/** Every tile is the same height: the kind's name, at most one line under it,
+ *  and at most one action. */
+/** A tile that holds actions of its own (Connect, Reconnect, Finish setup), so
  *  is not itself a button. Its name opens the detail from anywhere on it but
  *  its own actions (`TILE_ACTIONS`), and it darkens as a card does only while
  *  the pointer is on the name, so an action never looks like it opens the
  *  detail. */
 const ACTION_TILE =
-  "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors has-[>button:hover]:bg-accent";
+  "relative flex h-16 w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors has-[>button:hover]:bg-accent";
 /** Stretches a tile's name button over the whole tile. */
 const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
 /** Keeps a tile's own actions above its stretched name. */
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
-/** A full-width row under a tile's name, lined up with the name's text. */
-const TILE_BELOW = "relative z-10 basis-full pl-12";
 /** The route of the Composio account's own detail. */
 const COMPOSIO_ROUTE = "composio";
 
@@ -55,8 +55,8 @@ const COMPOSIO_ROUTE = "composio";
  * attention, Connected and Add, one tile per kind of connection as core
  * lists it (`kinds`), in the status core gives it.
  *
- * A kind of one account shows that account on its tile, with its fix there:
- * Reconnect, or each setting it needs. A kind of several accounts shows only
+ * A kind of one account shows that account on its tile, with the button that fixes it:
+ * Reconnect, or Finish setup into its detail. A kind of several accounts shows only
  * its name, with a dot while one of them needs the guardian; its detail lists
  * them. A kind with no account sits under Add with its Connect. Composio's
  * kinds sit below Rome's own in More services, closed until the guardian
@@ -190,10 +190,10 @@ export function ConnectionsSection({
   const refreshInBackground = () => void onRefresh(true);
 
   // A tile whose name opens the kind and whose own actions sit beside it.
-  const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode, below?: ReactNode) =>
+  const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode) =>
     tileSlot(
       kind.kind,
-      <div className={below ? `${ACTION_TILE} flex-wrap` : ACTION_TILE}>
+      <div className={ACTION_TILE}>
         <button
           type="button"
           onClick={() => select(kind.kind)}
@@ -205,44 +205,32 @@ export function ConnectionsSection({
           {name}
         </button>
         {actions ? <span className={TILE_ACTIONS}>{actions}</span> : null}
-        {below ? <div className={TILE_BELOW}>{below}</div> : null}
       </div>,
     );
 
-  // One account: the account and its status, with its fix on the tile.
+  // One account: the account, with its status or the button that fixes it.
+  // What it needs set up, or why it cannot reconnect, shows in its detail.
   const renderAccountTile = (kind: Kind, account: Account) => {
     const line = accountLine(account);
-    const working = account.status.state === "working";
-    // The settings to fix are links in a sentence, too long for the actions slot.
-    const needsSetup = account.status.state === "needs-setup";
-    const status = (
-      <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
-    );
+    const canReconnect =
+      account.status.state === "broken" && account.reconnect && "start" in account.reconnect;
     return actionTile(
       kind,
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-ui text-foreground">{kind.name}</span>
         {line ? <span className="truncate text-aux text-muted-foreground">{line}</span> : null}
-        {working ? null : status}
       </span>,
-      working ? (
-        status
-      ) : needsSetup ? null : (
+      account.status.state === "needs-setup" || canReconnect ? (
         <AccountFix
           kind={kind}
           account={account}
+          onSetUp={() => select(kind.kind)}
           onRefresh={refreshInBackground}
           onFlash={onFlash}
         />
+      ) : (
+        <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
       ),
-      needsSetup ? (
-        <AccountFix
-          kind={kind}
-          account={account}
-          onRefresh={refreshInBackground}
-          onFlash={onFlash}
-        />
-      ) : null,
     );
   };
 

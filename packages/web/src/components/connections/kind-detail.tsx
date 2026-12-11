@@ -47,21 +47,40 @@ export function KindBadge({ kind, className }: { kind: Kind; className?: string 
 
 /**
  * What the guardian does to fix an account, as core says it: Reconnect for a
- * broken one, each setting for one that needs setting up. Nothing for a
- * working one.
+ * broken one. For one that needs setting up, a button into the page that lists
+ * the settings, or the settings themselves on that page. Nothing for a working
+ * one.
  */
 export function AccountFix({
   kind,
   account,
+  onSetUp,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
   account: Account;
+  /** Opens the page that lists what the account needs set up. */
+  onSetUp?: () => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
+  const { t } = useTranslation("settings");
   if (account.status.state === "needs-setup") {
+    if (onSetUp) {
+      const title = account.name ?? account.handle ?? kind.name;
+      return (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={onSetUp}
+          aria-label={t("connections.accounts.finishSetupOf", { name: title })}
+        >
+          {t("connections.accounts.finishSetup")}
+        </Button>
+      );
+    }
     return (
       <SettingsList
         settings={account.status.settings}
@@ -173,7 +192,13 @@ function AccountRow({
         <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
       </ListRowContent>
       <div className="flex flex-wrap items-center gap-2">
-        <AccountFix kind={kind} account={account} onRefresh={onRefresh} onFlash={onFlash} />
+        <AccountFix
+          kind={kind}
+          account={account}
+          onSetUp={onOpen}
+          onRefresh={onRefresh}
+          onFlash={onFlash}
+        />
         {onOpen ? (
           <Button
             type="button"

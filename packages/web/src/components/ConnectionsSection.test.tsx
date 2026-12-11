@@ -260,14 +260,13 @@ describe("ConnectionsSection — one account", () => {
       onRefresh,
     });
 
-    expect(within(attentionList()).getByText("Broken")).toBeTruthy();
     fireEvent.click(within(tile("github")).getByRole("button", { name: "Reconnect GitHub" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("POST /api/connections/conn-github/reconnect");
   });
 
-  it("says why a broken account cannot be given access again here", () => {
+  it("says why a broken account cannot be given access again in its detail, not on its tile", () => {
     renderSection([], {
       kinds: [
         kindOf("github", {
@@ -280,11 +279,13 @@ describe("ConnectionsSection — one account", () => {
         }),
       ],
     });
-    expect(within(tile("github")).getByText("Rome Cloud is down.")).toBeTruthy();
+    expect(within(tile("github")).queryByText("Rome Cloud is down.")).toBeNull();
     expect(within(tile("github")).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
+    expect(screen.getByText("Rome Cloud is down.")).toBeTruthy();
   });
 
-  it("lists what an account needs set up on its tile, each linked to where it is done", () => {
+  it("opens what an account needs set up from its tile, each linked to where it is done", () => {
     renderSection([], {
       kinds: [
         kindOf("github_app", {
@@ -307,10 +308,11 @@ describe("ConnectionsSection — one account", () => {
         }),
       ],
     });
-    expect(within(attentionList()).getByText("Needs setup")).toBeTruthy();
-    const link = within(tile("github_app")).getByRole("link", {
-      name: "Install Rome's GitHub App on a repository.",
-    });
+    expect(within(tile("github_app")).queryByRole("link")).toBeNull();
+    fireEvent.click(
+      within(tile("github_app")).getByRole("button", { name: "Finish setting up Ada" }),
+    );
+    const link = screen.getByRole("link", { name: "Install Rome's GitHub App on a repository." });
     expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
   });
 

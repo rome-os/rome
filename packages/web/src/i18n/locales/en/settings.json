@@ -181,6 +181,8 @@
       "noAgentTitle": "No agent",
       "agentNone": "Rome does not listen to this account",
       "open": "Open {{name}}",
+      "finishSetup": "Finish setup",
+      "finishSetupOf": "Finish setting up {{name}}",
       "openShort": "Open",
       "disconnectConfirm": "Disconnect {{name}}",
       "disconnected": "Disconnected {{name}}."
