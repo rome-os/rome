@@ -9672,6 +9672,16 @@
           }
         }
       }
+    },
+    "Resolve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

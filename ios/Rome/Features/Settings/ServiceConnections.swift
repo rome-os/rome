@@ -218,10 +218,7 @@ struct ServiceAccountsSection: View {
                             .padding(.top, 14)
                             .padding(.bottom, 6)
                     }
-                    Button { onService(kind.kind) } label: {
-                        KindRow(kind: kind, last: more.isEmpty && index == rows.count - 1)
-                    }
-                    .buttonStyle(RowPressStyle())
+                    KindRow(kind: kind, store: store, last: more.isEmpty && index == rows.count - 1, onOpen: onService)
                 }
                 if !more.isEmpty {
                     Button { withAnimation(.snappy) { showsMore.toggle() } } label: {
@@ -323,21 +320,92 @@ struct ConnectionListRow<Mark: View>: View {
     }
 }
 
-/// One kind's row: its mark, its name and the dot of the account that most
-/// needs the guardian. Accounts show only on the kind's page.
+/// One kind's row, all the same height: its mark and name, and at most one
+/// thing on the right. A kind that needs the guardian offers Resolve, which
+/// opens its page, where the fix is; a working one a chevron; one with no
+/// account Connect, or nothing when this Rome cannot add it (its page says
+/// why). Accounts and reasons show only on the kind's page.
 struct KindRow: View {
     let kind: ConnectionKind
+    let store: ServiceConnectionsStore
     var last = false
+    let onOpen: (String) -> Void
+    /// Whether this row's Connect started the running setup, so only it
+    /// opens the page when the setup needs more than this row can show.
+    @State private var startedHere = false
+
+    private enum Trailing { case resolve, chevron, connect, none }
+
+    private var trailing: Trailing {
+        if let status = kind.status, status != .working { return .resolve }
+        if !kind.accounts.isEmpty { return .chevron }
+        if case .start = kind.connect { return .connect }
+        return .none
+    }
 
     var body: some View {
-        ConnectionListRow(
-            title: Text(verbatim: kind.name),
-            dot: kind.status?.dot,
-            state: kind.status?.words ?? String(localized: "Not connected"),
-            last: last
-        ) {
-            ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 30)
+        HStack(spacing: 10) {
+            Button { onOpen(kind.kind) } label: {
+                HStack(spacing: 12) {
+                    ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 30)
+                        .frame(width: 30, height: 30)
+                        .opacity(trailing == .none ? 0.5 : 1)
+                    Text(verbatim: kind.name)
+                        .romeFont(17)
+                        .foregroundStyle(trailing == .none ? Palette.faint : Palette.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if trailing == .chevron {
+                        Image(systemName: "chevron.right")
+                            .romeFont(13, .semibold)
+                            .foregroundStyle(Palette.sub)
+                    }
+                }
+                .frame(minHeight: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: kind.name))
+            .accessibilityValue(Text(verbatim: kind.status?.words ?? String(localized: "Not connected")))
+            switch trailing {
+            case .resolve:
+                pill("Resolve", loading: false) { onOpen(kind.kind) }
+            case .connect:
+                pill("Connect", loading: store.phases[kind.kind] == .connecting) {
+                    startedHere = true
+                    store.start(kind.connect, for: kind.kind)
+                }
+            case .chevron, .none:
+                EmptyView()
+            }
         }
+        .padding(.horizontal, 14)
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(Palette.hair).frame(height: 0.5).padding(.leading, 56) }
+        }
+        .onChange(of: store.phases[kind.kind]) { _, phase in
+            guard startedHere, phase != .connecting else { return }
+            startedHere = false
+            // A failure or a step on the web is told on the kind's page.
+            if case .failed = phase { onOpen(kind.kind) }
+            else if store.onTheWeb.contains(kind.kind) { onOpen(kind.kind) }
+        }
+    }
+
+    private func pill(_ title: LocalizedStringKey, loading: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                Text(title).romeFont(15, .semibold).opacity(loading ? 0 : 1)
+                if loading { Spinner(size: 14, color: Palette.primaryText) }
+            }
+            .foregroundStyle(Palette.primaryText)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Palette.primarySoft, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
     }
 }
 
@@ -378,8 +446,7 @@ struct ServiceConnectionScreen: View {
                     if !kind.otherWays.isEmpty {
                         SettingsGroup(header: "Other ways to connect") {
                             ForEach(Array(kind.otherWays.enumerated()), id: \.element.id) { index, way in
-                                Button { onOpen(way.kind) } label: { KindRow(kind: way, last: index == kind.otherWays.count - 1) }
-                                    .buttonStyle(RowPressStyle())
+                                KindRow(kind: way, store: store, last: index == kind.otherWays.count - 1, onOpen: onOpen)
                             }
                         }
                     }
