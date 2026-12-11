@@ -24,7 +24,7 @@ import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
-import { finishAccountSwitch, markAccountSwitch } from "@/lib/account-switch";
+import { markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
@@ -60,9 +60,12 @@ export function ProfileMenu({
   const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
   const [switching, setSwitching] = useState(false);
+  // The person is back as the account they left, so they are told why.
   useEffect(() => {
-    if (identity) finishAccountSwitch(identity);
-  }, [identity]);
+    const failed = takeFailedSwitch();
+    if (failed)
+      toast.error(t(`profile.switchAccount${failed === "refused" ? "Refused" : "Error"}`));
+  }, [t]);
   // The dialog lives outside the menu: selecting an item closes the dropdown,
   // which would unmount a dialog rendered inside it.
   const [feedbackOpen, setFeedbackOpen] = useState(false);

@@ -1342,7 +1342,9 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   // Mount the cloud and visitor routers together so the dispatch can be
   // followed end-to-end: the pending entry the dispatch mints must be
   // redeemable at the visitor callback.
-  async function buildApps(opts: { emails?: string[]; accountEmail?: string } = {}): Promise<Hono> {
+  async function buildApps(
+    opts: { emails?: string[]; accountEmail?: string; accountId?: string } = {},
+  ): Promise<Hono> {
     const dashboardAccessState = new DashboardAccessState();
     await dashboardAccessState.load(testDb.db);
     dashboardAccessState.setCloudEmailAccess(opts.emails ?? []);
@@ -1356,7 +1358,7 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
       if (url.endsWith("/api/account/session")) {
         return new Response(
           JSON.stringify({
-            accountId: "acct-visitor",
+            accountId: opts.accountId ?? "acct-visitor",
             email: opts.accountEmail ?? "invitee@example.com",
             favorViewerToken: "favor-token",
           }),
@@ -1402,10 +1404,10 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   // Follows the dispatch to the visitor callback and returns what it sets.
   // `sameBrowser` replays the cookie the dispatch set, as the browser that
   // chose the account would.
-  async function switchToMember(sameBrowser: boolean): Promise<string> {
+  async function switchToMember(sameBrowser: boolean, accountId?: string): Promise<string> {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const app = await buildApps({ emails: ["invitee@example.com"] });
+    const app = await buildApps({ emails: ["invitee@example.com"], accountId });
 
     const { state } = await start(app);
     const res = await callback(
@@ -1431,6 +1433,12 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
 
     expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
     expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
+  });
+
+  it("keeps the guardian's session when the guardian's own account comes back", async () => {
+    const setCookie = await switchToMember(true, "OWNER");
+
+    expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
   it("keeps the guardian's session when the callback reaches a browser that did not choose the account", async () => {

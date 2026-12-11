@@ -10,6 +10,7 @@ import {
   issueVisitorSession,
   shouldSecureCookie,
 } from "../../access/auth.js";
+import { getGuardianAuthState } from "../../access/guardian-auth-state.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
 import { getInstanceOrigin, getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
@@ -435,7 +436,10 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
         redeemed.avatarUrl,
       );
       if (entry.scope === "dashboard" && entry.replacesGuardian) {
-        if (readSwitchState(c) === state) {
+        // Rome Cloud can send the guardian's own account back through here,
+        // and that is no switch: the guardian stays the guardian.
+        const seat = await getGuardianAuthState(deps.db);
+        if (readSwitchState(c) === state && redeemed.accountId !== seat.accountId) {
           deleteCookie(c, COOKIE_NAME, {
             path: "/",
             secure: shouldSecureCookie(c.req.raw),
