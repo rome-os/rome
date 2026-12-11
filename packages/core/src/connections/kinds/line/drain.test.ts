@@ -20,13 +20,19 @@ describe("isLineFrame", () => {
 
 describe("deliverLineFrame", () => {
   const frame = { headers: signed, body: new Uint8Array(0) };
-  function registry(answers: Record<string, () => unknown>) {
+  const stopped = { chat: { state: "locked" } };
+  function registry(answers: Record<string, () => unknown>, starting: string[] = []) {
     const tried: string[] = [];
     return {
       tried,
       all: () =>
         [...Object.keys(answers), "other"].map(
-          (id) => ({ id, connectionKind: id === "other" ? "telegram" : "line" }) as Connection,
+          (id) =>
+            ({
+              id,
+              connectionKind: id === "other" ? "telegram" : "line",
+              status: () => (starting.includes(id) ? { chat: { state: "unlocked" } } : stopped),
+            }) as unknown as Connection,
         ),
       ingest: async (id: string) => {
         tried.push(id);
@@ -56,5 +62,14 @@ describe("deliverLineFrame", () => {
   it("leaves a call no LINE connection takes to the mailbox's app", async () => {
     expect(await deliverLineFrame(registry({ a: () => ({ status: 401 }) }), frame)).toBeNull();
     expect(await deliverLineFrame(registry({}), frame)).toBeNull();
+  });
+
+  it("asks the mailbox to send again a call none took while one is starting", async () => {
+    const notYet = () => {
+      throw new Error("no ingress yet");
+    };
+    const r = registry({ a: () => ({ status: 401 }), b: notYet }, ["b"]);
+    expect(await deliverLineFrame(r, frame)).toEqual({ status: 503 });
+    expect(await deliverLineFrame(registry({ b: notYet }), frame)).toBeNull();
   });
 });
