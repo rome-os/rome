@@ -115,7 +115,7 @@ describe(GMAIL_WATCH_ACTION, () => {
       [{ connections: 0 }, /^gmail_not_connected:/],
       [{ state: "broken" as ConnectionState }, /^gmail_connection_broken:/],
       [{ connections: 2 }, /^gmail_connection_broken:/],
-      [{ scopes: ["openid"] }, /^gmail_not_connected: Google has no Gmail read permission/],
+      [{ scopes: ["openid"] }, /^gmail_not_connected: Gmail is connected without read permission/],
       [{ bearer: null }, /^gmail_watch_unavailable: This Rome is not linked/],
     ] as const) {
       const { run, invoke } = setup(options);

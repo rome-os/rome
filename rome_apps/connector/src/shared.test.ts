@@ -6,6 +6,7 @@ import {
   buildProxyEndpoint,
   isSupportedToolkit,
   romeManagedConnectHint,
+  romeManagedToolExecuteHint,
   ROME_MANAGED_TOOLKITS,
   SUPPORTED_TOOLKITS,
   subscribeTriggerFeed,
@@ -220,7 +221,7 @@ function fakeClient(overrides: {
     getTriggerType: async (slug: string) => {
       const t = overrides.triggerType;
       if (t && "throw" in t) throw t.throw;
-      return t ?? { slug, toolkit: { slug: "gmail" } };
+      return t ?? { slug, toolkit: { slug: "googlecalendar" } };
     },
     findActiveConnectedAccount: async () => overrides.account ?? { kind: "ok", id: "ca_default" },
     createTrigger: async (
@@ -255,7 +256,7 @@ describe("subscribeTriggerFeed", () => {
     const result = await subscribeTriggerFeed(client, {
       slug: "GITHUB_STAR_ADDED",
       config: {},
-      expectedToolkit: "gmail",
+      expectedToolkit: "googlecalendar",
     });
     expect(result).toMatchObject({ ok: false, code: "toolkit_mismatch" });
   });
@@ -281,15 +282,39 @@ describe("subscribeTriggerFeed", () => {
     expect(created).toBe(false);
   });
 
-  it("rejects when the toolkit has no active connected account", async () => {
+  it.each([
+    undefined,
+    "ca_legacy",
+  ])("arms no Gmail trigger on a leftover Composio Gmail account (account %s)", async (connectedAccountId) => {
+    let created = false;
     const client = fakeClient({
       triggerType: { slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } },
-      account: { kind: "none" },
+      account: { kind: "ok", id: "ca_legacy" },
+      onCreateTrigger: () => {
+        created = true;
+      },
     });
     const result = await subscribeTriggerFeed(client, {
       slug: "GMAIL_NEW_GMAIL_MESSAGE",
       config: {},
-      expectedToolkit: "gmail",
+      ...(connectedAccountId ? { connectedAccountId } : {}),
+    });
+    expect(result).toMatchObject({ ok: false, code: "retired_toolkit" });
+    expect(created).toBe(false);
+  });
+
+  it("rejects when the toolkit has no active connected account", async () => {
+    const client = fakeClient({
+      triggerType: {
+        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+        toolkit: { slug: "googlecalendar" },
+      },
+      account: { kind: "none" },
+    });
+    const result = await subscribeTriggerFeed(client, {
+      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+      config: {},
+      expectedToolkit: "googlecalendar",
     });
     expect(result).toMatchObject({ ok: false, code: "no_connected_account" });
   });
@@ -317,13 +342,16 @@ describe("subscribeTriggerFeed", () => {
 
   it("rejects an ambiguous account rather than guessing which to subscribe", async () => {
     const client = fakeClient({
-      triggerType: { slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } },
+      triggerType: {
+        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+        toolkit: { slug: "googlecalendar" },
+      },
       account: { kind: "ambiguous", ids: ["ca_1", "ca_2"] },
     });
     const result = await subscribeTriggerFeed(client, {
-      slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
       config: {},
-      expectedToolkit: "gmail",
+      expectedToolkit: "googlecalendar",
     });
     expect(result).toMatchObject({ ok: false, code: "ambiguous_connected_account" });
   });
@@ -331,25 +359,28 @@ describe("subscribeTriggerFeed", () => {
   it("arms the trigger and returns the canonical eventName a routine binds to", async () => {
     const calls: CreateTriggerCall[] = [];
     const client = fakeClient({
-      triggerType: { slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } },
-      account: { kind: "ok", id: "ca_gmail" },
+      triggerType: {
+        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+        toolkit: { slug: "googlecalendar" },
+      },
+      account: { kind: "ok", id: "ca_calendar" },
       onCreateTrigger: (c) => calls.push(c),
     });
     const result = await subscribeTriggerFeed(client, {
-      slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
       config: { labelIds: ["INBOX"] },
-      expectedToolkit: "gmail",
+      expectedToolkit: "googlecalendar",
     });
     expect(result).toEqual({
       ok: true,
-      eventName: "provider:event:gmail.gmail_new_gmail_message",
+      eventName: "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
       triggerInstanceId: "ti_1",
     });
     // The auto-resolved account and the caller's config reach Composio unchanged.
     expect(calls).toEqual([
       {
-        slug: "GMAIL_NEW_GMAIL_MESSAGE",
-        connectedAccountId: "ca_gmail",
+        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+        connectedAccountId: "ca_calendar",
         triggerConfig: { labelIds: ["INBOX"] },
       },
     ]);
@@ -359,7 +390,10 @@ describe("subscribeTriggerFeed", () => {
     const calls: CreateTriggerCall[] = [];
     let resolved = false;
     const client = {
-      getTriggerType: async () => ({ slug: "GMAIL_NEW_GMAIL_MESSAGE", toolkit: { slug: "gmail" } }),
+      getTriggerType: async () => ({
+        slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
+        toolkit: { slug: "googlecalendar" },
+      }),
       findActiveConnectedAccount: async () => {
         resolved = true;
         return { kind: "ok" as const, id: "ca_auto" };
@@ -375,7 +409,7 @@ describe("subscribeTriggerFeed", () => {
     } as unknown as ComposioClient;
 
     const result = await subscribeTriggerFeed(client, {
-      slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      slug: "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
       config: {},
       connectedAccountId: "ca_explicit",
     });
@@ -395,5 +429,14 @@ describe("romeManagedConnectHint", () => {
     expect(romeManagedConnectHint("github")).toContain(
       'connect_service tool with {"kind":"github"}',
     );
+  });
+});
+
+describe("romeManagedToolExecuteHint", () => {
+  it("sends a mail toolkit's sends to its approved send action, since its proxy only reads", () => {
+    expect(romeManagedToolExecuteHint("gmail")).toContain("send it with core:gmail_send");
+    expect(romeManagedToolExecuteHint("gmail")).toContain('{"kind":"google"}');
+    expect(romeManagedToolExecuteHint("outlook")).toContain("send it with core:outlook_send");
+    expect(romeManagedToolExecuteHint("github")).not.toContain("send it with");
   });
 });

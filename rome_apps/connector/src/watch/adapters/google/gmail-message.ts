@@ -16,7 +16,7 @@ const CATEGORIES: Record<string, string> = {
   CATEGORY_UPDATES: "updates",
 };
 
-/** Composio names a field in snake case in one place and camel case in another. */
+/** A field may come in snake case or camel case; `normalize.ts` passes snake case. */
 const field = (payload: Json, snake: string, camel: string) => payload[snake] ?? payload[camel];
 
 /** The headers of the raw Gmail message, when the payload carries it. */

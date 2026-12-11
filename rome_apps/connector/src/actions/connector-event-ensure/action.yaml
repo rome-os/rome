@@ -10,9 +10,11 @@ description: |
   `dryRun: true` only checks and returns `subscription: active | inactive`;
   otherwise it subscribes when needed and returns `existing | created`. A
   GitHub subscription merges the event into Rome's existing webhook on that
-  repo or org. The Composio events (Gmail, Google Calendar, Linear, Notion,
+  repo or org. The Composio events (Google Calendar, Linear, Notion,
   Stripe) follow the connected account and need no filter: each arms
-  its Composio trigger. Fails with a readable reason: GitHub not connected, no target
+  its Composio trigger. Gmail's new mail (`provider:event:google.gmail_new_message`)
+  follows Rome's Gmail connection, needs no filter, and starts Gmail's
+  announcements through core:gmail_watch. Fails with a readable reason: GitHub not connected, no target
   in the filter, a repo or org name whose case differs from GitHub's (the
   error gives the exact spelling), or GitHub refusing the webhook (admin
   access needed).

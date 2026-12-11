@@ -9,8 +9,8 @@ description: |
   routine's event-bus trigger binds to), and `requiresWebhookEndpointSetup` (true
   when the trigger won't deliver until a Composio webhook URL is registered with the
   provider out-of-band, e.g. Slack, Notion). Find the slug with connector:connector_event_search
-  first. Pass the owning toolkit slug (e.g. 'gmail') and the trigger slug (e.g.
-  'GMAIL_NEW_GMAIL_MESSAGE'). Requires being signed in to Composio (connector:connector_login).
+  first. Pass the owning toolkit slug (e.g. 'googlecalendar') and the trigger slug (e.g.
+  'GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER'). Requires being signed in to Composio (connector:connector_login).
 entry: ./index.ts
 complexity: simple
 speed: fast

@@ -194,7 +194,14 @@ describe("connector API catalog", () => {
   it("lists the whole catalog and marks the toolkits Rome connects itself", async () => {
     const response = await createApiHandler(context()).handle(request("catalog"));
     const { items } = (await response.json()) as {
-      items: { slug: string; name: string; scope: string; glyph: string; romeManaged: boolean }[];
+      items: {
+        slug: string;
+        name: string;
+        scope: string;
+        glyph: string;
+        romeManaged: boolean;
+        retired?: boolean;
+      }[];
     };
 
     expect(items.find((item) => item.slug === "gmail")).toEqual({
@@ -202,15 +209,16 @@ describe("connector API catalog", () => {
       name: "Gmail",
       scope: "Reads and sends your email.",
       glyph: "gmail",
-      romeManaged: false,
+      romeManaged: true,
+      retired: true,
     });
     expect(
       items
         .filter((item) => item.romeManaged)
         .map((item) => item.slug)
         .sort(),
-    ).toEqual(["github", "outlook", "shopify", "slack"]);
-    expect(items.filter((item) => !item.romeManaged)).toHaveLength(19);
+    ).toEqual(["github", "gmail", "outlook", "shopify", "slack"]);
+    expect(items.filter((item) => !item.romeManaged)).toHaveLength(18);
   });
 
   it.each([
@@ -226,9 +234,12 @@ describe("connector API catalog", () => {
     await expect(response.json()).resolves.toMatchObject({ error: "rome_managed_toolkit" });
   });
 
-  it("disconnects a leftover Composio Outlook account, which no Rome connection bridges", async () => {
+  it.each([
+    "outlook",
+    "gmail",
+  ])("disconnects a leftover Composio %s account, which no Rome connection bridges", async (slug) => {
     const response = await createApiHandler(context()).handle(
-      request("connectors/outlook", "DELETE"),
+      request(`connectors/${slug}`, "DELETE"),
     );
 
     const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -597,7 +608,7 @@ describe("connector API Composio project pin", () => {
 
     it("refuses to start a connection instead of carrying on", async () => {
       const response = await createApiHandler(context()).handle(
-        request("connectors", "POST", { provider: "gmail" }),
+        request("connectors", "POST", { provider: "linear" }),
       );
 
       expect(response.status).toBe(503);
@@ -617,7 +628,7 @@ describe("connector API Composio project pin", () => {
     );
 
     const response = await createApiHandler(context()).handle(
-      request("connectors", "POST", { provider: "gmail" }),
+      request("connectors", "POST", { provider: "linear" }),
     );
 
     expect(response.status).toBe(503);

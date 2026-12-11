@@ -15,7 +15,7 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Toolkit slug to list triggers for, e.g. 'gmail', 'github', 'slack'"),
+    .describe("Toolkit slug to list triggers for, e.g. 'googlecalendar', 'notion', 'linear'"),
   regex: z
     .string()
     .optional()

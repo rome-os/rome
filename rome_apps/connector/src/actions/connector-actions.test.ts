@@ -157,7 +157,7 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_tool_schema points the agent to connector_login instead of calling Composio", async () => {
     const action = createConnectorToolSchema(config("connector_tool_schema"), deps);
-    const result = await action.execute({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL" });
+    const result = await action.execute({ toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/connector_login/),
@@ -166,13 +166,17 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_tool_schema rejects a missing slug before any network call", async () => {
     const action = createConnectorToolSchema(config("connector_tool_schema"), deps);
-    const result = await action.execute({ toolkit: "gmail" });
+    const result = await action.execute({ toolkit: "linear" });
     expect(result.status).toBe("error");
   });
 
   it("connector_tool_execute points the agent to connector_login instead of calling Composio", async () => {
     const action = createConnectorToolExecute(config("connector_tool_execute"), deps);
-    const result = await action.execute({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", args: {} });
+    const result = await action.execute({
+      toolkit: "linear",
+      slug: "LINEAR_CREATE_LINEAR_ISSUE",
+      args: {},
+    });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/connector_login/),
@@ -181,7 +185,7 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_tool_execute rejects missing args before any network call", async () => {
     const action = createConnectorToolExecute(config("connector_tool_execute"), deps);
-    const result = await action.execute({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL" });
+    const result = await action.execute({ toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE" });
     expect(result.status).toBe("error");
   });
 
@@ -206,7 +210,7 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_event_search points the agent to connector_login instead of calling Composio", async () => {
     const action = createConnectorEventSearch(config("connector_event_search"), deps);
-    const result = await action.execute({ toolkit: "gmail" });
+    const result = await action.execute({ toolkit: "linear" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/connector_login/),
@@ -217,7 +221,7 @@ describe("connector actions when not logged in to Composio", () => {
     // The regex is validated ahead of the credential check, so a malformed
     // pattern fails closed deterministically — even signed out.
     const action = createConnectorEventSearch(config("connector_event_search"), deps);
-    const result = await action.execute({ toolkit: "gmail", regex: "[" });
+    const result = await action.execute({ toolkit: "linear", regex: "[" });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/invalid regex/i),
@@ -232,7 +236,10 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_event_schema points the agent to connector_login instead of calling Composio", async () => {
     const action = createConnectorEventSchema(config("connector_event_schema"), deps);
-    const result = await action.execute({ toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE" });
+    const result = await action.execute({
+      toolkit: "linear",
+      slug: "LINEAR_ISSUE_CREATED_TRIGGER",
+    });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/connector_login/),
@@ -241,15 +248,15 @@ describe("connector actions when not logged in to Composio", () => {
 
   it("connector_event_schema rejects a missing slug before any network call", async () => {
     const action = createConnectorEventSchema(config("connector_event_schema"), deps);
-    const result = await action.execute({ toolkit: "gmail" });
+    const result = await action.execute({ toolkit: "linear" });
     expect(result.status).toBe("error");
   });
 
   it("connector_event_subscribe points the agent to connector_login instead of calling Composio", async () => {
     const action = createConnectorEventSubscribe(config("connector_event_subscribe"), deps);
     const result = await action.execute({
-      toolkit: "gmail",
-      slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      toolkit: "linear",
+      slug: "LINEAR_ISSUE_CREATED_TRIGGER",
       config: {},
     });
     expect(result).toMatchObject({
@@ -262,7 +269,10 @@ describe("connector actions when not logged in to Composio", () => {
     // config is required (pass {} when none is needed) so the agent must have
     // consulted connector_event_schema rather than silently subscribing blind.
     const action = createConnectorEventSubscribe(config("connector_event_subscribe"), deps);
-    const result = await action.execute({ toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE" });
+    const result = await action.execute({
+      toolkit: "linear",
+      slug: "LINEAR_ISSUE_CREATED_TRIGGER",
+    });
     expect(result.status).toBe("error");
   });
 });

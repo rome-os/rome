@@ -350,7 +350,7 @@ export function proposeRoutineTools(input: {
           eventName: {
             type: "string",
             description:
-              'Event routines (kind: event) only — required there. The exact bus event type to watch, from system:search_event_catalog, e.g. "provider:event:gmail.gmail_new_gmail_message".',
+              'Event routines (kind: event) only — required there. The exact bus event type to watch, from system:search_event_catalog, e.g. "provider:event:google.gmail_new_message".',
           },
           filter: {
             type: "array",

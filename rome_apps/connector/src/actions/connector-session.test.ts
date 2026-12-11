@@ -153,17 +153,17 @@ const actions: [string, Action, Record<string, unknown>][] = [
   [
     "connector_event_schema",
     createConnectorEventSchema(config("connector_event_schema"), deps),
-    { toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE" },
+    { toolkit: "linear", slug: "LINEAR_ISSUE_CREATED_TRIGGER" },
   ],
   [
     "connector_event_search",
     createConnectorEventSearch(config("connector_event_search"), deps),
-    { toolkit: "gmail" },
+    { toolkit: "linear" },
   ],
   [
     "connector_event_subscribe",
     createConnectorEventSubscribe(config("connector_event_subscribe"), deps),
-    { toolkit: "gmail", slug: "GMAIL_NEW_GMAIL_MESSAGE", config: {} },
+    { toolkit: "linear", slug: "LINEAR_ISSUE_CREATED_TRIGGER", config: {} },
   ],
   [
     "connector_search",
@@ -173,12 +173,12 @@ const actions: [string, Action, Record<string, unknown>][] = [
   [
     "connector_tool_execute",
     createConnectorToolExecute(config("connector_tool_execute"), deps),
-    { toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", args: {} },
+    { toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE", args: {} },
   ],
   [
     "connector_tool_schema",
     createConnectorToolSchema(config("connector_tool_schema"), deps),
-    { toolkit: "gmail", slug: "GMAIL_SEND_EMAIL" },
+    { toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE" },
   ],
 ];
 

@@ -23,11 +23,13 @@ const inputSchema = z.object({
   toolkit: z
     .string()
     .min(1)
-    .describe("Owning toolkit slug of the tool, e.g. 'gmail', 'github', 'slack'"),
+    .describe("Owning toolkit slug of the tool, e.g. 'googlecalendar', 'notion', 'linear'"),
   slug: z
     .string()
     .min(1)
-    .describe("Tool slug to execute, e.g. 'GMAIL_SEND_EMAIL' (from connector:connector_search)"),
+    .describe(
+      "Tool slug to execute, e.g. 'GOOGLECALENDAR_CREATE_EVENT' (from connector:connector_search)",
+    ),
   args: z
     .record(z.string(), z.unknown())
     .describe(

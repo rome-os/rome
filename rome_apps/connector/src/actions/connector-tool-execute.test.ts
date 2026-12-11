@@ -49,7 +49,11 @@ describe("connector_tool_execute result mapping", () => {
         error: "Recipient address is invalid",
       })),
     );
-    const result = await run({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", args: { to: "bad" } });
+    const result = await run({
+      toolkit: "linear",
+      slug: "LINEAR_CREATE_LINEAR_ISSUE",
+      args: { to: "bad" },
+    });
     // The whole point of the fix: a refused upstream call must NOT read as ok.
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
@@ -65,8 +69,8 @@ describe("connector_tool_execute result mapping", () => {
       })),
     );
     const result = await run({
-      toolkit: "gmail",
-      slug: "GMAIL_SEND_EMAIL",
+      toolkit: "linear",
+      slug: "LINEAR_CREATE_LINEAR_ISSUE",
       args: { to: "a@b.com" },
     });
     expect(result).toMatchObject({ status: "ok", data: { id: "msg_1", threadId: "t_1" } });
@@ -79,7 +83,7 @@ describe("connector_tool_execute result mapping", () => {
         throw new Error("executeTool must not be reached when no account is connected");
       },
     });
-    const result = await run({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", args: {} });
+    const result = await run({ toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE", args: {} });
     expect(result).toMatchObject({
       status: "error",
       error: expect.stringMatching(/connector_connect/),
@@ -140,8 +144,8 @@ describe("connector_tool_execute while the Composio project is unconfirmed", () 
     // No client is built, so no account is looked up and no tool runs.
     loadConnectorClient.mockReset();
     loadConnectorClient.mockRejectedValue(new ComposioProjectUnconfirmedError());
-    await expect(run({ toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", args: {} })).rejects.toThrow(
-      "Couldn't confirm this Rome's Composio project; try again.",
-    );
+    await expect(
+      run({ toolkit: "linear", slug: "LINEAR_CREATE_LINEAR_ISSUE", args: {} }),
+    ).rejects.toThrow("Couldn't confirm this Rome's Composio project; try again.");
   });
 });

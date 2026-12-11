@@ -50,6 +50,7 @@ export interface WatchSection {
   /** The kinds, each trigger with the bus name of its raw event for the follower's routines. */
   kinds: (Omit<WatchKind, "triggers"> & { triggers: (WatchTrigger & { eventName: string })[] })[];
   options: Watchable["options"];
+  replaces?: Watchable["replaces"];
 }
 
 export const NO_RELAY_REASON =
@@ -112,6 +113,7 @@ async function watchSection(
       triggers: kind.triggers.map((trigger) => ({ ...trigger, eventName: eventNameOf(trigger) })),
     })),
     options: watchable.options,
+    ...(watchable.replaces ? { replaces: watchable.replaces } : {}),
   };
   if (!connected) {
     return {

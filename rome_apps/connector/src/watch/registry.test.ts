@@ -45,11 +45,13 @@ describe("the watch catalog", () => {
     }
   });
 
-  it("declares Gmail's new mail alone, so other Gmail events stay undeclared", async () => {
-    const gmail = (await declaredSources()).filter((s) => s.events.includes(":gmail."));
+  it("declares Gmail's new mail only from Rome's own connection, none through Composio", async () => {
+    const gmail = (await declaredSources()).filter(
+      (s) => s.events.includes(":gmail.") || s.events.includes("gmail_"),
+    );
     expect(gmail).toEqual([
       {
-        events: "provider:event:gmail.gmail_new_gmail_message",
+        events: "provider:event:google.gmail_new_message",
         ensureAction: "connector_event_ensure",
       },
     ]);

@@ -111,6 +111,8 @@ type WatchTrigger = { eventName: string; filter?: { field: string; equals: strin
 export interface WatchProvider {
   appId: string;
   actions: { sources: string; ensure: string; normalize: string; release: string };
+  /** Shipped with Rome. Only such a provider may take over a gone source's follows. */
+  firstParty?: boolean;
 }
 
 /**
@@ -120,7 +122,11 @@ export interface WatchProvider {
  * app whose four names are not all its own actions provides nothing.
  */
 export function watchProvidersOf(
-  apps: readonly { appId: string; manifest: { watchProvider?: WatchProvider["actions"] } }[],
+  apps: readonly {
+    appId: string;
+    firstParty?: boolean;
+    manifest: { watchProvider?: WatchProvider["actions"] };
+  }[],
   /** Who registered an action, as the action registry says. */
   ownerOf: (action: string) => { ownerType: string; ownerId: string } | undefined,
 ): WatchProvider[] {
@@ -142,7 +148,7 @@ export function watchProvidersOf(
       log.warn("watch provider names actions it does not have", { appId: app.appId, foreign });
       return [];
     }
-    return [{ appId: app.appId, actions }];
+    return [{ appId: app.appId, actions, ...(app.firstParty ? { firstParty: true } : {}) }];
   });
 }
 
@@ -601,10 +607,21 @@ export function startConciergeFollowing(
   };
   const readSources = async (fresh = false): Promise<WatchSource[]> =>
     (await readProviders(fresh)).watch;
+  /**
+   * The gone sources whose follows this source takes over. Only a provider
+   * shipped with Rome may claim them: another app's claim would take the
+   * guardian's follows, with their preferences, into that app.
+   */
+  const replacedBy = (source: WatchSource) =>
+    source.provider.firstParty ? (source.replaces ?? []) : [];
+
   const sourceOf = async (name: string, fresh = false) => {
     const sources = await readSources(fresh);
-    // A service the list names under another source (`github_app`) follows through it.
-    const found = sources.find((s) => s.source === watchSourceOf(name));
+    // A service the list names under another source (`github_app`) follows through it,
+    // and a source that is gone (`gmail`) through the one that replaced it.
+    const found =
+      sources.find((s) => s.source === watchSourceOf(name)) ??
+      sources.find((s) => replacedBy(s).includes(name));
     if (!found) {
       const names = sources.map((s) => s.source).join(", ") || "none";
       throw new Error(
@@ -1062,6 +1079,85 @@ export function startConciergeFollowing(
     }
   };
 
+  /**
+   * Moves the follows of a source that is gone to the source that names it in
+   * `replaces`, keeping each follow's chat, owner and preference, and the kinds
+   * and options the new source has. A source with no target follows the
+   * account it reads now, so its follows wait until it names one, the moved
+   * follow takes that account, and an owner keeps one follow of it: one they
+   * already have stays as it is. The
+   * new routines are made before anything is stored, so a failure leaves the
+   * follows where they were for the next check to move again. The periodic
+   * check then subscribes at the source.
+   */
+  const moveReplacedFollows = async (sources: WatchSource[]) => {
+    const stored = await readStored();
+    const successorOf = (follow: FollowRecord) => {
+      if (sources.some((s) => s.source === follow.source)) return undefined;
+      const source = sources.find((s) => replacedBy(s).includes(follow.source));
+      // Until it reads an account, a source with no target cannot say which one to follow.
+      return source && (source.target !== null || source.account) ? source : undefined;
+    };
+    const moving = stored.follows.filter((follow) => successorOf(follow));
+    if (moving.length === 0) return;
+    const follows = stored.follows.filter((follow) => !moving.includes(follow));
+    const moved: { from: FollowRecord; source: WatchSource; target: string }[] = [];
+    for (const old of moving) {
+      const source = successorOf(old);
+      if (!source) continue;
+      const owner = ownerOfFollow(old);
+      const account = source.target === null ? (source.account ?? null) : null;
+      const target = account ?? old.target;
+      const kept = follows.some(
+        (f) =>
+          f.source === source.source &&
+          ownerOfFollow(f) === owner &&
+          (source.target === null || f.target === target),
+      );
+      if (!kept) {
+        const optionKeys = new Set(source.options.map((option) => option.key));
+        follows.push({
+          ...old,
+          source: source.source,
+          target,
+          ...(account ? { account } : {}),
+          kinds: old.kinds.filter((kind) => source.kinds.some((k) => k.kind === kind)),
+          options: Object.fromEntries(
+            Object.entries(old.options).filter(([key]) => optionKeys.has(key)),
+          ),
+        });
+      }
+      moved.push({ from: old, source, target });
+      log.info("follow moved to the source that replaced its own", {
+        from: old.source,
+        to: source.source,
+        target,
+        kept,
+      });
+    }
+    for (const { source, target } of moved) {
+      await syncRoutines(
+        source,
+        { source: source.source, target },
+        follows.filter((f) => f.source === source.source && f.target === target),
+      );
+    }
+    await writeStored({ ...stored, follows });
+    // The old routines go last: one left behind finds no follow and does nothing.
+    for (const { from } of moved) {
+      const prefix = `${FOLLOW_KEY_PREFIX}${from.source}:${from.target}:`;
+      for (const routine of await deps.routines.listRoutines()) {
+        if (!routine.key?.startsWith(prefix)) continue;
+        await removeRoutine(routine.id).catch((error: unknown) =>
+          log.warn("old follow routine not removed", {
+            key: routine.key,
+            error: messageOf(error),
+          }),
+        );
+      }
+    }
+  };
+
   const toDto = (
     source: WatchSource,
     follow: FollowRecord,
@@ -1460,9 +1556,15 @@ export function startConciergeFollowing(
     async reconcile() {
       await syncDigest();
       await keepNoPayloads();
-      const { follows } = await readStored();
-      if (follows.length === 0) return;
+      if ((await readStored()).follows.length === 0) return;
       const sources = await readSources(true);
+      // A failed move leaves the follows where they were; the rest still runs.
+      await exclusive(() => moveReplacedFollows(sources)).catch((error: unknown) =>
+        log.warn("follows not moved to the source that replaced theirs", {
+          error: messageOf(error),
+        }),
+      );
+      const { follows } = await readStored();
       for (const follow of follows) {
         const source = sources.find((s) => s.source === follow.source);
         if (source?.status !== "ready") continue;

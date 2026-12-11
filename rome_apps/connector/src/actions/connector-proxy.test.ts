@@ -272,20 +272,20 @@ describe("connector_proxy response mapping", () => {
     expect(result.error).toMatch(/Refusing to proxy/);
   });
 
-  it("allows a legitimate provider subdomain (gmail → *.googleapis.com)", async () => {
+  it("allows a legitimate provider subdomain (googlecalendar → *.googleapis.com)", async () => {
     loadConnectorClient.mockResolvedValueOnce(
       clientWithProxy(async () => ({
         status: 200,
-        data: { emailAddress: "a@b.com" },
+        data: { items: [] },
         headers: {},
       })),
     );
     const result = await run({
-      toolkit: "gmail",
-      path: "/gmail/v1/users/me/profile",
+      toolkit: "googlecalendar",
+      path: "/calendar/v3/users/me/calendarList",
       method: "GET",
     });
-    expect(result).toMatchObject({ status: "ok", data: { data: { emailAddress: "a@b.com" } } });
+    expect(result).toMatchObject({ status: "ok", data: { data: { items: [] } } });
   });
 
   it("routes an unconnected GitHub (no token) to its native connect card", async () => {
@@ -620,12 +620,12 @@ describe("Rome-managed Gmail routing", () => {
     expect(await run(input)).toMatchObject({ status: "error" });
     expect(loadConnectorClient).not.toHaveBeenCalled();
   });
-  it("preserves the Composio path when no Google connection exists", async () => {
-    loadConnectorClient.mockResolvedValueOnce(
-      clientWithProxy(async () => ({ status: 200, data: { messages: [] }, headers: {} })),
-    );
-    expect(await run(input)).toMatchObject({ status: "ok" });
-    expect(loadConnectorClient).toHaveBeenCalled();
+  it("answers core's not-connected reply when no Gmail is connected, never reaching Composio", async () => {
+    expect(await run(input)).toEqual({
+      status: "error",
+      error: "gmail_not_connected: No Google connection.",
+    });
+    expect(loadConnectorClient).not.toHaveBeenCalled();
   });
 });
 

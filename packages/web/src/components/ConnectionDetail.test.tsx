@@ -319,7 +319,9 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
     );
     renderBody(google);
 
-    expect(screen.getByText("Work across your Google services as you")).toBeTruthy();
+    expect(
+      screen.getByText("Read your Gmail, and send messages only after you approve each one"),
+    ).toBeTruthy();
     expect(screen.queryByText("React when something happens in your repositories")).toBeNull();
   });
 

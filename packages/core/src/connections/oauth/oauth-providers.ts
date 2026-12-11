@@ -11,7 +11,8 @@ export interface OAuthProviderDescriptor {
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
   google: {
     id: "google",
-    label: "Google",
+    // Named for what it connects: Gmail, through Rome's Google app.
+    label: "Gmail",
     description: "Read Gmail and send messages you approve.",
   },
   github: {

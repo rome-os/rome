@@ -241,7 +241,7 @@ const MAIL_ACTORS: Partial<Record<OAuthProvider, (credential: Credential) => Act
 const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   github: "GitHub",
   github_app: "GitHub",
-  google: "Google",
+  google: "Gmail",
   shopify: "Shopify",
   microsoft: "Outlook",
 };

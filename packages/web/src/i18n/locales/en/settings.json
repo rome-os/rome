@@ -367,9 +367,9 @@
       },
       "google": {
         "user": {
-          "title": "Your Google account",
+          "title": "Your Gmail account",
           "bullets": {
-            "work": "Work across your Google services as you"
+            "work": "Read your Gmail, and send messages only after you approve each one"
           },
           "privacyNote": "You approve access on Google; you can disconnect here anytime."
         }

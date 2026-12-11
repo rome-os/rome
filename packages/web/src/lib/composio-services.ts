@@ -13,11 +13,11 @@ export interface ComposioCatalogEntry {
   /** What the service lets Rome do, in one line. */
   scope: string;
   glyph: string;
-  /** Rome connects this service itself (GitHub, Slack, Shopify, Outlook).
+  /** Rome connects this service itself (GitHub, Slack, Shopify, Outlook, Gmail).
    *  Settings lists it as Rome's own connection, never as a Composio one. */
   romeManaged?: boolean;
   /** Rome connects it now, but guardians once connected it through Composio
-   *  (Outlook). A leftover Composio account is listed so it can be
+   *  (Outlook, Gmail). A leftover Composio account is listed so it can be
    *  disconnected, never connected again. */
   retired?: boolean;
 }

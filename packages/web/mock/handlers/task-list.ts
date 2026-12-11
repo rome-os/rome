@@ -172,7 +172,7 @@ function fixture(): TaskListParts {
       },
       {
         kind: "follow",
-        source: "gmail",
+        source: "google",
         label: "Gmail",
         target: "billing@acme.example",
         state: "active",
