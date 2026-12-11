@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ConnectionStatus } from "../../connections/status.js";
-import { kindEntries } from "./connection-kinds.js";
+import { composioKindEntries, kindEntries } from "./connection-kinds.js";
 import type { ConnectionView } from "./connections.js";
 
 function view(
@@ -122,5 +122,56 @@ describe("kindEntries", () => {
       expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
       expect(entries[0]!.otherWays).toBeUndefined();
     });
+  });
+});
+
+describe("composioKindEntries", () => {
+  const notionOf = (entries: ReturnType<typeof composioKindEntries>) =>
+    entries.find((entry) => entry.kind === "composio:notion")!;
+
+  it("lists each offered service, with no account and no way to connect while signed out", () => {
+    const entries = composioKindEntries({ signedIn: false });
+    expect(entries.map((entry) => entry.kind)).not.toContain("composio:gmail");
+    expect(notionOf(entries)).toMatchObject({
+      name: "Notion",
+      origin: "composio",
+      status: null,
+      connect: { unavailable: expect.stringContaining("Sign in to Composio") },
+      accounts: [],
+    });
+    expect(notionOf(entries).icon.url).toMatch(/^\/service-icons\/glyph-notion\.png/);
+  });
+
+  it("offers a service with no account through its start path", () => {
+    const notion = notionOf(composioKindEntries({ signedIn: true, accounts: [] }));
+    expect(notion.connect).toEqual({ start: "/api/connections/composio%3Anotion/start" });
+  });
+
+  it("shows a connected service's account, and offers no second", () => {
+    const notion = notionOf(
+      composioKindEntries({
+        signedIn: true,
+        accounts: [{ id: "ca_1", toolkit: "notion", status: "ACTIVE" }],
+      }),
+    );
+    expect(notion).toMatchObject({ status: working, connect: null });
+    expect(notion.accounts).toEqual([
+      { id: "composio:notion", name: null, handle: null, status: working },
+    ]);
+  });
+
+  it("marks an account Composio can no longer use as broken, fixed by connecting again", () => {
+    for (const status of ["EXPIRED", "INACTIVE", "REVOKED"]) {
+      const notion = notionOf(
+        composioKindEntries({
+          signedIn: true,
+          accounts: [{ id: "ca_1", toolkit: "notion", status }],
+        }),
+      );
+      expect(notion.status).toEqual(broken);
+      expect(notion.accounts[0]!.reconnect).toEqual({
+        start: "/api/connections/composio%3Anotion/start",
+      });
+    }
   });
 });

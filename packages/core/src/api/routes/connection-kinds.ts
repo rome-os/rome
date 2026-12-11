@@ -4,6 +4,12 @@
 // docs/design/connections-api.md.
 
 import { serviceIconUrls } from "@rome/api-types/service-icons";
+import {
+  COMPOSIO_SERVICES,
+  type ComposioAccounts,
+  composioId,
+  SIGN_IN_TO_COMPOSIO,
+} from "../../connections/composio/index.js";
 import type { ConnectionStatus } from "../../connections/status.js";
 import type { ConnectionView } from "./connections.js";
 
@@ -129,4 +135,48 @@ export function kindEntries(
     });
   }
   return [...entries.values()];
+}
+
+/** Composio counts an account it can no longer use as `EXPIRED`, `INACTIVE`
+ *  or `REVOKED`; only reconnecting fixes those. */
+const composioStatus = (status: string): ConnectionStatus =>
+  status.toUpperCase() === "ACTIVE"
+    ? { state: "working" }
+    : { state: "broken", reason: "access-refused" };
+
+/** One entry per service Rome offers through Composio, each with Rome's one
+ *  account there. Kind and account share the id `composio:<service>`. */
+export function composioKindEntries(composio: ComposioAccounts): KindEntry[] {
+  return COMPOSIO_SERVICES.map((service) => {
+    const id = composioId(service.toolkit);
+    const start: ConnectStart = composio.signedIn
+      ? { start: startPath(id) }
+      : { unavailable: SIGN_IN_TO_COMPOSIO };
+    const found = composio.signedIn
+      ? composio.accounts.filter((account) => account.toolkit === service.toolkit)
+      : [];
+    // Rome keeps one account per service; a working one wins over leftovers.
+    const account = found.find((a) => a.status.toUpperCase() === "ACTIVE") ?? found[0];
+    const accounts: AccountEntry[] = account
+      ? [
+          {
+            id,
+            name: null,
+            handle: null,
+            status: composioStatus(account.status),
+            ...(composioStatus(account.status).state === "broken" ? { reconnect: start } : {}),
+          },
+        ]
+      : [];
+    const icon = serviceIconUrls(`glyph:${service.glyph}`);
+    return {
+      kind: id,
+      name: service.name,
+      icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
+      origin: "composio",
+      status: mostUrgent(accounts),
+      connect: accounts.length === 0 ? start : null,
+      accounts,
+    };
+  });
 }

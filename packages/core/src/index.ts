@@ -292,6 +292,9 @@ import {
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { ComposioConnections } from "./connections/composio/index.js";
+import { composioRestApi } from "./connections/composio/rest.js";
+import { readComposioApiKey } from "./connections/integrations/composio-cli.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -3155,6 +3158,7 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      composio: new ComposioConnections({ apiKey: readComposioApiKey, api: composioRestApi }),
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.
