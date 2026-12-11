@@ -86,6 +86,10 @@ export default function LoginPage() {
     () => cloudPrimary && !callbackFailed && !autoStartVisitor && claimAutoStart(),
   );
   const autoStartCloud = (hint === "cloud" || unprompted) && !cloudError && !callbackFailed;
+  // Rome Cloud's link is the person asking to sign in, the same as a click.
+  useEffect(() => {
+    if (hint === "cloud") clearSignedOut();
+  }, [hint]);
   useEffect(() => {
     if (!searchParams.has("via")) return;
     const next = new URLSearchParams(searchParams);

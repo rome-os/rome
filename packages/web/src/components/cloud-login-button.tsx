@@ -50,6 +50,18 @@ export function CloudLoginButton({
     [onStartError, t],
   );
 
+  // Back from Rome Cloud can restore this page as it was left, mid-start. The
+  // attempt it was waiting on is gone, so the controls take a click again.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      inFlight.current = false;
+      setStarting(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
   useEffect(() => {
     if (!autoStart || autoStarted.current) return;
     autoStarted.current = true;

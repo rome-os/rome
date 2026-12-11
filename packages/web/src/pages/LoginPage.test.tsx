@@ -127,6 +127,39 @@ describe("auto sign-in from Rome Cloud", () => {
     expect(cloudStartCalls(fetchSpy)).toBe(1);
   });
 
+  it("ends the wait after a sign-out when opened from Rome Cloud", async () => {
+    const fetchSpy = stubCloudStart();
+
+    renderLogin("/login?via=cloud");
+
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    expect(window.localStorage.getItem("rome-signed-out")).toBeNull();
+  });
+
+  it("takes a click again when Back restores the page mid-start", async () => {
+    window.localStorage.clear();
+    // The start never answers, as when the browser has already left for Rome Cloud.
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((() => new Promise<Response>(() => {})) as typeof fetch);
+
+    renderLogin("/login");
+
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    const other = screen.getByRole("button", { name: "Use another account" });
+    expect((other as HTMLButtonElement).disabled).toBe(true);
+
+    const restored = new Event("pageshow");
+    Object.defineProperty(restored, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(restored);
+    });
+
+    expect((other as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Continue with Rome Cloud" }));
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(2));
+  });
+
   it("waits for the click after a sign-out, and the click ends the wait", async () => {
     const fetchSpy = stubCloudStart();
 
