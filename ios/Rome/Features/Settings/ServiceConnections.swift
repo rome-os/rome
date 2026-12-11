@@ -324,8 +324,7 @@ struct ConnectionListRow<Mark: View>: View {
 }
 
 /// One kind's row: its mark, its name and the dot of the account that most
-/// needs the guardian. With one account the row names it too; with several,
-/// only the kind.
+/// needs the guardian. Accounts show only on the kind's page.
 struct KindRow: View {
     let kind: ConnectionKind
     var last = false
@@ -335,7 +334,6 @@ struct KindRow: View {
             title: Text(verbatim: kind.name),
             dot: kind.status?.dot,
             state: kind.status?.words ?? String(localized: "Not connected"),
-            note: kind.accounts.count == 1 ? kind.accounts[0].label : nil,
             last: last
         ) {
             ConnectorMark(urls: kind.iconURLs, label: kind.name, size: 30)
