@@ -436,7 +436,7 @@ describe("ConnectionDetailBody — the one GitHub card", () => {
   });
 });
 
-describe("ConnectionDetailBody — the one Discord card", () => {
+describe("ConnectionDetailBody — Discord's two kinds", () => {
   const app = (grant: GrantState | null) =>
     connection({
       connectionKind: "discord_app",
@@ -453,60 +453,25 @@ describe("ConnectionDetailBody — the one Discord card", () => {
       display: { bot: name ? grantDisplay({ displayName: name }) : null },
       severalAccounts: true,
     });
-  const discordCard = (connections: ApiConnection[]) => cardFor(connections, "discord_app");
-  const toggle = () => screen.getByRole("button", { name: "Connect your own Discord bot" });
 
   beforeEach(() => {
     mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
   });
 
-  it("keeps the own bot folded under Rome's bot while it is not connected", async () => {
-    renderBody(discordCard([app(null), bot(null, null)]));
-
-    expect(screen.getByRole("button", { name: "Link Discord" })).toBeTruthy();
-    expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
-
-    await userEvent.click(toggle());
-
-    expect(toggle().getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Reply when people message this account in your servers")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
-  });
-
-  it("opens by itself while an own bot is connected, beside Rome's bot", async () => {
-    renderBody(discordCard([app("authorized"), bot("b1", "discord", "Mochi")]));
+  it("shows only Rome's bot on its card, with no own bot under it", async () => {
+    renderBody(cardFor([app("authorized"), bot("b1", "discord", "Mochi")], "discord_app"));
 
     expect(await screen.findByText("Servers")).toBeTruthy();
-    expect(toggle().getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Mochi")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByText("Mochi")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect your own Discord bot" })).toBeNull();
   });
 
-  it("lists each own bot, with Add another account only under the last", () => {
-    const card = discordCard([
-      app(null),
-      bot("b1", "discord", "Mochi"),
-      bot("b2", "ch-2", "Scout"),
-    ]);
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <ConnectionDetailBody
-            card={card}
-            composio={null}
-            onRefresh={() => {}}
-            onFlash={() => {}}
-            onOpenAccount={() => {}}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+  it("shows an own bot on a card of its own", () => {
+    renderBody(cardFor([app(null), bot("b1", "discord", "Mochi")], "discord"));
 
     expect(screen.getByText("Mochi")).toBeTruthy();
-    expect(screen.getByText("Scout")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Disconnect" })).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Add another account" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Link Discord" })).toBeNull();
   });
 });
 

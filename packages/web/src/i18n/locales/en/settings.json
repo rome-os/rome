@@ -187,8 +187,7 @@
       "agentNone": "Rome does not listen to this account"
     },
     "advanced": {
-      "github_app": "Advanced",
-      "discord_app": "Connect your own Discord bot"
+      "github_app": "Advanced"
     },
     "headings": {
       "connected": "This connection lets your agent",

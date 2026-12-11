@@ -303,36 +303,3 @@ describe("connectionStatus — Telegram fold row states", () => {
     });
   });
 });
-
-describe("connectionStatus — accounts folded under a card", () => {
-  const ownBot = (state: ConnectionState | null) =>
-    card({
-      service: "discord",
-      label: "Discord bot",
-      slots: [slot(state, { connectionId: "bot" })],
-    });
-
-  it("reads Working from an own Discord bot under Rome's unconnected bot", () => {
-    expect(
-      connectionStatus(
-        card({ service: "discord_app", slots: [slot(null)], advanced: [ownBot("working")] }),
-      ),
-    ).toEqual({ label: "Working", tone: "success" });
-  });
-
-  it("reads Broken from a broken own bot though Rome's bot works", () => {
-    expect(
-      connectionStatus(
-        card({ service: "discord_app", slots: [slot("working")], advanced: [ownBot("broken")] }),
-      ),
-    ).toMatchObject({ label: "Broken", tone: "attention" });
-  });
-
-  it("stays Not connected while nothing under it is connected", () => {
-    expect(
-      connectionStatus(
-        card({ service: "discord_app", slots: [slot(null)], advanced: [ownBot(null)] }),
-      ),
-    ).toEqual({ label: "Not connected", tone: "muted" });
-  });
-});

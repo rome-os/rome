@@ -109,10 +109,8 @@ export function ConnectionDetailBody({
         <AdvancedConnection
           service={card.service}
           cards={card.advanced}
-          composio={composio}
           onRefresh={onRefresh}
           onFlash={onFlash}
-          onOpenAccount={onOpenAccount}
         />
       ) : null}
     </div>
@@ -120,27 +118,21 @@ export function ConnectionDetailBody({
 }
 
 /**
- * Another way to connect the card's service, folded away by default: the
- * GitHub card's OAuth app, or the Discord card's own bots. It opens by itself
- * while one of its accounts is connected, so nothing connected hides behind
- * it, and while a connect through it is under way, so a guardian back from
- * the platform sees where it stands.
+ * Another way to connect the card's account, folded away by default: the
+ * GitHub card's OAuth app. It opens by itself while a connect through it is
+ * under way, so a guardian back from the platform sees where it stands.
  */
 function AdvancedConnection({
   service,
   cards,
-  composio,
   onRefresh,
   onFlash,
-  onOpenAccount,
 }: {
   /** The service of the card it folds under, which names the toggle. */
   service: string;
   cards: ConnectionCard[];
-  composio: ComposioCliStatus | null;
   onRefresh: () => void;
   onFlash: (message: string) => void;
-  onOpenAccount?: (connectionId: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(() =>
@@ -169,34 +161,17 @@ function AdvancedConnection({
         />
       </Button>
       {open && (
-        <div id={panelId} className="space-y-6">
-          {first.kind === "oauth" ? (
-            <div className="space-y-3">
-              <p className="text-ui text-muted-foreground">
-                {t(`connections.oauth.advanced.${first.service}`)}
-              </p>
-              <OAuthConnectionSection
-                card={first}
-                slot={first.slots[0]!}
-                role="primary"
-                onRefresh={onRefresh}
-                onFlash={onFlash}
-              />
-            </div>
-          ) : (
-            // Each own account as its own page shows it, its agent, apps and
-            // chat rules; "Add another account" only under the last.
-            cards.map((card, index) => (
-              <ConnectionDetailBody
-                key={card.route}
-                card={card}
-                composio={composio}
-                onRefresh={onRefresh}
-                onFlash={onFlash}
-                onOpenAccount={index === cards.length - 1 ? onOpenAccount : undefined}
-              />
-            ))
-          )}
+        <div id={panelId} className="space-y-3">
+          <p className="text-ui text-muted-foreground">
+            {t(`connections.oauth.advanced.${first.service}`)}
+          </p>
+          <OAuthConnectionSection
+            card={first}
+            slot={first.slots[0]!}
+            role="primary"
+            onRefresh={onRefresh}
+            onFlash={onFlash}
+          />
         </div>
       )}
     </section>

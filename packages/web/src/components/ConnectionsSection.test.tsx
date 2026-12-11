@@ -420,11 +420,19 @@ describe("ConnectionsSection — Connected and Add", () => {
 
   it("opens a Discord bot's detail from Connect, which keeps Discord's setup steps", () => {
     renderSection([connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })]);
-    fireEvent.click(screen.getByRole("button", { name: /^Connect Discord/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Discord (legacy)" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("lists Discord once, with the own bot's state, search and Reconnect folded in", async () => {
+  it("offers no Discord bot of your own to a Rome that has none", () => {
+    renderSection([
+      connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
+      connection({ connectionKind: "discord", id: null, grants: { bot: "unauthorized" } }),
+    ]);
+    expect(namesIn(addList())).toEqual(["Connect Discord"]);
+  });
+
+  it("lists Rome's Discord bot and an own bot as two tiles, each with its own state", async () => {
     const setup = { cid: "cid-1", state: { status: "awaiting-input", form: { fields: [] } } };
     const fetch = rs
       .spyOn(globalThis, "fetch")
@@ -439,17 +447,12 @@ describe("ConnectionsSection — Connected and Add", () => {
       }),
     ]);
 
-    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
-    expect(
-      within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "discord bot" },
-    });
-    expect(namesIn(attentionList())).toEqual(["Open Discord"]);
+    expect(namesIn(attentionList())).toEqual(["Open Discord (legacy)"]);
+    expect(namesIn(addList())).toEqual(["Connect Discord"]);
 
-    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Discord bot" }));
+    fireEvent.click(
+      within(attentionList()).getByRole("button", { name: "Reconnect Discord (legacy)" }),
+    );
 
     await waitFor(() => {
       const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
