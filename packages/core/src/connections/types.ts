@@ -521,6 +521,11 @@ export interface ConnectionDescriptor {
     grant: { material: SecretRecord; profile: ProfileRecord },
     opts: { signal: AbortSignal },
   ): Promise<void>;
+  /** True when Rome no longer offers this kind: Add lists no placeholder for
+   *  it and a grant that would start a new connection of it is refused, while
+   *  a connection already made keeps working until it is disconnected.
+   *  Vocabulary: docs/design/connections.md. */
+  deprecated?: boolean;
   /** True when the guardian can add another account of this connection kind, each
    *  with its own Connection and channel. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature

@@ -51,6 +51,19 @@ export async function startConnectionSetup(
   if (descriptor?.grant !== grant || !descriptor.auth.setup) {
     return { status: "refused", code: 404, error: "No setup for this grant." };
   }
+  // A deprecated kind connects no new account. The grant write refuses one
+  // too; this answers before the guardian gives anything.
+  if (
+    descriptor.deprecated &&
+    !target.connectionId &&
+    (target.another || registry.find(target.connectionKind).length === 0)
+  ) {
+    return {
+      status: "refused",
+      code: 409,
+      error: `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
+    };
+  }
   // An account that connects again starts fresh, so the card of a
   // disconnected account offers no setup into it. Its card goes on the next
   // refresh, and the connection kind's own Connect starts the new account.
