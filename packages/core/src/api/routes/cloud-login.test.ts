@@ -1465,7 +1465,7 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
 
     async function visitorApp(
       romeCloud: { fetch: typeof fetch },
-      opts: { members?: string[]; sharedApps?: string[] } = {},
+      opts: { members?: string[]; sharedApps?: string[]; guardianUsesPassword?: boolean } = {},
     ) {
       const dashboardAccessState = new DashboardAccessState();
       await dashboardAccessState.load(testDb.db);
@@ -1476,7 +1476,7 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
       );
       const deps = {
         ...(await buildTestDeps(testDb.db)),
-        isCloudAuthEnabled: async () => true,
+        isCloudAuthEnabled: async () => !opts.guardianUsesPassword,
         dashboardAccessState,
         permissions,
         teamInviteDelivery: { email: async () => "sent" as const, joined: async () => {} },
@@ -1531,6 +1531,21 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
       expect(res.headers.get("location")).toBe("/full/apps/haiku?x=1");
       expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
       expect(sessionUserId(res)).toBeNull();
+    });
+
+    it("signs a visitor in on a Rome whose guardian signs in with a password", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "V", email: "visitor@example.com" });
+      const { app } = await visitorApp(romeCloud, {
+        sharedApps: ["haiku"],
+        guardianUsesPassword: true,
+      });
+      const res = await signInVisitor(romeCloud, app, { appId: "haiku" });
+
+      expect(res.headers.get("location")).toBe("/full/apps/haiku");
+      expect(res.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+      // The guardian's own sign-in stays off there.
+      const guardian = await app.request("/api/auth/cloud/callback?state=none&code=abc");
+      expect(guardian.status).toBe(404);
     });
 
     it("gives the guardian's own account a visitor session and leaves the seat alone", async () => {

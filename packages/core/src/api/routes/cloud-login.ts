@@ -296,7 +296,9 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     entry: PendingVisitorLoginDraft,
   ): Promise<string | null> {
     const origin = getRomeCloudOrigin();
-    if (!origin || !isInstanceLinked() || !(await deps.isCloudAuthEnabled())) return null;
+    // Not gated on the guardian's Rome Cloud sign-in being on: a Rome whose
+    // guardian signs in with a password still lets visitors in this way.
+    if (!origin || !isInstanceLinked()) return null;
     if (!(await listsAnyAccountScope(origin))) return null;
     const redirectUri = new URL(CALLBACK_PATH, getInstanceOrigin()).toString();
     const attempt = createPendingLogin("browser", redirectUri, true, entry);
@@ -422,7 +424,9 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
   // Every outcome redirects to a constant path with a `cloud` marker; only
   // success sets the session cookie.
   app.get("/auth/cloud/callback", async (c) => {
-    if (!(await deps.isCloudAuthEnabled())) {
+    // A visitor's attempt ends here whether or not the guardian's does.
+    const forVisitor = pending.get(c.req.query("state") ?? "")?.visitor !== undefined;
+    if (!forVisitor && !(await deps.isCloudAuthEnabled())) {
       return c.json({ error: "cloud_auth_disabled" }, 404);
     }
 
