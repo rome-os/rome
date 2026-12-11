@@ -5,7 +5,7 @@ import * as sonner from "sonner";
 import i18n from "@/i18n";
 import { OAuthConnectionSection } from "@/components/connections/oauth-connection-section";
 import { SoleSlotScope } from "@/components/connection-slot-card";
-import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
+import { accountCard, type ConnectionCard } from "@/lib/connection-cards";
 import {
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   type ApiConnection,
@@ -82,9 +82,7 @@ function githubCard(
     connect,
     setups: activeSetupCid ? { user: activeSetupCid } : {},
   };
-  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github");
-  if (!card) throw new Error("no github card");
-  return card;
+  return accountCard(connection, "github");
 }
 
 const GITHUB_APP_INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
@@ -115,9 +113,7 @@ function githubAppCard(
     setups: {},
     install: { url: GITHUB_APP_INSTALL_URL, installations, ...(accounts ? { accounts } : {}) },
   };
-  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
-  if (!card) throw new Error("no github_app card");
-  return card;
+  return accountCard(connection, "github_app");
 }
 
 const SHOPIFY_INSTALL_URL =
@@ -143,9 +139,7 @@ function shopifyCard(
     connect: { url: SHOPIFY_INSTALL_URL, available: true, unavailableReason: null },
     setups: {},
   };
-  const card = buildConnectionCards([connection]).find((entry) => entry.service === "shopify");
-  if (!card) throw new Error("no shopify card");
-  return card;
+  return accountCard(connection, "shopify");
 }
 
 function sectionFor(
@@ -265,7 +259,6 @@ describe("OAuthConnectionSection", () => {
 
     const summary = screen.getByText(store).closest("[data-slot=card]");
     expect(summary?.classList.contains("max-w-md")).toBe(true);
-    expect(summary?.contains(screen.getByText("Store"))).toBe(true);
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     const reconnect = screen.getByRole("link", { name: "Reconnect" });
     expect(summary?.contains(reconnect)).toBe(true);
@@ -307,7 +300,6 @@ describe("OAuthConnectionSection", () => {
     const reason = screen.getByText("Not configured on this host.");
     expect(summary?.contains(screen.getByText("ada@example.com"))).toBe(true);
     expect(summary?.querySelector("[data-slot=avatar]")).toBeTruthy();
-    expect(summary?.contains(screen.getByText("Personal account"))).toBe(true);
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.compareDocumentPosition(reason)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
@@ -333,7 +325,7 @@ describe("OAuthConnectionSection", () => {
       .getByText("Ada Lovelace")
       .closest("[data-slot=card]")
       ?.querySelector("[data-slot=avatar]");
-    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-user")).toBeTruthy();
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-link2")).toBeTruthy();
     expect(avatar?.querySelector("[data-slot=avatar-image]")).toBeNull();
 
     fireEvent.load(image);

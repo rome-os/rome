@@ -61,7 +61,6 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     key: "bot",
     connectionId: "discord-app-1",
     grant: "bot",
-    accountType: "officialApp",
     state,
     identity,
     display: null,
@@ -122,11 +121,11 @@ describe("the servers Rome's Discord bot was added to", () => {
     expect(screen.getByRole("button", { name: "Disconnect your account" })).toBeTruthy();
   });
 
-  it("shows the official app badge and both actions when the connection is broken", () => {
+  it("shows both actions when the connection is broken", () => {
     const calls = answering({});
     officialApp("broken", null);
 
-    const summary = screen.getByText("Official app").closest("[data-slot=card]");
+    const summary = screen.getByText("Rome").closest("[data-slot=card]");
     expect(summary?.classList.contains("max-w-md")).toBe(true);
     expect(summary?.contains(screen.getByText("Rome"))).toBe(true);
     expect(summary?.contains(screen.getByRole("button", { name: "Reconnect" }))).toBe(true);

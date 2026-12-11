@@ -1,46 +1,30 @@
 /**
  * Presentation adapter for the unified Connections surface.
  *
- * `GET /api/connections` is the single data source — this module adds ONLY
- * presentation: labels, brand keys, ordering, and slot grouping. A service can
- * hold several Connections, each backing one account (channel), and each
- * account gets its own card routed by its channel name. Only the first account
- * of a service takes the folded slots below (the Telegram
- * personal account folds onto the Telegram card as its `session` slot; the
- * Composio account broker appends as a synthetic card since it is not a
- * registry connection). Connection state stays registry vocabulary
- * (`ConnectionState`) verbatim — the old client-side fold of
- * `/api/channels/status` + `/api/integrations` and its
- * `UnifiedConnection`/`CredentialSlot` vocabulary are gone.
- *
- * One presentation rule carried over from the old fold: unavailable is not
- * disconnected. An OAuth service whose connect hint reports
- * `available: false` renders as "Unavailable" with the reason, not as a plain
- * "Not connected".
+ * `GET /api/connections` answers both what the list draws and what a detail
+ * shows. `kinds` says each kind of connection, its accounts and their status,
+ * and the list draws one tile per kind as core gives it. The detail of an
+ * account still reads its connection from `connections` (its grants, setups,
+ * agent, chat rules, GitHub installations), which this module turns into a
+ * `ConnectionCard` for the ceremony components. All it adds is presentation:
+ * display order, and which ceremony draws a kind.
  */
 
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type {
+  Account,
   ApiConnection,
-  CapabilityDegradation,
   ConnectHint,
   ConnectionState,
   GithubAppInstall,
   GrantDisplay,
+  Kind,
 } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import type { ChatSettingField } from "@rome/api-types/chat-settings";
 
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
-export type SlotKey = "bot" | "session" | "user";
-
-export type ConnectionAccountType =
-  | "bot"
-  | "officialApp"
-  | "personal"
-  | "agentInbox"
-  | "store"
-  | "agent";
+export type SlotKey = "bot" | "user";
 
 /** One independently-connectable credential on a card, in registry vocabulary. */
 export interface ConnectionSlot {
@@ -51,7 +35,6 @@ export interface ConnectionSlot {
   /** The registry grant name this slot revokes (`DELETE
    *  /api/connections/:id/grants/:grant`); null for zero-grant services. */
   grant: string | null;
-  accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
   display: GrantDisplay | null;
@@ -71,18 +54,12 @@ export interface ConnectionSlot {
 export interface ConnectionCard {
   /** The kind's name, as core gives it. */
   kindLabel: string;
-  /** The card's route id (`/settings/connections/:route`): the account's
-   *  channel id when it has one, else the service. The first account of a
-   *  service routes as the service (`feishu`), and later ones by their opaque
-   *  channel id. */
+  /** The route its detail opens at (`/settings/connections/:route`). */
   route: string;
   /** Service name — the brand key, copy key, and ceremony dispatch. */
   service: string;
   label: string;
   kind: "channel" | "oauth" | "composio";
-  /** Transient runtime impairment. The underlying grant can remain authorized
-   *  and recover automatically while this warning is present. */
-  degradation: CapabilityDegradation | null;
   slots: ConnectionSlot[];
   connect: ConnectHint | null;
   /** Canonical id of the account's agent, or null when it has none and Rome
@@ -95,28 +72,19 @@ export interface ConnectionCard {
   /** The kind of link the account's agent has, or null when its kind of
    *  connection takes none. */
   link: AccountLink | null;
-  /** Whether the service offers "add another account". */
-  severalAccounts: boolean;
-  /** Rome holds access, but its channel does not know which account it is,
-   *  so it hears and sends nothing. */
-  accountUnknown?: boolean;
   /** Rome's GitHub App only: where to install it, and how many installations
    *  the connection reaches. */
   install?: GithubAppInstall;
-  /** The one GitHub card only: which of GitHub's two connections it shows,
-   *  Rome's GitHub App (`app`) or Rome's OAuth app (`oauth`). */
-  githubMethod?: "app" | "oauth";
-  /** Another way to the same account, folded under the card's own
-   *  connection: Rome's OAuth app on the one GitHub card while neither is
-   *  connected. */
+  /** Another way to the same account, under "Advanced": the kind's
+   *  `otherWays`, such as Rome's OAuth app under Rome's GitHub App. */
   advanced?: ConnectionCard[];
 }
 
-/** Fixed dashboard ordering: Talk channels, then OAuth services; services
- *  the registry reports that we have no order for follow alphabetically, and
- *  the Composio broker card always closes the list. */
+/** Display order: Rome's own kinds that take messages, then those that act,
+ *  then any other alphabetically. Composio's follow in More services. */
 const SERVICE_ORDER = [
   "telegram",
+  "telegram_user",
   "whatsapp",
   "linkedin",
   "discord_app",
@@ -125,56 +93,72 @@ const SERVICE_ORDER = [
   "feishu",
   "slack_app",
   "agents",
-  "github",
   "github_app",
+  "github",
   "google",
   "microsoft",
   "shopify",
 ];
 
+/** The kinds whose detail is the OAuth ceremony. */
 const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
 
-interface GrantPresentation {
-  /** The copy slot key this grant renders under when not folded onto another
-   *  card's slot (e.g. `telegram_user` folds onto `telegram` as `session`). */
-  slot?: SlotKey;
-  accountType: ConnectionAccountType;
+/** Kinds in display order. */
+export function sortKinds(kinds: readonly Kind[]): Kind[] {
+  const rank = (kind: Kind) => {
+    const index = SERVICE_ORDER.indexOf(kind.kind);
+    return index === -1 ? SERVICE_ORDER.length : index;
+  };
+  return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** Per-grant presentation metadata: copy slot key and connected-account badge
- *  type. A channel's single Talk grant is the generic `bot` slot whatever the
- *  grant is named; an OAuth grant is the `user` slot. Folded personal-account
- *  kinds like `telegram_user` omit `slot` because `buildConnectionCards`
- *  assigns their `session` slot explicitly. */
-const GRANT_PRESENTATION: Record<string, Record<string, GrantPresentation>> = {
-  telegram: { bot: { slot: "bot", accountType: "bot" } },
-  telegram_user: { session: { accountType: "personal" } },
-  whatsapp: { session: { slot: "bot", accountType: "personal" } },
-  linkedin: { session: { slot: "bot", accountType: "personal" } },
-  discord: { bot: { slot: "bot", accountType: "bot" } },
-  discord_app: { bot: { slot: "bot", accountType: "officialApp" } },
-  email: { inbox: { slot: "bot", accountType: "agentInbox" } },
-  feishu: { app: { slot: "bot", accountType: "bot" } },
-  slack_app: { bot: { slot: "bot", accountType: "officialApp" } },
-  agents: { cloud: { slot: "bot", accountType: "agent" } },
-  github: { user: { slot: "user", accountType: "personal" } },
-  github_app: { user: { slot: "user", accountType: "personal" } },
-  google: { user: { slot: "user", accountType: "personal" } },
-  microsoft: { user: { slot: "user", accountType: "personal" } },
-  shopify: { store: { slot: "user", accountType: "store" } },
-};
-
-export function connectionAccountType(
-  connectionKind: string,
-  grant: string | null,
-): ConnectionAccountType | undefined {
-  return grant ? GRANT_PRESENTATION[connectionKind]?.[grant]?.accountType : undefined;
+/** An account's name and handle, as one line: "Rome · @rome_guardian_bot". */
+export function accountLine(account: Account): string | null {
+  const parts = [account.name, account.handle].filter((part): part is string => !!part);
+  return parts.length > 0 ? [...new Set(parts)].join(" · ") : null;
 }
 
-function slotKeyFor(service: string, grant: string): SlotKey {
-  const mapped = GRANT_PRESENTATION[service]?.[grant]?.slot;
-  if (mapped) return mapped;
-  return OAUTH_SERVICES.has(service) ? "user" : "bot";
+/** Whether a kind's detail lists its accounts, each with its own fix and
+ *  Disconnect, rather than showing the one account's own detail. */
+export function listsAccounts(kind: Kind): boolean {
+  return kind.origin === "composio" || kind.accounts.length > 1;
+}
+
+/** What a route opens: a kind, or one account of a kind that lists several. */
+export interface ConnectionView {
+  kind: Kind;
+  account: Account | null;
+}
+
+/**
+ * The view `route` names: a kind, an account by its id, or an older route
+ * (a channel id, or a kind shown under another as one of its other ways),
+ * which opens the kind that holds it. Null when nothing matches.
+ */
+export function resolveRoute(
+  kinds: readonly Kind[],
+  connections: readonly ApiConnection[],
+  route: string,
+): ConnectionView | null {
+  const own = kinds.find((kind) => kind.kind === route);
+  if (own) return { kind: own, account: null };
+  const holding = kinds.find((kind) => (kind.otherWays ?? []).some((way) => way.kind === route));
+  if (holding) return { kind: holding, account: null };
+  const connection = connections.find((entry) => entry.channel === route);
+  const id = connection?.id ?? route;
+  for (const kind of kinds) {
+    const account = kind.accounts.find((entry) => entry.id === id);
+    if (account) return { kind, account: listsAccounts(kind) ? account : null };
+    if ((kind.otherWays ?? []).some((way) => way.accounts.some((entry) => entry.id === id))) {
+      return { kind, account: null };
+    }
+  }
+  return null;
+}
+
+/** The route a view opens at. */
+export function viewRoute(view: ConnectionView): string {
+  return view.account ? view.account.id : view.kind.kind;
 }
 
 function foldIdentity(display: GrantDisplay | null): string | null {
@@ -190,14 +174,18 @@ export function connectionIdentitySubtitle(
   );
 }
 
-function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
+/** The copy key a kind's slot renders under. */
+export function slotKeyOf(service: string): SlotKey {
+  return OAUTH_SERVICES.has(service) ? "user" : "bot";
+}
+
+function toSlots(connection: ApiConnection): ConnectionSlot[] {
   return Object.keys(connection.grants).map((grant) => {
     const display = connection.display[grant] ?? null;
     return {
-      key: key ?? slotKeyFor(connection.connectionKind, grant),
+      key: slotKeyOf(connection.connectionKind),
       connectionId: connection.id,
       grant,
-      accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
       display,
       identity: foldIdentity(display),
@@ -208,79 +196,81 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
   });
 }
 
-function runtimeDegradation(connection: ApiConnection): CapabilityDegradation | null {
-  for (const status of Object.values(connection.capabilities)) {
-    if (status.state === "unlocked" && status.degradation) return status.degradation;
-  }
-  return null;
-}
-
-/** The card route an account opens at: its channel id, else its service for a
- *  placeholder or a core that predates accounts. */
-export function connectionRoute(connection: ApiConnection): string {
-  return connection.channel || connection.connectionKind;
-}
-
-/** The route of the card whose slots `connectionId` backs, or null when no
- *  card lists it. */
-export function accountRoute(cards: ConnectionCard[], connectionId: string): string | null {
-  return (
-    cards.find((card) =>
-      cardAccounts(card).some((account) =>
-        account.slots.some((slot) => slot.connectionId === connectionId),
-      ),
-    )?.route ?? null
-  );
-}
-
-function toCard(connection: ApiConnection): ConnectionCard {
-  const slots = toSlots(connection);
+/** One connection as a card: an account, or a kind's placeholder. */
+export function accountCard(connection: ApiConnection, route: string): ConnectionCard {
   return {
-    route: connectionRoute(connection),
+    route,
     service: connection.connectionKind,
     kindLabel: connection.kindLabel,
-    // Several accounts of one service are told apart by name once the whole
-    // list is known (`labelAccounts`).
     label: connection.kindLabel,
     kind: OAUTH_SERVICES.has(connection.connectionKind) ? "oauth" : "channel",
-    degradation: runtimeDegradation(connection),
-    slots,
+    slots: toSlots(connection),
     connect: connection.connect,
-    // The bot's link only. A folded personal account (`telegram_user`) keeps
-    // its own link, which this card does not show or set yet.
     agent: connection.agent ?? null,
     linkReported: connection.agent !== undefined,
     link: connection.link ?? null,
-    severalAccounts: connection.severalAccounts === true,
-    ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
     ...(connection.install ? { install: connection.install } : {}),
   };
 }
 
-/** A working connection whose channel does not know its account hears and
- *  sends nothing. */
-function accountUnknown(connection: ApiConnection): boolean {
-  return connection.accountUnknown === true && connection.state === "working";
+/** The connection a kind of at most one account shows: its account's, else
+ *  the placeholder core lists for a kind with none. */
+function kindConnection(
+  kind: Kind,
+  connections: readonly ApiConnection[],
+): ApiConnection | undefined {
+  const account = kind.accounts[0];
+  if (account) return connections.find((entry) => entry.id === account.id);
+  return (
+    connections.find((entry) => entry.connectionKind === kind.kind && entry.id === null) ??
+    connections.find((entry) => entry.connectionKind === kind.kind)
+  );
+}
+
+/** The card a kind of at most one account shows its detail with, its other
+ *  ways under Advanced. Null when `connections` does not hold it. */
+export function kindCard(kind: Kind, connections: readonly ApiConnection[]): ConnectionCard | null {
+  const connection = kindConnection(kind, connections);
+  if (!connection) return null;
+  const card = { ...accountCard(connection, kind.kind), label: kind.name };
+  const advanced = (kind.otherWays ?? []).flatMap((way) => {
+    const other = kindCard(way, connections);
+    return other ? [other] : [];
+  });
+  return advanced.length > 0 ? { ...card, advanced } : card;
+}
+
+/** The card one account of a kind that lists several shows its detail with. */
+export function listedAccountCard(
+  view: ConnectionView & { account: Account },
+  connections: readonly ApiConnection[],
+): ConnectionCard | null {
+  const connection = connections.find((entry) => entry.id === view.account.id);
+  if (!connection) return null;
+  const line = view.account.name ?? view.account.handle;
+  return {
+    ...accountCard(connection, view.account.id),
+    label: line ? `${view.kind.name} · ${line}` : view.kind.name,
+  };
 }
 
 /** The Composio ACCOUNT broker as a card. Not a registry connection — its Auth
- *  is the CLI login (`/api/integrations/composio/*`) — but it renders in the
- *  same list, so synthesize its slot in the shared vocabulary. Only appears
- *  once the CLI is installed on the host. */
-function composioCard(status: ComposioCliStatus): ConnectionCard {
+ *  is the CLI login (`/api/integrations/composio/*`) — but its detail draws
+ *  with the same ceremony frame, so synthesize its slot in the shared
+ *  vocabulary. */
+export function composioCard(status: ComposioCliStatus | null): ConnectionCard {
   return {
     route: "composio",
     service: "composio",
     kindLabel: "Composio",
     label: "Composio",
     kind: "composio",
-    degradation: null,
     slots: [
       {
         key: "user",
         connectionId: null,
         grant: null,
-        state: status.loggedIn ? "working" : null,
+        state: status?.loggedIn ? "working" : null,
         display: null,
         identity: null,
         activeSetupCid: null,
@@ -291,158 +281,11 @@ function composioCard(status: ComposioCliStatus): ConnectionCard {
     agent: null,
     linkReported: false,
     link: null,
-    severalAccounts: false,
   };
 }
 
-/** Personal-account services that present as a `session` slot on their brand's
- *  card rather than a card of their own. One brand, two credentials: Telegram's
- *  bot and the guardian's own account. */
-const FOLDED_ACCOUNT_SERVICES: Record<string, string> = {
-  telegram_user: "telegram",
-};
-
-export function buildConnectionCards(
-  connections: ApiConnection[],
-  composio?: ComposioCliStatus | null,
-): ConnectionCard[] {
-  const cards = new Map<string, ConnectionCard>();
-  const folded = new Map<string, ApiConnection>();
-
-  for (const connection of connections) {
-    if (FOLDED_ACCOUNT_SERVICES[connection.connectionKind]) {
-      folded.set(connection.connectionKind, connection);
-      continue;
-    }
-    // One card per account, keyed by its route. Two connections claiming one
-    // route would be an upstream invariant break — keep the first and let the
-    // detail surface expose the anomaly.
-    const card = toCard(connection);
-    if (!cards.has(card.route)) {
-      cards.set(card.route, card);
-    }
-  }
-
-  // A personal account is its own registry service but presents as the
-  // `session` slot of its brand's card. The brand card may be absent — a
-  // service can be registered without the bot half ever being connected — so
-  // the fold creates it rather than dropping the account. The fold lands on
-  // the brand's first account: the one whose route is the brand itself, or
-  // else the first listed, since a bot that is not the brand's first
-  // connected one has a route of its own.
-  for (const [service, connection] of folded) {
-    const brand = FOLDED_ACCOUNT_SERVICES[service]!;
-    const sessionSlots = toSlots(connection, "session");
-    const card =
-      cards.get(brand) ?? [...cards.values()].find((candidate) => candidate.service === brand);
-    if (card) {
-      card.slots.push(...sessionSlots);
-      card.degradation ??= runtimeDegradation(connection);
-      if (accountUnknown(connection)) card.accountUnknown = true;
-    } else {
-      cards.set(brand, {
-        route: brand,
-        service: brand,
-        // Only Telegram folds, until its two accounts get two tiles (#3259 W8).
-        kindLabel: "Telegram",
-        label: "Telegram",
-        kind: "channel",
-        degradation: runtimeDegradation(connection),
-        slots: sessionSlots,
-        connect: null,
-        agent: null,
-        linkReported: false,
-        link: null,
-        severalAccounts: false,
-        ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
-      });
-    }
-  }
-
-  foldGithub(cards);
-
-  if (composio?.installed) {
-    cards.set("composio", composioCard(composio));
-  }
-
-  const sorted = [...cards.values()].sort((a, b) => {
-    if ((a.kind === "composio") !== (b.kind === "composio")) return a.kind === "composio" ? 1 : -1;
-    const ai = SERVICE_ORDER.indexOf(a.service);
-    const bi = SERVICE_ORDER.indexOf(b.service);
-    if (ai !== -1 || bi !== -1) {
-      const byService =
-        (ai === -1 ? SERVICE_ORDER.length : ai) - (bi === -1 ? SERVICE_ORDER.length : bi);
-      if (byService !== 0) return byService;
-    } else if (a.service !== b.service) {
-      return a.service.localeCompare(b.service);
-    }
-    return compareAccounts(a, b);
-  });
-  labelAccounts(sorted);
-  return sorted;
-}
-
-/**
- * GitHub's two connections show as one "GitHub" card, routed as `github`, once
- * Rome's GitHub App (`github_app`) is listed. The app leads, with Rome's OAuth
- * app (`github`) under "Advanced". Only one of the two can be connected, so a
- * connected one is the card and Advanced is gone: a guardian connected through
- * the OAuth app keeps the card they had.
- */
-function foldGithub(cards: Map<string, ConnectionCard>): void {
-  const app = cards.get("github_app");
-  const oauth = cards.get("github");
-  if (!app || !oauth) return;
-  cards.delete("github_app");
-  if (isConnectedCard(oauth)) {
-    cards.set("github", { ...oauth, githubMethod: "oauth" });
-    return;
-  }
-  cards.set("github", {
-    ...app,
-    route: "github",
-    label: oauth.kindLabel,
-    githubMethod: "app",
-    ...(isConnectedCard(app) ? {} : { advanced: [oauth] }),
-  });
-}
-
-/** The card's own accounts, then those folded under it. */
-export function cardAccounts(card: ConnectionCard): ConnectionCard[] {
-  return [card, ...(card.advanced ?? [])];
-}
-
-/** The route a card opens at for `route`: `github_app`'s own route, where
- *  connecting it returns, opens the one GitHub card. */
-export function cardRoute(cards: ConnectionCard[], route: string): string {
-  if (cards.some((card) => card.route === route)) return route;
-  return route === "github_app" ? "github" : route;
-}
-
-/** Within one service the first account leads. Later accounts keep the order
- *  the server lists them in, since their channel ids are opaque. */
-function compareAccounts(a: ConnectionCard, b: ConnectionCard): number {
-  if ((a.route === a.service) !== (b.route === b.service)) return a.route === a.service ? -1 : 1;
-  return 0;
-}
-
-/** When a service has several accounts, labels each one "Feishu · <bot name>"
- *  so the cards tell them apart. An account without a name yet (one whose
- *  setup has not run) keeps the plain service label, and a channel id never
- *  reaches a label. A service with one account keeps the plain label. */
-function labelAccounts(cards: ConnectionCard[]): void {
-  const perService = new Map<string, number>();
-  for (const card of cards) perService.set(card.service, (perService.get(card.service) ?? 0) + 1);
-  for (const card of cards) {
-    if ((perService.get(card.service) ?? 0) < 2) continue;
-    const identity = card.slots.find((slot) => slot.key !== "session")?.identity;
-    if (identity) card.label = `${card.kindLabel} · ${identity}`;
-  }
-}
-
 /** A card is connected while any of its accounts gives Rome access, working or
- *  broken. A broken one stays connected so it is fixed where it is listed,
- *  instead of reading as something new to add. */
+ *  broken. */
 export function isConnectedCard(card: ConnectionCard): boolean {
-  return cardAccounts(card).some((account) => account.slots.some((slot) => slot.state !== null));
+  return card.slots.some((slot) => slot.state !== null);
 }

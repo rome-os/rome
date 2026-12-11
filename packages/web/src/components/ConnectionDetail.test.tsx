@@ -10,7 +10,8 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
+import { accountCard, kindCard, type ConnectionCard } from "@/lib/connection-cards";
+import { accountOf, kindOf } from "@/test/kinds";
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { toast } from "sonner";
@@ -81,7 +82,6 @@ function connection(
     channel: null,
     agent: null,
     link: linkOf(overrides.connectionKind),
-    severalAccounts: false,
     ...overrides,
   };
 }
@@ -91,9 +91,9 @@ function oauthConnect(service: string): ConnectHint {
 }
 
 function cardFor(connections: ApiConnection[], service: string): ConnectionCard {
-  const card = buildConnectionCards(connections).find((entry) => entry.service === service);
-  if (!card) throw new Error(`no card for service ${service}`);
-  return card;
+  const connection = connections.find((entry) => entry.connectionKind === service);
+  if (!connection) throw new Error(`no connection of kind ${service}`);
+  return accountCard(connection, service);
 }
 
 function renderBody(card: ConnectionCard, composio: ComposioCliStatus | null = null) {
@@ -156,9 +156,8 @@ describe("ConnectionDetailBody — Telegram reference (bot slot)", () => {
 
     // Identity is the card title.
     expect(screen.getByText("@fujian_helper_bot")).toBeTruthy();
-    const summary = screen.getByText("Bot").closest("[data-slot=card]");
+    const summary = screen.getByText("@fujian_helper_bot").closest("[data-slot=card]");
     expect(summary?.classList.contains("max-w-md")).toBe(true);
-    expect(summary?.contains(screen.getByText("@fujian_helper_bot"))).toBe(true);
     // Connected heading + ✓ bullets, with the interpolated identity.
     expect(screen.getByText("This connection lets your agent")).toBeTruthy();
     expect(screen.getByText("Reply when people message @fujian_helper_bot")).toBeTruthy();
@@ -170,80 +169,26 @@ describe("ConnectionDetailBody — Telegram reference (bot slot)", () => {
   });
 });
 
-describe("ConnectionDetailBody — Telegram reference (personal-account slot)", () => {
-  function withSession(
-    sessionState: GrantState,
-    sessionDisplay?: Partial<GrantDisplay>,
-  ): ConnectionCard {
+describe("ConnectionDetailBody — the guardian's own Telegram account", () => {
+  function account(sessionState: GrantState, sessionDisplay?: Partial<GrantDisplay>) {
     return cardFor(
       [
-        connection({
-          connectionKind: "telegram",
-          grants: { bot: "authorized" },
-          display: { bot: grantDisplay({ handle: "@mybot" }) },
-        }),
         connection({
           connectionKind: "telegram_user",
           grants: { session: sessionState },
           ...(sessionDisplay ? { display: { session: grantDisplay(sessionDisplay) } } : {}),
         }),
       ],
-      "telegram",
+      "telegram_user",
     );
   }
 
-  it("shows distinct neutral avatars for the connected Telegram bot and personal account", () => {
-    const { container } = renderBody(withSession("authorized", { displayName: "Ada" }));
+  it("unconnected: its bullets, privacy note, and the generic setup entry point", () => {
+    renderBody(account("unauthorized"));
 
-    for (const [identity, glyph] of [
-      ["@mybot", "bot"],
-      ["Ada", "user"],
-    ]) {
-      const frame = screen.getByText(identity).closest("section");
-      const avatar = frame?.querySelector("[data-slot=avatar]");
-      const fallback = avatar?.querySelector(
-        "[data-slot=avatar-fallback].rounded-full.bg-surface-muted.text-surface-muted-foreground",
-      );
-      expect(avatar?.classList.contains("size-9")).toBe(true);
-      expect(fallback?.querySelector(`svg.lucide-${glyph}`)).toBeTruthy();
-    }
-    expect(container.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
-  });
-
-  it("keeps the personal-account slot secondary when neither Telegram slot is connected", () => {
-    const telegram = cardFor(
-      [
-        connection({ connectionKind: "telegram", grants: { bot: "unauthorized" } }),
-        connection({ connectionKind: "telegram_user", grants: { session: "unauthorized" } }),
-      ],
-      "telegram",
-    );
-    renderBody(telegram);
-
-    const [botConnect, accountConnect] = screen.getAllByRole("button", { name: "Connect" });
-    expect(botConnect.getAttribute("data-variant")).toBe("default");
-    expect(botConnect.getAttribute("data-size")).toBe("md");
-
-    expect(accountConnect.getAttribute("data-variant")).toBe("outline");
-    expect(accountConnect.getAttribute("data-size")).toBe("sm");
-    expect(screen.getByText("Available to add")).toBeTruthy();
-    expect(screen.getByText("Adding it lets your agent also")).toBeTruthy();
-  });
-
-  it('unconnected session: an "Available to add" dashed card with the secondary heading, + bullets, privacy note, and the generic setup entry point', () => {
-    renderBody(withSession("unauthorized"));
-
-    // The "Available to add" section label appears above the secondary slot.
-    expect(screen.getByText("Available to add")).toBeTruthy();
-    // Static title + subtitle.
-    expect(screen.getByText("Your account")).toBeTruthy();
-    expect(screen.getByText("Sign in with your phone number.")).toBeTruthy();
-    // Secondary heading (it's an add-on to the already-connected bot).
-    expect(screen.getByText("Adding it lets your agent also")).toBeTruthy();
     expect(
       screen.getByText("Send messages from your account — reach suppliers and customers as you"),
     ).toBeTruthy();
-    // The lock privacy note.
     expect(
       screen.getByText(
         "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime.",
@@ -254,23 +199,13 @@ describe("ConnectionDetailBody — Telegram reference (personal-account slot)", 
     expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
   });
 
-  it("connected session: the account name is the title with a Disconnect, and ✓ bullets", () => {
-    // The account identity is the grant profile's folded display (with no
-    // bespoke status route); the login secrets never cross to the client.
-    renderBody(withSession("authorized", { displayName: "Ada", handle: "@ada" }));
+  it("connected: the account name is the title with a Disconnect, and ✓ bullets", () => {
+    renderBody(account("authorized", { displayName: "Ada", handle: "@ada" }));
 
     expect(screen.getByText("Ada")).toBeTruthy();
-    const botFrame = screen.getByText("@mybot").closest("section");
-    const personalFrame = screen.getByText("Ada").closest("section");
-    expect(screen.getByText("@ada").closest("section")).toBe(personalFrame);
-    expect(screen.getByText("Bot").closest(".border-border")).toBe(botFrame);
-    expect(screen.getByText("Personal account").closest(".border-border")).toBe(personalFrame);
-    expect(botFrame?.querySelector("[data-slot=card]")).toBeNull();
-    expect(personalFrame?.querySelector("[data-slot=card]")).toBeNull();
-    // Two Disconnect buttons now (bot + session); the session card shows ✓ bullets.
-    expect(screen.getAllByRole("button", { name: "Disconnect" }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("@ada")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
     expect(screen.getByText("Read and summarize your chats and groups")).toBeTruthy();
-    // No "Available to add" label — the slot is connected, not addable.
     expect(screen.queryByText("Available to add")).toBeNull();
   });
 });
@@ -351,9 +286,9 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
   });
 });
 
-describe("ConnectionDetailBody — the one GitHub card", () => {
+describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
   function githubCard(grants: { github?: GrantState; github_app?: GrantState }) {
-    const card = buildConnectionCards([
+    const connections = [
       connection({
         connectionKind: "github",
         ...(grants.github
@@ -370,7 +305,16 @@ describe("ConnectionDetailBody — the one GitHub card", () => {
         display: { user: grantDisplay({ displayName: "Ada Lovelace" }) },
         connect: oauthConnect("github_app"),
       }),
-    ]).find((entry) => entry.route === "github");
+    ];
+    const account = (connected: GrantState | undefined, id: string) =>
+      connected ? [accountOf(id)] : [];
+    const card = kindCard(
+      kindOf("github_app", {
+        accounts: account(grants.github_app, "conn-github_app"),
+        otherWays: [kindOf("github", { accounts: account(grants.github, "conn-github") })],
+      }),
+      connections,
+    );
     if (!card) throw new Error("no GitHub card");
     return card;
   }
@@ -398,41 +342,12 @@ describe("ConnectionDetailBody — the one GitHub card", () => {
     expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(2);
   });
 
-  it("keeps the GitHub App's section mounted when connecting it takes Advanced away", () => {
-    const view = renderBody(githubCard({}));
-    const bullet = screen.getByText(
-      "Work with the repositories where you install Rome's GitHub App, as you",
-    );
-
-    view.rerender(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <ConnectionDetailBody
-            card={githubCard({ github_app: "authorized" })}
-            composio={null}
-            onRefresh={() => {}}
-            onFlash={() => {}}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
-    expect(
-      screen.getByText("Work with the repositories where you install Rome's GitHub App, as you"),
-    ).toBe(bullet);
-  });
-
-  it("says which way a connected guardian connected, with no Advanced", () => {
+  it("opens Advanced by itself when the other way is the one connected", () => {
     renderBody(githubCard({ github: "authorized" }));
-    expect(screen.getByText("Connected with OAuth (whole account)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Advanced" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
-    cleanup();
-
-    renderBody(githubCard({ github_app: "authorized" }));
-    expect(screen.getByText("Connected with Rome's GitHub App (by repository)")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Advanced" })).toBeNull();
   });
 });
 
@@ -451,7 +366,6 @@ describe("ConnectionDetailBody — Discord's two kinds", () => {
       channel,
       grants: { bot: id ? "authorized" : "unauthorized" },
       display: { bot: name ? grantDisplay({ displayName: name }) : null },
-      severalAccounts: true,
     });
 
   beforeEach(() => {
@@ -498,14 +412,12 @@ describe("ConnectionDetailBody — remaining channels", () => {
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
   });
 
-  it("shows the official app avatar and both actions for a broken official Discord app", async () => {
+  it("shows the account avatar and both actions for a broken official Discord app", async () => {
     mockCeremonyFetch({ "/api/connections/discord-app/servers": { servers: [], users: [] } });
     renderBody(officialDiscord("degraded"));
 
     const summary = screen.getByText("Rome Discord").closest("[data-slot=card]");
-    expect(
-      summary?.querySelector("[data-slot=avatar-fallback] svg.lucide-app-window"),
-    ).toBeTruthy();
+    expect(summary?.querySelector("[data-slot=avatar-fallback] svg")).toBeTruthy();
     expect(summary?.querySelector("div.h-9.w-9.rounded-8[aria-hidden=true]")).toBeNull();
     expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
@@ -582,10 +494,11 @@ describe("ConnectionDetailBody — accounts", () => {
         act: { state: "unsupported" },
         watch: { state: "unsupported" },
       },
-      severalAccounts: true,
       ...overrides,
     });
   }
+
+  const ADD_START = "/api/connections/kinds/feishu/connect";
 
   type FetchCall = { url: string; method: string; body: unknown };
 
@@ -595,6 +508,7 @@ describe("ConnectionDetailBody — accounts", () => {
       onRefresh?: () => void;
       onFlash?: (message: string) => void;
       onOpenAccount?: (connectionId: string) => void;
+      addStart?: string | null;
     } = {},
   ) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -603,6 +517,7 @@ describe("ConnectionDetailBody — accounts", () => {
         <MemoryRouter>
           <ConnectionDetailBody
             card={shown}
+            addStart={handlers.addStart === undefined ? ADD_START : handlers.addStart}
             composio={null}
             onRefresh={handlers.onRefresh ?? (() => {})}
             onFlash={handlers.onFlash ?? (() => {})}
@@ -675,7 +590,7 @@ describe("ConnectionDetailBody — accounts", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      if (url.endsWith("/setup") && method === "POST") {
+      if (url === ADD_START && method === "POST") {
         const grant = connectionId ? { connectionId } : {};
         return new Response(
           JSON.stringify({
@@ -692,7 +607,7 @@ describe("ConnectionDetailBody — accounts", () => {
     return calls;
   }
 
-  it("opens the connect flow for a new account, and creates nothing until it connects", async () => {
+  it("connects a new account where core says, then opens it", async () => {
     const calls = mockNewAccountSetup("conn-feishu-2");
     const onRefresh = rs.fn();
     const onOpenAccount = rs.fn();
@@ -700,19 +615,12 @@ describe("ConnectionDetailBody — accounts", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Add another account" }));
-    expect(screen.getByText("New account")).toBeTruthy();
-    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(onOpenAccount).toHaveBeenCalledWith("conn-feishu-2"));
     // Opening the account refetches, so the card does not refresh first.
     expect(onRefresh).not.toHaveBeenCalled();
     expect(calls.filter((call) => call.method === "POST")).toEqual([
-      {
-        url: "/api/connections/feishu/grants/app/setup",
-        method: "POST",
-        body: { force: false, another: true, returnOrigin: window.location.origin },
-      },
+      { url: ADD_START, method: "POST", body: { returnOrigin: window.location.origin } },
     ]);
   });
 
@@ -725,7 +633,6 @@ describe("ConnectionDetailBody — accounts", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Add another account" }));
-    await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith("Account connected. Find it in the Connections list."),
@@ -740,25 +647,12 @@ describe("ConnectionDetailBody — accounts", () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Add another account" }));
-    await user.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith("Account connected. Find it in the Connections list."),
     );
     expect(onOpenAccount).not.toHaveBeenCalled();
     expect(onRefresh).toHaveBeenCalled();
-  });
-
-  it("closes the new account's connect flow on Cancel", async () => {
-    mockNewAccountSetup();
-    renderAccountBody(cardFor([feishu()], "feishu"), { onOpenAccount: rs.fn() });
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole("button", { name: "Add another account" }));
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(screen.queryByText("New account")).toBeNull();
-    expect(screen.getByRole("button", { name: "Add another account" })).toBeTruthy();
   });
 
   it("hides the account controls until the Talk is connected", () => {
@@ -769,16 +663,8 @@ describe("ConnectionDetailBody — accounts", () => {
     expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
   });
 
-  it("offers no second account when the server omits severalAccounts", () => {
-    const { severalAccounts: _omitted, ...older } = feishu();
-    renderAccountBody(cardFor([older], "feishu"), { onOpenAccount: rs.fn() });
-    expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
-  });
-
-  it("offers no second account for a service that holds one", () => {
-    renderAccountBody(cardFor([feishu({ severalAccounts: false })], "feishu"), {
-      onOpenAccount: rs.fn(),
-    });
+  it("offers no second account when core says none can be added", () => {
+    renderAccountBody(cardFor([feishu()], "feishu"), { onOpenAccount: rs.fn(), addStart: null });
     expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
   });
 });

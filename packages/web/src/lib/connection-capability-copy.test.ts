@@ -51,15 +51,15 @@ describe("slotCardCopy", () => {
     });
   });
 
-  it("gives the Telegram session slot its static title, three bullets, and privacy note", () => {
-    const copy = slotCardCopy("telegram", slot("session"), false);
-    expect(copy.title).toEqual({ key: "connections.cards.telegram.session.title" });
+  it("gives the guardian's own Telegram account its static title, three bullets, and privacy note", () => {
+    const copy = slotCardCopy("telegram_user", slot("bot"), false);
+    expect(copy.title).toEqual({ key: "connections.cards.telegram_user.bot.title" });
     expect(copy.bullets.map((b) => b.key)).toEqual([
-      "connections.cards.telegram.session.bullets.send",
-      "connections.cards.telegram.session.bullets.read",
-      "connections.cards.telegram.session.bullets.notice",
+      "connections.cards.telegram_user.bot.bullets.send",
+      "connections.cards.telegram_user.bot.bullets.read",
+      "connections.cards.telegram_user.bot.bullets.notice",
     ]);
-    expect(copy.privacyNote).toEqual({ key: "connections.cards.telegram.session.privacyNote" });
+    expect(copy.privacyNote).toEqual({ key: "connections.cards.telegram_user.bot.privacyNote" });
   });
 
   it("gives GitHub's user slot the work + watch bullets and an OAuth privacy note", () => {
@@ -82,7 +82,7 @@ describe("slotCardCopy", () => {
     const cases: Array<[string, ConnectionSlot, boolean]> = [
       ["telegram", slot("bot", { identity: "@bot" }), true],
       ["telegram", slot("bot"), false],
-      ["telegram", slot("session"), false],
+      ["telegram_user", slot("bot"), false],
       ["whatsapp", slot("bot"), false],
       ["discord", slot("bot", { identity: "@dbot" }), true],
       ["discord", slot("bot"), false],

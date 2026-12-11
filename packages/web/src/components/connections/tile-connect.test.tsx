@@ -6,8 +6,6 @@ import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import { TileConnect } from "@/components/connections/tile-connect";
-import { buildConnectionCards } from "@/lib/connection-cards";
-import type { ApiConnection } from "@/lib/connections-api";
 import type { SetupState } from "@/lib/setup-api";
 
 rs.mock("sonner", () => ({
@@ -27,7 +25,7 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
     const url = String(input);
     requests.push(`${init?.method ?? "GET"} ${url}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-    if (url.endsWith("/setup")) {
+    if (url.endsWith("/connect")) {
       current = first;
       return json({ cid: "cid-1", state: current, reattached: false });
     }
@@ -49,35 +47,19 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
   };
 }
 
-function connection(kind: string, grant: string): ApiConnection {
-  return {
-    id: `conn-${kind}`,
-    label: kind,
-    kindLabel: KIND_LABELS[kind] ?? kind,
-    connectionKind: kind,
-    state: null,
-    grants: { [grant]: "unauthorized" },
-    display: {},
-    capabilities: {
-      chat: { state: "unsupported" },
-      act: { state: "unsupported" },
-      watch: { state: "unsupported" },
-    },
-    connect: { url: null, available: true, unavailableReason: null },
-    setups: {},
-    channel: null,
-    agent: null,
-    severalAccounts: false,
-  } as ApiConnection;
-}
-
-function renderTile(kind: string, grant: string, again = false) {
+function renderTile(kind: string, again = false) {
   const onRefresh = rs.fn();
   const onFlash = rs.fn();
-  const card = buildConnectionCards([connection(kind, grant)])[0]!;
   const { unmount } = render(
     <MemoryRouter>
-      <TileConnect card={card} again={again} onRefresh={onRefresh} onFlash={onFlash} />
+      <TileConnect
+        service={kind}
+        name={KIND_LABELS[kind] ?? kind}
+        start={`/api/connections/kinds/${kind}/connect`}
+        again={again}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
     </MemoryRouter>,
   );
   return { onRefresh, onFlash, unmount };
@@ -102,7 +84,7 @@ const POLL = { timeout: 5000 };
 describe("TileConnect", () => {
   it("opens the sign-in page in a new tab, waits on the tile, and says when it connected", async () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
-    const { onRefresh } = renderTile("google", "user");
+    const { onRefresh } = renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
@@ -117,7 +99,7 @@ describe("TileConnect", () => {
 
   it("still says it connected when a refresh moved the card before the setup answered", async () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
-    const { unmount } = renderTile("google", "user");
+    const { unmount } = renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     await waitFor(() => expect(opened).toEqual(["https://broker/google"]));
@@ -135,7 +117,7 @@ describe("TileConnect", () => {
       status: "presenting",
       view: { title: "Connecting", progress: true },
     });
-    const { onRefresh } = renderTile("discord_app", "bot", true);
+    const { onRefresh } = renderTile("discord_app", true);
 
     fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
     server.connect();
@@ -146,7 +128,7 @@ describe("TileConnect", () => {
 
   it("cancels a sign-in from the tile and offers Connect again", async () => {
     const server = fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
-    renderTile("google", "user");
+    renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
@@ -172,13 +154,13 @@ describe("TileConnect", () => {
         return new Promise<Response>((resolve) => {
           cancelled = () => resolve(json({ state: { status: "cancelled" } }));
         });
-      if (url.endsWith("/setup")) {
+      if (url.endsWith("/connect")) {
         starts.push(url);
         return json({ cid: "cid-1", state: signIn, reattached: false });
       }
       return json({ state: signIn });
     });
-    renderTile("google", "user");
+    renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
@@ -195,7 +177,7 @@ describe("TileConnect", () => {
       status: "presenting",
       view: { title: "Scan with WhatsApp", qr: "data:image/png;base64,AA" },
     });
-    renderTile("whatsapp", "user");
+    renderTile("whatsapp");
     fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
     await screen.findByRole("dialog");
 
@@ -208,7 +190,7 @@ describe("TileConnect", () => {
   it("offers the sign-in page as a link when the browser blocks the new tab", async () => {
     fakeSetups({ status: "awaiting-redirect", url: "https://broker/google" });
     rs.spyOn(window, "open").mockReturnValue(null);
-    renderTile("google", "user");
+    renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
@@ -221,7 +203,7 @@ describe("TileConnect", () => {
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     });
-    const { onRefresh } = renderTile("telegram", "bot");
+    const { onRefresh } = renderTile("telegram");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
 
@@ -250,7 +232,7 @@ describe("TileConnect", () => {
         note: "Keep the token secret.",
       },
     });
-    renderTile("telegram", "bot");
+    renderTile("telegram");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
 
@@ -276,7 +258,7 @@ describe("TileConnect", () => {
         qr: "data:image/png;base64,AAAA",
       },
     });
-    renderTile("whatsapp", "session");
+    renderTile("whatsapp");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect WhatsApp" }));
 
@@ -318,14 +300,14 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/setup")) return json({ cid: `cid-${answers.length}`, state: modeForm });
+      if (url.endsWith("/connect")) return json({ cid: `cid-${answers.length}`, state: modeForm });
       if (url.endsWith("/input")) {
         answers.push(JSON.parse(String(init?.body)).answers);
         return json({ accepted: true, state: qr });
       }
       return json({ state: qr });
     });
-    renderTile("feishu", "app");
+    renderTile("feishu");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
 
@@ -372,7 +354,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/setup")) {
+      if (url.endsWith("/connect")) {
         starts += 1;
         if (starts === 1) return json({ cid: "cid-1", state: modeForm });
         restarted = true;
@@ -383,7 +365,7 @@ describe("TileConnect", () => {
       // The server cancelled the QR setup when the restart began.
       return json({ state: restarted ? { status: "cancelled" } : qr });
     });
-    renderTile("feishu", "app");
+    renderTile("feishu");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
     const dialog = await screen.findByRole("dialog", { name: "Connect Feishu" });
@@ -417,7 +399,7 @@ describe("TileConnect", () => {
         ? new Response("", { status: 404 })
         : new Response(JSON.stringify({ cid: "cid-1", state: modeForm }), { status: 200 }),
     );
-    renderTile("feishu", "app");
+    renderTile("feishu");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
 
@@ -431,7 +413,7 @@ describe("TileConnect", () => {
       status: "awaiting-input",
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     });
-    const { onFlash } = renderTile("telegram", "bot");
+    const { onFlash } = renderTile("telegram");
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
     const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
     rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
@@ -455,11 +437,11 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/setup")) return json({ cid: "cid-1", state: form, reattached: false });
+      if (url.endsWith("/connect")) return json({ cid: "cid-1", state: form, reattached: false });
       if (url.endsWith("/input")) return new Promise<Response>((resolve) => (answerOld = resolve));
       return json({ state: { status: "cancelled" } });
     });
-    renderTile("telegram", "bot");
+    renderTile("telegram");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
     let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
@@ -478,7 +460,7 @@ describe("TileConnect", () => {
 
   it("offers Cancel only once the setup has started, so no start lands after it", async () => {
     rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
-    renderTile("google", "user");
+    renderTile("google");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
 
@@ -495,7 +477,7 @@ describe("TileConnect", () => {
         links: [{ label: "Open Slack", url: "https://slack.com/oauth/approve" }],
       },
     });
-    const { onRefresh } = renderTile("slack_app", "bot");
+    const { onRefresh } = renderTile("slack_app");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
 
@@ -517,7 +499,7 @@ describe("TileConnect", () => {
         ],
       },
     });
-    renderTile("feishu", "app");
+    renderTile("feishu");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Feishu" }));
 
@@ -530,7 +512,7 @@ describe("TileConnect", () => {
       status: "presenting",
       view: { title: "Setting up email", progress: true },
     });
-    const { onRefresh } = renderTile("email", "inbox");
+    const { onRefresh } = renderTile("email");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
 
@@ -543,7 +525,7 @@ describe("TileConnect", () => {
 
   it("says why a setup failed and offers Connect again", async () => {
     fakeSetups({ status: "failed", reason: "Rome Cloud is unreachable." });
-    const { onFlash } = renderTile("email", "inbox");
+    const { onFlash } = renderTile("email");
 
     fireEvent.click(screen.getByRole("button", { name: "Connect Email" }));
 

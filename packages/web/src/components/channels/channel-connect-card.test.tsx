@@ -212,7 +212,6 @@ describe("ChannelConnectCard — shared frame", () => {
         config={CHANNEL_CONFIGS.discord}
         slot={{
           ...connected("bot", "@rome_helper"),
-          accountType: "bot",
           display: { displayName: null, handle: "@rome_helper", email: null, avatarUrl },
         }}
         role="primary"
@@ -221,7 +220,7 @@ describe("ChannelConnectCard — shared frame", () => {
     );
 
     const avatar = container.querySelector("[data-slot=avatar]");
-    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg.lucide-bot")).toBeTruthy();
+    expect(avatar?.querySelector("[data-slot=avatar-fallback] svg")).toBeTruthy();
     fireEvent.load(image);
 
     const photo = avatar?.querySelector("img[data-slot=avatar-image]");

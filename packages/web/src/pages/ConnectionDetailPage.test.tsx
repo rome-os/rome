@@ -10,6 +10,7 @@ import SettingsDialog from "@/pages/SettingsDialog";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants } from "@/test/connection-state";
+import { kindsOf } from "@/test/kinds";
 
 /** A later account's channel id, opaque as core mints it. */
 const SECOND_FEISHU = "c7d1a0e2-5b3f-4e8a-9c61-2f0b7d4e8a13";
@@ -42,7 +43,6 @@ function connection(
     setups: {},
     channel: null,
     agent: null,
-    severalAccounts: false,
     ...overrides,
   };
 }
@@ -76,7 +76,9 @@ function mockApi(
   rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     if (url === "/api/connections") {
-      return new Response(JSON.stringify({ connections }), { status: 200 });
+      return new Response(JSON.stringify({ kinds: kindsOf(connections), connections }), {
+        status: 200,
+      });
     }
     if (url === "/api/integrations/composio/status") {
       return new Response(JSON.stringify({ composio }), { status: 200 });
@@ -128,10 +130,11 @@ describe("ConnectionDetailPage — unknown serviceId redirects", () => {
     });
   });
 
-  it("redirects the retired telegram-user route to the merged Telegram detail", async () => {
-    // The personal account folded onto the Telegram connection as a slot; its old
-    // standalone route now redirects to /settings/connections/telegram.
-    mockApi();
+  it("redirects the retired telegram-user route to the guardian's own Telegram account", async () => {
+    mockApi([
+      ...minimalConnections(),
+      connection({ connectionKind: "telegram_user", grants: { session: "authorized" } }),
+    ]);
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
@@ -143,7 +146,7 @@ describe("ConnectionDetailPage — unknown serviceId redirects", () => {
           <Routes>
             <Route path="/settings/connections/:serviceId" element={<ConnectionDetailPage />} />
             <Route
-              path="/settings/connections/telegram"
+              path="/settings/connections/telegram_user"
               element={<LocationCapture onLocation={(p) => locations.push(p)} />}
             />
           </Routes>
@@ -152,15 +155,14 @@ describe("ConnectionDetailPage — unknown serviceId redirects", () => {
     );
 
     await waitFor(() => {
-      expect(locations).toContain("/settings/connections/telegram");
+      expect(locations).toContain("/settings/connections/telegram_user");
     });
   });
 });
 
-it("redirects the retired telegram-user route to a Telegram card on an opaque channel", async () => {
+it("opens an account's old channel route at its kind", async () => {
   mockApi([
     connection({ connectionKind: "telegram", grants: { bot: "authorized" }, channel: "chan-7" }),
-    connection({ connectionKind: "telegram_user", grants: { session: "authorized" } }),
   ]);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -169,11 +171,11 @@ it("redirects the retired telegram-user route to a Telegram card on an opaque ch
 
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections/telegram-user"]}>
+      <MemoryRouter initialEntries={["/settings/connections/chan-7"]}>
         <Routes>
           <Route path="/settings/connections/:serviceId" element={<ConnectionDetailPage />} />
           <Route
-            path="/settings/connections/chan-7"
+            path="/settings/connections/telegram"
             element={<LocationCapture onLocation={(p) => locations.push(p)} />}
           />
         </Routes>
@@ -182,11 +184,11 @@ it("redirects the retired telegram-user route to a Telegram card on an opaque ch
   );
 
   await waitFor(() => {
-    expect(locations).toContain("/settings/connections/chan-7");
+    expect(locations).toContain("/settings/connections/telegram");
   });
 });
 
-it("opens github_app's own route, where connecting it returns, at the one GitHub card", async () => {
+it("opens GitHub's whole-account route at Rome's GitHub App, under Advanced", async () => {
   mockApi([
     oauth("github"),
     connection({
@@ -203,7 +205,7 @@ it("opens github_app's own route, where connecting it returns, at the one GitHub
 
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections/github_app?installed=1"]}>
+      <MemoryRouter initialEntries={["/settings/connections/github?installed=1"]}>
         <Routes>
           <Route
             path="/settings/connections/:serviceId"
@@ -220,7 +222,7 @@ it("opens github_app's own route, where connecting it returns, at the one GitHub
   );
 
   expect(await screen.findByRole("button", { name: "Advanced" })).toBeTruthy();
-  expect(locations.at(-1)).toBe("/settings/connections/github");
+  expect(locations.at(-1)).toBe("/settings/connections/github_app");
 });
 
 it("opens an own Discord bot at its own route", async () => {
@@ -272,10 +274,10 @@ describe("ConnectionDetailPage — load failure", () => {
         if (connectionRequests === 1) {
           return new Response("", { status: 503 });
         }
-        return new Response(
-          JSON.stringify({ connections: [...minimalConnections(), oauth("github")] }),
-          { status: 200 },
-        );
+        const connections = [...minimalConnections(), oauth("github")];
+        return new Response(JSON.stringify({ kinds: kindsOf(connections), connections }), {
+          status: 200,
+        });
       }
       if (url === "/api/integrations/composio/status") {
         return new Response(JSON.stringify({ composio: null }), { status: 200 });
@@ -397,7 +399,6 @@ describe("ConnectionDetailPage — several accounts", () => {
         act: { state: "unsupported" },
         watch: { state: "unsupported" },
       },
-      severalAccounts: true,
       ...overrides,
     });
   }
@@ -440,14 +441,14 @@ describe("ConnectionDetailPage — several accounts", () => {
     return { locations };
   }
 
-  it("opens the second account at its channel id", async () => {
+  it("opens the second account, by its old channel route, at its id", async () => {
     mockApi([feishu(), secondFeishu()]);
     renderDetail(SECOND_FEISHU);
 
     expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
   });
 
-  it("keeps the service route on the first account", async () => {
+  it("lists the kind's accounts at the kind's route", async () => {
     mockApi([feishu(), secondFeishu()]);
     renderDetail("feishu");
 
@@ -467,13 +468,15 @@ describe("ConnectionDetailPage — several accounts", () => {
     const starts: unknown[] = [];
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/setup") && init?.method === "POST") {
+      if (url.endsWith("/connect") && init?.method === "POST") {
         starts.push({ url, body: JSON.parse(String(init.body)) });
         accounts.push(secondFeishu());
         return new Response(JSON.stringify(connectedSetup("conn-feishu-2")), { status: 200 });
       }
       if (url === "/api/connections") {
-        return new Response(JSON.stringify({ connections: accounts }), { status: 200 });
+        return new Response(JSON.stringify({ kinds: kindsOf(accounts), connections: accounts }), {
+          status: 200,
+        });
       }
       if (url === "/api/integrations/composio/status") {
         return new Response(JSON.stringify({ composio: null }), { status: 200 });
@@ -486,15 +489,14 @@ describe("ConnectionDetailPage — several accounts", () => {
     const { locations } = renderWithLocation("/settings/connections/feishu");
 
     fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => {
-      expect(locations).toContain(`/settings/connections/${SECOND_FEISHU}`);
+      expect(locations).toContain("/settings/connections/conn-feishu-2");
     });
     expect(starts).toEqual([
       {
-        url: "/api/connections/feishu/grants/app/setup",
-        body: { force: false, another: true, returnOrigin: window.location.origin },
+        url: "/api/connections/kinds/feishu/connect",
+        body: { returnOrigin: window.location.origin },
       },
     ]);
     expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
@@ -504,12 +506,15 @@ describe("ConnectionDetailPage — several accounts", () => {
     let started = false;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/setup") && init?.method === "POST") {
+      if (url.endsWith("/connect") && init?.method === "POST") {
         started = true;
         return new Response(JSON.stringify(connectedSetup("conn-feishu-2")), { status: 200 });
       }
       if (url === "/api/connections") {
-        return new Response(JSON.stringify({ connections: [feishu()] }), { status: 200 });
+        const connections = [feishu()];
+        return new Response(JSON.stringify({ kinds: kindsOf(connections), connections }), {
+          status: 200,
+        });
       }
       if (url === "/api/integrations/composio/status") {
         return new Response(JSON.stringify({ composio: null }), { status: 200 });
@@ -519,13 +524,12 @@ describe("ConnectionDetailPage — several accounts", () => {
     const { locations } = renderWithLocation("/settings/connections/feishu");
 
     fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => {
       expect(started).toBe(true);
       expect(screen.getByRole("button", { name: "Add another account" })).toBeTruthy();
     });
-    expect(locations).not.toContain(`/settings/connections/${SECOND_FEISHU}`);
+    expect(locations).not.toContain("/settings/connections/conn-feishu-2");
     expect(locations).not.toContain("/settings/connections");
   });
 });

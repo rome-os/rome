@@ -1,36 +1,44 @@
 // @rstest-environment jsdom
 import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import i18n from "@/i18n";
-import { COMPOSIO_WAIT_MS, ConnectionsSection } from "@/components/ConnectionsSection";
+import { ConnectionsSection } from "@/components/ConnectionsSection";
 import SettingsDialog from "@/pages/SettingsDialog";
-import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
+import type {
+  ApiConnection,
+  ConnectionsView,
+  GrantDisplay,
+  GrantState,
+  Kind,
+} from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { stateOfGrants } from "@/test/connection-state";
+import { accountOf, kindOf, kindsOf } from "@/test/kinds";
 
 rs.mock("sonner", () => ({
   toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
 }));
 
-/** A later account's channel id, opaque as core mints it. */
-const SECOND_FEISHU = "c7d1a0e2-5b3f-4e8a-9c61-2f0b7d4e8a13";
-
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+/** Every request the section made, as `METHOD url`. */
+let requests: string[];
+
 beforeEach(() => {
-  // Opening a row's detail pane mounts ceremony cards that self-fetch their
-  // transient status (verify-status, telegram user/status, ...). None of these
-  // tests assert ceremony state, so a fresh minimal ok JSON keeps them quiet.
-  rs.spyOn(globalThis, "fetch").mockImplementation(
-    async (input) =>
-      new Response(String(input) === "/api/approvals" ? "[]" : "{}", { status: 200 }),
-  );
+  requests = [];
+  // Opening a detail mounts ceremony cards that self-fetch their transient
+  // status. None of these tests assert it, so a minimal ok JSON keeps them
+  // quiet.
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    requests.push(`${init?.method ?? "GET"} ${String(input)}`);
+    return new Response(String(input) === "/api/approvals" ? "[]" : "{}", { status: 200 });
+  });
 });
 
 afterEach(() => {
@@ -61,54 +69,41 @@ function connection(
     setups: {},
     channel: null,
     agent: null,
-    severalAccounts: false,
     ...overrides,
   };
 }
 
-function telegramBot(state: GrantState, handle: string | null = null): ApiConnection {
+function telegramBot(
+  state: GrantState,
+  handle: string | null = null,
+  id = "conn-telegram",
+): ApiConnection {
   return connection({
     connectionKind: "telegram",
+    id: state === "unauthorized" ? null : id,
     grants: { bot: state },
-    display: { bot: handle ? grantDisplay({ handle }) : null },
-  });
-}
-
-function telegramUser(state: GrantState): ApiConnection {
-  return connection({
-    connectionKind: "telegram_user",
-    grants: { session: state },
-    display: { session: null },
+    display: { bot: handle ? grantDisplay({ displayName: "Rome", handle }) : null },
   });
 }
 
 function oauth(
-  service: "github" | "google" | "slack",
+  service: "github" | "github_app" | "google",
   state: GrantState = "unauthorized",
   display: GrantDisplay | null = null,
 ): ApiConnection {
-  const grant = service === "slack" ? "workspace" : "user";
   return connection({
     connectionKind: service,
-    grants: { [grant]: state },
-    display: { [grant]: display },
+    id: state === "unauthorized" ? null : `conn-${service}`,
+    grants: { user: state },
+    display: { user: display },
     connect: { url: `https://oauth/${service}`, available: true, unavailableReason: null },
   });
-}
-
-/** Mirrors the old minimal channel-status fold: telegram + whatsapp offered but
- *  unconnected. */
-function minimalConnections(): ApiConnection[] {
-  return [
-    telegramBot("unauthorized"),
-    connection({ connectionKind: "whatsapp", grants: { session: "unauthorized" }, display: {} }),
-  ];
 }
 
 function composioStatus(overrides: Partial<ComposioCliStatus> = {}): ComposioCliStatus {
   return {
     installed: true,
-    loggedIn: false,
+    loggedIn: true,
     loginPending: false,
     webUrl: null,
     orgId: null,
@@ -118,18 +113,28 @@ function composioStatus(overrides: Partial<ComposioCliStatus> = {}): ComposioCli
   };
 }
 
-function renderSection(
-  connections: ApiConnection[] = minimalConnections(),
-  composio: ComposioCliStatus | null = null,
-  onRefresh: (backgroundRefresh?: boolean) => Promise<ApiConnection[] | null> = rs.fn(
-    async () => null,
-  ),
+const NOTION = kindOf("composio:notion", { name: "Notion" });
+const CALENDAR = kindOf("composio:googlecalendar", {
+  name: "Calendar",
+  accounts: [accountOf("composio:googlecalendar", { name: "Calendar" })],
+});
+
+type Refresh = (backgroundRefresh?: boolean) => Promise<ConnectionsView | null>;
+
+function section(
+  connections: ApiConnection[],
+  {
+    kinds = kindsOf(connections),
+    composio = null,
+    onRefresh = rs.fn(async () => null),
+  }: { kinds?: Kind[]; composio?: ComposioCliStatus | null; onRefresh?: Refresh } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <ConnectionsSection
+          kinds={kinds}
           connections={connections}
           composio={composio}
           loading={false}
@@ -138,29 +143,12 @@ function renderSection(
           onFlash={rs.fn()}
         />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
-function sectionWith(
-  connections: ApiConnection[],
-  onRefresh: (backgroundRefresh?: boolean) => Promise<ApiConnection[] | null>,
-) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return (
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ConnectionsSection
-          connections={connections}
-          composio={null}
-          loading={false}
-          error={null}
-          onRefresh={onRefresh}
-          onFlash={rs.fn()}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
+function renderSection(...args: Parameters<typeof section>) {
+  return render(section(...args));
 }
 
 /** Leaves the open detail pane by its back button. */
@@ -171,1167 +159,480 @@ const attentionList = () => screen.getByRole("region", { name: "Needs attention"
 const connectedList = () => screen.getByRole("region", { name: /^Connected/ });
 const addList = () => screen.getByRole("region", { name: "Add a connection" });
 const moreList = () => screen.getByRole("region", { name: "More services" });
-/** The tile under Add a connection whose Connect names `label`. */
-const addTile = (label: string) =>
-  within(addList())
-    .getByRole("button", { name: `Connect ${label}` })
-    .closest<HTMLElement>("[data-card]")!;
-/** Each card's own action: Connect on a tile under Add, else the Open its
- *  name carries. */
-const namesIn = (region: HTMLElement) =>
-  Array.from(region.querySelectorAll<HTMLElement>("[data-card]")).flatMap((card) =>
-    within(card)
-      .queryAllByRole("button", { name: /^(Open|Connect) / })
-      .slice(-1)
-      .map((button) => button.getAttribute("aria-label")),
+/** The tile of `kind`. */
+const tile = (kind: string) => document.querySelector<HTMLElement>(`[data-card="${kind}"]`)!;
+/** The kinds a list shows, in order. */
+const kindsIn = (region: HTMLElement) =>
+  Array.from(region.querySelectorAll<HTMLElement>("[data-card]")).map((card) =>
+    card.getAttribute("data-card"),
   );
 
-/** Opens More services under Add, where the Composio services wait. */
 async function openMoreServices() {
   fireEvent.click(await screen.findByRole("button", { name: "More services" }));
 }
 
-describe("Connection app access visibility", () => {
-  it("keeps app access off the connections list even with a configured bot", () => {
-    const view = renderSection([
-      ...minimalConnections(),
-      connection({ connectionKind: "feishu", id: null }),
-    ]);
-    expect(screen.queryByRole("button", { name: "App document access" })).toBeNull();
-    view.rerender(
-      sectionWith(
-        [
-          ...minimalConnections(),
-          connection({ connectionKind: "feishu", grants: { app: "authorized" } }),
-        ],
-        async () => null,
-      ),
+describe("ConnectionsSection — tiles", () => {
+  it("draws one tile per kind core lists, in display order, each with its mark", () => {
+    renderSection([], {
+      kinds: [
+        kindOf("google"),
+        kindOf("telegram_user"),
+        kindOf("telegram", { icon: { url: "/service-icons/brand-telegram.png" } }),
+      ],
+    });
+    expect(kindsIn(addList())).toEqual(["telegram", "telegram_user", "google"]);
+    expect(tile("telegram").querySelector("img")?.getAttribute("src")).toBe(
+      "/service-icons/brand-telegram.png",
     );
-    expect(screen.queryByRole("button", { name: "App document access" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "App Connection Access & Audit" })).toBeNull();
-    const requests = rs.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url));
-    expect(requests.some((url) => url.startsWith("/api/app-connection-access"))).toBe(false);
-  });
-});
-
-describe("ConnectionsSection — cards", () => {
-  it("renders a card for every connection the registry reports", () => {
-    renderSection([...minimalConnections(), oauth("github"), oauth("google")]);
-
-    for (const label of ["Telegram", "WhatsApp", "GitHub", "Gmail"]) {
-      expect(screen.getByRole("button", { name: `Connect ${label}` })).toBeTruthy();
-    }
   });
 
-  it("shows the PNG marks of GitHub and email", () => {
+  it("gives Telegram's bot and the guardian's own account a tile each", () => {
     renderSection([
-      ...minimalConnections(),
-      oauth("github"),
-      connection({ connectionKind: "email", grants: { inbox: "unauthorized" } }),
+      telegramBot("authorized", "@rome_bot"),
+      connection({
+        connectionKind: "telegram_user",
+        grants: { session: "authorized" },
+        display: { session: grantDisplay({ displayName: "Ada" }) },
+      }),
     ]);
-
-    const githubRow = addTile("GitHub");
-    const emailRow = addTile("Email");
-
-    const mark = (row: HTMLElement) => row.querySelector("img")?.getAttribute("src");
-    expect(mark(githubRow)).toMatch(/^\/service-icons\/brand-github\.png\?v=/);
-    expect(mark(emailRow)).toMatch(/^\/service-icons\/brand-email\.png\?v=/);
+    expect(kindsIn(connectedList())).toEqual(["telegram", "telegram_user"]);
   });
 
-  it("opens every service in place, with no links away from the tab", () => {
-    renderSection([...minimalConnections(), oauth("github", "authorized")]);
+  it("puts a kind with no account under Add with its Connect, which starts where core says", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
+      return new Response(
+        JSON.stringify({ cid: "cid-1", state: { status: "done", grant: {} }, reattached: false }),
+        { status: 200 },
+      );
+    });
+    const onRefresh = rs.fn(async () => null);
+    renderSection([], { kinds: [kindOf("google")], onRefresh });
 
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
-    expect(within(connectedList()).getByRole("button", { name: "Open GitHub" })).toBeTruthy();
-  });
+    fireEvent.click(within(addList()).getByRole("button", { name: "Connect Gmail" }));
 
-  it("connects a service from its tile, with no detail pane before it", async () => {
-    const setup = { cid: "cid-1", state: { status: "awaiting-redirect", url: "https://broker" } };
-    // Starting and polling the setup both answer with its state.
-    rs.spyOn(globalThis, "fetch").mockImplementation(
-      async () => new Response(JSON.stringify(setup), { status: 200 }),
-    );
-    const open = rs.spyOn(window, "open").mockReturnValue({} as Window);
-    renderSection([...minimalConnections(), oauth("github")]);
-
-    fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
-
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker", "_blank"));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
+    expect(requests).toContain("POST /api/connections/kinds/google/connect");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("a broken OAuth connection reads Broken with an attention-toned dot on the card (#1472)", () => {
-    // The old expired-token case (client-side tokenExpiresAt clock) is now the
-    // registry's own health signal: the connection reads broken.
-    renderSection([...minimalConnections(), oauth("github", "degraded")]);
-
-    const row = within(attentionList()).getByRole("button", { name: "Open GitHub" });
-    expect(within(row).getByText("Broken")).toBeTruthy();
-    const dot = row.querySelector("span[aria-hidden]");
-    expect(dot).toBeTruthy();
-    expect(dot?.className).toContain("bg-warning");
-    expect(dot?.parentElement?.getAttribute("title")).toBe(
-      "The platform stopped accepting Rome's access. Give access again.",
+  it("offers no Connect where core says none can be added, and says why where the host cannot", () => {
+    renderSection([], {
+      kinds: [
+        kindOf("discord", { connect: null }),
+        kindOf("shopify", { connect: { unavailable: "Shopify is not set up on this host." } }),
+      ],
+    });
+    expect(within(tile("discord")).queryByRole("button", { name: /^Connect/ })).toBeNull();
+    const unavailable = within(tile("shopify")).getByText("Unavailable");
+    expect(unavailable.closest("[title]")?.getAttribute("title")).toBe(
+      "Shopify is not set up on this host.",
     );
-    expect(row.querySelector("svg.lucide-triangle-alert")).toBeTruthy();
   });
 
-  it("keeps a stale LinkedIn runtime under Connected, Working with an attention dot, since it retries by itself", () => {
-    renderSection([
-      ...minimalConnections(),
-      connection({
-        connectionKind: "linkedin",
-        grants: { session: "authorized" },
-        capabilities: {
-          chat: {
-            state: "unlocked",
-            degradation: {
-              reason: "LinkedIn reported a stale session.",
-              retryAt: "2026-07-20T12:00:00.000Z",
-            },
-          },
-          act: { state: "unsupported" },
-          watch: { state: "unsupported" },
-        },
-      }),
-    ]);
-
-    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
-    const row = within(connectedList()).getByRole("button", { name: "Open LinkedIn" });
-    expect(within(row).getByText("Working")).toBeTruthy();
-    expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-warning");
+  it("opens a kind's detail from its name under Add, beside its Connect", () => {
+    renderSection([oauth("google")]);
+    fireEvent.click(within(tile("google")).getByRole("button", { name: "Open Gmail" }));
+    expect(screen.getByRole("dialog", { name: "Gmail" })).toBeTruthy();
   });
 });
 
-function shopify(state: GrantState = "unauthorized"): ApiConnection {
-  return connection({
-    connectionKind: "shopify",
-    grants: { store: state },
-    connect: { url: "https://shopify/install", available: true, unavailableReason: null },
-  });
-}
-
-function mixed(): ApiConnection[] {
-  return [
-    telegramBot("authorized", "rome_bot"),
-    connection({ connectionKind: "whatsapp", grants: { session: "unauthorized" }, display: {} }),
-    oauth("github", "authorized"),
-    oauth("slack", "degraded"),
-    oauth("google"),
-  ];
-}
-
-describe("ConnectionsSection — Connected and Add", () => {
-  it("lists what needs attention above the rest of Connected, and the others under Add", () => {
-    renderSection(mixed());
-    expect(namesIn(attentionList())).toEqual(["Open Slack"]);
-    expect(screen.getByRole("heading", { name: "Connected · 2" })).toBeTruthy();
-    expect(namesIn(connectedList())).toEqual(["Open Telegram", "Open GitHub"]);
-    expect(namesIn(addList())).toEqual(["Connect WhatsApp", "Connect Gmail"]);
-    const order = screen
-      .getAllByRole("region")
-      .map((region) => region.getAttribute("aria-labelledby"));
-    expect(order).toEqual(["attention-heading", "connected-heading", "add-heading"]);
-  });
-
-  it("gives a broken connection's access again from its tile", async () => {
-    const setup = { cid: "cid-1", state: { status: "awaiting-redirect", url: "https://broker" } };
-    const fetch = rs
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response(JSON.stringify(setup), { status: 200 }));
-    rs.spyOn(window, "open").mockReturnValue({} as Window);
-    renderSection(mixed());
-
-    fireEvent.click(within(attentionList()).getByRole("button", { name: "Reconnect Slack" }));
-
-    await within(attentionList()).findByRole("button", { name: "Cancel" });
-    const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
-    expect(String(start?.[0])).toBe("/api/connections/conn-slack/grants/workspace/setup");
-    expect(JSON.parse(String(start?.[1]?.body))).toEqual({
-      force: true,
-      returnOrigin: window.location.origin,
-    });
-  });
-
-  it("offers no Reconnect for a service the host cannot offer", () => {
-    renderSection([
-      {
-        ...oauth("slack", "degraded"),
-        connect: { url: null, available: false, unavailableReason: "Not configured." },
-      } as ApiConnection,
-    ]);
-    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
-  });
-
-  it("leaves an unknown account on a card of two accounts to its detail", () => {
-    renderSection([
-      telegramBot("authorized", "rome_bot"),
-      { ...telegramUser("authorized"), accountUnknown: true } as ApiConnection,
-    ]);
-    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
-    expect(within(attentionList()).getByRole("button", { name: "Open Telegram" })).toBeTruthy();
-  });
-
-  it("offers no Reconnect where the connection still works", () => {
-    // Rome's GitHub App on no repository: the guardian installs it on GitHub.
-    renderSection([
-      connection({
-        connectionKind: "github_app",
-        grants: { user: "authorized" },
-        install: { url: "https://github.com/apps/rome/installations/new", installations: 0 },
-      }),
-    ]);
-    const tile = within(attentionList()).getByRole("button", { name: /^Open GitHub/ });
-    expect(within(tile).getByText("Working")).toBeTruthy();
-    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
-  });
-
-  it("leaves Needs attention out while everything works", () => {
-    renderSection([telegramBot("authorized", "rome_bot")]);
+describe("ConnectionsSection — one account", () => {
+  it("shows the account and its status on the tile, under Connected while it works", () => {
+    renderSection([telegramBot("authorized", "@rome_bot")]);
+    const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
+    expect(card).toBeTruthy();
+    expect(within(tile("telegram")).getByText("Rome · @rome_bot")).toBeTruthy();
+    expect(within(tile("telegram")).getByText("Working")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });
 
-  it("shows status on Connected cards and only Connect under Add", () => {
-    renderSection(mixed());
-    const github = within(connectedList()).getByRole("button", { name: "Open GitHub" });
-    const google = addTile("Gmail");
-    expect(within(github).getByText("Working")).toBeTruthy();
-    expect(within(google).getByRole("button", { name: "Connect Gmail" }).textContent).toBe(
-      "Connect",
-    );
-    expect(
-      within(google).queryByText(
-        "Read your Gmail, and send messages only after you approve each one",
-      ),
-    ).toBeNull();
-  });
-
-  it("opens the connected detail, and Shopify's two ways in from its Connect", () => {
-    renderSection([...mixed(), shopify()]);
-    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
-    expect(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }),
-    ).toBeTruthy();
-    goBack();
-    fireEvent.click(screen.getByRole("button", { name: "Connect Shopify" }));
-    expect(
-      within(screen.getByRole("dialog")).getByRole("link", { name: "Connect in Shopify" }),
-    ).toBeTruthy();
-  });
-
-  it("opens Telegram's detail from Connect, so its personal account stays reachable", () => {
-    renderSection([telegramBot("unauthorized"), telegramUser("unauthorized")]);
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
-    const detail = screen.getByRole("dialog");
-    expect(within(detail).getByText("Your account")).toBeTruthy();
-  });
-
-  it("opens a Discord bot's detail from Connect, which keeps Discord's setup steps", () => {
-    renderSection([connection({ connectionKind: "discord", grants: { bot: "unauthorized" } })]);
-    fireEvent.click(screen.getByRole("button", { name: "Connect Discord (legacy)" }));
-    expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("lists Rome's Discord bot and an own bot as two tiles, each with its own state", async () => {
-    const setup = { cid: "cid-1", state: { status: "awaiting-input", form: { fields: [] } } };
-    const fetch = rs
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response(JSON.stringify(setup), { status: 200 }));
-    renderSection([
-      connection({ connectionKind: "discord_app", id: null, grants: { bot: "unauthorized" } }),
-      connection({
-        connectionKind: "discord",
-        id: "bot-1",
-        channel: "discord",
-        grants: { bot: "degraded" },
-      }),
-    ]);
-
-    expect(namesIn(attentionList())).toEqual(["Open Discord (legacy)"]);
-    expect(namesIn(addList())).toEqual(["Connect Discord"]);
-
-    fireEvent.click(
-      within(attentionList()).getByRole("button", { name: "Reconnect Discord (legacy)" }),
-    );
-
-    await waitFor(() => {
-      const start = fetch.mock.calls.find(([url]) => String(url).endsWith("/setup"));
-      expect(String(start?.[0])).toBe("/api/connections/bot-1/grants/bot/setup");
+  it("gives a broken account's access again from its tile, where core says", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      requests.push(`${init?.method ?? "GET"} ${String(input)}`);
+      return new Response(
+        JSON.stringify({ cid: "cid-1", state: { status: "done", grant: {} }, reattached: false }),
+        { status: 200 },
+      );
     });
-  });
-
-  it("leaves Connected out while nothing is connected", () => {
-    renderSection(minimalConnections());
-    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
-    expect(namesIn(addList())).toEqual(["Connect Telegram", "Connect WhatsApp"]);
-  });
-
-  it("keeps an offered service the host cannot connect marked Unavailable", () => {
-    renderSection([
-      connection({
-        connectionKind: "shopify",
-        grants: { store: "unauthorized" },
-        connect: { url: null, available: false, unavailableReason: "Not configured" },
-      }),
-    ]);
-    const row = within(addList()).getByText("Shopify").closest<HTMLElement>("[data-card]")!;
-    expect(within(row).getByText("Unavailable").getAttribute("title")).toBe("Not configured");
-    expect(
-      within(row)
-        .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["Open Shopify"]);
-  });
-
-  it("opens a service's detail from its name under Add, beside its Connect", () => {
-    renderSection([...minimalConnections(), oauth("github")]);
-    fireEvent.click(within(addTile("GitHub")).getByRole("button", { name: "Open GitHub" }));
-    expect(within(screen.getByRole("dialog")).getByText("GitHub")).toBeTruthy();
-  });
-
-  it("searches both lists, matching what a service does only under Add", () => {
-    renderSection([oauth("google"), oauth("github", "authorized")]);
-    const input = screen.getByLabelText("Search connections");
-    fireEvent.change(input, { target: { value: "approve each one" } });
-    expect(namesIn(addList())).toEqual(["Connect Gmail"]);
-    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
-    fireEvent.change(input, { target: { value: "github" } });
-    expect(namesIn(connectedList())).toEqual(["Open GitHub"]);
-    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
-    // GitHub's description names repositories, but a connected card shows none.
-    fireEvent.change(input, { target: { value: "repositories" } });
-    expect(screen.queryAllByRole("button", { name: /^(Open|Connect) / })).toHaveLength(0);
-    expect(screen.getByText("No service matches “repositories”.")).toBeTruthy();
-  });
-
-  it("moves a service to Connected when a refresh connects it during a search", () => {
     const onRefresh = rs.fn(async () => null);
-    const { rerender } = render(sectionWith([oauth("google")], onRefresh));
-    fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "gmail" },
+    renderSection([oauth("github", "degraded", grantDisplay({ displayName: "Ada" }))], {
+      onRefresh,
     });
-    expect(namesIn(addList())).toEqual(["Connect Gmail"]);
-    rerender(sectionWith([oauth("google", "authorized")], onRefresh));
-    const google = within(connectedList()).getByRole("button", { name: "Open Gmail" });
-    expect(within(google).getByText("Working")).toBeTruthy();
+
+    expect(within(attentionList()).getByText("Broken")).toBeTruthy();
+    fireEvent.click(within(tile("github")).getByRole("button", { name: "Reconnect GitHub" }));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
+    expect(requests).toContain("POST /api/connections/conn-github/reconnect");
   });
 
-  it("clears the search on Escape", () => {
-    renderSection(mixed());
-    const input = screen.getByLabelText("Search connections") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "slack" } });
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(input.value).toBe("");
-  });
-});
-
-/** The section as Settings shows it: inside the Settings dialog. */
-function renderInSettings(
-  connections: ApiConnection[],
-  composio: ComposioCliStatus | null = null,
-  onRefresh: (backgroundRefresh?: boolean) => Promise<ApiConnection[] | null> = rs.fn(
-    async () => null,
-  ),
-) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const closed = rs.fn();
-  const section = (list: ApiConnection[]) => (
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/settings/connections"]}>
-        <SettingsDialog onClose={closed}>
-          <ConnectionsSection
-            connections={list}
-            composio={composio}
-            loading={false}
-            error={null}
-            onRefresh={onRefresh}
-            onFlash={rs.fn()}
-          />
-        </SettingsDialog>
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-  const view = render(section(connections));
-  return {
-    closed,
-    settings: screen.getByRole("dialog", { name: "Settings" }),
-    rerender: (list: ApiConnection[]) => view.rerender(section(list)),
-  };
-}
-
-/** Every dialog in the document that does not sit inside Settings. */
-const dialogsOutside = (settings: HTMLElement) =>
-  [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(
-    (dialog) => !settings.contains(dialog),
-  );
-
-describe("ConnectionsSection — inside Settings", () => {
-  it("opens a card's detail in place, and Escape returns to the card", () => {
-    const { closed, settings } = renderInSettings(mixed());
-    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
-
-    const pane = within(settings).getByRole("dialog", { name: "GitHub" });
-    expect(within(pane).getByRole("button", { name: "Disconnect" })).toBeTruthy();
-    expect(dialogsOutside(settings)).toEqual([]);
-    expect(within(settings).queryByRole("region", { name: /^Connected/ })).toBeNull();
-
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    expect(closed).not.toHaveBeenCalled();
-    expect(within(settings).queryByRole("dialog", { name: "GitHub" })).toBeNull();
-    const card = within(connectedList()).getByRole("button", { name: "Open GitHub" });
-    expect(document.activeElement).toBe(card);
+  it("says why a broken account cannot be given access again here", () => {
+    renderSection([], {
+      kinds: [
+        kindOf("github", {
+          accounts: [
+            accountOf("conn-github", {
+              status: { state: "broken", reason: "access-refused" },
+              reconnect: { unavailable: "Rome Cloud is down." },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(within(tile("github")).getByText("Rome Cloud is down.")).toBeTruthy();
+    expect(within(tile("github")).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
   });
 
-  it("confirms a Telegram disconnect in the one dialog on Settings, which Escape leaves alone", () => {
-    // An account an agent is linked to asks before it is removed.
-    const bot = { ...telegramBot("authorized", "mybot"), link: "own_account" as const };
-    const { closed, settings } = renderInSettings([bot]);
+  it("lists what an account needs set up on its tile, each linked to where it is done", () => {
+    renderSection([], {
+      kinds: [
+        kindOf("github_app", {
+          accounts: [
+            accountOf("conn-github_app", {
+              name: "Ada",
+              status: {
+                state: "needs-setup",
+                settings: [
+                  {
+                    id: "install",
+                    params: {},
+                    text: "Install Rome's GitHub App on a repository.",
+                    url: "https://github.com/apps/rome-os/installations/new",
+                  },
+                ],
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(within(attentionList()).getByText("Needs setup")).toBeTruthy();
+    const link = within(tile("github_app")).getByRole("link", {
+      name: "Install Rome's GitHub App on a repository.",
+    });
+    expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
+  });
+
+  it("shows no account badge on a tile or in its detail", () => {
+    renderSection([telegramBot("authorized", "@rome_bot")]);
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
-    const pane = within(settings).getByRole("dialog", { name: "Telegram" });
-    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect" }));
-    const [confirm] = dialogsOutside(settings);
-    expect(dialogsOutside(settings)).toHaveLength(1);
-
-    // A destructive confirm takes no Escape, and Settings under it does not see one.
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    expect(dialogsOutside(settings)).toEqual([confirm]);
-    expect(closed).not.toHaveBeenCalled();
-
-    fireEvent.click(within(confirm as HTMLElement).getByRole("button", { name: "Cancel" }));
-    expect(dialogsOutside(settings)).toEqual([]);
-    expect(within(settings).getByRole("dialog", { name: "Telegram" })).toBeTruthy();
-  });
-
-  it("hands focus to a card connected from its pane, now under Connected", () => {
-    const onRefresh = rs.fn(async () => null);
-    const { rerender } = renderInSettings([shopify()], null, onRefresh);
-    fireEvent.click(screen.getByRole("button", { name: "Connect Shopify" }));
-    rerender([shopify("authorized")]);
-    fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
-    expect(document.activeElement).toBe(
-      within(connectedList()).getByRole("button", { name: "Open Shopify" }),
-    );
-  });
-
-  it("refreshes in the background from a pane, so no loading skeleton shows above it", async () => {
-    const onRefresh = rs.fn(async () => null);
-    renderSection([oauth("github", "authorized")], null, onRefresh);
-    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-    expect(onRefresh.mock.calls.every(([background]) => background === true)).toBe(true);
-  });
-});
-
-describe("ConnectionsSection — Telegram fold card status", () => {
-  function telegramRow(connections: ApiConnection[]): HTMLElement {
-    renderSection(connections);
-    return screen.getByRole("button", { name: "Open Telegram" });
-  }
-
-  it("stays a single Telegram card even when the personal account is present", () => {
-    telegramRow([telegramBot("authorized", "mybot"), telegramUser("authorized")]);
-    // The personal account never becomes its own card — one Telegram button.
-    expect(screen.getAllByRole("button", { name: "Open Telegram" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /personal account/i })).toBeNull();
-  });
-
-  it("bot working + broken personal account ⇒ attention override (Broken, attention dot)", () => {
-    // The old failed sessionHealth signal is now the registry's broken state
-    // on the telegram_user connection.
-    const row = telegramRow([telegramBot("authorized", "mybot"), telegramUser("degraded")]);
-    expect(within(row).getByText("Broken")).toBeTruthy();
-    const dot = row.querySelector("span[aria-hidden]");
-    expect(dot?.className).toContain("bg-warning");
-  });
-
-  it("opening the Telegram card shows both slot cards (bot + personal account)", () => {
-    renderSection([telegramBot("authorized", "mybot"), telegramUser("unauthorized")]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
-
-    // Both slot cards render inside the one pane: the connected bot (identity
-    // header) and the addable personal-account card (its static title).
-    expect(screen.getByText("mybot")).toBeTruthy();
-    expect(screen.getByText("Your account")).toBeTruthy();
-  });
-});
-
-describe("ConnectionsSection — Composio account", () => {
-  it("shows no Composio card or More services until the CLI is installed", () => {
-    // composio null (default) — the broker card is absent.
-    renderSection();
-    expect(screen.queryByText("Composio")).toBeNull();
-    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
-  });
-
-  it("offers the Composio sign-in in More services while signed out", async () => {
-    renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    // The sign-in stands in for the signed-out account card, even before any
-    // Composio service is listed.
-    await openMoreServices();
-    expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
-    expect(
-      within(moreList()).getByText("These connect through Composio. Sign in first."),
-    ).toBeTruthy();
-    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
-  });
-
-  it("keeps the signed-out Composio sign-in when a search names Composio", async () => {
-    renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    const input = await screen.findByLabelText("Search connections");
-    fireEvent.change(input, { target: { value: "composio" } });
-    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(screen.queryByText(/No service matches/)).toBeNull();
-    fireEvent.change(input, { target: { value: "telegram" } });
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-  });
-
-  it("opens the signed-in Composio account from More services, not from a card", async () => {
-    renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: true }));
-    await openMoreServices();
-    expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
-    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
-    expect(
-      within(moreList()).getByText("These connect through your Composio account."),
-    ).toBeTruthy();
-    fireEvent.click(within(moreList()).getByRole("button", { name: "Manage" }));
-    // Connected card: the ✓ enablement bullet and a Disconnect action, no ceremony.
-    expect(
-      screen.getByText("Act through the third-party apps you connect via Composio"),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
-  });
-
-  it("the Composio sign-in opens the connect ceremony", async () => {
-    renderSection(minimalConnections(), composioStatus({ installed: true, loggedIn: false }));
-    await openMoreServices();
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(within(screen.getByRole("dialog")).getByText("Connect")).toBeTruthy();
+    for (const badge of ["Bot", "Personal account", "Official app", "Agent inbox", "Store"]) {
+      expect(screen.queryByText(badge)).toBeNull();
+    }
   });
 });
 
 describe("ConnectionsSection — several accounts", () => {
-  /** A new account's setup start, answered as connected at once. */
-  function connectedSetup(connectionId: string | null) {
-    return {
-      cid: "cid-new",
-      state: { status: "done", grant: connectionId ? { connectionId } : {} },
-      reattached: false,
-    };
-  }
+  const second = () => telegramBot("degraded", "@ops_bot", "conn-telegram-2");
 
-  function feishu(overrides: Partial<ApiConnection> = {}): ApiConnection {
-    return connection({
-      connectionKind: "feishu",
-      channel: "feishu",
-      grants: { app: "authorized" },
-      severalAccounts: true,
-      ...overrides,
-    });
-  }
+  it("shows only the kind's name and a dot while one of them needs the guardian", () => {
+    renderSection([telegramBot("authorized", "@rome_bot"), second()]);
 
-  it("lists each account as its own row and opens the one clicked", () => {
-    renderSection([
-      feishu(),
-      feishu({
-        id: "conn-feishu-2",
-        channel: SECOND_FEISHU,
-        display: { app: grantDisplay({ displayName: "Sales Bot" }) },
-      }),
-    ]);
-
-    expect(screen.getByRole("button", { name: "Open Feishu" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Feishu · Sales Bot" }));
-
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Feishu · Sales Bot")).toBeTruthy();
+    const card = within(attentionList()).getByRole("button", { name: "Open Telegram" });
+    // No account count, and no account on the tile.
+    expect(card.textContent).not.toMatch(/\d|rome_bot|ops_bot/);
+    expect(within(card).getByText("Broken").classList.contains("sr-only")).toBe(true);
+    expect(within(tile("telegram")).getAllByRole("button")).toEqual([card]);
   });
 
-  it("moves the pane to a new account once the refreshed list has it", async () => {
-    const second = feishu({
-      id: "conn-feishu-2",
-      channel: SECOND_FEISHU,
-      display: { app: grantDisplay({ displayName: "Sales Bot" }) },
-    });
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input).endsWith("/setup") && init?.method === "POST") {
-        return new Response(JSON.stringify(connectedSetup(second.id)), { status: 200 });
-      }
-      if (String(input) === "/api/approvals") return new Response("[]", { status: 200 });
-      return new Response("{}", { status: 200 });
-    });
-    const onRefresh = rs.fn(async () => [feishu(), second]);
-    const view = renderSection([feishu()], null, onRefresh);
-    fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  it("shows no dot while every account works", () => {
+    renderSection([
+      telegramBot("authorized", "@rome_bot"),
+      telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
+    ]);
+    const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
+    expect(within(card).queryByText("Working")).toBeNull();
+    expect(card.querySelector(".bg-warning")).toBeNull();
+  });
+
+  it("lists each account in the detail, with its status, fix and Disconnect", async () => {
+    const onRefresh = rs.fn(async () => null);
+    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+
+    const pane = screen.getByRole("dialog", { name: "Telegram" });
+    const rows = within(pane).getAllByRole("button", { name: /^Open Rome/ });
+    expect(rows).toHaveLength(2);
+    expect(within(pane).getByText("@ops_bot")).toBeTruthy();
+    expect(within(pane).getByRole("button", { name: "Reconnect Telegram" })).toBeTruthy();
+    expect(within(pane).getByRole("button", { name: "Add another account" })).toBeTruthy();
+
+    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
-    // The parent re-renders with the refreshed list, as SettingsTabPage does.
-    view.rerender(sectionWith([feishu(), second], onRefresh));
+    expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
+  });
+
+  it("opens one account's own detail from its row", () => {
+    renderSection([telegramBot("authorized", "@rome_bot"), second()]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getAllByRole("button", { name: "Open Rome" })[0]!,
+    );
+    expect(screen.getByRole("dialog", { name: "Telegram · Rome" })).toBeTruthy();
+  });
+
+  it("offers no other account where core says none can be added", () => {
+    const connections = [telegramBot("authorized", "@rome_bot"), second()];
+    renderSection(connections, { kinds: kindsOf(connections, { closed: ["telegram"] }) });
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
+  });
+});
+
+describe("ConnectionsSection — adding an account", () => {
+  function feishu(id: string, name: string): ApiConnection {
+    return connection({
+      connectionKind: "feishu",
+      id,
+      channel: id,
+      grants: { app: "authorized" },
+      display: { app: grantDisplay({ displayName: name }) },
+    });
+  }
+  const first = feishu("conn-feishu", "Support Bot");
+  const added = feishu("conn-feishu-2", "Sales Bot");
+  const view = (connections: ApiConnection[]) => ({ kinds: kindsOf(connections), connections });
+
+  beforeEach(() => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/connect") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            cid: "cid-new",
+            state: { status: "done", grant: { connectionId: added.id } },
+            reattached: false,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(String(input) === "/api/approvals" ? "[]" : "{}", { status: 200 });
+    });
+  });
+
+  it("moves the pane to the new account once the refreshed lists have it", async () => {
+    const onRefresh = rs.fn(async () => view([first, added]));
+    const shown = renderSection([first], { onRefresh });
+    fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
+    // The parent re-renders with the refreshed lists, as SettingsTabPage does.
+    shown.rerender(section([first, added], { onRefresh }));
     await waitFor(() =>
-      expect(within(screen.getByRole("dialog")).getByText("Feishu · Sales Bot")).toBeTruthy(),
+      expect(screen.getByRole("dialog", { name: "Feishu · Sales Bot" })).toBeTruthy(),
     );
   });
 
-  it("keeps the pane on the current account when the new one is not listed yet", async () => {
-    const second = feishu({ id: "conn-feishu-2", channel: SECOND_FEISHU });
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input).endsWith("/setup") && init?.method === "POST") {
-        return new Response(JSON.stringify(connectedSetup(second.id)), { status: 200 });
-      }
-      if (String(input) === "/api/approvals") return new Response("[]", { status: 200 });
-      return new Response("{}", { status: 200 });
-    });
-    const onRefresh = rs.fn(async () => [feishu()]);
-    renderSection([feishu()], null, onRefresh);
+  it("keeps the pane where it is when the new account is not listed yet", async () => {
+    const onRefresh = rs.fn(async () => view([first]));
+    renderSection([first], { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
     fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
-    expect(within(screen.getByRole("dialog")).getByText("Feishu")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Feishu" })).toBeTruthy();
   });
 
   it("leaves the pane closed when the guardian closed it during the add", async () => {
-    const second = feishu({ id: "conn-feishu-2", channel: SECOND_FEISHU });
-    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input).endsWith("/setup") && init?.method === "POST") {
-        return new Response(JSON.stringify(connectedSetup(second.id)), { status: 200 });
-      }
-      if (String(input) === "/api/approvals") return new Response("[]", { status: 200 });
-      return new Response("{}", { status: 200 });
-    });
-    let finishRefresh: (list: ApiConnection[]) => void = () => {};
+    let finish: (lists: ConnectionsView) => void = () => {};
     const onRefresh = rs.fn(
       () =>
-        new Promise<ApiConnection[] | null>((resolve) => {
-          finishRefresh = resolve;
+        new Promise<ConnectionsView | null>((resolve) => {
+          finish = resolve;
         }),
     );
-    const view = renderSection([feishu()], null, onRefresh);
+    const shown = renderSection([first], { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
     fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
 
     goBack();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    finishRefresh([feishu(), second]);
-    view.rerender(sectionWith([feishu(), second], onRefresh));
+    finish(view([first, added]));
+    shown.rerender(section([first, added], { onRefresh }));
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
-describe("ConnectionsSection — Composio services", () => {
-  const catalog = [
-    { slug: "gmail", name: "Gmail", scope: "Reads and sends your email.", glyph: "gmail" },
-    { slug: "notion", name: "Notion", scope: "Reads and writes your pages.", glyph: "notion" },
-    { slug: "linear", name: "Linear", scope: "Tracks issues and projects.", glyph: "linear" },
-    { slug: "github", name: "GitHub", scope: "", glyph: "github", romeManaged: true },
-  ];
-  const accounts = [
-    { id: "a", toolkitSlug: "gmail", status: "ACTIVE" },
-    { id: "b", toolkitSlug: "notion", status: "EXPIRED" },
-    // The account core bridges from Rome's own GitHub connection.
-    { id: "c", toolkitSlug: "github", status: "ACTIVE" },
-  ];
-  let failAccounts = false;
-  let gmailGone = false;
-  let linearConnected = false;
-  let calls: { url: string; method: string }[] = [];
-
-  beforeEach(() => {
-    calls = [];
-    failAccounts = false;
-    gmailGone = false;
-    linearConnected = false;
-    rs.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      calls.push({ url, method });
-      if (url === "/api/apps/connector/catalog") return Response.json({ items: catalog });
-      if (url === "/api/apps/connector/connectors" && method === "GET")
-        return failAccounts
-          ? Response.json({ error: "composio_unavailable" }, { status: 502 })
-          : Response.json({
-              items: [
-                ...accounts.filter((account) => !(gmailGone && account.toolkitSlug === "gmail")),
-                ...(linearConnected
-                  ? [{ id: "linear-account", toolkitSlug: "linear", status: "ACTIVE" }]
-                  : []),
-              ],
-            });
-      if (url === "/api/apps/connector/connectors" && method === "POST")
-        return Response.json({ authorizationUrl: "https://composio.example/auth/linear" });
-      if (url.startsWith("/api/apps/connector/connectors/") && method === "DELETE")
-        return Response.json({ ok: true, deleted: 1 });
-      return new Response(url === "/api/approvals" ? "[]" : "{}", { status: 200 });
-    });
+describe("ConnectionsSection — GitHub", () => {
+  it("shows one tile, with the whole-account way under Advanced in its detail", () => {
+    renderSection([oauth("github_app"), oauth("github")]);
+    expect(kindsIn(addList())).toEqual(["github_app"]);
+    fireEvent.click(screen.getByRole("button", { name: "Open GitHub (by repository)" }));
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Advanced" }),
+    ).toBeTruthy();
   });
 
-  const signedIn = () => composioStatus({ installed: true, loggedIn: true });
-  const signedOut = () => composioStatus({ installed: true, loggedIn: false });
-
-  /** Holds the Composio accounts read until `release()`. */
-  function holdAccounts() {
-    let release: () => void = () => {};
-    const loaded = new Promise<void>((resolve) => {
-      release = resolve;
+  it("finds the tile by the name of its other way", () => {
+    renderSection([oauth("github_app"), oauth("github")]);
+    fireEvent.change(screen.getByLabelText("Search connections"), {
+      target: { value: "github" },
     });
-    const fetch = rs.mocked(globalThis.fetch).getMockImplementation()!;
-    rs.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-      if (String(input) === "/api/apps/connector/connectors") await loaded;
-      return fetch(input, init);
-    });
-    return () => release();
-  }
+    expect(kindsIn(addList())).toEqual(["github_app"]);
+  });
+});
 
-  /** The section as the Settings page renders it, with its own query cache. */
-  function sectionTree() {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return ({
-      composio,
-      loading = false,
-    }: {
-      composio: ComposioCliStatus | null;
-      loading?: boolean;
-    }) => (
+describe("ConnectionsSection — search", () => {
+  const mixed = () => [
+    telegramBot("authorized", "@rome_bot"),
+    oauth("google"),
+    connection({ connectionKind: "email", id: null, grants: { inbox: "unauthorized" } }),
+  ];
+
+  it("matches names and accounts in every list, and what a kind does only under Add", () => {
+    renderSection(mixed());
+    const input = screen.getByLabelText("Search connections");
+
+    fireEvent.change(input, { target: { value: "rome_bot" } });
+    expect(kindsIn(connectedList())).toEqual(["telegram"]);
+    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
+
+    // Email's detail says its agent replies to email.
+    fireEvent.change(input, { target: { value: "replies" } });
+    expect(kindsIn(addList())).toEqual(["email"]);
+  });
+
+  it("says when nothing matches, and clears on Escape", () => {
+    renderSection(mixed());
+    const input = screen.getByLabelText("Search connections") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "zzz" } });
+    expect(screen.getByText(/zzz/)).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("");
+  });
+});
+
+describe("ConnectionsSection — Composio", () => {
+  it("shows no More services while Composio is not installed and offers nothing", () => {
+    renderSection([oauth("google")]);
+    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
+  });
+
+  it("keeps Composio's kinds in More services, closed until opened", async () => {
+    renderSection([oauth("google")], {
+      kinds: [kindOf("google"), NOTION],
+      composio: composioStatus(),
+    });
+    expect(screen.queryByRole("region", { name: "More services" })).toBeNull();
+    await openMoreServices();
+    expect(kindsIn(moreList())).toEqual(["composio", "composio:notion"]);
+    expect(within(moreList()).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
+  });
+
+  it("lists a connected Composio kind beside Rome's own", () => {
+    renderSection([telegramBot("authorized", "@rome_bot")], {
+      kinds: [...kindsOf([telegramBot("authorized", "@rome_bot")]), CALENDAR, NOTION],
+      composio: composioStatus(),
+    });
+    expect(kindsIn(connectedList())).toEqual(["telegram", "composio:googlecalendar"]);
+  });
+
+  it("disconnects a Composio account from its detail after confirming", async () => {
+    const onRefresh = rs.fn(async () => null);
+    renderSection([], { kinds: [CALENDAR], composio: composioStatus(), onRefresh });
+    fireEvent.click(screen.getByRole("button", { name: "Open Calendar" }));
+    const pane = screen.getByRole("dialog", { name: "Calendar" });
+    expect(within(pane).queryByRole("button", { name: /^Open/ })).toBeNull();
+
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect" }));
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Calendar" }));
+
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
+    expect(requests).toContain("DELETE /api/connections/composio%3Agooglecalendar");
+  });
+
+  it("shows a search's matches in More services without opening it", () => {
+    renderSection([], { kinds: [NOTION], composio: composioStatus() });
+    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "notion" } });
+    expect(kindsIn(moreList())).toEqual(["composio", "composio:notion"]);
+  });
+
+  it("opens the Composio account from More services", async () => {
+    renderSection([], { kinds: [NOTION], composio: composioStatus() });
+    await openMoreServices();
+    fireEvent.click(within(moreList()).getByRole("button", { name: "Manage" }));
+    expect(screen.getByRole("dialog", { name: "Composio" })).toBeTruthy();
+  });
+
+  it("offers the Composio sign-in while signed out", async () => {
+    renderSection([], { kinds: [NOTION], composio: composioStatus({ loggedIn: false }) });
+    await openMoreServices();
+    expect(within(moreList()).getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("says a Composio connect finished when the authorize tab comes back", async () => {
+    function Location() {
+      const location = useLocation();
+      return <span data-testid="search">{location.search}</span>;
+    }
+    const queryClient = new QueryClient();
+    render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={["/settings/connections?connector=notion&status=ACTIVE&x=1"]}>
           <ConnectionsSection
-            connections={[oauth("github", "authorized")]}
-            composio={composio}
-            loading={loading}
+            kinds={[NOTION]}
+            connections={[]}
+            composio={composioStatus()}
+            loading={false}
             error={null}
             onRefresh={rs.fn(async () => null)}
             onFlash={rs.fn()}
           />
+          <Location />
         </MemoryRouter>
-      </QueryClientProvider>
+      </QueryClientProvider>,
     );
-  }
-
-  it.each([
-    { query: "gmail", list: "connected", row: "Open Gmail" },
-    { query: "linear", list: "add", row: "Connect Linear" },
-  ])("shows a late Composio match for $query in its list", async ({ query, list, row }) => {
-    // The lists are already on screen when a refresh first reports Composio
-    // signed in, so its services arrive under a search typed before them.
-    const release = holdAccounts();
-    const tree = sectionTree();
-    const view = render(tree({ composio: null }));
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: query } });
-    view.rerender(tree({ composio: signedIn() }));
-    release();
-    await screen.findByRole("button", { name: row });
-    const region = list === "connected" ? connectedList() : moreList();
-    expect(within(region).getByRole("button", { name: row })).toBeTruthy();
-  });
-
-  it("shows the lists once, with the Composio services, on the first load", async () => {
-    const release = holdAccounts();
-    renderSection([oauth("github", "authorized")], signedIn());
-    // Without the wait, the lists showed first and Gmail moved in later.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.getByLabelText("Loading connections")).toBeTruthy();
-    expect(screen.queryByLabelText("Search connections")).toBeNull();
-    release();
-    const gmail = await screen.findByRole("button", { name: "Open Gmail" });
-    expect(connectedList().contains(gmail)).toBe(true);
-    expect(screen.queryByLabelText("Loading connections")).toBeNull();
-  });
-
-  it("shows the lists without the Composio services when they are slow", async () => {
-    holdAccounts();
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      renderSection([oauth("github", "authorized")], signedIn());
-      expect(screen.getByLabelText("Loading connections")).toBeTruthy();
-      await act(async () => {
-        rs.advanceTimersByTime(COMPOSIO_WAIT_MS);
-      });
-      expect(screen.getByRole("button", { name: "Open GitHub" })).toBeTruthy();
-      expect(screen.queryByLabelText("Loading connections")).toBeNull();
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("reads the Composio catalog while the connections still load", async () => {
-    const tree = sectionTree();
-    render(tree({ composio: null, loading: true }));
-    // Without the change, the catalog waited for the Composio status.
     await waitFor(() =>
-      expect(calls.some((call) => call.url === "/api/apps/connector/catalog")).toBe(true),
+      expect(toast.success).toHaveBeenCalledWith("Notion connected.", expect.anything()),
     );
+    expect(screen.getByTestId("search").textContent).toBe("?x=1");
   });
+});
 
-  it("moves a Composio service between the lists as a refresh connects or drops it", async () => {
-    gmailGone = true;
-    renderSection([oauth("github", "authorized")], signedIn());
-    fireEvent.change(await screen.findByLabelText("Search connections"), {
-      target: { value: "gmail" },
-    });
-    await screen.findByRole("button", { name: "Connect Gmail" });
-    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
-    gmailGone = false;
-    fireEvent(window, new Event("visibilitychange"));
-    const gmail = await screen.findByRole("button", { name: "Open Gmail" });
-    expect(connectedList().contains(gmail)).toBe(true);
-    expect(screen.queryByRole("region", { name: "Add a connection" })).toBeNull();
-  });
-
-  it("lists connected Composio services under Connected and the rest under More services", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    await screen.findByRole("button", { name: "Connect Linear" });
-    expect(namesIn(moreList())).toEqual(["Connect Linear"]);
-    const gmail = within(connectedList()).getByRole("button", { name: "Open Gmail" });
-    expect(within(gmail).getByText("Working")).toBeTruthy();
-    expect(within(gmail).queryByText("Reads and sends your email.")).toBeNull();
-    expect(
-      within(moreList()).getByRole("button", { name: "Connect Linear" }).getAttribute("title"),
-    ).toBe("Tracks issues and projects.");
-    fireEvent.click(gmail);
-    expect(
-      within(screen.getByRole("dialog")).getByText(
-        "Rome reaches this service through your Composio account.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("matches Composio scopes only for services under Add", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    await screen.findByRole("button", { name: "Open Gmail" });
-    fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "your email" },
-    });
-    expect(screen.queryByRole("button", { name: "Open Gmail" })).toBeNull();
-    expect(screen.getByText("No service matches “your email”.")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "issues" } });
-    expect(screen.getByRole("button", { name: "Connect Linear" })).toBeTruthy();
-  });
-
-  it("moves a Composio card to Connected after connecting during a name search", async () => {
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    await screen.findByRole("button", { name: "Connect Linear" });
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "linear" } });
-    fireEvent.click(screen.getByRole("button", { name: "Connect Linear" }));
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    linearConnected = true;
-    fireEvent(window, new Event("visibilitychange"));
-    const row = await screen.findByRole("button", { name: "Open Linear" });
-    expect(within(row).getByText("Working")).toBeTruthy();
-    expect(within(row).queryByText("Tracks issues and projects.")).toBeNull();
-    expect(connectedList().contains(row)).toBe(true);
-    fireEvent.click(row);
-    expect(
-      within(screen.getByRole("dialog")).getByText("Tracks issues and projects."),
-    ).toBeTruthy();
-  });
-
-  it("keeps an unconnected Composio card busy until connect resolves", async () => {
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    let release: () => void = () => {};
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const fetch = rs.mocked(globalThis.fetch).getMockImplementation()!;
-    rs.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-      if (String(input) === "/api/apps/connector/connectors" && init?.method === "POST")
-        await pending;
-      return fetch(input, init);
-    });
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    const row = await screen.findByRole("button", { name: "Connect Linear" });
-    fireEvent.click(row);
-    expect(row.hasAttribute("disabled")).toBe(true);
-    release();
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    await waitFor(() => expect(row.hasAttribute("disabled")).toBe(false));
-  });
-
-  it("lists connected Composio services beside Rome's own, broken ones leading, and no Composio account card", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    await screen.findByRole("button", { name: "Open Gmail" });
-    const names = (group: HTMLElement) =>
-      within(group)
-        .getAllByRole("button")
-        .map((row) => row.getAttribute("aria-label"));
-    // A broken Composio service needs attention like a broken Rome one, and
-    // the bridged GitHub account never shows as a Composio row.
-    expect(names(attentionList())).toEqual(["Open Notion"]);
-    expect(names(connectedList())).toEqual(["Open GitHub", "Open Gmail"]);
-    const notion = within(attentionList()).getByRole("button", { name: "Open Notion" });
-    expect(within(attentionList()).queryByText("via Composio")).toBeNull();
-    expect(within(notion).getByText("Broken")).toBeTruthy();
-    fireEvent.click(notion);
-    expect(
-      within(screen.getByRole("dialog")).getByText(
-        "Rome reaches this service through your Composio account.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("offers the rest under More services, and starts a connect in a new tab", async () => {
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    await screen.findByRole("button", { name: "Connect Linear" });
-    const group = moreList();
-    expect(within(group).getByText("These connect through your Composio account.")).toBeTruthy();
-    expect(within(group).queryByRole("button", { name: "Sign in" })).toBeNull();
-    fireEvent.click(within(group).getByRole("button", { name: "Connect Linear" }));
-    await waitFor(() =>
-      expect(open).toHaveBeenCalledWith(
-        "https://composio.example/auth/linear",
-        "_blank",
-        "noopener,noreferrer",
-      ),
-    );
-    expect(calls).toContainEqual({ url: "/api/apps/connector/connectors", method: "POST" });
-  });
-
-  it("asks for a Composio sign-in first, and lists no connected services while signed out", async () => {
-    renderSection([oauth("github", "authorized")], signedOut());
-    await openMoreServices();
-    const group = moreList();
-    expect(within(group).getByText("These connect through Composio. Sign in first.")).toBeTruthy();
-    // Signed out, a service only shows its name: the sign-in is the one action.
-    expect(await within(group).findByText("Gmail")).toBeTruthy();
-    expect(within(group).queryByRole("button", { name: "Connect Gmail" })).toBeNull();
-    // It still says what the service does, which a search matches.
-    expect(within(group).getByText("Gmail").closest("[title]")?.getAttribute("title")).toBe(
-      "Reads and sends your email.",
-    );
-    // The banner stands in for the signed-out Composio account row.
-    expect(screen.queryByRole("button", { name: "Open Composio" })).toBeNull();
-    expect(calls.some((call) => call.url === "/api/apps/connector/connectors")).toBe(false);
-    fireEvent.click(within(group).getByRole("button", { name: "Sign in" }));
-    expect(within(screen.getByRole("dialog")).getByText("Connect")).toBeTruthy();
-  });
-
-  it("keeps More services closed until opened, and shows a search's matches in it", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    const more = await screen.findByRole("button", { name: "More services" });
-    expect(more.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
-    fireEvent.click(more);
-    expect(more.getAttribute("aria-expanded")).toBe("true");
-    expect(await screen.findByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Fewer services" }));
-    expect(screen.queryByRole("button", { name: "Connect Linear" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "lin" } });
-    expect(within(moreList()).getByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "More services" })).toBeNull();
-  });
-
-  it("disconnects a connected service only after confirming", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    fireEvent.click(await screen.findByRole("button", { name: "Open Gmail" }));
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Reads and sends your email.")).toBeTruthy();
-    expect(
-      within(dialog).getByText("Rome reaches this service through your Composio account."),
-    ).toBeTruthy();
-    // Gmail works, so there is nothing to reconnect.
-    expect(within(dialog).queryByRole("button", { name: "Reconnect" })).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
-    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        url: "/api/apps/connector/connectors/gmail",
-        method: "DELETE",
-      }),
-    );
-  });
-
-  it("finds a Composio service by what it does", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    await screen.findByRole("button", { name: "Connect Linear" });
-    fireEvent.change(screen.getByLabelText("Search connections"), {
-      target: { value: "issues" },
-    });
-    expect(screen.getByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open Gmail" })).toBeNull();
-  });
-
-  it("shows a Composio load failure, with a retry", async () => {
-    failAccounts = true;
-    renderSection([oauth("github", "authorized")], signedIn());
-    expect(await screen.findByText("Couldn't load the Composio services.")).toBeTruthy();
-    failAccounts = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Open Gmail" })).toBeTruthy();
-  });
-
-  it("shows no Composio row while the catalog has not loaded", async () => {
-    rs.mocked(globalThis.fetch).mockImplementation(async (input) => {
-      const url = String(input);
-      if (url === "/api/apps/connector/catalog")
-        return Response.json({ error: "unavailable" }, { status: 503 });
-      if (url === "/api/apps/connector/connectors") return Response.json({ items: accounts });
-      return new Response(url === "/api/approvals" ? "[]" : "{}", { status: 200 });
-    });
-    renderSection([oauth("github", "authorized")], signedIn());
-    expect(await screen.findByText("Couldn't load the Composio services.")).toBeTruthy();
-    // Without the catalog, the bridged GitHub account could pass for a service.
-    expect(screen.queryByRole("button", { name: "Open github" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Open Gmail" })).toBeNull();
-  });
-
-  it("offers to open the authorize tab again, in case the browser blocked it", async () => {
-    const open = rs.spyOn(window, "open").mockReturnValue(null);
-    rs.mocked(toast).mockClear();
-    renderSection([oauth("github", "authorized")], signedIn());
-    await openMoreServices();
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Linear" }));
-    await waitFor(() => expect(toast).toHaveBeenCalled());
-    const options = rs.mocked(toast).mock.calls[0]?.[1] as {
-      duration: number;
-      action: { label: string; onClick: () => void };
-    };
-    expect(options.action.label).toBe("Open tab");
-    // It stays until closed, so a blocked tab noticed late can still open.
-    expect(options.duration).toBe(Number.POSITIVE_INFINITY);
-    open.mockClear();
-    options.action.onClick();
-    expect(open).toHaveBeenCalledWith(
-      "https://composio.example/auth/linear",
-      "_blank",
-      "noopener,noreferrer",
-    );
-  });
-
-  describe("after the authorize tab comes back", () => {
-    function renderReturn(search: string, composio: ComposioCliStatus | null = signedIn()) {
-      let location = "";
-      function Probe() {
-        location = useLocation().search;
-        return null;
-      }
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const tree = (status: ComposioCliStatus | null) => (
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[`/settings/connections${search}`]}>
+describe("ConnectionsSection — inside Settings", () => {
+  function renderInSettings(connections: ApiConnection[]) {
+    const closed = rs.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/settings/connections"]}>
+          <SettingsDialog onClose={closed}>
             <ConnectionsSection
-              connections={[oauth("github", "authorized")]}
-              composio={status}
+              kinds={kindsOf(connections)}
+              connections={connections}
+              composio={null}
               loading={false}
               error={null}
               onRefresh={rs.fn(async () => null)}
               onFlash={rs.fn()}
             />
-            <Probe />
-          </MemoryRouter>
-        </QueryClientProvider>
-      );
-      const { rerender } = render(tree(composio));
-      return {
-        location: () => location,
-        update: (status: ComposioCliStatus) => rerender(tree(status)),
-      };
-    }
-
-    beforeEach(() => {
-      rs.mocked(toast.success).mockClear();
-      rs.mocked(toast.error).mockClear();
-    });
-
-    it("says the service connected, by name, and drops just those params", async () => {
-      const { location } = renderReturn("?connector=gmail&status=ACTIVE&keep=1");
-      await waitFor(() =>
-        expect(toast.success).toHaveBeenCalledWith("Gmail connected.", expect.anything()),
-      );
-      await waitFor(() => expect(location()).toBe("?keep=1"));
-      expect(toast.error).not.toHaveBeenCalled();
-    });
-
-    it("waits for the catalog to name the service when the Composio status comes late", async () => {
-      const { update } = renderReturn("?connector=gmail&status=ACTIVE", null);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(toast.success).not.toHaveBeenCalled();
-      update(signedIn());
-      await waitFor(() =>
-        expect(toast.success).toHaveBeenCalledWith("Gmail connected.", expect.anything()),
-      );
-      expect(toast.success).toHaveBeenCalledTimes(1);
-    });
-
-    it("says a declined or failed connect did not finish", async () => {
-      const { location } = renderReturn("?connector=notion&status=failed");
-      await waitFor(() =>
-        expect(toast.error).toHaveBeenCalledWith(
-          "Couldn't finish connecting Notion. Try again.",
-          expect.anything(),
-        ),
-      );
-      await waitFor(() => expect(location()).toBe(""));
-      expect(toast.success).not.toHaveBeenCalled();
-    });
-  });
-
-  it("lists no Composio service until the connected accounts load", async () => {
-    let release: () => void = () => {};
-    const accountsLoaded = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    rs.mocked(globalThis.fetch).mockImplementation(async (input) => {
-      const url = String(input);
-      calls.push({ url, method: "GET" });
-      if (url === "/api/apps/connector/catalog") return Response.json({ items: catalog });
-      if (url === "/api/apps/connector/connectors") {
-        await accountsLoaded;
-        return Response.json({ items: accounts });
-      }
-      return new Response(url === "/api/approvals" ? "[]" : "{}", { status: 200 });
-    });
-    renderSection([oauth("github", "authorized")], signedIn());
-    await waitFor(() =>
-      expect(calls.some((call) => call.url === "/api/apps/connector/catalog")).toBe(true),
+          </SettingsDialog>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    // Connected Gmail must not show as one to connect while its account loads.
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
-    release();
-    await openMoreServices();
-    expect(await screen.findByRole("button", { name: "Connect Linear" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
-  });
+    return { closed, settings: screen.getByRole("dialog", { name: "Settings" }) };
+  }
 
-  it("opens a connected service in place inside Settings, and Escape returns to its card", async () => {
-    const { closed, settings } = renderInSettings([oauth("github", "authorized")], signedIn());
-    fireEvent.click(await screen.findByRole("button", { name: "Open Gmail" }));
-    expect(within(settings).getByRole("dialog", { name: "Gmail" })).toBeTruthy();
-    expect(dialogsOutside(settings)).toEqual([]);
+  it("opens a tile's detail in place, and Escape returns to the tile", () => {
+    const { closed, settings } = renderInSettings([
+      oauth("github", "authorized", grantDisplay({ displayName: "Ada" })),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
+
+    const pane = within(settings).getByRole("dialog", { name: "GitHub" });
+    expect(within(pane).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(within(settings).queryByRole("region", { name: /^Connected/ })).toBeNull();
+
     fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
     expect(closed).not.toHaveBeenCalled();
+    expect(within(settings).queryByRole("dialog", { name: "GitHub" })).toBeNull();
     expect(document.activeElement).toBe(
-      within(connectedList()).getByRole("button", { name: "Open Gmail" }),
+      within(connectedList()).getByRole("button", { name: "Open GitHub" }),
     );
-  });
-
-  it("opens the next service fresh after one vanishes mid-confirmation", async () => {
-    renderSection([oauth("github", "authorized")], signedIn());
-    fireEvent.click(await screen.findByRole("button", { name: "Open Gmail" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" }));
-    expect(within(screen.getByRole("dialog")).getByText(/Disconnect Gmail\?/)).toBeTruthy();
-    // Gmail is disconnected elsewhere; the refetch on return drops its row,
-    // which closes the pane without going through its back button.
-    gmailGone = true;
-    fireEvent(window, new Event("visibilitychange"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(await screen.findByRole("button", { name: "Open Notion" }));
-    expect(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Reconnect" }),
-    ).toBeTruthy();
   });
 });

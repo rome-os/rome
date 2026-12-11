@@ -8,7 +8,7 @@ import {
   SlotCeremonyFrame,
   SoleSlotScope,
 } from "@/components/connection-slot-card";
-import type { ConnectionAccountType, ConnectionSlot } from "@/lib/connection-cards";
+import type { ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
 import { stateOfGrants } from "@/test/connection-state";
 
@@ -16,13 +16,11 @@ const slot = (
   key: ConnectionSlot["key"],
   state: GrantState,
   identity: string | null = null,
-  accountType?: ConnectionAccountType,
 ): ConnectionSlot => ({
   key,
   connectionId: "conn-1",
-  grant: key === "session" ? "session" : "bot",
+  grant: "bot",
   state: stateOfGrants({ [key]: state }),
-  accountType,
   display: null,
   identity,
   activeSetupCid: null,
@@ -35,19 +33,11 @@ afterEach(() => {
 });
 
 describe("ConnectionSlotCard", () => {
-  it.each([
-    ["personal", "user"],
-    ["bot", "bot"],
-    ["officialApp", "app-window"],
-    ["agentInbox", "mail"],
-    ["store", "store"],
-    ["agent", "cpu"],
-    [undefined, "link2"],
-  ] as const)("uses a neutral connected avatar for account type %s", (accountType, glyph) => {
+  it("uses a neutral connected avatar", () => {
     const { container } = render(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "authorized", "Rome", accountType)}
+        slot={slot("bot", "authorized", "Rome")}
         state="connected"
         role="primary"
         identityTitle="Rome"
@@ -61,9 +51,7 @@ describe("ConnectionSlotCard", () => {
     expect(fallback?.classList.contains("rounded-full")).toBe(true);
     expect(fallback?.classList.contains("bg-surface-muted")).toBe(true);
     expect(fallback?.classList.contains("text-surface-muted-foreground")).toBe(true);
-    expect(fallback?.classList.contains("bg-muted")).toBe(false);
-    expect(fallback?.classList.contains("text-muted-foreground")).toBe(false);
-    expect(fallback?.querySelector(`svg.lucide-${glyph}.size-4[aria-hidden="true"]`)).toBeTruthy();
+    expect(fallback?.querySelector(`svg.lucide-link2.size-4[aria-hidden="true"]`)).toBeTruthy();
     expect(screen.queryByTestId("setup-icon")).toBeNull();
   });
 
@@ -78,7 +66,7 @@ describe("ConnectionSlotCard", () => {
       return image;
     });
 
-    const baseSlot = slot("bot", "authorized", "Rome", "personal");
+    const baseSlot = slot("bot", "authorized", "Rome");
     const { container, rerender } = render(
       <ConnectionSlotCard
         service="github"
@@ -113,7 +101,7 @@ describe("ConnectionSlotCard", () => {
 
     expect(container.querySelector("img[data-slot=avatar-image]")).toBeNull();
     expect(
-      container.querySelector("[data-slot=avatar-fallback] svg.lucide-user.size-4"),
+      container.querySelector("[data-slot=avatar-fallback] svg.lucide-link2.size-4"),
     ).toBeTruthy();
   });
 
@@ -121,7 +109,7 @@ describe("ConnectionSlotCard", () => {
     const { container } = render(
       <ConnectionSlotCard
         service="telegram"
-        slot={slot("bot", "authorized", "@fujian_helper_bot", "bot")}
+        slot={slot("bot", "authorized", "@fujian_helper_bot")}
         state="connected"
         role="primary"
         icon={<span data-testid="icon" />}
@@ -145,7 +133,6 @@ describe("ConnectionSlotCard", () => {
     // Solid (non-dashed) border for a held credential.
     const section = container.querySelector("section");
     expect(section?.className).toContain("border-border");
-    expect(screen.getByText("Bot").closest(".border-border")).toBe(section);
     expect(section?.querySelector(".border-border")).toBeNull();
     expect(section?.className).not.toContain("border-dashed");
   });
@@ -178,8 +165,8 @@ describe("ConnectionSlotCard", () => {
   it("unconnected secondary slot: 'Adding it lets your agent also' heading", () => {
     render(
       <ConnectionSlotCard
-        service="telegram"
-        slot={slot("session", "unauthorized")}
+        service="telegram_user"
+        slot={slot("bot", "unauthorized")}
         state="unconnected"
         role="secondary"
         icon={<span data-testid="icon" />}
@@ -187,8 +174,6 @@ describe("ConnectionSlotCard", () => {
     );
 
     expect(screen.getByText("Adding it lets your agent also")).toBeTruthy();
-    // Secondary session slot carries subtitle + bullets.
-    expect(screen.getByText("Sign in with your phone number.")).toBeTruthy();
     expect(
       screen.getByText("Send messages from your account — reach suppliers and customers as you"),
     ).toBeTruthy();
@@ -197,8 +182,8 @@ describe("ConnectionSlotCard", () => {
   it("keeps the caller's setup icon on an unconnected secondary slot", () => {
     const { container } = render(
       <ConnectionSlotCard
-        service="telegram"
-        slot={slot("session", "unauthorized", null, "personal")}
+        service="telegram_user"
+        slot={slot("bot", "unauthorized")}
         state="unconnected"
         role="secondary"
         icon={<span data-testid="setup-icon" />}
@@ -212,15 +197,15 @@ describe("ConnectionSlotCard", () => {
   it("renders the privacy lock box only for slots that warrant one", () => {
     const { rerender } = render(
       <ConnectionSlotCard
-        service="telegram"
-        slot={slot("session", "unauthorized")}
+        service="telegram_user"
+        slot={slot("bot", "unauthorized")}
         state="unconnected"
         role="secondary"
         icon={<span />}
       />,
     );
 
-    // The session slot carries a privacyNote lock box.
+    // The guardian's own account carries a privacyNote lock box.
     expect(
       screen.getByText(
         "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime.",
@@ -256,7 +241,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       <SoleSlotScope>
         <ConnectionSlotCard
           service="telegram"
-          slot={slot("bot", "unauthorized", null, "bot")}
+          slot={slot("bot", "unauthorized")}
           state="unconnected"
           role="primary"
           icon={<span data-testid="icon" />}
@@ -273,7 +258,6 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     const section = container.querySelector("section");
     expect(section?.className).not.toContain("border");
     expect(screen.queryByTestId("icon")).toBeNull();
-    expect(screen.queryByText("Bot")).toBeNull();
     expect(screen.queryByText("Your agent's Telegram account")).toBeNull();
     expect(screen.queryByText("Create the account with @BotFather.")).toBeNull();
     // Bullets and ceremony are unchanged.
@@ -281,12 +265,12 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     expect(screen.getByTestId("ceremony")).toBeTruthy();
   });
 
-  it("connected: the compact card contains the leading account avatar, identity, badge and action", () => {
+  it("connected: the compact card contains the leading account avatar, identity and action", () => {
     render(
       <SoleSlotScope>
         <ConnectionSlotCard
           service="whatsapp"
-          slot={slot("bot", "authorized", "rome_user", "personal")}
+          slot={slot("bot", "authorized", "rome_user")}
           state="connected"
           role="primary"
           icon={<span data-testid="icon" />}
@@ -299,13 +283,8 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
     const summary = screen.getByText("rome_user").closest("[data-slot=card]");
     expect(summary?.classList.contains("w-full")).toBe(true);
     expect(summary?.classList.contains("max-w-md")).toBe(true);
-    expect(summary?.querySelector("[data-slot=avatar] svg.lucide-user")).toBeTruthy();
+    expect(summary?.querySelector("[data-slot=avatar] svg.lucide-link2")).toBeTruthy();
     expect(screen.queryByTestId("icon")).toBeNull();
-    const badge = screen.getByText("Personal account");
-    expect(summary?.contains(badge)).toBe(true);
-    expect(badge.classList.contains("text-surface-muted-foreground")).toBe(true);
-    expect(badge.classList.contains("bg-surface-muted")).toBe(true);
-    expect(badge.classList.contains("text-muted-foreground")).toBe(false);
     expect(screen.queryByText("Connected")).toBeNull();
     expect(summary?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.contains(screen.getByText("This connection lets your agent"))).toBe(false);
@@ -333,7 +312,7 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
       <SoleSlotScope>
         <ConnectionSlotCard
           service="email"
-          slot={slot("bot", "degraded", identity, "agentInbox")}
+          slot={slot("bot", "degraded", identity)}
           state="connected"
           role="primary"
           icon={<span />}
@@ -352,10 +331,8 @@ describe("ConnectionSlotCard inside SoleSlotScope (single-slot connection)", () 
 
     const title = screen.getByText(identity);
     const summary = title.closest("[data-slot=card]");
-    const badge = screen.getByText("Agent inbox");
     const actionGroup = screen.getByRole("button", { name: "Reconnect" }).parentElement;
     expect(title.classList.contains("wrap-anywhere")).toBe(true);
-    expect(badge.classList.contains("shrink-0")).toBe(true);
     expect(actionGroup?.parentElement?.classList.contains("flex-wrap")).toBe(true);
     expect(actionGroup?.contains(screen.getByRole("button", { name: "Disconnect" }))).toBe(true);
     expect(summary?.contains(actionGroup)).toBe(true);

@@ -56,7 +56,7 @@ export interface SlotCardCopy {
  */
 const BULLET_KEYS: Record<string, string[]> = {
   "telegram.bot": ["reply", "start"],
-  "telegram.session": ["send", "read", "notice"],
+  "telegram_user.bot": ["send", "read", "notice"],
   "whatsapp.bot": ["reply", "start"],
   "linkedin.bot": ["read", "recap"],
   "discord.bot": ["reply", "start"],
@@ -86,7 +86,7 @@ const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot"]);
  */
 export function slotCardCopy(
   service: string,
-  slot: ConnectionSlot,
+  slot: Pick<ConnectionSlot, "key" | "identity">,
   identityKnown: boolean,
 ): SlotCardCopy {
   const slotKey = `${service}.${slot.key}`;
@@ -123,15 +123,15 @@ export function slotCardCopy(
 }
 
 /**
- * Slots that carry a `subtitle` key. Only Telegram: a single-slot connection
- * renders its card bare (see `SoleSlotScope`), and a bare card drops the
- * subtitle, so a subtitle on any other service would never reach the screen.
+ * Slots that carry a `subtitle` key. Only Telegram's bot: a single-slot
+ * connection renders its card bare (see `SoleSlotScope`), and a bare card
+ * drops the subtitle, so a subtitle elsewhere would rarely reach the screen.
  */
-const SUBTITLE_SLOTS = new Set(["telegram.bot", "telegram.session"]);
+const SUBTITLE_SLOTS = new Set(["telegram.bot"]);
 
 /** Slots that carry a `privacyNote` lock box. */
 const PRIVACY_SLOTS = new Set([
-  "telegram.session",
+  "telegram_user.bot",
   "github.user",
   "github_app.user",
   "google.user",

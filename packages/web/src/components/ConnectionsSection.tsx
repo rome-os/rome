@@ -4,16 +4,14 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
+import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import {
   ComposioAccountBanner,
-  ComposioServicePane,
-  ComposioServiceRowButton,
-  useComposioConnect,
-  useComposioServices,
+  useComposioReturnNotice,
 } from "@/components/connections/composio-services";
-import { ConnectionDetailPane } from "@/components/ConnectionDetail";
+import { DetailPane } from "@/components/connections/detail-pane";
+import { AccountFix, KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
 import { TileConnect } from "@/components/connections/tile-connect";
-import { isElectronShell } from "@/lib/electron-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
@@ -21,55 +19,53 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
 import {
-  accountRoute,
-  buildConnectionCards,
-  cardAccounts,
-  isConnectedCard,
-  type ConnectionCard,
+  accountLine,
+  composioCard,
+  resolveRoute,
+  slotKeyOf,
+  sortKinds,
+  viewRoute,
 } from "@/lib/connection-cards";
-import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
+import { connectionStatus, StatusDot, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
-import type { ComposioServiceRow } from "@/lib/composio-services";
-import type { ApiConnection } from "@/lib/connections-api";
+import type { Account, ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 const TILE_GRID = "grid gap-2 sm:grid-cols-2";
-/** One card in either grid: Connected and Add read as the same anatomy. */
+/** A tile that is itself a button: a kind of several accounts. */
 const CARD = "h-auto w-full bg-surface p-3 text-left hover:bg-accent";
-/** A tile under Add: not itself a button, since it holds its Connect. Its
- *  name opens the detail from anywhere on it but its own actions
- *  (`TILE_ACTIONS`), and it darkens as a card does only while the pointer is
- *  on the name, so an action never looks like it opens the detail. */
-const ADD_TILE =
+/** A tile that holds actions of its own (Connect, Reconnect, a setting), so
+ *  is not itself a button. Its name opens the detail from anywhere on it but
+ *  its own actions (`TILE_ACTIONS`), and it darkens as a card does only while
+ *  the pointer is on the name, so an action never looks like it opens the
+ *  detail. */
+const ACTION_TILE =
   "relative flex min-h-[var(--control-h-md)] w-full items-center justify-between gap-3 rounded-[var(--control-r-md)] border border-border bg-surface p-3 transition-colors has-[>button:hover]:bg-accent";
 /** Stretches a tile's name button over the whole tile. */
 const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0";
 /** Keeps a tile's own actions above its stretched name. */
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
-/** How long the first load waits for the Composio services before showing
- *  the lists without them. */
-export const COMPOSIO_WAIT_MS = 3_000;
+/** The route of the Composio account's own detail. */
+const COMPOSIO_ROUTE = "composio";
 
 /**
- * The Connections tab: a search box, then three grids of the same cards,
- * Needs attention, Connected and Add.
+ * The Connections tab: a search box, then three grids of tiles, Needs
+ * attention, Connected and Add, one tile per kind of connection as core
+ * lists it (`kinds`), in the status core gives it.
  *
- * Needs attention and Connected list every service that gives Rome access,
- * Rome's own and Composio's, split by whether it needs the guardian; each card
- * shows its status and opens its detail as a pane in place of the grids.
+ * A kind of one account shows that account on its tile, with its fix there:
+ * Reconnect, or each setting it needs. A kind of several accounts shows only
+ * its name, with a dot while one of them needs the guardian; its detail lists
+ * them. A kind with no account sits under Add with its Connect. Composio's
+ * kinds sit below Rome's own in More services, closed until the guardian
+ * opens it, led by the Composio account they all connect through.
  *
- * Add lists the rest of Rome's own services, each connecting in place
- * (`TileConnect`). The services Rome reaches through Composio sit below them
- * in More services, closed until the guardian opens it. It leads with the
- * Composio account they all connect through: its sign-in while signed out,
- * when the tiles only name the services, else a way to open the account.
- * A Composio service then starts its authorization in a new tab.
- *
- * Search matches names in every list, and also what an unconnected service
+ * Search matches names in every list, and also what a kind with no account
  * does, which its detail states. A search shows its matches in More services
  * whether or not the guardian opened it.
  */
 export function ConnectionsSection({
+  kinds,
   connections,
   composio,
   loading,
@@ -77,21 +73,23 @@ export function ConnectionsSection({
   onRefresh,
   onFlash,
 }: {
+  kinds: Kind[];
   connections: ApiConnection[];
   composio: ComposioCliStatus | null;
   loading: boolean;
   error: string | null;
   /** Re-fetch `/api/connections` + the Composio status, after a load error or a
-   *  ceremony. Resolves to the fresh list, or null when the fetch failed. A
-   *  background refresh keeps the list on screen while it loads. */
-  onRefresh: (backgroundRefresh?: boolean) => Promise<ApiConnection[] | null>;
+   *  ceremony. Resolves to the fresh lists, or null when the fetch failed. A
+   *  background refresh keeps the lists on screen while it loads. */
+  onRefresh: (backgroundRefresh?: boolean) => Promise<ConnectionsView | null>;
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const cards = buildConnectionCards(connections, composio);
+  const sorted = sortKinds(kinds);
 
-  // Which card's detail pane is open (null = closed). Track the route, not
-  // the card object, so a refresh with the pane open re-derives the LIVE card.
+  // Which detail is open (null = closed): a kind, one account of a kind of
+  // several, or the Composio account. Track the route, not the kind, so a
+  // refresh with the pane open shows the LIVE kind.
   const [selectedRoute, setSelectedRoute] = useState<string | null>(null);
   // Mirrors `selectedRoute` for code that resumes after an await.
   const selectedRouteRef = useRef<string | null>(null);
@@ -99,268 +97,211 @@ export function ConnectionsSection({
     selectedRouteRef.current = route;
     setSelectedRoute(route);
   };
-  const selected = cards.find((card) => card.route === selectedRoute) ?? null;
+  const composioOpen = selectedRoute === COMPOSIO_ROUTE;
+  const selected =
+    selectedRoute !== null && !composioOpen
+      ? resolveRoute(kinds, connections, selectedRoute)
+      : null;
 
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
-  const describe = (card: ConnectionCard): string => {
-    const slot = card.slots[0];
-    const bullet = slot
-      ? slotCardCopy(card.service, slot, slot.identity !== null).bullets[0]
-      : null;
+  const describe = (kind: Kind): string => {
+    if (kind.origin !== "rome") return "";
+    const bullet = slotCardCopy(kind.kind, { key: slotKeyOf(kind.kind), identity: null }, false)
+      .bullets[0];
     return bullet ? t(bullet.key, bullet.params) : "";
   };
-  // A card's name includes the connection folded under it.
-  const matches = (card: ConnectionCard, withDescription: boolean) =>
+  // A kind's name includes its accounts' and its other ways'.
+  const matches = (kind: Kind, withDescription: boolean) =>
     !needle ||
-    `${cardAccounts(card)
-      .map((account) => account.label)
-      .join(" ")} ${withDescription ? describe(card) : ""}`
+    [
+      kind.name,
+      ...kind.accounts.flatMap((account) => [account.name, account.handle]),
+      ...(kind.otherWays ?? []).map((way) => way.name),
+      withDescription ? describe(kind) : null,
+    ]
+      .filter(Boolean)
+      .join(" ")
       .toLocaleLowerCase()
       .includes(needle);
-  // Amber means the guardian has something to do, except on a connection
-  // that still works and retries by itself.
-  const needsAttention = (card: ConnectionCard) => {
-    const status = connectionStatus(card);
-    return status.tone === "attention" && !status.selfRetrying;
-  };
 
-  // The services Rome reaches through Composio, from the Connector app.
   const composioInstalled = composio?.installed === true;
   const composioSignedIn = composioInstalled && composio?.loggedIn === true;
-  const composioServices = useComposioServices({
-    // Unknown while the first load runs, so the catalog loads alongside it.
-    installed: loading ? null : composioInstalled,
-    signedIn: composioSignedIn,
-  });
-  // The first load also waits for the Composio services, so the lists show
-  // once, whole, instead of growing and reordering when they arrive. A slow
-  // Composio waits only so long, and later loads keep the lists on screen.
-  const [composioSettled, setComposioSettled] = useState(false);
-  const [composioSlow, setComposioSlow] = useState(false);
-  useEffect(() => {
-    if (composioSettled) return;
-    const timer = window.setTimeout(() => setComposioSlow(true), COMPOSIO_WAIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [composioSettled]);
-  if (!composioSettled && !loading && (!composioServices.pending || composioSlow)) {
-    setComposioSettled(true);
-  }
-  const showSkeleton = loading || (!composioSettled && composioServices.pending);
-  const { connect: connectComposio, busySlug } = useComposioConnect(onFlash);
-  const [openService, setOpenService] = useState<string | null>(null);
-  const matchesService = (row: ComposioServiceRow, withScope: boolean) =>
-    !needle || `${row.name} ${withScope ? row.scope : ""}`.toLocaleLowerCase().includes(needle);
+  useComposioReturnNotice(
+    (slug) => kinds.find((kind) => kind.kind === `composio:${slug}`)?.name,
+    !loading,
+    () => void onRefresh(true),
+  );
 
-  // The Composio account is not a service Rome reaches, so it leads More
-  // services instead of taking a card of its own.
-  const connectedCards = cards.filter((card) => isConnectedCard(card) && card.kind !== "composio");
-  const connectedServices = composioServices.rows.connected;
-  const workingCards = connectedCards.filter((card) => !needsAttention(card));
-  const workingServices = connectedServices.filter((row) => !row.needsAttention);
-  const shownAttention: (ConnectionCard | ComposioServiceRow)[] = [
-    ...connectedCards.filter((card) => needsAttention(card) && matches(card, false)),
-    ...connectedServices.filter((row) => row.needsAttention && matchesService(row, false)),
-  ];
-  const shownConnected: (ConnectionCard | ComposioServiceRow)[] = [
-    ...workingCards.filter((card) => matches(card, false)),
-    ...workingServices.filter((row) => matchesService(row, false)),
-  ];
-  const shownAvailable = cards.filter(
-    (card) => !isConnectedCard(card) && card.kind !== "composio" && matches(card, true),
+  const connectedKinds = sorted.filter((kind) => kind.accounts.length > 0);
+  const needsAttention = (kind: Kind) => kind.status !== null && kind.status.state !== "working";
+  const workingKinds = connectedKinds.filter((kind) => !needsAttention(kind));
+  const shownAttention = connectedKinds.filter(
+    (kind) => needsAttention(kind) && matches(kind, false),
   );
-  const shownAvailableServices = composioServices.rows.available.filter((row) =>
-    matchesService(row, true),
+  const shownConnected = workingKinds.filter((kind) => matches(kind, false));
+  const shownAvailable = sorted.filter(
+    (kind) => kind.accounts.length === 0 && kind.origin === "rome" && matches(kind, true),
   );
-  // More services shows wherever Composio is installed, and during a search
-  // only for a match: a service in it, or Composio itself.
-  const composioCard = cards.find((card) => card.kind === "composio");
+  const moreKinds = sorted.filter(
+    (kind) => kind.accounts.length === 0 && kind.origin === "composio",
+  );
+  const shownMore = moreKinds.filter((kind) => matches(kind, true));
+  // More services shows wherever Composio is installed or offers a kind, and
+  // during a search only for a match: a kind in it, or Composio itself.
   const showMore =
-    composioInstalled &&
-    (!needle ||
-      shownAvailableServices.length > 0 ||
-      (composioCard !== undefined && matches(composioCard, false)));
+    (composioInstalled || moreKinds.length > 0) &&
+    (!needle || shownMore.length > 0 || "composio".includes(needle));
   const [moreOpen, setMoreOpen] = useState(false);
   const nothingMatches =
     needle !== "" &&
     !showMore &&
     shownAttention.length === 0 &&
     shownConnected.length === 0 &&
-    shownAvailable.length === 0 &&
-    shownAvailableServices.length === 0;
+    shownAvailable.length === 0;
 
-  const openRow = composioServices.rows.connected.find((row) => row.slug === openService) ?? null;
-  const paneCard = selected ? selected.route : openRow ? `composio:${openRow.slug}` : null;
+  // The tile the open pane belongs to: its kind's, for an account too.
+  const paneTile = selected ? selected.kind.kind : composioOpen ? COMPOSIO_ROUTE : null;
 
-  // The open pane hides the grids, which drops the card's focus and scroll
-  // position, so its card takes both back once the grids show again. The card
+  // The open pane hides the grids, which drops the tile's focus and scroll
+  // position, so its tile takes both back once the grids show again. The tile
   // is looked up by id, since connecting from the pane moves it to Connected.
   const grids = useRef<HTMLDivElement>(null);
-  const lastPaneCard = useRef<string | null>(null);
+  const lastPaneTile = useRef<string | null>(null);
   useEffect(() => {
-    const from = lastPaneCard.current;
-    lastPaneCard.current = paneCard;
-    if (paneCard !== null || from === null) return;
-    const card = [...(grids.current?.querySelectorAll("[data-card]") ?? [])].find(
+    const from = lastPaneTile.current;
+    lastPaneTile.current = paneTile;
+    if (paneTile !== null || from === null) return;
+    const tile = [...(grids.current?.querySelectorAll("[data-card]") ?? [])].find(
       (element) => element.getAttribute("data-card") === from,
     );
-    card?.scrollIntoView?.({ block: "nearest" });
-    card?.querySelector("button")?.focus({ preventScroll: true });
-  }, [paneCard]);
+    tile?.scrollIntoView?.({ block: "nearest" });
+    tile?.querySelector("button")?.focus({ preventScroll: true });
+  }, [paneTile]);
 
-  const cardSlot = (id: string, card: ReactNode) => (
+  const tileSlot = (id: string, tile: ReactNode) => (
     <div key={id} data-card={id} className="min-w-0">
-      {card}
+      {tile}
     </div>
   );
 
-  const renderRow = (row: ConnectionCard | ComposioServiceRow) =>
-    "route" in row
-      ? cardSlot(
-          row.route,
-          <Button
-            type="button"
-            variant="outline"
-            size="default"
-            align="between"
-            onClick={() => select(row.route)}
-            className={CARD}
-            aria-label={`Open ${row.label}`}
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <ConnectionBrandBadge connection={row.service} />
-              <span className="truncate text-ui text-foreground">{row.label}</span>
-            </span>
-            <StatusIndicator card={row} />
-          </Button>,
-        )
-      : cardSlot(
-          `composio:${row.slug}`,
-          <ComposioServiceRowButton
-            row={row}
-            connected
-            disabled={false}
-            busy={false}
-            onClick={() => setOpenService(row.slug)}
-          />,
-        );
+  const refreshInBackground = () => void onRefresh(true);
 
-  // A connection whose access the platform stopped accepting gives it again
-  // from its tile. The rest of Needs attention opens its detail, as Connected
-  // does: Shopify's Reconnect is its install page, and a Composio service
-  // reconnects from its pane.
-  const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
-    const brokenOf = (card: ConnectionCard) =>
-      card.slots.find((slot) => slot.state === "broken") ??
-      // The card does not say which account is unknown, so only a card of
-      // one account reconnects it from the tile.
-      (card.accountUnknown && card.slots.length === 1 && card.slots[0]!.state === "working"
-        ? card.slots[0]
-        : undefined);
-    // The account to give access again.
-    const account =
-      // A service the host cannot offer opens its detail, which says why.
-      "route" in row && row.service !== "shopify" && row.connect?.available !== false
-        ? cardAccounts(row).find((card) => brokenOf(card) !== undefined)
-        : undefined;
-    const broken = account ? brokenOf(account) : undefined;
-    if (!account || !broken || !("route" in row)) return renderRow(row);
-    return cardSlot(
-      row.route,
-      <div className={ADD_TILE}>
+  // A tile whose name opens the kind and whose own actions sit beside it.
+  const actionTile = (kind: Kind, name: ReactNode, actions: ReactNode) =>
+    tileSlot(
+      kind.kind,
+      <div className={ACTION_TILE}>
         <button
           type="button"
-          onClick={() => select(row.route)}
+          onClick={() => select(kind.kind)}
+          title={kind.accounts.length === 0 ? describe(kind) || undefined : undefined}
           className={TILE_NAME}
-          aria-label={`Open ${row.label}`}
+          aria-label={`Open ${kind.name}`}
         >
-          <ConnectionBrandBadge connection={row.service} />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-ui text-foreground">{row.label}</span>
-            <StatusIndicator card={row} className="text-aux" />
-          </span>
+          <KindBadge kind={kind} />
+          {name}
         </button>
-        <span className={TILE_ACTIONS}>
-          <TileConnect
-            card={account}
-            slot={broken}
-            again
-            onRefresh={() => void onRefresh(true)}
-            onFlash={onFlash}
-          />
-        </span>
+        {actions ? <span className={TILE_ACTIONS}>{actions}</span> : null}
       </div>,
+    );
+
+  // One account: the account and its status, with its fix on the tile.
+  const renderAccountTile = (kind: Kind, account: Account) => {
+    const line = accountLine(account);
+    const working = account.status.state === "working";
+    const status = (
+      <StatusIndicator status={connectionStatus(account.status)} className="text-aux" />
+    );
+    return actionTile(
+      kind,
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-ui text-foreground">{kind.name}</span>
+        {line ? <span className="truncate text-aux text-muted-foreground">{line}</span> : null}
+        {working ? null : status}
+      </span>,
+      working ? (
+        status
+      ) : (
+        <AccountFix
+          kind={kind}
+          account={account}
+          onRefresh={refreshInBackground}
+          onFlash={onFlash}
+        />
+      ),
     );
   };
 
-  // Each tile under Add connects in place, except those `opensDetailToConnect`
-  // names.
-  const renderTile = (card: ConnectionCard) =>
-    cardSlot(
-      card.route,
-      <div className={ADD_TILE}>
-        {/* The name opens the detail, as it does in the other groups. */}
-        <button
-          type="button"
-          onClick={() => select(card.route)}
-          title={describe(card) || undefined}
-          className={TILE_NAME}
-          aria-label={`Open ${card.label}`}
-        >
-          <ConnectionBrandBadge connection={card.service} />
-          <span className="truncate text-ui text-foreground">{card.label}</span>
-        </button>
-        <span className={TILE_ACTIONS}>
-          {/* A service the host cannot offer says so instead of offering a connect. */}
-          {card.connect?.available === false ? (
-            <StatusIndicator card={card} />
-          ) : opensDetailToConnect(card) ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => select(card.route)}
-              aria-label={t("connections.connectService", { name: card.label })}
-            >
-              {t("common.connect")}
-            </Button>
-          ) : (
-            <TileConnect card={card} onRefresh={() => void onRefresh(true)} onFlash={onFlash} />
-          )}
+  // Several accounts: only the kind's name, and a dot while one of them needs
+  // the guardian. Its detail lists them.
+  const renderSeveralTile = (kind: Kind) => {
+    const status = connectionStatus(kind.status);
+    return tileSlot(
+      kind.kind,
+      <Button
+        type="button"
+        variant="outline"
+        size="default"
+        align="between"
+        onClick={() => select(kind.kind)}
+        className={CARD}
+        aria-label={`Open ${kind.name}`}
+      >
+        <span className="flex min-w-0 items-center gap-3">
+          <KindBadge kind={kind} />
+          <span className="truncate text-ui text-foreground">{kind.name}</span>
         </span>
-      </div>,
+        {needsAttention(kind) ? (
+          <span title={status.title} className="flex items-center">
+            <StatusDot tone="attention" />
+            <span className="sr-only">{status.label}</span>
+          </span>
+        ) : null}
+      </Button>,
+    );
+  };
+
+  const renderConnected = (kind: Kind) =>
+    kind.accounts.length === 1
+      ? renderAccountTile(kind, kind.accounts[0]!)
+      : renderSeveralTile(kind);
+
+  // No account: Connect on the tile, or why this host cannot.
+  const renderAddTile = (kind: Kind) =>
+    actionTile(
+      kind,
+      <span className="truncate text-ui text-foreground">{kind.name}</span>,
+      kind.connect === null ? null : "start" in kind.connect ? (
+        <TileConnect
+          service={kind.kind}
+          name={kind.name}
+          start={kind.connect.start}
+          onRefresh={refreshInBackground}
+          onFlash={onFlash}
+        />
+      ) : (
+        <StatusIndicator status={connectionStatus(null, kind.connect)} />
+      ),
     );
 
-  const renderServiceTile = (row: ComposioServiceRow) =>
-    cardSlot(
-      `composio:${row.slug}`,
-      <ComposioServiceRowButton
-        row={row}
-        connected={false}
-        variant="tile"
-        disabled={!composioSignedIn}
-        busy={busySlug === row.slug}
-        onClick={() => void connectComposio(row)}
-      />,
-    );
-
-  // A freshly added account has no card until the list refetches, so refetch
-  // first and point the pane at it only once its card exists. Otherwise the
-  // pane would close, then reopen by itself when a later poll lists it.
-  // A pane the guardian closed, or moved to another card, during the add
+  // A freshly added account is not listed until the lists refetch, so
+  // refetch first and point the pane at it only once it is listed.
+  // Otherwise the pane would close, then reopen by itself when a later poll
+  // lists it. A pane the guardian closed, or moved elsewhere, during the add
   // stays where they left it.
   const openAccount = async (connectionId: string) => {
     const from = selectedRouteRef.current;
     const fresh = await onRefresh(true);
-    const route = fresh && accountRoute(buildConnectionCards(fresh, composio), connectionId);
-    if (!route) throw new Error(`Account ${connectionId} is not listed yet.`);
-    if (from !== null && selectedRouteRef.current === from) select(route);
+    const view = fresh && resolveRoute(fresh.kinds, fresh.connections, connectionId);
+    if (!view) throw new Error(`Account ${connectionId} is not listed yet.`);
+    if (from !== null && selectedRouteRef.current === from) select(viewRoute(view));
   };
 
   return (
     <Measure className="space-y-6">
       <Section>
-        {showSkeleton ? (
+        {loading ? (
           <ConnectionsSkeleton label={t("connections.loading")} />
         ) : error ? (
           <Alert variant="destructive">
@@ -380,7 +321,7 @@ export function ConnectionsSection({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : cards.length === 0 ? (
+        ) : kinds.length === 0 && !composioInstalled ? (
           <EmptyState className="rounded-8 border border-dashed border-border bg-surface/50">
             <EmptyStateIcon>
               <Unplug aria-hidden />
@@ -388,7 +329,7 @@ export function ConnectionsSection({
             <EmptyStateTitle>{t("connections.emptyTitle")}</EmptyStateTitle>
           </EmptyState>
         ) : (
-          <div ref={grids} className="flex flex-col gap-5" hidden={paneCard !== null}>
+          <div ref={grids} className="flex flex-col gap-5" hidden={paneTile !== null}>
             <div className="relative w-full">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -421,14 +362,6 @@ export function ConnectionsSection({
                 </Button>
               ) : null}
             </div>
-            {composioInstalled && composioServices.error ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-8 border border-border px-4 py-3 text-ui text-muted-foreground">
-                <span>{t("connections.composioServices.loadFailed")}</span>
-                <Button type="button" variant="outline" size="sm" onClick={composioServices.retry}>
-                  {t("page.retry")}
-                </Button>
-              </div>
-            ) : null}
             {nothingMatches ? (
               <p className="rounded-8 border border-dashed border-border px-4 py-6 text-center text-ui text-muted-foreground">
                 {t("connections.search.noMatch.all", { query: query.trim() })}
@@ -440,19 +373,17 @@ export function ConnectionsSection({
                   {t("connections.sections.attention")}
                 </h3>
                 <ListCollection className={TILE_GRID}>
-                  {shownAttention.map(renderAttention)}
+                  {shownAttention.map(renderConnected)}
                 </ListCollection>
               </section>
             ) : null}
             {shownConnected.length > 0 ? (
               <section className="flex flex-col gap-2" aria-labelledby="connected-heading">
                 <h3 id="connected-heading" className="text-section text-foreground">
-                  {t("connections.sections.connected", {
-                    count: workingCards.length + workingServices.length,
-                  })}
+                  {t("connections.sections.connected", { count: workingKinds.length })}
                 </h3>
                 <ListCollection className={TILE_GRID}>
-                  {shownConnected.map(renderRow)}
+                  {shownConnected.map(renderConnected)}
                 </ListCollection>
               </section>
             ) : null}
@@ -463,7 +394,7 @@ export function ConnectionsSection({
                 </h3>
                 {shownAvailable.length > 0 ? (
                   <ListCollection className={TILE_GRID}>
-                    {shownAvailable.map(renderTile)}
+                    {shownAvailable.map(renderAddTile)}
                   </ListCollection>
                 ) : null}
                 {showMore ? (
@@ -472,16 +403,18 @@ export function ConnectionsSection({
                     open={needle !== "" || moreOpen}
                     onToggle={needle ? undefined : () => setMoreOpen((open) => !open)}
                   >
-                    {cardSlot(
-                      "composio",
-                      <ComposioAccountBanner
-                        signedIn={composioSignedIn}
-                        onOpen={() => select("composio")}
-                      />,
-                    )}
-                    {shownAvailableServices.length > 0 ? (
+                    {composioInstalled
+                      ? tileSlot(
+                          COMPOSIO_ROUTE,
+                          <ComposioAccountBanner
+                            signedIn={composioSignedIn}
+                            onOpen={() => select(COMPOSIO_ROUTE)}
+                          />,
+                        )
+                      : null}
+                    {shownMore.length > 0 ? (
                       <ListCollection className={TILE_GRID}>
-                        {shownAvailableServices.map(renderServiceTile)}
+                        {shownMore.map(renderAddTile)}
                       </ListCollection>
                     ) : null}
                   </MoreServices>
@@ -491,24 +424,38 @@ export function ConnectionsSection({
           </div>
         )}
 
-        {/* Keyed by service, so each opens fresh, never mid-confirmation. */}
-        <ComposioServicePane
-          key={openService ?? "none"}
-          row={openRow}
-          busy={busySlug !== null}
-          onReconnect={(row) => void connectComposio(row)}
-          onClose={() => setOpenService(null)}
-          onFlash={onFlash}
-        />
-        {selected ? (
-          <ConnectionDetailPane
-            card={selected}
+        {composioOpen ? (
+          <DetailPane
+            label="Composio"
             backLabel={t("tabs.Connections")}
-            composio={composio}
             onClose={() => select(null)}
+            mark={<ConnectionBrandBadge connection="composio" />}
+            status={
+              <StatusIndicator
+                status={connectionStatus(composio?.loggedIn ? { state: "working" } : null)}
+              />
+            }
+          >
+            <ConnectionDetailBody
+              card={composioCard(composio)}
+              composio={composio}
+              onRefresh={refreshInBackground}
+              onFlash={onFlash}
+            />
+          </DetailPane>
+        ) : selected ? (
+          <KindDetailPane
+            // Each opens fresh, never mid-confirmation.
+            key={viewRoute(selected)}
+            view={selected}
+            connections={connections}
+            composio={composio}
+            backLabel={t("tabs.Connections")}
+            onClose={() => select(null)}
+            onOpen={select}
             // In the background: a foreground refresh swaps the grids for a
             // loading skeleton, which would show above the pane.
-            onRefresh={() => void onRefresh(true)}
+            onRefresh={refreshInBackground}
             onFlash={onFlash}
             onOpenAccount={openAccount}
           />
@@ -584,18 +531,4 @@ function ConnectionsSkeleton({ label }: { label: string }) {
       ))}
     </div>
   );
-}
-
-/** Whether a tile's Connect opens the detail, which asks something first.
- *  Shopify offers two ways in, its install page or the guardian's own app. A
- *  card of several accounts (Telegram's bot and personal account) asks which
- *  one. A Discord bot of the guardian's own needs Discord's setup steps. In
- *  the desktop app, Rome's GitHub App goes on to its install page once
- *  connected, which only its detail does. */
-function opensDetailToConnect(card: ConnectionCard): boolean {
-  if (card.service === "shopify" || card.slots.length > 1) return true;
-  // A Discord bot of the guardian's own works only after steps in Discord's
-  // portal (Message Content Intent, the invite), which the dialog leaves out.
-  if (card.service === "discord") return true;
-  return card.service === "github_app" && isElectronShell();
 }

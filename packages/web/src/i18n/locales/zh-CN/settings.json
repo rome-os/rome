@@ -145,23 +145,15 @@
       }
     },
     "composioServices": {
-      "viaLong": "Rome 通过你的 Composio 账号连接这个服务。",
       "more": "更多服务",
       "fewer": "收起",
       "signInBanner": "这些服务通过 Composio 连接，请先登录。",
       "connectedVia": "这些服务通过你的 Composio 账号连接。",
       "manage": "管理",
       "signIn": "登录",
-      "authorize": "请在新标签页中授权 {{name}}，完成后回到这里。",
-      "alreadyConnected": "{{name}} 已经连接。",
       "openTab": "打开",
       "returnConnected": "已连接 {{name}}。",
       "returnFailed": "{{name}} 没有连接成功，请重试。",
-      "connectFailed": "无法开始连接，请重试。",
-      "reconnect": "重新连接",
-      "disconnectConfirm": "断开 {{name}}？断开后，Rome 无法访问它，直到你重新连接。",
-      "disconnected": "已断开 {{name}}。",
-      "loadFailed": "无法加载 Composio 服务。",
       "webhook": {
         "title": "事件推送",
         "ready": "正常",
@@ -183,12 +175,15 @@
       "add": "添加另一个账号",
       "addedNotShown": "账号已连接，可在连接列表中找到。",
       "endedAnother": "这是另一个账号，所以 Rome 结束了与之前账号的连接，并连接了这个账号。",
-      "newAccount": "新账号",
       "noAgent": "无。Rome 不监听此账号。",
       "agentSpeaksAs": "以此账号的身份发言",
       "agentAnswersForYou": "代你在此账号上回复",
       "noAgentTitle": "无智能体",
-      "agentNone": "Rome 不监听此账号"
+      "agentNone": "Rome 不监听此账号",
+      "open": "打开 {{name}}",
+      "openShort": "打开",
+      "disconnectConfirm": "断开 {{name}}",
+      "disconnected": "已断开 {{name}}。"
     },
     "advanced": {
       "github_app": "高级"
@@ -208,10 +203,6 @@
       "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
       "advanced": {
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
-      },
-      "githubMethod": {
-        "app": "连接方式：Rome 的 GitHub App（按仓库授权）",
-        "oauth": "连接方式：OAuth（整个账号）"
       },
       "githubApp": {
         "install": "去 GitHub 安装 / 选仓库",
@@ -238,14 +229,6 @@
     "composio": {
       "unavailable": "此主机上无法使用 Composio。"
     },
-    "accountTypes": {
-      "bot": "机器人",
-      "officialApp": "官方应用",
-      "personal": "个人账号",
-      "agentInbox": "Agent 邮箱",
-      "store": "店铺",
-      "agent": "Agent"
-    },
     "cards": {
       "telegram": {
         "bot": {
@@ -259,10 +242,11 @@
             "reply": "有人给这个账号发消息时自动回复",
             "start": "收到新消息时启动任务"
           }
-        },
-        "session": {
+        }
+      },
+      "telegram_user": {
+        "bot": {
           "title": "你的账号",
-          "subtitle": "用手机号登录。",
           "bullets": {
             "send": "以你的身份从你的账号发消息——像你本人一样联系供应商和客户",
             "read": "阅读并总结你的聊天和群组",

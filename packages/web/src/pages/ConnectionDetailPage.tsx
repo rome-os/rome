@@ -6,26 +6,22 @@ import { fetchJson } from "@/lib/fetch-json";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DetailPane } from "@/components/connections/detail-pane";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
-import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { accountRoute, buildConnectionCards, cardRoute } from "@/lib/connection-cards";
-import { connectionsRefreshInterval, fetchConnections } from "@/lib/connections-api";
+import { KindDetailPane } from "@/components/connections/kind-detail";
+import { resolveRoute, viewRoute } from "@/lib/connection-cards";
+import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { Measure, Page, Section } from "@rome-os/ui/page";
 
 /**
- * Per-account Connection detail page (`/settings/connections/:serviceId`).
+ * A kind's Connection detail page (`/settings/connections/:serviceId`), or one
+ * account's, where its kind lists several.
  *
- * Self-loads `GET /api/connections` (plus the Composio account status for the
- * broker card), folds it through the `buildConnectionCards` presentation
- * adapter, and resolves the card whose route matches `:serviceId`. A service's
- * first account routes as the service (`feishu`), later ones by their channel
- * id. Unknown or unmatched ids redirect back to the list. The connect ceremony
- * + enablement copy is the shared `ConnectionDetailBody` (also used by the
- * in-list `ConnectionDetailPane`).
+ * Self-loads `GET /api/connections` (plus the Composio account status), and
+ * resolves `:serviceId` as a kind, or an account by its id
+ * (`resolveRoute`). An older route (a channel id, or GitHub's whole-account
+ * way) redirects to the kind that holds it, and an unmatched one back to the
+ * list. The detail is the shared `KindDetailPane`, as in the list.
  */
 
 const BACK_TO_LIST = "/settings/connections";
@@ -40,8 +36,8 @@ function useConnections() {
   const [refreshInterval] = useState(() => connectionsRefreshInterval());
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
-    queryFn: fetchConnections,
-    refetchInterval: (query) => refreshInterval(query.state.data),
+    queryFn: fetchConnectionsView,
+    refetchInterval: (query) => refreshInterval(query.state.data?.connections),
   });
 }
 
@@ -83,9 +79,9 @@ export default function ConnectionDetailPage() {
   // silently falling back to the list.
   const openAccount = async (connectionId: string) => {
     const { data } = await connectionsQuery.refetch();
-    const cards = buildConnectionCards(data ?? [], composioQuery.data ?? null);
-    const route = accountRoute(cards, connectionId);
-    if (!route) throw new Error();
+    const view = data && resolveRoute(data.kinds, data.connections, connectionId);
+    if (!view) throw new Error();
+    const route = viewRoute(view);
     // A reconnect lands on the card already open, which needs no new entry.
     if (route !== serviceId) navigate(`${BACK_TO_LIST}/${encodeURIComponent(route)}`);
   };
@@ -122,76 +118,65 @@ export default function ConnectionDetailPage() {
   }
 
   const composio = composioQuery.data ?? null;
-  const cards = buildConnectionCards(connectionsQuery.data ?? [], composio);
-  // The Telegram personal account folded onto a Telegram card as a slot; its
-  // old standalone route redirects to whichever card holds it.
-  if (serviceId === "telegram-user") {
-    const telegram = cards.filter((entry) => entry.service === "telegram");
-    const folded =
-      telegram.find((entry) => entry.slots.some((slot) => slot.key === "session")) ?? telegram[0];
-    return (
-      <Navigate
-        to={folded ? `${BACK_TO_LIST}/${encodeURIComponent(folded.route)}` : BACK_TO_LIST}
-        replace
-      />
-    );
+  const kinds = connectionsQuery.data?.kinds ?? [];
+  const connections = connectionsQuery.data?.connections ?? [];
+  // The guardian's own Telegram account had this route when it showed on the
+  // Telegram bot's card.
+  const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
+  const view = requested ? resolveRoute(kinds, connections, requested) : null;
+
+  // Unknown / unmatched route — back to the list.
+  if (!view) {
+    return <Navigate to={BACK_TO_LIST} replace />;
   }
-  // Connecting GitHub by repository returns to its own route, which the one
-  // GitHub card now holds.
-  const route = serviceId ? cardRoute(cards, serviceId) : serviceId;
+  // An older route opens the kind that holds it at the kind's own route,
+  // keeping the query (GitHub's connect returns with one).
+  const route = viewRoute(view);
   if (route !== serviceId) {
     const query = searchParams.toString();
     return (
       <Navigate
-        to={`${BACK_TO_LIST}/${encodeURIComponent(route ?? "")}${query ? `?${query}` : ""}`}
+        to={`${BACK_TO_LIST}/${encodeURIComponent(route)}${query ? `?${query}` : ""}`}
         replace
       />
     );
   }
-  const card = cards.find((entry) => entry.route === serviceId);
-
-  // Unknown / unmatched route — back to the list.
-  if (!card) {
-    return <Navigate to={BACK_TO_LIST} replace />;
-  }
 
   // Core sends a signed-out browser here with `?shop=` when Shopify installed
   // the app, so after sign-in the guardian connects that store without typing it.
-  const installedShop = card.service === "shopify" ? searchParams.get("shop") : null;
+  const installedShop = view.kind.kind === "shopify" ? searchParams.get("shop") : null;
   const shopToConnect =
     installedShop && SHOPIFY_SHOP_DOMAIN.test(installedShop) ? installedShop : null;
 
   return (
     <Page>
-      <DetailPane
-        label={card.label}
+      <KindDetailPane
+        key={route}
+        view={view}
+        connections={connections}
+        composio={composio}
         backLabel="Connections"
+        notice={
+          shopToConnect ? (
+            <Alert>
+              <AlertTitle>Finish connecting {shopToConnect}</AlertTitle>
+              <AlertDescription className="space-y-3">
+                <p>Shopify installed Rome OS on this store. Connect it so Rome can work in it.</p>
+                <Button asChild size="sm">
+                  <a href={`/api/oauth/shopify/start?shop=${encodeURIComponent(shopToConnect)}`}>
+                    Connect {shopToConnect}
+                  </a>
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null
+        }
         onClose={backToList}
-        mark={<ConnectionBrandBadge connection={card.service} />}
-        status={<ConnectionHeaderStatus card={card} />}
-      >
-        {shopToConnect ? (
-          <Alert>
-            <AlertTitle>Finish connecting {shopToConnect}</AlertTitle>
-            <AlertDescription className="space-y-3">
-              <p>Shopify installed Rome OS on this store. Connect it so Rome can work in it.</p>
-              <Button asChild size="sm">
-                <a href={`/api/oauth/shopify/start?shop=${encodeURIComponent(shopToConnect)}`}>
-                  Connect {shopToConnect}
-                </a>
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        <ConnectionDetailBody
-          key={card.route}
-          card={card}
-          composio={composio}
-          onRefresh={refresh}
-          onFlash={flash}
-          onOpenAccount={openAccount}
-        />
-      </DetailPane>
+        onOpen={(accountId) => navigate(`${BACK_TO_LIST}/${encodeURIComponent(accountId)}`)}
+        onRefresh={refresh}
+        onFlash={flash}
+        onOpenAccount={openAccount}
+      />
     </Page>
   );
 }

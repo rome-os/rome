@@ -269,6 +269,7 @@ export default function SettingsPage() {
           )}
           {activeTab === "Connections" && (
             <ConnectionsSection
+              kinds={connections.kinds}
               connections={connections.connections}
               composio={connections.composio}
               loading={connections.loading}

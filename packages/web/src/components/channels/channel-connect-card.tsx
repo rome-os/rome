@@ -69,10 +69,6 @@ export interface ChannelConnectConfig {
   /** Grant to address before a connection row exists; the terminal grant
    *  mints the row, so this is the fallback when `slot.grant` is null. */
   defaultGrant: string;
-  /** ConnectionSlotCard copy namespace (`connections.cards.<copyService>`) when
-   *  it differs from the setup service — the telegram personal account presents
-   *  under the telegram card. Defaults to `service`. */
-  copyService?: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
   /** How a connect from a tile answers the setup's first form by itself,
@@ -110,7 +106,7 @@ export interface ChannelConnectConfig {
 }
 
 /** The personal-account glyph — a muted user circle instead of the brand badge,
- *  which the bot slot on the same card owns. */
+ *  which Telegram's bots show. */
 function PersonalAccountIcon() {
   return (
     <div className="flex size-9 items-center justify-center rounded-full bg-muted text-muted-foreground">
@@ -119,9 +115,7 @@ function PersonalAccountIcon() {
   );
 }
 
-/** Per-service channel-card config, keyed by setup service id. `SlotEntry`
- *  resolves the telegram `session` slot to `telegram_user`; every other card is
- *  keyed by its service directly. */
+/** Per-service channel-card config, keyed by setup service id. */
 export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   telegram: {
     service: "telegram",
@@ -129,7 +123,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   },
   telegram_user: {
     service: "telegram_user",
-    copyService: "telegram",
     defaultGrant: "session",
     icon: <PersonalAccountIcon />,
     identityFallbackKey: "channels.telegramUser.fallbackName",
@@ -350,7 +343,7 @@ export function ChannelConnectCard({
 
   return (
     <ConnectionSlotCard
-      service={config.copyService ?? config.service}
+      service={config.service}
       slot={slot}
       state={connected ? "connected" : "unconnected"}
       role={role}

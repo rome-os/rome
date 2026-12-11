@@ -5,33 +5,18 @@
  * `Badge`. It is the single source of the status vocabulary so the list and the
  * detail-page header render identically.
  *
- * Four labels, each meaning something different to the guardian
- * ("Disconnected" is banned vocabulary). Working and Broken are the
- * connection's own states (docs/design/connections.md):
- *   Working       → the platform accepts Rome's access.
- *   Broken        → the platform stopped accepting it. The account and its
- *                   agent stay until the guardian gives access again.
- *   Not connected → nothing gives Rome access yet. Open to connect.
- *   Unavailable   → it doesn't work and you *can't* fix it (host misconfig);
- *                   carries the reason as a tooltip.
- *
- * A working connection whose transport is temporarily impaired keeps the
- * Working label with an amber dot and the reason as a tooltip, since the
- * platform still accepts its grant and recovery may happen automatically.
- *
- * Mapping over the slot states of the card:
- *   any slot broken                        → amber dot, "Broken"
- *   working, but no account known          → amber dot, "Broken"
- *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
- *   GitHub App waiting on new permissions  → amber dot, "Working" (reason tooltip)
- *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
- *   any slot working                       → green dot, "Working"
- *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
- *   everything else                        → muted dot, "Not connected"
+ * Core says each account's status, and each kind's: the status of its account
+ * that most needs the guardian (docs/design/connections.md). This module only
+ * words it ("Disconnected" is banned vocabulary):
+ *   working        → green dot, "Working"
+ *   needs-setup    → amber dot, "Needs setup"
+ *   broken         → amber dot, "Broken" (why, as a tooltip)
+ *   no account, connect unavailable → muted dot, "Unavailable" (reason tooltip)
+ *   no account     → muted dot, "Not connected"
  */
 
 import { cn } from "@/lib/utils";
-import type { ConnectionCard } from "@/lib/connection-cards";
+import type { Connect, Status } from "@/lib/connections-api";
 import { AlertTriangle } from "lucide-react";
 
 type DotTone = "success" | "attention" | "muted";
@@ -41,75 +26,33 @@ export interface ConnectionStatus {
   tone: DotTone;
   /** Optional detail surfaced as a hover tooltip. */
   title?: string;
-  /** The amber dot clears by itself, with nothing for the guardian to do. */
-  selfRetrying?: boolean;
 }
 
-/** Maps a card's slot states onto the dot+text status vocabulary. */
-export function connectionStatus(card: ConnectionCard): ConnectionStatus {
-  const states = new Set(card.slots.map((slot) => slot.state));
-  // A broken connection surfaces even when a sibling slot still works, since
-  // it needs the guardian's attention more than "1 of 2 works".
-  if (states.has("broken")) {
+const BROKEN_TITLE: Record<Extract<Status, { state: "broken" }>["reason"], string> = {
+  "access-refused": "The platform stopped accepting Rome's access. Give access again.",
+  "account-unknown":
+    "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
+};
+
+/** Words the status core gives an account or a kind. `connect` words a kind
+ *  with no account: unavailable, or not connected. */
+export function connectionStatus(
+  status: Status | null,
+  connect: Connect | null = null,
+): ConnectionStatus {
+  if (status?.state === "working") return { label: "Working", tone: "success" };
+  if (status?.state === "needs-setup") {
     return {
-      label: "Broken",
+      label: "Needs setup",
       tone: "attention",
-      title: "The platform stopped accepting Rome's access. Give access again.",
+      title: status.settings.map((setting) => setting.text).join(" "),
     };
   }
-  // Access works, but the channel never learned which account it is, so it
-  // is not active: nothing reaches it and nothing goes out.
-  if (card.accountUnknown) {
-    return {
-      label: "Broken",
-      tone: "attention",
-      title:
-        "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
-    };
+  if (status?.state === "broken") {
+    return { label: "Broken", tone: "attention", title: BROKEN_TITLE[status.reason] };
   }
-  // Signed in to Rome's GitHub App, which is installed nowhere: it reaches
-  // no repository until the guardian installs it on GitHub.
-  if (states.has("working") && card.install?.installations === 0) {
-    return {
-      label: "Working",
-      tone: "attention",
-      title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
-    };
-  }
-  // An installation has not approved permissions the app asks for since: what
-  // needs them is refused until an owner of the account approves on GitHub.
-  if (
-    states.has("working") &&
-    card.install?.accounts?.some((account) => account.newPermissions?.length)
-  ) {
-    return {
-      label: "Working",
-      tone: "attention",
-      title: "Rome's GitHub App asks for new permissions. Approve them on GitHub.",
-    };
-  }
-  const degradation = card.degradation;
-  if (degradation) {
-    const retry = degradation.retryAt ? ` Automatic retry at ${degradation.retryAt}.` : "";
-    return {
-      label: "Working",
-      tone: "attention",
-      title: `${degradation.reason}${retry}`,
-      selfRetrying: true,
-    };
-  }
-  if (states.has("working")) {
-    return { label: "Working", tone: "success" };
-  }
-  // A service the host can't offer (misconfig) is the only "you can't fix this"
-  // case; everything else is a fixable "Not connected" whose specific next step
-  // lives in the detail view.
-  if (card.connect && !card.connect.available) {
-    return {
-      label: "Unavailable",
-      tone: "muted",
-      title: card.connect.unavailableReason ?? undefined,
-    };
+  if (connect && "unavailable" in connect) {
+    return { label: "Unavailable", tone: "muted", title: connect.unavailable };
   }
   return { label: "Not connected", tone: "muted" };
 }
@@ -127,22 +70,14 @@ export function StatusDot({ tone }: { tone: DotTone }) {
   );
 }
 
-/**
- * A status dot + label. Pass a `ConnectionCard` (resolves the vocabulary via
- * `connectionStatus`) or a pre-resolved `ConnectionStatus`.
- */
+/** A status dot + label, from `connectionStatus` or a status of its own. */
 export function StatusIndicator({
-  card,
-  status,
+  status: resolved,
   className,
 }: {
-  card?: ConnectionCard;
-  status?: ConnectionStatus;
+  status: ConnectionStatus;
   className?: string;
 }) {
-  const resolved = status ?? (card ? connectionStatus(card) : undefined);
-  if (!resolved) return null;
-
   return (
     <span
       className={cn("inline-flex items-center gap-2 text-ui text-muted-foreground", className)}

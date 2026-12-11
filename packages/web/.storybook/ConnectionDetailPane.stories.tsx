@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "storybook-react-rsbuild";
 import { MemoryRouter } from "react-router-dom";
 import "../src/i18n";
-import { ConnectionDetailPane } from "../src/components/ConnectionDetail";
+import { ConnectionDetailBody } from "../src/components/ConnectionDetail";
 import type { ConnectionCard } from "../src/lib/connection-cards";
 
 const notConnected: ConnectionCard = {
@@ -9,7 +9,6 @@ const notConnected: ConnectionCard = {
   kindLabel: "Discord (legacy)",
   label: "Discord (legacy)",
   kind: "channel",
-  degradation: null,
   slots: [
     {
       key: "bot",
@@ -27,7 +26,6 @@ const notConnected: ConnectionCard = {
   agent: null,
   linkReported: false,
   link: "own_account",
-  severalAccounts: false,
 };
 
 const connected: ConnectionCard = {
@@ -44,19 +42,16 @@ const connected: ConnectionCard = {
 
 const meta = {
   title: "Dev/Connections/Channel status",
-  component: ConnectionDetailPane,
+  component: ConnectionDetailBody,
   parameters: { layout: "padded" },
   args: {
-    backLabel: "Connections",
     composio: null,
-    onClose: () => undefined,
     onRefresh: () => undefined,
     onFlash: () => undefined,
   },
   argTypes: {
     card: { control: false },
     composio: { control: false },
-    onClose: { control: false },
     onRefresh: { control: false },
     onFlash: { control: false },
   },
@@ -67,7 +62,7 @@ const meta = {
       </MemoryRouter>
     ),
   ],
-} satisfies Meta<typeof ConnectionDetailPane>;
+} satisfies Meta<typeof ConnectionDetailBody>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

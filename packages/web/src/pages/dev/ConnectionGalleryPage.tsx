@@ -1,8 +1,8 @@
 /**
  * Dev-only gallery of every service's Connection detail, for reviewing the
  * credential-slot card layout/copy across ALL services and auth states at
- * once. Renders each card the real `buildConnectionCards` presentation adapter
- * produces from mock `/api/connections` payloads through the shared
+ * once. Renders the card the real `accountCard` presentation adapter makes of
+ * each mock `/api/connections` connection through the shared
  * `ConnectionDetailBody`, in a static frame tiled per state section.
  *
  * Served at `/dev/connections`, gated on `import.meta.env.DEV` in App.tsx like
@@ -32,9 +32,10 @@
 import { useEffect } from "react";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { StatusIndicator } from "@/lib/connection-status";
+import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import {
-  buildConnectionCards,
+  accountCard,
+  composioCard,
   type ConnectionCard,
   type ConnectionSlot,
 } from "@/lib/connection-cards";
@@ -289,7 +290,7 @@ const SCENARIOS: GalleryScenario[] = [
       ),
     ],
     composio: composioStatus({ loginPending: true }),
-    only: ["telegram", "github", "google", "composio"],
+    only: ["telegram", "telegram_user", "github", "google", "composio"],
   },
 ];
 
@@ -307,10 +308,9 @@ export default function ConnectionGalleryPrototypePage() {
           </h1>
           <p className="text-ui text-muted-foreground">
             Every service&apos;s connection detail dialog, rendered from mock{" "}
-            <code>/api/connections</code> payloads through the real{" "}
-            <code>buildConnectionCards</code> presentation adapter. Every tile is <code>inert</code>{" "}
-            and all connection API calls are blocked while this page is mounted, so nothing here can
-            touch your profile.
+            <code>/api/connections</code> payloads through the real <code>accountCard</code>{" "}
+            presentation adapter. Every tile is <code>inert</code> and all connection API calls are
+            blocked while this page is mounted, so nothing here can touch your profile.
           </p>
         </header>
 
@@ -323,13 +323,13 @@ export default function ConnectionGalleryPrototypePage() {
 }
 
 function GallerySection({ scenario }: { scenario: GalleryScenario }) {
-  // Telegram renders here too (bot + personal-account slots in one dialog) so
-  // the list-derived states show alongside every other service; the pure-view
-  // section above also covers the bot ceremony's interaction states no
-  // list snapshot can express.
-  const cards = buildConnectionCards(scenario.connections, scenario.composio).filter(
-    (card) => !scenario.only || scenario.only.includes(card.service),
-  );
+  // One dialog per connection, as an account's detail shows it.
+  const cards = [
+    ...scenario.connections.map((connection) =>
+      accountCard(connection, connection.id ?? connection.connectionKind),
+    ),
+    ...(scenario.composio?.installed ? [composioCard(scenario.composio)] : []),
+  ].filter((card) => !scenario.only || scenario.only.includes(card.service));
 
   return (
     <section className="space-y-4">
@@ -349,6 +349,19 @@ function GallerySection({ scenario }: { scenario: GalleryScenario }) {
   );
 }
 
+/** The status core would give the card's account, from its fixture state. */
+function cardStatus(card: ConnectionCard) {
+  const state = card.slots[0]?.state ?? null;
+  if (state === "working") return connectionStatus({ state: "working" });
+  if (state === "broken") return connectionStatus({ state: "broken", reason: "access-refused" });
+  return connectionStatus(
+    null,
+    card.connect && !card.connect.available
+      ? { unavailable: card.connect.unavailableReason ?? "" }
+      : null,
+  );
+}
+
 /**
  * A static dialog chrome (Dialog size="lg" + DialogHeader + DialogBody class
  * stacks) so many details can tile on one page instead of portaling a modal.
@@ -363,7 +376,7 @@ function DialogFrame({ card, scenario }: { card: ConnectionCard; scenario: Galle
             <ConnectionBrandBadge connection={card.service} />
             <div className="min-w-0 flex-1">
               <p className="text-ui">{card.label}</p>
-              <StatusIndicator card={card} className="mt-1" />
+              <StatusIndicator status={cardStatus(card)} className="mt-1" />
             </div>
           </div>
         </div>

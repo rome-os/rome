@@ -72,7 +72,12 @@ import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import { platformOf } from "@rome/api-types/platform";
-import { CHAT_RULE_DEFAULTS, chatRuleDefaultsOf, connections } from "./connections-store";
+import {
+  CHAT_RULE_DEFAULTS,
+  chatRuleDefaultsOf,
+  connectionKindHandlers,
+  connections,
+} from "./connections-store";
 
 /** The questions of the mock `ask_question` card: one per layout the card takes. */
 const WAITLIST_QUESTIONS: Question[] = [
@@ -2206,7 +2211,7 @@ export const handlers = [
   http.get("/api/agents", () =>
     HttpResponse.json({ agents: mockAgentNames.map((name) => ({ name })) }),
   ),
-  http.get("/api/connections", () => HttpResponse.json(connections)),
+  ...connectionKindHandlers,
   // The iPhone app's battery-and-network capability, as a phone reports it,
   // so a device connect card's page has something to describe.
   http.get("/api/device-connections", () =>

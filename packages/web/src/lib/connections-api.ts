@@ -156,17 +156,79 @@ export function connectionsRefreshInterval(
   };
 }
 
-export async function fetchConnections(): Promise<ApiConnection[]> {
-  const payload = await fetchJson<{ connections: ApiConnection[] }>("/api/connections", {
+/** One kind of connection, and the accounts Rome holds of it, as core
+ *  answers it. The Connections list draws one tile per kind. */
+export interface Kind {
+  /** Such as `telegram`, `github_app`, `composio:gmail`. */
+  kind: string;
+  /** Such as "Telegram", "Discord (legacy)", "Gmail". */
+  name: string;
+  icon: { url: string | null; darkUrl?: string };
+  origin: "rome" | "composio";
+  /** The status of the account that most needs the guardian; null when the
+   *  kind has no account. */
+  status: Status | null;
+  /** How to connect a new account; null when none can be added. */
+  connect: Connect | null;
+  /** Other ways to the same accounts, shown under "Advanced": GitHub's
+   *  whole-account way under Rome's GitHub App. */
+  otherWays?: Kind[];
+  accounts: Account[];
+}
+
+export interface Account {
+  /** Such as `conn_…`, or `composio:gmail`. */
+  id: string;
+  name: string | null;
+  /** Such as "@rome_guardian_bot", or an email. */
+  handle: string | null;
+  status: Status;
+  /** How to give access again; only on a broken account. */
+  reconnect?: Connect;
+}
+
+/** One thing the guardian sets up for an account to work, such as
+ *  installing Rome's GitHub App on a repository. */
+export interface Setting {
+  id: string;
+  params: Record<string, string>;
+  text: string;
+  url: string | null;
+}
+
+export type Status =
+  | { state: "working" }
+  | { state: "needs-setup"; settings: Setting[] }
+  | { state: "broken"; reason: "access-refused" | "account-unknown" };
+
+/** `start` is the URL to POST to start connecting; `unavailable` says why
+ *  this host cannot. */
+export type Connect = { start: string } | { unavailable: string };
+
+export interface ConnectionsView {
+  kinds: Kind[];
+  connections: ApiConnection[];
+}
+
+export async function fetchConnectionsView(): Promise<ConnectionsView> {
+  return fetchJson<ConnectionsView>("/api/connections", {
     fallback: "Failed to load connections.",
   });
-  return payload.connections;
+}
+
+export async function fetchConnections(): Promise<ApiConnection[]> {
+  return (await fetchConnectionsView()).connections;
 }
 
 /** Structured, non-throwing result from a teardown call. */
 /** A disconnect that ended the connection may carry a warning: the service
  *  may still hold Rome's access, because taking it back there failed. */
 export type TeardownResult = { ok: true; warning?: string } | { ok: false; error: string };
+
+/** Disconnect an account, Rome's own or a Composio one. */
+export async function disconnectAccount(accountId: string): Promise<TeardownResult> {
+  return teardown(`/api/connections/${encodeURIComponent(accountId)}`);
+}
 
 /** Revoke the grant — the registry-native disconnect. The transport relocks
  *  and custody artifacts clear off the transition. The connection ends with
@@ -175,10 +237,13 @@ export async function revokeConnectionGrant(
   connectionId: string,
   grant: string,
 ): Promise<TeardownResult> {
-  const response = await fetch(
+  return teardown(
     `/api/connections/${encodeURIComponent(connectionId)}/grants/${encodeURIComponent(grant)}`,
-    { method: "DELETE" },
   );
+}
+
+async function teardown(url: string): Promise<TeardownResult> {
+  const response = await fetch(url, { method: "DELETE" });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to disconnect." };

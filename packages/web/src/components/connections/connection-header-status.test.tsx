@@ -3,8 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "@rstest/co
 import { cleanup, render, screen } from "@testing-library/react";
 import i18n from "@/i18n";
 import { ConnectionHeaderStatus } from "@/components/connections/connection-header-status";
-import { buildConnectionCards } from "@/lib/connection-cards";
-import type { ApiConnection, GithubAppInstallAccount } from "@/lib/connections-api";
+import type { GithubAppInstallAccount } from "@/lib/connections-api";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -30,29 +29,16 @@ const PICKED: GithubAppInstallAccount = {
 };
 
 function renderStatus(accounts: GithubAppInstallAccount[] | null | undefined) {
-  const connection: ApiConnection = {
-    id: "conn-github-app",
-    connectionKind: "github_app",
-    label: "GitHub",
-    state: "working",
-    grants: { user: "authorized" },
-    display: { user: null },
-    capabilities: {
-      chat: { state: "unsupported" },
-      act: { state: "unsupported" },
-      watch: { state: "unsupported" },
-    },
-    connect: null,
-    setups: {},
-    install: {
-      url: "https://github.com/apps/rome-os/installations/new",
-      installations: accounts?.length ?? null,
-      ...(accounts === undefined ? {} : { accounts }),
-    },
-  };
-  const card = buildConnectionCards([connection]).find((entry) => entry.service === "github_app");
-  if (!card) throw new Error("no github_app card");
-  return render(<ConnectionHeaderStatus card={card} />);
+  return render(
+    <ConnectionHeaderStatus
+      status={{ state: "working" }}
+      install={{
+        url: "https://github.com/apps/rome-os/installations/new",
+        installations: accounts?.length ?? null,
+        ...(accounts === undefined ? {} : { accounts }),
+      }}
+    />,
+  );
 }
 
 describe("ConnectionHeaderStatus", () => {
@@ -83,6 +69,36 @@ describe("ConnectionHeaderStatus", () => {
     renderStatus(undefined);
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.getByText("Working")).toBeTruthy();
+  });
+
+  it("lists what an account needs set up, each linked to where it is done", () => {
+    render(
+      <ConnectionHeaderStatus
+        status={{
+          state: "needs-setup",
+          settings: [
+            {
+              id: "install",
+              params: {},
+              text: "Install Rome's GitHub App on a repository.",
+              url: "https://github.com/apps/rome-os/installations/new",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("Needs setup")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Install Rome's GitHub App on a repository." });
+    expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
+  });
+
+  it("says why a kind with no account cannot be connected", () => {
+    render(
+      <ConnectionHeaderStatus status={null} connect={{ unavailable: "Rome Cloud is down." }} />,
+    );
+    expect(screen.getByText("Unavailable").closest("[title]")?.getAttribute("title")).toBe(
+      "Rome Cloud is down.",
+    );
   });
 
   it("writes the lines in Chinese", async () => {
