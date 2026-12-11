@@ -361,6 +361,7 @@ function placeholderViews(
   return registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
+    .filter((connectionKind) => !registry.getDescriptor(connectionKind)?.deprecated)
     .filter(
       (connectionKind) =>
         !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind),

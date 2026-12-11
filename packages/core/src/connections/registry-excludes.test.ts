@@ -105,3 +105,37 @@ describe("ConnectionRegistry.giveGrant excludes", () => {
     }
   });
 });
+
+describe("ConnectionRegistry.giveGrant on a deprecated kind", () => {
+  function setupDeprecated() {
+    const db = createTestDb();
+    const ledger = new DrizzleConnectionsRepository(db.db);
+    const registry = new ConnectionRegistry({ repository: ledger });
+    const { descriptor } = makePasteTalk();
+    registry.register({ ...descriptor, connectionKind: "old", label: "Old", deprecated: true });
+    return { ...db, registry };
+  }
+
+  it("refuses a grant that would start a new connection, and writes nothing", async () => {
+    const { registry, close } = setupDeprecated();
+    try {
+      await expect(registry.giveGrant("old", undefined, "bot", credential)).rejects.toThrow(
+        /Old is deprecated/,
+      );
+      expect(registry.find("old")).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  it("still grants to a connection already made", async () => {
+    const { registry, close } = setupDeprecated();
+    try {
+      const existing = await registry.connect("old");
+      await registry.giveGrant("old", existing.id, "bot", credential);
+      expect(registry.find("old").map((c) => c.state() !== null)).toEqual([true]);
+    } finally {
+      close();
+    }
+  });
+});
