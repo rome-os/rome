@@ -37,6 +37,22 @@ describe("LineApi", () => {
     expect(auth).toEqual(["Bearer t1", "Bearer t1", "Bearer t2"]);
   });
 
+  it("calls LINE at its own hosts, or a fake LINE at the one address it is given", async () => {
+    const { calls, fetchFn } = fakeFetch();
+    const credentials = { channelId: "123", channelSecret: "s" };
+    await new LineApi(credentials, fetchFn).botInfo();
+    const fake = new LineApi(credentials, fetchFn, Date.now, "http://fake-line:4000");
+    await fake.botInfo();
+    await fake.content("m1");
+    expect(calls.map((call) => new URL(call.url).origin)).toEqual([
+      "https://api.line.me", // token
+      "https://api.line.me", // bot info
+      "http://fake-line:4000", // token
+      "http://fake-line:4000", // bot info
+      "http://fake-line:4000", // a file someone sent
+    ]);
+  });
+
   it("reads a refused id and secret as a refused credential", async () => {
     const fetchFn = (async () =>
       new Response('{"error":"invalid_client"}', { status: 400 })) as unknown as typeof fetch;
