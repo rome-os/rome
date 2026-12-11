@@ -6,6 +6,7 @@ colors:
   # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
   coral-ember: "#d86f4c"
   deep-ember: "#c2410c"
+  burnt-ember: "#a63a08"
   ember-flare: "#e55a22"
   linen-canvas: "#f4f3ef"
   chat-canvas: "#f4f3ef"
@@ -15,7 +16,7 @@ colors:
   recessed-linen: "#efe9e1"
   pressed-linen: "#eae6df"
   ink: "#1a130f"
-  muted-ink: "#7a6857"
+  muted-ink: "#6f5c50"
   subtle-ink: "#b0a294"
   hairline: "#ece6de"
   hairline-strong: "#e0d8cd"
@@ -111,7 +112,7 @@ spacing:
   "24": "6rem"
 components:
   button-primary:
-    backgroundColor: "{colors.coral-ember}"
+    backgroundColor: "{colors.deep-ember}"
     textColor: "{colors.paper-white}"
     typography: "{typography.ui}"
     rounded: "{rounded.control-md}"
@@ -293,11 +294,11 @@ Visual rejections are the ones the codebase already enforces. There is no market
 
 The palette is a warm neutral ramp with a coral accent and four status hues held in pale tints, so an idle screen reads as paper and ink, and color appears where something has a state.
 
-Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent hue but lightens its surfaces and deepens the interactive coral to `#c05433` so labels clear AA. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
+Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The one interactive accent. Fills the primary button, the checked switch, and the selected filter chip. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Also the `brand` token under Ember and Ash, so the logo stays on the same hue as the controls.
-- **Deep Ember** (`#c2410c`): The `primary-hover` token under Ember, and `#a63a08` under Ash. The kit's `Button` does not read it. Its hover is the primary fill at 80% alpha, and the token serves surfaces that want a solid darker step, such as the sign-in callback page.
+- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary` token in dark mode, where it takes an ink label at 6.0:1. A white label on it reads at 3.3:1, so it never carries one.
+- **Deep Ember** (`#c2410c`): The one interactive accent in light mode, under Ember and Ash. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.2:1, and reads as link text at 4.7:1 on the canvas. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#a63a08`).
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -309,7 +310,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 - **Recessed Linen** (`#efe9e1`): A region recessed inside a card: a well, a code block, a table header, the segmented control track, and the `muted` fill behind ghost-button hover.
 - **Pressed Linen** (`#eae6df`): Hover and active fill of a row or list item, and the `secondary` and `accent` fills.
 - **Ink** (`#1a130f`): Body and control text. Warm, not black.
-- **Muted Ink** (`#7a6857`): Descriptions, placeholders, table headers, and annotations. Sits at 5.2:1 on Warm Paper. A lighter step drops card and dialog descriptions under AA.
+- **Muted Ink** (`#6f5c50`): Descriptions, placeholders, table headers, and annotations. Sits at 5.2:1 on Recessed Linen, the darkest fill it lands on, and 6.2:1 on Warm Paper. A lighter step drops it under AA on that fill.
 - **Subtle Ink** (`#b0a294`): Tertiary text, archived items, and inactive glyphs. Below AA by design. Never carries a fact the reader needs.
 - **Hairline** (`#ece6de`): The default border and the input edge.
 - **Hairline Strong** (`#e0d8cd`): Field hover edge, tile borders, and unselected chip borders.
@@ -419,7 +420,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Coral Ember fill, white label at weight 500. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Ash the fill is the deeper coral and under Slate it is ink.
+- **Primary:** Deep Ember fill with a white label at weight 500 in light mode, Coral Ember with an ink label in dark mode. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.

@@ -84,16 +84,17 @@ Each ratio holds against the named step in the same palette. Moving the value br
 
 | Palette | Token | Constraint | Measured |
 |---|---|---|---|
-| every theme | `--orange-300` | White label clears AA-large | 3.3:1 on white |
+| every theme | `--orange-300` | Ink label clears AA in dark mode. A white label on it misses AA. | 6.0:1 under `--neutral-950` |
 | every theme | `--orange-400` | Ring clears the 3:1 non-text bar | 3.6:1 on white |
 | every theme | `--orange-500` | Ring and chip clear the 3:1 non-text bar. A white label on it misses AA. | 4.4958:1 on white |
 | every theme | `--orange-550` | White label clears AA | 4.6:1 on white |
+| every theme | `--orange-600` | White label clears AA, and link text clears AA on the canvas | 5.2:1 on white, 4.7:1 on Ember's `--neutral-50` |
 | every theme | `--orange-700` | Info text clears AA standalone on a card | 5.7:1 on Ash's `--neutral-25` |
 | every theme | `--orange-700` | Info text clears AA on the info fill | 5.0:1 on `--orange-50` |
 | every theme | `--sky-550`, `--teal-550`, `--violet-550`, `--pink-550` | White label clears AA | 4.8:1 to 5.1:1 on white |
 | every theme | `--sky-800`, `--teal-800`, `--violet-800`, `--pink-800` | Deep step clears the 3:1 non-text bar against its own 550 | 3.1:1 to 3.2:1 on `--*-550` |
 | Ash | `--neutral-550` | Muted text clears AA on a card | 5.2:1 on `--neutral-25` |
-| Ember | `--neutral-550` | Muted text clears AA on a card | 5.2:1 on `--neutral-25` |
+| Ember | `--neutral-600` | Muted text clears AA on the muted fill | 5.2:1 on `--neutral-100` |
 | Ember | `--neutral-450` | Muted text clears AA on the dark canvas | 8.0:1 on `--neutral-950` |
 
 Brand identity fixes `--orange-300` and `--orange-400`. A contrast failure resolves by pointing the semantic token at the matching deeper step, never by moving the brand value. `[human]`
