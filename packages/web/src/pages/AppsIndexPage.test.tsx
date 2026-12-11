@@ -1,7 +1,5 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
-import { withChatListLayout } from "@/test/chat-list-mode";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -214,11 +212,8 @@ function mockBackend(initial: {
   }) as typeof fetch);
 }
 
-function renderPage(layout: ChatListLayout = "chat_and_agent") {
-  const client = withChatListLayout(
-    layout,
-    new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
-  );
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -1133,22 +1128,6 @@ describe("AppsIndexPage ghost tiles", () => {
 
     expect(screen.getByTestId("location").textContent).toBe(
       JSON.stringify({ pathname: "/chat", state: { draft: "Create a new app that " } }),
-    );
-  });
-
-  it("seeds the New app draft into a blank topic chat on a Rome with Agent only", async () => {
-    const user = userEvent.setup();
-    mockBackend({ installed: [] });
-
-    renderPage("agent_only");
-
-    await user.click(await screen.findByRole("button", { name: "New app" }));
-
-    expect(screen.getByTestId("location").textContent).toBe(
-      JSON.stringify({
-        pathname: "/chat",
-        state: { draft: "Create a new app that ", conciergeTopic: true },
-      }),
     );
   });
 

@@ -218,6 +218,8 @@ function renderChatComponent(
     identity?: DashboardIdentity;
     // Answers `/api/concierge/session` once it resolves; a chat's messages 404 until then.
     conciergeCreated?: Promise<void>;
+    // The settings are not read yet when the chat opens; the shell has read them otherwise.
+    settingsUnread?: boolean;
   },
   initialEntry: string | { pathname: string; state: Record<string, unknown> } = "/chat",
 ) {
@@ -226,6 +228,13 @@ function renderChatComponent(
       queries: { retry: false },
     },
   });
+  const settings = {
+    guardianName: "Ada",
+    agentName: "Atlas",
+    chatListLayout: "chat_and_agent",
+    ...homeData?.settings,
+  };
+  if (!homeData?.settingsUnread) queryClient.setQueryData(["settings"], settings);
 
   let conciergeExists = !homeData?.conciergeCreated;
   const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
@@ -234,12 +243,7 @@ function renderChatComponent(
   ) => {
     const url = String(input);
     if (url === "/api/settings") {
-      return Response.json({
-        guardianName: "Ada",
-        agentName: "Atlas",
-        chatListLayout: "chat_and_agent",
-        ...homeData?.settings,
-      });
+      return Response.json(settings);
     }
     if (url === "/api/auth/me") {
       return Response.json(
@@ -557,6 +561,55 @@ describe("ChatComponent agent identity", () => {
   });
 });
 
+describe("ChatComponent blank chats on a Rome with Agent only", () => {
+  beforeEach(() => {
+    chatStub.enabled = true;
+  });
+  const agentOnly = { sessions: [], projects: [], settings: { chatListLayout: "agent_only" } };
+  const variant = async () =>
+    (await screen.findByTestId("session-chat")).getAttribute("data-variant");
+
+  it("opens a blank chat as a topic chat", async () => {
+    renderChatComponent({ initialDraftText: "Create a new app that " }, agentOnly, {
+      pathname: "/chat",
+      state: { draft: "Create a new app that " },
+    });
+    expect(await variant()).toBe("concierge");
+  });
+
+  it("keeps a blank chat that names an agent a common chat", async () => {
+    renderChatComponent({}, agentOnly, {
+      pathname: "/chat",
+      state: { agentMention: { appId: "a", appLabel: "A", agentName: "a:b" } },
+    });
+    expect(await variant()).toBe("default");
+  });
+
+  it("keeps a blank chat a common chat with Chat and Agent", async () => {
+    renderChatComponent({}, undefined, "/chat");
+    expect(await variant()).toBe("default");
+  });
+
+  it("gives the topic chat the folder it was opened for", async () => {
+    renderChatComponent({ initialProjectName: "demo" }, agentOnly, {
+      pathname: "/chat",
+      state: { projectPath: "demo" },
+    });
+    expect(await variant()).toBe("concierge");
+    await waitFor(() =>
+      expect(loadChatDraft(NEW_TOPIC_DRAFT)?.workingFolders).toEqual([
+        { kind: "project", path: "demo" },
+      ]),
+    );
+  });
+
+  it("draws nothing until the layout is read", async () => {
+    renderChatComponent({}, { ...agentOnly, settingsUnread: true }, "/chat");
+    expect(screen.queryByTestId("session-chat")).toBeNull();
+    expect(await variant()).toBe("concierge");
+  });
+});
+
 describe("ChatComponent missing sessions", () => {
   beforeEach(() => {
     chatStub.enabled = true;
@@ -582,21 +635,6 @@ describe("ChatComponent missing sessions", () => {
       expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE"),
     );
     expect(localStorage.getItem(LAST_CONCIERGE_KEY)).toBe("session-1");
-  });
-
-  it("lands a missing chat on the main chat on a Rome with Agent only", async () => {
-    seedChatListMode({ mode: "chat" });
-    renderChatComponent(
-      { sessionId: "session-1" },
-      { sessions: [], projects: [], settings: { chatListLayout: "agent_only" } },
-      "/chat/session-1",
-    );
-    // Missing before the settings are read: it waits for the layout.
-    fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE"),
-    );
   });
 
   it("keeps the chat open when another session is missing", () => {

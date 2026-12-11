@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useBlankChatState } from "@/hooks/use-chat-list-mode";
 import { AppStoreRemixConfirm } from "@/components/AppStoreRemixConfirm";
 import { Button } from "@/components/ui/button";
 import { APP_REMIX_SKILL, parseRemixSearch, remixSourceDraft } from "@/lib/app-remix";
@@ -9,7 +8,6 @@ import { PageShell } from "@/shell/PageShell";
 export default function AppRemixConfirmPage() {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
-  const blankChatState = useBlankChatState();
   const [search] = useSearchParams();
   const intent = parseRemixSearch(search);
   const cancel = () => navigate("/apps", { replace: true });
@@ -23,10 +21,10 @@ export default function AppRemixConfirmPage() {
             onConfirm={(pin) => {
               navigate("/chat", {
                 replace: true,
-                state: blankChatState({
+                state: {
                   skill: APP_REMIX_SKILL,
                   draft: remixSourceDraft(pin, t),
-                }),
+                },
               });
             }}
           />

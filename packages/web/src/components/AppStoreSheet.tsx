@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useBlankChatState } from "@/hooks/use-chat-list-mode";
 import type { AppRemixStoreIntent } from "@rome/api-types/apps";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -44,7 +43,6 @@ export interface AppStoreSheetProps {
 export function AppStoreSheet({ open, onClose, onInstalled, src }: AppStoreSheetProps) {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
-  const blankChatState = useBlankChatState();
   const iframe = useRef<HTMLIFrameElement>(null);
   const requestActive = useRef(false);
   const [remix, setRemix] = useState<AppRemixStoreIntent | null>(null);
@@ -157,10 +155,10 @@ export function AppStoreSheet({ open, onClose, onInstalled, src }: AppStoreSheet
                 setRemix(null);
                 onClose();
                 navigate("/chat", {
-                  state: blankChatState({
+                  state: {
                     skill: APP_REMIX_SKILL,
                     draft: remixSourceDraft(pin, t),
-                  }),
+                  },
                 });
               }}
             />

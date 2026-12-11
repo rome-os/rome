@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { useEffect } from "react";
+import { withChatListLayout } from "@/test/chat-list-mode";
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -97,7 +98,11 @@ function NavigationProbe({ withProject }: { withProject: boolean }) {
 }
 
 function Grid({ withProject = true }: { withProject?: boolean }) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The settings read, as the shell has them before a chat opens.
+  const queryClient = withChatListLayout(
+    "chat_and_agent",
+    new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   return (
     <MemoryRouter initialEntries={["/chat"]}>
       <QueryClientProvider client={queryClient}>

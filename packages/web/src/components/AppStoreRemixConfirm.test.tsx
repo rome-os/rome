@@ -1,10 +1,8 @@
 // @rstest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
-import { withChatListLayout } from "@/test/chat-list-mode";
 import AppRemixConfirmPage from "@/pages/AppRemixConfirmPage";
 import { AppStoreRemixConfirm } from "./AppStoreRemixConfirm";
 import { parseRemixRequest, parseRemixSearch, resolveRemixListing } from "@/lib/app-remix";
@@ -153,14 +151,12 @@ describe("Store Remix confirmation", () => {
     await i18n.changeLanguage(language);
     const fetch = mockFetch();
     render(
-      <QueryClientProvider client={withChatListLayout("chat_and_agent")}>
-        <MemoryRouter initialEntries={[`/remix-app?${new URLSearchParams(intent)}`]}>
-          <Routes>
-            <Route path="/remix-app" element={<AppRemixConfirmPage />} />
-            <Route path="*" element={<Location />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
+      <MemoryRouter initialEntries={[`/remix-app?${new URLSearchParams(intent)}`]}>
+        <Routes>
+          <Route path="/remix-app" element={<AppRemixConfirmPage />} />
+          <Route path="*" element={<Location />} />
+        </Routes>
+      </MemoryRouter>,
     );
     await screen.findByText("Calendar");
     fireEvent.click(screen.getByRole("button", { name: confirm }));
@@ -175,14 +171,12 @@ describe("Store Remix confirmation", () => {
   it("dismisses a URL intent without installing or creating a chat draft", async () => {
     const fetch = mockFetch();
     render(
-      <QueryClientProvider client={withChatListLayout("chat_and_agent")}>
-        <MemoryRouter initialEntries={[`/remix-app?${new URLSearchParams(intent)}`]}>
-          <Routes>
-            <Route path="/remix-app" element={<AppRemixConfirmPage />} />
-            <Route path="*" element={<Location />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
+      <MemoryRouter initialEntries={[`/remix-app?${new URLSearchParams(intent)}`]}>
+        <Routes>
+          <Route path="/remix-app" element={<AppRemixConfirmPage />} />
+          <Route path="*" element={<Location />} />
+        </Routes>
+      </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole("button", { name: "No, cancel" }));
     expect(JSON.parse(screen.getByTestId("location").textContent ?? "{}")).toEqual({
