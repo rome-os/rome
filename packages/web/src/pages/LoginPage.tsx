@@ -10,6 +10,7 @@ import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-
 import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
+import { claimAutoStart, clearSignedOut } from "@/lib/login-autostart";
 import { takeLoginReturn } from "@/lib/login-return";
 import { beginDashboardVisitorLogin, visitorErrorReasonKey } from "@/lib/visitor-login";
 
@@ -73,10 +74,18 @@ export default function LoginPage() {
   // Its "Open" link for a Rome shared with you lands here with `?via=visitor`:
   // the visitor sign-in starts the same way, and goes straight to the visitor
   // flow instead of first trying the owner sign-in and being refused.
+  //
+  // Without a hint the page still goes straight to Rome Cloud, which signs in
+  // the account the browser already holds there. It waits for the click after
+  // a failed attempt, after a sign-out here, and when an automatic start just
+  // came back to this page, so a sign-in that cannot finish never loops.
   const [hint] = useState(() => searchParams.get("via"));
   const callbackFailed = Boolean(cloudCallbackError || visitorCallbackError);
-  const autoStartCloud = hint === "cloud" && !cloudError && !callbackFailed;
   const autoStartVisitor = hint === "visitor" && dashboardVisitorAccess && !callbackFailed;
+  const [unprompted] = useState(
+    () => cloudPrimary && !callbackFailed && !autoStartVisitor && claimAutoStart(),
+  );
+  const autoStartCloud = (hint === "cloud" || unprompted) && !cloudError && !callbackFailed;
   useEffect(() => {
     if (!searchParams.has("via")) return;
     const next = new URLSearchParams(searchParams);
@@ -110,6 +119,7 @@ export default function LoginPage() {
           return;
         }
 
+        clearSignedOut();
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
         navigate(takeLoginReturn());
       } catch {
@@ -121,6 +131,7 @@ export default function LoginPage() {
   async function startDashboardVisitorLogin() {
     if (visitorInFlight.current) return;
     visitorInFlight.current = true;
+    clearSignedOut();
     setVisitorStarting(true);
     setVisitorError("");
     const result = await beginDashboardVisitorLogin();
@@ -244,6 +255,7 @@ export default function LoginPage() {
               setVisitorError("");
             }}
             autoStart={autoStartCloud}
+            onClickStart={clearSignedOut}
             busy={visitorStarting}
             chooseAccount
           />

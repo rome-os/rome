@@ -5,9 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { AUTH_QUERY_KEY, type AuthState } from "@/lib/auth-state";
+import { markSignedOut } from "@/lib/login-autostart";
 import LoginPage from "./LoginPage";
 
+// Every test opens the page as someone who just signed out here, where it
+// waits for the click. The tests of the automatic start clear the mark.
 beforeEach(async () => {
+  window.localStorage.clear();
+  markSignedOut();
   await i18n.changeLanguage("en");
 });
 
@@ -122,12 +127,53 @@ describe("auto sign-in from Rome Cloud", () => {
     expect(cloudStartCalls(fetchSpy)).toBe(1);
   });
 
-  it("waits for the click without the hint", async () => {
+  it("waits for the click after a sign-out, and the click ends the wait", async () => {
     const fetchSpy = stubCloudStart();
 
     renderLogin("/login");
 
+    const button = await screen.findByRole("button", { name: "Continue with Rome Cloud" });
+    expect(cloudStartCalls(fetchSpy)).toBe(0);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    expect(window.localStorage.getItem("rome-signed-out")).toBeNull();
+  });
+
+  it("goes straight to Rome Cloud when opened signed out", async () => {
+    window.localStorage.clear();
+    const fetchSpy = stubCloudStart();
+
+    renderLogin("/login");
+
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    // The current account goes in; choosing another is left to the link.
+    const [, init] = fetchSpy.mock.calls.find(
+      ([input]) => String(input) === "/api/auth/cloud/start",
+    ) as [unknown, RequestInit | undefined];
+    expect(init?.body ?? null).toBeNull();
+  });
+
+  it("waits for the click when an automatic start just came back here", async () => {
+    window.localStorage.clear();
+    const fetchSpy = stubCloudStart();
+    const first = renderLogin("/login");
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    first.unmount();
+
+    renderLogin("/login");
+
     await screen.findByRole("button", { name: "Continue with Rome Cloud" });
+    expect(cloudStartCalls(fetchSpy)).toBe(1);
+  });
+
+  it("does not go to Rome Cloud by itself on a local-first box", async () => {
+    window.localStorage.clear();
+    const fetchSpy = stubCloudStart();
+
+    renderLogin("/login", "local");
+
+    await screen.findByRole("button", { name: "Sign in" });
     expect(cloudStartCalls(fetchSpy)).toBe(0);
   });
 
