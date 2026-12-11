@@ -130,8 +130,8 @@ describe("POST /connections/:id/grants/:name/setup", () => {
       await submitInput(app, first.json.cid, "good");
       const [conn] = registry.find("line");
       setGateOverride(KIND_GATES.line as string, false);
-      // A start named by kind could still reach another account; a reconnect
-      // named by the connection's id goes ahead.
+      // A start named by kind could connect another account in its place; a
+      // reconnect named by the connection's id goes ahead.
       expect((await start(app, "line")).res.status).toBe(404);
       expect((await start(app, conn!.id)).res.status).toBe(200);
     } finally {

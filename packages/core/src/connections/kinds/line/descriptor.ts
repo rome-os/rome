@@ -216,7 +216,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
   return {
     connectionKind: LINE_KIND,
     label: "LINE",
-    severalAccounts: true,
     reviveProfile: toLineDisplay,
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,

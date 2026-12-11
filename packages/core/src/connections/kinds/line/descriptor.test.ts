@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import { LineApi, LineApiError, type LineCredentials } from "./api.js";
-import { directChatOf, makeLineSetup } from "./descriptor.js";
+import { createLineDescriptor, directChatOf, makeLineSetup } from "./descriptor.js";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
@@ -119,5 +119,11 @@ describe("directChatOf", () => {
     expect(directChatOf(`R${"0123456789abcdef".repeat(2)}`)).toBeNull();
     expect(directChatOf("Uabc")).toBeNull();
     expect(directChatOf("")).toBeNull();
+  });
+});
+
+describe("the LINE kind", () => {
+  it("holds one account per Rome, so it offers no other account", () => {
+    expect(createLineDescriptor({ depositUrl: async () => null }).severalAccounts).toBeFalsy();
   });
 });
