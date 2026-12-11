@@ -25,7 +25,6 @@ import {
   buildConnectionCards,
   cardAccounts,
   isConnectedCard,
-  isOffered,
   type ConnectionCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
@@ -168,8 +167,7 @@ export function ConnectionsSection({
     ...workingServices.filter((row) => matchesService(row, false)),
   ];
   const shownAvailable = cards.filter(
-    (card) =>
-      !isConnectedCard(card) && card.kind !== "composio" && isOffered(card) && matches(card, true),
+    (card) => !isConnectedCard(card) && card.kind !== "composio" && matches(card, true),
   );
   const shownAvailableServices = composioServices.rows.available.filter((row) =>
     matchesService(row, true),

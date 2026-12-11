@@ -1,4 +1,5 @@
 import type { ApiConnection } from "@/lib/connections-api";
+import { KIND_LABELS } from "@/test/kind-labels";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import {
   asChatSettings,
@@ -51,215 +52,223 @@ function chatRuleFields(
 // state its ceremony would have left, or the Connections page would contradict
 // the surfaces these fixtures feed: the WhatsApp contacts, and the configured
 // Discord and Telegram conversations below.
-export const connections: { connections: ApiConnection[] } = {
-  connections: [
+/** A connection as the fixtures write it; core names its kind (`kindLabel`). */
+type LedgerEntry = Omit<ApiConnection, "kindLabel">;
+
+const ledger: LedgerEntry[] = [
+  {
+    id: "github-demo",
+    connectionKind: "github",
+    label: "GitHub · Rome Demo",
+    state: "working",
+    grants: { user: "authorized" },
+    display: {
+      user: { displayName: "Rome Demo", handle: "rome-demo", email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unlocked" },
+      watch: { state: "unlocked" },
+    },
+    connect: null,
+    setups: {},
+    channel: null,
+    agent: null,
+    link: null,
+    severalAccounts: false,
+    chatRules: [],
+  },
+  ...[
     {
-      id: "github-demo",
-      connectionKind: "github",
-      label: "GitHub · Rome Demo",
+      service: "email",
+      label: "Email",
+      grant: "inbox",
+      email: "guardian@example.com",
+      severalAccounts: false,
+    },
+    { service: "feishu", label: "Feishu", grant: "bot", email: null, severalAccounts: true },
+  ].map(
+    ({ service, label, grant, email, severalAccounts }): LedgerEntry => ({
+      id: `${service}-demo`,
+      connectionKind: service,
+      label: `${label} · Rome Demo`,
       state: "working",
-      grants: { user: "authorized" },
+      grants: { [grant]: "authorized" },
       display: {
-        user: { displayName: "Rome Demo", handle: "rome-demo", email: null, avatarUrl: null },
+        [grant]: { displayName: "Rome Demo", handle: null, email, avatarUrl: null },
       },
       capabilities: {
-        chat: { state: "unsupported" },
-        act: { state: "unlocked" },
-        watch: { state: "unlocked" },
+        chat: { state: "unlocked" },
+        act: { state: "unsupported" },
+        watch: { state: "unsupported" },
       },
       connect: null,
+      setups: {},
+      channel: service,
+      // Core links main to every existing linkable bot on upgrade.
+      agent: service === "feishu" ? MAIN_AGENT_ID : null,
+      link: service === "feishu" ? "own_account" : null,
+      severalAccounts,
+      ...chatRuleFields(CHAT_RULES[service]),
+    }),
+  ),
+  {
+    id: "discord-1",
+    connectionKind: "discord",
+    label: "Discord · Rome",
+    state: "working",
+    grants: { bot: "authorized" },
+    display: {
+      bot: { displayName: "Rome", handle: "rome#4417", email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "discord",
+    platform: "discord",
+    account: { platform: "discord", id: "100000000000000001" },
+    agent: MAIN_AGENT_ID,
+    link: "own_account",
+    severalAccounts: true,
+    ...chatRuleFields(CHAT_RULES.discord),
+  },
+  {
+    id: "discord-app-1",
+    connectionKind: "discord_app",
+    label: "Discord · Rome",
+    state: "working",
+    grants: { bot: "authorized" },
+    display: {
+      bot: { displayName: "Rome", handle: null, email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "discord_app",
+    platform: "discord",
+    account: { platform: "discord", id: "100000000000000099" },
+    agent: "core:concierge",
+    link: "own_account",
+  },
+  {
+    id: "telegram-1",
+    connectionKind: "telegram",
+    label: "Telegram · Rome",
+    state: "working",
+    grants: { bot: "authorized" },
+    display: {
+      bot: { displayName: "Rome", handle: "@rome_guardian_bot", email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "telegram",
+    platform: "telegram",
+    account: { platform: "telegram", id: "7000000001" },
+    agent: MAIN_AGENT_ID,
+    link: "own_account",
+    severalAccounts: true,
+    ...chatRuleFields(CHAT_RULES.telegram),
+  },
+  {
+    // The channel behind the WhatsApp contacts: the address-book
+    // mirror those contacts come from only exists while a session is linked,
+    // so dropping this entry would leave the two surfaces disagreeing about
+    // whether WhatsApp is connected at all.
+    id: "whatsapp-1",
+    connectionKind: "whatsapp",
+    label: "WhatsApp · Rome",
+    state: "working",
+    grants: { session: "authorized" },
+    display: {
+      session: { displayName: "Rome", handle: "+1 (415) 555-0100", email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "whatsapp",
+    agent: null,
+    link: null,
+    severalAccounts: false,
+    ...chatRuleFields(CHAT_RULES.whatsapp),
+  },
+  {
+    id: "linkedin-1",
+    connectionKind: "linkedin",
+    label: "LinkedIn · Rome",
+    state: "working",
+    grants: { session: "authorized" },
+    display: {
+      session: { displayName: "Rome", handle: "rome-guardian", email: null, avatarUrl: null },
+    },
+    capabilities: {
+      chat: { state: "unlocked" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    channel: "linkedin",
+    agent: null,
+    link: null,
+    severalAccounts: false,
+    ...chatRuleFields(CHAT_RULES.linkedin),
+  },
+  // The OAuth services this host offers but nobody has connected. Core lists
+  // them as placeholders (`id: null`), so the page has something to offer.
+  ...[
+    { service: "google", grant: "user" },
+    { service: "microsoft", grant: "user" },
+    { service: "slack", grant: "workspace" },
+    { service: "shopify", grant: "store" },
+  ].map(
+    ({ service, grant }): LedgerEntry => ({
+      id: null,
+      connectionKind: service,
+      label: service,
+      state: null,
+      grants: { [grant]: "unauthorized" },
+      display: { [grant]: null },
+      capabilities: {
+        chat: { state: "unsupported" },
+        act: { state: "needs-auth", missingGrants: [grant] },
+        watch: { state: "unsupported" },
+      },
+      connect: {
+        url: `https://example.com/oauth/${service}`,
+        available: true,
+        unavailableReason: null,
+      },
       setups: {},
       channel: null,
       agent: null,
       link: null,
       severalAccounts: false,
-      chatRules: [],
-    },
-    ...[
-      {
-        service: "email",
-        label: "Email",
-        grant: "inbox",
-        email: "guardian@example.com",
-        severalAccounts: false,
-      },
-      { service: "feishu", label: "Feishu", grant: "bot", email: null, severalAccounts: true },
-    ].map(
-      ({ service, label, grant, email, severalAccounts }): ApiConnection => ({
-        id: `${service}-demo`,
-        connectionKind: service,
-        label: `${label} · Rome Demo`,
-        state: "working",
-        grants: { [grant]: "authorized" },
-        display: {
-          [grant]: { displayName: "Rome Demo", handle: null, email, avatarUrl: null },
-        },
-        capabilities: {
-          chat: { state: "unlocked" },
-          act: { state: "unsupported" },
-          watch: { state: "unsupported" },
-        },
-        connect: null,
-        setups: {},
-        channel: service,
-        // Core links main to every existing linkable bot on upgrade.
-        agent: service === "feishu" ? MAIN_AGENT_ID : null,
-        link: service === "feishu" ? "own_account" : null,
-        severalAccounts,
-        ...chatRuleFields(CHAT_RULES[service]),
-      }),
-    ),
-    {
-      id: "discord-1",
-      connectionKind: "discord",
-      label: "Discord · Rome",
-      state: "working",
-      grants: { bot: "authorized" },
-      display: {
-        bot: { displayName: "Rome", handle: "rome#4417", email: null, avatarUrl: null },
-      },
-      capabilities: {
-        chat: { state: "unlocked" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-      connect: null,
-      setups: {},
-      channel: "discord",
-      platform: "discord",
-      account: { platform: "discord", id: "100000000000000001" },
-      agent: MAIN_AGENT_ID,
-      link: "own_account",
-      severalAccounts: true,
-      ...chatRuleFields(CHAT_RULES.discord),
-    },
-    {
-      id: "discord-app-1",
-      connectionKind: "discord_app",
-      label: "Discord · Rome",
-      state: "working",
-      grants: { bot: "authorized" },
-      display: {
-        bot: { displayName: "Rome", handle: null, email: null, avatarUrl: null },
-      },
-      capabilities: {
-        chat: { state: "unlocked" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-      connect: null,
-      setups: {},
-      channel: "discord_app",
-      platform: "discord",
-      account: { platform: "discord", id: "100000000000000099" },
-      agent: "core:concierge",
-      link: "own_account",
-    },
-    {
-      id: "telegram-1",
-      connectionKind: "telegram",
-      label: "Telegram · Rome",
-      state: "working",
-      grants: { bot: "authorized" },
-      display: {
-        bot: { displayName: "Rome", handle: "@rome_guardian_bot", email: null, avatarUrl: null },
-      },
-      capabilities: {
-        chat: { state: "unlocked" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-      connect: null,
-      setups: {},
-      channel: "telegram",
-      platform: "telegram",
-      account: { platform: "telegram", id: "7000000001" },
-      agent: MAIN_AGENT_ID,
-      link: "own_account",
-      severalAccounts: true,
-      ...chatRuleFields(CHAT_RULES.telegram),
-    },
-    {
-      // The channel behind the WhatsApp contacts: the address-book
-      // mirror those contacts come from only exists while a session is linked,
-      // so dropping this entry would leave the two surfaces disagreeing about
-      // whether WhatsApp is connected at all.
-      id: "whatsapp-1",
-      connectionKind: "whatsapp",
-      label: "WhatsApp · Rome",
-      state: "working",
-      grants: { session: "authorized" },
-      display: {
-        session: { displayName: "Rome", handle: "+1 (415) 555-0100", email: null, avatarUrl: null },
-      },
-      capabilities: {
-        chat: { state: "unlocked" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-      connect: null,
-      setups: {},
-      channel: "whatsapp",
-      agent: null,
-      link: null,
-      severalAccounts: false,
-      ...chatRuleFields(CHAT_RULES.whatsapp),
-    },
-    {
-      id: "linkedin-1",
-      connectionKind: "linkedin",
-      label: "LinkedIn · Rome",
-      state: "working",
-      grants: { session: "authorized" },
-      display: {
-        session: { displayName: "Rome", handle: "rome-guardian", email: null, avatarUrl: null },
-      },
-      capabilities: {
-        chat: { state: "unlocked" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-      connect: null,
-      setups: {},
-      channel: "linkedin",
-      agent: null,
-      link: null,
-      severalAccounts: false,
-      ...chatRuleFields(CHAT_RULES.linkedin),
-    },
-    // The OAuth services this host offers but nobody has connected. Core lists
-    // them as placeholders (`id: null`), so the page has something to offer.
-    ...[
-      { service: "google", grant: "user" },
-      { service: "microsoft", grant: "user" },
-      { service: "slack", grant: "workspace" },
-      { service: "shopify", grant: "store" },
-    ].map(
-      ({ service, grant }): ApiConnection => ({
-        id: null,
-        connectionKind: service,
-        label: service,
-        state: null,
-        grants: { [grant]: "unauthorized" },
-        display: { [grant]: null },
-        capabilities: {
-          chat: { state: "unsupported" },
-          act: { state: "needs-auth", missingGrants: [grant] },
-          watch: { state: "unsupported" },
-        },
-        connect: {
-          url: `https://example.com/oauth/${service}`,
-          available: true,
-          unavailableReason: null,
-        },
-        setups: {},
-        channel: null,
-        agent: null,
-        link: null,
-        severalAccounts: false,
-      }),
-    ),
-  ],
+    }),
+  ),
+];
+
+export const connections: { connections: ApiConnection[] } = {
+  connections: ledger.map((entry) => ({
+    ...entry,
+    kindLabel: KIND_LABELS[entry.connectionKind] ?? entry.connectionKind,
+  })),
 };
 
 /**
