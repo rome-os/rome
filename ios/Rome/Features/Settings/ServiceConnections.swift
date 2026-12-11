@@ -82,10 +82,9 @@ final class ServiceConnectionsStore {
         return list.filter(\.state.needsAttention) + list.filter { !$0.state.needsAttention }
     }
 
-    /// Rome's own connections not connected yet, by name. A retired kind is
-    /// offered no more.
+    /// Rome's own connections not connected yet, by name.
     var available: [ServiceEntry] {
-        notConnected.filter { !$0.throughComposio && !$0.isRetired }
+        notConnected.filter { !$0.throughComposio }
     }
 
     /// Composio's services not connected yet, by name: Connections lists
@@ -213,11 +212,6 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Kinds Rome no longer offers, by their key, and the name each shows
-    /// where one is still connected: an own Discord bot, which Rome's
-    /// Discord app replaced.
-    private static let retired = ["connection/discord": String(localized: "Discord (legacy)")]
-
     let key: String
     /// The key of its kind, without a connection's id.
     let kindKey: String
@@ -247,7 +241,7 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         key = entry.key
         kindKey = entry.kindKey
         service = entry.service
-        name = Self.retired[entry.kindKey] ?? entry.name
+        name = entry.name
         iconURLs = entry.iconURLs
         origin = entry.origin
         connectionId = entry.connectionId
@@ -260,9 +254,6 @@ struct ServiceEntry: Identifiable, Equatable, Sendable {
         account = entry.account
         connect = entry.connect
     }
-
-    /// A kind Rome no longer offers to connect.
-    var isRetired: Bool { Self.retired[kindKey] != nil }
 
     /// A Composio service, which connects through the guardian's Composio
     /// account.

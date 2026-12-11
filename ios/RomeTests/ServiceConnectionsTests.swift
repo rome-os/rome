@@ -41,21 +41,6 @@ private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrow
         #expect(store.service("connection/google#c-2")?.state == .broken)
     }
 
-    /// An own Discord bot is offered no more, and one still connected is
-    /// named apart from Rome's Discord app.
-    @Test func retiresTheOwnDiscordBot() async {
-        let backend = FakeBackend()
-        backend.connectorReads = [[
-            ConnectorState(service: "discord", state: nil, connect: .dashboard, label: "Discord", origin: "connection"),
-            ConnectorState(service: "discord_app", state: nil, connect: oauth, label: "Discord", origin: "connection"),
-        ]]
-        let store = store(backend)
-        await store.load()
-        #expect(store.available.map(\.kindKey) == ["connection/discord_app"])
-        let connected = ServiceEntry(ConnectorState(service: "discord", state: "working", account: "Mochi", label: "Discord", origin: "connection", connectionId: "c-1"))
-        #expect(connected.name == "Discord (legacy)")
-    }
-
     /// The instance's `status` decides the state. An older instance's
     /// `state` stands in where it sends none, or one this app does not know.
     @Test func readsTheStatusTheInstanceAnswers() throws {

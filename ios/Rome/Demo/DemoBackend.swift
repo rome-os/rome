@@ -1119,7 +1119,7 @@ final class DemoBackend: RomeBackend {
         ("feishu", "Feishu", "brand:feishu", "connection", "dashboard"),
         ("telegram", "Telegram bot", "brand:telegram", "connection", "dashboard"),
         ("line", "LINE", nil, "connection", "dashboard"),
-        ("discord", "Discord", nil, "connection", "dashboard"),
+        ("discord", "Discord (legacy)", nil, "connection", "dashboard"),
         ("discord_app", "Discord", nil, "connection", "oauth"),
         ("notion", "Notion", "glyph:notion", "composio", "composio"),
         ("linear", "Linear", "glyph:linear", "composio", "composio"),

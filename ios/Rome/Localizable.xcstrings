@@ -9553,16 +9553,6 @@
         }
       }
     },
-    "Discord (legacy)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Discord（旧版）"
-          }
-        }
-      }
-    },
     "These connect through your Composio account." : {
       "localizations" : {
         "zh-Hans" : {
