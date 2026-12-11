@@ -1,3 +1,4 @@
+import { useUiScale } from "@rome-os/ui/ui-scale";
 import {
   Archive,
   ArchiveRestore,
@@ -412,6 +413,10 @@ export function RecentChats({
   // The New chat row shows its keyboard shortcut only where there is a keyboard.
   const wideWindow = useDesktop();
   const coarsePointer = useCoarsePointer();
+  // The header's rows shrink to 28px only where its buttons are 28px too: at
+  // the large scale they are 44px, and keep the 40px rows they always had.
+  const uiScale = useUiScale();
+  const compactHeader = !belowTitlebar && uiScale !== "large";
   const [scope, setScope] = useState<SessionScope>(() => readScope());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => readStatusFilter());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() =>
@@ -1097,12 +1102,13 @@ export function RecentChats({
     // once one has opened, strobing the list as the pointer runs down it.
     <TooltipProvider delayDuration={300} skipDelayDuration={0}>
       <div className="flex min-h-0 flex-1 flex-col">
-        {/* Its 28px rows sit 14px down, centred 28px from the top, the line
-            the rail's logo and a chat's header sit on too. */}
+        {/* Centred 28px from the top, the line the rail's logo and a chat's
+            header sit on too. A compact header's 28px rows end 6px above
+            New topic: the list moves up under the header's empty foot. */}
         <div
-          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : "pt-3.5"}`}
+          className={`flex shrink-0 items-center justify-between pl-[var(--row-px-sm)] pr-3 ${belowTitlebar ? "pt-2 pb-3" : compactHeader ? "-mb-2 h-14" : "h-14"}`}
         >
-          <div className={`flex min-w-0 items-center gap-1 ${belowTitlebar ? "h-10" : "h-7"}`}>
+          <div className={`flex min-w-0 items-center gap-1 ${compactHeader ? "h-7" : "h-10"}`}>
             {headerLeading}
             {showSwitcher ? (
               <ChatModeSwitch
@@ -1121,7 +1127,7 @@ export function RecentChats({
               </span>
             ) : null}
           </div>
-          <div className={`flex shrink-0 items-center gap-1 ${belowTitlebar ? "h-10" : "h-7"}`}>
+          <div className={`flex shrink-0 items-center gap-1 ${compactHeader ? "h-7" : "h-10"}`}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton
@@ -1181,7 +1187,7 @@ export function RecentChats({
         <div className="flex min-h-0 flex-1 flex-col">
           <ScrollArea
             className="min-h-0 flex-1"
-            viewportClassName={`px-2 pb-3 ${belowTitlebar ? "pt-2" : "pt-1.5"}`}
+            viewportClassName={`px-2 pb-3 ${compactHeader ? "pt-0" : "pt-2"}`}
             viewportProps={{ onClickCapture: markOpening }}
           >
             <NewChatRow
