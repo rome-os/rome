@@ -11,6 +11,8 @@ import { LINE_KIND, LINE_WEBHOOK_PATH } from "./descriptor.js";
 const log = createLogger("line");
 
 const SIGNATURE_HEADER = "x-line-signature";
+/** A call's path under the mailbox, `/h/<mailbox>`, is whatever follows it. */
+const MAILBOX_ADDRESS = /^\/h\/[^/]+(\/.*)?$/;
 
 function headerOf(headers: Record<string, string>, name: string): string | undefined {
   const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name);
@@ -21,9 +23,9 @@ function headerOf(headers: Record<string, string>, name: string): string | undef
  *  connection set. A LINE call to any other address is left to the app that
  *  takes the mailbox's other calls. */
 export function isLineFrame(frame: { headers: Record<string, string>; path: string }): boolean {
-  const path = frame.path.split("?")[0] ?? "";
+  const path = (frame.path.split("?")[0] ?? "").replace(/\/+$/, "");
   return (
-    path.replace(/\/+$/, "").endsWith(LINE_WEBHOOK_PATH) &&
+    MAILBOX_ADDRESS.exec(path)?.[1] === LINE_WEBHOOK_PATH &&
     headerOf(frame.headers, SIGNATURE_HEADER) !== undefined
   );
 }

@@ -88,14 +88,19 @@ function describe(error: unknown): string {
 
 /** What the account still needs, checked once it is connected: the steps
  *  Rome cannot take for the guardian, with a link to where they are taken. */
-export async function lineSelfCheck(api: LineApi, basicId: string): Promise<SetupView> {
+export async function lineSelfCheck(
+  api: LineApi,
+  basicId: string,
+  signal?: AbortSignal,
+): Promise<SetupView> {
   const steps: SetupViewStep[] = [];
   try {
-    const endpoint = await api.webhookEndpoint();
+    const endpoint = await api.webhookEndpoint(signal);
     steps.push({ text: "Use webhook is on", done: endpoint?.active === true });
-    const test = endpoint?.active ? await api.testWebhook() : null;
+    const test = endpoint?.active ? await api.testWebhook(signal) : null;
     if (test) steps.push({ text: "LINE reaches Rome", done: test.success });
   } catch (error) {
+    if (signal?.aborted) throw error;
     log.warn("line self-check could not read the webhook", { error: describe(error) });
     steps.push({ text: "Use webhook is on", done: false });
   }
@@ -166,7 +171,9 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             basicId: bot.basicId,
             displayName: bot.displayName,
           }),
-          summary: await lineSelfCheck(api, bot.basicId),
+          summary: await ctx.step("line-self-check", (signal) =>
+            lineSelfCheck(api, bot.basicId, signal),
+          ),
         };
       } catch (err) {
         if (ctx.signal.aborted) throw err;

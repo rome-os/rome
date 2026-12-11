@@ -19,7 +19,14 @@ class FakeApi extends LineApi {
   override async setWebhookEndpoint(endpoint: string) {
     this.endpoint = endpoint;
   }
-  override async webhookEndpoint() {
+  /** When set, reading the webhook waits until the setup is cancelled. */
+  hangs = false;
+  override async webhookEndpoint(signal?: AbortSignal) {
+    if (this.hangs) {
+      await new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      );
+    }
     return this.endpoint ? { endpoint: this.endpoint, active: false } : null;
   }
 }
@@ -27,7 +34,9 @@ class FakeApi extends LineApi {
 function run(
   answers: Record<string, string>[],
   depositUrl: string | null = "https://relay.test/h/a.b",
+  options: { hangs?: boolean } = {},
 ) {
+  const cancel = new AbortController();
   const apis: FakeApi[] = [];
   const errors: (string | undefined)[] = [];
   const interact = {
@@ -39,19 +48,19 @@ function run(
     },
   } as unknown as SetupInteraction;
   const ctx = {
-    signal: new AbortController().signal,
-    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) =>
-      fn(new AbortController().signal),
+    signal: cancel.signal,
+    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
   } as unknown as SetupContext;
   const setup = makeLineSetup({
     depositUrl: async () => depositUrl,
     apiOf: (credentials) => {
       const api = new FakeApi(credentials);
+      api.hangs = options.hangs === true;
       apis.push(api);
       return api;
     },
   });
-  return { result: setup(interact, ctx), apis, errors };
+  return { result: setup(interact, ctx), apis, errors, cancel: () => cancel.abort() };
 }
 
 describe("LINE setup", () => {
@@ -82,6 +91,15 @@ describe("LINE setup", () => {
     expect(summary?.links?.[0]?.url).toBe(
       "https://manager.line.biz/account/%40rome/setting/response",
     );
+  });
+
+  it("stops checking the account at once when the setup is cancelled", async () => {
+    const { result, cancel } = run([{ channelId: "123", channelSecret: "right" }], undefined, {
+      hangs: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    cancel();
+    await expect(result).rejects.toBeDefined();
   });
 
   it("refuses to start while the instance has no public mailbox", async () => {
