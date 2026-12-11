@@ -1342,7 +1342,8 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
     opts: { favorViewerToken?: string | null } = {},
   ) {
     let nonce: string | null = null;
-    const fetchImpl = (async (input: URL | RequestInfo) => {
+    let redeemedScope: string | null = null;
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
       const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), {
@@ -1354,6 +1355,7 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
       }
       if (url.endsWith("/oauth2/jwks")) return json({ keys: [KEY.jwk] });
       if (url.endsWith("/oauth2/token")) {
+        redeemedScope = new URLSearchParams(String(init?.body)).get("scope");
         const favor = opts.favorViewerToken === undefined ? "favor-token" : opts.favorViewerToken;
         return json({
           id_token: signIdToken({
@@ -1367,7 +1369,11 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
       }
       return new Response("not found", { status: 404 });
     }) as typeof fetch;
-    return { fetch: fetchImpl, setNonce: (n: string) => (nonce = n) };
+    return {
+      fetch: fetchImpl,
+      setNonce: (n: string) => (nonce = n),
+      redeemedScope: () => redeemedScope,
+    };
   }
 
   async function signIn(
@@ -1395,11 +1401,10 @@ describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
   it("signs an invited member in without a second trip, in place of the guardian", async () => {
     insertGuardian({ accountId: "OWNER" });
     setInstanceTokenInMemory("romeinst_existing");
-    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "Invitee@Example.com" }), {
-      members: ["invitee@example.com"],
-      signedIn: true,
-    });
+    const romeCloud = anyAccountRomeCloud({ sub: "B", email: "Invitee@Example.com" });
+    const res = await signIn(romeCloud, { members: ["invitee@example.com"], signedIn: true });
 
+    expect(romeCloud.redeemedScope()).toBe("openid rome:any_account");
     expect(res.headers.get("location")).toBe("/?cloud=success");
     const setCookie = res.headers.get("set-cookie") ?? "";
     expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
