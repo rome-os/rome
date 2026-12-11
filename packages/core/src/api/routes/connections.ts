@@ -260,7 +260,7 @@ function buildConnectionView(
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
-    severalAccounts: registry.getDescriptor(conn.connectionKind)?.severalAccounts === true,
+    severalAccounts: offersAnotherAccount(registry.getDescriptor(conn.connectionKind)),
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
   };
@@ -299,6 +299,12 @@ async function serializeConnection(
     channels.byConnection(conn.id) ?? null,
     agentOfKindIn(registry)(conn.connectionKind),
   );
+}
+
+/** Whether the guardian can add another account of a kind: never for a
+ *  deprecated one, which connects no new account. */
+function offersAnotherAccount(descriptor: ConnectionDescriptor | null | undefined): boolean {
+  return descriptor?.severalAccounts === true && descriptor.deprecated !== true;
 }
 
 /** An offerable placeholder: a registered connection kind with no connection row yet.
@@ -343,7 +349,7 @@ function placeholderView(
     platform: null,
     account: null,
     link: descriptor.link ?? null,
-    severalAccounts: descriptor.severalAccounts === true,
+    severalAccounts: offersAnotherAccount(descriptor),
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
