@@ -49,6 +49,7 @@ describe("agentViewOf", () => {
     origin: "connection",
     connectionId: "c1",
     state: "working",
+    status: { state: "working" },
     account: "dana",
     connect: null,
     capabilities: {
@@ -70,6 +71,7 @@ describe("agentViewOf", () => {
     origin: "composio",
     connectionId: null,
     state: null,
+    status: null,
     account: null,
     connect: { kind: "dashboard" },
     capabilities: {
@@ -172,5 +174,50 @@ describe("mergeConnectors, the two GitHub connections", () => {
     const list = merge([view("github", "working"), view("github_app", null)]);
     expect(watchOf(list, "github_app")).toMatchObject({ state: "needs-auth", follows: [] });
     expect(watchOf(list, "github")).toMatchObject({ state: "unlocked", follows: [follow] });
+  });
+});
+
+describe("mergeConnectors, each entry's status", () => {
+  const needsSetup = {
+    state: "needs-setup" as const,
+    settings: [{ id: "github-app.install", params: { login: "dana" }, text: "Install", url: null }],
+  };
+  const connection = {
+    id: "c-github_app",
+    connectionKind: "github_app",
+    kindLabel: "GitHub",
+    state: "working",
+    status: needsSetup,
+    display: {},
+    account: null,
+    connect: null,
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unlocked" },
+      watch: { state: "unsupported" },
+    },
+  } as unknown as ConnectionView;
+  const toolkit = (service: string, state: "working" | "broken" | null) => ({
+    service,
+    label: service,
+    state,
+    connect: null,
+  });
+  const list = mergeConnectors({
+    connections: [connection],
+    services: [toolkit("gmail", "working"), toolkit("slack", "broken"), toolkit("notion", null)],
+    watch: [],
+    followsOf: () => [],
+  });
+  const statusOf = (service: string) => list.find((entry) => entry.service === service)?.status;
+
+  it("answers a connection's status as Connections gives it", () => {
+    expect(statusOf("github_app")).toEqual(needsSetup);
+  });
+
+  it("answers a Composio service as working, or broken until it connects again", () => {
+    expect(statusOf("gmail")).toEqual({ state: "working" });
+    expect(statusOf("slack")).toEqual({ state: "broken", reason: "access-refused" });
+    expect(statusOf("notion")).toBeNull();
   });
 });

@@ -439,6 +439,27 @@ export type ConciergeWatchCapability = ConciergeCapabilityStatus & {
 };
 
 /** One service: one of Rome's connections, or a service the connector app connects through Composio. */
+/** A setting on the platform that stops some or all of what a connection
+ *  does, with where the guardian changes it. */
+export interface ConciergeNeededSetting {
+  /** Which setting, as `<kind>.<setting>` such as `github-app.install`, so a
+   *  client words it in its own language. */
+  id: string;
+  /** The values its wording names, such as the GitHub account's `login`. */
+  params: Record<string, string>;
+  /** The setting in English, for a client that knows no wording for `id`. */
+  text: string;
+  /** The platform's page where it is changed, or null when it names none. */
+  url: string | null;
+}
+
+/** Working; needs setup, with each setting to change on the platform; or
+ *  broken, which only a reconnect fixes. */
+export type ConciergeConnectorStatus =
+  | { state: "working" }
+  | { state: "needs-setup"; settings: ConciergeNeededSetting[] }
+  | { state: "broken"; reason: "access-refused" | "account-unknown" };
+
 export interface ConciergeConnectorDto {
   /** The connection kind (such as `github`, `telegram_user`) or the Composio toolkit (such as `gmail`). */
   service: string;
@@ -462,8 +483,13 @@ export interface ConciergeConnectorDto {
   origin: "connection" | "composio";
   /** The connection's id, or null for a Composio service or a kind never connected. */
   connectionId: string | null;
-  /** `working`, `broken`, or null when not connected. */
+  /** `working`, `broken`, or null when not connected. Clients that predate
+   *  `status` read it. */
   state: "working" | "broken" | null;
+  /** How the service stands and the one step that fixes it, as Connections
+   *  answers it (docs/design/connections.md#concepts). Null when not
+   *  connected. A client shows it as given and works out no state of its own. */
+  status: ConciergeConnectorStatus | null;
   /** The account it reaches, as a person reads it, when connected. */
   account: string | null;
   /** How a client starts connecting it, when it is not working. */

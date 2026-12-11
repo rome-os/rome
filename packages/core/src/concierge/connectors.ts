@@ -9,6 +9,7 @@ import type {
   ConciergeCapabilityStatus,
   ConciergeConnectEntry,
   ConciergeConnectorDto,
+  ConciergeConnectorStatus,
   ConciergeConnectorsResponse,
   ConciergeFollowDto,
   ConciergeFollowKindDto,
@@ -107,6 +108,14 @@ const WATCHED_AS: Record<string, string> = { github_app: "github" };
 /** The provider source a service listed by the Concierge is followed through. */
 export const watchSourceOf = (service: string): string => WATCHED_AS[service] ?? service;
 
+/** A Composio service's status. Composio's access is all or nothing, so it
+ *  has no setting to name: it works, or only connecting again fixes it. */
+function composioStatus(state: ProviderService["state"]): ConciergeConnectorStatus | null {
+  if (state === "working") return { state: "working" };
+  if (state === "broken") return { state: "broken", reason: "access-refused" };
+  return null;
+}
+
 const isWatchable = (entry: ConciergeConnectorDto) =>
   entry.capabilities.watch.state !== "unsupported";
 
@@ -146,6 +155,7 @@ export function mergeConnectors(input: {
       origin: "connection",
       connectionId: view.id,
       state: view.state,
+      status: view.status,
       account: accountOf(view),
       connect: connectOfView(view),
       capabilities: {
@@ -174,6 +184,7 @@ export function mergeConnectors(input: {
       origin: "composio",
       connectionId: null,
       state: service.state,
+      status: composioStatus(service.state),
       account: section?.account ?? null,
       connect: service.connect,
       capabilities: {
