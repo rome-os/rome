@@ -7,6 +7,7 @@ import { VoiceConversationRows } from "@/components/voice-conversation-rows";
 import { VoiceInputRow } from "@/components/voice-input-row";
 import { ComputerUseRow } from "@/components/computer-use-section";
 import { ShortcutsGroup } from "@/components/shortcuts-group";
+import { ChatListLayoutRow } from "@/components/chat-list-layout-row";
 import { SpokenRecapsRows } from "@/components/spoken-recaps-section";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
@@ -428,6 +429,8 @@ function AppearanceRows() {
           </Select>
         </FormRowControl>
       </FormRow>
+
+      <ChatListLayoutRow />
     </FormRows>
   );
 }

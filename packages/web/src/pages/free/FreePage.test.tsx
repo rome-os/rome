@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { writeChatListMode, writeLastOrdinaryChatId } from "@/lib/chat-list-mode";
-import { seedChatListMode } from "@/test/chat-list-mode";
+import { seedChatListMode, withChatListLayout } from "@/test/chat-list-mode";
 import FreePage, { HomeRedirect, MainChatRedirect } from "./FreePage";
 
 const concierge = rs.hoisted(() => ({
@@ -26,7 +26,7 @@ function Where() {
   return <output data-testid="where">{`${pathname}${search}`}</output>;
 }
 
-function renderAt(path: string, queryClient = new QueryClient()) {
+function renderAt(path: string, queryClient = withChatListLayout("chat_and_agent")) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
@@ -49,6 +49,7 @@ const on = (chatId: string | null, loading = false, failed = false) => {
 afterEach(() => {
   cleanup();
   on(null);
+  rs.restoreAllMocks();
 });
 
 describe("FreePage", () => {
@@ -127,9 +128,32 @@ describe("HomeRedirect", () => {
     on("concierge");
     writeChatListMode("chat");
     writeLastOrdinaryChatId("chat-7");
-    const queryClient = new QueryClient();
+    const queryClient = withChatListLayout("chat_and_agent");
     queryClient.setQueryData(["chat-sessions", "active", "mine"], []);
     renderAt("/", queryClient);
     expect(screen.getByTestId("where").textContent).toBe("/chat");
+  });
+
+  it("opens the main chat on a Rome with Agent only, whatever the device stored", () => {
+    on("concierge");
+    writeChatListMode("chat");
+    writeLastOrdinaryChatId("chat-7");
+    renderAt("/", withChatListLayout("agent_only"));
+    expect(screen.getByTestId("where").textContent).toBe("/message");
+  });
+
+  it("opens the main chat on a device that has not shown a mode, on a Rome with Agent only", () => {
+    on("concierge");
+    seedChatListMode();
+    renderAt("/", withChatListLayout("agent_only"));
+    expect(screen.getByTestId("where").textContent).toBe("/message");
+  });
+
+  it("stays home until the layout is known, rather than opening a blank chat first", () => {
+    on("concierge");
+    seedChatListMode();
+    rs.spyOn(globalThis, "fetch").mockReturnValue(new Promise<Response>(() => {}));
+    renderAt("/", new QueryClient());
+    expect(screen.getByTestId("where").textContent).toBe("/");
   });
 });

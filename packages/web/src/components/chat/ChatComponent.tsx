@@ -22,6 +22,7 @@ import {
   NEW_TOPIC_DRAFT,
   saveChatDraft,
 } from "@/lib/chat-draft-storage";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { readChatListMode, readLastConciergeChatId } from "@/lib/chat-list-mode";
 import { MAIN_CHAT_PATH } from "@/lib/chat-session";
 import type { AppChatState } from "@/lib/app-chat";
@@ -146,8 +147,22 @@ export function ChatComponent({
   // first send creates one. Moving between it and an ordinary draft mounts a
   // fresh surface, as any return to a draft does.
   const location = useLocation();
+  // On a Rome with Agent only every blank chat is a topic chat, since that
+  // chat list shows no common chat, unless it names an agent to talk to. A
+  // blank chat waits for the layout to know which it is.
+  const layout = useChatListLayout();
+  const blankState = location.state as {
+    conciergeTopic?: unknown;
+    agentMention?: unknown;
+    agentName?: unknown;
+    agentChat?: unknown;
+  } | null;
+  const namesAgent = Boolean(
+    blankState?.agentMention || blankState?.agentName || blankState?.agentChat === true,
+  );
   const wantsTopicDraft =
-    !sessionId && (location.state as { conciergeTopic?: unknown } | null)?.conciergeTopic === true;
+    !sessionId && (blankState?.conciergeTopic === true || (layout === "agent_only" && !namesAgent));
+  const layoutPending = !sessionId && layout === null;
   const [topicDraftKey, setTopicDraftKey] = useState<number | null>(null);
   if (!sessionId && wantsTopicDraft !== (topicDraftKey === draftKey)) {
     setDraftKey(draftKey + 1);
@@ -196,12 +211,12 @@ export function ChatComponent({
 
   const composerRef = useRef<ChatComposerHandle>(null);
   useEffect(() => {
-    if (!sessionId && !coarsePointer) composerRef.current?.focus();
-  }, [sessionId, coarsePointer, topicDraft]);
+    if (!sessionId && !layoutPending && !coarsePointer) composerRef.current?.focus();
+  }, [sessionId, layoutPending, coarsePointer, topicDraft]);
 
   const navigate = useNavigate();
   useEffect(() => {
-    if (sessionId) return;
+    if (sessionId || layoutPending) return;
     const hasTextOrSkill = initialDraftText !== undefined || initialSkillName !== undefined;
     if (hasTextOrSkill) {
       // A skill-only entry (the Skills app with a blank task) keeps the unsent text.
@@ -210,6 +225,10 @@ export function ChatComponent({
       composerRef.current?.setSkillSelection(initialSkillName ? { name: initialSkillName } : null);
     }
     const state = { ...location.state };
+    // A topic chat takes a folder it was opened for as its working folder.
+    if (wantsTopicDraft && typeof state.projectPath === "string" && state.projectPath) {
+      pickFolders([{ kind: "project", path: state.projectPath }]);
+    }
     // FreeGrid's effect consumes this render's widgets even after history state is stripped.
     const prefillKeys = [
       "draft",
@@ -225,12 +244,20 @@ export function ChatComponent({
     ];
     if (!prefillKeys.some((key) => key in state)) return;
     for (const key of prefillKeys) delete state[key];
+    // On a Rome with Agent only the agent it names goes with the prefill, and
+    // the draft stays a chat with that agent rather than turning into a topic.
+    if (namesAgent && layout === "agent_only") state.agentChat = true;
     navigate(location.pathname + location.search, {
       replace: true,
       state: Object.keys(state).length ? state : null,
     });
   }, [
     sessionId,
+    layoutPending,
+    wantsTopicDraft,
+    namesAgent,
+    layout,
+    pickFolders,
     initialDraftText,
     initialSkillName,
     initialProjectName,
@@ -380,7 +407,8 @@ export function ChatComponent({
   // is replaced (React's development double run) sends it once.
   const appChatSentFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!appChatSend || appChatSentFor.current === location.key) return;
+    // A blank chat's composer is not there until the layout is read.
+    if (!appChatSend || layoutPending || appChatSentFor.current === location.key) return;
     appChatSentFor.current = location.key;
     const {
       appChatSend: _sent,
@@ -400,6 +428,7 @@ export function ChatComponent({
   }, [
     appChatSend,
     appChatPage,
+    layoutPending,
     location.key,
     location.pathname,
     location.search,
@@ -417,6 +446,9 @@ export function ChatComponent({
     },
     [queryClient],
   );
+
+  // Nothing to draw until the layout says what kind of chat a blank one is.
+  if (layoutPending) return null;
 
   return (
     <>

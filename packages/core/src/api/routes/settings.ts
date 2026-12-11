@@ -21,6 +21,11 @@ import { VOICE_SPEAKING_SETTING_KEY } from "../../voice-output/speaking-settings
 import { GITHUB_APP_WATCHES_KEY } from "../../connections/github-app/actions.js";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
 import {
+  CHAT_LIST_LAYOUT_SETTING_KEY,
+  CHAT_LIST_LAYOUTS,
+  isChatListLayout,
+} from "@rome/api-types/chat-list-layout";
+import {
   GUARDIAN_LANGUAGE_SETTING_KEY,
   GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY,
 } from "../../db/repositories/settings.js";
@@ -95,6 +100,18 @@ export function settingsRoutes(deps: ApiDeps): Hono {
       typeof body["aiTools.codex.allowCredits"] !== "boolean"
     ) {
       return c.json({ error: "aiTools.codex.allowCredits must be a boolean" }, 400);
+    }
+
+    if (
+      CHAT_LIST_LAYOUT_SETTING_KEY in body &&
+      !isChatListLayout(body[CHAT_LIST_LAYOUT_SETTING_KEY])
+    ) {
+      return c.json(
+        {
+          error: `${CHAT_LIST_LAYOUT_SETTING_KEY} must be one of ${CHAT_LIST_LAYOUTS.join(", ")}`,
+        },
+        400,
+      );
     }
 
     for (const [key, route] of Object.entries(DEDICATED_ROUTE_KEYS)) {

@@ -33,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { fetchJson } from "@/lib/fetch-json";
 import { useAppsList, useStoreListingVersion } from "@/hooks/use-apps";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { canChatWithApp, useAppLifecycle } from "@/hooks/use-app-lifecycle";
 
@@ -115,6 +116,9 @@ function DestructiveRow({
 export default function AppDetailPage() {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
+  // A chat with one of the app's agents is a common chat, which a Rome with
+  // Agent only does not list, so there it is not offered.
+  const offersAgentChats = useChatListLayout() === "chat_and_agent";
   const { appId = "" } = useParams();
   const [remixOpen, setRemixOpen] = useState(false);
   const enabledSwitchId = useId();
@@ -400,7 +404,7 @@ export default function AppDetailPage() {
                       {item.loadError ?? item.description}
                     </p>
                   </ListRowContent>
-                  {key === "agents" && !item.loadError ? (
+                  {key === "agents" && offersAgentChats && !item.loadError ? (
                     <IconButton
                       size="sm"
                       label={t("installed.chatWithAgentAria", { agent: item.name })}

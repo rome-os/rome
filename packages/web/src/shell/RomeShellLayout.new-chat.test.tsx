@@ -7,7 +7,7 @@ import { LAST_CHAT_KEY, MODE_KEY, seedChatListMode } from "@/test/chat-list-mode
 import "@/i18n";
 import * as conciergeModule from "@/hooks/use-concierge" with { rstest: "importActual" };
 
-const main = rs.hoisted(() => ({ failed: false }));
+const main = rs.hoisted(() => ({ failed: false, layout: "chat_and_agent" }));
 rs.mock("@/hooks/use-concierge", () => ({
   ...conciergeModule,
   useConciergeChat: () => ({
@@ -27,7 +27,7 @@ rs.mock("./use-chat-peek", () => ({
 rs.mock("../components/upgrade-countdown-banner", () => ({ UpgradeCountdownBanner: () => null }));
 rs.mock("./UpgradeIndicator", () => ({ UpgradeIndicator: () => null }));
 rs.mock("@/hooks/use-settings", () => ({
-  useSettings: () => ({ data: {} }),
+  useSettings: () => ({ data: { chatListLayout: main.layout } }),
   useInvalidateSettings: () => () => Promise.resolve(),
 }));
 rs.mock("@/hooks/use-desktop", () => ({ useDesktop: () => true }));
@@ -37,6 +37,7 @@ import { RomeShellLayout } from "./RomeShellLayout";
 
 beforeEach(() => {
   main.failed = false;
+  main.layout = "chat_and_agent";
   rs.stubGlobal(
     "matchMedia",
     rs.fn((query: string) => ({
@@ -101,6 +102,12 @@ describe("Ctrl+Shift+O", () => {
     main.failed = true;
     seedChatListMode({ mode: "concierge" });
     expect(openNewChat("/chat/mine")).toBe("/chat null");
+  });
+
+  it("opens a blank topic chat on a Rome with Agent only, whatever mode was stored", () => {
+    main.layout = "agent_only";
+    seedChatListMode({ mode: "chat" });
+    expect(openNewChat("/chat/mine")).toBe('/chat {"conciergeTopic":true}');
   });
 
   it("keeps the sidebar hidden where the page hid it", () => {

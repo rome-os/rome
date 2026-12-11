@@ -218,6 +218,8 @@ function renderChatComponent(
     identity?: DashboardIdentity;
     // Answers `/api/concierge/session` once it resolves; a chat's messages 404 until then.
     conciergeCreated?: Promise<void>;
+    // The settings are not read yet when the chat opens; the shell has read them otherwise.
+    settingsUnread?: boolean;
   },
   initialEntry: string | { pathname: string; state: Record<string, unknown> } = "/chat",
 ) {
@@ -226,6 +228,13 @@ function renderChatComponent(
       queries: { retry: false },
     },
   });
+  const settings = {
+    guardianName: "Ada",
+    agentName: "Atlas",
+    chatListLayout: "chat_and_agent",
+    ...homeData?.settings,
+  };
+  if (!homeData?.settingsUnread) queryClient.setQueryData(["settings"], settings);
 
   let conciergeExists = !homeData?.conciergeCreated;
   const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
@@ -234,7 +243,7 @@ function renderChatComponent(
   ) => {
     const url = String(input);
     if (url === "/api/settings") {
-      return Response.json({ guardianName: "Ada", agentName: "Atlas", ...homeData?.settings });
+      return Response.json(settings);
     }
     if (url === "/api/auth/me") {
       return Response.json(
@@ -552,26 +561,79 @@ describe("ChatComponent agent identity", () => {
   });
 });
 
+describe("ChatComponent blank chats on a Rome with Agent only", () => {
+  beforeEach(() => {
+    chatStub.enabled = true;
+  });
+  const agentOnly = { sessions: [], projects: [], settings: { chatListLayout: "agent_only" } };
+  const variant = async () =>
+    (await screen.findByTestId("session-chat")).getAttribute("data-variant");
+
+  it("opens a blank chat as a topic chat", async () => {
+    renderChatComponent({ initialDraftText: "Create a new app that " }, agentOnly, {
+      pathname: "/chat",
+      state: { draft: "Create a new app that " },
+    });
+    expect(await variant()).toBe("concierge");
+  });
+
+  it("keeps a blank chat that names an agent a common chat", async () => {
+    renderChatComponent({}, agentOnly, {
+      pathname: "/chat",
+      state: { agentMention: { appId: "a", appLabel: "A", agentName: "a:b" } },
+    });
+    expect(await variant()).toBe("default");
+  });
+
+  it("keeps a blank chat a common chat with Chat and Agent", async () => {
+    renderChatComponent({}, undefined, "/chat");
+    expect(await variant()).toBe("default");
+  });
+
+  it("gives the topic chat the folder it was opened for", async () => {
+    renderChatComponent({ initialProjectName: "demo" }, agentOnly, {
+      pathname: "/chat",
+      state: { projectPath: "demo" },
+    });
+    expect(await variant()).toBe("concierge");
+    await waitFor(() =>
+      expect(loadChatDraft(NEW_TOPIC_DRAFT)?.workingFolders).toEqual([
+        { kind: "project", path: "demo" },
+      ]),
+    );
+  });
+
+  it("draws nothing until the layout is read", async () => {
+    renderChatComponent({}, { ...agentOnly, settingsUnread: true }, "/chat");
+    expect(screen.queryByTestId("session-chat")).toBeNull();
+    expect(await variant()).toBe("concierge");
+  });
+});
+
 describe("ChatComponent missing sessions", () => {
   beforeEach(() => {
     chatStub.enabled = true;
   });
 
-  it.each(["", "?hideSidebar=1"])("replaces a missing chat URL with home%s", (search) => {
+  it.each(["", "?hideSidebar=1"])("replaces a missing chat URL with home%s", async (search) => {
     renderChatComponent({ sessionId: "session-1" }, undefined, `/chat/session-1${search}`);
 
     fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
 
-    expect(screen.getByTestId("chat-location").textContent).toBe(`/chat${search} REPLACE`);
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe(`/chat${search} REPLACE`),
+    );
   });
 
-  it("lands a missing Concierge chat on the main chat, so Agent mode stays", () => {
+  it("lands a missing Concierge chat on the main chat, so Agent mode stays", async () => {
     seedChatListMode({ mode: "concierge", lastConcierge: "session-1" });
     renderChatComponent({ sessionId: "session-1" }, undefined, "/chat/session-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Missing session" }));
 
-    expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE");
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-location").textContent).toBe("/message REPLACE"),
+    );
     expect(localStorage.getItem(LAST_CONCIERGE_KEY)).toBe("session-1");
   });
 
@@ -684,6 +746,30 @@ describe("ChatComponent empty home", () => {
 
     await user.keyboard("Hello Rome");
     expect((composer as HTMLTextAreaElement).value).toBe("Hello Rome");
+  });
+
+  it("focuses the draft composer once the settings arrive after the page opens", async () => {
+    renderChatComponent({}, { sessions: [], projects: [], settingsUnread: true });
+
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+  });
+
+  it("sends an app's handed-over message once, after the settings arrive", async () => {
+    const { fetchSpy } = renderChatComponent(
+      {},
+      { sessions: [], projects: [], settingsUnread: true },
+      { pathname: "/chat", state: { appChatSend: "Plan my week" } },
+    );
+
+    await waitFor(() => {
+      const posts = fetchSpy.mock.calls.filter(
+        ([url, init]) =>
+          String(url) === "/api/chat/sessions/new-session/turns" && init?.method === "POST",
+      );
+      expect(posts.map(([, init]) => (init?.body as FormData).get("text"))).toEqual([
+        "Plan my week",
+      ]);
+    });
   });
 
   it("does not autofocus the draft composer on touch devices", () => {

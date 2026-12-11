@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation, MemoryRouter } from "react-router-dom";
 import type { InstalledAppCard } from "@rome/api-types/apps";
+import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { toast } from "sonner";
 import i18n from "@/i18n";
@@ -13,6 +14,7 @@ import * as timestampModule from "@/lib/message-timestamp" with { rstest: "impor
 import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { isReloadHeld } from "@/lib/reload-holds";
 import { chatSearchShortcutForPlatform, isChatSearchShortcut } from "@/lib/chat-search-shortcut";
+import { withChatListLayout } from "@/test/chat-list-mode";
 import { agentMentionQuery, ChatSearchDialog, matchRanges } from "./ChatSearchDialog";
 
 // Counts timestamp formatting, which every drawn chat row does.
@@ -119,10 +121,15 @@ function SearchHarness({ initialOpen = false }: { initialOpen?: boolean }) {
   );
 }
 
-function renderSearch(initialEntry = "/chat", initialOpen = false) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
+function renderSearch(
+  initialEntry = "/chat",
+  initialOpen = false,
+  layout: ChatListLayout = "chat_and_agent",
+) {
+  const queryClient = withChatListLayout(
+    layout,
+    new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
+  );
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -562,6 +569,19 @@ describe("ChatSearchDialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("offers no New chat on a Rome with Agent only", async () => {
+    mockSessionSearch([chatSession("news-chat", "News digest", "rome")], [], []);
+    const user = userEvent.setup();
+    renderSearch("/message", true, "agent_only");
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await screen.findByRole("option", { name: /News digest/ });
+    await user.type(input, "new");
+    await waitFor(() => expect(input.getAttribute("value") ?? "").toBe("new"));
+    await screen.findByRole("option", { name: /News digest/ });
+    expect(screen.queryByRole("option", { name: "New chat" })).toBeNull();
+  });
+
   it("lists pages before apps and moves between them with the keyboard", async () => {
     mockSessionSearch([], [], [installedApp("settings-sync", "Settings Sync")]);
     const user = userEvent.setup();
@@ -840,6 +860,24 @@ describe("ChatSearchDialog agent messaging", () => {
     expect(spy.mock.calls.some(([input]) => String(input).includes("/sessions/search"))).toBe(
       false,
     );
+  });
+
+  it("offers no agents after @ on a Rome with Agent only, and searches for the text", async () => {
+    const { spy } = mockAgentMessaging();
+    const user = userEvent.setup();
+    renderSearch("/message", true, "agent_only");
+
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "@expl",
+    );
+
+    await waitFor(() =>
+      expect(spy.mock.calls.some(([input]) => String(input).includes("/sessions/search"))).toBe(
+        true,
+      ),
+    );
+    expect(screen.queryByRole("listbox", { name: "Agents" })).toBeNull();
   });
 
   it("pins the picked agent, then starts a new chat with the typed message on Enter", async () => {

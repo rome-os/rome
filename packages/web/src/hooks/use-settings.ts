@@ -8,9 +8,11 @@ export type SettingsMap = Record<string, unknown>;
 // Single source of truth for /api/settings. Multiple mount-time subscribers
 // (AppGrid, ChatComponent, ChatComposer, AppsIndexPage) share one in-flight
 // request and one cache, instead of each component fetching independently.
-export function useSettings() {
+// With `enabled` false it only reads what the cache holds.
+export function useSettings(enabled = true) {
   return useQuery<SettingsMap>({
     queryKey: SETTINGS_QUERY_KEY,
+    enabled,
     staleTime: 60_000,
     queryFn: ({ signal }) => fetchJson<SettingsMap>("/api/settings", { signal, fallback: "" }),
   });

@@ -55,6 +55,7 @@ import {
 } from "@/lib/chat-session";
 import {
   type ChatListMode,
+  chatListModeOf,
   newChatShortcutForPlatform,
   railChatHref,
   writeChatListMode,
@@ -62,6 +63,7 @@ import {
 import {
   useLastConciergeChatId,
   useLastOrdinaryChatId,
+  useChatListLayout,
   useStoredChatListMode,
 } from "@/hooks/use-chat-list-mode";
 import {
@@ -484,11 +486,17 @@ export function RecentChats({
         : railChatHref("chat", lastOrdinaryChatId, lastOrdinaryChatExists),
     );
   };
-  // A device with no stored mode starts in Chat.
-  // While the Concierge is still being asked, the switcher shows at the stored
-  // mode: it is open to everyone, so no chat is the rare answer.
-  const showSwitcher = hasConcierge || conciergeLoading;
-  const mode: ChatListMode = showSwitcher ? (storedMode ?? "chat") : "chat";
+  // While the Concierge is still being asked, the list shows as if it is
+  // there: it is open to everyone, so no chat is the rare answer. The switch
+  // shows only on a Rome whose layout offers both modes, so it waits for the
+  // layout rather than flashing on a Rome that has Agent only.
+  const layout = useChatListLayout();
+  const conciergeAvailable = hasConcierge || conciergeLoading;
+  const showSwitcher = conciergeAvailable && layout === "chat_and_agent";
+  const mode = chatListModeOf({ layout, conciergeAvailable, stored: storedMode });
+  // The title stands in for the switch only without a Concierge. A Rome with
+  // Agent only has one list, which needs no title.
+  const showTitle = !conciergeAvailable;
   // The router renders a navigation as a transition, so the location stays
   // on the old chat until the new one has rendered, which takes a moment
   // when the old one is long. The row a click opens is marked at once, as an
@@ -1094,13 +1102,11 @@ export function RecentChats({
                 conciergeUnread={conciergeUnread}
                 chatReplying={chatReplying}
               />
-            ) : (
-              // Only once the Concierge is known to be absent: the server has
-              // none (404), or this caller has no chat (401).
+            ) : showTitle ? (
               <span className="truncate text-section text-foreground">
                 {t("recentChats.title")}
               </span>
-            )}
+            ) : null}
           </div>
           <div className="flex h-10 shrink-0 items-center gap-1">
             <DropdownMenu>

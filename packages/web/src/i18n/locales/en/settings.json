@@ -62,6 +62,11 @@
       "system": "System",
       "light": "Light",
       "dark": "Dark"
+    },
+    "chatList": {
+      "title": "Chat list",
+      "chatAndAgent": "Chat and Agent",
+      "agentOnly": "Agent only"
     }
   },
   "shortcuts": {

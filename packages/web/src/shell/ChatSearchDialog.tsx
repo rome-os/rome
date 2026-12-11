@@ -33,6 +33,7 @@ import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { useAppsList } from "@/hooks/use-apps";
+import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useChatSessions } from "@/hooks/use-chat-sessions";
 import { isHiddenInLauncher } from "@/lib/chat-helpers";
 import { filterAgentCatalog } from "@/lib/agent-catalog-filter";
@@ -412,7 +413,10 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     failedTurnRef.current = null;
   }, [open]);
 
-  const mentionQuery = agentMention ? null : agentMentionQuery(query);
+  // Messaging an agent starts a common chat, which only a Rome whose chat
+  // list has Chat mode offers, as with New chat. A closed dialog reads nothing.
+  const offersCommonChats = useChatListLayout(open) === "chat_and_agent";
+  const mentionQuery = agentMention || !offersCommonChats ? null : agentMentionQuery(query);
   const pickingAgent = mentionQuery !== null;
   const messagingAgent = agentMention !== null;
   // Picking or messaging an agent takes the field over, so chat and app
@@ -704,7 +708,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
   const isSearching = normalizedQuery.length > 0;
   const chatLoading = sessions === null && !loadError;
   const contentPending = isSearching && contentSearchQuery !== trimmedQuery;
-  const showNewChatResult = isSearching && newChatMatches;
+  const showNewChatResult = isSearching && offersCommonChats && newChatMatches;
   const resultCount =
     Number(showNewChatResult) +
     matchingPageEntries.length +

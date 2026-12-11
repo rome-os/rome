@@ -1,13 +1,21 @@
+import {
+  CHAT_LIST_LAYOUT_SETTING_KEY,
+  type ChatListLayout,
+  chatListLayoutOf,
+  DEFAULT_CHAT_LIST_LAYOUT,
+} from "@rome/api-types/chat-list-layout";
 import type { ConciergeChatsResponse } from "@rome/api-types/concierge";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { findCachedChatSession } from "@/hooks/use-chat-sessions";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
+import { useSettings } from "@/hooks/use-settings";
 import { getSession } from "@/lib/chat-api";
 import {
   type ChatListMode,
   chatListModeForRoute,
+  chatListModeOf,
   readChatListMode,
   readLastConciergeChatId,
   readLastOrdinaryChatId,
@@ -99,11 +107,22 @@ export function useChatListFollowsRoute(mainChatId: string | null): void {
 }
 
 /**
+ * What this Rome's chat list offers (`/api/settings`), or null while the
+ * settings load. A failed load answers the default layout. With `enabled`
+ * false it reads only what the cache holds.
+ */
+export function useChatListLayout(enabled = true): ChatListLayout | null {
+  const { data, isError } = useSettings(enabled);
+  if (data) return chatListLayoutOf(data[CHAT_LIST_LAYOUT_SETTING_KEY]);
+  return isError ? DEFAULT_CHAT_LIST_LAYOUT : null;
+}
+
+/**
  * The mode for a caller that is not the chat list, such as the rail and the
- * new-chat shortcut. It is Chat with the Concierge known to be unavailable,
- * and on a device that has not shown a mode.
+ * new-chat shortcut, by {@link chatListModeOf}.
  */
 export function useChatListModeForShell(conciergeAvailable: boolean): ChatListMode {
+  const layout = useChatListLayout();
   const stored = useStoredChatListMode();
-  return conciergeAvailable ? (stored ?? "chat") : "chat";
+  return chatListModeOf({ layout, conciergeAvailable, stored });
 }
