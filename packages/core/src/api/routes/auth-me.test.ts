@@ -11,7 +11,7 @@
  *
  * Anything else is `anonymous` (200, not 401 — the route is a public probe).
  */
-import { afterAll, beforeEach, describe, expect, it } from "@rstest/core";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import jwt from "jsonwebtoken";
 import { buildApp } from "../index.js";
 import { COOKIE_NAME, loginSecret, VISITOR_COOKIE_NAME } from "../../access/auth.js";
@@ -72,8 +72,10 @@ async function meRequest(options: {
   allowedEmails?: string[];
   remoteAddress?: string;
   forwardedFor?: string;
+  cloudAuth?: boolean;
 }): Promise<unknown> {
   const deps = await buildTestDeps(testDb.db);
+  if (options.cloudAuth) deps.isCloudAuthEnabled = async () => true;
   if (options.allowedEmails) {
     deps.dashboardAccessState.setCloudEmailAccess(options.allowedEmails);
   }
@@ -104,6 +106,8 @@ describe("/api/auth/me", () => {
       userId: "u1",
       displayName: "Evan",
       avatarUrl: null,
+      email: null,
+      canSwitchAccount: false,
     });
   });
 
@@ -114,7 +118,14 @@ describe("/api/auth/me", () => {
       forwardedFor: "203.0.113.7",
       remoteAddress: "127.0.0.1",
     });
-    expect(body).toEqual({ kind: "guardian", userId: "u1", displayName: null, avatarUrl: null });
+    expect(body).toEqual({
+      kind: "guardian",
+      userId: "u1",
+      displayName: null,
+      avatarUrl: null,
+      email: null,
+      canSwitchAccount: false,
+    });
   });
 
   it("reports a cookieless loopback caller as the guardian", async () => {
@@ -126,6 +137,8 @@ describe("/api/auth/me", () => {
       userId: "guardian",
       displayName: "Evan",
       avatarUrl: null,
+      email: null,
+      canSwitchAccount: false,
     });
   });
 
@@ -142,6 +155,7 @@ describe("/api/auth/me", () => {
       email: "friend@example.com",
       displayName: null,
       avatarUrl: null,
+      canSwitchAccount: false,
     });
   });
 
@@ -182,6 +196,8 @@ describe("/api/auth/me", () => {
       userId: "u1",
       displayName: "Evan",
       avatarUrl: null,
+      email: null,
+      canSwitchAccount: false,
     });
   });
 
@@ -208,5 +224,40 @@ describe("/api/auth/me", () => {
       remoteAddress: "127.0.0.1",
     });
     expect(visitor).toMatchObject({ avatarUrl: "https://example.com/visitor.png" });
+  });
+
+  describe("with Rome Cloud sign-in reachable", () => {
+    const saved = process.env.PANTHEON_BASE_ORIGIN;
+    beforeEach(() => {
+      process.env.PANTHEON_BASE_ORIGIN = "http://localhost:3100";
+    });
+    afterEach(() => {
+      if (saved === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
+      else process.env.PANTHEON_BASE_ORIGIN = saved;
+    });
+    const proxied = { forwardedFor: "203.0.113.7", remoteAddress: "127.0.0.1", cloudAuth: true };
+
+    it("reports the seat's email, and lets a guardian whose seat has an account switch", async () => {
+      insertGuardian();
+      testDb.db.update(guardianAuth).set({ accountId: "A", email: "owner@example.com" }).run();
+      const body = await meRequest({ cookies: [guardianCookie("u1")], ...proxied });
+      expect(body).toMatchObject({ email: "owner@example.com", canSwitchAccount: true });
+    });
+
+    it("offers no switch on a seat with no account, which a switch would link", async () => {
+      insertGuardian();
+      const body = await meRequest({ cookies: [guardianCookie("u1")], ...proxied });
+      expect(body).toMatchObject({ email: null, canSwitchAccount: false });
+    });
+
+    it("lets a member switch", async () => {
+      insertGuardian();
+      const body = await meRequest({
+        cookies: [visitorCookie("acc-1", "friend@example.com")],
+        allowedEmails: ["friend@example.com"],
+        ...proxied,
+      });
+      expect(body).toMatchObject({ kind: "visitor", canSwitchAccount: true });
+    });
   });
 });

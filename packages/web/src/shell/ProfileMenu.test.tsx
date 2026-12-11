@@ -176,6 +176,47 @@ describe("ProfileMenu", () => {
     await i18n.changeLanguage("en");
   });
 
+  it("shows the guardian's email, and sends a switch to Rome Cloud's account list", async () => {
+    const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const body =
+        url === "/api/auth/me"
+          ? {
+              kind: "guardian",
+              userId: "u1",
+              displayName: "Evan",
+              avatarUrl: null,
+              email: "evan@example.com",
+              canSwitchAccount: true,
+            }
+          : // No URL comes back, so the test page stays where it is.
+            {};
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    renderMenu();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(await screen.findByText("evan@example.com")).toBeTruthy();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Switch account" }));
+
+    await waitFor(() => {
+      const call = fetchSpy.mock.calls.find(([input]) => String(input) === "/api/auth/cloud/start");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ chooseAccount: true });
+    });
+  });
+
+  it("offers no switch when Rome Cloud cannot sign another account in", async () => {
+    mockIdentity({ kind: "guardian", userId: "u1", displayName: "Evan", avatarUrl: null });
+    renderMenu();
+
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    await screen.findByRole("menuitem", { name: "Log out" });
+    expect(screen.queryByRole("menuitem", { name: "Switch account" })).toBeNull();
+  });
+
   it("renders the cloud avatar when one is available", async () => {
     class LoadedImage extends EventTarget {
       complete = true;

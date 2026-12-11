@@ -2,10 +2,10 @@ import type { NodeThisDeviceState } from "@rome-os/node-ui";
 import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
 import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
 import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { LogOut, MessageSquarePlus, Settings, UserRound } from "lucide-react";
+import { ArrowLeftRight, LogOut, MessageSquarePlus, Settings, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { ShareFeedbackDialog } from "@/components/share-feedback";
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -24,6 +24,8 @@ import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
+import { finishAccountSwitch, markAccountSwitch } from "@/lib/account-switch";
+import { beginCloudLogin } from "@/lib/cloud-login";
 import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
 
@@ -57,6 +59,10 @@ export function ProfileMenu({
   const computerUse = useComputerUseGrant();
   const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => {
+    if (identity) finishAccountSwitch(identity);
+  }, [identity]);
   // The dialog lives outside the menu: selecting an item closes the dropdown,
   // which would unmount a dialog rendered inside it.
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -76,7 +82,16 @@ export function ProfileMenu({
       : identity?.kind === "visitor"
         ? identity.email
         : null;
-  const subtitle = identity?.kind === "visitor" ? t("profile.visitor") : null;
+  // The email tells two accounts of one person apart, so the guardian's row shows it too.
+  const subtitle =
+    identity?.kind === "visitor"
+      ? t("profile.visitor")
+      : identity?.kind === "guardian"
+        ? (identity.email ?? null)
+        : null;
+  const canSwitchAccount =
+    (identity?.kind === "guardian" || identity?.kind === "visitor") &&
+    identity.canSwitchAccount === true;
   const initial = title?.trim().charAt(0).toUpperCase() ?? "";
   const avatarUrl =
     identity?.kind === "guardian" || identity?.kind === "visitor" ? identity.avatarUrl : null;
@@ -111,6 +126,19 @@ export function ProfileMenu({
     clearAllChatDrafts();
     clearAllPinnedMessages();
     window.location.assign("/login");
+  }
+
+  // Rome Cloud lists the accounts and signs the chosen one in over this
+  // session. Until then this session stays, so backing out changes nothing.
+  async function switchAccount() {
+    if (switching || !identity) return;
+    setSwitching(true);
+    markAccountSwitch(identity);
+    const result = await beginCloudLogin({ chooseAccount: true });
+    if (!result.ok) {
+      toast.error(t("profile.switchAccountError"));
+      setSwitching(false);
+    }
   }
 
   const avatar = (
@@ -251,6 +279,18 @@ export function ProfileMenu({
               {t("feedback.open")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            {canSwitchAccount ? (
+              <DropdownMenuItem
+                disabled={switching}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  void switchAccount();
+                }}
+              >
+                <ArrowLeftRight aria-hidden />
+                {t("profile.switchAccount")}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem
               variant="destructive"
               disabled={signingOut}
