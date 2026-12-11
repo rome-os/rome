@@ -1,12 +1,17 @@
 // @rstest-environment jsdom
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
-import "@/i18n";
+import i18n from "@/i18n";
 import { DesktopTraySync } from "./desktop-tray";
 
 const realFetch = globalThis.fetch;
+
+// useTranslation suspends the component until the language has loaded.
+beforeAll(async () => {
+  await i18n.changeLanguage("en");
+});
 
 afterEach(() => {
   cleanup();
@@ -32,7 +37,7 @@ describe("DesktopTraySync", () => {
         chats: [{ id: "main", name: "", main: true, unread: 2 }],
       });
     });
-    expect(setChats).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(setChats).toHaveBeenCalledTimes(1));
     expect(setChats).toHaveBeenCalledWith([
       expect.objectContaining({ id: "main", main: true, unread: 2 }),
     ]);
