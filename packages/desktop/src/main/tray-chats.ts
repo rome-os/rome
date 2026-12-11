@@ -8,7 +8,7 @@ const UNREAD_CAP = 100;
  * is the label its chat list shows, in the dashboard's language, and `unread`
  * the count it shows (docs/domains/chats.md#tray).
  */
-export const trayChatSchema = z.object({
+const trayChatSchema = z.object({
   id: z.string().min(1).max(200),
   name: z.string().max(500),
   main: z.boolean(),
