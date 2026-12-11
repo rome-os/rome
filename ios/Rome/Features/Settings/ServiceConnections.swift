@@ -14,6 +14,9 @@ final class ServiceConnectionsStore {
     /// A connect or reconnect running or ended, by the page key that started
     /// it: a kind's id, or `kind#account`.
     private(set) var phases: [String: ConnectPhase] = [:]
+    /// Page keys whose setup waits for the guardian on the web: a next step,
+    /// not a failure.
+    private(set) var onTheWeb: Set<String> = []
     /// Accounts being disconnected now, by id.
     private(set) var disconnecting: Set<String> = []
     /// What a disconnect left to say, by account id: why it failed, or that
@@ -89,51 +92,65 @@ final class ServiceConnectionsStore {
     func start(_ action: ConnectAction?, for key: String) {
         guard case .start(let path) = action else { return }
         runs[key]?.cancel()
+        onTheWeb.remove(key)
         phases[key] = .connecting
         runs[key] = Task { [weak self] in
             guard let self else { return }
-            let phase = await self.follow(path)
+            let outcome = await self.follow(path)
             guard !Task.isCancelled else { return }
             self.runs[key] = nil
             await self.load()
-            // The page reads the account from the list; only a failure stays.
-            if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
+            // The page reads the account from the list; only a failure or a
+            // step on the web stays.
+            switch outcome {
+            case .ended(let phase):
+                if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
+            case .onTheWeb:
+                self.phases[key] = nil
+                self.onTheWeb.insert(key)
+            }
         }
     }
 
-    private func follow(_ path: String) async -> ConnectPhase {
+    private enum Outcome {
+        case ended(ConnectPhase)
+        /// The setup asks for what only the web shows, such as a form.
+        case onTheWeb
+    }
+
+    private func follow(_ path: String) async -> Outcome {
         defer { browser.close() }
-        guard let apiPath = ConnectRunner.apiPath(path) else { return .failed(String(localized: "This connection cannot start here")) }
+        guard let apiPath = ConnectRunner.apiPath(path) else { return .ended(.failed(String(localized: "This connection cannot start here"))) }
         let returnOrigin = backend.origin.map { JSONValue.string($0.absoluteString) } ?? .null
         guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(["returnOrigin": returnOrigin])) else {
-            return .failed(String(localized: "Connection did not start"))
+            return .ended(.failed(String(localized: "Connection did not start")))
         }
         guard started.ok, let cid = started.body["cid"]?.string else {
-            return .failed(started.body["error"]?.string ?? String(localized: "Connection did not start"))
+            return .ended(.failed(started.body["error"]?.string ?? String(localized: "Connection did not start")))
         }
         var step = SetupStep(state: started.body["state"])
         var opened: String?
         for _ in 0..<ConnectTiming.attempts {
             switch step {
-            case .done: return .connected(account: nil)
-            case .failed(let reason): return .failed(reason)
-            case .cancelled: return .idle
-            case .onTheWeb: return .failed(String(localized: "Finish connecting in Settings → Connections on the web, from a computer."))
+            case .done: return .ended(.connected(account: nil))
+            case .failed(let reason): return .ended(.failed(reason))
+            case .cancelled: return .ended(.idle)
+            case .onTheWeb: return .onTheWeb
             case .openPage(let page):
                 if page != opened {
-                    guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return .failed(String(localized: "Connection did not start")) }
+                    guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return .ended(.failed(String(localized: "Connection did not start"))) }
                     browser.open(url)
                     opened = page
                 }
             case .wait: break
             }
             await sleep(ConnectTiming.interval)
-            if Task.isCancelled { return .idle }
+            if Task.isCancelled { return .ended(.idle) }
             if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(Self.segment(cid))", body: nil), read.ok {
                 step = SetupStep(state: read.body["state"])
             }
         }
-        return .failed(nil)
+        return .ended(.failed(nil))
     }
 
     /// The guardian closed the sign-in sheet: stop waiting, and read the list
@@ -521,6 +538,13 @@ struct ServiceConnectionScreen: View {
                 Text(verbatim: reason ?? String(localized: "Not connected yet"))
                     .romeFont(13, .medium)
                     .foregroundStyle(Palette.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+            }
+            if store.onTheWeb.contains(phaseKey) {
+                Text("Finish connecting in Settings → Connections on the web, from a computer.")
+                    .romeFont(13)
+                    .foregroundStyle(Palette.sub)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
             }

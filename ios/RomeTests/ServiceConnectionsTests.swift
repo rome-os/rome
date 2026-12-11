@@ -167,7 +167,9 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         await store.load()
         store.start(store.kind("telegram")?.connect, for: "telegram")
         for _ in 0..<200 where store.phases["telegram"] == .connecting { await Task.yield() }
-        #expect(store.phases["telegram"] == .failed("Finish connecting in Settings → Connections on the web, from a computer."))
+        for _ in 0..<200 where store.onTheWeb.isEmpty { await Task.yield() }
+        #expect(store.phases["telegram"] == nil)
+        #expect(store.onTheWeb == ["telegram"])
         #expect(browser.opened.isEmpty)
         #expect(!backend.connectCalls.contains { $0.path.hasPrefix("/api/setups/") })
     }
