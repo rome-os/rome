@@ -1333,6 +1333,141 @@ describe("/api/auth/cloud — request guards", () => {
   });
 });
 
+// A Rome Cloud that lists `rome:any_account` names whichever account signs in.
+// One callback then signs in the guardian or an invited member, and on a hosted
+// box only the `rome_owner` claim makes or links the seat.
+describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
+  function anyAccountRomeCloud(
+    claims: { sub: string; email?: string; owner?: boolean },
+    opts: { favorViewerToken?: string | null } = {},
+  ) {
+    let nonce: string | null = null;
+    const fetchImpl = (async (input: URL | RequestInfo) => {
+      const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      if (url.endsWith("/.well-known/openid-configuration")) {
+        return json({ scopes_supported: ["openid", "instance:enroll", "rome:any_account"] });
+      }
+      if (url.endsWith("/oauth2/jwks")) return json({ keys: [KEY.jwk] });
+      if (url.endsWith("/oauth2/token")) {
+        const favor = opts.favorViewerToken === undefined ? "favor-token" : opts.favorViewerToken;
+        return json({
+          id_token: signIdToken({
+            sub: claims.sub,
+            nonce,
+            email: claims.email,
+            claims: claims.owner === undefined ? {} : { rome_owner: claims.owner },
+          }),
+          ...(favor ? { favor_viewer_token: favor } : {}),
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    return { fetch: fetchImpl, setNonce: (n: string) => (nonce = n) };
+  }
+
+  async function signIn(
+    romeCloud: ReturnType<typeof anyAccountRomeCloud>,
+    opts: { members?: string[]; signedIn?: boolean } = {},
+  ): Promise<Response> {
+    const dashboardAccessState = new DashboardAccessState();
+    await dashboardAccessState.load(testDb.db);
+    dashboardAccessState.setCloudEmailAccess(opts.members ?? []);
+    const app = await buildRoute({ fetchImpl: romeCloud.fetch }, { dashboardAccessState });
+    const { state, nonce, scope } = await start(app);
+    expect(scope).toBe("openid rome:any_account");
+    romeCloud.setNonce(nonce);
+    return callback(app, `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`, {
+      signedIn: opts.signedIn,
+    });
+  }
+
+  it("keeps the owner-only request on a box with no token yet", async () => {
+    const romeCloud = anyAccountRomeCloud({ sub: "A" });
+    const app = await buildRoute({ fetchImpl: romeCloud.fetch });
+    expect((await start(app)).scope).toBe("openid instance:enroll");
+  });
+
+  it("signs an invited member in without a second trip, in place of the guardian", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "Invitee@Example.com" }), {
+      members: ["invitee@example.com"],
+      signedIn: true,
+    });
+
+    expect(res.headers.get("location")).toBe("/?cloud=success");
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
+    const [row] = testDb.db.select().from(guardianAuth).all();
+    expect(row.accountId).toBe("OWNER");
+  });
+
+  it("sends a member on to the second trip when Rome Cloud sent no favor token", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const res = await signIn(
+      anyAccountRomeCloud({ sub: "B", email: "invitee@example.com" }, { favorViewerToken: null }),
+      { members: ["invitee@example.com"] },
+    );
+
+    const target = new URL(res.headers.get("location") as string);
+    expect(target.pathname).toBe("/instance/authorize");
+    expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=ey`);
+  });
+
+  it("refuses an account that is neither the guardian nor a member", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "stranger@example.com" }));
+
+    expect(res.headers.get("location")).toBe("/login?cloud=error&reason=not_owner");
+    expect(sessionUserId(res)).toBeNull();
+  });
+
+  describe("on a hosted box", () => {
+    beforeEach(() => {
+      hostAt("acme", "romeos.test");
+      setInstanceTokenInMemory("romeinst_existing");
+    });
+
+    it.each([
+      ["makes the seat for the account Rome Cloud calls the owner", true, "A"],
+      ["makes no seat for an account Rome Cloud does not call the owner", false, null],
+      ["makes no seat when Rome Cloud says nothing about the owner", undefined, null],
+    ])("%s", async (_label, owner, signedInAs) => {
+      const res = await signIn(anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner }));
+
+      expect(sessionUserId(res)).toBe(signedInAs);
+      expect(testDb.db.select().from(guardianAuth).all()).toHaveLength(signedInAs ? 1 : 0);
+    });
+
+    it.each([
+      ["links a seat with no account to the owner", true, false, "A"],
+      [
+        "leaves it unlinked for another account, also while the guardian is signed in",
+        false,
+        true,
+        null,
+      ],
+    ])("%s", async (_label, owner, signedIn, linked) => {
+      insertGuardian({ accountId: null });
+      const res = await signIn(anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner }), {
+        signedIn,
+      });
+
+      expect(sessionUserId(res)).toBe(linked);
+      const [row] = testDb.db.select().from(guardianAuth).all();
+      expect(row.accountId).toBe(linked);
+    });
+  });
+});
+
 // Rome Cloud refuses to mint a code for a signed-in account that doesn't own the
 // instance and redirects back with `error=access_denied` (+ state + iss). The
 // login page has a single Rome Cloud button, so the cloud callback owns the

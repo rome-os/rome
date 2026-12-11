@@ -221,6 +221,42 @@ export function beginDashboardVisitorFlow(c: Context, next?: string): string | n
   );
 }
 
+/** What every sign-in of a Rome Cloud account that is not the guardian leaves
+ *  behind: the profile, the account on the list, and the member's avatar. */
+export async function recordVisitorSignIn(
+  deps: ApiDeps,
+  visitorProfiles: VisitorProfilesRepository,
+  { accountId, email, avatarUrl }: { accountId: string; email: string; avatarUrl: string | null },
+): Promise<void> {
+  // Any visitor may also be on the dashboard list, so every sign-in keeps
+  // the profile. Chat shows it beside their messages, and it names a member's
+  // messages on a platform as theirs. A failed write never fails the sign-in,
+  // and the next one writes it again.
+  await visitorProfiles.record(accountId, { email, avatarUrl }).catch((err: unknown) => {
+    log.warn("visitor profile write failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+  // A listed email signing in with an account it has not used here may come
+  // from an account made after the last sync, or made again after a delete,
+  // which Rome Cloud could not match then. Resend the list once so it can
+  // list this instance to that account. A failed record costs only that.
+  const newAccount = await deps.dashboardAccessStore
+    .recordVisitorSignIn(email, accountId)
+    .catch((err: unknown) => {
+      log.warn("visitor sign-in record failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    });
+  if (newAccount) deps.visitorAllowListSync.requestResend();
+  // The person behind the email, the guardian or a member, takes the avatar;
+  // a visitor off the dashboard list stays without a person.
+  await memberSignedIn(memberContext(deps.db), { email, avatarUrl }).catch(
+    logStepFailure("visitor sign-in not recorded on their member"),
+  );
+}
+
 export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): Hono {
   const app = new Hono();
   const fetchImpl = seams.fetchImpl ?? globalThis.fetch;
@@ -281,33 +317,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       return { ok: false, reason: "invite" };
     }
 
-    // Any visitor may also be on the dashboard list, so every sign-in keeps
-    // the profile. Chat shows it beside their messages, and it names a member's
-    // messages on a platform as theirs. A failed write never fails the sign-in,
-    // and the next one writes it again.
-    await visitorProfiles.record(accountId, { email, avatarUrl }).catch((err: unknown) => {
-      log.warn("visitor profile write failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-    // A listed email signing in with an account it has not used here may come
-    // from an account made after the last sync, or made again after a delete,
-    // which Rome Cloud could not match then. Resend the list once so it can
-    // list this instance to that account. A failed record costs only that.
-    const newAccount = await deps.dashboardAccessStore
-      .recordVisitorSignIn(email, accountId)
-      .catch((err: unknown) => {
-        log.warn("visitor sign-in record failed", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      });
-    if (newAccount) deps.visitorAllowListSync.requestResend();
-    // The person behind the email, the guardian or a member, takes the avatar;
-    // a visitor off the dashboard list stays without a person.
-    await memberSignedIn(memberContext(deps.db), { email, avatarUrl }).catch(
-      logStepFailure("visitor sign-in not recorded on their member"),
-    );
+    await recordVisitorSignIn(deps, visitorProfiles, { accountId, email, avatarUrl });
     return { ok: true, accountId, email, avatarUrl, favorViewerToken };
   }
 

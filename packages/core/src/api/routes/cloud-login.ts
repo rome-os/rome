@@ -45,7 +45,10 @@ import { resolveInstanceSlug } from "../../instance/runtime.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
-import { beginDashboardVisitorFlow } from "./visitor-auth.js";
+import { issueVisitorSession } from "../../access/auth.js";
+import { normalizeVisitorEmail } from "../../access/visitor-email.js";
+import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
+import { beginDashboardVisitorFlow, recordVisitorSignIn } from "./visitor-auth.js";
 
 const log = createLogger("api:cloud-login");
 
@@ -81,6 +84,12 @@ const LOGIN_STATE_COOKIE = "rome_cloud_login_state";
 // instance" — every instance runs the same core — so this is a fixed
 // constant, not a per-instance value; it becomes the `id_token` audience.
 const OAUTH_CLIENT_ID = "rome-instance";
+// Asks Rome Cloud to name whichever account signs in, not only the owner. A
+// Rome Cloud without it refuses a request that carries an unknown scope, so it
+// is sent only when Rome Cloud lists it.
+const ANY_ACCOUNT_SCOPE = "rome:any_account";
+const DISCOVERY_TTL_MS = 10 * 60_000;
+const DISCOVERY_TIMEOUT_MS = 3_000;
 
 // Every callback outcome redirects to one of these constant internal paths —
 // never anything derived from the request — so the callback can't be turned into
@@ -99,6 +108,8 @@ const DEFAULT_SURVEY_TIMEOUT_MS = 5_000;
 
 interface PendingLogin {
   channel: "browser" | "native";
+  /** The request carried `ANY_ACCOUNT_SCOPE`, so the code may name any account. */
+  anyAccount: boolean;
   verifier: string;
   nonce: string;
   redirectUri: string;
@@ -112,6 +123,7 @@ const pending = new Map<string, PendingLogin>();
 function createPendingLogin(
   channel: PendingLogin["channel"],
   redirectUri: string,
+  anyAccount = false,
   now = Date.now(),
 ): { state: string; nonce: string; challenge: string; expiresAt: number } {
   sweepExpired(now);
@@ -121,6 +133,7 @@ function createPendingLogin(
   const expiresAt = now + PENDING_TTL_MS;
   pending.set(state, {
     channel,
+    anyAccount,
     verifier: pkce.verifier,
     nonce,
     redirectUri,
@@ -175,6 +188,7 @@ function errorRedirect(reason: string): string {
 
 interface TokenResponse {
   id_token?: unknown;
+  favor_viewer_token?: unknown;
   instance_token?: unknown;
   instance_id?: unknown;
 }
@@ -212,10 +226,16 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     // forwarded-host reasoning these flows share).
     const redirectUri = new URL(CALLBACK_PATH, getInstanceOrigin()).toString();
 
-    const attempt = createPendingLogin("browser", redirectUri);
+    // A first bind keeps the owner-only request: its code also enrolls the box.
+    const anyAccount = isInstanceLinked() && (await listsAnyAccountScope(origin));
+    const attempt = createPendingLogin("browser", redirectUri, anyAccount);
     setLoginStateCookie(c, attempt.state);
 
-    const scope = isInstanceLinked() ? "openid" : "openid instance:enroll";
+    const scope = !isInstanceLinked()
+      ? "openid instance:enroll"
+      : anyAccount
+        ? `openid ${ANY_ACCOUNT_SCOPE}`
+        : "openid";
 
     const authorizeUrl = new URL("/oauth2/authorize", origin);
     authorizeUrl.searchParams.set("response_type", "code");
@@ -440,14 +460,30 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
 
       // Checked before a vanilla box persists the instance token, so a refused
       // account never links the box either.
-      const mayLink =
-        cloudCheckedOwner(entry.redirectUri) || (await resolveGuardianSession(c, deps.db)) !== null;
-      const refusal = await seatRefuses(accountId, "browser", mayLink);
+      // A code that may name any account says nothing about who owns a hosted
+      // box, so there only Rome Cloud's own word makes or links the seat.
+      const hosted = hostedRedirect(entry.redirectUri);
+      const ownerOnly = entry.anyAccount && hosted;
+      const mayLink = ownerOnly
+        ? identity.romeOwner
+        : hosted || (await resolveGuardianSession(c, deps.db)) !== null;
+      const refusal = await seatRefuses(
+        accountId,
+        "browser",
+        mayLink,
+        !ownerOnly || identity.romeOwner,
+      );
       // A seat with no account is linked by its guardian signing in with the
       // password first. An invited member still goes on to the visitor flow.
       const member = accountEmail && deps.dashboardAccessState.isCloudEmailAllowed(accountEmail);
       if (refusal === "link_required" && !member) return c.redirect(errorRedirect("link_required"));
-      if (refusal) return notOwnerRedirect(c);
+      if (refusal) {
+        if (entry.anyAccount && member) {
+          const signedIn = await signInMember(c, identity, tokens);
+          if (signedIn) return signedIn;
+        }
+        return notOwnerRedirect(c);
+      }
 
       // Vanilla: the token leg also minted the durable instance token. Persist it
       // before issuing the session so an enrolled box never lacks its credential.
@@ -494,9 +530,18 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     accountId: string,
     channel: PendingLogin["channel"],
     mayLink: boolean,
+    mayCreate = true,
   ): Promise<"not_owner" | "link_required" | null> {
     const guardian = await getGuardianAuthState(deps.db);
-    if (!guardian.exists || guardian.accountId === accountId) return null;
+    if (!guardian.exists) {
+      if (mayCreate) return null;
+      log.warn("cloud login refused: only the owner makes the seat of a hosted instance", {
+        channel,
+        accountId,
+      });
+      return "not_owner";
+    }
+    if (guardian.accountId === accountId) return null;
     if (guardian.accountId === null && mayLink) return null;
     // The seat's account beside the refused one lets support tell a stale
     // binding from a real non-owner.
@@ -513,9 +558,69 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
   // owner. A hosted seat with no account (an old release, or provisioning) is
   // repaired by that owner's sign-in.
   function cloudCheckedOwner(redirectUri: string): boolean {
+    return hostedRedirect(redirectUri);
+  }
+
+  /** Whether the code comes back to this box's hosted origin. */
+  function hostedRedirect(redirectUri: string): boolean {
     const slug = resolveInstanceSlug();
     const hosted = slug ? deriveInstanceOrigin(slug) : null;
     return hosted !== null && new URL(redirectUri).origin === hosted;
+  }
+
+  // Whether Rome Cloud lists the any-account scope. Kept for a while per
+  // origin. A failed lookup answers no and is asked again next time, so the
+  // sign-in goes on as it did before the scope existed.
+  const anyAccountListed = new Map<string, { listed: boolean; expiresAt: number }>();
+  async function listsAnyAccountScope(origin: string): Promise<boolean> {
+    const known = anyAccountListed.get(origin);
+    if (known && known.expiresAt > Date.now()) return known.listed;
+    try {
+      const response = await fetchImpl(new URL("/.well-known/openid-configuration", origin), {
+        signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      });
+      if (!response.ok) return false;
+      const meta = (await response.json()) as { scopes_supported?: unknown };
+      const listed =
+        Array.isArray(meta.scopes_supported) && meta.scopes_supported.includes(ANY_ACCOUNT_SCOPE);
+      anyAccountListed.set(origin, { listed, expiresAt: Date.now() + DISCOVERY_TTL_MS });
+      return listed;
+    } catch (err) {
+      log.warn("could not read Rome Cloud's supported scopes", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  }
+
+  const visitorProfiles = new VisitorProfilesRepository(deps.db);
+
+  // Signs in an invited member from the identity this callback already
+  // verified, in place of a second trip to Rome Cloud. This callback is bound
+  // to the browser that chose the account, so the member's session replaces a
+  // guardian session that browser holds. Returns null when Rome Cloud sent
+  // nothing to sign the member in with, and the second trip goes on.
+  async function signInMember(c: Context, identity: CloudIdentity, tokens: TokenResponse) {
+    const email = normalizeVisitorEmail(identity.email);
+    const favorViewerToken =
+      typeof tokens.favor_viewer_token === "string" && tokens.favor_viewer_token.trim()
+        ? tokens.favor_viewer_token
+        : null;
+    if (!email || !favorViewerToken) return null;
+    const avatarUrl = identity.avatarUrl ?? null;
+    await recordVisitorSignIn(deps, visitorProfiles, {
+      accountId: identity.accountId,
+      email,
+      avatarUrl,
+    });
+    issueVisitorSession(c, identity.accountId, email, favorViewerToken, avatarUrl);
+    deleteCookie(c, COOKIE_NAME, {
+      path: "/",
+      secure: shouldSecureCookie(c.req.raw),
+      sameSite: "Lax",
+    });
+    log.info("cloud login signed in a member", { accountId: identity.accountId });
+    return c.redirect(successRedirect());
   }
 
   // A signed-in Rome Cloud account that does not own this box. The login UI has
@@ -575,6 +680,8 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     avatarUrl?: string;
     /** The `name` claim, when Rome Cloud sends one. */
     name?: string;
+    /** Rome Cloud says this account owns the hosted instance the code went to. */
+    romeOwner: boolean;
   }
 
   async function verifyCloudIdentity(
@@ -597,6 +704,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         email: verified.email,
         avatarUrl: verified.picture,
         name: typeof name === "string" && name.trim() ? name.trim() : undefined,
+        romeOwner: verified.payload.rome_owner === true,
       };
     } catch (err) {
       log.warn("id_token verification failed; failing closed", {
