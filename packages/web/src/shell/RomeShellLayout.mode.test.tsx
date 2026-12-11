@@ -356,6 +356,33 @@ describe("desktop locale sync", () => {
     expect(fetched).not.toContain("/api/settings");
   });
 
+  it("moves an automatic zh-CN to zh-TW on a Traditional Chinese system", async () => {
+    rs.spyOn(navigator, "language", "get").mockReturnValue("zh-TW");
+    await i18n.changeLanguage("zh-CN");
+    const setAppLocale = rs.fn(async () => {});
+    rs.stubGlobal("rome", { setAppLocale });
+    settingsResult.data = { guardianLanguage: "zh-CN", guardianLanguageSource: "auto" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(setAppLocale).toHaveBeenCalledExactlyOnceWith(null);
+    expect(i18n.resolvedLanguage).toBe("zh-TW");
+    await waitFor(() => expectLanguageWrite("zh-TW", "auto"));
+  });
+
+  it("keeps a chosen zh-CN on a Traditional Chinese system", async () => {
+    rs.spyOn(navigator, "language", "get").mockReturnValue("zh-TW");
+    await i18n.changeLanguage("en");
+    rs.stubGlobal("rome", { setAppLocale: rs.fn(async () => {}) });
+    settingsResult.data = { guardianLanguage: "zh-CN", guardianLanguageSource: "explicit" };
+    settingsResult.isSuccess = true;
+    openShell("/chat");
+
+    expect(i18n.resolvedLanguage).toBe("zh-CN");
+    await act(async () => {});
+    expect(fetched).not.toContain("/api/settings");
+  });
+
   it("hydrates an explicit account choice over a pre-login choice without writing settings", async () => {
     const setAppLocale = rs.fn(async () => {});
     rs.stubGlobal("rome", { setAppLocale });
@@ -373,7 +400,7 @@ describe("desktop locale sync", () => {
 
   it.each([
     ["ja", "en"],
-    ["zh-Hant", "zh-CN"],
+    ["zh-Hant", "zh-TW"],
   ])("leaves a %s Mac on its OS language with cached browser backfill %s", async (os, language) => {
     await i18n.changeLanguage(language === "en" ? "zh-CN" : "en");
     let locale = os;
@@ -395,13 +422,16 @@ describe("desktop locale sync", () => {
   it.each([
     ["ja-JP", "en", null],
     ["fr-CA", "en", null],
-    ["zh-Hant", "zh-CN", null],
+    ["zh-Hant", "zh-TW", null],
+    ["zh-TW", "zh-TW", null],
     ["en-US", "en", null],
     ["zh-Hans", "zh-CN", null],
     ["en-US", "zh-CN", "zh-CN"],
     ["ja-JP", "zh-CN", "zh-CN"],
     ["zh-Hans", "en", "en"],
     ["zh-Hant", "en", "en"],
+    ["zh-Hant", "zh-CN", "zh-CN"],
+    ["zh-Hans", "zh-TW", "zh-TW"],
   ] as const)("syncs a source-less language %s / %s using the primary browser language", async (browser, language, desktop) => {
     rs.spyOn(navigator, "language", "get").mockReturnValue(browser);
     rs.spyOn(navigator, "languages", "get").mockReturnValue([

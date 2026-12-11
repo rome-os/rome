@@ -1,0 +1,990 @@
+{
+  "senderOnBehalf": "由{{name}}代發",
+  "senderAutomated": "自動傳送",
+  "senderAutomation": "自動化",
+  "markdown": {
+    "code": "程式碼",
+    "mermaid": "Mermaid 圖表",
+    "imageNotAvailable": "圖片無法顯示"
+  },
+  "title": "Rome",
+  "concierge": {
+    "typing": "正在輸入",
+    "newMessages": "以下為新訊息",
+    "newMessagesPill_one": "{{label}} 則新訊息",
+    "newMessagesPill_other": "{{label}} 則新訊息",
+    "newMessagesMissing": "找不到新訊息的起點",
+    "taskChat": "任務對話",
+    "taskStatus": {
+      "running": "進行中",
+      "waiting": "等你處理",
+      "failed": "出錯停止了",
+      "idle": "已完成",
+      "later": "稍後"
+    },
+    "openForwardedChat": "開啟任務對話：{{title}}",
+    "showFullText": "展開全文",
+    "showLess": "收起",
+    "connect": {
+      "action": "連線",
+      "connecting": "連線中…",
+      "connected": "已連線",
+      "retry": "重試",
+      "settings": "設定",
+      "notConnected": "尚未連線",
+      "unavailable": "無法在此連線",
+      "blocked": "彈出視窗被攔截",
+      "checkFailed": "無法檢查連線狀態"
+    },
+    "ask": {
+      "expired": "已過期：一天內沒有回應",
+      "unavailable": "這個問題或核准請求已無法顯示",
+      "answered": "已回答",
+      "answeredWith": "已回答：{{answer}}",
+      "dismissed": "已忽略",
+      "approved": "已核准",
+      "rejected": "已拒絕",
+      "waitingBelow": "等待回答：見下方卡片",
+      "closed": "已關閉：任務已結束",
+      "turnedDown": "已自動拒絕：一天內沒有回應",
+      "turnedDownStopped": "已自動拒絕：任務已停止",
+      "openToAnswer": "開啟任務對話來回答"
+    },
+    "taskCardAlreadyAnswered": "這張卡片已在別處回覆，任務狀態已重新整理。",
+    "openTaskChat": "開啟",
+    "tasks": {
+      "ended": {
+        "failed": "失敗",
+        "stopped": "已停止",
+        "no_response": "沒回應"
+      },
+      "stop": "停止",
+      "sourceMissing": "找不到原訊息",
+      "findingMessage": "正在尋找訊息…"
+    },
+    "messageDetails": "訊息詳細資訊",
+    "draftFolders": "話題工作目錄",
+    "addWorkingFolder": "新增工作目錄",
+    "composerMenu": "新增檔案或切換模型",
+    "placeholder": "發訊息",
+    "placeholderIn": "在「{{name}}」中發訊息",
+    "activity": {
+      "idle": "空閒",
+      "needsYou": "等你回覆",
+      "working": "正在處理",
+      "tasks": "{{title}}",
+      "tasksMore": "{{title}} +{{count}}",
+      "tool": {
+        "startingTask": "正在開始任務",
+        "messagingTask": "正在給任務對話發訊息",
+        "readingChat": "正在檢視對話",
+        "stoppingTask": "正在停止任務",
+        "updatingTasks": "正在更新任務",
+        "startingTopic": "正在開啟話題對話",
+        "checkingFollows": "正在檢視你的追蹤項目",
+        "searchingWeb": "正在搜尋網頁",
+        "readingPage": "正在閱讀網頁",
+        "tidyingUp": "正在整理上下文"
+      }
+    },
+    "reaction": "表情回應",
+    "status": {
+      "working": "正在處理",
+      "failed": "未完成"
+    },
+    "taskList": {
+      "title": "任務",
+      "close": "關閉任務",
+      "open": "開啟任務",
+      "groups": {
+        "needs_you": "需要你",
+        "active": "進行中",
+        "later": "稍後",
+        "scheduled": "已排程",
+        "ended": "已結束"
+      },
+      "empty": "還沒有任務。",
+      "loading": "正在載入任務",
+      "loadFailed": "任務載入失敗",
+      "showMore": "再顯示 {{count}} 項",
+      "task": {
+        "waitingAnswer": "等你回答",
+        "waitingApproval": "等你核准",
+        "running": "執行中",
+        "checksIn": "{{when}}檢查",
+        "ended": {
+          "done": "已完成",
+          "failed": "失敗",
+          "stopped": "已停止",
+          "no_response": "無回應"
+        },
+        "active": "進行中"
+      },
+      "schedule": {
+        "daily": "每天 {{time}}",
+        "days": "{{days}} {{time}}",
+        "once": "{{date}} {{time}}",
+        "event": "收到 {{event}} 時",
+        "manual": "僅手動執行",
+        "other": "依排程"
+      },
+      "check": {
+        "waiting": "等待 {{what}}"
+      },
+      "follow": {
+        "digest": "每天 {{times}} 彙總",
+        "unavailable": "不可用",
+        "off": "已關閉",
+        "next": "下次 {{when}}"
+      },
+      "routine": {
+        "paused": "已暫停",
+        "lastFailed": "上次執行失敗",
+        "fromTask": "來自 {{title}}"
+      },
+      "actions": {
+        "more": "「{{title}}」的更多操作",
+        "stop": "停止",
+        "markDone": "標記完成",
+        "markDoneTask": "將「{{title}}」標記完成",
+        "cancel": "取消",
+        "unfollow": "取消追蹤",
+        "pause": "暫停",
+        "resume": "恢復",
+        "delete": "刪除"
+      },
+      "failed": {
+        "stop": "停止任務失敗",
+        "markDone": "標記完成失敗",
+        "cancel": "取消提醒失敗",
+        "unfollow": "取消追蹤失敗",
+        "pause": "暫停排程任務失敗",
+        "resume": "恢復排程任務失敗",
+        "delete": "刪除排程任務失敗"
+      },
+      "endedAt": "結束於 {{when}}",
+      "needsYouDot": "有任務需要你",
+      "pending": {
+        "stopping": "正在停止…",
+        "finishing": "正在標記完成…",
+        "cancelling": "正在取消…",
+        "unfollowing": "正在取消追蹤…",
+        "pausing": "正在暫停…",
+        "resuming": "正在恢復…",
+        "deleting": "正在刪除…"
+      },
+      "deleteRoutine": {
+        "title": "刪除「{{name}}」？",
+        "description": "它將不再執行並被移除，無法撤銷。"
+      },
+      "unfollowConfirm": {
+        "title": "取消追蹤 {{target}}？",
+        "description": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+      }
+    },
+    "menu": {
+      "tasks": "任務",
+      "outputs": "產出",
+      "needsYouDot": "有任務需要你"
+    }
+  },
+  "reply": {
+    "action": "回覆",
+    "dismiss": "取消回覆",
+    "jump": "跳到原訊息",
+    "closeChain": "關閉回覆串",
+    "loadingChain": "正在載入回覆串",
+    "loadFailed": "無法載入回覆串",
+    "retry": "重試",
+    "chipPrefix": "回覆："
+  },
+  "pin": {
+    "action": "置頂",
+    "remove": "取消置頂",
+    "label": "置頂訊息",
+    "position": "{{index}}/{{count}}",
+    "next": "下一則置頂訊息",
+    "jump": "定位到原訊息"
+  },
+  "comment": {
+    "askRome": "Ask Rome",
+    "placeholder": "問問 Rome…",
+    "note": "評論",
+    "add": "新增",
+    "save": "儲存",
+    "edit": "編輯評論",
+    "remove": "刪除評論",
+    "preview": "評論：{{note}}",
+    "noNote": "沒寫評論，只有引用",
+    "tooManyQuotes": "一則評論最多引用 {{max}} 則訊息。",
+    "tooManyComments": "一則訊息最多帶 {{max}} 則評論，先傳送這些吧。",
+    "close": "關閉",
+    "cancel": "取消"
+  },
+  "senderGuardian": "守護者",
+  "inputState": {
+    "queued": "等待加入對話",
+    "submitted": "正在傳送給 Agent",
+    "accepted": "Agent 已接收，等待納入上下文",
+    "unknown": "未確認送達，未自動重發",
+    "cancelled": "已取消",
+    "failed": "未送達"
+  },
+  "documentTitle": "{{guardian}} 與 {{agent}} | Rome",
+  "sidebar": {
+    "newChat": "新對話",
+    "loading": "載入中…",
+    "noSessions": "還沒有對話",
+    "openSidebar": "開啟側邊欄"
+  },
+  "navbar": {
+    "sessionModel": "對話模型：{{model}}",
+    "sessionModelWithEffort": "對話模型：{{model}}，推理強度：{{effort}}",
+    "more": "更多操作",
+    "archive": "封存對話",
+    "unarchive": "取消封存",
+    "delete": "刪除對話",
+    "deleteConfirm": "永久刪除該對話？此操作無法撤銷。"
+  },
+  "archived": {
+    "readOnly": "該對話已封存，為唯讀狀態。",
+    "unarchive": "取消封存"
+  },
+  "share": {
+    "title": "分享對話",
+    "loading": "載入中…",
+    "createError": "無法建立連結。",
+    "selectedCount_one": "已選擇 {{count}} 則訊息",
+    "selectedCount_other": "已選擇 {{count}} 則訊息",
+    "createTitle": "建立分享連結",
+    "includeLabel": "包含在連結中",
+    "appDesc": "對訪客保持可互動。該應用程式必須設為公開。",
+    "projectsTitle": "專案工作區",
+    "projectsDesc": "所連結專案中的所有檔案與設定。",
+    "projectsDangerLead": "暴露此專案的所有檔案",
+    "projectsDangerBody": "任何拿到連結的人都可讀。",
+    "copy": "複製",
+    "copied": "已複製",
+    "open": "在新分頁開啟",
+    "existingHeading": "有效連結",
+    "revoke": "撤銷",
+    "cancel": "取消",
+    "create": "建立連結",
+    "creating": "建立中…",
+    "tagline": "專業的個人助手",
+    "unavailableTitle": "該分享對話不可用",
+    "unavailableBody": "連結可能已被撤銷或失效。"
+  },
+  "timeline": {
+    "label": "提問時間線"
+  },
+  "jumpToWaitingCard": "待你處理：跳轉到待處理卡片",
+  "waitingCard": "待你處理",
+  "jumpToLatest": "回到最新訊息",
+  "roles": {
+    "agent": "Rome"
+  },
+  "message": {
+    "copy": "複製訊息",
+    "copied": "已複製",
+    "share": "分享",
+    "feedback": {
+      "thumbsUp": "標記為有幫助",
+      "thumbsDown": "標記為無幫助",
+      "commentPlaceholder": "可選：哪裡有問題，或哪裡做得好？",
+      "submit": "傳送回饋",
+      "submitting": "提交中…",
+      "submitFailed": "提交失敗",
+      "recorded": "回饋已記錄"
+    },
+    "branch": {
+      "open": "從此回覆分叉出新對話",
+      "title": "分叉為新對話",
+      "description": "繼續追問，同時不改變目前聊天。",
+      "suggestionsLabel": "推薦提示詞",
+      "suggestions": {
+        "mermaid": "用 Mermaid 圖表呈現",
+        "simplify": "用更簡單的方式解釋",
+        "example": "給我一個具體範例"
+      },
+      "promptPlaceholder": "針對這則回覆提問…",
+      "submit": "分叉對話",
+      "submitting": "正在分叉…",
+      "submitFailed": "無法分叉對話",
+      "notBranchable": "無法從這則回覆分叉對話。傳送一則追問，再從新的回覆分叉即可。"
+    }
+  },
+  "blocks": {
+    "thinking": "思考中...",
+    "usingTool": "正在使用 {{tool}}",
+    "resultFromTool": "{{tool}} 的結果",
+    "resultFromAction": "結果:{{action}}",
+    "agentSession": "{{agent}} 工作階段",
+    "sessionFallback": "工作階段",
+    "session": "工作階段",
+    "romeSession": "Rome 工作階段",
+    "systemPrompt": "系統提示",
+    "userPrompt": "使用者提示",
+    "emptyPrompt": "(空)",
+    "emptyList": "(空清單)",
+    "emptyObject": "(空物件)",
+    "agentRunFailed": "代理執行失敗",
+    "showMore": "展開",
+    "showLess": "收起",
+    "input": "輸入",
+    "output": "輸出",
+    "resultUnknown": "結果未知",
+    "resultUnknownHint": "未收到執行結果；工具可能已在本輪結束前產生修改。",
+    "itemCount_one": "{{count}} 項",
+    "itemCount_other": "{{count}} 項",
+    "keyCount_one": "{{count}} 個欄位",
+    "keyCount_other": "{{count}} 個欄位"
+  },
+  "errors": {
+    "providerAuthRevoked": {
+      "title": "重新連線 {{provider}}",
+      "description": "你的 {{provider}} 登入已過期或被撤銷。重新連線後再傳送一次訊息。",
+      "action": "重新連線"
+    },
+    "providerNotLoggedIn": {
+      "title": "{{provider}} 尚未登入",
+      "description": "登入後再傳送一次訊息。",
+      "action": "前往登入"
+    },
+    "providerQuotaExhausted": {
+      "title": "{{provider}} 使用額度已耗盡",
+      "description": "請檢視使用情況，或選擇其他可用模型。"
+    },
+    "allProvidersQuotaExhausted": {
+      "title": "所有已連線的 AI Provider 使用額度均已耗盡",
+      "description": "請登入其他帳號，或等待使用額度重設。"
+    },
+    "modelUnavailable": {
+      "title": "目前模型不可用",
+      "description": "請在 AI Tools 中檢查模型權限，或選擇其他模型。"
+    },
+    "noProvider": {
+      "title": "沒有可用的 AI Provider",
+      "description": "請連線 AI Tool，或檢查目前登入和額度狀態。"
+    },
+    "creditsUsedUp": {
+      "title": "Rome 額度已用完",
+      "description": "連線 ChatGPT 或 Claude，或選擇已連線服務的模型。",
+      "action": "連線 AI"
+    },
+    "openAiTools": "開啟 AI Tools"
+  },
+  "usage": {
+    "title": "用量",
+    "includeSubagents": "包含子代理",
+    "includedSubagents": "已包含 {{count}} 次子代理執行",
+    "totalTokens": "Token 總量",
+    "modelCount": "{{count}} 個模型",
+    "modelUsage": "按模型",
+    "model": "模型",
+    "mainModel": "主模型",
+    "subagentModel": "子代理模型",
+    "runCount": "{{count}} 次執行",
+    "tokens": "Tokens",
+    "cost": "費用",
+    "contextUsage": "上下文視窗用量",
+    "cacheRead": "快取讀取:{{value}}",
+    "cacheWrite": "快取寫入:{{value}}",
+    "input": "輸入:{{value}}",
+    "output": "輸出:{{value}}",
+    "context": "上下文:{{used}}",
+    "contextWithWindow": "上下文:{{used}} / {{window}}",
+    "apiCost": "API 費用:{{cost}}",
+    "apiCostLabel": "API 費用",
+    "costUnknown": "未知",
+    "labels": {
+      "cacheRead": "快取讀取",
+      "cacheWrite": "快取寫入",
+      "input": "輸入",
+      "output": "輸出",
+      "reasoning": "推理",
+      "context": "上下文",
+      "mainContext": "主代理上下文"
+    },
+    "reasoningHint": "已計入輸出。部分供應商報告的是估算值；合計只包含報告了該數值的執行。"
+  },
+  "approvals": {
+    "headerPending": "需要守護者核准",
+    "headerResolved": "守護者核准",
+    "fallbackActionName": "操作",
+    "status": {
+      "pending": "等待核准",
+      "approved": "已核准",
+      "executing": "執行中…",
+      "executed": "已核准並完成",
+      "rejected": "已拒絕",
+      "failed": "執行失敗"
+    },
+    "secretAccess": {
+      "allow": "允許 {{minutes}} 分鐘",
+      "separator": "、",
+      "duration": "{{minutes}} 分鐘",
+      "allowed": "已允許 {{name}} · {{minutes}} 分鐘",
+      "rejected": "已拒絕 {{name}}"
+    },
+    "actions": {
+      "approve": "核准",
+      "approving": "核准中…",
+      "reject": "拒絕",
+      "rejecting": "拒絕中…"
+    },
+    "footer": {
+      "approvedRunning": "已核准 — 正在執行操作…",
+      "executedSuccess": "✓ 操作已批准並成功執行。",
+      "rejectedNotice": "操作已被守護者拒絕。"
+    },
+    "preview": {
+      "sensitiveTo": "傳送至",
+      "sensitiveOn": "透過"
+    },
+    "errors": {
+      "approveFallback": "核准失敗",
+      "rejectFallback": "拒絕失敗",
+      "approveStatus": "核准失敗({{status}})",
+      "rejectStatus": "拒絕失敗({{status}})"
+    },
+    "connectionAccess": {
+      "title": "允許 {{appName}} 存取 {{connectionLabel}}",
+      "readCount": "{{count}} 項讀取權限",
+      "writeCount": "{{count}} 項寫入權限",
+      "writeApprovalNote": "寫入操作每次仍會先請你確認",
+      "showDetails": "檢視 {{count}} 項權限明細",
+      "hideDetails": "收起權限明細",
+      "readBadge": "唯讀",
+      "writeBadge": "寫入 · 需確認",
+      "allow": "授權存取",
+      "allowed": "已授權 {{appName}} 存取 {{connectionLabel}}",
+      "rejected": "已拒絕 {{appName}} 存取 {{connectionLabel}}"
+    }
+  },
+  "composer": {
+    "placeholderDefault": "今天我能幫你做點什麼?",
+    "lockedByCard": "請先回答上方的卡片，再繼續。",
+    "placeholderInThread": "在回覆串中傳送訊息",
+    "placeholderWithUploads": "新增訊息或直接傳送已上傳的檔案...",
+    "hints": {
+      "skill": "輸入 / 使用技能",
+      "agent": "輸入 @ 選擇 agent",
+      "project": "在下方選擇專案，讓 agent 在裡面工作",
+      "attach": "貼上或拖入檔案即可附上",
+      "newline": "Shift+Enter 換行",
+      "search": "{{shortcut}} 搜尋對話",
+      "sendWhileWorking": "agent 工作時也可以繼續發訊息"
+    },
+    "uploadFiles": "上傳檔案",
+    "dropFiles": "拖放檔案以上傳",
+    "removeFile": "移除 {{name}}",
+    "zoomIn": "放大",
+    "zoomOut": "縮小",
+    "resetZoom": "重設",
+    "zoomLevel": "縮放",
+    "previewImage": "預覽",
+    "playVideo": "播放",
+    "closeImagePreview": "關閉",
+    "downloadImage": "下載",
+    "previousImage": "上一張",
+    "nextImage": "下一張",
+    "imageCounter": "{{current}} / {{total}}",
+    "filePill": "#檔案 {{index}}",
+    "uploadProgressFor": "{{name}} 的上傳進度",
+    "viewOriginal": "檢視原圖（{{size}} MB）",
+    "uploadsTooLarge": "這些檔案加起來超過 {{limit}} MB，一則訊息最多只能帶這麼多。去掉一些再傳送。",
+    "cancelUpload": "取消",
+    "send": "傳送",
+    "sendTitle": "傳送",
+    "sendWhileRunningTitle": "在 Agent 執行中傳送訊息",
+    "stopGenerating": "停止生成"
+  },
+  "agentCard": {
+    "usual": "通常 {{range}}",
+    "normal": "正常",
+    "high": "偏高",
+    "low": "偏低"
+  },
+  "questionCard": {
+    "sent": "已傳送",
+    "optional": "可選",
+    "addOwn": "新增自己的選項…",
+    "typeOwn": "或輸入自己的答案…",
+    "typeAnswer": "輸入你的答案…",
+    "dismissed": "已跳過",
+    "answered": "已回答",
+    "dismiss": "跳過",
+    "send": "傳送"
+  },
+  "deviceConnectCard": {
+    "connected": "已連線",
+    "notConnected": "未連線",
+    "connect": "連線",
+    "notNow": "暫不",
+    "note": "讓你的 Rome 讀取你允許的資料。"
+  },
+  "locationCard": {
+    "title": "分享你的位置？",
+    "share": "分享",
+    "shared": "已分享位置 · ±{{accuracy}}",
+    "notShared": "未分享",
+    "locating": "正在取得你的位置…",
+    "denied": "此網站的位置權限已關閉。請在瀏覽器中開啟，或點選「暫不」。",
+    "unavailable": "無法取得你的位置。請重試，或點選「暫不」。",
+    "unsupported": "此瀏覽器無法分享位置。請點選「暫不」，並在訊息中說明地點。"
+  },
+  "appComponent": {
+    "dismiss": "跳過",
+    "widgetUnavailable": "無法讀取這張卡片的資料。{{text}}",
+    "widgetOpenLink": "開啟頁面繼續",
+    "widgetUndrawable": "無法顯示這張卡片。{{text}}"
+  },
+  "aiToolsCard": {
+    "title": "連線 Claude 或 ChatGPT",
+    "hint": "我會使用你已有的訂閱來思考。登入其中一個，我就可以開始工作了。",
+    "waiting": "等待登入",
+    "connected": "已連線",
+    "skipped": "暫時跳過",
+    "skip": "暫時跳過",
+    "sendFailed": "沒能傳送出去。",
+    "retry": "重試",
+    "connectedSummary": "已連線 AI",
+    "skippedSummary": "暫時跳過連線 AI",
+    "connectedTitle": "AI 已連線",
+    "checking": "正在檢查你的 AI 連線…",
+    "credits": {
+      "title": "使用免費 Rome 額度開始",
+      "hint": "你的帳號有 {{amount}} 的 Rome 額度，我現在就可以開始。你也可以隨時登入 Claude 或 ChatGPT，改用自己的訂閱。",
+      "continue": "使用額度繼續",
+      "summary": "使用 Rome 額度繼續",
+      "usingTitle": "正在使用 Rome 額度",
+      "using": "Rome 額度使用中",
+      "ready": "Rome 額度可用"
+    }
+  },
+  "modelSwitch": {
+    "quota": "{{from}} 額度已用完，已切換到 {{to}}",
+    "login": "{{from}} 登入失敗，已切換到 {{to}}",
+    "temporary": "{{from}} 暫時無法使用，已切換到 {{to}}",
+    "model_limit": "已換成 {{toModel}}，{{fromModel}} 暫時用不了",
+    "notice": "已切換到 {{model}}"
+  },
+  "modelSelector": {
+    "label": "模型",
+    "saveFailed": "儲存模型選擇失敗。",
+    "searchPlaceholder": "搜尋模型…",
+    "clearSearch": "清除搜尋",
+    "showAll": "顯示全部 {{count}} 個模型",
+    "noMatches": "沒有符合條件的模型。",
+    "options": {
+      "auto": "自動",
+      "autoFollowsDefault": "自動（預設供應商）"
+    }
+  },
+  "reasoningEffort": {
+    "label": "推理強度",
+    "saveFailed": "儲存推理強度失敗。",
+    "options": {
+      "fast": "快速",
+      "think": "思考",
+      "ultrathink": "深度思考"
+    }
+  },
+  "agentMention": {
+    "menuTitle": "選擇要對話的 agent",
+    "placeholder": "搜尋 agent…",
+    "loading": "正在載入 agent…",
+    "loadFailed": "載入 agent 失敗。",
+    "empty": "沒有可用的 agent。",
+    "noMatch": "沒有符合條件的 agent。",
+    "pickApp": "請先選擇左側的 app。",
+    "agentCount_one": "{{count}} 個 agent",
+    "agentCount_other": "{{count}} 個 agent",
+    "remove": "移除 agent",
+    "pinnedTitle": "你正在和 {{agent}} 對話",
+    "draftTitle": "下一則訊息會發給 {{agent}}"
+  },
+  "slashSkill": {
+    "menuTitle": "選擇要使用的技能",
+    "loading": "正在載入技能…",
+    "loadFailed": "載入技能失敗。",
+    "empty": "沒有可用的技能。",
+    "noMatch": "沒有符合條件的技能。",
+    "chipTitle": "本回合將呼叫技能 {{name}}。",
+    "remove": "移除技能",
+    "pickApp": "請先選擇左側的 app。",
+    "skillCount_one": "{{count}} 個技能",
+    "skillCount_other": "{{count}} 個技能"
+  },
+  "project": {
+    "buttonLabel": "專案",
+    "changeProject": "切換專案",
+    "menuTitle": "專案",
+    "defaultPath": "預設路徑:{{path}}",
+    "loading": "正在載入專案...",
+    "selected": "已選擇",
+    "createTitle": "建立專案",
+    "createPlaceholder": "新專案名稱",
+    "createButton": "建立",
+    "connectOnCreate": "建立後與 GitHub 儲存庫同步",
+    "createAction": "建立專案",
+    "searchPlaceholder": "搜尋專案…",
+    "listLabel": "專案清單",
+    "clearSearch": "清除搜尋",
+    "noProjectsFound": "在 {{path}} 中未找到專案。",
+    "noMatches": "沒有符合條件的專案。",
+    "noProjects": "還沒有專案。",
+    "noMatchesQuery": "沒有符合「{{query}}」的專案。",
+    "noProjectSelected": "未選擇專案",
+    "errors": {
+      "nameRequired": "專案名稱不能為空。",
+      "loadFailed": "載入專案失敗。",
+      "updateFailed": "更新專案失敗。",
+      "createFailed": "建立專案失敗。"
+    },
+    "devices": {
+      "listLabel": "資料夾",
+      "searchPlaceholder": "搜尋目前資料夾…",
+      "loading": "正在讀取資料夾…",
+      "empty": "這裡沒有資料夾。",
+      "noMatchesQuery": "沒有符合「{{query}}」的資料夾。",
+      "truncated": "只顯示前 1,000 項。",
+      "up": "上一層",
+      "useFolder": "使用此資料夾",
+      "newFolder": "新增資料夾",
+      "newFolderPlaceholder": "資料夾名稱",
+      "createFolder": "建立",
+      "newFolderErrors": {
+        "already_exists": "這裡已有同名的檔案或資料夾。",
+        "invalid_name": "資料夾名稱不能包含 / 或 \\。",
+        "upgrade_required": "請先在這台裝置上更新 rome-node，才能新增資料夾。",
+        "offline": "裝置離線。",
+        "not_found": "這個資料夾已不存在。",
+        "not_a_directory": "這個路徑不是資料夾。",
+        "permission_denied": "裝置上的使用者無權在這裡新增資料夾。",
+        "unavailable": "無法新增資料夾。"
+      },
+      "thisDevice": "本機",
+      "reasons": {
+        "offline": "離線",
+        "upgrade_required": "需更新 rome-node"
+      },
+      "errors": {
+        "offline": "裝置離線。",
+        "upgrade_required": "請先在這台裝置上更新 rome-node，才能瀏覽資料夾。",
+        "not_found": "這個資料夾已不存在。",
+        "not_a_directory": "這個路徑不是資料夾。",
+        "permission_denied": "裝置上的使用者無權讀取這個資料夾。",
+        "unavailable": "無法讀取這個資料夾。"
+      }
+    },
+    "locations": {
+      "rome": "Rome Cloud",
+      "listLabel": "位置",
+      "searchPlaceholder": "搜尋 Rome Cloud 和裝置…",
+      "noMatchesQuery": "沒有符合「{{query}}」的結果。",
+      "back": "返回",
+      "loading": "正在載入裝置…"
+    }
+  },
+  "stream": {
+    "errors": {
+      "createChatFallback": "建立對話失敗。",
+      "createChatStatus": "建立對話失敗({{status}})。",
+      "emptyStream": "無法連線至串流：回應串流為空。",
+      "reconnectStatus": "重新連線至串流失敗（{{status}}）。",
+      "sendStatus": "傳送訊息失敗({{status}})。",
+      "sendInvalidResponse": "傳送訊息失敗：回應無效。",
+      "sendFallback": "傳送訊息失敗。",
+      "stopFallback": "停止生成失敗。",
+      "stopStatus": "停止失敗({{status}})。",
+      "reconnecting": "暫時連不上 Rome，正在重新連線…",
+      "unreachable": "暫時連不上 Rome，稍後再試。",
+      "updating": "正在升級，稍後再試。",
+      "updatingReconnecting": "正在更新，正在重新連線…"
+    }
+  },
+  "empty": {
+    "greeting": "你好 {{name}},",
+    "greetingFallback": "歡迎,",
+    "headline": "我們從哪裡開始?",
+    "mainHeadline": "今天要做點什麼?",
+    "topicHeadline": "這個話題聊什麼?",
+    "pinnedChats": "置頂對話",
+    "romeNews": "Rome 動態",
+    "startWithPrompt": "試試這些提示"
+  },
+  "starters": {
+    "buildGame": {
+      "label": "做一個遊戲",
+      "prompt": "做一個簡單易懂的雙人策略遊戲應用程式，每局能在幾分鐘內完成。"
+    },
+    "designWorkflow": {
+      "label": "設計一個工作流程",
+      "prompt": "尋找在 AI 基礎設施領域創業的早期創辦人。從 GitHub（近期有活動且星號數快速成長的儲存庫）、X（創辦人分享的開發動態）和 LinkedIn 蒐集資訊。每週追蹤新的動態，建立一個專業的儀表板應用程式，讓我一眼就能掌握重點。針對有潛力的創辦人，以我的名義草擬一封親切的聯繫電子郵件。"
+    },
+    "morningBrief": {
+      "label": "早間簡報",
+      "prompt": "建立一個有前端介面的晨間簡報應用程式，讀取我過去 24 小時的 Gmail 電子郵件和即將到來的 Google Calendar 活動。每天上午 8:00 更新儀表板，顯示最新的優先事項、緊急電子郵件、重要會議、截止日期和建議的後續行動。找出最需要我留意的事項，並在每天更新後透過 Telegram 傳送簡短摘要給我。"
+    }
+  },
+  "automatedInput": {
+    "named": "{{kind}} · {{name}}",
+    "kinds": {
+      "routine": "排程任務",
+      "app": "應用程式",
+      "agent": "Agent",
+      "automation": "自動化",
+      "following": "追蹤",
+      "digest": "追蹤 · 摘要",
+      "check": "檢查"
+    }
+  },
+  "routineCard": {
+    "details": "詳細資訊",
+    "turnOn": "開啟",
+    "turningOn": "正在開啟…",
+    "turningOnLabel": "正在開啟排程任務",
+    "createFailed": "開啟失敗（{{status}}）。",
+    "on": "已啟用",
+    "paused": "已暫停",
+    "saving": "正在儲存",
+    "running": "正在執行…",
+    "more": "更多",
+    "pause": "暫停",
+    "resume": "恢復",
+    "runNow": "立即執行",
+    "delete": "刪除",
+    "deleting": "正在刪除",
+    "deleteConfirm": "刪除此排程任務？",
+    "cancel": "取消",
+    "then": "然後",
+    "channel": "管道",
+    "sendMessage": "傳送訊息",
+    "action": "動作"
+  },
+  "voiceConversation": {
+    "start": "語音對話",
+    "mute": "靜音",
+    "unmute": "取消靜音",
+    "end": "結束語音對話",
+    "state": {
+      "listening": "在聽",
+      "thinking": "在想",
+      "speaking": "在說",
+      "muted": "已靜音"
+    },
+    "inProgress": "語音對話進行中",
+    "back": "返回",
+    "returnTo": "回到語音對話",
+    "asking": "允許使用麥克風，就能和 Rome 語音對話",
+    "stopped": {
+      "unavailable": "現在用不了語音對話",
+      "listening-failed": "Rome 聽不到，語音對話已結束",
+      "speaking-failed": "Rome 說不出來，語音對話已結束",
+      "chat-refused": "這個聊天不能語音對話",
+      "time-limit": "語音對話到了時間上限，已結束",
+      "bad-request": "出錯了，語音對話已結束",
+      "microphone-blocked": "麥克風被停用了，請在瀏覽器的網站設定裡允許",
+      "microphone-missing": "沒有找到麥克風",
+      "microphone-failed": "麥克風沒能開啟",
+      "connection-lost": "和 Rome 的連線斷了，語音對話已結束"
+    }
+  },
+  "voiceInput": {
+    "start": "開始語音輸入",
+    "stop": "停止語音輸入",
+    "finishing": "正在完成語音輸入",
+    "whyMicrophone": "Rome 使用麥克風將你的語音轉成文字",
+    "stopped": {
+      "provider-unavailable": "語音轉文字服務不可用，已停止收聽",
+      "provider-refused": "語音轉文字服務拒絕了請求，已停止收聽",
+      "bad-request": "出錯，已停止收聽",
+      "microphone-blocked": "麥克風被阻止，請在瀏覽器的網站設定中允許",
+      "microphone-missing": "未找到麥克風",
+      "connection-lost": "與 Rome 的連線已中斷，已停止收聽",
+      "microphone-failed": "麥克風無法啟動，已停止收聽",
+      "time-limit": "已達 10 分鐘，已停止收聽",
+      "service-refused": "Rome Cloud 拒絕了語音輸入（{{code}}），已停止收聽",
+      "service-unavailable": "無法連線 Rome Cloud，已停止收聽",
+      "service-signed-out": "Rome Cloud 不接受此 Rome 的登入，請重新登入 Rome Cloud，已停止收聽",
+      "left-chat": "離開此聊天時已停止收聽",
+      "page-reloaded": "頁面重新載入時已停止收聽",
+      "no-speech": "30 秒未偵測到語音，已停止收聽"
+    },
+    "romeCloud": {
+      "voice_input_rate_limited": "最近一分鐘語音輸入次數過多，請稍後再試",
+      "voice_input_not_configured": "Rome Cloud 尚未開通語音輸入，已停止收聽",
+      "provider_unavailable": "Rome Cloud 的語音轉文字服務暫不可用，已停止收聽",
+      "insufficient_credits": "Rome 額度不足，無法使用語音輸入，已停止收聽"
+    }
+  },
+  "providerFailure": {
+    "quota": "{{provider}} 用量已到上限，重設後可以繼續。",
+    "quotaUntil": "{{provider}} 用量已到上限，{{date}} {{time}} 之後 Rome 會接著做。",
+    "quotaUntilToday": "{{provider}} 用量已到上限，{{time}} 之後 Rome 會接著做。",
+    "quotaUntilTomorrow": "{{provider}} 用量已到上限，明天 {{time}} 之後 Rome 會接著做。",
+    "temporary": "{{provider}} 暫時用不了。",
+    "login": "{{provider}} 需要重新登入",
+    "removed": "{{provider}} 未登入",
+    "creditsUsedUp": "Rome 額度用完了",
+    "spendCap": "{{provider}} 已達到消費上限",
+    "account": "{{provider}} 的帳號目前無法執行",
+    "modelUnavailable": "{{model}} 用不了了",
+    "reasonQuota": "{{provider}} 額度用完了",
+    "reasonTemporary": "{{provider}} 暫時用不了",
+    "status": {
+      "pausedToday": "已暫停 · {{time}} 之後繼續",
+      "pausedTomorrow": "已暫停 · 明天 {{time}} 之後繼續",
+      "pausedOn": "已暫停 · {{date}} {{time}} 之後繼續",
+      "needsYou": "需要處理",
+      "modelUnavailable": "模型不可用",
+      "paused": "已暫停",
+      "pausedUntilToday": "已暫停，到 {{time}}",
+      "pausedUntilTomorrow": "已暫停，到明天 {{time}}",
+      "pausedUntilOn": "已暫停，到 {{date}} {{time}}"
+    },
+    "logIn": "登入",
+    "switchTo": "切換到 {{target}}",
+    "useCredits": "改用 Rome 額度",
+    "alsoMakeDefault": "同時設為預設",
+    "details": "詳細資訊",
+    "switchFailed": "未能切換",
+    "switched": "已切換到 {{target}}",
+    "switchedContinued": "已切換到 {{target}}，已繼續",
+    "recovered": "已恢復",
+    "recoveredContinued": "已恢復，已繼續",
+    "confirm": {
+      "title": "切換到 {{provider}}？",
+      "body": "這個對話改用 {{provider}} 繼續，停下的那一輪會接著跑。",
+      "bodyCredits": "所有對話都改用 Rome credits（剩餘 {{balance}}），停下的那一輪會接著跑。",
+      "thisChatOnlyHelp": "只切換這個對話，其他對話保持不變。",
+      "moveExisting": "已有聊天也一起切過去",
+      "moveExistingHelp": "其他對話會在下一次回覆時切到 {{provider}}。",
+      "switch": "切換",
+      "cancel": "取消",
+      "bodyCreditsAll": "所有對話都改用 Rome credits，停下的那一輪會接著跑。"
+    },
+    "continue": "繼續",
+    "quotaPausedUntil": "{{provider}} 用量已到上限，{{date}} {{time}} 之後可以繼續。",
+    "quotaPausedUntilToday": "{{provider}} 用量已到上限，{{time}} 之後可以繼續。",
+    "quotaPausedUntilTomorrow": "{{provider}} 用量已到上限，明天 {{time}} 之後可以繼續。",
+    "retry": "重試"
+  },
+  "providerOutage": {
+    "waiting_one": "{{count}} 個任務在等待",
+    "waiting_other": "{{count}} 個任務在等待"
+  },
+  "outputs": {
+    "title": "產出",
+    "close": "關閉產出",
+    "loading": "正在載入產出",
+    "loadFailed": "無法載入產出",
+    "emptyTitle": "還沒有產出",
+    "emptyDescription": "Agent 在這個聊天裡寫入或展示的檔案會出現在這裡。",
+    "written": "寫入",
+    "shown": "展示",
+    "from": "來自 {{name}}",
+    "missing": "已移動或刪除",
+    "download": "下載",
+    "noPreview": "這個檔案沒有預覽。",
+    "openInNewTab": "在新分頁開啟",
+    "unavailable": "這個檔案無法在這裡開啟。",
+    "previewFailed": "無法載入檔案",
+    "truncated": "只顯示前 {{count}} 個字元。",
+    "back": "返回產出",
+    "edit": "編輯",
+    "doneEditing": "完成",
+    "filterLabel": "顯示",
+    "today": "今天",
+    "earlier": "更早",
+    "filters": {
+      "all": "全部",
+      "files": "檔案",
+      "media": "媒體"
+    },
+    "filterEmpty": {
+      "files": "還沒有檔案。",
+      "media": "還沒有圖片、影片或音訊。"
+    },
+    "types": {
+      "document": "文件",
+      "spreadsheet": "試算表",
+      "page": "頁面",
+      "image": "圖片",
+      "audio": "音訊",
+      "video": "影片",
+      "code": "程式碼",
+      "file": "檔案"
+    },
+    "indexing": "還在尋找較早的檔案。"
+  },
+  "memoryFile": {
+    "openPage": "在記憶頁開啟",
+    "close": "關閉記憶"
+  },
+  "chatHeader": {
+    "menu": "聊天選單",
+    "project": "專案 · {{name}}",
+    "lastModel": "上次回答：{{model}}"
+  },
+  "taskLink": {
+    "status": {
+      "needs_you": "需要你",
+      "active": "進行中",
+      "later": "稍後",
+      "done": "已完成",
+      "failed": "失敗",
+      "stopped": "已停止",
+      "no_response": "無回應"
+    },
+    "label": "{{name}},{{status}}",
+    "untitled": "任務",
+    "mainChat": "主對話",
+    "backTo": "返回{{name}}"
+  },
+  "pinnedHint": {
+    "kept": "在 {{provider}} 上",
+    "owner": "你選了 {{model}}",
+    "backToDefault": "改回預設",
+    "romeCredits": "Rome 額度",
+    "failed": "沒能改回，請重試。",
+    "confirm": {
+      "title": "改回預設？",
+      "bodyKept": "這個聊天從下一次回覆起，從 {{from}} 改用你的預設 {{to}}。",
+      "bodyOwner": "這個聊天從下一次回覆起不再用 {{model}}，改用你的預設 {{to}}。",
+      "bodyNoDefault": "這個聊天從下一次回覆起改用你的預設。",
+      "cancel": "取消"
+    }
+  },
+  "chatSettings": {
+    "title": "話題設定",
+    "name": "名稱",
+    "folders": "工作目錄",
+    "noFolders": "還沒有工作目錄。",
+    "addFolder": "新增目錄",
+    "remove": "移除 {{folder}}",
+    "onDevice": "{{folder}} · {{device}}",
+    "pathOnDevice": "{{device}} 上的 {{path}}",
+    "save": "儲存",
+    "cancel": "取消",
+    "changedMeanwhile": "設定在你編輯時被改過了。請檢查後再儲存。",
+    "loadFailed": "無法載入設定。",
+    "nameRequired": "請輸入名稱。",
+    "mainTitle": "設定",
+    "instructions": "指令",
+    "ownerOnly": "只有這個對話的主人能改這些。",
+    "notes": "你的指令",
+    "notesPlaceholder": "改程式碼前先和我確認。",
+    "notesTooLong": "請控制在 {{max}} 字以內。",
+    "decisions": "記下的決定",
+    "noDecisions": "你在這個對話裡交給 Rome 決定的事會顯示在這裡。",
+    "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
+    "decisionSource": "“{{source}}” · {{date}}",
+    "removeDecision": "刪除“{{decision}}”"
+  },
+  "appChat": {
+    "newChat": "與 {{name}} 新增對話"
+  }
+}

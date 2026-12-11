@@ -206,6 +206,7 @@ describe("ConciergePush", () => {
   it("pushes a fixed line in the dashboard's language, English by default", async () => {
     for (const [language, line] of [
       ["zh-CN", "有个任务有了新进展"],
+      ["zh-TW", "有個任務有了新進展"],
       ["en", "A task has an update"],
       [null, "A task has an update"],
       ["constructor", "A task has an update"],

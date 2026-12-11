@@ -1072,6 +1072,9 @@ importers:
       msw:
         specifier: ^2.15.0
         version: 2.15.0(@types/node@25.2.3)(typescript@5.9.3)
+      opencc-js:
+        specifier: ^1.4.2
+        version: 1.4.2
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1
@@ -10365,6 +10368,9 @@ packages:
         optional: true
       zod:
         optional: true
+
+  opencc-js@1.4.2:
+    resolution: {integrity: sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==}
 
   opener@1.5.2:
     resolution: {integrity: sha512-ur5UIdyw5Y7yEj9wLzhqXiy6GZ3Mwx0yGI+5sMn2r0N0v3cKJvUmFH5yPP+WXh9e0xfyzyJX95D8l088DNFj7A==}
@@ -21642,6 +21648,8 @@ snapshots:
     optionalDependencies:
       ws: 8.21.3(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       zod: 3.25.76
+
+  opencc-js@1.4.2: {}
 
   opener@1.5.2: {}
 

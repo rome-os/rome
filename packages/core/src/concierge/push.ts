@@ -124,6 +124,7 @@ export interface SaidInTurn {
 export const FIXED_LINE: Record<string, string> = {
   en: "A task has an update",
   "zh-CN": "有个任务有了新进展",
+  "zh-TW": "有個任務有了新進展",
 };
 
 /** Who the phone and dashboard holds cover, at one moment. */

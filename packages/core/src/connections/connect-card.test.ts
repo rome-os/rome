@@ -204,6 +204,8 @@ describe("connect_service for a device kind", () => {
       title: "日历",
       summary: "你的 Rome 会读取你的日历。",
     });
+    // A device without Traditional words gives Traditional Chinese its Simplified ones.
+    expect(await props("zh-TW")).toMatchObject({ title: "日历" });
     expect(await props("ja")).toMatchObject({
       title: "Calendar",
       summary: "Your Rome reads your calendars.",

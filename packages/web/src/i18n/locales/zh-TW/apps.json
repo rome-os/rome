@@ -1,0 +1,304 @@
+{
+  "builtinApps": "內建應用程式",
+  "header": {
+    "title": "應用程式",
+    "appStore": "應用程式商店"
+  },
+  "sections": {
+    "my": {
+      "title": "我的應用程式",
+      "newApp": "新增應用程式",
+      "newAppDraft": "幫我建立一個新應用程式，它可以"
+    },
+    "appstore": {
+      "title": "已安裝應用程式",
+      "browse": "應用程式商店",
+      "browseStore": "瀏覽商店"
+    },
+    "builtin": {
+      "title": "內建應用程式"
+    }
+  },
+  "search": {
+    "placeholder": "搜尋應用程式",
+    "ariaLabel": "搜尋應用程式",
+    "toolbarLabel": "篩選應用程式",
+    "clear": "清除搜尋",
+    "resultsCount_one": "{{count}} 個結果",
+    "resultsCount_other": "{{count}} 個結果",
+    "noResults": "沒有符合「{{query}}」的應用程式",
+    "noResultsHint": "換個關鍵字，或前往應用程式商店瀏覽。"
+  },
+  "builtinDescriptions": {
+    "memory": "身分、日誌和 Rome 認識的人",
+    "people": "守護者介紹過的聯絡人",
+    "routines": "定時與週期性的代理任務",
+    "activity": "Rome 最近做了什麼",
+    "desktop": "內嵌瀏覽器介面",
+    "chat": "和你的代理對話"
+  },
+  "installedApps": "已安裝應用程式",
+  "tabs": {
+    "installed": "已安裝",
+    "store": "應用程式商店"
+  },
+  "pageTitle": {
+    "installed": "已安裝應用程式",
+    "store": "應用程式商店"
+  },
+  "status": {
+    "active": "已啟用",
+    "disabled": "已停用",
+    "failed": "失敗"
+  },
+  "phase": {
+    "installed": "已安裝",
+    "installing": "安裝中…",
+    "uninstalling": "解除安裝中…"
+  },
+  "placeholder": {
+    "failed": "啟動失敗",
+    "disabled": "已停用",
+    "noFrontend": "無前端介面"
+  },
+  "toggle": {
+    "disabling": "正在停用...",
+    "enabling": "正在啟用...",
+    "disable": "停用",
+    "enable": "啟用"
+  },
+  "capabilities": {
+    "agents": "代理",
+    "actions": "動作",
+    "skills": "技能",
+    "hooks": "鉤子"
+  },
+  "detail": {
+    "back": "返回應用程式",
+    "notFound": "該應用程式未安裝。",
+    "readme": "README",
+    "manage": "管理",
+    "open": "開啟",
+    "change": "更改",
+    "update": "更新",
+    "updateBanner": "有新版本 v{{version}} 可用。",
+    "enabledTitle": "已啟用",
+    "enabledHint": "關閉後，此應用程式會被隱藏，其代理、動作和鉤子也會停止執行。",
+    "chatHint": "開啟這個應用程式的對話，應用程式在旁邊開啟。",
+    "publishTitle": "釋出到應用程式商店",
+    "publishHint": "將 v{{version}} 釋出到 Rome 應用程式商店。",
+    "publishHintListed": "將 v{{version}} 釋出到 Rome 應用程式商店。商店最新版本：v{{storeVersion}}。",
+    "publishHintUnlisted": "將 v{{version}} 釋出到 Rome 應用程式商店。尚未釋出到商店。",
+    "uninstallHint": "移除應用程式，資料會保留以便日後重灌，但它管理的例行工作會被刪除。",
+    "uninstallPurgeHint": "此應用程式的資料會被永久刪除，無法恢復。"
+  },
+  "installed": {
+    "loading": "正在載入應用程式...",
+    "openLabelAria": "在完整檢視中開啟 {{name}}",
+    "openFullTitle": "開啟完整檢視",
+    "chatWithApp": "與應用程式對話",
+    "openNewTabTitle": "在新分頁中開啟",
+    "openButton": "開啟",
+    "upgradeButton": "升級 → v{{version}}",
+    "upgradeTitle": "將 {{name}} 升級到 v{{version}}",
+    "upgrading": "正在升級...",
+    "settingsTitle": "{{name}} 設定",
+    "settingsAria": "{{name}} 設定",
+    "uninstall": "解除安裝",
+    "uninstallPurge": "解除安裝並清除資料",
+    "installSuccess": "已安裝 {{name}}。",
+    "uninstallSuccess": "已解除安裝 {{name}}，資料已保留以便重灌。",
+    "uninstallPurgeSuccess": "已解除安裝 {{name}} 並清除其資料。",
+    "moreActionsAria": "{{name}} 的更多操作",
+    "moreActionsWithUpdateAria": "{{name}} 的更多操作(可更新至 v{{version}})",
+    "closeActionsAria": "關閉操作",
+    "updateAvailable": "可更新至 v{{version}}",
+    "updateAll": "全部更新",
+    "updateAllUpdating": "正在更新...",
+    "updateAllSuccess_one": "已更新 {{count}} 個應用程式。",
+    "updateAllSuccess_other": "已更新 {{count}} 個應用程式。",
+    "updateAllPartial": "已更新 {{count}} 個應用程式中的 {{updated}} 個，{{failed}} 個失敗。",
+    "openDetailsAria": "檢視 {{name}} 的詳細資訊",
+    "publish": "釋出",
+    "publishing": "正在釋出…",
+    "remix": "Remix…",
+    "remixDialog": {
+      "title": "Remix {{name}}",
+      "description": "為 {{name}} v{{version}} 的副本填寫一個新名稱，接下來可以在聊天中補充修改需求。",
+      "nameLabel": "新應用程式名稱",
+      "invalidName": "請使用 @ray/calendar 這樣的名稱，其中使用者名稱應為小寫。",
+      "confirm": "在聊天中繼續",
+      "cancel": "取消",
+      "prompt": "我想要 remix 已安裝的 {{app}} app 的 {{version}} 版本，新應用程式命名為 {{name}}，新增功能如下：\n\n"
+    },
+    "publishSuccess": "已將 {{name}} v{{version}} 釋出到應用程式商店。",
+    "publishDialog": {
+      "title": "將 {{name}} 釋出到應用程式商店?",
+      "description": "任何人都可以在 Rome 應用程式商店中找到並安裝 v{{version}}。",
+      "confirm": "釋出"
+    },
+    "uninstallDialog": {
+      "title": "解除安裝 {{name}}?",
+      "descriptionKeep": "其資料會保留，以便日後重新安裝。它管理的例行工作會被刪除。",
+      "descriptionPurge": "其資料將被永久刪除，無法恢復。",
+      "confirmKeep": "解除安裝",
+      "confirmPurge": "解除安裝並清除資料"
+    },
+    "togglePublicAria": "切換 {{name}} 的公開存取",
+    "public": "公開",
+    "private": "需要登入",
+    "access": "存取權限",
+    "accessPublic": "允許公開存取",
+    "accessPrivate": "僅限自己存取",
+    "accessDialog": {
+      "title": "{{name}} 的存取權限",
+      "description": "此設定只作用於公開的 Rome URL，不影響你自己的儀表板存取。",
+      "privateTitle": "私有",
+      "privateDescription": "只有你可以開啟此應用程式。",
+      "publicTitle": "公開",
+      "publicDescription": "任何擁有應用程式 URL 的人都可以開啟並使用它。",
+      "cloudEmailTitle": "Rome Cloud 電子郵件清單",
+      "cloudEmailDescription": "訪客需使用 Rome Cloud 登入，且只有你列出的電子郵件可以開啟此應用程式。",
+      "emailLabel": "允許的 Rome Cloud 電子郵件",
+      "emailPlaceholder": "ada@example.com",
+      "emailHelp": "按 Enter 新增電子郵件。貼上清單時會依逗號、空白或換行自動分隔。",
+      "addEmail": "新增",
+      "removeEmail": "移除 {{email}}",
+      "emptyEmails": "請至少新增一個 Rome Cloud 電子郵件。",
+      "invalidEmails": "這些電子郵件格式不正確：{{emails}}",
+      "linkLabel": "分享連結",
+      "copyLink": "複製連結",
+      "linkCopied": "已複製",
+      "linkSaveFirst": "儲存存取權限後再分享此連結。",
+      "cancel": "取消",
+      "done": "完成",
+      "save": "儲存存取權限",
+      "saving": "儲存中..."
+    },
+    "pin": "固定到側邊欄",
+    "unpin": "從側邊欄移除",
+    "pinNoUi": "App 不含 UI",
+    "viewDetails": "檢視詳細資訊",
+    "addToDesktop": "新增到桌面",
+    "addedToDesktop": "{{name}} 已新增到桌面",
+    "addToDesktopFailed": "無法將 {{name}} 新增到桌面",
+    "useWithShareShortcut": "用 ⌥D 開啟",
+    "shareShortcutReady": "在任意應用程式中選取文字，按 {{shortcut}} 即可開啟 {{name}}",
+    "shareShortcutFailed": "無法為 {{name}} 設定快速鍵",
+    "artifactLoadFailed": "載入失敗",
+    "chatWithAgentTitle": "與 {{agent}} 對話",
+    "chatWithAgentAria": "與 {{agent}} 對話",
+    "noCapabilities": "未宣告{{label}}。",
+    "undoDisabled": "{{name}} 已停用。",
+    "undo": "復原",
+    "errors": {
+      "loadFailed": "載入應用程式失敗",
+      "toggleEnableFailed": "啟用 {{name}} 失敗。",
+      "toggleDisableFailed": "停用 {{name}} 失敗。",
+      "appUpdateFailed": "應用程式更新失敗。",
+      "appInstallFailed": "應用程式安裝失敗。",
+      "upgradeFailed": "升級 {{name}} 失敗。",
+      "appUpgradeFailed": "應用程式升級失敗。",
+      "uninstallFailed": "解除安裝 {{name}} 失敗。",
+      "publishFailed": "釋出 {{name}} 失敗。",
+      "appUninstallFailed": "應用程式解除安裝失敗。",
+      "publicAccessLoadFailed": "載入 {{name}} 的公開存取設定失敗。",
+      "publicAccessUpdateFailed": "更新 {{name}} 的公開存取失敗。",
+      "publicAccessFailed": "公開存取更新失敗。"
+    }
+  },
+  "store": {
+    "loading": "正在載入商店清單...",
+    "retry": "重試",
+    "unavailable": "此 Rome 執行個體無法使用應用程式商店。",
+    "empty": "尚無應用程式釋出到 Rome Cloud。",
+    "installCountOne": "{{count}} 次安裝",
+    "installCountOther": "{{count}} 次安裝",
+    "errors": {
+      "loadFailed": "載入商店清單失敗"
+    }
+  },
+  "listing": {
+    "back": "← 返回應用程式商店",
+    "loading": "正在載入詳細資訊...",
+    "retry": "重試",
+    "unavailable": "此 Rome 執行個體無法使用應用程式商店。",
+    "installV": "安裝 v{{version}}",
+    "installedV": "已安裝 v{{version}}",
+    "updateToV": "更新到 v{{version}}",
+    "installing": "正在安裝...",
+    "updatedAt": "更新於 {{date}}",
+    "about": "關於",
+    "homepage": "首頁 ↗",
+    "repository": "程式碼儲存庫 ↗",
+    "versions": "版本",
+    "noLiveVersions": "暫無可用的釋出版本。",
+    "installButton": "安裝",
+    "installed": "已安裝",
+    "revoked": "已撤回",
+    "errors": {
+      "loadFailed": "載入詳細資訊失敗",
+      "installFailed": "安裝應用程式失敗"
+    }
+  },
+  "remixStore": {
+    "prompt": "我想要 remix {{app}} app 的 {{version}} 版本，新增功能如下：\n\n",
+    "title": "Remix 此應用程式？",
+    "description": "建立自己的副本，在聊天中描述修改需求。原應用程式及其資料保持不變。",
+    "installNotice": "傳送聊天訊息後才會開始。Rome 會從此版本建立獨立專案，不會安裝或改動原應用程式。",
+    "confirm": "是，在聊天中繼續",
+    "cancel": "否，取消",
+    "invalidLink": "此 Remix 連結需要有效的應用程式商店 ID 和確切版本號。",
+    "unavailable": "此版本已不可用，或未包含 Remix 所需的原始碼。",
+    "loadFailed": "無法向應用程式商店確認此應用程式，請重試。"
+  },
+  "install": {
+    "loading": "載入應用程式資訊中...",
+    "title": "安裝此應用程式？",
+    "confirm": "安裝 v{{version}}",
+    "installing": "安裝中...",
+    "cancel": "取消",
+    "version": "版本",
+    "size": "大小",
+    "publisher": "釋出者",
+    "checksum": "總和檢查碼",
+    "noLiveVersion": "該應用程式暫無可安裝版本。",
+    "unavailable": "此 Rome 執行個體尚未設定應用程式商店。",
+    "errors": {
+      "loadFailed": "載入應用程式資訊失敗",
+      "installFailed": "安裝應用程式失敗",
+      "notFound": "應用程式商店中未找到該應用程式"
+    },
+    "titleNamed": "安裝 {{name}}？"
+  },
+  "embedded": {
+    "failedTitle": "載入應用程式失敗",
+    "errors": {
+      "loadFailed": "載入應用程式清單失敗"
+    }
+  },
+  "full": {
+    "failedTitle": "載入應用程式失敗",
+    "errors": {
+      "loadFailed": "載入應用程式清單失敗"
+    }
+  },
+  "accessGate": {
+    "title": "{{name}} 需要 Rome Cloud 存取權限",
+    "deniedDescription": "{{email}} 已登入，但不在此應用程式的存取清單中。",
+    "signIn": "使用 Rome Cloud 登入",
+    "signingIn": "正在開啟 Rome Cloud...",
+    "startFailed": "無法啟動 Rome Cloud 登入。",
+    "networkFailed": "啟動 Rome Cloud 登入時出現網路錯誤。"
+  },
+  "appChat": {
+    "placeholder": "給 {{name}} 發訊息",
+    "expand": "給 {{name}} 發訊息",
+    "minimize": "最小化",
+    "newChat": "新對話",
+    "untitled": "未命名",
+    "chats": "對話",
+    "chooseChat": "傳送到 {{name}}",
+    "send": "傳送"
+  }
+}

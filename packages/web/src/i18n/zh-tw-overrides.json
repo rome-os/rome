@@ -1,0 +1,782 @@
+{
+  "activity:trace.archived": {
+    "zhCN": "此轮对话的步骤已归档。",
+    "zhTW": "此回合對話的步驟已封存。"
+  },
+  "activity:trace.drawer.notAvailable": {
+    "zhCN": "追踪暂不可用",
+    "zhTW": "尚無追蹤資料"
+  },
+  "apps:installed.accessDialog.emailHelp": {
+    "zhCN": "按回车添加邮箱。粘贴列表时会按逗号、空格或换行自动拆分。",
+    "zhTW": "按 Enter 新增電子郵件。貼上清單時會依逗號、空白或換行自動分隔。"
+  },
+  "apps:installed.undo": {
+    "zhCN": "撤销",
+    "zhTW": "復原"
+  },
+  "apps:installed.uninstallSuccess": {
+    "zhCN": "已卸载 {{name}},数据已保留以便重装。",
+    "zhTW": "已解除安裝 {{name}}，資料已保留以便重灌。"
+  },
+  "apps:search.noResults": {
+    "zhCN": "没有与“{{query}}”匹配的应用",
+    "zhTW": "沒有符合「{{query}}」的應用程式"
+  },
+  "apps:search.noResultsHint": {
+    "zhCN": "换个关键词,或前往应用商店浏览。",
+    "zhTW": "換個關鍵字，或前往應用程式商店瀏覽。"
+  },
+  "apps:sections.my.newAppDraft": {
+    "zhCN": "帮我创建一个新应用,它可以",
+    "zhTW": "幫我建立一個新應用程式，它可以"
+  },
+  "auth:cloud.errorLinkRequired": {
+    "zhCN": "此 Rome 使用密码登录。请用密码登录。如果 Rome Cloud 仍未连接，请在 设置 › 高级 › 诊断 中点击重新连接。",
+    "zhTW": "此 Rome 使用密碼登入。請用密碼登入。如果 Rome Cloud 仍未連線，請在 設定 › 進階 › 診斷 中點選重新連線。"
+  },
+  "auth:cloud.errorNotOwner": {
+    "zhCN": "此 Rome 属于其他 Rome Cloud 账号。请使用所有者账号登录，或向其 guardian 要一个邀请链接。",
+    "zhTW": "此 Rome 屬於其他 Rome Cloud 帳號。請使用擁有者帳號登入，或向其 guardian 索取邀請連結。"
+  },
+  "auth:visitorDashboard.errorForbiddenAccount": {
+    "zhCN": "你当前登录 Rome Cloud 的账号是 {{email}}。此账号无权访问此 Rome。请换一个账号登录，或向其 guardian 要一个邀请链接。",
+    "zhTW": "你目前登入 Rome Cloud 的帳號是 {{email}}。此帳號無權存取此 Rome。請換一個帳號登入，或向其 guardian 索取邀請連結。"
+  },
+  "chat:approvals.connectionAccess.readCount": {
+    "zhCN": "{{count}} 项只读",
+    "zhTW": "{{count}} 項讀取權限"
+  },
+  "chat:approvals.connectionAccess.writeCount": {
+    "zhCN": "{{count}} 项写入",
+    "zhTW": "{{count}} 項寫入權限"
+  },
+  "chat:approvals.preview.sensitiveOn": {
+    "zhCN": "通过",
+    "zhTW": "透過"
+  },
+  "chat:automatedInput.kinds.digest": {
+    "zhCN": "关注 · 摘要",
+    "zhTW": "追蹤 · 摘要"
+  },
+  "chat:automatedInput.kinds.following": {
+    "zhCN": "关注",
+    "zhTW": "追蹤"
+  },
+  "chat:automatedInput.kinds.routine": {
+    "zhCN": "例程",
+    "zhTW": "排程任務"
+  },
+  "chat:blocks.agentSession": {
+    "zhCN": "{{agent}} 会话",
+    "zhTW": "{{agent}} 工作階段"
+  },
+  "chat:blocks.romeSession": {
+    "zhCN": "Rome 会话",
+    "zhTW": "Rome 工作階段"
+  },
+  "chat:blocks.session": {
+    "zhCN": "会话",
+    "zhTW": "工作階段"
+  },
+  "chat:blocks.sessionFallback": {
+    "zhCN": "会话",
+    "zhTW": "工作階段"
+  },
+  "chat:chatSettings.decisionsFull": {
+    "zhCN": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
+    "zhTW": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。"
+  },
+  "chat:concierge.activity.tool.checkingFollows": {
+    "zhCN": "正在查看你的关注",
+    "zhTW": "正在檢視你的追蹤項目"
+  },
+  "chat:concierge.ask.unavailable": {
+    "zhCN": "这个问题或审批已无法显示",
+    "zhTW": "這個問題或核准請求已無法顯示"
+  },
+  "chat:concierge.taskList.groups.scheduled": {
+    "zhCN": "定时",
+    "zhTW": "已排程"
+  },
+  "chat:concierge.taskList.schedule.other": {
+    "zhCN": "按计划",
+    "zhTW": "依排程"
+  },
+  "chat:concierge.taskList.showMore": {
+    "zhCN": "再显示 {{count}} 条",
+    "zhTW": "再顯示 {{count}} 項"
+  },
+  "chat:concierge.taskList.unfollowConfirm.description": {
+    "zhCN": "它的提醒和汇总将不再发到这里。要重新关注，请让 Concierge 帮你关注。",
+    "zhTW": "它的提醒和彙總將不再傳送到這裡。要重新追蹤，請讓 Concierge 幫你追蹤。"
+  },
+  "chat:concierge.tasks.findingMessage": {
+    "zhCN": "正在查找消息…",
+    "zhTW": "正在尋找訊息…"
+  },
+  "chat:locationCard.denied": {
+    "zhCN": "此网站的位置权限已关闭。请在浏览器中开启，或点按“暂不”。",
+    "zhTW": "此網站的位置權限已關閉。請在瀏覽器中開啟，或點選「暫不」。"
+  },
+  "chat:locationCard.notShared": {
+    "zhCN": "未共享",
+    "zhTW": "未分享"
+  },
+  "chat:locationCard.share": {
+    "zhCN": "共享",
+    "zhTW": "分享"
+  },
+  "chat:locationCard.unavailable": {
+    "zhCN": "无法获取你的位置。请重试，或点按“暂不”。",
+    "zhTW": "無法取得你的位置。請重試，或點選「暫不」。"
+  },
+  "chat:locationCard.unsupported": {
+    "zhCN": "此浏览器无法共享位置。请点按“暂不”，并在消息中说明地点。",
+    "zhTW": "此瀏覽器無法分享位置。請點選「暫不」，並在訊息中說明地點。"
+  },
+  "chat:navbar.sessionModel": {
+    "zhCN": "会话模型：{{model}}",
+    "zhTW": "對話模型：{{model}}"
+  },
+  "chat:navbar.sessionModelWithEffort": {
+    "zhCN": "会话模型：{{model}}，推理强度：{{effort}}",
+    "zhTW": "對話模型：{{model}}，推理強度：{{effort}}"
+  },
+  "chat:outputs.indexing": {
+    "zhCN": "还在查找更早的文件。",
+    "zhTW": "還在尋找較早的檔案。"
+  },
+  "chat:outputs.types.spreadsheet": {
+    "zhCN": "表格",
+    "zhTW": "試算表"
+  },
+  "chat:pin.next": {
+    "zhCN": "下一条置顶",
+    "zhTW": "下一則置頂訊息"
+  },
+  "chat:project.devices.noMatchesQuery": {
+    "zhCN": "没有文件夹匹配 “{{query}}”。",
+    "zhTW": "沒有符合「{{query}}」的資料夾。"
+  },
+  "chat:project.devices.up": {
+    "zhCN": "返回上一级",
+    "zhTW": "上一層"
+  },
+  "chat:project.locations.noMatchesQuery": {
+    "zhCN": "没有匹配 “{{query}}” 的结果。",
+    "zhTW": "沒有符合「{{query}}」的結果。"
+  },
+  "chat:project.noMatchesQuery": {
+    "zhCN": "没有项目匹配 “{{query}}”。",
+    "zhTW": "沒有符合「{{query}}」的專案。"
+  },
+  "chat:routineCard.channel": {
+    "zhCN": "渠道",
+    "zhTW": "管道"
+  },
+  "chat:routineCard.deleteConfirm": {
+    "zhCN": "删除此例程？",
+    "zhTW": "刪除此排程任務？"
+  },
+  "chat:routineCard.turningOnLabel": {
+    "zhCN": "正在开启例程",
+    "zhTW": "正在開啟排程任務"
+  },
+  "chat:sidebar.noSessions": {
+    "zhCN": "暂无会话",
+    "zhTW": "還沒有對話"
+  },
+  "chat:starters.designWorkflow.label": {
+    "zhCN": "设计一个工作流",
+    "zhTW": "設計一個工作流程"
+  },
+  "chat:starters.designWorkflow.prompt": {
+    "zhCN": "查找在 AI 基础设施领域创业的早期阶段创始人。从 GitHub(近期有活动且星标增长迅速的仓库)、X(发布构建动态的创始人)和 LinkedIn 抓取信息。每周监控新信号,把数据填充到一个我可以一目了然查看的仪表盘中。对任何看起来有潜力的创始人,起草一封以我名义发出的暖场外联邮件。",
+    "zhTW": "尋找在 AI 基礎設施領域創業的早期創辦人。從 GitHub（近期有活動且星號數快速成長的儲存庫）、X（創辦人分享的開發動態）和 LinkedIn 蒐集資訊。每週追蹤新的動態，建立一個專業的儀表板應用程式，讓我一眼就能掌握重點。針對有潛力的創辦人，以我的名義草擬一封親切的聯繫電子郵件。"
+  },
+  "chat:starters.morningBrief.prompt": {
+    "zhCN": "构建一个带前端设计的早间简报应用,读取我过去 24 小时的 Gmail 邮件和即将到来的 Google 日历事件。每天上午 8:00 更新仪表盘,展示最新的优先事项、紧急邮件、重要会议、截止日期和推荐的后续行动。识别最需要我关注的事项,并在每次每日更新后通过 Telegram 给我发送简短摘要。",
+    "zhTW": "建立一個有前端介面的晨間簡報應用程式，讀取我過去 24 小時的 Gmail 電子郵件和即將到來的 Google Calendar 活動。每天上午 8:00 更新儀表板，顯示最新的優先事項、緊急電子郵件、重要會議、截止日期和建議的後續行動。找出最需要我留意的事項，並在每天更新後透過 Telegram 傳送簡短摘要給我。"
+  },
+  "chat:stream.errors.emptyStream": {
+    "zhCN": "连接流失败:响应流为空。",
+    "zhTW": "無法連線至串流：回應串流為空。"
+  },
+  "chat:stream.errors.reconnectStatus": {
+    "zhCN": "重新连接流失败({{status}})。",
+    "zhTW": "重新連線至串流失敗（{{status}}）。"
+  },
+  "chat:stream.errors.reconnecting": {
+    "zhCN": "暂时连不上 Rome，重连中…",
+    "zhTW": "暫時連不上 Rome，正在重新連線…"
+  },
+  "chat:stream.errors.sendInvalidResponse": {
+    "zhCN": "发送消息失败:无效响应。",
+    "zhTW": "傳送訊息失敗：回應無效。"
+  },
+  "chat:stream.errors.updatingReconnecting": {
+    "zhCN": "正在升级，重连中…",
+    "zhTW": "正在更新，正在重新連線…"
+  },
+  "common:chat.noWidgetMatches": {
+    "zhCN": "没有应用匹配 “{{query}}”。",
+    "zhTW": "沒有符合「{{query}}」的應用程式。"
+  },
+  "common:nav.sessions": {
+    "zhCN": "会话",
+    "zhTW": "工作階段"
+  },
+  "common:recentChats.searchNavigateHint": {
+    "zhCN": "导航",
+    "zhTW": "切換選取項目"
+  },
+  "common:terminal.claudeLogin.agentBrowserHint": {
+    "zhCN": "你也可以在智能体的浏览器中登录：打开 <link>/desktop</link>，在其中访问登录页面。",
+    "zhTW": "你也可以在代理的瀏覽器中登入：開啟 <link>/desktop</link>，在其中前往登入頁面。"
+  },
+  "common:terminal.claudeLogin.codePlaceholder": {
+    "zhCN": "在此粘贴链接或代码",
+    "zhTW": "在此貼上連結或授權碼"
+  },
+  "common:terminal.claudeLogin.step3": {
+    "zhCN": "将代码粘贴到下方以完成登录。",
+    "zhTW": "將授權碼貼到下方以完成登入。"
+  },
+  "common:terminal.claudeLogin.submit": {
+    "zhCN": "提交",
+    "zhTW": "送出"
+  },
+  "common:terminal.title": {
+    "zhCN": "终端",
+    "zhTW": "終端機"
+  },
+  "files:memory.home.backupHint": {
+    "zhCN": "在 GitHub 上保留一份私有、带版本历史的副本。",
+    "zhTW": "在 GitHub 上保留一份含有版本記錄的私人副本。"
+  },
+  "files:memory.home.deviceNote": {
+    "zhCN": "渠道关联仅保留在本机，不会被备份。",
+    "zhTW": "通道連結僅保留在本機，不會備份。"
+  },
+  "files:moveDialog.nameTaken": {
+    "zhCN": "此处已存在名为 {{name}} 的项目",
+    "zhTW": "此處已存在名為 {{name}} 的項目"
+  },
+  "files:projects.allHeroDesc": {
+    "zhCN": "Rome 跟踪的全部项目的汇总视图。",
+    "zhTW": "Rome 追蹤的所有專案的彙整檢視。"
+  },
+  "files:search.matches_one": {
+    "zhCN": "（{{count}} 条匹配）",
+    "zhTW": "（{{count}} 筆符合的結果）"
+  },
+  "files:search.matches_other": {
+    "zhCN": "（{{count}} 条匹配）",
+    "zhTW": "（{{count}} 筆符合的結果）"
+  },
+  "files:status.uploadInProgress": {
+    "zhCN": "请等待当前上传完成",
+    "zhTW": "請等待目前的上傳完成"
+  },
+  "files:view.documentPreviewFailedDescription": {
+    "zhCN": "无法在页面内渲染该文档。你仍然可以从文件菜单下载它。",
+    "zhTW": "無法在頁面內顯示該文件。你仍然可以從檔案選單下載它。"
+  },
+  "files:view.htmlPreviewFailedDescription": {
+    "zhCN": "该 HTML 文件可以编辑，但当前没有可用的预览资源。",
+    "zhTW": "該 HTML 檔案可以編輯，但目前沒有可用的預覽資源。"
+  },
+  "files:view.loadingSpreadsheet": {
+    "zhCN": "加载表格中…",
+    "zhTW": "載入試算表中…"
+  },
+  "files:view.noRowsToPreview": {
+    "zhCN": "没有可预览的行。",
+    "zhTW": "沒有可預覽的列。"
+  },
+  "files:view.spreadsheetPreviewFailedDescription": {
+    "zhCN": "无法读取该表格，文件可能已损坏或设有密码。你仍然可以从文件菜单下载它。",
+    "zhTW": "無法讀取該試算表，檔案可能已損壞或設有密碼。你仍然可以從檔案選單下載它。"
+  },
+  "files:view.spreadsheetPreviewFailedTitle": {
+    "zhCN": "表格预览失败",
+    "zhTW": "試算表預覽失敗"
+  },
+  "files:view.spreadsheetTooLargeDescription": {
+    "zhCN": "超过 5 MB 的表格不提供预览。请从文件菜单下载后打开。",
+    "zhTW": "超過 5 MB 的試算表不提供預覽。請從檔案選單下載後開啟。"
+  },
+  "files:view.spreadsheetTooLargeTitle": {
+    "zhCN": "表格太大，无法预览",
+    "zhTW": "試算表太大，無法預覽"
+  },
+  "files:view.spreadsheetTruncated": {
+    "zhCN": "显示 {{totalRows}} 行中的前 {{rows}} 行、{{totalColumns}} 列中的前 {{columns}} 列。下载文件可查看全部内容。",
+    "zhTW": "顯示 {{totalRows}} 列中的前 {{rows}} 列、{{totalColumns}} 欄中的前 {{columns}} 欄。下載檔案可檢視全部內容。"
+  },
+  "files:view.spreadsheetTruncatedRows": {
+    "zhCN": "显示 {{totalRows}} 行中的前 {{rows}} 行。下载文件可查看全部内容。",
+    "zhTW": "顯示 {{totalRows}} 列中的前 {{rows}} 列。下載檔案可檢視全部內容。"
+  },
+  "onboard:account.networkError": {
+    "zhCN": "网络错误,请重试。",
+    "zhTW": "網路錯誤，請重試。"
+  },
+  "onboard:chatgptLogin.privacyNote": {
+    "zhCN": "你的密码直接发送给 OpenAI,Rome 不会读取或保存。",
+    "zhTW": "你的密碼直接傳送給 OpenAI，Rome 不會讀取或儲存。"
+  },
+  "onboard:codexDeviceLogin.connectedBody": {
+    "zhCN": "全部搞定，此窗口将自动关闭。",
+    "zhTW": "設定完成，此視窗將自動關閉。"
+  },
+  "onboard:codexDeviceLogin.enable.adminNotice": {
+    "zhCN": "ChatGPT Team 或 Enterprise 账号下，此项由管理员管理。",
+    "zhTW": "使用 ChatGPT Team 或 Enterprise 帳號時，此設定由管理員管理。"
+  },
+  "onboard:codexDeviceLogin.enable.body": {
+    "zhCN": "在 ChatGPT 中打开「<settingsLink>设置 → 安全</settingsLink>」，开启「Enable device code authorization for Codex」。这一步只需做一次。",
+    "zhTW": "在 ChatGPT 中開啟「<settingsLink>設定 → 安全性</settingsLink>」，啟用「Enable device code authorization for Codex」。這個步驟只需執行一次。"
+  },
+  "onboard:codexDeviceLogin.enable.confirm": {
+    "zhCN": "我已经弄好了",
+    "zhTW": "我已完成"
+  },
+  "onboard:codexDeviceLogin.enable.openSettings": {
+    "zhCN": "去开启",
+    "zhTW": "前往啟用"
+  },
+  "routines:detail.noTrace": {
+    "zhCN": "此次运行未记录执行。",
+    "zhTW": "此次執行沒有留下執行記錄。"
+  },
+  "routines:footer.noUpcoming": {
+    "zhCN": "暂无即将运行",
+    "zhTW": "目前沒有即將執行的例行工作"
+  },
+  "routines:modal.fields.eventName": {
+    "zhCN": "事件名",
+    "zhTW": "事件名稱"
+  },
+  "routines:modal.fields.sourcePattern": {
+    "zhCN": "来源匹配（可选）",
+    "zhTW": "來源比對模式（選填）"
+  },
+  "routines:modal.hints.eventName": {
+    "zhCN": "应用或连接器发布的事件类型。",
+    "zhTW": "應用程式或聯結器發布的事件類型。"
+  },
+  "routines:modal.hints.sourcePattern": {
+    "zhCN": "可选通配符，用于匹配事件的来源（例如动作名）；留空匹配全部。",
+    "zhTW": "可使用萬用字元比對事件來源（例如動作名稱）；留空則符合所有來源。"
+  },
+  "routines:modal.triggerDescriptions.event-bus": {
+    "zhCN": "当内部事件总线上有匹配事件时触发。",
+    "zhTW": "當內部事件匯流排發出符合條件的事件時觸發。"
+  },
+  "routines:relativeDetailed.inDays": {
+    "zhCN": "{{days}} 天后",
+    "zhTW": "{{days}} 天後"
+  },
+  "routines:stats.etaOverdue": {
+    "zhCN": "已到点",
+    "zhTW": "已到執行時間"
+  },
+  "routines:stats.noUpcoming": {
+    "zhCN": "暂无即将到来的运行",
+    "zhTW": "目前沒有即將執行的例行工作"
+  },
+  "routines:status.active": {
+    "zhCN": "运行中",
+    "zhTW": "已啟用"
+  },
+  "routines:table.emptyFiltered": {
+    "zhCN": "未匹配到例程",
+    "zhTW": "沒有符合條件的例行工作"
+  },
+  "settings:advanced.computerUse.profile": {
+    "zhCN": "配置文件 {{id}}",
+    "zhTW": "個人資料 {{id}}"
+  },
+  "settings:advanced.computerUse.status.disconnected": {
+    "zhCN": "已断开",
+    "zhTW": "已中斷連線"
+  },
+  "settings:advanced.diagnosis.auth.revoked": {
+    "zhCN": "令牌已吊销",
+    "zhTW": "權杖已撤銷"
+  },
+  "settings:advanced.relayHealth.noConsumer": {
+    "zhCN": "没有已安装的应用消费中继 Webhook",
+    "zhTW": "沒有已安裝的應用程式接收中繼 Webhook"
+  },
+  "settings:advanced.spokenRecaps.createAudio.title": {
+    "zhCN": "生成音频",
+    "zhTW": "產生音訊"
+  },
+  "settings:advanced.spokenRecaps.description": {
+    "zhCN": "在较长的对话回合后生成简短总结。每次会多调用一次模型。",
+    "zhTW": "在較長的對話回合後產生簡短摘要。每次會多呼叫一次模型。"
+  },
+  "settings:advanced.spokenRecaps.enabled.description": {
+    "zhCN": "每次回顾会多调用一次模型。默认关闭。关闭后不再生成新的总结和音频，已有的回顾会保留。",
+    "zhTW": "每次回顧會多呼叫一次模型。預設關閉。關閉後不再產生新的摘要和音訊，已有的回顧會保留。"
+  },
+  "settings:advanced.spokenRecaps.enabled.title": {
+    "zhCN": "生成回顾",
+    "zhTW": "產生回顧"
+  },
+  "settings:aiTools.defaultProvider.removedNote": {
+    "zhCN": "你已退出 {{from}}，{{to}} 现在是默认。",
+    "zhTW": "你已登出 {{from}}，{{to}} 現在是預設。"
+  },
+  "settings:aiTools.loggingOut": {
+    "zhCN": "正在退出…",
+    "zhTW": "正在登出…"
+  },
+  "settings:aiTools.otherProviders.dialogDescription": {
+    "zhCN": "为 Claude 会话使用 Anthropic 兼容的 API 提供方。移除前，它的优先级高于你的 Claude 账号。",
+    "zhTW": "為 Claude 工作階段使用 Anthropic 相容的 API 供應商。移除前，它的優先順序高於你的 Claude 帳號。"
+  },
+  "settings:aiTools.otherProviders.envHint": {
+    "zhCN": "{{envVar}} 将发送至 {{baseUrl}} 用于 Anthropic 兼容的 Claude 会话。",
+    "zhTW": "{{envVar}} 將傳送至 {{baseUrl}} 用於 Anthropic 相容的 Claude 工作階段。"
+  },
+  "settings:aiTools.otherProviders.removeConfirm.description": {
+    "zhCN": "Claude 会话会停止使用 {{providerName}}。若要恢复，需要提供新的密钥。",
+    "zhTW": "Claude 工作階段會停止使用 {{providerName}}。若要恢復，需要提供新的金鑰。"
+  },
+  "settings:channels.conversationSettings.descriptions.sessionReset": {
+    "zhCN": "清除模型提供商侧保存的智能体记忆。",
+    "zhTW": "清除模型供應商儲存的代理記憶。"
+  },
+  "settings:channels.conversationSettings.fields.respond": {
+    "zhCN": "响应条件",
+    "zhTW": "回應條件"
+  },
+  "settings:channels.conversationSettings.fields.sessionReset": {
+    "zhCN": "提供商会话重置",
+    "zhTW": "供應商工作階段重設"
+  },
+  "settings:channels.conversationSettings.noMatches": {
+    "zhCN": "没有匹配的聊天",
+    "zhTW": "沒有符合條件的聊天"
+  },
+  "settings:channels.conversationSettings.options.inline": {
+    "zhCN": "会话内",
+    "zhTW": "聊天內"
+  },
+  "settings:channels.conversationSettings.options.respond": {
+    "zhCN": "响应",
+    "zhTW": "回應"
+  },
+  "settings:channels.conversationSettings.options.thread": {
+    "zhCN": "原生话题",
+    "zhTW": "原生討論串"
+  },
+  "settings:channels.conversationSettings.sections.session": {
+    "zhCN": "会话",
+    "zhTW": "工作階段"
+  },
+  "settings:channels.conversationSettings.sessionReset.duration": {
+    "zhCN": "无活动时长",
+    "zhTW": "閒置時間"
+  },
+  "settings:channels.conversationSettings.sessionReset.unit": {
+    "zhCN": "时长单位",
+    "zhTW": "時間單位"
+  },
+  "settings:channels.conversationSettings.summary.resetIdle": {
+    "zhCN": "闲置 {{duration}}后重置",
+    "zhTW": "閒置 {{duration}} 後重設"
+  },
+  "settings:channels.conversationSettings.summary.thread": {
+    "zhCN": "在话题中回复",
+    "zhTW": "在討論串中回覆"
+  },
+  "settings:channels.disconnectConfirmTitle": {
+    "zhCN": "断开 {{name}}？",
+    "zhTW": "中斷連線： {{name}}？"
+  },
+  "settings:channels.disconnectConfirmTitleUnnamed": {
+    "zhCN": "断开此账号？",
+    "zhTW": "中斷此帳號的連線？"
+  },
+  "settings:channels.disconnectFailedFallback": {
+    "zhCN": "断开失败。",
+    "zhTW": "中斷連線失敗。"
+  },
+  "settings:channels.discord.routing.addAllBound": {
+    "zhCN": "所有可见频道都已绑定 — 请在上方编辑现有行进行修改。",
+    "zhTW": "所有可見頻道都已綁定 — 請在上方編輯現有項目以修改。"
+  },
+  "settings:channels.discordApp.disconnect": {
+    "zhCN": "断开 Discord",
+    "zhTW": "中斷連線： Discord"
+  },
+  "settings:channels.restartNeededFallback": {
+    "zhCN": "后端不可达 — 需要重启以应用更改",
+    "zhTW": "無法連線至後端 — 需要重新啟動以套用變更"
+  },
+  "settings:channels.telegram.codeShownEarlier": {
+    "zhCN": "首次连接时已显示验证码。请断开后重新连接以生成新验证码。",
+    "zhTW": "首次連線時已顯示驗證碼。請中斷連線後重新連線以產生新的驗證碼。"
+  },
+  "settings:channels.telegramUser.disconnectFailedFallback": {
+    "zhCN": "断开 Telegram 用户账号失败。",
+    "zhTW": "無法中斷 Telegram 使用者帳號的連線。"
+  },
+  "settings:common.disconnect": {
+    "zhCN": "断开",
+    "zhTW": "中斷連線"
+  },
+  "settings:common.disconnecting": {
+    "zhCN": "断开中…",
+    "zhTW": "中斷連線中…"
+  },
+  "settings:connectAccount.asking": {
+    "zhCN": "正在获取代码…",
+    "zhTW": "正在取得驗證碼…"
+  },
+  "settings:connectAccount.copyRefused": {
+    "zhCN": "无法复制，请直接选中代码",
+    "zhTW": "無法複製，請直接選取驗證碼"
+  },
+  "settings:connectAccount.discordNote": {
+    "zhCN": "Rome 官方 Discord bot 和 Slack app 的账号不用代码：在 设置 → 团队 里你的名字下面选择“连接 Discord”或“连接 Slack”。",
+    "zhTW": "Rome 官方 Discord bot 和 Slack app 的帳號不用驗證碼：在 設定 → 團隊 裡你的名字下面選擇「連線 Discord」或「連線 Slack」。"
+  },
+  "settings:connectAccount.errorTitle": {
+    "zhCN": "无法获取代码",
+    "zhTW": "無法取得驗證碼"
+  },
+  "settings:connectAccount.expired": {
+    "zhCN": "这个代码已过期。",
+    "zhTW": "這個驗證碼已過期。"
+  },
+  "settings:connectAccount.getCode": {
+    "zhCN": "获取代码",
+    "zhTW": "取得驗證碼"
+  },
+  "settings:connectAccount.getNewCode": {
+    "zhCN": "获取新代码",
+    "zhTW": "取得新驗證碼"
+  },
+  "settings:connectAccount.intro": {
+    "zhCN": "连接你用来给 Rome 发消息的账号，Rome 就知道这个账号的消息来自你。在这里获取代码，再从那个账号发给 Rome。",
+    "zhTW": "連線你用來給 Rome 發訊息的帳號，Rome 就知道這個帳號的訊息來自你。在這裡取得驗證碼，再從那個帳號發給 Rome。"
+  },
+  "settings:connectAccount.replaces": {
+    "zhCN": "新代码会替换这个代码，这个代码随即失效。",
+    "zhTW": "新驗證碼會替換這個驗證碼，這個驗證碼隨即失效。"
+  },
+  "settings:connectAccount.stepSend": {
+    "zhCN": "只发送代码，消息里不要有别的内容。",
+    "zhTW": "只傳送驗證碼，訊息裡不要有別的內容。"
+  },
+  "settings:connectAccount.warningTitle": {
+    "zhCN": "这个代码只属于你",
+    "zhTW": "這個驗證碼只屬於你"
+  },
+  "settings:connectAccount.yourCode": {
+    "zhCN": "你的代码",
+    "zhTW": "你的驗證碼"
+  },
+  "settings:connectionAppAccess.close": {
+    "zhCN": "收起",
+    "zhTW": "完成"
+  },
+  "settings:connectionAppAccess.operations.feishu_base_fields_list.description": {
+    "zhCN": "读取指定数据表的列定义与字段类型",
+    "zhTW": "讀取指定資料表的欄定義與欄位型別"
+  },
+  "settings:connectionAppAccess.operations.feishu_base_records_list.description": {
+    "zhCN": "分页查询数据表中的行记录",
+    "zhTW": "分頁查詢資料表中的列記錄"
+  },
+  "settings:connectionAppAccess.operations.feishu_calendar_event_get.description": {
+    "zhCN": "查看单条日程的完整时间、地点与说明",
+    "zhTW": "檢視單筆行程的完整時間、地點與說明"
+  },
+  "settings:connectionAppAccess.operations.feishu_im_messages_list.description": {
+    "zhCN": "获取指定会话中的历史消息记录",
+    "zhTW": "取得指定聊天中的歷史訊息記錄"
+  },
+  "settings:connectionAppAccess.presetReadAndWrite": {
+    "zhCN": "只读 + 写入",
+    "zhTW": "讀取與寫入"
+  },
+  "settings:connectionAppAccess.presetReadHint": {
+    "zhCN": "允许读取文档、云盘、知识库、表格、日历和聊天记录。",
+    "zhTW": "允許讀取文件、雲端硬碟中繼資料、知識庫、多維表格、試算表、行事曆和聊天記錄。"
+  },
+  "settings:connectionAppAccess.templates.docsAndWiki.description": {
+    "zhCN": "仅允许读取云文档、云盘与知识库",
+    "zhTW": "僅允許讀取雲端文件、雲端硬碟中繼資料與知識庫"
+  },
+  "settings:connectionAppAccess.templates.docsAndWiki.title": {
+    "zhCN": "仅文档与知识库只读",
+    "zhTW": "文件與知識庫（唯讀）"
+  },
+  "settings:connectionAppAccess.templates.readAndWrite.description": {
+    "zhCN": "允许全部只读，写入操作每次询问确认",
+    "zhTW": "允許所有讀取操作，每次寫入前都會詢問確認"
+  },
+  "settings:connectionAppAccess.templates.readAndWrite.title": {
+    "zhCN": "只读 + 写入时每次询问",
+    "zhTW": "讀取與寫入（寫入時每次詢問）"
+  },
+  "settings:connections.advanced.github_app": {
+    "zhCN": "高级",
+    "zhTW": "進階"
+  },
+  "settings:connections.cards.github.user.bullets.watch": {
+    "zhCN": "你的仓库里发生变化时作出响应",
+    "zhTW": "你的儲存庫裡發生變化時做出回應"
+  },
+  "settings:connections.cards.github.user.bullets.work": {
+    "zhCN": "以你的身份处理你的仓库、issue、pull request 和项目看板",
+    "zhTW": "以你的身分處理你的儲存庫、issue、pull request 和專案看板"
+  },
+  "settings:connections.cards.github.user.privacyNote": {
+    "zhCN": "你在 GitHub 上授权访问，随时可以在这里断开。",
+    "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
+  },
+  "settings:connections.cards.github_app.user.bullets.install": {
+    "zhCN": "连接后接着在 GitHub 上选好仓库；访问权限每 8 小时自动续期",
+    "zhTW": "連線後接著在 GitHub 上選好儲存庫；存取權限每 8 小時自動續期"
+  },
+  "settings:connections.cards.github_app.user.bullets.watch": {
+    "zhCN": "这些仓库里发生变化时作出响应，不需要你是仓库管理员",
+    "zhTW": "這些儲存庫裡發生變化時做出回應，不需要你是儲存庫管理員"
+  },
+  "settings:connections.cards.github_app.user.bullets.work": {
+    "zhCN": "以你的身份处理装了 Rome GitHub App 的仓库",
+    "zhTW": "以你的身分處理裝了 Rome GitHub App 的儲存庫"
+  },
+  "settings:connections.cards.github_app.user.privacyNote": {
+    "zhCN": "你在 GitHub 上授权访问，随时可以在这里断开。",
+    "zhTW": "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。"
+  },
+  "settings:connections.cards.google.user.privacyNote": {
+    "zhCN": "你在 Google 上授权访问，随时可以在这里断开。",
+    "zhTW": "你在 Google 上授權存取，隨時可以在這裡中斷連線。"
+  },
+  "settings:connections.cards.linkedin.bot.bullets.read": {
+    "zhCN": "保持同步你的领英收件箱副本",
+    "zhTW": "保持同步你的LinkedIn收件匣副本"
+  },
+  "settings:connections.cards.linkedin.bot.bullets.recap": {
+    "zhCN": "阅读并总结你的领英聊天",
+    "zhTW": "閱讀並總結你的LinkedIn聊天"
+  },
+  "settings:connections.cards.linkedin.bot.title": {
+    "zhCN": "你的领英",
+    "zhTW": "你的LinkedIn"
+  },
+  "settings:connections.cards.microsoft.user.privacyNote": {
+    "zhCN": "你在 Microsoft 上授权访问，随时可以在这里断开。",
+    "zhTW": "你在 Microsoft 上授權存取，隨時可以在這裡中斷連線。"
+  },
+  "settings:connections.cards.shopify.user.privacyNote": {
+    "zhCN": "你在 Shopify 上授权访问，随时可以在这里断开。",
+    "zhTW": "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。"
+  },
+  "settings:connections.cards.telegram.session.privacyNote": {
+    "zhCN": "已加密，只存储在你的实例上，可在 Telegram 的活动会话中看到。随时可断开。",
+    "zhTW": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
+  },
+  "settings:connections.composioServices.disconnectConfirm": {
+    "zhCN": "断开 {{name}}？断开后，Rome 无法访问它，直到你重新连接。",
+    "zhTW": "中斷與 {{name}} 的連線？中斷後，Rome 將無法存取它，直到你重新連線。"
+  },
+  "settings:connections.composioServices.disconnected": {
+    "zhCN": "已断开 {{name}}。",
+    "zhTW": "已中斷與 {{name}} 的連線。"
+  },
+  "settings:connections.oauth.advanced.github": {
+    "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
+    "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
+  },
+  "settings:connections.oauth.githubApp.install": {
+    "zhCN": "去 GitHub 安装 / 选仓库",
+    "zhTW": "去 GitHub 安裝 / 選儲存庫"
+  },
+  "settings:connections.oauth.githubApp.noRepositories": {
+    "zhCN": "已连接，但还没选仓库：去 GitHub 安装 Rome 的 GitHub App，选好允许 Rome 使用的仓库。",
+    "zhTW": "已連線，但還沒選儲存庫：去 GitHub 安裝 Rome 的 GitHub App，選好允許 Rome 使用的儲存庫。"
+  },
+  "settings:connections.oauth.githubApp.repositories.unlisted": {
+    "zhCN": "{{login}}：部分仓库",
+    "zhTW": "{{login}}：部分儲存庫"
+  },
+  "settings:connections.search.noMatch.all": {
+    "zhCN": "没有与“{{query}}”匹配的服务。",
+    "zhTW": "沒有符合「{{query}}」的服務。"
+  },
+  "settings:connections.setup.views.feishu.preparing.body.preparing": {
+    "zhCN": "正在生成应用创建二维码…",
+    "zhTW": "正在準備用來建立應用程式的 QR 碼…"
+  },
+  "settings:connections.setup.views.feishu.qr.title": {
+    "zhCN": "用飞书或 Lark 扫码",
+    "zhTW": "使用飛書或 Lark 掃描 QR 碼"
+  },
+  "settings:deviceConnect.devicesLink": {
+    "zhCN": "在“设置 › 设备”里管理电脑",
+    "zhTW": "在「設定 › 裝置」裡管理電腦"
+  },
+  "settings:deviceConnect.onDevice": {
+    "zhCN": "请在{{device}}上连接 {{title}}：打开那台设备上的 Rome App，在“设置 › 连接”里打开它。然后回到聊天，告诉 Agent 已连接。",
+    "zhTW": "請在{{device}}上連線 {{title}}：開啟那臺裝置上的 Rome App，在「設定 › 連線」裡開啟它。然後回到聊天，告訴 Agent 已連線。"
+  },
+  "settings:devices.connection.stopped": {
+    "zhCN": "空闲",
+    "zhTW": "閒置"
+  },
+  "settings:system.confirmDescription": {
+    "zhCN": "{{name}} 将重启以应用升级。预计有几分钟的停机时间，进行中的工作会被中断。{{name}} 恢复后此页面会自动重新连接。",
+    "zhTW": "{{name}} 將重新啟動以套用升級。預計會停機幾分鐘，進行中的工作會中斷。{{name}} 恢復後，此頁面會自動重新連線。"
+  },
+  "settings:system.unresolvable": {
+    "zhCN": "无法确定最新版本 — 发行注册表不可达，请稍后再试。",
+    "zhTW": "無法確定最新版本 — 無法連線至版本登錄服務，請稍後再試。"
+  },
+  "settings:tabs.Advanced": {
+    "zhCN": "高级",
+    "zhTW": "進階"
+  },
+  "settings:tabs.General": {
+    "zhCN": "通用",
+    "zhTW": "一般"
+  },
+  "settings:team.discord.disconnect": {
+    "zhCN": "断开你的账号",
+    "zhTW": "中斷帳號連線"
+  },
+  "settings:team.discord.disconnectFailed": {
+    "zhCN": "无法断开 Discord，请重试。",
+    "zhTW": "無法中斷與 Discord 的連線，請重試。"
+  },
+  "settings:team.slack.disconnect": {
+    "zhCN": "断开你的账号",
+    "zhTW": "中斷帳號連線"
+  },
+  "settings:team.slack.disconnectFailed": {
+    "zhCN": "无法断开 Slack，请重试。",
+    "zhTW": "無法中斷與 Slack 的連線，請重試。"
+  },
+  "settings:team.slack.disconnectIn": {
+    "zhCN": "断开你在 {{workspace}} 的账号",
+    "zhTW": "中斷你在 {{workspace}} 的帳號連線"
+  },
+  "settings:thisMac.rows.computerUse.description": {
+    "zhCN": "使用辅助功能、录屏与系统录音，其中辅助功能与划词发送共用。",
+    "zhTW": "使用輔助使用、螢幕與系統音訊錄製，其中輔助使用與傳送選取文字共用。"
+  },
+  "settings:thisMac.rows.shareSelection.description": {
+    "zhCN": "需要 Rome 的「辅助功能」权限。",
+    "zhTW": "需要 Rome 的「輔助使用」權限。"
+  }
+}
