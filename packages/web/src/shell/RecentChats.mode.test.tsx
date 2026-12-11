@@ -203,13 +203,17 @@ describe("the Chat / Concierge switch", () => {
   });
 
   describe("on a Rome with Agent only", () => {
-    it("shows the Concierge's chats with no switch and no title, whatever the device stored", async () => {
+    it("shows the Concierge's chats under the agent's name with no switch, whatever the device stored", async () => {
       seedChatListMode({ mode: "chat", lastChat: "mine" });
-      serve([mainChat(), chat("mine", "My chat")], { chatListLayout: "agent_only" });
+      serve([mainChat(), chat("mine", "My chat")], {
+        chatListLayout: "agent_only",
+        agentName: "Yo",
+      });
       open("/message");
       await screen.findByRole("link", { name: "Main chat" });
       expect(screen.queryByRole("radiogroup")).toBeNull();
       expect(screen.queryByText("Chats")).toBeNull();
+      expect(screen.getByText("Yo")).toBeTruthy();
       expect(screen.getByRole("link", { name: "New topic" })).toBeTruthy();
       expect(screen.queryByRole("link", { name: "My chat" })).toBeNull();
     });
@@ -221,12 +225,20 @@ describe("the Chat / Concierge switch", () => {
       expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
     });
 
+    it("titles the list Rome when the agent has no name", async () => {
+      serve([mainChat()], { chatListLayout: "agent_only" });
+      open("/message");
+      await screen.findByRole("link", { name: "Main chat" });
+      expect(await screen.findByText("Rome")).toBeTruthy();
+    });
+
     it("shows the list's own chats without a Concierge", async () => {
       concierge.chatId = null;
       serve([chat("mine", "My chat")], { chatListLayout: "agent_only" });
       open("/chat/mine");
       await screen.findByRole("link", { name: "My chat" });
       expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(screen.getByText("Chats")).toBeTruthy();
     });
   });
 

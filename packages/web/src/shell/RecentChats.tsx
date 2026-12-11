@@ -77,6 +77,7 @@ import {
   CONCIERGE_CHATS_QUERY_KEY,
   useConciergeChat,
   useConciergeChats,
+  useConciergeName,
   useRefreshTopicChats,
 } from "@/hooks/use-concierge";
 import { useDesktop } from "@/hooks/use-desktop";
@@ -495,9 +496,14 @@ export function RecentChats({
   const conciergeAvailable = hasConcierge || conciergeLoading;
   const showSwitcher = conciergeAvailable && layout === "chat_and_agent";
   const mode = chatListModeOf({ layout, conciergeAvailable, stored: storedMode });
-  // The title stands in for the switch only without a Concierge. A Rome with
-  // Agent only has one list, which needs no title.
-  const showTitle = !conciergeAvailable;
+  // The title stands in for the switch: "Chats" without a Concierge, and the
+  // agent's name on a Rome with Agent only, whose one list is the agent's.
+  const conciergeName = useConciergeName();
+  const title = !conciergeAvailable
+    ? t("recentChats.title")
+    : layout === "agent_only"
+      ? conciergeName
+      : null;
   // The router renders a navigation as a transition, so the location stays
   // on the old chat until the new one has rendered, which takes a moment
   // when the old one is long. The row a click opens is marked at once, as an
@@ -1103,10 +1109,8 @@ export function RecentChats({
                 conciergeUnread={conciergeUnread}
                 chatReplying={chatReplying}
               />
-            ) : showTitle ? (
-              <span className="truncate text-section text-foreground">
-                {t("recentChats.title")}
-              </span>
+            ) : title ? (
+              <span className="truncate text-section text-foreground">{title}</span>
             ) : null}
           </div>
           <div className="flex h-10 shrink-0 items-center gap-1">
