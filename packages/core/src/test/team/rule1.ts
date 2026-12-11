@@ -1,6 +1,6 @@
 // Rule 1, the instance's half: the guardian saves a teammate's email the way the
-// Settings page does, and the teammate's sign-in through the Rome Cloud visitor
-// grant ends with the dashboard open and nothing more to do. An account not on
+// Settings page does, and the teammate's sign-in through Rome Cloud ends with
+// the dashboard open and nothing more to do. An account not on
 // the list is refused. Rome Cloud is the stand-in in ./stand-in-cloud.ts.
 // The page's half is the web verifier beside SettingsTabPage.tsx.
 
@@ -66,7 +66,7 @@ function withGuardianSessionOnCallback(app: Browsable): Browsable {
   return {
     async request(input, init) {
       const response = await app.request(input, init);
-      if (!String(input).includes("/api/auth/visitor/callback")) return response;
+      if (!String(input).includes("/api/auth/cloud/callback")) return response;
       const headers = new Headers(response.headers);
       headers.append("set-cookie", `${COOKIE_NAME}=${createSession(GUARDIAN.userId)}; Path=/`);
       return new Response(response.body, { status: response.status, headers });
@@ -106,11 +106,15 @@ async function signIn(
   });
   if (!back) return { steps, landing: null, cookie: null, issued: [] };
 
+  // The browser sends back the cookie the start set, which ties the attempt to it.
+  const attempt = (start.response.headers.getSetCookie?.() ?? [])
+    .map((header) => header.split(";")[0])
+    .join("; ");
   const callbackUrl = new URL(back);
   const callback = await browse(app, {
     method: "GET",
     path: `${callbackUrl.pathname}${callbackUrl.search}`,
-    cookie: null,
+    cookie: attempt || null,
   });
   // A cookie set to an empty value clears it, so only a value counts as issued.
   const sessions = (callback.response.headers.getSetCookie?.() ?? [])
