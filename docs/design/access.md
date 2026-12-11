@@ -44,7 +44,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 5. **Inviting an email address makes the person it belongs to a member.** When the address belongs to nobody, a new person is made for it. Someone who already has a role keeps that role.
 6. **Removing a member deletes the person.** The accounts of that person then belong to nobody.
 7. **It signs in the guardian, members and visitors.** A verified email address alone lets nobody in: after Rome Cloud has verified the address, Access checks the role or the share again.
-8. **On a hosted Rome, only the account that Rome Cloud names as the owner becomes the guardian.** Rome Cloud can vouch for any account that signs in, so a sign-in arriving proves nothing about who owns the Rome. Access makes the guardian, or gives a guardian without an account its account, only when Rome Cloud says that the account owns this Rome. Case: a member opens a Rome that has no guardian yet, and is refused.
+8. **On a hosted Rome, only the account that Rome Cloud names as the owner becomes the guardian.** Rome Cloud can vouch for any account that signs in, so a sign-in arriving proves nothing about who owns the Rome. Access makes the guardian, or gives a guardian without an account its account, only when Rome Cloud says that the account owns this Rome. Case: a member opens a Rome that has no guardian yet, and is refused. Why: threat T2 in [threats/sign-in.md](../threats/sign-in.md).
 9. **A sign-in replaces the one the browser had.** Someone who is signed in can switch to another of their accounts: Rome Cloud asks which account, and Access signs that account in and ends the earlier sign-in. Until the new sign-in succeeds, the earlier one stays. Case: the guardian switches to an account that is a member, and the dashboard then shows what a member sees.
 10. **A sign-in through a working invite link invites the email that signed in, and ends the link.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 
@@ -70,6 +70,8 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 - **Keeping the person of a removed member.** A person kept without a role keeps their accounts. Inviting someone else with one of those accounts later would find the old person.
 
 ### Accepted limits
+
+- **The older member sign-in, used by invite links and by visitors to shared apps, does not check that it ends in the browser that started it.** Accepted as threat T3 in [threats/sign-in.md](../threats/sign-in.md).
 
 - **A forwarded invite link lets in whoever uses it first.** The guardian is told who joined and can remove them.
 
