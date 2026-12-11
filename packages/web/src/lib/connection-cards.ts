@@ -112,12 +112,6 @@ export function sortKinds(kinds: readonly Kind[]): Kind[] {
   return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** An account's name and handle, as one line: "Rome · @rome_guardian_bot". */
-export function accountLine(account: Account): string | null {
-  const parts = [account.name, account.handle].filter((part): part is string => !!part);
-  return parts.length > 0 ? [...new Set(parts)].join(" · ") : null;
-}
-
 /** Whether a kind's detail lists its accounts, each with its own fix and
  *  Disconnect, rather than showing the one account's own detail. */
 export function listsAccounts(kind: Kind): boolean {

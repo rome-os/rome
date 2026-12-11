@@ -19,7 +19,6 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
 import {
-  accountLine,
   composioCard,
   resolveRoute,
   slotKeyOf,
@@ -208,18 +207,15 @@ export function ConnectionsSection({
       </div>,
     );
 
-  // One account: the account, with its status or the button that fixes it.
-  // What it needs set up, or why it cannot reconnect, shows in its detail.
+  // One account: the kind's name, with the account's status or the button
+  // that fixes it. The account itself, what it needs set up, and why it cannot
+  // reconnect show in its detail.
   const renderAccountTile = (kind: Kind, account: Account) => {
-    const line = accountLine(account);
     const canReconnect =
       account.status.state === "broken" && account.reconnect && "start" in account.reconnect;
     return actionTile(
       kind,
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-ui text-foreground">{kind.name}</span>
-        {line ? <span className="truncate text-aux text-muted-foreground">{line}</span> : null}
-      </span>,
+      <span className="truncate text-ui text-foreground">{kind.name}</span>,
       account.status.state === "needs-setup" || canReconnect ? (
         <AccountFix
           kind={kind}

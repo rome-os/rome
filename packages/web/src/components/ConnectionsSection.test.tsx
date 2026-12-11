@@ -238,11 +238,11 @@ describe("ConnectionsSection — tiles", () => {
 });
 
 describe("ConnectionsSection — one account", () => {
-  it("shows the account and its status on the tile, under Connected while it works", () => {
+  it("shows only the kind's name and its status on the tile, under Connected while it works", () => {
     renderSection([telegramBot("authorized", "@rome_bot")]);
     const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
     expect(card).toBeTruthy();
-    expect(within(tile("telegram")).getByText("Rome · @rome_bot")).toBeTruthy();
+    expect(within(tile("telegram")).queryByText(/@rome_bot/)).toBeNull();
     expect(within(tile("telegram")).getByText("Working")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   });

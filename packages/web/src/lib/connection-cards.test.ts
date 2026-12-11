@@ -2,7 +2,6 @@ import { KIND_LABELS } from "@/test/kind-labels";
 import { describe, expect, it } from "@rstest/core";
 import {
   accountCard,
-  accountLine,
   composioCard,
   isConnectedCard,
   kindCard,
@@ -212,16 +211,6 @@ describe("sortKinds", () => {
       "composio:dropbox",
       "composio:notion",
     ]);
-  });
-});
-
-describe("accountLine", () => {
-  it("joins the name and handle, once each", () => {
-    expect(accountLine(accountOf("a", { name: "Rome", handle: "@rome_bot" }))).toBe(
-      "Rome · @rome_bot",
-    );
-    expect(accountLine(accountOf("a", { name: "Rome", handle: "Rome" }))).toBe("Rome");
-    expect(accountLine(accountOf("a"))).toBeNull();
   });
 });
 
