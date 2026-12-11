@@ -356,15 +356,15 @@ export interface ConciergeFollowing {
   ): Promise<number>;
   /**
    * The owner's follows whose alerts go to Concierge chat `chatId`, with the
-   * owner's digest times. Each follow's state comes from the sources read
-   * last, without waiting for them; when that read is stale another starts,
-   * and `onChange` tells when it changes a state answered here. A follow of a
+   * owner's digest times. Each follow's label and state come from the sources
+   * read last, without waiting for them; when that read is stale another
+   * starts, and `onChange` tells when it changes a follow's label or state. A follow of a
    * chat that is archived or gone counts as its owner's main chat's.
    */
   followsIn?(chatId: string, owner: ConciergeOwner): Promise<TaskListFollowItem[]>;
   /**
    * Calls `listener` whenever a follow or the rules are written, or a read of
-   * the sources changes a follow's state. Returns the unsubscribe.
+   * the sources changes a follow's label or state. Returns the unsubscribe.
    */
   onChange?(listener: () => void): () => void;
   /** What `owner` follows that reports to Concierge chat `chatId`, with each source's label. */
@@ -610,35 +610,40 @@ export function startConciergeFollowing(
         watch.push({ ...section, source: section.service, provider });
       }
     }
+    const previous = sourcesCache;
     sourcesCache = { at: now(), services, watch };
-    void tellIfStatesChanged();
+    void tellIfFollowsChanged(previous, sourcesCache);
     return sourcesCache;
   };
+  type SourcesRead = NonNullable<typeof sourcesCache>;
   /**
-   * Each follow's state as `followsIn` last answered it, by `followKey`. A
-   * read of the sources that changes one tells the task lists, so a client
-   * never works out from the connector list whether a follow is delivered.
+   * A follow as the task list shows it, from sources read: its source's label,
+   * and its state. `unavailable` while its source cannot deliver it, else
+   * `off` with no kind on, else `active`. Before the first read, the stored
+   * source and only `off` or `active`.
    */
-  const answered = new Map<string, ConciergeFollowDto["state"]>();
-  const followKey = (follow: FollowRecord) =>
-    JSON.stringify([ownerOfFollow(follow), follow.source, follow.target]);
-  /**
-   * A follow's state as the task list shows it, from the sources read last:
-   * `unavailable` while its source cannot deliver it, else `off` with no kind
-   * on, else `active`. Before the first read, only `off` or `active`.
-   */
-  const followStateOf = (follow: FollowRecord): ConciergeFollowDto["state"] => {
-    if (!sourcesCache) return follow.kinds.length === 0 ? "off" : "active";
-    const source = sourcesCache.watch.find((s) => s.source === follow.source);
-    if (!source) return "unavailable";
-    return toDto(source, follow, { id: "", name: "", main: false }).state;
+  const followShownWith = (read: SourcesRead | null, follow: FollowRecord) => {
+    if (!read) {
+      return { label: follow.source, state: follow.kinds.length === 0 ? "off" : "active" } as const;
+    }
+    const source = read.watch.find((s) => s.source === follow.source);
+    if (!source) return { label: follow.source, state: "unavailable" } as const;
+    return {
+      label: source.label,
+      state: toDto(source, follow, { id: "", name: "", main: false }).state,
+    };
   };
-  const tellIfStatesChanged = async () => {
-    if (answered.size === 0) return;
+  /**
+   * Tells the task lists when a new read of the sources changes how a follow
+   * shows, so a client never works out from the connector list whether a
+   * follow is delivered.
+   */
+  const tellIfFollowsChanged = async (before: SourcesRead | null, after: SourcesRead) => {
     const { follows } = await readStored().catch(() => ({ follows: [] as FollowRecord[] }));
     const changed = follows.some((follow) => {
-      const before = answered.get(followKey(follow));
-      return before !== undefined && before !== followStateOf(follow);
+      const was = followShownWith(before, follow);
+      const is = followShownWith(after, follow);
+      return was.label !== is.label || was.state !== is.state;
     });
     if (changed) tellChanged();
   };
@@ -1651,13 +1656,11 @@ export function startConciergeFollowing(
       const items: TaskListFollowItem[] = [];
       for (const follow of followsOf(stored, owner)) {
         if ((await chatRefOf(follow.chat, owner)).id !== chatId) continue;
-        const source = sourcesCache?.watch.find((s) => s.source === follow.source);
-        const state = followStateOf(follow);
-        answered.set(followKey(follow), state);
+        const { label, state } = followShownWith(sourcesCache, follow);
         items.push({
           kind: "follow",
           source: follow.source,
-          label: source?.label ?? follow.source,
+          label,
           target: follow.target,
           state,
           digestTimes,

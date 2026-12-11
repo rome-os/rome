@@ -1672,7 +1672,7 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("answers a follow's state from the sources read last, and tells the list when a fresh read changes it", async () => {
+  it("answers a follow's state from the sources read last, and tells the list when a fresh read changes it or its label", async () => {
     const options: Parameters<typeof setup>[0] = {};
     const s = setup(options);
     s.calling.chat = "calendar";
@@ -1704,9 +1704,21 @@ describe("follows in several Concierge chats", () => {
     await rs.waitFor(() => expect(told).toBe(1));
     expect(asked()).toBe(before + 1);
     expect(await stateIn()).toEqual(["active"]);
-    // A read that changes no follow's state tells nobody.
+    // A read that changes no follow tells nobody.
     await s.following().list();
     expect(told).toBe(1);
+    // A read that renames the follow's source tells the list too.
+    const renamed = sources("ready");
+    options.catalog = {
+      ...renamed,
+      watch: renamed.watch.map((w) => (w.service === "gmail" ? { ...w, label: "Google Mail" } : w)),
+    };
+    rs.setSystemTime(Date.now() + 31_000);
+    await stateIn();
+    await rs.waitFor(() => expect(told).toBe(2));
+    expect((await s.following().followsIn!("calendar", GUARDIAN_OWNER))[0]?.label).toBe(
+      "Google Mail",
+    );
     stop();
     s.stop();
   });
