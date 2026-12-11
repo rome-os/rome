@@ -185,8 +185,6 @@
     "useWithShareShortcut": "Open with ⌥D",
     "shareShortcutReady": "Select text in any app and press {{shortcut}} to open {{name}}",
     "shareShortcutFailed": "Couldn't set up the shortcut for {{name}}",
-    "stopShareShortcut": "Stop opening with ⌥D",
-    "stopShareShortcutFailed": "Couldn't turn off the shortcut for {{name}}",
     "artifactLoadFailed": "Failed to load",
     "chatWithAgentTitle": "Chat with {{agent}}",
     "chatWithAgentAria": "Chat with {{agent}}",

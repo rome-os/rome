@@ -95,7 +95,7 @@ describe("preload bridge", () => {
     expect(Object.keys(remote.apps as object)).toEqual([
       "addToDesktop",
       "useWithShareShortcut",
-      "shareShortcutApp",
+      "shareShortcut",
       "stopShareShortcut",
     ]);
   });

@@ -64,8 +64,14 @@ function resolveTrayIcon(): Electron.NativeImage {
 export function trayMenuTemplate(
   chats: readonly TrayChat[] | null,
   actions: { openChat(chat: TrayChat): void; openRome(): void },
-  options: { locale?: DesktopLocale; quitting?: boolean } = {},
+  options: {
+    locale?: DesktopLocale;
+    quitting?: boolean;
+    /** Whether rows can carry a badge. Without, the count goes in the label. */
+    badges?: boolean;
+  } = {},
 ): Electron.MenuItemConstructorOptions[] {
+  const badges = options.badges ?? true;
   const m = trayMessages[options.locale ?? "en"];
   const groups = chats ? trayChatGroups(chats).filter((group) => group.length > 0) : [];
   const rows: Electron.MenuItemConstructorOptions[] = groups.flatMap((group, index) => [
@@ -73,8 +79,8 @@ export function trayMenuTemplate(
     ...group.map((chat): Electron.MenuItemConstructorOptions => {
       const count = unreadLabel(chat.unread);
       return {
-        label: chat.name,
-        ...(count ? { badge: { content: count } } : {}),
+        label: count && !badges ? `${chat.name} (${count})` : chat.name,
+        ...(count && badges ? { badge: { content: count } } : {}),
         click: () => actions.openChat(chat),
       };
     }),
@@ -92,6 +98,12 @@ export function trayMenuTemplate(
       click: () => requestStopAndQuit(),
     },
   ];
+}
+
+/** Menu item badges arrive with macOS 14. */
+function menuBadges(): boolean {
+  if (process.platform !== "darwin") return false;
+  return Number.parseInt(process.getSystemVersion().split(".")[0] ?? "", 10) >= 14;
 }
 
 export interface SetupTrayOptions {
@@ -146,7 +158,7 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
           },
           openRome: () => void showMainWindow().catch(report("open Rome")),
         },
-        { locale: options.locale?.resolve(), quitting: isQuitting() },
+        { locale: options.locale?.resolve(), quitting: isQuitting(), badges: menuBadges() },
       ),
     );
     currentMenu = menu;

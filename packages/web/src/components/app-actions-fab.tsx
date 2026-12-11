@@ -17,7 +17,6 @@ import { useAppsList } from "@/hooks/use-apps";
 import { useAppLifecycle } from "@/hooks/use-app-lifecycle";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useSidebarPins } from "@/hooks/use-sidebar-pins";
-import { useShareShortcutApp } from "@/lib/add-to-desktop";
 import { cn } from "@/lib/utils";
 
 /**
@@ -47,7 +46,6 @@ export function AppActionsFab({ appId }: { appId: string }) {
   });
   const [sheetOpen, setSheetOpen] = useState(false);
   const [remixTarget, setRemixTarget] = useState<InstalledAppCard | null>(null);
-  const shareShortcutApp = useShareShortcutApp();
 
   const app = apps?.find((candidate) => candidate.id === appId) ?? null;
   if (!app) return null;
@@ -59,7 +57,6 @@ export function AppActionsFab({ appId }: { appId: string }) {
     disabled: lifecycle.lifecycleBusy || lifecycle.accessBusy,
     pin: { pinned: isPinned("app", app.id), onToggle: () => togglePin("app", app.id) },
     onRemix: () => setRemixTarget(app),
-    shareShortcutApp,
   });
 
   const triggerLabel = t("installed.moreActionsAria", { name: app.displayName });

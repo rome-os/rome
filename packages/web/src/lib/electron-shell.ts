@@ -112,25 +112,30 @@ export function desktopShareShortcut(): ((appId: string) => Promise<{ shortcut: 
     : null;
 }
 
-/** The Mac app's share shortcut as it stands, for the menu of the app it opens. */
-export interface DesktopShareShortcutState {
-  /** The id of this Rome's app the key opens, or null. */
-  app(): Promise<string | null>;
-  /** Turns the key off when it opens one of this Rome's apps. */
+/** The Mac app's share shortcut while it is on: its key and the name of the app it opens. */
+export interface DesktopShareShortcut {
+  shortcut: string;
+  app: string;
+}
+
+/** Settings' view of the share shortcut. The key belongs to the computer, whichever Rome's app it opens. */
+export interface DesktopShareShortcutBridge {
+  /** Null while the key is off. */
+  get(): Promise<DesktopShareShortcut | null>;
+  /** Turns the key off. */
   stop(): Promise<void>;
 }
 
-/** The share shortcut's state, or null in a browser or a Mac app without it. */
-export function desktopShareShortcutState(): DesktopShareShortcutState | null {
+/** The share shortcut's bridge, or null in a browser or a Mac app without it. */
+export function desktopShareShortcutBridge(): DesktopShareShortcutBridge | null {
   if (!isElectronShell()) return null;
-  const apps = (
-    window.rome as { apps?: { shareShortcutApp?: unknown; stopShareShortcut?: unknown } }
-  ).apps;
-  const app = apps?.shareShortcutApp;
+  const apps = (window.rome as { apps?: { shareShortcut?: unknown; stopShareShortcut?: unknown } })
+    .apps;
+  const get = apps?.shareShortcut;
   const stop = apps?.stopShareShortcut;
-  return typeof app === "function" && typeof stop === "function"
+  return typeof get === "function" && typeof stop === "function"
     ? {
-        app: app as () => Promise<string | null>,
+        get: get as () => Promise<DesktopShareShortcut | null>,
         stop: stop as () => Promise<void>,
       }
     : null;

@@ -45,7 +45,6 @@ import { useAppsList, useInvalidateApps } from "@/hooks/use-apps";
 import { useAppLifecycle } from "@/hooks/use-app-lifecycle";
 import { useLongPressMenu } from "@/hooks/use-long-press-menu";
 import { useSidebarPins } from "@/hooks/use-sidebar-pins";
-import { useShareShortcutApp } from "@/lib/add-to-desktop";
 import { APP_NAV } from "@/shell/builtin-nav";
 import { TITLEBAR_SLOT } from "@/shell/DesktopTitlebar";
 
@@ -295,7 +294,6 @@ export default function AppsIndexPage() {
   const { apps, error: appsError } = useAppsList();
   const invalidateApps = useInvalidateApps();
   const lifecycle = useAppLifecycle(apps);
-  const shareShortcutApp = useShareShortcutApp();
   const loadError = appsError ? appsError.message || t("installed.errors.loadFailed") : null;
   // Live filter across the apps grid (built-in surfaces + installed apps).
   // Matching is substring, case-insensitive, over each card's user-facing name,
@@ -391,7 +389,6 @@ export default function AppsIndexPage() {
         disabled: menusDisabled,
         pin: { pinned: isPinned("app", app.id), onToggle: () => togglePin("app", app.id) },
         onRemix: () => openRemixDialog(app),
-        shareShortcutApp,
       })}
     />
   );

@@ -136,4 +136,36 @@ describe("ShortcutsGroup", () => {
     expect(keyButton().textContent).toBe("Off");
     expect(screen.queryByRole("button", { name: "Turn off the shortcut" })).toBeNull();
   });
+
+  it("shows the share shortcut while it is on, and turns it off with its own ✕", async () => {
+    const stop = rs.fn(async () => {});
+    window.rome = {
+      apps: {
+        shareShortcut: async () => ({ shortcut: "⌥D", app: "Clear Translate" }),
+        stopShareShortcut: stop,
+      },
+    };
+    await mount();
+    expect(screen.getByText("Share selected text")).toBeTruthy();
+    expect(
+      screen.getByText("Opens Clear Translate with the text selected in any app"),
+    ).toBeTruthy();
+    expect(screen.getByText("⌥D")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn off the share shortcut" }));
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Share selected text")).toBeNull();
+  });
+
+  it("leaves the share shortcut out while it is off", async () => {
+    const app = bridge();
+    Object.assign(window.rome as object, {
+      apps: { shareShortcut: async () => null, stopShareShortcut: rs.fn() },
+    });
+    await mount();
+    expect(app.get).toHaveBeenCalled();
+    expect(screen.queryByText("Share selected text")).toBeNull();
+    expect(keyButton()).toBeTruthy();
+  });
 });

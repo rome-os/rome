@@ -68,7 +68,7 @@ import { useConciergeChat } from "@/hooks/use-concierge";
 import { useChatListFollowsRoute, useChatListModeForShell } from "@/hooks/use-chat-list-mode";
 import { newChatTarget } from "@/lib/chat-list-mode";
 import { desktopTray, isElectronShell, syncDesktopLocale } from "@/lib/electron-shell";
-import { DesktopTraySync, recountAfterTurn } from "@/shell/desktop-tray";
+import { DesktopTraySync, recountAfterTurn, recountTrayChats } from "@/shell/desktop-tray";
 import { routeTitle } from "@/lib/page-title";
 import { isApplePlatform } from "@/lib/platform";
 import { readStored, writeStored } from "@/lib/stored-preference";
@@ -116,6 +116,7 @@ export function RomeShellLayout() {
   // shows, so a turn's end recounts here too.
   const [tray] = useState(desktopTray);
   const queryClient = useQueryClient();
+  const [absentFromTray] = useState(() => new Set<string>());
   useLiveEvents(
     chatStatusTopic,
     {
@@ -128,13 +129,15 @@ export function RomeShellLayout() {
       session_running: {
         schema: sessionRunningSchema,
         fn: ({ sessionId, running }) => {
-          if (tray && !running) recountAfterTurn(queryClient, sessionId);
+          if (tray && !running) recountAfterTurn(queryClient, sessionId, absentFromTray);
         },
       },
     },
     {
+      // Events missed while disconnected are gone, so the counts are read again.
       onReconnect: () => {
         void invalidateSettings();
+        if (tray) recountTrayChats(queryClient);
       },
     },
   );

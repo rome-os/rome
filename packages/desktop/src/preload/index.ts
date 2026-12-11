@@ -68,9 +68,10 @@ const apps = {
   /** Makes the share shortcut open this app with the selected text. Resolves with the key. */
   useWithShareShortcut: (appId: string): Promise<{ shortcut: string }> =>
     ipcRenderer.invoke("apps:useWithShareShortcut", appId),
-  /** The id of this Rome's app the share shortcut opens, or null. */
-  shareShortcutApp: (): Promise<string | null> => ipcRenderer.invoke("apps:shareShortcutApp"),
-  /** Turns the share shortcut off when it opens one of this Rome's apps. */
+  /** The share shortcut's key and the name of the app it opens, or null while it is off. */
+  shareShortcut: (): Promise<{ shortcut: string; app: string } | null> =>
+    ipcRenderer.invoke("apps:shareShortcut"),
+  /** Turns the share shortcut off, whichever app it opens. */
   stopShareShortcut: (): Promise<void> => ipcRenderer.invoke("apps:stopShareShortcut"),
 };
 

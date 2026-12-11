@@ -35,6 +35,10 @@ rs.mock("./logger", () => ({
   createLogger: () => ({ error: rs.fn(), info: rs.fn(), warn: rs.fn() }),
 }));
 
+// The tray reads the macOS version for menu item badges.
+Object.defineProperty(process, "platform", { value: "darwin" });
+Object.assign(process, { getSystemVersion: () => "15.0" });
+
 import type { DesktopLocale } from "./locale";
 import { requestStopAndQuit } from "./lifecycle";
 import { setupTray, trayMenuTemplate } from "./tray";
@@ -109,6 +113,21 @@ describe("trayMenuTemplate", () => {
       "Quit Rome",
     ]);
     expect(template[0]?.badge).toBeUndefined();
+  });
+
+  it("puts the count in the label where rows cannot carry a badge", () => {
+    const template = trayMenuTemplate(
+      [
+        chat({ id: "main", name: "Main chat", main: true, unread: 3 }),
+        chat({ id: "dev", pinnedAt: "x" }),
+      ],
+      actions,
+      { badges: false },
+    );
+    expect(template.slice(0, 2).map(({ label, badge }) => [label, badge])).toEqual([
+      ["Main chat (3)", undefined],
+      ["dev", undefined],
+    ]);
   });
 
   it("keeps Quit Rome off while the app quits", () => {

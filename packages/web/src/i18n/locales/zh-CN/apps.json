@@ -185,8 +185,6 @@
     "useWithShareShortcut": "用 ⌥D 打开",
     "shareShortcutReady": "在任意应用中选中文字，按 {{shortcut}} 即可打开 {{name}}",
     "shareShortcutFailed": "无法为 {{name}} 设置快捷键",
-    "stopShareShortcut": "停止用 ⌥D 打开",
-    "stopShareShortcutFailed": "无法关闭 {{name}} 的快捷键",
     "artifactLoadFailed": "加载失败",
     "chatWithAgentTitle": "与 {{agent}} 对话",
     "chatWithAgentAria": "与 {{agent}} 对话",

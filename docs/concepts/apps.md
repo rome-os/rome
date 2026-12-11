@@ -430,7 +430,7 @@ The panel is a macOS panel window the Mac app owns. It shows the app's share pag
 | Stacking | Floats above other windows and follows the user across Spaces and full-screen apps. |
 | Again | ⌥D with new text loads it into the open panel. ⌥D with nothing new selected, Esc, or the close button hides it and returns focus. |
 | Loading | Waits until the Rome is reachable; a failed load loads again on the next press. |
-| Off | The menu of the app the key opens offers **Stop opening with ⌥D**. One app holds the key at a time. |
+| Off | Settings → General → Shortcuts shows the key and the app it opens, and ✕ turns it off, whichever Rome the app is on. The key also turns off when the Rome answers that it has no such app. One app holds the key at a time. |
 
 The page runs sandboxed with no preload, the same as an app on the Desktop, and links that open a new window go to the system browser.
 

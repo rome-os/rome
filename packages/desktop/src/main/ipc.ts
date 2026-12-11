@@ -252,20 +252,13 @@ export function registerIpcHandlers(
       return { shortcut: SHARE_SHORTCUT_LABEL };
     });
 
-    // The app the key opens, when it is one of this Rome's: its menu then
-    // offers to turn the key off instead.
-    const ownApp = (origin: string) => {
+    // Settings shows the key and turns it off, whichever Rome's app it opens:
+    // the key belongs to the computer, like the quick start key.
+    handleFromInstance("apps:shareShortcut", dashboardOrigin, () => {
       const current = shareShortcut.current();
-      return current && current.url.startsWith(`${origin}/`) ? current : null;
-    };
-    handleFromInstance(
-      "apps:shareShortcutApp",
-      dashboardOrigin,
-      () => ownApp(dashboardOrigin() ?? "")?.appId ?? null,
-    );
-    handleFromInstance("apps:stopShareShortcut", dashboardOrigin, () => {
-      if (ownApp(dashboardOrigin() ?? "")) shareShortcut.clear();
+      return current ? { shortcut: SHARE_SHORTCUT_LABEL, app: current.name } : null;
     });
+    handleFromInstance("apps:stopShareShortcut", dashboardOrigin, () => shareShortcut.clear());
   }
 
   // The open Rome's dashboard reports its Concierge chats whenever its chat
