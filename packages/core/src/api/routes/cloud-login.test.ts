@@ -617,6 +617,8 @@ describe("/api/auth/cloud — bound instance", () => {
     expect(res.headers.get("location")).toBe("/?cloud=success");
     expect(sessionUserId(res)).toBe("A");
     expect(autoConnectEmail).not.toHaveBeenCalled();
+    // A member who switched to the guardian's account keeps no member session.
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${VISITOR_COOKIE_NAME}=;`));
   });
 
   it("asks for the password first on a seat with no recorded account, and leaves it unlinked", async () => {
@@ -1340,7 +1342,9 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   // Mount the cloud and visitor routers together so the dispatch can be
   // followed end-to-end: the pending entry the dispatch mints must be
   // redeemable at the visitor callback.
-  async function buildApps(opts: { emails?: string[]; accountEmail?: string } = {}): Promise<Hono> {
+  async function buildApps(
+    opts: { emails?: string[]; accountEmail?: string; accountId?: string } = {},
+  ): Promise<Hono> {
     const dashboardAccessState = new DashboardAccessState();
     await dashboardAccessState.load(testDb.db);
     dashboardAccessState.setCloudEmailAccess(opts.emails ?? []);
@@ -1354,7 +1358,7 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
       if (url.endsWith("/api/account/session")) {
         return new Response(
           JSON.stringify({
-            accountId: "acct-visitor",
+            accountId: opts.accountId ?? "acct-visitor",
             email: opts.accountEmail ?? "invitee@example.com",
             favorViewerToken: "favor-token",
           }),
@@ -1395,6 +1399,53 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
     // Where the guardian's sign-in lands, so the page follows the stored return.
     expect(done.headers.get("location")).toBe("/?cloud=success");
     expect(done.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+  });
+
+  // Follows the dispatch to the visitor callback and returns what it sets.
+  // `sameBrowser` replays the cookie the dispatch set, as the browser that
+  // chose the account would.
+  async function switchToMember(sameBrowser: boolean, accountId?: string): Promise<string> {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const app = await buildApps({ emails: ["invitee@example.com"], accountId });
+
+    const { state } = await start(app);
+    const res = await callback(
+      app,
+      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
+      { signedIn: true },
+    );
+    const switchCookie = res.headers
+      .get("set-cookie")
+      ?.match(/rome_visitor_switch_state=[^;]+/)?.[0];
+    expect(switchCookie).toBeTruthy();
+    const visitorState = new URL(res.headers.get("location") as string).searchParams.get("state");
+    const guardian = `${COOKIE_NAME}=${createGuardianSession("guardian").token}`;
+    const done = await app.request(`/api/auth/visitor/callback?state=${visitorState}&code=xyz`, {
+      headers: { cookie: sameBrowser ? `${guardian}; ${switchCookie}` : guardian },
+    });
+    expect(done.status).toBe(302);
+    return done.headers.get("set-cookie") ?? "";
+  }
+
+  it("ends the guardian's session when the guardian switches to a member's account", async () => {
+    const setCookie = await switchToMember(true);
+
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
+  });
+
+  it("keeps the guardian's session when the guardian's own account comes back", async () => {
+    const setCookie = await switchToMember(true, "OWNER");
+
+    expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
+  });
+
+  it("keeps the guardian's session when the callback reaches a browser that did not choose the account", async () => {
+    const setCookie = await switchToMember(false);
+
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
   it("still enforces the allow-list on the dispatched flow", async () => {

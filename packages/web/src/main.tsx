@@ -7,6 +7,7 @@ import App from "./App";
 import { GuardianTimestampProvider } from "./components/guardian-timestamp-provider";
 import { ThemeProvider } from "./hooks/use-theme";
 import { initAnalytics } from "./lib/analytics";
+import { settleAccountSwitch } from "./lib/account-switch";
 import { loadChatDrafts } from "./lib/chat-draft-storage";
 import { injectThemeCss } from "./lib/theme";
 import { queryClient } from "./lib/query-client";
@@ -35,7 +36,8 @@ trackVisualViewport();
  */
 export function renderApp() {
   // Drafts are read before the first render, so a chat opens with its draft.
-  void loadChatDrafts().then(mount, mount);
+  // An account switch is settled first, so they are never the earlier account's.
+  void settleAccountSwitch().then(loadChatDrafts).then(mount, mount);
 }
 
 function mount() {
