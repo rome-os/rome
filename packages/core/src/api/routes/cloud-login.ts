@@ -326,6 +326,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         code,
         verifier: entry.verifier,
         redirectUri: entry.redirectUri,
+        anyAccount: entry.anyAccount,
       });
       if (!exchange.ok) {
         return exchange.status >= 400 && exchange.status < 500
@@ -445,6 +446,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
         code,
         verifier: entry.verifier,
         redirectUri: entry.redirectUri,
+        anyAccount: entry.anyAccount,
       });
       if (!exchange.ok || typeof exchange.tokens.id_token !== "string") {
         log.warn("token exchange failed or returned no id_token");
@@ -646,6 +648,7 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
     code: string;
     verifier: string;
     redirectUri: string;
+    anyAccount: boolean;
   }
 
   type TokenExchangeResult = { ok: true; tokens: TokenResponse } | { ok: false; status: number };
@@ -660,6 +663,10 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
       client_id: OAUTH_CLIENT_ID,
       redirect_uri: args.redirectUri,
     });
+    // The scope on the authorize URL passes through the browser, where it can
+    // be edited. Rome Cloud hands another account's code only to a box that
+    // repeats the scope here, over the channel the browser cannot reach.
+    if (args.anyAccount) body.set("scope", `openid ${ANY_ACCOUNT_SCOPE}`);
     const response = await fetchImpl(new URL("/oauth2/token", args.origin), {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
