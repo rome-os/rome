@@ -10,7 +10,7 @@ import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-
 import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
-import { claimAutoStart, clearSignedOut } from "@/lib/login-autostart";
+import { claimAutoStart, clearSignedOut, markAutoStarted } from "@/lib/login-autostart";
 import { takeLoginReturn } from "@/lib/login-return";
 import { beginDashboardVisitorLogin, visitorErrorReasonKey } from "@/lib/visitor-login";
 
@@ -87,9 +87,12 @@ export default function LoginPage() {
   );
   const autoStartCloud = (hint === "cloud" || unprompted) && !cloudError && !callbackFailed;
   // Rome Cloud's link is the person asking to sign in, the same as a click.
+  // Its start counts as the automatic one, so Back from it waits for the click.
   useEffect(() => {
-    if (hint === "cloud") clearSignedOut();
-  }, [hint]);
+    if (hint !== "cloud") return;
+    clearSignedOut();
+    if (autoStartCloud) markAutoStarted();
+  }, [hint, autoStartCloud]);
   useEffect(() => {
     if (!searchParams.has("via")) return;
     const next = new URLSearchParams(searchParams);

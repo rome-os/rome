@@ -52,3 +52,11 @@ export function claimAutoStart(now = Date.now()): boolean {
   write(STARTED_AT_KEY, String(now));
   return read(STARTED_AT_KEY) === String(now);
 }
+
+/**
+ * Records an automatic start that Rome Cloud's link asked for, so that coming
+ * back to the sign-in page right after it waits for the click too.
+ */
+export function markAutoStarted(now = Date.now()): void {
+  write(STARTED_AT_KEY, String(now));
+}

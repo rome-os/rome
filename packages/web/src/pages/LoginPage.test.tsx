@@ -136,6 +136,18 @@ describe("auto sign-in from Rome Cloud", () => {
     expect(window.localStorage.getItem("rome-signed-out")).toBeNull();
   });
 
+  it("waits for the click when the page reopens right after a start from Rome Cloud's link", async () => {
+    const fetchSpy = stubCloudStart();
+
+    const first = renderLogin("/login?via=cloud");
+    await waitFor(() => expect(cloudStartCalls(fetchSpy)).toBe(1));
+    first.unmount();
+
+    renderLogin("/login");
+    await screen.findByRole("button", { name: "Continue with Rome Cloud" });
+    expect(cloudStartCalls(fetchSpy)).toBe(1);
+  });
+
   it("takes a click again when Back restores the page mid-start", async () => {
     window.localStorage.clear();
     // The start never answers, as when the browser has already left for Rome Cloud.
