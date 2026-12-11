@@ -58,19 +58,16 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const body = await c.req
       .json<{ force?: unknown; another?: unknown; returnOrigin?: unknown }>()
       .catch(() => ({}) as { force?: unknown; another?: unknown; returnOrigin?: unknown });
-    const registry = requireConnectionRegistry(deps);
-    const idOrKind = c.req.param("id");
-    // A start named by kind can make a new connection, so a kind on trial needs
-    // its gate; a reconnect named by connection id does not.
-    if (registry.registeredKinds().includes(idOrKind) && !(await kindOffered(idOrKind))) {
-      return c.json({ error: "This kind of connection is not offered yet." }, 404);
-    }
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
-      { registry, manager: requireSetupManager(deps) },
       {
-        idOrKind,
+        registry: requireConnectionRegistry(deps),
+        manager: requireSetupManager(deps),
+        offered: kindOffered,
+      },
+      {
+        idOrKind: c.req.param("id"),
         grant: c.req.param("name"),
         force: body.force === true,
         another: body.another === true,
