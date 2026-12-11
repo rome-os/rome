@@ -124,7 +124,7 @@ describe("keepSeenOrder", () => {
   const ids = (list: readonly { id: string }[]) => list.map((a) => a.id);
   /** `seen` as a page load would have left it: each app at its time in `opened`. */
   const seenAt = (order: string[], opened: Record<string, string>) =>
-    order.map((id) => ({ id, at: Date.parse(opened[id]) }));
+    order.map((id) => ({ id, at: Date.parse(opened[id]), shown: true }));
   const apps = [app("a"), app("b"), app("c")];
 
   it("starts from the order it is given", () => {
@@ -200,5 +200,22 @@ describe("keepSeenOrder", () => {
     expect(ids(without.apps)).toEqual(["a", "c"]);
     expect(ids(without.seen)).toEqual(["a", "b", "c"]);
     expect(ids(keepSeenOrder(apps, without.seen, opened).apps)).toEqual(["a", "b", "c"]);
+  });
+
+  it("moves an app opened while it was pinned to the top when it comes back", () => {
+    const before = {
+      a: iso(NOW - HOUR),
+      b: iso(NOW - 2 * HOUR),
+      c: iso(NOW - 3 * HOUR),
+      d: iso(NOW - 4 * HOUR),
+    };
+    const all = ["a", "b", "c", "d"].map((id) => app(id));
+    const without = keepSeenOrder(
+      all.filter((a) => a.id !== "b"),
+      seenAt(["a", "b", "c", "d"], before),
+      before,
+    );
+    const opened = { ...before, b: iso(NOW) };
+    expect(ids(keepSeenOrder(all, without.seen, opened).apps)).toEqual(["b", "a", "c", "d"]);
   });
 });

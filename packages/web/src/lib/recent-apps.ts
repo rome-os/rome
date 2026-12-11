@@ -92,10 +92,12 @@ export function selectRecentApps<T extends RecentAppCandidate>(
   return rows.map((row) => row.app);
 }
 
-/** An app in the order the sidebar shows, with its activity time as last seen. */
+/** An app in the order the sidebar shows, with its activity time as last
+ *  seen and whether the last result listed it. */
 export interface SeenRecentApp {
   id: string;
   at: number;
+  shown: boolean;
 }
 
 /**
@@ -115,9 +117,11 @@ export function keepSeenOrder<T extends RecentAppCandidate>(
 ): { apps: T[]; seen: SeenRecentApp[] } {
   const byId = new Map(recent.map((app) => [app.id, app]));
   const at = (app: T) => lastActiveMs(app, lastOpened) ?? 0;
+  // The tiles on screen are the ones the last result put first, not the first
+  // ones listed now: an app that comes back from a pin was not on screen.
   const tiles = new Set(
     seen
-      .filter((entry) => byId.has(entry.id))
+      .filter((entry) => entry.shown)
       .slice(0, RECENT_APPS_VISIBLE)
       .map((entry) => entry.id),
   );
@@ -126,15 +130,15 @@ export function keepSeenOrder<T extends RecentAppCandidate>(
   for (const entry of seen) {
     const app = byId.get(entry.id);
     if (app === undefined) {
-      kept.push(entry);
+      kept.push({ ...entry, shown: false });
       continue;
     }
     const appAt = at(app);
     // A tile takes in its new time, so it does not move up later when an
     // app above it pushes it into the More menu.
-    if (tiles.has(entry.id)) kept.push({ id: entry.id, at: appAt });
-    else if (appAt > entry.at) moved.push({ id: entry.id, at: appAt });
-    else kept.push(entry);
+    if (tiles.has(entry.id)) kept.push({ id: entry.id, at: appAt, shown: true });
+    else if (appAt > entry.at) moved.push({ id: entry.id, at: appAt, shown: true });
+    else kept.push({ ...entry, shown: true });
   }
   moved.sort((x, y) => y.at - x.at);
   const nextSeen = [...moved, ...kept];
@@ -146,7 +150,11 @@ export function keepSeenOrder<T extends RecentAppCandidate>(
       const other = byId.get(entry.id);
       return other !== undefined && at(other) < appAt;
     });
-    nextSeen.splice(before === -1 ? nextSeen.length : before, 0, { id: app.id, at: appAt });
+    nextSeen.splice(before === -1 ? nextSeen.length : before, 0, {
+      id: app.id,
+      at: appAt,
+      shown: true,
+    });
     seenIds.add(app.id);
   }
   return { apps: nextSeen.flatMap((entry) => byId.get(entry.id) ?? []), seen: nextSeen };
