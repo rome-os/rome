@@ -219,6 +219,26 @@ describe("TaskList", () => {
     await waitFor(() => expect(listReads()).toBe(3));
   });
 
+  it("reads again when a change comes while the first read is on its way", async () => {
+    let open!: () => void;
+    readGate = new Promise((resolve) => {
+      open = resolve;
+    });
+    renderList();
+    const socket = acceptLatestSocket();
+    socket.receive({
+      type: "event",
+      topic: chatTasksTopicName("concierge"),
+      event: "tasks_changed",
+      data: { chatId: "concierge", follows: true },
+    });
+    const listReads = () =>
+      requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/chats/")).length;
+    await waitFor(() => expect(listReads()).toBe(2));
+    await act(async () => open());
+    expect(await screen.findByRole("region", { name: "Needs you" })).toBeTruthy();
+  });
+
   it("shows placeholder rows while the first read is on its way", async () => {
     let open!: () => void;
     readGate = new Promise((resolve) => {

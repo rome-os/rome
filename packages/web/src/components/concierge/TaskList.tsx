@@ -92,7 +92,15 @@ export function useChatTaskList(chatId: string | null) {
         fallback: t("concierge.taskList.loadFailed"),
       }),
   });
-  const reread = () => queryClient.invalidateQueries({ queryKey: chatTaskListKey(chatId ?? "") });
+  const reread = async () => {
+    const queryKey = chatTaskListKey(chatId ?? "");
+    // With nothing shown yet, a read on its way would answer for this change
+    // with what it read before it, so it is dropped and read again.
+    if (queryClient.getQueryData(queryKey) === undefined) {
+      await queryClient.cancelQueries({ queryKey });
+    }
+    return queryClient.invalidateQueries({ queryKey });
+  };
   useLiveEvents(
     {
       topic: chatTasksTopicName(chatId ?? ""),
