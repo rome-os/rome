@@ -28,17 +28,22 @@ export class SettingsRepository {
       });
   }
 
+  /**
+   * An automatic language (one the dashboard detected) never replaces an
+   * explicit choice, but it may replace an earlier detection, such as a
+   * Traditional Chinese system once detected as zh-CN.
+   */
   async setGuardianLanguage(language: string, source: "auto" | "explicit"): Promise<void> {
-    // Take the write lock before checking for backfill and commit both keys together.
+    // Take the write lock before reading the stored choice and commit both keys together.
     this.db.transaction(
       (tx) => {
         if (source === "auto") {
-          const stored = tx
-            .select({ value: settings.value })
-            .from(settings)
-            .where(eq(settings.key, GUARDIAN_LANGUAGE_SETTING_KEY))
-            .get()?.value;
-          if (typeof stored === "string" && stored.trim()) return;
+          const read = (key: string) =>
+            tx.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()
+              ?.value;
+          const stored = read(GUARDIAN_LANGUAGE_SETTING_KEY);
+          const chosen = read(GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY) === "explicit";
+          if (typeof stored === "string" && stored.trim() && chosen) return;
         }
 
         const updatedAt = new Date();

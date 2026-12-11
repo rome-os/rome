@@ -356,12 +356,15 @@ describe("desktop locale sync", () => {
     expect(fetched).not.toContain("/api/settings");
   });
 
-  it("moves an automatic zh-CN to zh-TW on a Traditional Chinese system", async () => {
+  it.each([
+    ["an automatic", { guardianLanguageSource: "auto" }],
+    ["a source-less", {}],
+  ])("moves %s zh-CN to zh-TW on a Traditional Chinese system", async (_, source) => {
     rs.spyOn(navigator, "language", "get").mockReturnValue("zh-TW");
     await i18n.changeLanguage("zh-CN");
     const setAppLocale = rs.fn(async () => {});
     rs.stubGlobal("rome", { setAppLocale });
-    settingsResult.data = { guardianLanguage: "zh-CN", guardianLanguageSource: "auto" };
+    settingsResult.data = { guardianLanguage: "zh-CN", ...source };
     settingsResult.isSuccess = true;
     openShell("/chat");
 
@@ -430,7 +433,6 @@ describe("desktop locale sync", () => {
     ["ja-JP", "zh-CN", "zh-CN"],
     ["zh-Hans", "en", "en"],
     ["zh-Hant", "en", "en"],
-    ["zh-Hant", "zh-CN", "zh-CN"],
     ["zh-Hans", "zh-TW", "zh-TW"],
   ] as const)("syncs a source-less language %s / %s using the primary browser language", async (browser, language, desktop) => {
     rs.spyOn(navigator, "language", "get").mockReturnValue(browser);

@@ -304,10 +304,13 @@ export function RomeShellLayout() {
     const useLocal = explicitLocal && (!accountLanguage || accountSource !== "explicit");
     const detected =
       typeof navigator !== "undefined" ? normalizeDetectedLanguage(navigator.language) : undefined;
-    // Rome once detected a Traditional Chinese system as zh-CN. A language
-    // saved by that detection follows the system again now that zh-TW ships.
+    // Rome once detected a Traditional Chinese system as zh-CN. A language not
+    // chosen explicitly follows the system again now that zh-TW ships.
     const redetected =
-      !useLocal && accountSource === "auto" && accountLanguage === "zh-CN" && detected === "zh-TW";
+      !useLocal &&
+      accountSource !== "explicit" &&
+      accountLanguage === "zh-CN" &&
+      detected === "zh-TW";
     const language = useLocal ? explicitLocal : redetected ? detected : accountLanguage;
     if (isSupportedLanguage(language) && language !== i18n.resolvedLanguage) {
       void i18n.changeLanguage(language);
@@ -318,11 +321,11 @@ export function RomeShellLayout() {
     } else if (accountLanguage && accountSource === "explicit") {
       clearExplicitAppLanguage();
       void syncDesktopLocale(accountLanguage);
-    } else if (accountLanguage && accountSource !== "auto") {
-      void syncDesktopLocale(accountLanguage === detected ? null : accountLanguage);
     } else if (redetected) {
       void syncDesktopLocale(null);
       persistLanguage(detected, "auto");
+    } else if (accountLanguage && accountSource !== "auto") {
+      void syncDesktopLocale(accountLanguage === detected ? null : accountLanguage);
     } else {
       void syncDesktopLocale(null);
       const current = i18n.resolvedLanguage ?? i18n.language;

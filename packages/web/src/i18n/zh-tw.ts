@@ -24,9 +24,32 @@ export function toTraditional(text: string): string {
   return applyGlossary(toTaiwan(text));
 }
 
-/** The `zh-TW` bundle for one namespace, from its `zh-CN` bundle. */
-export function traditionalBundle(namespace: string, simplified: Bundle): Bundle {
+/** The `zh-TW` bundles, by namespace, from the `zh-CN` ones. */
+export function traditionalBundles(simplified: Record<string, Bundle>): Record<string, Bundle> {
   const table = overrides as Record<string, Override>;
+  const used = new Set<string>();
+  const result = Object.fromEntries(
+    Object.entries(simplified).map(([namespace, bundle]) => [
+      namespace,
+      traditionalBundle(namespace, bundle, table, used),
+    ]),
+  );
+  // A renamed or deleted zh-CN key would otherwise drop its hand translation silently.
+  const unused = Object.keys(table).filter((key) => !used.has(key));
+  if (unused.length > 0) {
+    throw new Error(
+      `zh-tw-overrides.json: no zh-CN string at ${unused.join(", ")}. Move or remove the override.`,
+    );
+  }
+  return result;
+}
+
+function traditionalBundle(
+  namespace: string,
+  simplified: Bundle,
+  table: Record<string, Override>,
+  used: Set<string>,
+): Bundle {
   const convert = (bundle: Bundle, prefix: string): Bundle =>
     Object.fromEntries(
       Object.entries(bundle).map(([key, value]) => {
@@ -34,6 +57,7 @@ export function traditionalBundle(namespace: string, simplified: Bundle): Bundle
         if (typeof value !== "string") return [key, convert(value, `${path}.`)];
         const override = table[`${namespace}:${path}`];
         if (!override) return [key, toTraditional(value)];
+        used.add(`${namespace}:${path}`);
         if (override.zhCN !== value) {
           throw new Error(
             `zh-tw-overrides.json: ${namespace}:${path} was written for "${override.zhCN}", but zh-CN now reads "${value}". Update or remove the override.`,

@@ -11,7 +11,7 @@ import i18n, {
   selectAppLanguage,
   SUPPORTED_LANGUAGES,
 } from "./index";
-import { traditionalBundle } from "./zh-tw";
+import { traditionalBundles } from "./zh-tw";
 
 type Resource = Record<string, unknown>;
 
@@ -69,12 +69,16 @@ describe("zh-TW locale files", () => {
     expect(readdirSync(`${locales}zh-TW`).sort()).toEqual(files.sort());
   });
 
+  const read = (language: string, file: string) =>
+    JSON.parse(readFileSync(`${locales}${language}/${file}`, "utf8"));
+  // Throws when an override's zh-CN string changed or no longer exists.
+  const generated = traditionalBundles(
+    Object.fromEntries(files.map((file) => [file.replace(/\.json$/, ""), read("zh-CN", file)])),
+  );
+
   it.each(files)("%s matches what pnpm i18n:zh-TW generates", (file) => {
-    const read = (language: string) =>
-      JSON.parse(readFileSync(`${locales}${language}/${file}`, "utf8"));
-    const generated = traditionalBundle(file.replace(/\.json$/, ""), read("zh-CN"));
-    expect(read("zh-TW"), "zh-TW is stale: run `pnpm i18n:zh-TW` in packages/web").toEqual(
-      generated,
+    expect(read("zh-TW", file), "zh-TW is stale: run `pnpm i18n:zh-TW` in packages/web").toEqual(
+      generated[file.replace(/\.json$/, "")],
     );
   });
 });

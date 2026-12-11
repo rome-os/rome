@@ -4,15 +4,21 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { traditionalBundle } from "../src/i18n/zh-tw";
+import { traditionalBundles } from "../src/i18n/zh-tw";
 
 const locales = fileURLToPath(new URL("../src/i18n/locales/", import.meta.url));
 const source = join(locales, "zh-CN");
 const target = join(locales, "zh-TW");
-mkdirSync(target, { recursive: true });
+const namespaces = readdirSync(source)
+  .filter((name) => name.endsWith(".json"))
+  .map((name) => name.replace(/\.json$/, ""));
 
-for (const file of readdirSync(source).filter((name) => name.endsWith(".json"))) {
-  const simplified = JSON.parse(readFileSync(join(source, file), "utf8"));
-  const traditional = traditionalBundle(file.replace(/\.json$/, ""), simplified);
-  writeFileSync(join(target, file), `${JSON.stringify(traditional, null, 2)}\n`);
+const bundles = traditionalBundles(
+  Object.fromEntries(
+    namespaces.map((ns) => [ns, JSON.parse(readFileSync(join(source, `${ns}.json`), "utf8"))]),
+  ),
+);
+mkdirSync(target, { recursive: true });
+for (const [ns, bundle] of Object.entries(bundles)) {
+  writeFileSync(join(target, `${ns}.json`), `${JSON.stringify(bundle, null, 2)}\n`);
 }
