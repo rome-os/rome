@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Tasks tab shows a follow's state as the task list gives it, which says unavailable only from #3262",
+      "pr": 3265,
+      "server": "#3262"
+    }
+  ]
 }

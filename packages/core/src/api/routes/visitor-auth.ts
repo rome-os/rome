@@ -1,14 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { createPkce } from "@rome-os/libs/pkce";
 import { hostname } from "node:os";
-import { deleteCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Hono, type Context } from "hono";
 import {
+  COOKIE_NAME,
   VISITOR_COOKIE_NAME,
   createVisitorSessionEnvelope,
   issueVisitorSession,
   shouldSecureCookie,
 } from "../../access/auth.js";
+import { getGuardianAuthState } from "../../access/guardian-auth-state.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
 import { getInstanceOrigin, getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
@@ -43,7 +45,7 @@ type PendingVisitorLogin = PendingVisitorLoginDraft & {
 // unless it is on it already.
 type PendingVisitorLoginDraft =
   | { scope: "app"; appId: string; next: string }
-  | { scope: "dashboard"; next: string }
+  | { scope: "dashboard"; next: string; replacesGuardian?: boolean }
   | { scope: "join"; token: string; next: string };
 
 interface AccountSessionResponse {
@@ -58,6 +60,22 @@ export interface VisitorAuthSeams {
 }
 
 const pending = new Map<string, PendingVisitorLogin>();
+
+// Ties an attempt that ends the guardian's session to the browser that started
+// it. Without it, a callback URL finished under a member's account could be
+// handed to the guardian and sign them out of their own seat.
+const SWITCH_STATE_COOKIE = "rome_visitor_switch_state";
+
+function switchStateCookieOptions(c: Context) {
+  const secure = shouldSecureCookie(c.req.raw);
+  return { path: "/", secure, ...(secure && { prefix: "host" as const }) };
+}
+
+function readSwitchState(c: Context): string | undefined {
+  return shouldSecureCookie(c.req.raw)
+    ? getCookie(c, SWITCH_STATE_COOKIE, "host")
+    : getCookie(c, SWITCH_STATE_COOKIE);
+}
 
 function sweepExpired(now: number): void {
   for (const [state, entry] of pending) {
@@ -169,9 +187,18 @@ function registerVisitorAttempt(
 
 // The browser attempt's Rome Cloud `/instance/authorize` URL, or null when no
 // Rome Cloud origin is configured.
-function beginVisitorFlow(entry: PendingVisitorLoginDraft): string | null {
+function beginVisitorFlow(entry: PendingVisitorLoginDraft, switching?: Context): string | null {
   const attempt = registerVisitorAttempt(entry, "browser");
   if (!attempt) return null;
+  if (switching) {
+    setCookie(switching, SWITCH_STATE_COOKIE, attempt.request.state, {
+      ...switchStateCookieOptions(switching),
+      httpOnly: true,
+      // Lax still sends it on Rome Cloud's top-level redirect back to the callback.
+      sameSite: "Lax",
+      maxAge: PENDING_TTL_MS / 1000,
+    });
+  }
   const authorizeUrl = new URL("/instance/authorize", attempt.origin);
   for (const [key, value] of Object.entries(attempt.request)) {
     authorizeUrl.searchParams.set(key, value);
@@ -184,8 +211,50 @@ function beginVisitorFlow(entry: PendingVisitorLoginDraft): string | null {
 // the guardian gets re-routed here so an invited email still lands a visitor
 // session from the single "Continue with Rome Cloud" button. The caller gates
 // on the dashboard allow-list; the visitor callback re-checks it regardless.
-export function beginDashboardVisitorFlow(next?: string): string | null {
-  return beginVisitorFlow({ scope: "dashboard", next: normalizeDashboardNext(next) });
+// The person chose this account in the browser `c` answers, so the member's
+// session replaces a guardian session that browser holds. Otherwise the
+// guardian's cookie would win and the person would stay the guardian.
+export function beginDashboardVisitorFlow(c: Context, next?: string): string | null {
+  return beginVisitorFlow(
+    { scope: "dashboard", next: normalizeDashboardNext(next), replacesGuardian: true },
+    c,
+  );
+}
+
+/** What every sign-in of a Rome Cloud account that is not the guardian leaves
+ *  behind: the profile, the account on the list, and the member's avatar. */
+export async function recordVisitorSignIn(
+  deps: ApiDeps,
+  visitorProfiles: VisitorProfilesRepository,
+  { accountId, email, avatarUrl }: { accountId: string; email: string; avatarUrl: string | null },
+): Promise<void> {
+  // Any visitor may also be on the dashboard list, so every sign-in keeps
+  // the profile. Chat shows it beside their messages, and it names a member's
+  // messages on a platform as theirs. A failed write never fails the sign-in,
+  // and the next one writes it again.
+  await visitorProfiles.record(accountId, { email, avatarUrl }).catch((err: unknown) => {
+    log.warn("visitor profile write failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+  // A listed email signing in with an account it has not used here may come
+  // from an account made after the last sync, or made again after a delete,
+  // which Rome Cloud could not match then. Resend the list once so it can
+  // list this instance to that account. A failed record costs only that.
+  const newAccount = await deps.dashboardAccessStore
+    .recordVisitorSignIn(email, accountId)
+    .catch((err: unknown) => {
+      log.warn("visitor sign-in record failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    });
+  if (newAccount) deps.visitorAllowListSync.requestResend();
+  // The person behind the email, the guardian or a member, takes the avatar;
+  // a visitor off the dashboard list stays without a person.
+  await memberSignedIn(memberContext(deps.db), { email, avatarUrl }).catch(
+    logStepFailure("visitor sign-in not recorded on their member"),
+  );
 }
 
 export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): Hono {
@@ -248,33 +317,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       return { ok: false, reason: "invite" };
     }
 
-    // Any visitor may also be on the dashboard list, so every sign-in keeps
-    // the profile. Chat shows it beside their messages, and it names a member's
-    // messages on a platform as theirs. A failed write never fails the sign-in,
-    // and the next one writes it again.
-    await visitorProfiles.record(accountId, { email, avatarUrl }).catch((err: unknown) => {
-      log.warn("visitor profile write failed", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-    // A listed email signing in with an account it has not used here may come
-    // from an account made after the last sync, or made again after a delete,
-    // which Rome Cloud could not match then. Resend the list once so it can
-    // list this instance to that account. A failed record costs only that.
-    const newAccount = await deps.dashboardAccessStore
-      .recordVisitorSignIn(email, accountId)
-      .catch((err: unknown) => {
-        log.warn("visitor sign-in record failed", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      });
-    if (newAccount) deps.visitorAllowListSync.requestResend();
-    // The person behind the email, the guardian or a member, takes the avatar;
-    // a visitor off the dashboard list stays without a person.
-    await memberSignedIn(memberContext(deps.db), { email, avatarUrl }).catch(
-      logStepFailure("visitor sign-in not recorded on their member"),
-    );
+    await recordVisitorSignIn(deps, visitorProfiles, { accountId, email, avatarUrl });
     return { ok: true, accountId, email, avatarUrl, favorViewerToken };
   }
 
@@ -402,6 +445,19 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
         redeemed.favorViewerToken,
         redeemed.avatarUrl,
       );
+      if (entry.scope === "dashboard" && entry.replacesGuardian) {
+        // Rome Cloud can send the guardian's own account back through here,
+        // and that is no switch: the guardian stays the guardian.
+        const seat = await getGuardianAuthState(deps.db);
+        if (readSwitchState(c) === state && redeemed.accountId !== seat.accountId) {
+          deleteCookie(c, COOKIE_NAME, {
+            path: "/",
+            secure: shouldSecureCookie(c.req.raw),
+            sameSite: "Lax",
+          });
+        }
+        deleteCookie(c, SWITCH_STATE_COOKIE, switchStateCookieOptions(c));
+      }
       return c.redirect(entry.next);
     } catch (err) {
       log.warn("visitor login errored", {

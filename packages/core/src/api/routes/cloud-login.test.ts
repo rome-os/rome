@@ -617,6 +617,8 @@ describe("/api/auth/cloud — bound instance", () => {
     expect(res.headers.get("location")).toBe("/?cloud=success");
     expect(sessionUserId(res)).toBe("A");
     expect(autoConnectEmail).not.toHaveBeenCalled();
+    // A member who switched to the guardian's account keeps no member session.
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${VISITOR_COOKIE_NAME}=;`));
   });
 
   it("asks for the password first on a seat with no recorded account, and leaves it unlinked", async () => {
@@ -1331,6 +1333,182 @@ describe("/api/auth/cloud — request guards", () => {
   });
 });
 
+// A Rome Cloud that lists `rome:any_account` names whichever account signs in.
+// One callback then signs in the guardian or an invited member, and on a hosted
+// box only the `rome_owner` claim makes or links the seat.
+describe("/api/auth/cloud — a Rome Cloud that names any account", () => {
+  function anyAccountRomeCloud(
+    claims: { sub: string; email?: string; owner?: boolean },
+    opts: { favorViewerToken?: string | null } = {},
+  ) {
+    let nonce: string | null = null;
+    let redeemedScope: string | null = null;
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input instanceof URL ? input : ((input as Request).url ?? input));
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      if (url.endsWith("/.well-known/openid-configuration")) {
+        return json({ scopes_supported: ["openid", "instance:enroll", "rome:any_account"] });
+      }
+      if (url.endsWith("/oauth2/jwks")) return json({ keys: [KEY.jwk] });
+      if (url.endsWith("/oauth2/token")) {
+        redeemedScope = new URLSearchParams(String(init?.body)).get("scope");
+        const favor = opts.favorViewerToken === undefined ? "favor-token" : opts.favorViewerToken;
+        return json({
+          id_token: signIdToken({
+            sub: claims.sub,
+            nonce,
+            email: claims.email,
+            claims: claims.owner === undefined ? {} : { rome_owner: claims.owner },
+          }),
+          ...(favor ? { favor_viewer_token: favor } : {}),
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    return {
+      fetch: fetchImpl,
+      setNonce: (n: string) => (nonce = n),
+      redeemedScope: () => redeemedScope,
+    };
+  }
+
+  async function signIn(
+    romeCloud: ReturnType<typeof anyAccountRomeCloud>,
+    opts: { members?: string[]; signedIn?: boolean } = {},
+  ): Promise<Response> {
+    const dashboardAccessState = new DashboardAccessState();
+    await dashboardAccessState.load(testDb.db);
+    dashboardAccessState.setCloudEmailAccess(opts.members ?? []);
+    const app = await buildRoute({ fetchImpl: romeCloud.fetch }, { dashboardAccessState });
+    const { state, nonce, scope } = await start(app);
+    expect(scope).toBe("openid rome:any_account");
+    romeCloud.setNonce(nonce);
+    return callback(app, `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`, {
+      signedIn: opts.signedIn,
+    });
+  }
+
+  it("keeps the owner-only request on a box with no token yet", async () => {
+    const romeCloud = anyAccountRomeCloud({ sub: "A" });
+    const app = await buildRoute({ fetchImpl: romeCloud.fetch });
+    expect((await start(app)).scope).toBe("openid instance:enroll");
+  });
+
+  it("signs an invited member in without a second trip, in place of the guardian", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const romeCloud = anyAccountRomeCloud({ sub: "B", email: "Invitee@Example.com" });
+    const res = await signIn(romeCloud, { members: ["invitee@example.com"], signedIn: true });
+
+    expect(romeCloud.redeemedScope()).toBe("openid rome:any_account");
+    expect(res.headers.get("location")).toBe("/?cloud=success");
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
+    const [row] = testDb.db.select().from(guardianAuth).all();
+    expect(row.accountId).toBe("OWNER");
+  });
+
+  it("sends a member on to the second trip when Rome Cloud sent no favor token", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const res = await signIn(
+      anyAccountRomeCloud({ sub: "B", email: "invitee@example.com" }, { favorViewerToken: null }),
+      { members: ["invitee@example.com"] },
+    );
+
+    const target = new URL(res.headers.get("location") as string);
+    expect(target.pathname).toBe("/instance/authorize");
+    expect(res.headers.get("set-cookie") ?? "").not.toContain(`${VISITOR_COOKIE_NAME}=ey`);
+  });
+
+  it("refuses an account that is neither the guardian nor a member", async () => {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const res = await signIn(anyAccountRomeCloud({ sub: "B", email: "stranger@example.com" }), {
+      members: ["invitee@example.com"],
+    });
+
+    // No second trip to Rome Cloud, though the Rome has members.
+    expect(res.headers.get("location")).toBe("/login?cloud=error&reason=not_owner");
+    expect(sessionUserId(res)).toBeNull();
+  });
+
+  it("asks a Rome Cloud that failed the lookup again only after a while", async () => {
+    setInstanceTokenInMemory("romeinst_existing");
+    let lookups = 0;
+    const fetchImpl = (async (input: URL | RequestInfo) => {
+      if (String(input).endsWith("/.well-known/openid-configuration")) lookups += 1;
+      return new Response("down", { status: 503 });
+    }) as typeof fetch;
+    const app = await buildRoute({ fetchImpl });
+
+    expect((await start(app)).scope).toBe("openid");
+    expect((await start(app)).scope).toBe("openid");
+    expect(lookups).toBe(1);
+  });
+
+  describe("on a hosted box", () => {
+    beforeEach(() => {
+      hostAt("acme", "romeos.test");
+      setInstanceTokenInMemory("romeinst_existing");
+    });
+
+    it("makes no seat on Rome Cloud's word against the account, also when the scope was not sent", async () => {
+      const romeCloud = anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner: false });
+      const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) =>
+        String(input).endsWith("/.well-known/openid-configuration")
+          ? new Response("down", { status: 503 })
+          : romeCloud.fetch(input, init)) as typeof fetch;
+      const app = await buildRoute({ fetchImpl });
+      const { state, nonce, scope } = await start(app);
+      expect(scope).toBe("openid");
+      romeCloud.setNonce(nonce);
+      const res = await callback(
+        app,
+        `/api/auth/cloud/callback?state=${state}&code=abc&iss=${ISS}`,
+      );
+
+      expect(sessionUserId(res)).toBeNull();
+      expect(testDb.db.select().from(guardianAuth).all()).toHaveLength(0);
+    });
+
+    it.each([
+      ["makes the seat for the account Rome Cloud calls the owner", true, "A"],
+      ["makes no seat for an account Rome Cloud does not call the owner", false, null],
+      ["makes no seat when Rome Cloud says nothing about the owner", undefined, null],
+    ])("%s", async (_label, owner, signedInAs) => {
+      const res = await signIn(anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner }));
+
+      expect(sessionUserId(res)).toBe(signedInAs);
+      expect(testDb.db.select().from(guardianAuth).all()).toHaveLength(signedInAs ? 1 : 0);
+    });
+
+    it.each([
+      ["links a seat with no account to the owner", true, false, "A"],
+      [
+        "leaves it unlinked for another account, also while the guardian is signed in",
+        false,
+        true,
+        null,
+      ],
+    ])("%s", async (_label, owner, signedIn, linked) => {
+      insertGuardian({ accountId: null });
+      const res = await signIn(anyAccountRomeCloud({ sub: "A", email: "a@example.com", owner }), {
+        signedIn,
+      });
+
+      expect(sessionUserId(res)).toBe(linked);
+      const [row] = testDb.db.select().from(guardianAuth).all();
+      expect(row.accountId).toBe(linked);
+    });
+  });
+});
+
 // Rome Cloud refuses to mint a code for a signed-in account that doesn't own the
 // instance and redirects back with `error=access_denied` (+ state + iss). The
 // login page has a single Rome Cloud button, so the cloud callback owns the
@@ -1340,7 +1518,9 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
   // Mount the cloud and visitor routers together so the dispatch can be
   // followed end-to-end: the pending entry the dispatch mints must be
   // redeemable at the visitor callback.
-  async function buildApps(opts: { emails?: string[]; accountEmail?: string } = {}): Promise<Hono> {
+  async function buildApps(
+    opts: { emails?: string[]; accountEmail?: string; accountId?: string } = {},
+  ): Promise<Hono> {
     const dashboardAccessState = new DashboardAccessState();
     await dashboardAccessState.load(testDb.db);
     dashboardAccessState.setCloudEmailAccess(opts.emails ?? []);
@@ -1354,7 +1534,7 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
       if (url.endsWith("/api/account/session")) {
         return new Response(
           JSON.stringify({
-            accountId: "acct-visitor",
+            accountId: opts.accountId ?? "acct-visitor",
             email: opts.accountEmail ?? "invitee@example.com",
             favorViewerToken: "favor-token",
           }),
@@ -1395,6 +1575,53 @@ describe("/api/auth/cloud — not-owner dispatch (access_denied)", () => {
     // Where the guardian's sign-in lands, so the page follows the stored return.
     expect(done.headers.get("location")).toBe("/?cloud=success");
     expect(done.headers.get("set-cookie")).toContain(`${VISITOR_COOKIE_NAME}=`);
+  });
+
+  // Follows the dispatch to the visitor callback and returns what it sets.
+  // `sameBrowser` replays the cookie the dispatch set, as the browser that
+  // chose the account would.
+  async function switchToMember(sameBrowser: boolean, accountId?: string): Promise<string> {
+    insertGuardian({ accountId: "OWNER" });
+    setInstanceTokenInMemory("romeinst_existing");
+    const app = await buildApps({ emails: ["invitee@example.com"], accountId });
+
+    const { state } = await start(app);
+    const res = await callback(
+      app,
+      `/api/auth/cloud/callback?state=${state}&error=access_denied&iss=${ISS}`,
+      { signedIn: true },
+    );
+    const switchCookie = res.headers
+      .get("set-cookie")
+      ?.match(/rome_visitor_switch_state=[^;]+/)?.[0];
+    expect(switchCookie).toBeTruthy();
+    const visitorState = new URL(res.headers.get("location") as string).searchParams.get("state");
+    const guardian = `${COOKIE_NAME}=${createGuardianSession("guardian").token}`;
+    const done = await app.request(`/api/auth/visitor/callback?state=${visitorState}&code=xyz`, {
+      headers: { cookie: sameBrowser ? `${guardian}; ${switchCookie}` : guardian },
+    });
+    expect(done.status).toBe(302);
+    return done.headers.get("set-cookie") ?? "";
+  }
+
+  it("ends the guardian's session when the guardian switches to a member's account", async () => {
+    const setCookie = await switchToMember(true);
+
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).toMatch(new RegExp(`${COOKIE_NAME}=;`));
+  });
+
+  it("keeps the guardian's session when the guardian's own account comes back", async () => {
+    const setCookie = await switchToMember(true, "OWNER");
+
+    expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
+  });
+
+  it("keeps the guardian's session when the callback reaches a browser that did not choose the account", async () => {
+    const setCookie = await switchToMember(false);
+
+    expect(setCookie).toContain(`${VISITOR_COOKIE_NAME}=`);
+    expect(setCookie).not.toMatch(new RegExp(`${COOKIE_NAME}=;`));
   });
 
   it("still enforces the allow-list on the dispatched flow", async () => {

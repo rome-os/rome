@@ -59,9 +59,10 @@ export interface TaskListFollowItem {
   label: string;
   target: string;
   /**
-   * From the stored follow only: `off` when every kind is off, else `active`.
-   * The list no longer says `unavailable`; whether the source is ready now is
-   * in `GET /concierge/connectors`.
+   * `unavailable` while the follow's source cannot deliver it, else `off`
+   * when every kind is off, else `active`. Core answers it from the sources
+   * it read last and tells the list when a newer read changes it; a client
+   * shows it as given.
    */
   state: ConciergeFollowDto["state"];
   /** When its owner's digest comes each day, `HH:mm` in their zone, sorted. */

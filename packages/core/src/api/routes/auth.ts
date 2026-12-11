@@ -16,10 +16,12 @@ import { mayEnter } from "../../access/entry.js";
 import { visitorPerson } from "../../access/session-person.js";
 import { entryRefusal } from "../../access/require-entry.js";
 import {
+  guardianSignedIn,
   readSessionActor,
   type SessionActor,
   sessionActorMaterial,
 } from "../../access/session-actor.js";
+import { getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
 import { isAppApiPathNoAuth } from "../../apps/no-auth.js";
 import { resolveVisitorSession, type RomeAppViewer } from "../../access/visitor-session.js";
 import { decide, type Principal, type Verdict } from "../../access/permissions.js";
@@ -250,6 +252,9 @@ export function authRoutes(deps: ApiDeps): Hono {
   // display fields the shell renders (profile menu). Guardian wins when both
   // cookies are present, mirroring the app-api caller resolution. Public path
   // (under /api/auth/*): an unauthenticated caller gets `anonymous`, not 401.
+  const cloudSignInReachable = async () =>
+    getRomeCloudOrigin() !== null && (await deps.isCloudAuthEnabled());
+
   app.get("/auth/me", async (c) => {
     const actor = await mayEnter(
       await readSessionActor(sessionActorMaterial(c), deps.db),
@@ -258,7 +263,11 @@ export function authRoutes(deps: ApiDeps): Hono {
     if (actor?.kind === "guardian") {
       const guardianName = await deps.settingsRepo.get("guardianName");
       const [guardian] = await deps.db
-        .select({ avatarUrl: guardianAuth.avatarUrl })
+        .select({
+          avatarUrl: guardianAuth.avatarUrl,
+          email: guardianAuth.email,
+          accountId: guardianAuth.accountId,
+        })
         .from(guardianAuth)
         .limit(1);
       const identity: DashboardIdentity = {
@@ -266,6 +275,13 @@ export function authRoutes(deps: ApiDeps): Hono {
         userId: actor.userId,
         displayName: typeof guardianName === "string" && guardianName ? guardianName : null,
         avatarUrl: guardian?.avatarUrl ?? null,
+        email: guardian?.email ?? null,
+        // A seat with no account would be linked to whichever account the
+        // guardian picked, so only a seat that already has one may switch.
+        // A caller on Rome's own machine is the guardian without a session,
+        // and stays the guardian whichever account signs in.
+        canSwitchAccount:
+          guardianSignedIn(actor) && Boolean(guardian?.accountId) && (await cloudSignInReachable()),
       };
       return c.json(identity);
     }
@@ -278,6 +294,7 @@ export function authRoutes(deps: ApiDeps): Hono {
         email: actor.email,
         displayName: person?.name || null,
         avatarUrl: resolveVisitorSession(c)?.avatarUrl ?? null,
+        canSwitchAccount: await cloudSignInReachable(),
       };
       return c.json(identity);
     }

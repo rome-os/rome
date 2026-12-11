@@ -622,12 +622,29 @@ describe("follow", () => {
     const again = await s.following().follow({ source: "gmail" });
     expect(again.state).toBe("active");
     expect(again.reason).toBeUndefined();
+    // The task list that write starts reads it delivered too.
+    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
 
     // A source that is not ready says why itself; the follow adds nothing.
     options.gmailStatus = "error";
     const notReady = await followOf();
     expect(notReady?.state).toBe("unavailable");
     expect(notReady?.reason).toBeUndefined();
+  });
+
+  it("shows a follow delivered once reconcile restores its subscription, and tells the list", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail" });
+    options.gmailUndelivered = { kinds: ["new_mail"], reason: "Its trigger is missing." };
+    let told = 0;
+    const stop = s.following().onChange!(() => told++);
+    await s.following().reconcile();
+    // The read said undelivered, the restore then subscribed it: the list ends active, and was told.
+    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
+    await rs.waitFor(() => expect(told).toBeGreaterThan(0));
+    stop();
+    s.stop();
   });
 
   it("leaves a follow active when only a kind it has off is not delivered", async () => {
@@ -1672,7 +1689,7 @@ describe("follows in several Concierge chats", () => {
     s.stop();
   });
 
-  it("says a follow is unavailable from sources read in the last 30 s, and never reads them for it", async () => {
+  it("answers a follow's state from the sources read last, and tells the list when a fresh read changes it or its label", async () => {
     const options: Parameters<typeof setup>[0] = {};
     const s = setup(options);
     s.calling.chat = "calendar";
@@ -1683,14 +1700,48 @@ describe("follows in several Concierge chats", () => {
     await s.following().list();
     const asked = () => s.calls.filter(([name]) => name === "connector_watch_sources").length;
     const before = asked();
+    let told = 0;
+    const stop = s.following().onChange!(() => told++);
     const stateIn = async () =>
       (await s.following().followsIn!("calendar", GUARDIAN_OWNER)).map((r) => r.state);
     expect(await stateIn()).toEqual(["unavailable"]);
-    // Past the TTL it reads what is stored, rather than wait for the sources.
+    expect(asked()).toBe(before);
+    // Past the TTL it answers at once from the last read, and reads the sources again.
+    options.gmailStatus = "ready";
+    let answer = () => {};
+    options.sourcesHeld = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(Date.now() + 31_000);
+    expect(await stateIn()).toEqual(["unavailable"]);
+    // A second answer while that read runs starts no other.
+    expect(await stateIn()).toEqual(["unavailable"]);
+    answer();
+    await rs.waitFor(() => expect(told).toBe(1));
+    expect(asked()).toBe(before + 1);
     expect(await stateIn()).toEqual(["active"]);
-    expect(asked()).toBe(before);
+    // A read that changes no follow tells nobody.
+    await s.following().list();
+    expect(told).toBe(1);
+    // A read that renames the follow's source tells the list too.
+    const renamed = sources("ready");
+    options.catalog = {
+      ...renamed,
+      watch: renamed.watch.map((w) => (w.service === "gmail" ? { ...w, label: "Google Mail" } : w)),
+    };
+    rs.setSystemTime(Date.now() + 31_000);
+    await stateIn();
+    await rs.waitFor(() => expect(told).toBe(2));
+    expect((await s.following().followsIn!("calendar", GUARDIAN_OWNER))[0]?.label).toBe(
+      "Google Mail",
+    );
+    // A chat with no follows reads no source, however old the last read.
+    rs.setSystemTime(Date.now() + 31_000);
+    const asking = asked();
+    expect(await s.following().followsIn!("concierge", GUARDIAN_OWNER)).toEqual([]);
+    expect(asked()).toBe(asking);
+    stop();
     s.stop();
   });
 
