@@ -1,5 +1,6 @@
 // Fixture data: the names core's descriptors give each kind of connection, so
-// fixtures carry the `kindLabel` a real core sends.
+// fixtures carry the `kindLabel` a real core sends. The mock server and the dev
+// connection gallery read it too, so a kind renamed in core is renamed here.
 
 /** Each kind's name, as core's descriptor `label` gives it. */
 export const KIND_LABELS: Record<string, string> = {
