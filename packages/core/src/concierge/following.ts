@@ -1251,15 +1251,19 @@ export function startConciergeFollowing(
       : source;
 
   /**
-   * Marks these kinds of a source subscribed in the sources read last, so the
-   * task list read that a follow's write starts shows them delivered.
+   * Marks these kinds of a source subscribed in the sources read last, and
+   * tells the task lists if a follow now shows delivered.
    */
   const armCached = (source: WatchSource, kinds: string[]) => {
     if (!sourcesCache || kinds.length === 0) return;
+    const previous = sourcesCache;
     sourcesCache = {
-      ...sourcesCache,
-      watch: sourcesCache.watch.map((s) => (s.source === source.source ? withArmed(s, kinds) : s)),
+      ...previous,
+      watch: previous.watch.map((s) => (s.source === source.source ? withArmed(s, kinds) : s)),
     };
+    void tellIfFollowsChanged(previous, sourcesCache).catch((error: unknown) =>
+      log.warn("follow change check failed", { error: messageOf(error) }),
+    );
   };
 
   /** Applies a change to a follow record, checked against its source. */
@@ -1632,12 +1636,14 @@ export function startConciergeFollowing(
       for (const follow of follows) {
         const source = sources.find((s) => s.source === follow.source);
         if (source?.status !== "ready") continue;
-        await ensure(source.provider, follow, false).catch((error: unknown) =>
-          log.warn("follow subscription not restored", {
-            source: follow.source,
-            target: follow.target,
-            error: messageOf(error),
-          }),
+        await ensure(source.provider, follow, false).then(
+          () => armCached(source, follow.kinds),
+          (error: unknown) =>
+            log.warn("follow subscription not restored", {
+              source: follow.source,
+              target: follow.target,
+              error: messageOf(error),
+            }),
         );
       }
     },

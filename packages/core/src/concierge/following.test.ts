@@ -632,6 +632,21 @@ describe("follow", () => {
     expect(notReady?.reason).toBeUndefined();
   });
 
+  it("shows a follow delivered once reconcile restores its subscription, and tells the list", async () => {
+    const options: Parameters<typeof setup>[0] = {};
+    const s = setup(options);
+    await s.following().follow({ source: "gmail" });
+    options.gmailUndelivered = { kinds: ["new_mail"], reason: "Its trigger is missing." };
+    let told = 0;
+    const stop = s.following().onChange!(() => told++);
+    await s.following().reconcile();
+    // The read said undelivered, the restore then subscribed it: the list ends active, and was told.
+    expect((await s.following().followsIn!("concierge", GUARDIAN_OWNER))[0]?.state).toBe("active");
+    await rs.waitFor(() => expect(told).toBeGreaterThan(0));
+    stop();
+    s.stop();
+  });
+
   it("leaves a follow active when only a kind it has off is not delivered", async () => {
     const s = setup({ gmailUndelivered: { kinds: ["other_kind"], reason: "missing" } });
     const follow = await s.following().follow({ source: "gmail" });
