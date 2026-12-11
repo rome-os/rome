@@ -438,7 +438,6 @@ export type ConciergeWatchCapability = ConciergeCapabilityStatus & {
   follows?: ConciergeFollowDto[];
 };
 
-/** One service: one of Rome's connections, or a service the connector app connects through Composio. */
 /** A setting on the platform that stops some or all of what a connection
  *  does, with where the guardian changes it. */
 export interface ConciergeNeededSetting {
@@ -460,6 +459,7 @@ export type ConciergeConnectorStatus =
   | { state: "needs-setup"; settings: ConciergeNeededSetting[] }
   | { state: "broken"; reason: "access-refused" | "account-unknown" };
 
+/** One service: one of Rome's connections, or a service the connector app connects through Composio. */
 export interface ConciergeConnectorDto {
   /** The connection kind (such as `github`, `telegram_user`) or the Composio toolkit (such as `gmail`). */
   service: string;
