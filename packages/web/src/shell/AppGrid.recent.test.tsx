@@ -1,10 +1,11 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
+import { forgetRecentAppsOrder } from "@/hooks/use-recent-apps";
 import { AppGrid, STORAGE_KEY } from "./AppGrid";
 
 const LAST_OPENED_KEY = "rome-app-last-opened";
@@ -86,7 +87,15 @@ afterEach(() => {
   cleanup();
   rs.unstubAllGlobals();
   localStorage.clear();
+  forgetRecentAppsOrder();
 });
+
+function recentLabels(): Array<string | null> {
+  return within(screen.getByRole("navigation"))
+    .getAllByRole("link")
+    .map((link) => link.getAttribute("aria-label"))
+    .slice(-3);
+}
 
 describe("Recent apps on the rail", () => {
   it.each([
@@ -334,6 +343,40 @@ describe("Recent apps on the rail", () => {
     renderSidebar();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/apps", expect.anything()));
     expect(screen.queryByRole("link", { name: "Old App" })).toBeNull();
+  });
+
+  it("keeps the order when an app is opened, and reorders on the next page load", async () => {
+    seed([fixture("a", "Alpha"), fixture("b", "Bravo"), fixture("c", "Charlie")], {
+      a: minutesAgo(1),
+      b: minutesAgo(2),
+      c: minutesAgo(3),
+    });
+    const first = renderSidebar();
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(recentLabels()).toEqual(["Alpha", "Bravo", "Charlie"]);
+
+    // Opening Bravo records it as the newest, as AppFullPage does.
+    localStorage.setItem(
+      LAST_OPENED_KEY,
+      JSON.stringify({ a: minutesAgo(1), b: new Date().toISOString(), c: minutesAgo(3) }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("rome-app-opened"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(recentLabels()).toEqual(["Alpha", "Bravo", "Charlie"]);
+
+    // A sidebar that remounts in the same page load keeps the order too.
+    first.unmount();
+    const again = renderSidebar();
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(recentLabels()).toEqual(["Alpha", "Bravo", "Charlie"]);
+    again.unmount();
+
+    forgetRecentAppsOrder();
+    renderSidebar();
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(recentLabels()).toEqual(["Bravo", "Alpha", "Charlie"]);
   });
 
   it("marks a never-opened app on its tile", async () => {

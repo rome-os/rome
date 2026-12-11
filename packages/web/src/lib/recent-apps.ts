@@ -3,7 +3,9 @@ import type { AppOrigin } from "@rome/api-types/apps";
 // The sidebar's Recent zone is derived, never stored: which apps show is a pure
 // function of the installed cards, the pin set, and a per-app "last opened"
 // map that lives in this browser (see hooks/use-recent-apps.ts). Everything
-// here takes `now` as an argument so the expiry edge is testable.
+// here takes `now` as an argument so the expiry edge is testable. The order
+// is by recency only when the page loads: after that, `keepSeenOrder` holds
+// it still until the next load.
 
 /** Rail tiles shown before the More menu. */
 export const RECENT_APPS_VISIBLE = 3;
@@ -88,4 +90,32 @@ export function selectRecentApps<T extends RecentAppCandidate>(
   }
   rows.sort((x, y) => y.at - x.at || x.app.displayName.localeCompare(y.app.displayName));
   return rows.map((row) => row.app);
+}
+
+/**
+ * Puts `recent` (newest first) in the order the sidebar has already shown.
+ * An app shown before keeps its place even after it is opened again, so a
+ * click never moves a tile under the pointer. An app that joins goes in
+ * before the first shown app it is newer than. `seen` keeps apps that left
+ * the zone too, such as one pinned, so one that comes back returns to its
+ * place. Returns the apps to show and the `seen` to pass next time.
+ */
+export function keepSeenOrder<T extends RecentAppCandidate>(
+  recent: readonly T[],
+  seen: readonly string[],
+  lastOpened: AppLastOpened,
+): { apps: T[]; seen: string[] } {
+  const byId = new Map(recent.map((app) => [app.id, app]));
+  const at = (app: T) => lastActiveMs(app, lastOpened) ?? 0;
+  const nextSeen = [...seen];
+  for (const app of recent) {
+    if (nextSeen.includes(app.id)) continue;
+    const appAt = at(app);
+    const before = nextSeen.findIndex((id) => {
+      const other = byId.get(id);
+      return other !== undefined && at(other) < appAt;
+    });
+    nextSeen.splice(before === -1 ? nextSeen.length : before, 0, app.id);
+  }
+  return { apps: nextSeen.flatMap((id) => byId.get(id) ?? []), seen: nextSeen };
 }
