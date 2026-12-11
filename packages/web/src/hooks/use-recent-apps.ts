@@ -3,6 +3,7 @@ import {
   type AppLastOpened,
   type RecentAppCandidate,
   isUnopened,
+  keepSeenOrder,
   parseAppLastOpened,
   pruneAppLastOpened,
   selectRecentApps,
@@ -48,8 +49,20 @@ export function useAppLastOpened(): AppLastOpened {
   return value;
 }
 
+// The Recent zone's order as shown since this page loaded. It lives in the
+// module, not in a component, so a sidebar that remounts (collapsed, or
+// opened on a phone) keeps it, and a reload or a new window starts over by
+// recency.
+let seenOrder: string[] = [];
+
+/** Starts the order over, as a page load does. For tests. */
+export function forgetRecentAppsOrder(): void {
+  seenOrder = [];
+}
+
 interface RecentApps<T> {
-  /** Unpinned apps active within the window, most recent first. */
+  /** Unpinned apps active within the window: most recent first when the page
+   *  loaded, then in the order already shown. */
   recent: T[];
   /** The subset of `recent` that was installed but never opened here. */
   unopenedIds: ReadonlySet<string>;
@@ -61,7 +74,11 @@ export function useRecentApps<T extends RecentAppCandidate>(
 ): RecentApps<T> {
   const lastOpened = useAppLastOpened();
   return useMemo(() => {
-    const recent = selectRecentApps(apps, pinnedAppIds, lastOpened, Date.now());
+    const live = selectRecentApps(apps, pinnedAppIds, lastOpened, Date.now());
+    // Writing the module order here is safe to repeat: a second run with the
+    // same inputs finds every app already seen and changes nothing.
+    const { apps: recent, seen } = keepSeenOrder(live, seenOrder, lastOpened);
+    seenOrder = seen;
     const unopenedIds = new Set(
       recent.filter((app) => isUnopened(app, lastOpened)).map((app) => app.id),
     );

@@ -2,6 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   type RecentAppCandidate,
   isUnopened,
+  keepSeenOrder,
   lastActiveMs,
   parseAppLastOpened,
   pruneAppLastOpened,
@@ -116,5 +117,47 @@ describe("selectRecentApps", () => {
     const builtin = app("sys", { origin: "builtin", installedAt: iso(NOW) });
     expect(selectRecentApps([builtin], none, {}, NOW)).toEqual([]);
     expect(selectRecentApps([builtin], none, { sys: iso(NOW) }, NOW)).toEqual([builtin]);
+  });
+});
+
+describe("keepSeenOrder", () => {
+  const ids = (apps: readonly RecentAppCandidate[]) => apps.map((a) => a.id);
+  const apps = [app("a"), app("b"), app("c")];
+
+  it("starts from the order it is given", () => {
+    const opened = { a: iso(NOW - HOUR), b: iso(NOW - 2 * HOUR), c: iso(NOW - 3 * HOUR) };
+    const result = keepSeenOrder(apps, [], opened);
+    expect(ids(result.apps)).toEqual(["a", "b", "c"]);
+    expect(result.seen).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps an app in place when it is opened again", () => {
+    const opened = { a: iso(NOW - HOUR), b: iso(NOW), c: iso(NOW - 3 * HOUR) };
+    // Recency now says b, a, c; the sidebar already showed a, b, c.
+    const live = [apps[1], apps[0], apps[2]];
+    expect(ids(keepSeenOrder(live, ["a", "b", "c"], opened).apps)).toEqual(["a", "b", "c"]);
+  });
+
+  it("puts an app that joins before the first shown app it is newer than", () => {
+    const opened = {
+      a: iso(NOW - HOUR),
+      b: iso(NOW - 3 * HOUR),
+      fresh: iso(NOW),
+      middle: iso(NOW - 2 * HOUR),
+      old: iso(NOW - 4 * HOUR),
+    };
+    const live = [app("fresh"), app("a"), app("middle"), app("b"), app("old")];
+    const result = keepSeenOrder(live, ["a", "b"], opened);
+    expect(ids(result.apps)).toEqual(["fresh", "a", "middle", "b", "old"]);
+    expect(result.seen).toEqual(["fresh", "a", "middle", "b", "old"]);
+  });
+
+  it("returns an app that left and came back to its place", () => {
+    const opened = { a: iso(NOW - HOUR), b: iso(NOW - 2 * HOUR), c: iso(NOW - 3 * HOUR) };
+    // b was pinned: it leaves the list but keeps its place in `seen`.
+    const without = keepSeenOrder([apps[0], apps[2]], ["a", "b", "c"], opened);
+    expect(ids(without.apps)).toEqual(["a", "c"]);
+    expect(without.seen).toEqual(["a", "b", "c"]);
+    expect(ids(keepSeenOrder(apps, without.seen, opened).apps)).toEqual(["a", "b", "c"]);
   });
 });
