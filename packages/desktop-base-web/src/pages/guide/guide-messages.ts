@@ -3,7 +3,6 @@ import type { DesktopLocale } from "@/lib/rome-api";
 type Named = (name: string) => string;
 
 const en = {
-  settings: "Settings",
   language: "Language",
   steps: { signIn: "Sign in", rome: "Choose a Rome", mac: "This Mac" },
   yourRome: "your Rome",
@@ -68,7 +67,6 @@ const en = {
 export type GuideMessages = typeof en;
 
 const zhHans: GuideMessages = {
-  settings: "设置",
   language: "语言",
   steps: { signIn: "登录", rome: "选择 Rome", mac: "这台 Mac" },
   yourRome: "你的 Rome",
@@ -127,7 +125,6 @@ const zhHans: GuideMessages = {
 };
 
 const zhHant: GuideMessages = {
-  settings: "設定",
   language: "語言",
   steps: { signIn: "登入", rome: "選擇 Rome", mac: "這台 Mac" },
   yourRome: "你的 Rome",
@@ -186,7 +183,6 @@ const zhHant: GuideMessages = {
 };
 
 const ja: GuideMessages = {
-  settings: "設定",
   language: "言語",
   steps: { signIn: "サインイン", rome: "Rome を選択", mac: "この Mac" },
   yourRome: "Rome",

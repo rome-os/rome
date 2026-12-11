@@ -135,13 +135,6 @@ const api = {
       }
     : {}),
 
-  settings: {
-    get: (key: string): Promise<string | null> => ipcRenderer.invoke("settings:get", key),
-    set: (key: string, value: string): Promise<void> =>
-      ipcRenderer.invoke("settings:set", key, value),
-    openWindow: (): Promise<void> => ipcRenderer.invoke("settings:openWindow"),
-  },
-
   cloud: {
     getState: (): Promise<CloudState> => ipcRenderer.invoke("cloud:getState"),
     signIn: (): Promise<CloudState> => ipcRenderer.invoke("cloud:signIn"),
@@ -152,22 +145,10 @@ const api = {
 
   runtime: {
     getStatus: (): Promise<RuntimeStatus> => ipcRenderer.invoke("runtime:getStatus"),
-    setTarget: (target: RuntimeTarget): Promise<"switched" | "relaunching"> =>
-      ipcRenderer.invoke("runtime:setTarget", target),
     chooseInstance: (instanceId: string): Promise<RuntimeStatus> =>
       ipcRenderer.invoke("runtime:chooseInstance", instanceId),
     ensureReady: (): Promise<RuntimeStatus> => ipcRenderer.invoke("runtime:ensureReady"),
     openCloud: (): Promise<void> => ipcRenderer.invoke("runtime:openCloud"),
-    openLogs: (): Promise<void> => ipcRenderer.invoke("runtime:openLogs"),
-  },
-
-  updater: {
-    getStatus: (): Promise<UpdateStatus> => ipcRenderer.invoke("updater:getStatus"),
-    check: (): Promise<UpdateStatus> => ipcRenderer.invoke("updater:check"),
-    download: (): Promise<UpdateStatus> => ipcRenderer.invoke("updater:download"),
-    install: (): Promise<UpdateStatus> => ipcRenderer.invoke("updater:install"),
-    setAutoUpdateEnabled: (enabled: boolean): Promise<UpdateStatus> =>
-      ipcRenderer.invoke("updater:setAutoUpdateEnabled", enabled),
   },
 
   // One-way on purpose: the pill never needs an answer, and the main process
@@ -185,7 +166,6 @@ const api = {
 
   on: (channel: string, callback: (...args: unknown[]) => void) => {
     const validChannels = [
-      "updater:status",
       "runtime:status",
       "device:status",
       "locale:changed",
@@ -259,29 +239,6 @@ interface RuntimeStatus {
   dashboardUrl: string;
   lastError: string | null;
   macSetup?: true;
-}
-
-interface UpdateStatus {
-  state:
-    | "idle"
-    | "checking"
-    | "available"
-    | "not-available"
-    | "downloading"
-    | "downloaded"
-    | "error";
-  autoUpdateEnabled: boolean;
-  currentVersion: string;
-  updateVersion: string | null;
-  lastCheckedAt: string | null;
-  message: string;
-  error: string | null;
-  progress: {
-    percent: number;
-    transferred: number;
-    total: number;
-    bytesPerSecond: number;
-  } | null;
 }
 
 interface RuntimeTarget {

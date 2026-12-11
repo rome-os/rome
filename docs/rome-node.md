@@ -651,8 +651,8 @@ A later launch shows nothing for its first second and only the Rome's logo after
 that, unless the Rome cannot be reached.
 
 **This Mac** shows once on each Mac until it is finished, and again after a
-Rome Cloud sign-out, so a first sign-in, an upgrade from a build without it, a
-sign-in from the Settings window and another account all see it. Its switch,
+Rome Cloud sign-out, so a first sign-in, an upgrade from a build without it and
+another account all see it. Its switch,
 **Let Rome use this Mac**, shows the device switch as it is (on after sign-in).
 While it is on, **Use app windows** opens the permission guide beside System
 Settings, which asks for Accessibility and Screen Recording for Rome itself.
@@ -665,9 +665,28 @@ reads Computer Use from the device's permission cache. If a device check finds
 that a confirmed grant is missing, the page shows **Needs re-grant** and opens
 the guide on request. While the grant is in progress, the page shows
 **Waiting for System Settings**. The notifications row offers **Turn on** if
-Rome has yet to ask macOS for permission. After the request, **On** shows that
-Rome's notification preference is enabled. Open System Settings from the row to
-check the macOS notification permission.
+Rome has yet to ask macOS for permission. After the request it shows **On** and
+opens System Settings, where macOS decides whether Rome may show notifications.
+
+The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu,
+the tray menu and the floating icon opens the open Rome's Settings page. Before a
+Rome is open it only shows the main window. The **Rome** menu, in the tray menu and
+in the app menu for when the tray icon is hidden, holds the rest:
+
+- The account's Romes, with a check on the open one and **Stopped** after any that
+  is not running. Choosing another asks first, then opens it: in place on the
+  sign-in guide, else by restarting the app. Signed out, the list is **Sign In…**,
+  which shows the guide.
+- **Check for Updates…**, which says what it found. Once an update is downloaded it
+  reads **Restart to Install**.
+- **Automatically Check for Updates**. Off, the app checks only when asked.
+- **View Logs**, which opens the app's log file.
+- **Sign Out…**, which asks first, then signs out of Rome Cloud and disconnects
+  this computer.
+
+A native menu cannot wait for the network, so the app reads the account's Romes
+ahead: at launch, after sign-in, and each time one of the two menus opens, for the
+next time it shows.
 
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
@@ -695,10 +714,8 @@ connection, and both persist across restarts.
   `rome-node cp` stops early. These refusals are not written to the audit log, because
   nothing ran. Turning the switch on or off reconnects in the other mode.
   An invalid saved value keeps the switch off. When the dashboard inside the app asks to turn it on, the Mac app opens a confirmation dialog. Choose **Turn On** to allow remote execution. Cancel keeps the current setting.
-- **Notifications** (on by default) decides whether the app shows Rome Cloud's
-  notifications. Off, the app still receives them and drops them. The switch lives in the
-  app's own Settings window (**Rome → Settings…**), and the Rome's dashboard cannot read or
-  change it.
+- **Notifications** follow macOS alone: System Settings → Notifications → Rome. The app
+  keeps no switch of its own.
 
 Settings → Devices in the Rome the app opened shows
 a "This device" card whose menu has Connect or Disconnect, which turn the switch on and off, only inside the app.

@@ -74,8 +74,8 @@ describe("preload bridge", () => {
       ["locale:setAppPreference", "zh-Hant"],
       ["locale:setAppPreference", null],
     ]);
-    // Settings, such as the notifications choice, belong to the app's own pages.
-    expect(remote.settings).toBeUndefined();
+    // The app's own pages, such as Rome Cloud sign-in, are not the dashboard's.
+    expect(remote.cloud).toBeUndefined();
     // The device bridge can open the local audit window, but carries nothing from the log.
     expect(Object.keys(remote.device as object).sort()).toEqual(
       ["get", "onStatus", "openAuditLog", "pickFolder", "setEnabled"].sort(),
@@ -163,7 +163,7 @@ it("exposes permission requests and setup completion only to the allowlisted mac
   expect(remote.onboarding).toBeUndefined();
   expect((await load("file:", "linux")).macPermissions).toBeUndefined();
   for (const [url, mainFrame] of [
-    [onboardingUrl.replace("onboarding.html", "settings.html"), true],
+    [onboardingUrl.replace("onboarding.html", "audit.html"), true],
     ["file:///tmp/onboarding.html", true],
     [onboardingUrl, false],
   ] as const) {

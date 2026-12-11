@@ -8,12 +8,7 @@ import {
   isOnboardingSender,
 } from "../ipc-trust";
 import { createLogger } from "../logger";
-import {
-  NOTIFICATIONS_ENABLED_KEY,
-  notificationsEnabled,
-  notificationsRequested,
-  requestNotificationAuthorization,
-} from "../notifications";
+import { notificationsRequested, requestNotificationAuthorization } from "../notifications";
 import { SHARE_SELECTION_REQUESTED_KEY } from "../share-shortcut/state";
 
 const log = createLogger("mac-permissions");
@@ -22,7 +17,11 @@ const permissionId = z.enum(["notifications", "microphone", "shareSelection", "c
 export type MacPermissionId = z.infer<typeof permissionId>;
 export type MacPermissionState = "on" | "off" | "denied" | "waiting" | "unknown";
 export type MacPermissions = Record<MacPermissionId, MacPermissionState> & {
-  notificationsPreference: boolean;
+  /**
+   * Always true: notifications follow macOS alone. Kept because dashboards
+   * already deployed show the row on only when this and `notificationsRequested` are.
+   */
+  notificationsPreference: true;
   notificationsRequested: boolean;
   computerUseDeviceEnabled: boolean;
   /** False on a Mac that cannot run Computer Use, such as macOS 13. */
@@ -70,7 +69,7 @@ export function watchMacPermissions(
     return {
       // Electron exposes presenter support but not the OS authorization result.
       notifications: "unknown",
-      notificationsPreference: notificationsEnabled(settings),
+      notificationsPreference: true,
       notificationsRequested: notificationsRequested(settings),
       microphone: requests.has("microphone")
         ? "waiting"
@@ -160,7 +159,6 @@ export function watchMacPermissions(
           if (!trusted) start(id);
         }
       } else if (id === "notifications" && !openSettings) {
-        settings.write(NOTIFICATIONS_ENABLED_KEY, "true");
         if (dashboard && notificationsRequested(settings))
           await shell.openExternal(systemSettings[id]);
         else requestNotificationAuthorization(settings);

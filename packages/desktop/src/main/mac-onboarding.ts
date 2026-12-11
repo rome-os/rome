@@ -3,11 +3,7 @@ import { z } from "zod";
 import type { SettingsAccess } from "./app-shims/store";
 import { handleFromMacPermissionPage } from "./ipc-trust";
 import { createLogger } from "./logger";
-import {
-  markNotificationsNotRequested,
-  notificationsEnabled,
-  requestNotificationAuthorization,
-} from "./notifications";
+import { markNotificationsNotRequested, requestNotificationAuthorization } from "./notifications";
 import type { RuntimeStatus } from "./runtime/provider";
 
 // "done" once this Mac's step has been finished or skipped. Rome Cloud sign-out
@@ -53,7 +49,7 @@ export function createMacOnboarding(
       const url = pendingDestination ?? dashboardUrl;
       pendingDestination = undefined;
       try {
-        if (action === "open" && notificationsEnabled(settings)) {
+        if (action === "open") {
           requestNotificationAuthorization(settings);
         } else {
           markNotificationsNotRequested(settings);

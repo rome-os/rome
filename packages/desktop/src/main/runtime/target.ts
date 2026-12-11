@@ -45,7 +45,7 @@ export function parseRuntimeTarget(raw: string | null): RuntimeTarget {
   }
 }
 
-/** Validates a target arriving over IPC; throws on anything malformed. */
+/** Validates a target before it is saved; throws on anything malformed. */
 export function requireRuntimeTarget(value: unknown): RuntimeTarget {
   return targetSchema.parse(value);
 }

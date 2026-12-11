@@ -41,12 +41,7 @@ rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
-import {
-  desktopSettings,
-  readDeviceEnabled,
-  readNotificationsEnabled,
-  registerIpcHandlers,
-} from "./ipc";
+import { desktopSettings, readDeviceEnabled, registerIpcHandlers } from "./ipc";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
 
@@ -84,7 +79,6 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
       activeTarget: () => ({ kind: "remote", instance: { id: "i", name: "n", origin: ORIGIN } }),
     } as never,
     {
-      openSettingsWindow: rs.fn(),
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
@@ -159,7 +153,7 @@ describe("Computer use confirmation", () => {
   });
 
   it.each([
-    { url: "file:///Rome.app/settings.html", enabled: true },
+    { url: "file:///Rome.app/audit.html", enabled: true },
     { url: ORIGIN, enabled: false },
   ])("applies $enabled from $url without a dialog", async ({ url, enabled }) => {
     rs.mocked(dialog.showMessageBox).mockClear();
@@ -193,7 +187,7 @@ function registerSignIn(signIn: () => Promise<void>, cancelSignIn = () => {}) {
 
 it.each([
   ONBOARDING_URL,
-  "file:///Rome.app/settings.html",
+  "file:///Rome.app/audit.html",
 ])("moves the guide on after a sign-in from %s", async (url) => {
   const { handlers, ensureReady, device } = registerSignIn(async () => {});
   await expect(handlers.get("cloud:signIn")!(signInFrame(url))).resolves.toMatchObject({
@@ -232,7 +226,7 @@ it("ignores a late approval after another window starts a sign-in", async () => 
     );
   const { handlers, ensureReady } = registerSignIn(signIn);
   const signingIn = handlers.get("cloud:signIn")!(signInFrame(ONBOARDING_URL));
-  await handlers.get("cloud:signIn")!(signInFrame("file:///Rome.app/settings.html"));
+  await handlers.get("cloud:signIn")!(signInFrame("file:///Rome.app/audit.html"));
   approve();
   await signingIn;
   expect(ensureReady).toHaveBeenCalledTimes(1);
@@ -243,67 +237,28 @@ it("shows This Mac again after a Rome Cloud sign-out from Settings", async () =>
   const { handlers, onboarding } = registerSignIn(async () => {});
   store.set(macSetupKey, "done");
   expect(onboarding.isDue()).toBe(false);
-  await handlers.get("cloud:signOut")!(signInFrame("file:///Rome.app/settings.html"));
+  await handlers.get("cloud:signOut")!(signInFrame("file:///Rome.app/audit.html"));
   expect(store.has(macSetupKey)).toBe(false);
   expect(onboarding.isDue()).toBe(true);
   store.clear();
 });
 
-describe("notifications setting", () => {
-  it("is on until the user turns it off", () => {
-    store.clear();
-    expect(readNotificationsEnabled()).toBe(true);
-    store.set("notifications.enabled", "false");
-    expect(readNotificationsEnabled()).toBe(false);
-    store.set("notifications.enabled", "true");
-    expect(readNotificationsEnabled()).toBe(true);
-  });
+describe("the app's own settings", () => {
+  const { handlers } = register();
 
-  it("is a separate setting from the device switch", () => {
-    store.clear();
-    store.set("notifications.enabled", "false");
-    expect(readDeviceEnabled()).toBe(true);
-  });
-});
-
-describe("who can change the notifications setting", () => {
-  const { device, handlers } = register();
-  const set = handlers.get("settings:set")!;
-  const get = handlers.get("settings:get")!;
-
-  it.each([
-    "file:///Rome.app/settings.html",
-    ONBOARDING_URL,
-  ])("lets %s turn notifications off through settings:set", async (url) => {
-    store.clear();
-    const own = from(url);
-    await set(own, "notifications.enabled", "false");
-    expect(store.get("notifications.enabled")).toBe("false");
-    expect(readNotificationsEnabled()).toBe(false);
-    expect(await get(own, "notifications.enabled")).toBe("false");
-  });
-
-  it("is never the Rome's dashboard, or any other page", () => {
-    store.clear();
-    for (const event of [
-      from(`${ORIGIN}/settings`),
-      from(`${ORIGIN}/app`, {}),
-      from("https://evil.example/"),
-      { senderFrame: null },
+  // The settings window is gone: its choices live in the app's menus, which
+  // no page can reach.
+  it("are not open to any page", () => {
+    for (const channel of [
+      "settings:get",
+      "settings:set",
+      "settings:openWindow",
+      "runtime:setTarget",
+      "runtime:openLogs",
+      "device:setNotificationsEnabled",
     ]) {
-      expect(() => set(event, "notifications.enabled", "false")).toThrow(
-        "settings:set is not available to this page",
-      );
-      expect(() => get(event, "notifications.enabled")).toThrow(
-        "settings:get is not available to this page",
-      );
+      expect(handlers.has(channel)).toBe(false);
     }
-    expect(store.has("notifications.enabled")).toBe(false);
-  });
-
-  it("has no device channel for it, so the dashboard's device bridge cannot reach it", () => {
-    expect(handlers.has("device:setNotificationsEnabled")).toBe(false);
-    expect(device.setEnabled).not.toHaveBeenCalled();
   });
 });
 
@@ -316,7 +271,6 @@ describe("who can put an app on the Desktop", () => {
       activeTarget: () => ({ kind: "remote", instance: { id: "i", name: "n", origin: ORIGIN } }),
     } as never,
     {
-      openSettingsWindow: rs.fn(),
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
@@ -342,7 +296,7 @@ describe("who can put an app on the Desktop", () => {
     for (const event of [
       from(`${ORIGIN}/apps`, {}),
       from("https://evil.example/"),
-      from("file:///Rome.app/settings.html"),
+      from("file:///Rome.app/audit.html"),
       { senderFrame: null },
     ]) {
       expect(() => handler(event, "recipes")).toThrow(
