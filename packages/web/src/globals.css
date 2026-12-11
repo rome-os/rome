@@ -791,9 +791,8 @@ button.rome-upgrade-row:hover {
     /* One knob for every sidebar row's height: 2.25rem (36px). A compact list
        would set 2rem (32px) here. */
     --row-h: var(--rome-size-36);
-    /* A Concierge chat's floating header, its 44px badge centred 36px from the
-       top: the line the rail's logo and the chat list's header sit on. */
-    --control-header-pt: 0.875rem;
+    /* A Concierge chat's floating header, centred on the sidebar's 56px top bar. */
+    --control-header-pt: 0.375rem;
     /* A Concierge chat's floating header: the mascot's badge, the name tag
        under it, the status capsule under that, and the gaps around them. The
        messages start below it. */
@@ -878,14 +877,6 @@ button.rome-upgrade-row:hover {
     --rome-concierge-header-offset: calc(
       var(--rome-concierge-header-height) + var(--rome-safe-area-top)
     );
-  }
-}
-
-/* A wider screen starts the header at --control-header-pt, 0.5rem lower than
-   the phone's top padding, so its messages start that much lower too. */
-@media (width >= 48rem) {
-  :root {
-    --rome-concierge-header-offset: calc(var(--rome-concierge-header-height) + 0.5rem);
   }
 }
 
