@@ -383,13 +383,25 @@ What the dashboard's message box holds for one chat before Send: the text, the a
 
 The Mac app's box for one message to the Concierge, from any app. A key opens it, ⌥Space until the user picks another.
 
-- The box is a native macOS panel, drawn by a small helper the Mac app carries. It follows the system's dark or light look, on plain Liquid Glass from macOS 26 and a translucent panel before it, with the Rome mark beside the text and Rome's orange only on the send button. The key opens it over the app in front, centred on the display the pointer is on, on every Space and over full-screen apps. Rome's own windows stay where they are. The tray's **Quick Start** opens it too. The same key, Esc, or a click into another app hides it.
+- The box is a native macOS panel, drawn by a small helper the Mac app carries. It follows the system's dark or light look, on plain Liquid Glass from macOS 26 and a translucent panel before it, with the Rome mark beside the text and Rome's orange only on the send button. The key opens it over the app in front, centred on the display the pointer is on, on every Space and over full-screen apps. Rome's own windows stay where they are. The same key, Esc, or a click into another app hides it.
 - The message goes to the [main chat](#main-chat). Tab, or the chat's name under the text, opens the list of its owner's [topic chats](#topic-chat), pinned first, then the latest, and typing filters it. Each opening starts on the main chat again. The text not yet sent stays.
 - Return sends the message and Shift-Return starts a new line. While it sends, the text cannot change. Then the box hides, and the main window opens the chat it went to. A message that fails stays in the box, with the reason, and sending it again cannot post it twice.
 - The box sends text only. The Mac app lists the chats and sends with the main window's session, through the same API the dashboard uses.
-- The key is changed or turned off under **Shortcuts** in Settings → General, beside Appearance. Only the Mac app shows that group. A click on the key starts recording, and the Mac app takes the next keys itself, before the page or the menu sees them, with its own keys paused. Esc ends recording and keeps the old key. Delete, or ✕ on the key, turns it off. A key that cannot be used is refused with the reason, and recording goes on: it needs ⌘, ⌃ or ⌥, with ⇧ or without, since ⇧ alone types capitals. A function key needs nothing. ⌥D stays the share shortcut's. Recording also ends when the key loses focus or the page goes away. The tray's **Quick Start** menu also turns the key off and back on. The key belongs to the computer, not to the Rome.
+- The key is changed or turned off under **Shortcuts** in Settings → General, beside Appearance. Only the Mac app shows that group. A click on the key starts recording, and the Mac app takes the next keys itself, before the page or the menu sees them, with its own keys paused. Esc ends recording and keeps the old key. Delete, or ✕ on the key, turns it off. A key that cannot be used is refused with the reason, and recording goes on: it needs ⌘, ⌃ or ⌥, with ⇧ or without, since ⇧ alone types capitals. A function key needs nothing. ⌥D stays the share shortcut's. Recording also ends when the key loses focus or the page goes away. The key belongs to the computer, not to the Rome.
 - macOS has no way to tell which keys other apps hold, so Rome cannot warn that Raycast, Alfred or ChatGPT also uses ⌥Space. Settings says a key does not work only when macOS refuses it. When the key opens another app, or nothing, pick another one, or change it in the other app or in System Settings → Keyboard → Keyboard Shortcuts.
 - While the Rome is not reachable, or nobody is signed in, the key shows the main window instead.
+
+## Tray
+
+The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and how many of the Concierge's messages wait unread.
+
+- A click opens its menu. It never brings the main window forward on its own.
+- The menu lists the [main chat](#main-chat), then the pinned [topic chats](#topic-chat), the latest pinned first. Under a line come the other topic chats with unread messages, the latest active first. A chat that is read and not pinned is not listed, since the chat list holds it. An [app chat](#app-chat) reads as its app's name and its own, such as "Notes · Draft". The menu ends with **Quit Rome**.
+- Each row shows its chat's unread count, and the icon shows the sum beside it. The counts are the chat list's, and read 99+ from 100. Rows show their count from macOS 14.
+- Choosing a row opens that chat in the main window.
+- Before a Rome is open, or while its dashboard has not said which chats it holds, the menu offers **Open Rome** in place of the chats, and the main window says why.
+- The dashboard sends the chats each time its list of Concierge chats changes, and recounts when a turn of one of them ends, whatever the window shows. A hidden window marks no chat read, so a message that arrives meanwhile stays counted.
+- The Rome menu, Settings and the Computer Use Log are in the app menu, the quick start key is in Settings → General, and the share shortcut turns off from the menu of the app it opens.
 
 ## Pinned message
 

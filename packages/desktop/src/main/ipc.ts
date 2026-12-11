@@ -18,6 +18,7 @@ import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import type { QuickStart } from "./quick-start";
+import { trayChatsSchema, type TrayChat } from "./tray-chats";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { DesktopLocale } from "./locale";
@@ -47,6 +48,8 @@ interface IpcHandlerOptions {
   shareShortcut?: ShareShortcut;
   /** The quick start box, once it is set up; null off macOS. */
   quickStart?: () => QuickStart | null;
+  /** Takes the chats the open Rome's dashboard reports for the tray. */
+  trayChats?: (origin: string, chats: TrayChat[]) => void;
 }
 
 interface CloudState {
@@ -247,6 +250,31 @@ export function registerIpcHandlers(
       }
       await shareShortcut.use(origin, requireAppId(appId));
       return { shortcut: SHARE_SHORTCUT_LABEL };
+    });
+
+    // The app the key opens, when it is one of this Rome's: its menu then
+    // offers to turn the key off instead.
+    const ownApp = (origin: string) => {
+      const current = shareShortcut.current();
+      return current && current.url.startsWith(`${origin}/`) ? current : null;
+    };
+    handleFromInstance(
+      "apps:shareShortcutApp",
+      dashboardOrigin,
+      () => ownApp(dashboardOrigin() ?? "")?.appId ?? null,
+    );
+    handleFromInstance("apps:stopShareShortcut", dashboardOrigin, () => {
+      if (ownApp(dashboardOrigin() ?? "")) shareShortcut.clear();
+    });
+  }
+
+  // The open Rome's dashboard reports its Concierge chats whenever its chat
+  // list changes, and the tray lists them.
+  const { trayChats } = options;
+  if (trayChats) {
+    handleFromInstance("tray:setChats", dashboardOrigin, (_event, value) => {
+      const origin = dashboardOrigin();
+      if (origin) trayChats(origin, trayChatsSchema.parse(value));
     });
   }
 

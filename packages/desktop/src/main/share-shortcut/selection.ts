@@ -40,7 +40,8 @@ const COPY_WAIT_MS = 300;
 const COPY_POLL_MS = 20;
 
 function loadMacText(): MacText {
-  // Loaded on first use rather than imported, as in prevent-activation.ts.
+  // Loaded on first use rather than imported, so the native module is opened
+  // only on the Mac that asks for it and never at startup elsewhere.
   const koffi = require("koffi") as typeof import("koffi");
   const cf = koffi.load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
   const ax = koffi.load(

@@ -90,8 +90,22 @@ describe("preload bridge", () => {
       "setAppLocale",
       "apps",
       "quickStartShortcut",
+      "tray",
     ]);
-    expect(Object.keys(remote.apps as object)).toEqual(["addToDesktop", "useWithShareShortcut"]);
+    expect(Object.keys(remote.apps as object)).toEqual([
+      "addToDesktop",
+      "useWithShareShortcut",
+      "shareShortcutApp",
+      "stopShareShortcut",
+    ]);
+  });
+
+  it("lets the open Rome's dashboard report its chats to the tray on macOS", async () => {
+    const remote = await load("https:", "darwin");
+    const chats = [{ id: "c1", name: "Main chat", main: true, unread: 2 }];
+    await (remote.tray as { setChats(chats: unknown): Promise<void> }).setChats(chats);
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats]]);
+    expect((await load("https:")).tray).toBeUndefined();
   });
 
   it("lets the open Rome's Settings read, record and turn off the quick start key on macOS", async () => {

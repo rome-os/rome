@@ -112,6 +112,53 @@ export function desktopShareShortcut(): ((appId: string) => Promise<{ shortcut: 
     : null;
 }
 
+/** The Mac app's share shortcut as it stands, for the menu of the app it opens. */
+export interface DesktopShareShortcutState {
+  /** The id of this Rome's app the key opens, or null. */
+  app(): Promise<string | null>;
+  /** Turns the key off when it opens one of this Rome's apps. */
+  stop(): Promise<void>;
+}
+
+/** The share shortcut's state, or null in a browser or a Mac app without it. */
+export function desktopShareShortcutState(): DesktopShareShortcutState | null {
+  if (!isElectronShell()) return null;
+  const apps = (
+    window.rome as { apps?: { shareShortcutApp?: unknown; stopShareShortcut?: unknown } }
+  ).apps;
+  const app = apps?.shareShortcutApp;
+  const stop = apps?.stopShareShortcut;
+  return typeof app === "function" && typeof stop === "function"
+    ? {
+        app: app as () => Promise<string | null>,
+        stop: stop as () => Promise<void>,
+      }
+    : null;
+}
+
+/** A Concierge chat as the Mac app's menu bar icon lists it. */
+export interface DesktopTrayChat {
+  id: string;
+  /** The label the chat list shows for it. */
+  name: string;
+  main: boolean;
+  unread: number;
+  pinnedAt: string | null;
+  activityAt: string | null;
+}
+
+/** The Mac app's menu bar icon, which lists this Rome's Concierge chats with their unread counts. */
+export interface DesktopTrayBridge {
+  setChats(chats: DesktopTrayChat[]): Promise<void>;
+}
+
+/** The menu bar icon, or null in a browser or a Mac app without it. */
+export function desktopTray(): DesktopTrayBridge | null {
+  if (!isElectronShell()) return null;
+  const tray = (window.rome as { tray?: Partial<DesktopTrayBridge> }).tray;
+  return typeof tray?.setChats === "function" ? (tray as DesktopTrayBridge) : null;
+}
+
 /** A folder on this computer that the user picked in the system dialog. */
 export interface DesktopPickedFolder {
   path: string;

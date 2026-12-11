@@ -227,7 +227,7 @@ describe("getAppActionMenuEntries", () => {
 });
 
 describe("Add to Desktop", () => {
-  const menu = (app = makeApp()) =>
+  const menu = (app = makeApp(), shareShortcutApp: string | null = null) =>
     getAppActionMenuEntries({
       app,
       lifecycle: makeLifecycle(),
@@ -235,6 +235,7 @@ describe("Add to Desktop", () => {
       disabled: false,
       pin: { pinned: false, onToggle: rs.fn() },
       onRemix: rs.fn(),
+      shareShortcutApp,
     });
 
   afterEach(() => {
@@ -280,6 +281,25 @@ describe("Add to Desktop", () => {
     expect(entry.label).toBe("installed.useWithShareShortcut");
     entry.onSelect();
     expect(useWithShareShortcut).toHaveBeenCalledWith("@ray/demo");
+  });
+
+  it("offers to turn the share shortcut off in the app it opens", () => {
+    const useWithShareShortcut = rs.fn();
+    const stopShareShortcut = rs.fn(async () => {});
+    const shareShortcutApp = rs.fn(async () => null);
+    Object.assign(globalThis, {
+      window: { rome: { apps: { useWithShareShortcut, shareShortcutApp, stopShareShortcut } } },
+    });
+    const app = makeApp({ acceptsSharedText: true });
+    const entry = menu(app, "@ray/demo").find((e) => e.key === "share-shortcut");
+    if (entry?.type !== "action") throw new Error("missing the share shortcut");
+    expect(entry.label).toBe("installed.stopShareShortcut");
+    entry.onSelect();
+    expect(stopShareShortcut).toHaveBeenCalled();
+    expect(useWithShareShortcut).not.toHaveBeenCalled();
+
+    const other = menu(app, "@ray/other").find((e) => e.key === "share-shortcut");
+    expect(other?.type === "action" && other.label).toBe("installed.useWithShareShortcut");
   });
 
   it("does not offer the share shortcut for an app that takes no shared text", () => {

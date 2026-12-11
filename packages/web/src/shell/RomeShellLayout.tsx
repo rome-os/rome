@@ -60,15 +60,20 @@ import { useDesktop } from "@/hooks/use-desktop";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useSettings, useInvalidateSettings } from "@/hooks/use-settings";
 import { agentNameChangedSchema } from "@rome/api-types/live-events";
+import { useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { chatStatusTopic, useLiveEvents } from "@/hooks/use-live-events";
 import { isChatPath, MAIN_CHAT_PATH } from "@/lib/chat-session";
 import { useConciergeChat } from "@/hooks/use-concierge";
 import { useChatListFollowsRoute, useChatListModeForShell } from "@/hooks/use-chat-list-mode";
 import { newChatTarget } from "@/lib/chat-list-mode";
-import { isElectronShell, syncDesktopLocale } from "@/lib/electron-shell";
+import { desktopTray, isElectronShell, syncDesktopLocale } from "@/lib/electron-shell";
+import { DesktopTraySync, recountAfterTurn } from "@/shell/desktop-tray";
 import { routeTitle } from "@/lib/page-title";
 import { isApplePlatform } from "@/lib/platform";
 import { readStored, writeStored } from "@/lib/stored-preference";
+
+const sessionRunningSchema = z.object({ sessionId: z.string(), running: z.boolean() });
 
 const GUARDIAN_LANGUAGE_SETTING_KEY = "guardianLanguage";
 const GUARDIAN_LANGUAGE_SOURCE_SETTING_KEY = "guardianLanguageSource";
@@ -107,6 +112,10 @@ export function RomeShellLayout() {
   // The chat list can be unmounted on phones and collapsed desktops.
   // Keep identity updates subscribed even when that list is absent.
   const invalidateSettings = useInvalidateSettings();
+  // The Mac app's menu bar icon counts unread messages whatever the window
+  // shows, so a turn's end recounts here too.
+  const [tray] = useState(desktopTray);
+  const queryClient = useQueryClient();
   useLiveEvents(
     chatStatusTopic,
     {
@@ -114,6 +123,12 @@ export function RomeShellLayout() {
         schema: agentNameChangedSchema,
         fn: () => {
           void invalidateSettings();
+        },
+      },
+      session_running: {
+        schema: sessionRunningSchema,
+        fn: ({ sessionId, running }) => {
+          if (tray && !running) recountAfterTurn(queryClient, sessionId);
         },
       },
     },
@@ -569,6 +584,7 @@ export function RomeShellLayout() {
     return (
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
+        {tray ? <DesktopTraySync tray={tray} /> : null}
         <DesktopTitlebar
           leadingWidth={contentLeft}
           sidebarToggle={
@@ -631,6 +647,7 @@ export function RomeShellLayout() {
   return (
     <div className="flex min-h-[var(--rome-viewport-height)] flex-col bg-background">
       <UpgradeCountdownBanner onVisibleChange={setUpgradeBannerUp} />
+      {tray ? <DesktopTraySync tray={tray} /> : null}
       <div
         ref={frameRef}
         className={`relative flex flex-1 ${clipped ? "max-md:overflow-x-clip" : ""}`}

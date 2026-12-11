@@ -27,8 +27,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { type AppLifecycle, canChatWithApp } from "@/hooks/use-app-lifecycle";
-import { addAppToDesktop, assignShareShortcut } from "@/lib/add-to-desktop";
-import { desktopApps, desktopShareShortcut } from "@/lib/electron-shell";
+import { addAppToDesktop, assignShareShortcut, stopShareShortcut } from "@/lib/add-to-desktop";
+import { desktopApps, desktopShareShortcut, desktopShareShortcutState } from "@/lib/electron-shell";
 import { cn } from "@/lib/utils";
 
 // One installed app's actions menu as data, shared by every surface that
@@ -74,6 +74,8 @@ export interface AppActionMenuOptions {
   pin: { pinned: boolean; onToggle: () => void };
   /** Remix shows only when canRemixApp passes. */
   onRemix: () => void;
+  /** The app the Mac app's share shortcut opens (`useShareShortcutApp`): that app offers to turn it off. */
+  shareShortcutApp?: string | null;
 }
 
 // Always yields at least "View details", so the menu never collapses to empty
@@ -85,6 +87,7 @@ export function getAppActionMenuEntries({
   disabled,
   pin,
   onRemix,
+  shareShortcutApp = null,
 }: AppActionMenuOptions): AppActionMenuEntry[] {
   const isActing = lifecycle.isAppActing(app.id);
   const candidate = lifecycle.freshCandidate(app);
@@ -153,9 +156,18 @@ export function getAppActionMenuEntries({
     });
   }
   // An app that takes shared text can be the one the Mac app's share shortcut
-  // opens with the selection.
+  // opens with the selection. The app it opens turns it off.
   const shareShortcut = desktopShareShortcut();
-  if (shareShortcut && embeddedHref && app.acceptsSharedText) {
+  const shareShortcutState = desktopShareShortcutState();
+  if (shareShortcutState && shareShortcutApp === app.id) {
+    entries.push({
+      type: "action",
+      key: "share-shortcut",
+      label: t("installed.stopShareShortcut"),
+      icon: Keyboard,
+      onSelect: () => stopShareShortcut(shareShortcutState, app, t),
+    });
+  } else if (shareShortcut && embeddedHref && app.acceptsSharedText) {
     entries.push({
       type: "action",
       key: "share-shortcut",
