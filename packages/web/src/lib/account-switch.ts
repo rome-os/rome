@@ -4,6 +4,7 @@ import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
 
 const SWITCHING_FROM_KEY = "rome.account-switch.from";
+const IDENTITY_TIMEOUT_MS = 3000;
 
 /** How a switch that came back with the same account ended: `refused` when
  *  the picked account cannot open this Rome, `failed` for anything else. */
@@ -11,8 +12,10 @@ export type FailedSwitch = "refused" | "failed";
 
 let failedSwitch: FailedSwitch | null = null;
 
+// A Rome has one guardian, and their `userId` differs between a password
+// and a Rome Cloud sign-in, so the guardian is keyed by the role alone.
 function identityKey(identity: DashboardIdentity): string | null {
-  if (identity.kind === "guardian") return `guardian:${identity.userId}`;
+  if (identity.kind === "guardian") return "guardian";
   if (identity.kind === "visitor") return `visitor:${identity.accountId}`;
   return null;
 }
@@ -21,7 +24,21 @@ function identityKey(identity: DashboardIdentity): string | null {
  *  back as the same account, so nothing of theirs is cleared yet. */
 export function markAccountSwitch(identity: DashboardIdentity): void {
   const key = identityKey(identity);
-  if (key) sessionStorage.setItem(SWITCHING_FROM_KEY, key);
+  try {
+    if (key) sessionStorage.setItem(SWITCHING_FROM_KEY, key);
+  } catch {
+    // Blocked storage must not stop the switch.
+  }
+}
+
+function takeSwitchingFrom(): string | null {
+  try {
+    const from = sessionStorage.getItem(SWITCHING_FROM_KEY);
+    if (from) sessionStorage.removeItem(SWITCHING_FROM_KEY);
+    return from;
+  } catch {
+    return null;
+  }
 }
 
 function clearAccountData(): void {
@@ -38,12 +55,15 @@ function clearAccountData(): void {
  * under way it asks nothing.
  */
 export async function settleAccountSwitch(): Promise<void> {
-  const from = sessionStorage.getItem(SWITCHING_FROM_KEY);
+  const from = takeSwitchingFrom();
   if (!from) return;
-  sessionStorage.removeItem(SWITCHING_FROM_KEY);
   let now: string | null = null;
   try {
-    const res = await fetch("/api/auth/me", { credentials: "include" });
+    // The first render waits on this, so a hung request must not hold the page.
+    const res = await fetch("/api/auth/me", {
+      credentials: "include",
+      signal: AbortSignal.timeout(IDENTITY_TIMEOUT_MS),
+    });
     if (res.ok) now = identityKey((await res.json()) as DashboardIdentity);
   } catch {
     // Treated as another account below.

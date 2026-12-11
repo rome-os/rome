@@ -78,6 +78,32 @@ describe("settleAccountSwitch", () => {
     expect(loadNewChatDraft()).not.toBeNull();
   });
 
+  it("keeps the draft when the guardian comes back under another session subject", async () => {
+    // A password session names the local username, a Rome Cloud one the account id.
+    signedInAs({ ...EVAN, userId: "cloud-account-id" });
+    saveDraft();
+    markAccountSwitch(EVAN);
+
+    await settleAccountSwitch();
+
+    expect(loadNewChatDraft()).not.toBeNull();
+  });
+
+  it("goes on without a marker when storage is blocked", async () => {
+    const fetchSpy = signedInAs(MEI);
+    rs.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    rs.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    expect(() => markAccountSwitch(EVAN)).not.toThrow();
+    await settleAccountSwitch();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("drops the draft when it cannot tell who is signed in", async () => {
     rs.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     saveDraft();
