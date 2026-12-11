@@ -226,8 +226,7 @@ struct TaskListView: View {
                 last: last,
                 onAction: onAction
             )
-        case .follow(let listed):
-            let follow = store.shown(listed)
+        case .follow(let follow):
             TaskListPlainRow(
                 symbol: "dot.radiowaves.left.and.right",
                 title: follow.target,
