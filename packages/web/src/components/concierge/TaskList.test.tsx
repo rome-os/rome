@@ -53,11 +53,7 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
-/** What `GET /api/concierge/connectors` answers. */
-let connectors: object[] = [];
-
 beforeEach(() => {
-  connectors = [];
   requests = [];
   readGate = null;
   parts = {
@@ -107,9 +103,6 @@ beforeEach(() => {
       if (method === "GET" && readGate) await readGate;
       const query = new URL(String(input), "http://rome.test").searchParams;
       const endedBefore = query.get("endedBefore");
-      if (String(input) === "/api/concierge/connectors") {
-        return new Response(JSON.stringify({ connectors, rules: {} }), { status: 200 });
-      }
       const body =
         method === "GET"
           ? {
@@ -167,72 +160,32 @@ async function openMenu(title: string): Promise<string[]> {
 const choose = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name }));
 
 describe("TaskList", () => {
-  it("dims a follow as unavailable when the connector list says its service cannot deliver", async () => {
-    const follow = (target: string) => ({
+  it("dims a follow core says is unavailable, and reads no connector list for it", async () => {
+    const follow = (target: string, state: "active" | "unavailable") => ({
       kind: "follow" as const,
       source: "github",
-      label: "github",
+      label: "GitHub",
       target,
-      state: "active" as const,
+      state,
       digestTimes: [],
     });
     parts = {
       tasks: [],
       checks: [],
-      follows: [follow("acme/up"), follow("acme/down")],
+      follows: [follow("acme/up", "active"), follow("acme/down", "unavailable")],
       routines: [],
     };
-    connectors = [
-      {
-        service: "github",
-        label: "GitHub",
-        capabilities: {
-          watch: {
-            state: "unlocked",
-            follows: [
-              { target: "acme/up", state: "active" },
-              { target: "acme/down", state: "unavailable" },
-            ],
-          },
-        },
-      },
-    ];
     renderList();
 
     await waitFor(() => expect(within(rowOf("acme/down")).getByText(/Not available/)).toBeTruthy());
     expect(within(rowOf("acme/up")).queryByText(/Not available/)).toBeNull();
     expect(within(rowOf("acme/up")).getByText(/GitHub/)).toBeTruthy();
-    expect(requests.filter((r) => r.url === "/api/concierge/connectors")).toHaveLength(1);
+    expect(requests.filter((r) => r.url === "/api/concierge/connectors")).toHaveLength(0);
   });
 
-  it("reads the connector list again when a follow changes, and not for any other change", async () => {
-    parts = {
-      tasks: [],
-      checks: [],
-      follows: [
-        {
-          kind: "follow",
-          source: "github",
-          label: "GitHub",
-          target: "acme/up",
-          state: "active",
-          digestTimes: [],
-        },
-      ],
-      routines: [],
-    };
-    connectors = [
-      {
-        service: "github",
-        label: "GitHub",
-        capabilities: { watch: { state: "unlocked", follows: [] } },
-      },
-    ];
+  it("reads the list again when it may have changed, a follow included, and not for another chat's task", async () => {
     renderList();
-    await screen.findByText("acme/up");
-    const connectorReads = () =>
-      requests.filter((r) => r.url === "/api/concierge/connectors").length;
-    await waitFor(() => expect(connectorReads()).toBe(1));
+    await screen.findByText("Pick a hotel");
     const socket = acceptLatestSocket();
     const changed = (data: Record<string, unknown>) =>
       socket.receive({
@@ -243,17 +196,13 @@ describe("TaskList", () => {
       });
     const listReads = () =>
       requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/chats/")).length;
-    changed({});
-    await waitFor(() => expect(listReads()).toBe(2));
-    expect(connectorReads()).toBe(1);
     changed({ follows: true });
-    await waitFor(() => expect(connectorReads()).toBe(2));
-    await waitFor(() => expect(listReads()).toBe(3));
+    await waitFor(() => expect(listReads()).toBe(2));
     // Only another chat's task changed: the list is not read again.
     changed({ taskIds: ["elsewhere"], list: false });
     changed({ taskIds: [] });
-    await waitFor(() => expect(listReads()).toBe(4));
-    expect(connectorReads()).toBe(2);
+    await waitFor(() => expect(listReads()).toBe(3));
+    expect(requests.filter((r) => r.url === "/api/concierge/connectors")).toHaveLength(0);
   });
 
   it("shows placeholder rows while the first read is on its way", async () => {

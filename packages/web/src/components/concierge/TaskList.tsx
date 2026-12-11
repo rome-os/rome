@@ -46,12 +46,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  connectorOf,
-  followStateWith,
-  refreshConciergeConnectors,
-  useConciergeConnectors,
-} from "@/hooks/use-concierge-connectors";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { fetchJson } from "@/lib/fetch-json";
@@ -107,12 +101,10 @@ export function useChatTaskList(chatId: string | null) {
     {
       [TASK_LIST_CHANGED_EVENT]: {
         schema: changedSchema,
-        fn: ({ follows, list }) => {
+        fn: ({ list }) => {
           if (!chatId) return;
           // Only another chat's task changed, which this list does not show.
           if (list !== false) void reread();
-          // A new or changed follow may name a source the snapshot has not read.
-          if (follows) void refreshConciergeConnectors(queryClient);
         },
       },
     },
@@ -120,7 +112,6 @@ export function useChatTaskList(chatId: string | null) {
       enabled: chatId !== null,
       onReconnect: () => {
         void reread();
-        void refreshConciergeConnectors(queryClient);
       },
     },
   );
@@ -542,9 +533,8 @@ function FollowRow({
           ),
         })
       : null;
-  // Whether the service delivers now comes from the connector list, read once and shared.
-  const { data: connectors } = useConciergeConnectors();
-  const state = followStateWith(connectors, item);
+  // Core says whether the follow delivers now (`unavailable`).
+  const state = item.state;
   return (
     <Row
       glyph={<Radio className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
@@ -553,7 +543,7 @@ function FollowRow({
         pending
           ? t(`concierge.taskList.pending.${pending}`)
           : stateLine(
-              connectorOf(connectors, item.source)?.label ?? item.label,
+              item.label,
               state === "unavailable"
                 ? t("concierge.taskList.follow.unavailable")
                 : state === "off" && t("concierge.taskList.follow.off"),

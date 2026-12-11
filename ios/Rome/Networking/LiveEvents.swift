@@ -29,8 +29,8 @@ enum LiveEvent: Sendable {
     case sessionName(sessionId: String, name: String)
     /// Something a Concierge chat's task list holds changed, or a task of
     /// its owner's other Concierge chats (`tasks_changed` on
-    /// `chat.tasks:<chatId>`). `follows`: a follow was among what changed, so
-    /// its source's state is read again too (`GET /concierge/connectors`).
+    /// `chat.tasks:<chatId>`). `follows`: a follow was among what changed,
+    /// or whether its source can deliver it now.
     /// `taskIds`: the tasks that changed, so a task link reads only these
     /// again; nil when any may have. `list`: false
     /// when the list shows none of what changed, so it is not read again.
