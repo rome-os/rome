@@ -167,7 +167,7 @@ describe("the Concierge agent", () => {
     const each = section("## Each message");
     expect(each).toContain("Handle each guardian message in exactly one of three ways:");
     expect(each).toContain(
-      "When you interpreted or reworded what they said, the same line carries your reading",
+      "When you interpreted what they said, the same line carries your reading",
     );
     expect(each).toContain("👍 for a plain yes or an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
@@ -330,11 +330,13 @@ describe("the Concierge agent", () => {
   it("writes a task's brief as the request plus only what the task lacks, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "It already has memory, this chat's instructions, the Charter and its own rules for doing and reporting work, but not this conversation",
-      "Write the guardian's request once, in their language, keeping their scope, numbers and must and never words as they said them",
-      "Add only what this conversation settled that the task cannot find itself",
+      "which has every tool and skill, memory, this chat's instructions, the Charter and its own rules for working and reporting, but not this conversation",
+      "Write a natural, direct brief in the guardian's language",
+      "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
+      "Add only what the task cannot find itself",
       "the paths of files they attached",
-      "Never repeat what the task already has, and leave to it how to do the work and how to answer, unless the guardian asked for a method or sequence",
+      "label your assumptions as yours",
+      "Leave how to do the work and how to answer to the task unless they asked for a method",
       "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);

@@ -1636,7 +1636,7 @@ export async function buildConciergeTools(
           text: {
             type: "string",
             description:
-              "The message for the other agent, written as the guardian's own by the rule for a brief: their words, what they point to resolved, and only facts settled in this conversation; no fact from memory.",
+              "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation and none from memory.",
           },
           answers: {
             type: "string",
