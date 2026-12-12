@@ -36,6 +36,8 @@ interface IpcHandlerOptions {
   locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
+  /** Asks, then signs out as the Rome menu's Sign Out… does. True once confirmed. */
+  confirmSignOut(): Promise<boolean>;
   /** This computer as a device of the signed-in account. */
   device: {
     status(): DeviceStatus;
@@ -202,7 +204,7 @@ export function registerIpcHandlers(
   // The app holds the Rome Cloud sign-in and puts the Rome's session in its
   // window. Rome Cloud's sign-in pages would open inside the window, which holds
   // no browser sign-in to Rome Cloud or its providers, so the Rome's sign-in page
-  // asks the app for a new session instead.
+  // asks the app for a new session instead, and its sign-out is the app's.
 
   handleFromInstance("account:renewSession", instanceOrigin, async () => {
     const instance = controller.activeTarget().instance;
@@ -217,6 +219,8 @@ export function registerIpcHandlers(
       return false;
     }
   });
+
+  handleFromInstance("account:signOut", instanceOrigin, () => options.confirmSignOut());
 
   // The dashboard marks this computer in its device list and asks here for a
   // folder on it, so the user browses with the system dialog.

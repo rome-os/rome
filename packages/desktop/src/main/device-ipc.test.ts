@@ -83,6 +83,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device,
       ...options,
     },
@@ -189,12 +190,13 @@ describe("Keep display on", () => {
 describe("The open Rome's session", () => {
   function registerAccount(renew: () => Promise<void>, signedInAfter = true) {
     const signOut = rs.fn(async () => undefined);
+    const confirmSignOut = rs.fn(async () => true);
     const cloudAccount = {
       renewSession: rs.fn(renew),
       isSignedIn: rs.fn(async () => signedInAfter),
     } as unknown as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
-    const { handlers } = register({ cloudAccount, signOut });
-    return { handlers, cloudAccount, signOut };
+    const { handlers } = register({ cloudAccount, signOut, confirmSignOut });
+    return { handlers, cloudAccount, signOut, confirmSignOut };
   }
 
   it("renews the open Rome's session for its own page only", async () => {
@@ -224,6 +226,12 @@ describe("The open Rome's session", () => {
     });
     await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(false);
     expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("signs out as the Rome menu does", async () => {
+    const { handlers, confirmSignOut } = registerAccount(async () => undefined);
+    await expect(handlers.get("account:signOut")!(from(ORIGIN))).resolves.toBe(true);
+    expect(confirmSignOut).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -337,6 +345,7 @@ describe("who can put an app on the Desktop", () => {
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device: {
         status: () => status,
         start: rs.fn(async () => undefined),

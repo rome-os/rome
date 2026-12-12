@@ -299,6 +299,16 @@ describe("createRomeMenu", () => {
     expect(labels(menu.items())[0]).toBe("Sign In…");
   });
 
+  it("answers whether the dashboard's sign-out went ahead", async () => {
+    const { menu, deps, answer } = setup();
+    answer(false);
+    await expect(menu.signOut()).resolves.toBe(false);
+    expect(deps.signOut).not.toHaveBeenCalled();
+    answer(true);
+    await expect(menu.signOut()).resolves.toBe(true);
+    expect(deps.signOut).toHaveBeenCalledTimes(1);
+  });
+
   it("rebuilds when the update status changes", () => {
     const { menu, updateListeners } = setup();
     const changed = rs.fn();

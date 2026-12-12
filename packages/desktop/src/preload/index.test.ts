@@ -274,11 +274,18 @@ it("changes Keep display on only from a click", async () => {
   expect(ipcRenderer.invoke.mock.calls).toEqual([["device:setKeepDisplayOn", true]]);
 });
 
-it("renews the session without a click", async () => {
+it("renews the session on its own, and signs out only from a click", async () => {
   const remote = await load("https:", "darwin", "https://ray.romeos.cc/login");
-  const account = remote.account as { renewSession(): Promise<boolean> };
-  expect(Object.keys(account)).toEqual(["renewSession"]);
+  const account = remote.account as {
+    renewSession(): Promise<boolean>;
+    signOut(): Promise<boolean>;
+  };
   setUserActivation(false);
   await account.renewSession();
+  await expect(account.signOut()).rejects.toThrow("user click");
   expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"]]);
+
+  setUserActivation(true);
+  await account.signOut();
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"], ["account:signOut"]]);
 });

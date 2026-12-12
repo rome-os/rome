@@ -498,7 +498,10 @@ describe.each([
 
 describe("in the Mac app", () => {
   function installAccount(renewed: boolean) {
-    const account = { renewSession: rs.fn(async () => renewed) };
+    const account = {
+      renewSession: rs.fn(async () => renewed),
+      signOut: rs.fn(async () => true),
+    };
     window.rome = { account };
     const replace = rs.fn();
     rs.stubGlobal("location", { ...window.location, replace });

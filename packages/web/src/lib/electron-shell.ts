@@ -86,13 +86,17 @@ export interface DesktopDeviceBridge {
 export interface DesktopAccountBridge {
   /** A new session in place of one this Rome no longer accepts. True once it is in. */
   renewSession(): Promise<boolean>;
+  /** Asks, then signs the app out of Rome Cloud. True once confirmed; the app then restarts. */
+  signOut(): Promise<boolean>;
 }
 
 /** The Mac app's hold on this Rome's session, or null in a browser or an app without it. */
 export function desktopAccount(): DesktopAccountBridge | null {
   if (!isElectronShell()) return null;
   const account = (window.rome as { account?: Partial<DesktopAccountBridge> }).account;
-  return typeof account?.renewSession === "function" ? (account as DesktopAccountBridge) : null;
+  return typeof account?.renewSession === "function" && typeof account.signOut === "function"
+    ? (account as DesktopAccountBridge)
+    : null;
 }
 
 /** The Mac app's device controls, or null in a browser or an app without them. */
