@@ -467,6 +467,10 @@ Components are precise and restrained. Each one declares its own typography role
 ### Empty State
 A centered block with a 44px Recessed Linen glyph well (12px radius), a `text-section` title, and a `text-ui` description in Muted Ink. Minimum height 192px.
 
+## Patterns
+
+The rules above give the choices for one part at a time. A page that keeps every one of them can still look wrong as a whole, because which choice fits depends on the task the page serves. [`docs/ui/patterns/`](docs/ui/patterns/README.md) holds one file per recurring task, such as signing in, with the choices made for that place and a real page that follows them. Before building a screen, find its pattern there.
+
 ## Do's and Don'ts
 
 ### Do:
