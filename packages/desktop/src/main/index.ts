@@ -23,9 +23,11 @@ import {
 import {
   desktopSettings,
   readDeviceEnabled,
+  readKeepDisplayOn,
   readRuntimeTarget,
   registerIpcHandlers,
   writeDeviceEnabled,
+  writeKeepDisplayOn,
   writeRuntimeTarget,
 } from "./ipc";
 import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
@@ -139,7 +141,7 @@ async function bootstrap() {
         : null,
     });
     runtime = controller.runtime;
-    const keepAwake = new KeepAwake(powerSaveBlocker);
+    const keepAwake = new KeepAwake(powerSaveBlocker, readKeepDisplayOn);
     // Opened before the device connects, and never fatal: an unavailable log makes this
     // computer refuse remote requests and shows why in Rome → Computer Use Log…
     const audit = await openAudit();
@@ -187,6 +189,20 @@ async function bootstrap() {
     });
     app.on("browser-window-focus", refreshPermissions);
 
+    const withKeepDisplayOn = (status: DeviceStatus): DeviceStatus =>
+      status.state === "off" ? status : { ...status, keepDisplayOn: readKeepDisplayOn() };
+    // Only the app's own pages and the open Rome hear it, as with device:get.
+    const sendDeviceStatus = (status: DeviceStatus): void => {
+      const origin = controller.activeTarget().instance?.origin;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed()) continue;
+        const url = window.webContents.getURL();
+        if (url.startsWith("file:") || (origin && url.startsWith(`${origin}/`))) {
+          window.webContents.send("device:status", status);
+        }
+      }
+    };
+
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
     const deviceHost = !devDashboardUrl
@@ -216,22 +232,14 @@ async function bootstrap() {
             }),
           onStatus: (status) => {
             keepAwake.sync(status);
-            // Only the app's own pages and the open Rome hear it, as with device:get.
-            const origin = controller.activeTarget().instance?.origin;
-            for (const window of BrowserWindow.getAllWindows()) {
-              if (window.isDestroyed()) continue;
-              const url = window.webContents.getURL();
-              if (url.startsWith("file:") || (origin && url.startsWith(`${origin}/`))) {
-                window.webContents.send("device:status", status);
-              }
-            }
+            sendDeviceStatus(withKeepDisplayOn(status));
           },
         })
       : null;
     // A dev window opened through DEV_DASHBOARD_URL_ENV never connects this
     // computer; every other launch does once it is signed in.
     const device = {
-      status: (): DeviceStatus => deviceHost?.status() ?? { state: "off" },
+      status: (): DeviceStatus => withKeepDisplayOn(deviceHost?.status() ?? { state: "off" }),
       start: async () => {
         if (!isQuitting()) await deviceHost?.start();
       },
@@ -241,6 +249,11 @@ async function bootstrap() {
         if (enabled) refreshPermissions();
         await deviceHost?.stop();
         await device.start();
+      },
+      setKeepDisplayOn: (on: boolean) => {
+        writeKeepDisplayOn(on);
+        keepAwake.refresh();
+        sendDeviceStatus(device.status());
       },
     };
     // Every sign-out the person asks for: the welcome page's and the Rome menu's.

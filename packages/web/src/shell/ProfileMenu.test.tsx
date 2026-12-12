@@ -493,6 +493,43 @@ describe("ProfileMenu", () => {
       expect(await openMenu()).toBeTruthy();
     });
 
+    it("turns Keep display on on below the switch, only while Rome may use this Mac", async () => {
+      guardian();
+      const { bridge } = installBridge({ ...status("connected"), keepDisplayOn: false });
+      const setKeepDisplayOn = rs.fn(async (on: boolean) => ({
+        ...status("connected"),
+        keepDisplayOn: on,
+      }));
+      Object.assign(bridge, { setKeepDisplayOn });
+      renderMenu();
+      await openMenu();
+      const row = screen.getByRole("menuitemcheckbox", { name: "Keep display on" });
+      const rows = screen.getAllByRole("menuitemcheckbox");
+      expect(rows.map((item) => item.textContent)).toEqual([
+        "Let Rome use this Mac",
+        "Keep display on",
+      ]);
+      expect(row.getAttribute("aria-checked")).toBe("false");
+      await userEvent.click(row);
+      expect(setKeepDisplayOn).toHaveBeenCalledExactlyOnceWith(true);
+      await waitFor(() => expect(row.getAttribute("aria-checked")).toBe("true"));
+      cleanup();
+
+      const off = installBridge({ ...status("disabled"), keepDisplayOn: true });
+      Object.assign(off.bridge, { setKeepDisplayOn });
+      renderMenu();
+      await openMenu();
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
+    });
+
+    it("offers no Keep display on in an app without it", async () => {
+      guardian();
+      installBridge(status("connected"));
+      renderMenu();
+      await openMenu();
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
+    });
+
     it("leaves the Computer use log to the app's own menus", async () => {
       guardian();
       installBridge(status("connected"));

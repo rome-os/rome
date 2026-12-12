@@ -78,7 +78,7 @@ describe("preload bridge", () => {
     expect(remote.cloud).toBeUndefined();
     // The device bridge can open the local audit window, but carries nothing from the log.
     expect(Object.keys(remote.device as object).sort()).toEqual(
-      ["get", "onStatus", "openAuditLog", "pickFolder", "setEnabled"].sort(),
+      ["get", "onStatus", "openAuditLog", "pickFolder", "setEnabled", "setKeepDisplayOn"].sort(),
     );
   });
 
@@ -259,4 +259,16 @@ it("exposes permission actions and change events to the active dashboard main fr
     (await load("https:", "darwin", "https://ray.romeos.cc", false)).macPermissions,
   ).toBeUndefined();
   expect(ipcRenderer.sendSync).toHaveBeenCalledTimes(1);
+});
+
+it("changes Keep display on only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/chat");
+  const device = remote.device as { setKeepDisplayOn(on: boolean): Promise<unknown> };
+  setUserActivation(false);
+  await expect(device.setKeepDisplayOn(true)).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke).not.toHaveBeenCalled();
+
+  setUserActivation(true);
+  await device.setKeepDisplayOn(true);
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["device:setKeepDisplayOn", true]]);
 });

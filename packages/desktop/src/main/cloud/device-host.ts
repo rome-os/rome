@@ -36,6 +36,8 @@ export type DeviceStatus =
       name: string;
       connection: DeviceConnection;
       computerUse: boolean;
+      /** The app's Keep display on choice. The app adds it; the host leaves it out. */
+      keepDisplayOn?: boolean;
     };
 
 export interface DeviceHostOptions {

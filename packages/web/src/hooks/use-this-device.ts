@@ -2,6 +2,13 @@ import type { NodeThisDevice } from "@rome-os/node-ui";
 import { useEffect, useState } from "react";
 import { desktopDevice, type DesktopDeviceStatus } from "@/lib/electron-shell";
 
+/** This computer as the dashboard shows it, with the Mac app's Keep display on choice. */
+export type ThisDevice = NodeThisDevice & {
+  /** Absent in an app that has no such choice. */
+  keepDisplayOn?: boolean;
+  onKeepDisplayOnChange?(on: boolean): void;
+};
+
 /**
  * The Mac app's computer and its switch, when the dashboard runs inside the app. Null in a
  * browser or while the app is signed out, because the app answers only the Rome it opened from
@@ -10,7 +17,7 @@ import { desktopDevice, type DesktopDeviceStatus } from "@/lib/electron-shell";
  *
  * `onChange` runs after the app applied a change, so the host can read the devices again.
  */
-export function useThisDevice(onChange?: () => void): NodeThisDevice | null | undefined {
+export function useThisDevice(onChange?: () => void): ThisDevice | null | undefined {
   const [bridge] = useState(desktopDevice);
   const [status, setStatus] = useState<DesktopDeviceStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,6 +44,7 @@ export function useThisDevice(onChange?: () => void): NodeThisDevice | null | un
   if (!bridge) return null;
   if (!status) return undefined;
   if (status.state === "off") return null;
+  const setKeepDisplayOn = bridge.setKeepDisplayOn?.bind(bridge);
   return {
     id: status.deviceId,
     name: status.name,
@@ -61,5 +69,17 @@ export function useThisDevice(onChange?: () => void): NodeThisDevice | null | un
         .catch(() => undefined)
         .finally(() => setBusy(false));
     },
+    ...(setKeepDisplayOn && typeof status.keepDisplayOn === "boolean"
+      ? {
+          keepDisplayOn: status.keepDisplayOn,
+          onKeepDisplayOnChange(on: boolean) {
+            setBusy(true);
+            setKeepDisplayOn(on)
+              .then(setStatus)
+              .catch(() => undefined)
+              .finally(() => setBusy(false));
+          },
+        }
+      : {}),
   };
 }
