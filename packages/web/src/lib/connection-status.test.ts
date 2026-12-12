@@ -2,169 +2,120 @@ import { describe, expect, it } from "@rstest/core";
 import { buildConnectionCards } from "@/lib/connection-cards";
 import type { ConnectionCard, ConnectionSlot } from "@/lib/connection-cards";
 import { connectionStatus } from "@/lib/connection-status";
-import type { ApiConnection, ConnectionState, GrantState } from "@/lib/connections-api";
-import { stateOfGrants } from "@/test/connection-state";
+import type { ApiConnection, ApiConnectionStatus, GrantState } from "@/lib/connections-api";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 /**
- * The status vocabulary the guardian actually reads on a row. These assertions
- * pin the slot-state → { label, tone } mapping directly — the row and the
- * detail header both go through `connectionStatus`, so this is the single
- * behavioral contract for what "Working" / "Broken" / "Not connected" / "Unavailable"
- * mean and which dot tone each carries.
+ * The status vocabulary the guardian reads on a row. The row and the detail
+ * header both go through `connectionStatus`, which only words the status core
+ * answered on each slot.
  */
 
 function slot(
-  state: ConnectionState | null,
+  status: ApiConnectionStatus | null,
   overrides: Partial<ConnectionSlot> = {},
 ): ConnectionSlot {
   return {
     key: "bot",
     connectionId: "conn-1",
     grant: "bot",
-    state,
+    state: status === null ? null : status.state === "broken" ? "broken" : "working",
+    status,
     display: null,
     identity: null,
+    activeSetupCid: null,
+    link: null,
     ...overrides,
   };
 }
 
 function card(overrides: Partial<ConnectionCard> = {}): ConnectionCard {
   return {
+    route: "telegram",
     service: "telegram",
     label: "Telegram",
     kind: "channel",
-    degradation: null,
     slots: [],
     connect: null,
+    agent: null,
+    linkReported: false,
+    link: null,
+    severalAccounts: false,
     ...overrides,
   };
 }
 
+const WORKING: ApiConnectionStatus = { state: "working" };
+const REFUSED: ApiConnectionStatus = { state: "broken", reason: "access-refused" };
+
 describe("connectionStatus — status vocabulary", () => {
-  it("a working slot ⇒ green Working", () => {
-    expect(connectionStatus(card({ slots: [slot("working")] }))).toEqual({
+  it("working ⇒ green Working", () => {
+    expect(connectionStatus(card({ slots: [slot(WORKING)] }))).toEqual({
       label: "Working",
       tone: "success",
     });
   });
 
-  it("a transient runtime impairment ⇒ amber Working, with the reason", () => {
-    expect(
-      connectionStatus(
-        card({
-          degradation: {
-            reason: "The platform reported a stale session.",
-            retryAt: "2026-07-20T12:00:00.000Z",
-          },
-          slots: [slot("working")],
-        }),
-      ),
-    ).toEqual({
-      label: "Working",
-      tone: "attention",
-      title: "The platform reported a stale session. Automatic retry at 2026-07-20T12:00:00.000Z.",
-      selfRetrying: true,
-    });
-  });
-
-  it("Rome's GitHub App installed on no repository ⇒ amber Working, saying to install it", () => {
-    const status = (installations: number | null) =>
-      connectionStatus(
-        card({
-          service: "github_app",
-          slots: [slot("working")],
-          install: { url: "https://github.com/apps/rome-os/installations/new", installations },
-        }),
-      );
-    expect(status(0)).toMatchObject({ label: "Working", tone: "attention" });
-    expect(status(0).title).toContain("Install it on GitHub");
-    expect(status(1)).toEqual({ label: "Working", tone: "success" });
-    // Unknown (GitHub did not answer) is not a reason to warn.
-    expect(status(null)).toEqual({ label: "Working", tone: "success" });
-  });
-
-  it("Rome's GitHub App waiting on new permissions ⇒ amber Working, saying to approve them", () => {
-    const status = (newPermissions: string[] | null) =>
-      connectionStatus(
-        card({
-          service: "github_app",
-          slots: [slot("working")],
-          install: {
-            url: "https://github.com/apps/rome-os/installations/new",
-            installations: 1,
-            accounts: [
-              {
-                login: "rome-os",
-                allRepositories: true,
-                repositories: null,
-                repositoryCount: null,
-                organization: true,
-                settingsUrl: "https://github.com/organizations/rome-os/settings/installations/2",
-                newPermissions,
-              },
-            ],
-          },
-        }),
-      );
-    expect(status(["actions"])).toMatchObject({ label: "Working", tone: "attention" });
-    expect(status(["actions"]).title).toContain("Approve them on GitHub");
-    expect(status([])).toEqual({ label: "Working", tone: "success" });
-    // Unknown (GitHub did not answer) is not a reason to warn.
-    expect(status(null)).toEqual({ label: "Working", tone: "success" });
-  });
-
-  it("an App on no repository outranks a degradation, since only the guardian can install it", () => {
+  it("needs setup ⇒ amber Needs setup, each setting in the tooltip", () => {
     const status = connectionStatus(
       card({
         service: "github_app",
-        slots: [slot("working")],
-        degradation: { reason: "GitHub is slow.", retryAt: null },
-        install: { url: "https://github.com/apps/rome-os/installations/new", installations: 0 },
+        slots: [
+          slot({
+            state: "needs-setup",
+            settings: [
+              {
+                id: "github-app.permissions-organization",
+                params: { login: "acme" },
+                text: "Approve the new permissions for acme",
+                url: "https://github.com/organizations/acme/settings/installations/1",
+              },
+              {
+                id: "github-app.permissions-personal",
+                params: { login: "ouou" },
+                text: "Approve the new permissions for ouou",
+                url: null,
+              },
+            ],
+          }),
+        ],
       }),
     );
-    expect(status.title).toContain("Install it on GitHub");
-    expect(status.selfRetrying).toBeUndefined();
+    expect(status).toEqual({
+      label: "Needs setup",
+      tone: "attention",
+      title: "Approve the new permissions for acme\nApprove the new permissions for ouou",
+    });
   });
 
-  it("a broken slot beats a working sibling ⇒ attention-toned Broken", () => {
+  it("broken ⇒ amber Broken, with the step its reason calls for", () => {
+    expect(connectionStatus(card({ slots: [slot(REFUSED)] }))).toEqual({
+      label: "Broken",
+      tone: "attention",
+      title: "The platform stopped accepting Rome's access. Give access again.",
+    });
     expect(
-      connectionStatus(card({ slots: [slot("working"), slot("broken", { key: "session" })] })),
+      connectionStatus(card({ slots: [slot({ state: "broken", reason: "account-unknown" })] })),
     ).toEqual({
       label: "Broken",
       tone: "attention",
-      title: "The platform stopped accepting Rome's access. Give access again.",
+      title:
+        "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
     });
   });
 
-  it("a lone broken slot ⇒ attention-toned Broken", () => {
-    expect(connectionStatus(card({ slots: [slot("broken")] }))).toEqual({
-      label: "Broken",
-      tone: "attention",
-      title: "The platform stopped accepting Rome's access. Give access again.",
-    });
-  });
-
-  it("working access whose channel knows no account ⇒ attention-toned Broken", () => {
-    expect(
-      connectionStatus(card({ slots: [slot("working")], accountUnknown: true })),
-    ).toMatchObject({ label: "Broken", tone: "attention" });
-  });
-
-  it("no state ⇒ muted Not connected", () => {
+  it("no status ⇒ muted Not connected, also for a kept disconnect", () => {
     expect(connectionStatus(card({ slots: [slot(null)] }))).toEqual({
       label: "Not connected",
       tone: "muted",
     });
-  });
-
-  it("no state with a ledger row (a kept disconnect) is still a muted Not connected, not attention", () => {
     expect(connectionStatus(card({ slots: [slot(null, { connectionId: "conn-1" })] }))).toEqual({
       label: "Not connected",
       tone: "muted",
     });
   });
 
-  it("nothing granted + unavailable connect hint ⇒ muted Unavailable, carrying the reason as a title", () => {
+  it("no status + unavailable connect hint ⇒ muted Unavailable, carrying the reason", () => {
     expect(
       connectionStatus(
         card({
@@ -178,41 +129,26 @@ describe("connectionStatus — status vocabulary", () => {
           },
         }),
       ),
-    ).toEqual({
-      label: "Unavailable",
-      tone: "muted",
-      title: "Not configured on this host",
-    });
+    ).toEqual({ label: "Unavailable", tone: "muted", title: "Not configured on this host" });
   });
 
-  it("a working slot wins over an unavailable connect hint", () => {
+  it("a status wins over an unavailable connect hint", () => {
     expect(
       connectionStatus(
         card({
-          slots: [slot("working")],
+          slots: [slot(WORKING)],
           connect: { url: null, available: false, unavailableReason: "down" },
         }),
       ),
     ).toEqual({ label: "Working", tone: "success" });
   });
-
-  it("nothing granted + available connect hint ⇒ muted Not connected", () => {
-    expect(
-      connectionStatus(
-        card({
-          slots: [slot(null)],
-          connect: { url: "https://oauth/x", available: true, unavailableReason: null },
-        }),
-      ),
-    ).toEqual({ label: "Not connected", tone: "muted" });
-  });
 });
 
 /**
  * The Telegram fold's row status, driven end-to-end from the registry
- * connections through `buildConnectionCards` → `connectionStatus`. The
- * any-working rule means a working bot with no personal account is fully
- * "Working" (no "1 of 2" nagging), and a broken slot overrides that.
+ * connections through `buildConnectionCards` → `connectionStatus`. A working
+ * bot with no personal account is fully "Working" (no "1 of 2" nagging), and
+ * the account that needs the guardian more decides the row.
  */
 describe("connectionStatus — Telegram fold row states", () => {
   function telegramConn(state: GrantState): ApiConnection {
@@ -221,6 +157,7 @@ describe("connectionStatus — Telegram fold row states", () => {
       connectionKind: "telegram",
       label: "Telegram",
       state: stateOfGrants({ bot: state }),
+      status: statusOfState(stateOfGrants({ bot: state })),
       grants: { bot: state },
       display: {
         bot: { displayName: null, handle: "mybot", email: null, avatarUrl: null },
@@ -244,6 +181,7 @@ describe("connectionStatus — Telegram fold row states", () => {
       connectionKind: "telegram_user",
       label: "Telegram personal account",
       state: stateOfGrants({ session: state }),
+      status: statusOfState(stateOfGrants({ session: state })),
       grants: { session: state },
       display: {
         session: { displayName: "My Name", handle: "me", email: null, avatarUrl: null },

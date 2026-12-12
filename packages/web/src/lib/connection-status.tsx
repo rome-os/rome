@@ -5,33 +5,19 @@
  * `Badge`. It is the single source of the status vocabulary so the list and the
  * detail-page header render identically.
  *
- * Four labels, each meaning something different to the guardian
- * ("Disconnected" is banned vocabulary). Working and Broken are the
- * connection's own states (docs/design/connections.md):
- *   Working       → the platform accepts Rome's access.
- *   Broken        → the platform stopped accepting it. The account and its
- *                   agent stay until the guardian gives access again.
- *   Not connected → nothing gives Rome access yet. Open to connect.
- *   Unavailable   → it doesn't work and you *can't* fix it (host misconfig);
- *                   carries the reason as a tooltip.
- *
- * A working connection whose transport is temporarily impaired keeps the
- * Working label with an amber dot and the reason as a tooltip, since the
- * platform still accepts its grant and recovery may happen automatically.
- *
- * Mapping over the slot states of the card:
- *   any slot broken                        → amber dot, "Broken"
- *   working, but no account known          → amber dot, "Broken"
- *   GitHub App on no repository yet        → amber dot, "Working" (reason tooltip)
- *   GitHub App waiting on new permissions  → amber dot, "Working" (reason tooltip)
- *   transient runtime degradation          → amber dot, "Working" (reason tooltip)
- *   any slot working                       → green dot, "Working"
- *   none connected + connect unavailable   → muted dot, "Unavailable" (reason tooltip)
- *   everything else                        → muted dot, "Not connected"
+ * Core answers how each connection stands (docs/design/connections.md), and
+ * this file only words that answer:
+ *   working      → green dot, "Working"
+ *   needs setup  → amber dot, "Needs setup", each setting as the tooltip
+ *   broken       → amber dot, "Broken", its reason as the tooltip
+ *   no status    → "Unavailable" when the host cannot offer the kind (its
+ *                  reason as the tooltip), else "Not connected"
+ * ("Disconnected" is banned vocabulary.)
  */
 
 import { cn } from "@/lib/utils";
 import type { ConnectionCard } from "@/lib/connection-cards";
+import type { ApiConnectionStatus, BrokenReason } from "@/lib/connections-api";
 import { AlertTriangle } from "lucide-react";
 
 type DotTone = "success" | "attention" | "muted";
@@ -41,69 +27,30 @@ export interface ConnectionStatus {
   tone: DotTone;
   /** Optional detail surfaced as a hover tooltip. */
   title?: string;
-  /** The amber dot clears by itself, with nothing for the guardian to do. */
-  selfRetrying?: boolean;
 }
 
-/** Maps a card's slot states onto the dot+text status vocabulary. */
+const BROKEN_TITLE: Record<BrokenReason, string> = {
+  "access-refused": "The platform stopped accepting Rome's access. Give access again.",
+  "account-unknown":
+    "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
+};
+
+/** Words core's answer for a card. */
 export function connectionStatus(card: ConnectionCard): ConnectionStatus {
-  const states = new Set(card.slots.map((slot) => slot.state));
-  // A broken connection surfaces even when a sibling slot still works, since
-  // it needs the guardian's attention more than "1 of 2 works".
-  if (states.has("broken")) {
+  const status = cardStatus(card);
+  if (status?.state === "broken") {
+    return { label: "Broken", tone: "attention", title: BROKEN_TITLE[status.reason] };
+  }
+  if (status?.state === "needs-setup") {
     return {
-      label: "Broken",
+      label: "Needs setup",
       tone: "attention",
-      title: "The platform stopped accepting Rome's access. Give access again.",
+      title: status.settings.map((setting) => setting.text).join("\n"),
     };
   }
-  // Access works, but the channel never learned which account it is, so it
-  // is not active: nothing reaches it and nothing goes out.
-  if (card.accountUnknown) {
-    return {
-      label: "Broken",
-      tone: "attention",
-      title:
-        "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
-    };
-  }
-  // Signed in to Rome's GitHub App, which is installed nowhere: it reaches
-  // no repository until the guardian installs it on GitHub.
-  if (states.has("working") && card.install?.installations === 0) {
-    return {
-      label: "Working",
-      tone: "attention",
-      title: "Rome's GitHub App isn't installed on any repository yet. Install it on GitHub.",
-    };
-  }
-  // An installation has not approved permissions the app asks for since: what
-  // needs them is refused until an owner of the account approves on GitHub.
-  if (
-    states.has("working") &&
-    card.install?.accounts?.some((account) => account.newPermissions?.length)
-  ) {
-    return {
-      label: "Working",
-      tone: "attention",
-      title: "Rome's GitHub App asks for new permissions. Approve them on GitHub.",
-    };
-  }
-  const degradation = card.degradation;
-  if (degradation) {
-    const retry = degradation.retryAt ? ` Automatic retry at ${degradation.retryAt}.` : "";
-    return {
-      label: "Working",
-      tone: "attention",
-      title: `${degradation.reason}${retry}`,
-      selfRetrying: true,
-    };
-  }
-  if (states.has("working")) {
+  if (status?.state === "working") {
     return { label: "Working", tone: "success" };
   }
-  // A service the host can't offer (misconfig) is the only "you can't fix this"
-  // case; everything else is a fixable "Not connected" whose specific next step
-  // lives in the detail view.
   if (card.connect && !card.connect.available) {
     return {
       label: "Unavailable",
@@ -112,6 +59,25 @@ export function connectionStatus(card: ConnectionCard): ConnectionStatus {
     };
   }
   return { label: "Not connected", tone: "muted" };
+}
+
+const URGENCY: Record<ApiConnectionStatus["state"], number> = {
+  broken: 2,
+  "needs-setup": 1,
+  working: 0,
+};
+
+/** The card's status. Telegram's card folds the guardian's own account
+ *  under its bot, and shows whichever of the two needs the guardian more,
+ *  until each account has a tile of its own (#3259 W8). */
+function cardStatus(card: ConnectionCard): ApiConnectionStatus | null {
+  return card.slots.reduce<ApiConnectionStatus | null>(
+    (most, slot) =>
+      slot.status && (!most || URGENCY[slot.status.state] > URGENCY[most.state])
+        ? slot.status
+        : most,
+    null,
+  );
 }
 
 const DOT_TONE: Record<DotTone, string> = {

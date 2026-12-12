@@ -2329,6 +2329,7 @@ export const handlers = [
     }
     connection.grants[grant] = "unauthorized";
     connection.state = null;
+    connection.status = null;
     connection.display[grant] = null;
     // Which capability a grant backs is the registry's to know, and a fixture
     // cannot reproduce that map without inventing it. What it can say without

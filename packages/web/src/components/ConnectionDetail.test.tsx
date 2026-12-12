@@ -14,7 +14,7 @@ import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-card
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { toast } from "sonner";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { linkOf } from "@/test/account-links";
 
 rs.mock("sonner", () => ({
@@ -69,6 +69,7 @@ function connection(
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    status: statusOfState(overrides.id === null ? null : stateOfGrants(overrides.grants ?? {})),
     grants: {},
     display: {},
     capabilities: {
@@ -747,6 +748,22 @@ describe("ConnectionDetailBody — accounts", () => {
     );
     expect(onOpenAccount).not.toHaveBeenCalled();
     expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("offers a new account Connect alone when the account it is added beside is broken", async () => {
+    mockNewAccountSetup();
+    const broken = feishu({
+      grants: { app: "degraded" },
+      state: "broken",
+      status: { state: "broken", reason: "access-refused" },
+    });
+    renderAccountBody(cardFor([broken], "feishu"), { onOpenAccount: rs.fn() });
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Add another account" }));
+
+    expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: /Reconnect/ })).toHaveLength(1);
   });
 
   it("closes the new account's connect flow on Cancel", async () => {

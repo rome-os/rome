@@ -9,7 +9,7 @@ import ConnectionDetailPage from "@/pages/ConnectionDetailPage";
 import SettingsDialog from "@/pages/SettingsDialog";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 /** A later account's channel id, opaque as core mints it. */
 const SECOND_FEISHU = "c7d1a0e2-5b3f-4e8a-9c61-2f0b7d4e8a13";
@@ -31,6 +31,7 @@ function connection(
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    status: statusOfState(overrides.id === null ? null : stateOfGrants(overrides.grants ?? {})),
     grants: {},
     display: {},
     capabilities: {

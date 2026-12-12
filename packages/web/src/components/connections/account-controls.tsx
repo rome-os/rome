@@ -103,6 +103,7 @@ function newAccountSlot(card: ConnectionCard): ConnectionSlot | null {
     ...own,
     connectionId: null,
     state: null,
+    status: null,
     display: null,
     identity: null,
     activeSetupCid: null,
