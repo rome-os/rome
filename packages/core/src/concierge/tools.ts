@@ -1021,7 +1021,7 @@ export async function buildConciergeTools(
     }
     if (fromPeople.length > 1) {
       throw new Error(
-        "Not sent: several guardian messages. Pass answers with the message_id you are relaying.",
+        "Not sent: several guardian messages. Pass answers with the message_id you are relaying or own: true for your own send.",
       );
     }
     return fromPeople[0];
@@ -1643,10 +1643,15 @@ export async function buildConciergeTools(
             description:
               "The message for the other agent, written by the rule for a brief, adding only facts settled in this conversation and none from memory.",
           },
+          own: {
+            type: "boolean",
+            description:
+              "True only for your own send, such as returning an incomplete result or answering for the guardian. Omit answers.",
+          },
           answers: {
             type: "string",
             description:
-              "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required when this turn carries several guardian messages: without it nothing is sent.",
+              "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required to relay one of several guardian messages. For your own send use own: true instead.",
           },
         },
       },
@@ -1663,9 +1668,12 @@ export async function buildConciergeTools(
           // once the task has taken it, so the result replies to this request
           // and not to the first one. Checked before anything is sent, so a
           // bad id sends nothing.
-          const relayed = onConnection
-            ? undefined
-            : await relayedMessage(optionalString(args, "answers"));
+          const ownSend = args.own === true;
+          const answers = optionalString(args, "answers");
+          if (ownSend && answers !== undefined) {
+            throw new Error("Not sent: choose answers for a relay or own: true for your own send.");
+          }
+          const relayed = onConnection || ownSend ? undefined : await relayedMessage(answers);
           // A send no person's message carries is the Concierge's own. To a
           // task waiting on the guardian's answer, it answers for them, and
           // the task's note records it once sent; an approval is the
@@ -1674,7 +1682,7 @@ export async function buildConciergeTools(
           // missing, at most SEND_BACK_MAX times per request. Any other send,
           // such as a routine's or a deferred reminder's, counts as neither.
           // New work from a person starts the count again.
-          const own = task && !relayed && !(await personWroteThisTurn());
+          const own = task && !relayed && (ownSend || !(await personWroteThisTurn()));
           let decided: string | null = null;
           let sendBack: { taskId: string; request: string | null } | null = null;
           if (task && !own) service.resetSendBacks(task.id);
