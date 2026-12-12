@@ -563,18 +563,6 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("preserves saved follow settings before applying the requested changes", () => {
-    const rule = line("  - Defaults:");
-    for (const text of [
-      "for a new follow, the catalog defaults",
-      "its saved `kinds[].on`, `options` and `preference`",
-      "keep saved false values, empty lists and a cleared preference",
-      "a catalog default only for what it lacks",
-      "with the guardian's asked-for changes on top",
-    ])
-      expect(rule).toContain(text);
-  });
-
   it("uses the follow settings card after the Concierge connect card succeeds", () => {
     expect(concierge.actions).not.toContain("connector:connector_connect");
     expect(concierge.actions).not.toContain("connector:connector_login");
@@ -584,6 +572,8 @@ describe("the Concierge agent", () => {
       '`<service_connected service="…"/>` arrives',
       "ask with ONE `ask_question` card built from the service's watch catalog",
       "Never save a follow before their answer",
+      "Use the list's `followCard` instructions",
+      "Keep saved settings unless the guardian changes them",
       "Ask for the target first when it names something the guardian has not, such as which repositories",
       "call `core:concierge_follow` (new) or `core:concierge_following_configure` (change)",
     ])
