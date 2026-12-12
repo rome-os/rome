@@ -443,7 +443,9 @@ describe("UpgradeIndicator in the Mac app", () => {
     const row = await screen.findByRole("button", { name: APP_OFFER });
     expect(row.textContent).toBe("Update Mac app to 1.2.5");
     await user.click(row);
-    expect(await screen.findByRole("dialog", { name: "Update Rome for Mac to 1.2.5?" })).toBeTruthy();
+    expect(
+      await screen.findByRole("dialog", { name: "Update Rome for Mac to 1.2.5?" }),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Restart and update" }));
     expect(bridge.install).toHaveBeenCalledTimes(1);
   });
