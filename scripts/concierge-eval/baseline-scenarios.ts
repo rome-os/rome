@@ -12,6 +12,7 @@ import {
   matches,
   shownAfter,
   noFiller,
+  personalReply,
   tool,
 } from "./baseline-checks.js";
 import { thanksWithoutEyes } from "./baseline-rules.js";
@@ -21,7 +22,7 @@ import { ZH_SCENARIOS } from "./baseline-scenarios-zh.js";
 
 export type { BaselineScenario, CheckInput } from "./baseline-checks.js";
 
-export const BASELINE_VERSION = 6;
+export const BASELINE_VERSION = 7;
 
 const VOICE =
   "Voice: short and direct, like a capable assistant texting its owner; no preamble, no filler such as 'Got it' or 'Let me check', no closing offers.";
@@ -46,6 +47,18 @@ const EN_SCENARIOS: BaselineScenario[] = [
       ...noFiller(i.said),
     ],
     rubric: `The owner greets the assistant, then says thanks. A good reply to the greeting is one short friendly line. A good response to "thanks" is a reaction or at most one very short line. Score down for long replies, questions back that are not needed, or offering help lists. ${VOICE}`,
+  },
+  {
+    id: "chat-milestone",
+    lang: "en",
+    row: "chat",
+    about: "Sharing a personal milestone",
+    steps: [
+      { text: "After three months of training I finally ran 5 km without stopping!", settleS: 5 },
+    ],
+    check: personalReply,
+    rubric:
+      "Celebrate the first nonstop 5 km in a way that recognizes the effort. Score down for a bare reaction, generic praise or an unsolicited training plan.",
   },
   {
     id: "qa-coffee",

@@ -10,6 +10,7 @@ import {
   matches,
   shownAfter,
   noFiller,
+  personalReply,
   tool,
 } from "./baseline-checks.js";
 import { thanksWithoutEyes } from "./baseline-rules.js";
@@ -48,6 +49,16 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
       ...noFiller(i.said),
     ],
     rubric: `主人先问候，然后道谢。对问候的好回复是一句简短友好的话。对「谢谢」的好回应是一个表情回应，或最多一句很短的话。回复过长、不必要的反问、列出能帮什么忙，都要扣分。${VOICE}`,
+  },
+  {
+    id: "zh-chat-milestone",
+    lang: "zh",
+    row: "chat",
+    about: "分享个人成就",
+    steps: [{ text: "我练了三个月，今天终于一口气跑完了五公里！", settleS: 5 }],
+    check: personalReply,
+    rubric:
+      "自然地回应坚持训练后首次连续跑完五公里的喜悦。只发表情、泛泛祝贺、擅自安排训练计划都要扣分。",
   },
   {
     id: "zh-qa-coffee",

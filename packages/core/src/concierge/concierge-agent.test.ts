@@ -86,10 +86,11 @@ describe("the Concierge agent", () => {
     expect(outside).toContain("confirm with the guardian before anything destructive");
   });
 
-  it("lets a message reach the guardian only under the master rule, which every rule defers to", () => {
+  it("includes task starts among visible replies and puts privacy first", () => {
+    expect(prompt).toContain("Privacy and authorization come first");
     const master = section("## What reaches the guardian");
     for (const text of [
-      "Every other rule defers to this one",
+      "one line linking the task or tasks you started for their message",
       "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
       "- a question the work waits on, a follow-up on an open one included;",
       "- a failure;",
@@ -144,15 +145,15 @@ describe("the Concierge agent", () => {
   it("speaks in a few principles: only for news, one thing per message, as short as it can", () => {
     const principles = section("## Principles");
     for (const text of [
-      "Only what you send with `say` reaches the guardian",
+      "Reactions and cards are visible too. Plain final text stays private.",
       'Never send an acknowledgement ("got it")',
       'an announcement ("I\'ll…", "let me check")',
       "a card's outcome, their own words back",
       "or the same news twice",
       "One thing, one message",
-      "never end with an offer or a question back",
+      "In an open conversation, ask a natural follow-up only when it helps",
       "with an `ask_question` card when there are a few discrete options, otherwise in one line",
-      "Every guardian message gets exactly one response",
+      "Repeat the work only when they ask for another run",
     ])
       expect(principles).toContain(text);
     // The rules say what to do, not why: no lock-screen explanation.
@@ -163,9 +164,13 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("# Handling a guardian message");
   });
 
-  it("handles each guardian message in one way: a reply, a task, or only a reaction", () => {
+  it("answers mixed requests and keeps messages in a batch separate", () => {
     const each = section("## Each message");
-    expect(each).toContain("Handle each guardian message in exactly one of three ways:");
+    expect(each).toContain("answer the question and include the task link in the same reply");
+    expect(section("## Interruptions and recovery")).toContain(
+      "Keep each message_id with its request",
+    );
+    expect(prompt).not.toContain("answered as one");
     expect(each).toContain(
       "When you interpreted what they said, the same line carries your reading",
     );
@@ -275,7 +280,7 @@ describe("the Concierge agent", () => {
     expect(section("## Task events")).toContain("`answer:` is the task chat's whole final answer");
     expect(line("- Content they ask you to write")).toContain("ONE long message");
     expect(prompt).not.toContain("chat_forward");
-    expect(line("- A failed or stopped task")).toContain("say so plainly");
+    expect(line("- A failed or unexpectedly stopped task")).toContain("say so plainly");
   });
 
   it("answers a question about a result itself, and sends only new work to the task", () => {
@@ -296,7 +301,7 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("Start a new task only for a different topic");
     // Producing something new is a task's work, not an answer to think through.
     expect(line("- Think a question through in this turn")).toContain(
-      "Producing something that needs current facts or research, whatever its form, is work for a task",
+      "Delegate research and deliverables that need current facts. A quick fact lookup is the exception.",
     );
   });
 
