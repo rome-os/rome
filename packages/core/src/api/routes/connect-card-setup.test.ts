@@ -40,7 +40,7 @@ afterEach(() => {
   close();
 });
 
-function harness() {
+function harness(offered: (connectionKind: string) => Promise<boolean> = async () => true) {
   const testDb = createTestDb();
   close = testDb.close;
   const registry = new ConnectionRegistry({
@@ -96,7 +96,7 @@ function harness() {
       const url = new URL(request.url);
       return api.request(url.pathname.replace(/^\/api/, "") + url.search, request);
     },
-    startSetup: (request) => startConnectionSetup({ registry, manager }, request),
+    startSetup: (request) => startConnectionSetup({ registry, manager, offered }, request),
   });
   return { api, widgets, manager };
 }
@@ -122,6 +122,17 @@ describe("the connect card's Connect", () => {
       reattached: true,
       state: { status: "awaiting-redirect", url: AUTHORIZE_URL },
     });
+  });
+
+  it("does not start a kind of connection that is not offered yet", async () => {
+    const { widgets } = harness(async () => false);
+
+    const pressed = await widgets.request("/chat/widgets/m/events", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: JSON.stringify({ name: "connect", context: { kind: "github" } }),
+    });
+    expect(pressed.status).toBe(404);
   });
 });
 

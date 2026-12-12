@@ -24,7 +24,13 @@ export type SetupStartOutcome =
  * so no setup connects into its old account.
  */
 export async function startConnectionSetup(
-  deps: { registry: ConnectionRegistry; manager: SetupManager },
+  deps: {
+    registry: ConnectionRegistry;
+    manager: SetupManager;
+    /** Whether Rome offers a kind of connection here. A start named by a kind
+     *  it does not offer is refused; a reconnect by connection id is not. */
+    offered: (connectionKind: string) => Promise<boolean>;
+  },
   request: {
     idOrKind: string;
     grant: string;
@@ -44,6 +50,9 @@ export async function startConnectionSetup(
     return another
       ? { status: "refused", code: 400, error: `"${idOrKind}" does not offer another account.` }
       : { status: "refused", code: 404, error: "Unknown connection." };
+  }
+  if (!target.connectionId && !(await deps.offered(target.connectionKind))) {
+    return { status: "refused", code: 404, error: "This kind of connection is not offered yet." };
   }
   // Checked before anything below touches the account, so a start for a
   // grant with no setup changes nothing.

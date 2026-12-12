@@ -97,6 +97,7 @@ import { byChannel, readAccountAgent } from "../chats/connected-accounts/account
 import { SessionQueryService } from "../sessions/query-service.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
 import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
+import { kindOffered } from "./kinds-on-trial.js";
 import { startConnectionSetup } from "../connections/setup/start.js";
 
 const log = createLogger("api");
@@ -262,7 +263,11 @@ export function buildApp(
       startSetup: async (request) => {
         const startedBy = await requestRomeCloudAccount();
         return startConnectionSetup(
-          { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
+          {
+            registry: requireConnectionRegistry(deps),
+            manager: requireSetupManager(deps),
+            offered: kindOffered,
+          },
           { ...request, ...(startedBy ? { startedBy } : {}) },
         );
       },

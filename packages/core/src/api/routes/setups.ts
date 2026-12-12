@@ -22,6 +22,7 @@ import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
 import type { ApiDeps } from "../deps.js";
+import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
 
@@ -60,7 +61,11 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
-      { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
+      {
+        registry: requireConnectionRegistry(deps),
+        manager: requireSetupManager(deps),
+        offered: kindOffered,
+      },
       {
         idOrKind: c.req.param("id"),
         grant: c.req.param("name"),
