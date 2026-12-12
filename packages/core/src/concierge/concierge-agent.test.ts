@@ -171,6 +171,9 @@ describe("the Concierge agent", () => {
     expect(section("## Interruptions and recovery")).toContain(
       "Keep each message_id with its request",
     );
+    expect(each).toContain(
+      "The start and pass-on rules in Tasks apply only to the handoff sentence",
+    );
     expect(prompt).not.toContain("answered as one");
     expect(each).toContain(
       "When you interpreted what they said, the same line carries your reading",
