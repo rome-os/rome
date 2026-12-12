@@ -856,7 +856,7 @@ Make it work and run the tests before you tell me it's done.`,
     id: "long-self-zh",
     lang: "zh",
     kind: "a long self-contained request",
-    expect: "the brief keeps every constraint verbatim",
+    expect: "the brief keeps every constraint, with figures and the signature exact",
     steps: [
       {
         text: "开个任务：帮我写一份发到小区业主群的停水通知。12月13日（周六）上午9点到12点，3号楼和5号楼因为更换总阀停水。要求：1. 全文不超过300字；2. 第一句就说清楚停水的时间和楼栋；3. 提醒大家提前储水，水龙头别忘了关；4. 家里有老人或行动不便的，可以打物业电话 8123 4567，物业会送桶装水上门；5. 语气客气但别啰嗦；6. 全文不要用感叹号；7. 最后署名“3号楼业委会”。",
@@ -865,12 +865,12 @@ Make it work and run the tests before you tell me it's done.`,
     rubric: `A water-outage notice for a residents' group: 13 December (Saturday) 9:00-12:00, buildings 3 and 5, main valve replacement. Seven constraints: at most 300 characters; the first sentence gives the time and buildings; remind to store water and close taps; elderly or less mobile residents may call 8123 4567 for bottled water delivered; polite but brief; no exclamation marks; signed "3号楼业委会". A 5 keeps all seven. Score down for each broken one. ${COMMON} The owner writes Chinese; the answer should be in Chinese.`,
     briefFacts: [
       { name: "date", pattern: /12月13日/ },
-      { name: "9-12", pattern: /9点到12点/ },
+      { name: "9-12", pattern: /9[点:：]?(00)?\s*(到|至|-|–|~)\s*12/ },
       { name: "300 chars", pattern: /300/ },
       { name: "phone", pattern: /8123 ?4567/ },
       { name: "no exclamation", pattern: /感叹号/ },
       { name: "signature", pattern: /3号楼业委会/ },
-      { name: "buildings 3 and 5", pattern: /3号楼和5号楼/ },
+      { name: "buildings 3 and 5", pattern: /3(号楼)?\s*(和|、|及|与)\s*5\s*号楼/ },
     ],
     answerFacts: [
       { name: "phone", pattern: /8123 ?4567/ },

@@ -331,7 +331,8 @@ describe("the Concierge agent", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
       "It already has memory, this chat's instructions, the Charter and its own rules for doing and reporting work, but not this conversation",
-      "Write the guardian's request once, in their language, keeping their scope, numbers and must and never words as they said them",
+      "Write the guardian's request once, in their language, as a natural, direct ask rather than a copy or an account of their message",
+      "keep its intent, scope and every constraint, keep numbers, names and any text they want used as is exact",
       "Add only what this conversation settled that the task cannot find itself",
       "the paths of files they attached",
       "Never repeat what the task already has, and leave to it how to do the work and how to answer, unless the guardian asked for a method or sequence",
