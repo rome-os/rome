@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome.
+Connections holds the access that the guardian gave Rome to external accounts and to their own devices, and it translates between each platform and Rome. What the dashboard and the iOS app read about connections is in [Connections API](connections-api.md).
 
 ## Concepts
 
@@ -18,7 +18,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 
 | Word | What it is |
 | --- | --- |
-| Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. |
+| Connection | Rome's access to one external account, which the guardian gave so that Rome can chat or act as that account. A Telegram bot is one connection, and the guardian's GitHub sign-in is another. Rome holds the access, or Composio holds it for a service the guardian connects through their Composio account. |
 | Account | The external account that a connection reaches, named by its platform and the platform's own id for it. |
 | Platform | The outside service where an account lives, such as Telegram, Slack or Feishu. |
 | Official app | An app that Rome itself publishes on a platform, such as Rome's Slack app or Discord bot. Rome Cloud holds its platform credential. |
