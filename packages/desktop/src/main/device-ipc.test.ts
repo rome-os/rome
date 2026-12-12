@@ -83,6 +83,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device,
       ...options,
     },
@@ -183,6 +184,54 @@ describe("Keep display on", () => {
     store.set("device.keepDisplayOn", "true");
     expect(readKeepDisplayOn()).toBe(true);
     store.delete("device.keepDisplayOn");
+  });
+});
+
+describe("The open Rome's session", () => {
+  function registerAccount(renew: () => Promise<void>, signedInAfter = true) {
+    const signOut = rs.fn(async () => undefined);
+    const confirmSignOut = rs.fn(async () => true);
+    const cloudAccount = {
+      renewSession: rs.fn(renew),
+      isSignedIn: rs.fn(async () => signedInAfter),
+    } as unknown as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
+    const { handlers } = register({ cloudAccount, signOut, confirmSignOut });
+    return { handlers, cloudAccount, signOut, confirmSignOut };
+  }
+
+  it("renews the open Rome's session for its own page only", async () => {
+    const { handlers, cloudAccount, signOut } = registerAccount(async () => undefined);
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(true);
+    expect(cloudAccount.renewSession).toHaveBeenCalledExactlyOnceWith("i");
+    expect(signOut).not.toHaveBeenCalled();
+    expect(() => handlers.get("account:renewSession")!(from("https://other.romeos.cc"))).toThrow(
+      "not available",
+    );
+    expect(() =>
+      handlers.get("account:renewSession")!(from("file:///Rome.app/audit.html")),
+    ).toThrow("not available");
+  });
+
+  it("signs out when Rome Cloud refused the app's own sign-in", async () => {
+    const { handlers, signOut } = registerAccount(async () => {
+      throw new Error("cloud_unauthorized");
+    }, false);
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(false);
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays signed in when the Rome could not give a session", async () => {
+    const { handlers, signOut } = registerAccount(async () => {
+      throw new Error("network");
+    });
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(false);
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("signs out as the Rome menu does", async () => {
+    const { handlers, confirmSignOut } = registerAccount(async () => undefined);
+    await expect(handlers.get("account:signOut")!(from(ORIGIN))).resolves.toBe(true);
+    expect(confirmSignOut).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -296,6 +345,7 @@ describe("who can put an app on the Desktop", () => {
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device: {
         status: () => status,
         start: rs.fn(async () => undefined),

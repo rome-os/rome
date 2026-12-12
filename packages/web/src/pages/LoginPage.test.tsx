@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { AUTH_QUERY_KEY, type AuthState } from "@/lib/auth-state";
-import { markSignedOut } from "@/lib/login-autostart";
+import { markAutoStarted, markSignedOut } from "@/lib/login-autostart";
+import { rememberLoginReturn } from "@/lib/login-return";
 import LoginPage from "./LoginPage";
 
 // Every test opens the page as someone who just signed out here, where it
@@ -492,5 +493,55 @@ describe.each([
     expect(screen.queryByRole("alert")).toBeNull();
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("in the Mac app", () => {
+  function installAccount(renewed: boolean) {
+    const account = {
+      renewSession: rs.fn(async () => renewed),
+      signOut: rs.fn(async () => true),
+    };
+    window.rome = { account };
+    const replace = rs.fn();
+    rs.stubGlobal("location", { ...window.location, replace });
+    const fetchSpy = rs.spyOn(globalThis, "fetch");
+    return { account, replace, fetchSpy };
+  }
+
+  afterEach(() => {
+    delete window.rome;
+    rs.unstubAllGlobals();
+  });
+
+  it("asks the app for a new session and goes back, never to Rome Cloud", async () => {
+    rememberLoginReturn("/chat/c1");
+    const { account, replace, fetchSpy } = installAccount(true);
+    renderLogin("/login");
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/chat/c1"));
+    expect(account.renewSession).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading").textContent).toBe("Signing in…");
+  });
+
+  it("offers Try again when the app could not renew it, and tries the app again", async () => {
+    const { account, replace, fetchSpy } = installAccount(false);
+    renderLogin("/login");
+
+    expect(await screen.findByText("Couldn't sign in to this Rome.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(account.renewSession).toHaveBeenCalledTimes(2));
+    expect(replace).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("waits for the click when a renewal just came back here", async () => {
+    markAutoStarted();
+    const { account } = installAccount(true);
+    renderLogin("/login");
+
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(account.renewSession).not.toHaveBeenCalled();
   });
 });

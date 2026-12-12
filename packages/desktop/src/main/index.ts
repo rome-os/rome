@@ -314,6 +314,8 @@ async function bootstrap() {
       locale: locale.resolve,
       onboardingStatus: macOnboarding.status,
       signOut: signOutOfCloud,
+      // The Rome menu is set up below; its dashboard asks only once it is open.
+      confirmSignOut: () => romeMenu.signOut(),
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,

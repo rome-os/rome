@@ -687,6 +687,16 @@ A native menu cannot wait for the network, so the app reads the account's Romes
 ahead: at launch, after sign-in, and each time the menu opens, for the next time it
 shows.
 
+The app holds the Rome's session too. It puts the session in its window at launch
+and keeps it until the Rome stops accepting it, at the latest when it expires after
+30 days. The Rome's sign-in page then asks the app, through `window.rome.account`,
+for a new session, and goes back to the page the person was on. Rome Cloud's sign-in
+never opens in the window, which holds no browser sign-in to Rome Cloud or its
+providers. If Rome Cloud refuses the app's own sign-in, the app signs out. If the
+Rome gives no session, the page offers **Try again**. In the Rome's account menu,
+**Log out** is **Sign Out…** above, with the same question, and **Switch account**
+is not offered: another account signs in after signing out.
+
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
 the app adopts the PATH of the user's login shell, because an app opened from
