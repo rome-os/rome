@@ -1004,8 +1004,8 @@ export async function buildConciergeTools(
 
   // The guardian message a `chat_send` passes on: the one `answers` names, in
   // this turn or an earlier one, which must be a guardian message of this
-  // chat. Without it, the turn's only guardian message. Several, or none, is
-  // none: a guess would link and move the wrong message.
+  // chat. Without it, the turn's only guardian message. A turn with no
+  // guardian message can still send a result back for correction.
   const relayedMessage = async (answers: string | undefined) => {
     if (answers !== undefined) {
       if (!(await isPersonMessage(answers))) {
@@ -1019,7 +1019,12 @@ export async function buildConciergeTools(
     for (const key of await turnPrompts()) {
       if (await isPersonMessage(key)) fromPeople.push(key);
     }
-    return fromPeople.length === 1 ? fromPeople[0] : undefined;
+    if (fromPeople.length > 1) {
+      throw new Error(
+        "Not sent: several guardian messages. Pass answers with the message_id you are relaying.",
+      );
+    }
+    return fromPeople[0];
   };
 
   // Says `text` in this chat on a connection. Answers the platform's key.
@@ -1641,7 +1646,7 @@ export async function buildConciergeTools(
           answers: {
             type: "string",
             description:
-              "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required when this turn carries several guardian messages: without it the send links and moves nothing.",
+              "The message_id of the guardian message this follow-up passes on, from its <chat_thread> line, in this turn or an earlier one: it shows working while the task works for it, and becomes the task's start message. Required when this turn carries several guardian messages: without it nothing is sent.",
           },
         },
       },

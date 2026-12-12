@@ -7780,14 +7780,18 @@ describe("Concierge tasks started for a guardian message", () => {
           return { s, chatId, taskId };
         };
 
-        it("links and moves nothing when no message is named, and still sends", async () => {
+        it("refuses an ambiguous send before delivery and takes the corrected retry once", async () => {
           const { s, chatId, taskId } = await twoInOneTurn();
           const sent = s.posted.length;
           const result = await s.tool("chat_send", { chatId, text: "Make it Saturday" });
-          expect(result.isError).toBeFalsy();
-          expect(s.posted).toHaveLength(sent + 1);
+          expect(result.isError).toBe(true);
+          expect(JSON.stringify(result)).toContain("Pass answers");
+          expect(s.posted).toHaveLength(sent);
           expect(await startKeyOf(s, taskId)).toBe("g1");
           expect([await statusOf(s, "g2"), await statusOf(s, "g3")]).toEqual([null, null]);
+          await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g3" });
+          expect(s.posted).toHaveLength(sent + 1);
+          expect(await startKeyOf(s, taskId)).toBe("g3");
         });
 
         it("links and moves to the message `answers` names", async () => {
