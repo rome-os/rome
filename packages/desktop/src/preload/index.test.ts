@@ -64,7 +64,7 @@ afterEach(() => {
 describe("preload bridge", () => {
   it("gives remote pages the limited bridge, including locale writes but no audit access", async () => {
     const remote = await load("https:");
-    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale"]);
+    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale", "account"]);
     expect(remote.microphone).toBe(true);
     expect(remote.audit).toBeUndefined();
     const setAppLocale = remote.setAppLocale as (tag: string | null) => Promise<void>;
@@ -88,6 +88,7 @@ describe("preload bridge", () => {
       "device",
       "microphone",
       "setAppLocale",
+      "account",
       "apps",
       "quickStartShortcut",
       "tray",
@@ -271,4 +272,20 @@ it("changes Keep display on only from a click", async () => {
   setUserActivation(true);
   await device.setKeepDisplayOn(true);
   expect(ipcRenderer.invoke.mock.calls).toEqual([["device:setKeepDisplayOn", true]]);
+});
+
+it("renews the session on its own, and signs out only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/login");
+  const account = remote.account as {
+    renewSession(): Promise<boolean>;
+    signOut(): Promise<boolean>;
+  };
+  setUserActivation(false);
+  await account.renewSession();
+  await expect(account.signOut()).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"]]);
+
+  setUserActivation(true);
+  await account.signOut();
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"], ["account:signOut"]]);
 });

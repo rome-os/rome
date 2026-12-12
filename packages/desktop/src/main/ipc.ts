@@ -36,6 +36,8 @@ interface IpcHandlerOptions {
   locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
+  /** Asks, then signs out as the Rome menu's Sign Out… does. True once confirmed. */
+  confirmSignOut(): Promise<boolean>;
   /** This computer as a device of the signed-in account. */
   device: {
     status(): DeviceStatus;
@@ -101,6 +103,7 @@ export function readRuntimeTarget(): RuntimeTarget {
 const DEVICE_ENABLED_KEY = "device.enabled";
 
 const deviceLog = createLogger("device");
+const accountLog = createLogger("account");
 
 export function readDeviceEnabled(): boolean {
   const value = readSetting(DEVICE_ENABLED_KEY);
@@ -196,6 +199,28 @@ export function registerIpcHandlers(
     options.device.setKeepDisplayOn(z.boolean().parse(value));
     return options.device.status();
   });
+
+  // ── The open Rome's session ──
+  // The app holds the Rome Cloud sign-in and puts the Rome's session in its
+  // window. Rome Cloud's sign-in pages would open inside the window, which holds
+  // no browser sign-in to Rome Cloud or its providers, so the Rome's sign-in page
+  // asks the app for a new session instead, and its sign-out is the app's.
+
+  handleFromInstance("account:renewSession", instanceOrigin, async () => {
+    const instance = controller.activeTarget().instance;
+    if (!instance) return false;
+    try {
+      await cloudAccount.renewSession(instance.id);
+      return true;
+    } catch (error) {
+      accountLog.warn(`Could not renew the session on ${instance.origin} (${String(error)})`);
+      // Rome Cloud refused the app's own sign-in, which renewing then forgot.
+      if (!(await cloudAccount.isSignedIn())) await options.signOut();
+      return false;
+    }
+  });
+
+  handleFromInstance("account:signOut", instanceOrigin, () => options.confirmSignOut());
 
   // The dashboard marks this computer in its device list and asks here for a
   // folder on it, so the user browses with the system dialog.

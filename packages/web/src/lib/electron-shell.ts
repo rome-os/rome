@@ -78,6 +78,27 @@ export interface DesktopDeviceBridge {
   onStatus(callback: (status: DesktopDeviceStatus) => void): () => void;
 }
 
+/**
+ * The Rome session, which the Mac app holds: it signs in to Rome Cloud and puts
+ * this Rome's session in its window. Rome Cloud's sign-in pages would open
+ * inside that window, which holds no browser sign-in, so the page asks the app.
+ */
+export interface DesktopAccountBridge {
+  /** A new session in place of one this Rome no longer accepts. True once it is in. */
+  renewSession(): Promise<boolean>;
+  /** Asks, then signs the app out of Rome Cloud. True once confirmed; the app then restarts. */
+  signOut(): Promise<boolean>;
+}
+
+/** The Mac app's hold on this Rome's session, or null in a browser or an app without it. */
+export function desktopAccount(): DesktopAccountBridge | null {
+  if (!isElectronShell()) return null;
+  const account = (window.rome as { account?: Partial<DesktopAccountBridge> }).account;
+  return typeof account?.renewSession === "function" && typeof account.signOut === "function"
+    ? (account as DesktopAccountBridge)
+    : null;
+}
+
 /** The Mac app's device controls, or null in a browser or an app without them. */
 export function desktopDevice(): DesktopDeviceBridge | null {
   if (!isElectronShell()) return null;

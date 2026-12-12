@@ -10,6 +10,7 @@ import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-
 import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
+import { type DesktopAccountBridge, desktopAccount } from "@/lib/electron-shell";
 import { claimAutoStart, clearSignedOut, markAutoStarted } from "@/lib/login-autostart";
 import { takeLoginReturn } from "@/lib/login-return";
 import { beginDashboardVisitorLogin, visitorErrorReasonKey } from "@/lib/visitor-login";
@@ -28,6 +29,59 @@ const showGoogleOAuth = envFlagEnabled(import.meta.env.SHOW_GOOGLE_OAUTH);
 const QUIET_START_MS = 8_000;
 
 export default function LoginPage() {
+  const [account] = useState(desktopAccount);
+  return account ? <MacAppLogin account={account} /> : <WebLogin />;
+}
+
+/**
+ * Sign-in inside the Mac app, which holds this Rome's session. The app renews
+ * it; Rome Cloud's own sign-in never opens in its window.
+ */
+function MacAppLogin({ account }: { account: DesktopAccountBridge }) {
+  const { t } = useTranslation("auth");
+  const [renewing, setRenewing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const started = useRef(false);
+
+  const renew = async () => {
+    setRenewing(true);
+    setFailed(false);
+    const renewed = await account.renewSession().catch(() => false);
+    // A full load, so every request starts on the new session.
+    if (renewed) window.location.replace(takeLoginReturn());
+    else {
+      setRenewing(false);
+      setFailed(true);
+    }
+  };
+
+  // The ref survives StrictMode's double effect run. A renewal that came back
+  // here a moment ago waits for the click, so a session the Rome keeps
+  // refusing never loops.
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    clearSignedOut();
+    if (claimAutoStart()) void renew();
+    else setFailed(true);
+  });
+
+  if (!failed) return <AuthScreen title={t("login.signingIn")}>{null}</AuthScreen>;
+  return (
+    <AuthScreen title={t("login.title")}>
+      <AuthActionButton
+        busy={renewing}
+        busyLabel={t("login.signingIn")}
+        onClick={() => void renew()}
+      >
+        {t("macApp.retry")}
+      </AuthActionButton>
+      <AuthError>{t("macApp.renewFailed")}</AuthError>
+    </AuthScreen>
+  );
+}
+
+function WebLogin() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const queryClient = useQueryClient();

@@ -530,6 +530,40 @@ describe("ProfileMenu", () => {
       expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
     });
 
+    it("signs out through the app and offers no account switch", async () => {
+      const fetchSpy = mockIdentity({
+        kind: "guardian",
+        userId: "u1",
+        displayName: "Evan",
+        avatarUrl: null,
+        email: "evan@example.com",
+        canSwitchAccount: true,
+      } as DashboardIdentity);
+      const { bridge } = installBridge(status("connected"));
+      let confirmed = false;
+      const signOut = rs.fn(async () => confirmed);
+      (window.rome as Record<string, unknown>).account = {
+        renewSession: rs.fn(async () => true),
+        signOut,
+      };
+      renderMenu();
+      await waitFor(() => expect(bridge.get).toHaveBeenCalled());
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      const logOut = await screen.findByRole("menuitem", { name: "Log out" });
+      expect(screen.queryByRole("menuitem", { name: "Switch account" })).toBeNull();
+
+      // Cancelled in the app's dialog, the item works again.
+      await userEvent.click(logOut);
+      await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(logOut.getAttribute("aria-disabled")).toBeNull());
+      confirmed = true;
+      await userEvent.click(logOut);
+      await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
+      expect(fetchSpy.mock.calls.some(([input]) => String(input) === "/api/auth/logout")).toBe(
+        false,
+      );
+    });
+
     it("leaves the Computer use log to the app's own menus", async () => {
       guardian();
       installBridge(status("connected"));
