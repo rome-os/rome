@@ -4,7 +4,7 @@ import XCTest
 /// the viewer at that photo, and closing it leaves the chat as it was.
 final class PhotoViewerTests: XCTestCase {
     /// The demo topic chat whose message has three photos alone.
-    private let topic = "出错的情况"
+    private let topic = "When things go wrong"
 
     override func setUp() {
         continueAfterFailure = false
@@ -65,8 +65,8 @@ final class PhotoViewerTests: XCTestCase {
     @MainActor
     func testClosingTheViewerLeavesTheBubblesLight() {
         let app = launch(arguments: ["-appearance", "light"])
-        openTopic(app, named: "京都旅行计划")
-        let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "河原町酒店外观")).firstMatch
+        openTopic(app, named: "Kyoto trip")
+        let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "The Kawaramachi hotel")).firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 20), "the hotel photo is not in the chat:\n\(app.debugDescription)")
         let list = app.collectionViews["transcript"].firstMatch
         for _ in 0..<6 where !picture.isHittable { list.swipeDown() }
