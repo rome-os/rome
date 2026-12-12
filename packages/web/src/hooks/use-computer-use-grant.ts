@@ -29,15 +29,20 @@ export function useComputerUseGrant(): { needsGrant: boolean; grant: () => void 
   }, [bridge]);
 
   if (!bridge) return null;
-  const state = permissions?.computerUse;
-  const needsGrant =
-    permissions?.computerUseAvailable !== false &&
-    permissions?.computerUseDeviceEnabled === true &&
-    (state === "off" || state === "denied" || state === "waiting");
   return {
-    needsGrant,
+    needsGrant: computerUseNeedsGrant(permissions),
     grant: () => {
       void bridge.request("computerUse").catch(() => {});
     },
   };
+}
+
+/** Whether this Mac can run Computer Use, Rome may use it, and a macOS grant is still missing. */
+export function computerUseNeedsGrant(permissions: MacPermissions | undefined): boolean {
+  const state = permissions?.computerUse;
+  return (
+    permissions?.computerUseAvailable !== false &&
+    permissions?.computerUseDeviceEnabled === true &&
+    (state === "off" || state === "denied" || state === "waiting")
+  );
 }

@@ -301,8 +301,8 @@ export function ProfileMenu({
                     />
                   </DropdownMenuItem>
                 )}
-                {/* Only matters while Rome may use this Mac, and an older app has no such choice. */}
-                {device.state !== "disabled" && device.onKeepDisplayOnChange ? (
+                {/* Only once Rome may use this Mac and every grant is in, and an older app has no such choice. */}
+                {device.state !== "disabled" && !needsGrant && device.onKeepDisplayOnChange ? (
                   <DropdownMenuItem
                     role="menuitemcheckbox"
                     aria-checked={device.keepDisplayOn === true}

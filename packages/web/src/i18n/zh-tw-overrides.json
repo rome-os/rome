@@ -771,10 +771,6 @@
     "zhCN": "断开你在 {{workspace}} 的账号",
     "zhTW": "中斷你在 {{workspace}} 的帳號連線"
   },
-  "settings:thisMac.rows.computerUse.description": {
-    "zhCN": "使用辅助功能、录屏与系统录音，其中辅助功能与划词发送共用。",
-    "zhTW": "使用輔助使用、螢幕與系統音訊錄製，其中輔助使用與傳送選取文字共用。"
-  },
   "settings:thisMac.rows.shareSelection.description": {
     "zhCN": "需要 Rome 的「辅助功能」权限。",
     "zhTW": "需要 Rome 的「輔助使用」權限。"
