@@ -246,7 +246,11 @@
     "updated": "已更新",
     "updatedFull": "{{name}} 已更新到 {{version}}",
     "retry": "重试",
-    "reload": "重新加载"
+    "reload": "重新加载",
+    "appAvailable": "更新 Mac app 到 {{version}}",
+    "appAvailableFull": "将 Rome for Mac 更新到 {{version}}",
+    "appConfirmTitle": "将 Rome for Mac 更新到 {{version}}？",
+    "appConfirm": "重启并更新"
   },
   "upgradeBanner": {
     "countdownTitle": "Rome {{version}} 更新已就绪",

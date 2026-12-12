@@ -677,7 +677,10 @@ window. The **Rome** menu in the app menu holds the rest:
   sign-in guide, else by restarting the app. Signed out, the list is **Sign In…**,
   which shows the guide.
 - **Check for Updates…**, which says what it found. Once an update is downloaded it
-  reads **Restart to Install**.
+  reads **Restart to Install**. The app never asks by itself: the open Rome's sidebar
+  offers the update in the row where it offers its own (**Update Mac app to …**,
+  after Rome's own update when both wait), and confirming restarts the app to install
+  it. An update nobody installs goes in when the app quits.
 - **Automatically Check for Updates**. Off, the app checks only when asked.
 - **View Logs**, which opens the app's log file.
 - **Sign Out…**, which asks first, then signs out of Rome Cloud and disconnects

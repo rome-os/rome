@@ -52,6 +52,11 @@ interface IpcHandlerOptions {
   shareShortcut?: ShareShortcut;
   /** The quick start box, once it is set up; null off macOS. */
   quickStart?: () => QuickStart | null;
+  /**
+   * The Mac app's own update, once downloaded: its version, and a restart that
+   * installs it. The open Rome's sidebar offers it.
+   */
+  appUpdate?: { version(): string | null; install(): Promise<void> };
   /** Takes the chats the open Rome's dashboard reports for the tray. */
   trayChats?: (origin: string, chats: TrayChat[]) => void;
 }
@@ -312,6 +317,13 @@ export function registerIpcHandlers(
       const origin = dashboardOrigin();
       if (origin) trayChats(origin, trayChatsSchema.parse(value));
     });
+  }
+
+  // The open Rome's sidebar offers the downloaded update beside its own.
+  const { appUpdate } = options;
+  if (appUpdate) {
+    handleFromInstance("appUpdate:get", dashboardOrigin, () => appUpdate.version());
+    handleFromInstance("appUpdate:install", dashboardOrigin, () => appUpdate.install());
   }
 
   let signInAttempt = 0;

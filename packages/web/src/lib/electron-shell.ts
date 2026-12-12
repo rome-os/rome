@@ -99,6 +99,26 @@ export function desktopAccount(): DesktopAccountBridge | null {
     : null;
 }
 
+/** The Mac app's own update, which its open Rome's sidebar offers once downloaded. */
+export interface DesktopAppUpdateBridge {
+  /** The version waiting for a restart, or null. */
+  get(): Promise<string | null>;
+  /** Restarts the app to install it. */
+  install(): Promise<void>;
+  onChange(callback: (version: string | null) => void): () => void;
+}
+
+/** The Mac app's update, or null in a browser or an app without it. */
+export function desktopAppUpdate(): DesktopAppUpdateBridge | null {
+  if (!isElectronShell()) return null;
+  const bridge = (window.rome as { appUpdate?: Partial<DesktopAppUpdateBridge> }).appUpdate;
+  return typeof bridge?.get === "function" &&
+    typeof bridge.install === "function" &&
+    typeof bridge.onChange === "function"
+    ? (bridge as DesktopAppUpdateBridge)
+    : null;
+}
+
 /** The Mac app's device controls, or null in a browser or an app without them. */
 export function desktopDevice(): DesktopDeviceBridge | null {
   if (!isElectronShell()) return null;

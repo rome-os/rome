@@ -84,6 +84,23 @@ const tray = {
 };
 
 /**
+ * The app's downloaded update, for the open Rome's sidebar. Main answers only
+ * that Rome's top frame. Installing restarts the app, so only a click asks.
+ */
+const appUpdate = {
+  /** The version waiting for a restart, or null. */
+  get: (): Promise<string | null> => ipcRenderer.invoke("appUpdate:get"),
+  install: (): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("appUpdate:install"),
+  onChange: (callback: (version: string | null) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, version: string | null) =>
+      callback(version);
+    ipcRenderer.on("appUpdate:changed", listener);
+    return () => ipcRenderer.removeListener("appUpdate:changed", listener);
+  },
+};
+
+/**
  * The quick start key, for the open Rome's Settings. Main answers only that
  * Rome's top frame. `get` is null where the app has no quick start.
  */
@@ -201,7 +218,8 @@ const api = {
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
 // and so are `quickStartShortcut`, which Settings uses to change the quick start key,
-// and `tray`, which the dashboard keeps up to date with its chats.
+// `tray`, which the dashboard keeps up to date with its chats, and `appUpdate`,
+// which its sidebar offers once the app's own update is downloaded.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -212,7 +230,7 @@ contextBridge.exposeInMainWorld(
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
         account,
-        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray, appUpdate } : {}),
         ...(permissionDashboard ? { macPermissions } : {}),
       },
 );

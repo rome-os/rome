@@ -69,7 +69,7 @@ describe("updateDialogFor · downloaded", () => {
     status({ state: "downloaded", message: "Rome 1.0.108 is ready to install." }),
   );
 
-  it("offers the restart the automatic prompt offers", () => {
+  it("offers the restart once the update is downloaded", () => {
     expect(options.buttons).toEqual(["Restart Now", "Later"]);
     expect(options.defaultId).toBe(RESTART_BUTTON);
   });

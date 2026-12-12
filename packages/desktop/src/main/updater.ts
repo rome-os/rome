@@ -179,8 +179,9 @@ class UpdateManager {
   async installUpdate(): Promise<UpdateStatus> {
     // The state check alone does not make this idempotent: the first call
     // leaves the state at "downloaded", so a second would reach
-    // quitAndInstall again. There are two ways in now — the automatic prompt
-    // and the menu's — and both can be on screen for one download.
+    // quitAndInstall again. There are several ways in — the Rome menu, its
+    // Check for Updates… dialog and the open Rome's sidebar — and more than one
+    // can be on screen for one download.
     if (this.installRequested) {
       return this.getStatus();
     }
@@ -261,28 +262,10 @@ class UpdateManager {
         error: null,
         progress: null,
       });
-      this.promptToInstall();
     });
 
     autoUpdater.on("error", (err: Error) => {
       void this.handleError(err);
-    });
-  }
-
-  private promptToInstall(): void {
-    const options: MessageBoxOptions = {
-      type: "info",
-      title: "Update Ready",
-      message: "The update is ready to install.",
-      detail: "Restart Rome now to finish installing, or install it the next time you quit.",
-      buttons: ["Restart Now", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-    };
-    void this.showDialog(options).then(({ response }) => {
-      if (response === 0 && !this.installRequested) {
-        void this.installUpdate();
-      }
     });
   }
 
