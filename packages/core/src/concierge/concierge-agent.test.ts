@@ -198,7 +198,9 @@ describe("the Concierge agent", () => {
     expect(rule).toContain("never says where to send results");
     expect(rule).toContain("Never set up a generic routine that posts into this chat");
     expect(rule).toContain("`recurring:` line");
-    expect(rule).toContain("set it with `chat_update`");
+    expect(rule).toContain(
+      "set it with `chat_update` only when the guardian asked for that recurring work and timing",
+    );
     expect(rule).toContain("nor change one so it does, nor ask a task chat to");
   });
 
@@ -211,7 +213,8 @@ describe("the Concierge agent", () => {
     expect(rule).toContain(
       "Work to do at that time, such as summing up the day's PRs: recurring work below",
     );
-    expect(rule).toContain("When a task's answer asks to tell them something at a later time");
+    expect(rule).toContain("Use `chat_read` for a request made in the task chat");
+    expect(rule).toContain("If unclear, ask before scheduling");
     // A reminder is no task, so the task model rule names none.
     expect(line("- Pick `model` and `effort`")).not.toContain("reminder");
     const main = (
