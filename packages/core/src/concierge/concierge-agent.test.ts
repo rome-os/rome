@@ -332,11 +332,12 @@ describe("the Concierge agent", () => {
     for (const text of [
       "which has every tool and skill, memory, this chat's instructions, the Charter and its own rules for working and reporting, but not this conversation",
       "Write a natural, direct brief in the guardian's language",
-      "Keep their intent, scope and every constraint, with numbers, names and text to use as is exact",
+      "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
       "Add only what the task cannot find itself",
       "the paths of files they attached",
       "label your assumptions as yours",
       "Leave how to do the work and how to answer to the task unless they asked for a method",
+      "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);
     // Asking has one rule, in Principles; the brief adds no second one.
