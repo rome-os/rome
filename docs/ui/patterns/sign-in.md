@@ -1,8 +1,8 @@
-# Get into Rome
+# Sign in
 
 ## Use it when
 
-The reader is outside Rome and wants in. They arrive by a link or a redirect, are not signed in, and have no sidebar to find their way: signing in, accepting an invite, connecting this Rome to Rome Cloud, setting up the first account, or learning why one of these failed.
+The reader is not signed in and wants in. They arrive by a link or a redirect and have no sidebar to find their way. In Rome that covers signing in, joining by an invite, connecting this Rome to Rome Cloud, setting up the first account, and learning why one of these failed.
 
 Not for a step inside the dashboard, where the sidebar is present. A short decision there opens a dialog, and a longer one is a page in the shell ([layouts](../layouts.md)).
 
