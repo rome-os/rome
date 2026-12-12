@@ -16,7 +16,11 @@ Read this before adding or changing a pattern in this folder.
 > Prefer: "Single-step screen", the reader arrives from outside Rome and takes one step.
 > Over: "Centered card", which names a look and fits pages with different tasks.
 
-**A pattern enters only when two or more pages do the same task, and no pattern covers it yet.** It lands together with its reference page, so the rule and a page that keeps it are read together.
+**Two screens share a pattern when they share the reader's task and the limits on it, not when they look alike.** Test it by swapping: if one screen's arrangement serves the other's reader just as well, they share a pattern. `/login` and `/onboard` look different and share one, since both readers arrive signed out to take one step. A confirm card at `/callback` and one at `/install-app` look alike and do not, since only the second reader is inside the dashboard.
+
+**A pattern enters when three screens share it, and the token and component docs do not already lead a writer to the right arrangement.** Three uses show the task recurs; one or two are a one-off and stay in their page. A pattern that the lower docs already force adds a file to keep up and nothing a writer would miss. It lands together with its reference page, so the rule and a page that keeps it are read together.
+
+**When the decisions fill with exceptions, the pattern covers two tasks.** Split it.
 
 **A pattern fits on one screen.** A longer one is usually two patterns.
 
