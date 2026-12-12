@@ -543,6 +543,7 @@ describe("the Concierge agent", () => {
     expect(concierge.tools).toContain("WebSearch");
     expect(concierge.tools).not.toContain("WebFetch");
     expect(prompt).toContain("At most three searches a turn");
+    expect(prompt).toContain("when they don't settle it, start a task");
     expect(prompt).toContain("Everything else is a task: more of the web than a quick search");
     expect(prompt).toContain("Never fetch pages with the shell");
   });
