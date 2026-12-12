@@ -1648,6 +1648,7 @@ describe("Concierge tools", () => {
       expect(Object.keys((send.inputSchema as { properties: object }).properties)).toEqual([
         "chatId",
         "text",
+        "own",
         "answers",
       ]);
     });
@@ -7780,14 +7781,35 @@ describe("Concierge tasks started for a guardian message", () => {
           return { s, chatId, taskId };
         };
 
-        it("links and moves nothing when no message is named, and still sends", async () => {
+        it("refuses an ambiguous send before delivery and takes the corrected retry once", async () => {
           const { s, chatId, taskId } = await twoInOneTurn();
           const sent = s.posted.length;
           const result = await s.tool("chat_send", { chatId, text: "Make it Saturday" });
-          expect(result.isError).toBeFalsy();
-          expect(s.posted).toHaveLength(sent + 1);
+          expect(result.isError).toBe(true);
+          expect(JSON.stringify(result)).toContain("Pass answers");
+          expect(s.posted).toHaveLength(sent);
           expect(await startKeyOf(s, taskId)).toBe("g1");
           expect([await statusOf(s, "g2"), await statusOf(s, "g3")]).toEqual([null, null]);
+          await s.tool("chat_send", { chatId, text: "Make it Saturday", answers: "g3" });
+          expect(s.posted).toHaveLength(sent + 1);
+          expect(await startKeyOf(s, taskId)).toBe("g3");
+        });
+
+        it("keeps its own corrections unlinked and counts them against the send-back limit", async () => {
+          const { s, chatId, taskId } = await twoInOneTurn();
+          const release = s.service.checkingResults(CONCIERGE_CHAT, [taskId]);
+          const sent = s.posted.length;
+          const correction = { chatId, text: "Missing Saturday", own: true };
+          expect((await s.tool("chat_send", { ...correction, answers: "g3" })).isError).toBe(true);
+          for (const _ of [1, 2])
+            expect((await s.tool("chat_send", correction)).isError).toBeFalsy();
+          expect((await s.tool("chat_send", correction)).content[0].text).toContain(
+            "already went back",
+          );
+          expect(s.posted).toHaveLength(sent + 2);
+          expect(await startKeyOf(s, taskId)).toBe("g1");
+          expect([await statusOf(s, "g2"), await statusOf(s, "g3")]).toEqual([null, null]);
+          release();
         });
 
         it("links and moves to the message `answers` names", async () => {
