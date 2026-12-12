@@ -6,9 +6,10 @@ const menus = rs.hoisted(() => [] as Electron.MenuItemConstructorOptions[][]);
 const setContextMenu = rs.hoisted(() => rs.fn());
 const setTitle = rs.hoisted(() => rs.fn());
 const trayOn = rs.hoisted(() => rs.fn());
+const setBadge = rs.hoisted(() => rs.fn());
 
 rs.mock("electron", () => ({
-  app: { on: rs.fn() },
+  app: { on: rs.fn(), dock: { setBadge } },
   Menu: {
     buildFromTemplate: (template: Electron.MenuItemConstructorOptions[]) => {
       menus.push(template);
@@ -136,11 +137,12 @@ describe("trayMenuTemplate", () => {
 });
 
 describe("setupTray", () => {
-  it("shows the total unread beside the icon and opens a chat by its path", async () => {
+  it("shows the total unread beside the icon and on the Dock, and opens a chat by its path", async () => {
     let chats: TrayChat[] | null = null;
     const openChat = rs.fn(async () => {});
     const tray = setupTray({ showMainWindow: rs.fn(async () => {}), openChat, chats: () => chats });
     expect(setTitle).toHaveBeenLastCalledWith("", { fontType: "monospacedDigit" });
+    expect(setBadge).toHaveBeenLastCalledWith("");
 
     chats = [
       chat({ id: "main", name: "Main chat", main: true, unread: 2 }),
@@ -148,6 +150,7 @@ describe("setupTray", () => {
     ];
     tray.refresh();
     expect(setTitle).toHaveBeenLastCalledWith("5", { fontType: "monospacedDigit" });
+    expect(setBadge).toHaveBeenLastCalledWith("5");
 
     const template = menus.at(-1)!;
     template[0]?.click?.({} as never, undefined, {} as never);
@@ -155,6 +158,10 @@ describe("setupTray", () => {
     expect(openChat.mock.calls).toEqual([["/message"], ["/chat/0193a1b2-topic"]]);
     // A click opens the menu alone, so the window does not come forward behind it.
     expect(trayOn).not.toHaveBeenCalledWith("click", expect.anything());
+
+    chats = [chat({ id: "main", name: "Main chat", main: true, unread: 120 })];
+    tray.refresh();
+    expect(setBadge).toHaveBeenLastCalledWith("99+");
   });
 
   it("applies a refresh that arrives while the menu is open once it closes", () => {

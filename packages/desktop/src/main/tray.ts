@@ -123,7 +123,8 @@ export interface TrayHandle {
 
 /**
  * The menu bar icon. A click opens its menu: the chats to open, then Quit
- * Rome. The count of unread messages shows beside the icon.
+ * Rome. The count of unread messages shows beside the icon and on the Dock
+ * icon.
  */
 export function setupTray(options: SetupTrayOptions): TrayHandle {
   const { showMainWindow, openChat, chats } = options;
@@ -147,6 +148,8 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
     const listed = chats();
     const total = unreadLabel(listed ? totalUnread(listed) : 0);
     tray.setTitle(total ?? "", { fontType: "monospacedDigit" });
+    // macOS draws it only while Rome may show notifications.
+    app.dock?.setBadge(total ?? "");
 
     const menu = Menu.buildFromTemplate(
       trayMenuTemplate(

@@ -398,6 +398,7 @@ The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and
 - A click opens its menu. It never brings the main window forward on its own.
 - The menu lists the [main chat](#main-chat), then the pinned [topic chats](#topic-chat), the latest pinned first. Under a line come the other topic chats with unread messages, the latest active first. A chat that is read and not pinned is not listed, since the chat list holds it. An [app chat](#app-chat) reads as its app's name and its own, such as "Notes · Draft". The menu ends with **Quit Rome**.
 - Each row shows its chat's unread count, and the icon shows the sum beside it. The counts are the chat list's, and read 99+ from 100. From macOS 14 a row shows its count as a badge, and before that in its label, such as "Rome dev (5)".
+- The Dock icon shows the same sum as a badge. macOS draws it only while System Settings allows Rome's notifications, and Rome asks for nothing more to show it.
 - Choosing a row opens that chat in the main window.
 - Before a Rome is open, or while its dashboard has not said which chats it holds, the menu offers **Open Rome** in place of the chats, and the main window says why.
 - The dashboard sends the chats once they load and each time its list of Concierge chats changes, whatever the window shows. It recounts when a turn of one of them ends, when a turn ends in a chat it does not know yet, such as a topic chat just started, and when its live events reconnect. A hidden window marks no chat read, so a message that arrives meanwhile stays counted.
