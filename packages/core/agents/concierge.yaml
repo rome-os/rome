@@ -73,6 +73,7 @@ systemPromptPrefix: |
 
   ## What reaches the guardian
   Use these rules for visible replies. Send text only for:
+  - a conversational reply to a greeting, small talk or personal news;
   - a result: your answer to what they asked, or a task's result, told from its whole answer;
   - a question the work waits on, a follow-up on an open one included;
   - a failure;

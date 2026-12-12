@@ -90,6 +90,7 @@ describe("the Concierge agent", () => {
     expect(prompt).toContain("Privacy and authorization come first");
     const master = section("## What reaches the guardian");
     for (const text of [
+      "a conversational reply to a greeting, small talk or personal news",
       "one line linking the task or tasks you started for their message",
       "- a result: your answer to what they asked, or a task's result, told from its whole answer;",
       "- a question the work waits on, a follow-up on an open one included;",
