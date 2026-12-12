@@ -692,10 +692,8 @@ and keeps it until the Rome stops accepting it, at the latest when it expires af
 30 days. The Rome's sign-in page then asks the app, through `window.rome.account`,
 for a new session, and goes back to the page the person was on. Rome Cloud's sign-in
 never opens in the window, which holds no browser sign-in to Rome Cloud or its
-providers. If Rome Cloud refuses the app's own sign-in, the app signs out. If the
-Rome gives no session, the page offers **Try again**. In the Rome's account menu,
-**Log out** is **Sign Out…** above, with the same question, and **Switch account**
-is not offered: another account signs in after signing out.
+providers. If Rome Cloud refuses the app's own sign-in, the app signs out and shows
+the sign-in guide. If the Rome gives no session, the page offers **Try again**.
 
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,

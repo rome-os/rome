@@ -127,15 +127,11 @@ const audit = {
 };
 
 /**
- * The open Rome's session, which the app holds. Main answers only that Rome's
- * top frame. Signing out ends the app's Rome Cloud sign-in, so only a click asks.
+ * The open Rome's session, which the app holds. Main answers only that Rome's top frame.
  */
 const account = {
   /** A new session in place of one the Rome no longer accepts. True once it is in. */
   renewSession: (): Promise<boolean> => ipcRenderer.invoke("account:renewSession"),
-  /** Asks, then signs out of Rome Cloud. True once confirmed. */
-  signOut: (): Promise<boolean> =>
-    requireDashboardUserClick() ?? ipcRenderer.invoke("account:signOut"),
 };
 
 /**

@@ -27,7 +27,7 @@ import { clearExplicitAppLanguage } from "@/i18n";
 import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
 import { markSignedOut } from "@/lib/login-autostart";
-import { desktopAccount, syncDesktopLocale } from "@/lib/electron-shell";
+import { syncDesktopLocale } from "@/lib/electron-shell";
 import { fetchJson } from "@/lib/fetch-json";
 
 /** The dot's color per state of this computer. A disabled computer has no dot, and a connecting one pulses. */
@@ -60,9 +60,6 @@ export function ProfileMenu({
   const computerUse = useComputerUseGrant();
   const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
-  // In the Mac app the session is the app's: signing out is the app's own sign-out,
-  // and another account means signing out there first.
-  const [macAccount] = useState(desktopAccount);
   const [switching, setSwitching] = useState(false);
   // The person is back as the account they left, so they are told why.
   useEffect(() => {
@@ -99,7 +96,6 @@ export function ProfileMenu({
         ? guardianEmail
         : null;
   const canSwitchAccount =
-    !macAccount &&
     (identity?.kind === "guardian" || identity?.kind === "visitor") &&
     identity.canSwitchAccount === true;
   const initial = title?.trim().charAt(0).toUpperCase() ?? "";
@@ -118,12 +114,6 @@ export function ProfileMenu({
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
-    if (macAccount) {
-      // Confirmed, the app signs out of Rome Cloud and restarts.
-      const confirmed = await macAccount.signOut().catch(() => false);
-      if (!confirmed) setSigningOut(false);
-      return;
-    }
     try {
       await fetchJson<{ success: boolean }>("/api/auth/logout", {
         method: "POST",

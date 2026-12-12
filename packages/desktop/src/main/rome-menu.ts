@@ -157,21 +157,6 @@ export function createRomeMenu(deps: RomeMenuDeps) {
     });
   };
 
-  /** Asks, then signs out of Rome Cloud. True once the person confirmed. */
-  const signOut = async (): Promise<boolean> => {
-    const m = trayMessages[deps.locale()].rome;
-    try {
-      const yes = await ask(m.signOutPrompt, m.signOutConfirm);
-      if (yes) await deps.signOut();
-      return yes;
-    } catch (error) {
-      report("sign out")(error);
-      return false;
-    } finally {
-      void refresh();
-    }
-  };
-
   const actions: RomeMenuActions = {
     choose: (rome) => {
       const m = trayMessages[deps.locale()].rome;
@@ -192,12 +177,19 @@ export function createRomeMenu(deps: RomeMenuDeps) {
     installUpdate: () => void deps.updater.install().catch(report("install the update")),
     setAutoCheck: (enabled) => deps.updater.setAutoCheck(enabled),
     viewLogs: () => void deps.openLogs().catch(report("open the logs")),
-    signOut: () => void signOut(),
+    signOut: () => {
+      const m = trayMessages[deps.locale()].rome;
+      void ask(m.signOutPrompt, m.signOutConfirm)
+        .then(async (yes) => {
+          if (yes) await deps.signOut();
+        })
+        .catch(report("sign out"))
+        .finally(() => void refresh());
+    },
   };
 
   return {
     refresh,
-    signOut,
     items: (locale: DesktopLocale = deps.locale()) =>
       romeMenuItems(
         { signedIn, current: deps.current(), romes, update: deps.updater.status() },
