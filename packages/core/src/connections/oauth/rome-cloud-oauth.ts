@@ -66,7 +66,7 @@ export function createRomeCloudOAuthStartUrl(
       provider,
       connectUrl: null,
       available: false,
-      unavailableReason: "Rome Cloud origin is not configured for this instance.",
+      unavailableReason: "This Rome is not connected to Rome Cloud, which connects this service.",
     };
   }
 
