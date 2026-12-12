@@ -41,7 +41,7 @@ rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
-import { desktopSettings, readDeviceEnabled, registerIpcHandlers } from "./ipc";
+import { desktopSettings, readDeviceEnabled, readKeepDisplayOn, registerIpcHandlers } from "./ipc";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
 
@@ -72,6 +72,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
     status: () => status,
     start: rs.fn(async () => undefined),
     setEnabled: rs.fn(async () => undefined),
+    setKeepDisplayOn: rs.fn(),
   };
   registerIpcHandlers(
     {
@@ -161,6 +162,27 @@ describe("Computer use confirmation", () => {
     await handlers.get("device:setEnabled")!(from(url), enabled);
     expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(enabled);
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
+describe("Keep display on", () => {
+  it("applies the choice and answers with the status", async () => {
+    const { device, handlers } = register();
+    expect(handlers.get("device:setKeepDisplayOn")!(from(ORIGIN), true)).toEqual(status);
+    expect(device.setKeepDisplayOn).toHaveBeenCalledExactlyOnceWith(true);
+    expect(() => handlers.get("device:setKeepDisplayOn")!(from(ORIGIN), "on")).toThrow();
+    expect(() =>
+      handlers.get("device:setKeepDisplayOn")!(from("https://other.romeos.cc"), true),
+    ).toThrow("not available");
+    expect(device.setKeepDisplayOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("is off until turned on", () => {
+    store.delete("device.keepDisplayOn");
+    expect(readKeepDisplayOn()).toBe(false);
+    store.set("device.keepDisplayOn", "true");
+    expect(readKeepDisplayOn()).toBe(true);
+    store.delete("device.keepDisplayOn");
   });
 });
 
@@ -278,6 +300,7 @@ describe("who can put an app on the Desktop", () => {
         status: () => status,
         start: rs.fn(async () => undefined),
         setEnabled: rs.fn(async () => undefined),
+        setKeepDisplayOn: rs.fn(),
       },
       apps: { addToDesktop },
     },

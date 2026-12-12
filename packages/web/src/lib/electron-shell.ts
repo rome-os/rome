@@ -63,12 +63,16 @@ export type DesktopDeviceStatus =
       /** The app's Gateway connection. Only an app that always connects reports these three. */
       connection?: "connecting" | "connected" | "offline";
       computerUse?: boolean;
+      /** Keep display on. Older apps leave it out and have no such choice. */
+      keepDisplayOn?: boolean;
     };
 
 /** The Mac app's device controls, which it offers only to the Rome it opened. */
 export interface DesktopDeviceBridge {
   get(): Promise<DesktopDeviceStatus>;
   setEnabled(enabled: boolean): Promise<DesktopDeviceStatus>;
+  /** Keeps the display on while Rome may use this computer. Older apps lack it. */
+  setKeepDisplayOn?(on: boolean): Promise<DesktopDeviceStatus>;
   /** Opens this computer's audit log in the app's local window. Older apps lack it. */
   openAuditLog?(): Promise<void>;
   onStatus(callback: (status: DesktopDeviceStatus) => void): () => void;

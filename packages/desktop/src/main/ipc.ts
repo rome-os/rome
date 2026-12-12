@@ -41,6 +41,8 @@ interface IpcHandlerOptions {
     status(): DeviceStatus;
     start(): Promise<void>;
     setEnabled(enabled: boolean): Promise<void>;
+    /** Keep display on: whether the display stays on while Rome may use this computer. */
+    setKeepDisplayOn(on: boolean): void;
   };
   /** Rome apps on this Mac's Desktop; absent where the app can't make them. */
   apps?: AppShims;
@@ -111,6 +113,17 @@ export function writeDeviceEnabled(enabled: boolean): void {
   writeSetting(DEVICE_ENABLED_KEY, enabled ? "true" : "false");
 }
 
+/** The settings key for Keep display on. Off until the user turns it on. */
+const KEEP_DISPLAY_ON_KEY = "device.keepDisplayOn";
+
+export function readKeepDisplayOn(): boolean {
+  return readSetting(KEEP_DISPLAY_ON_KEY) === "true";
+}
+
+export function writeKeepDisplayOn(on: boolean): void {
+  writeSetting(KEEP_DISPLAY_ON_KEY, on ? "true" : "false");
+}
+
 export function writeRuntimeTarget(target: RuntimeTarget): void {
   writeSetting(RUNTIME_TARGET_KEY, JSON.stringify(target));
 }
@@ -176,6 +189,11 @@ export function registerIpcHandlers(
       if (response !== 1) return options.device.status();
     }
     await options.device.setEnabled(enabled);
+    return options.device.status();
+  });
+
+  handleFromAppOrInstance("device:setKeepDisplayOn", instanceOrigin, (_event, value) => {
+    options.device.setKeepDisplayOn(z.boolean().parse(value));
     return options.device.status();
   });
 

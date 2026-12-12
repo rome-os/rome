@@ -723,13 +723,17 @@ card's requests only from the top frame of that Rome's origin. Other pages in it
 window, and the Rome in a browser, cannot read or change the device.
 The same Rome's sidebar shows this computer's state beside the avatar. While the rail
 shows names, a few words under the name say it. While it shows icons only, a dot on the
-avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch.
+avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch,
+and below it, while that switch is on, **Keep display on**.
 
-While the switch is on and the computer is connected, the app keeps its display from sleeping,
-and macOS does not idle-sleep while the display stays on. A lost connection keeps
+**Keep display on** is off until the user turns it on, and only a click changes it. Off, the app
+holds nothing, and the display and the computer sleep as macOS settings say. On, while
+**Let Rome use this Mac** is on and the computer is connected, the app keeps its display from
+sleeping, so Rome can operate windows while nobody is at the computer. macOS does not idle-sleep
+while the display stays on. A lost connection keeps
 the hold for 30 minutes, because a computer that sleeps during an outage does not
 reconnect on its own. After that the app releases the hold and takes it again
-once the device reconnects. Turning the switch off, signing out, Rome Cloud
+once the device reconnects. Turning either switch off, signing out, Rome Cloud
 revoking the device, or quitting the app releases it at once. Closing the lid or
 choosing Sleep still sleeps the computer.
 

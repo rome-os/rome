@@ -183,6 +183,7 @@
   "thisComputer": {
     "label": "Let Rome use this Mac",
     "grantAccess": "Grant access",
+    "keepDisplayOn": "Keep display on",
     "status": {
       "connected": "Connected",
       "connecting": "Connecting…",

@@ -251,42 +251,69 @@ export function ProfileMenu({
                 <DropdownMenuSeparator />
               </>
             ) : null}
-            {device && needsGrant ? (
+            {device ? (
               <>
-                <DropdownMenuItem
-                  onSelect={() => computerUse?.grant()}
-                  className="justify-between gap-3"
-                >
-                  {t("thisComputer.label")}
-                  <Button size="xs" variant="outline" tabIndex={-1} className="pointer-events-none">
-                    {t("thisComputer.grantAccess")}
-                  </Button>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            ) : device ? (
-              <>
-                {/* The whole row toggles and the menu stays open, so the switch shows the result. */}
-                <DropdownMenuItem
-                  role="menuitemcheckbox"
-                  aria-checked={device.state !== "disabled"}
-                  disabled={device.busy}
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    device.onEnabledChange(device.state === "disabled");
-                  }}
-                  className="justify-between gap-3"
-                >
-                  {t("thisComputer.label")}
-                  <Switch
-                    size="sm"
-                    checked={device.state !== "disabled"}
+                {needsGrant ? (
+                  <DropdownMenuItem
+                    onSelect={() => computerUse?.grant()}
+                    className="justify-between gap-3"
+                  >
+                    {t("thisComputer.label")}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      tabIndex={-1}
+                      className="pointer-events-none"
+                    >
+                      {t("thisComputer.grantAccess")}
+                    </Button>
+                  </DropdownMenuItem>
+                ) : (
+                  // The whole row toggles and the menu stays open, so the switch shows the result.
+                  <DropdownMenuItem
+                    role="menuitemcheckbox"
+                    aria-checked={device.state !== "disabled"}
                     disabled={device.busy}
-                    tabIndex={-1}
-                    aria-hidden
-                    className="pointer-events-none"
-                  />
-                </DropdownMenuItem>
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      device.onEnabledChange(device.state === "disabled");
+                    }}
+                    className="justify-between gap-3"
+                  >
+                    {t("thisComputer.label")}
+                    <Switch
+                      size="sm"
+                      checked={device.state !== "disabled"}
+                      disabled={device.busy}
+                      tabIndex={-1}
+                      aria-hidden
+                      className="pointer-events-none"
+                    />
+                  </DropdownMenuItem>
+                )}
+                {/* Only matters while Rome may use this Mac, and an older app has no such choice. */}
+                {device.state !== "disabled" && device.onKeepDisplayOnChange ? (
+                  <DropdownMenuItem
+                    role="menuitemcheckbox"
+                    aria-checked={device.keepDisplayOn === true}
+                    disabled={device.busy}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      device.onKeepDisplayOnChange?.(!device.keepDisplayOn);
+                    }}
+                    className="justify-between gap-3"
+                  >
+                    {t("thisComputer.keepDisplayOn")}
+                    <Switch
+                      size="sm"
+                      checked={device.keepDisplayOn === true}
+                      disabled={device.busy}
+                      tabIndex={-1}
+                      aria-hidden
+                      className="pointer-events-none"
+                    />
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuSeparator />
               </>
             ) : null}

@@ -46,6 +46,9 @@ const device = {
   get: (): Promise<DeviceStatus> => ipcRenderer.invoke("device:get"),
   setEnabled: (enabled: boolean): Promise<DeviceStatus> =>
     ipcRenderer.invoke("device:setEnabled", enabled),
+  /** Keep display on. Only a click changes it, since it keeps the screen from locking. */
+  setKeepDisplayOn: (on: boolean): Promise<DeviceStatus> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("device:setKeepDisplayOn", on),
   /** A folder on this computer from the system dialog, or null when the user cancels. */
   pickFolder: (defaultPath?: string): Promise<{ path: string; home: string } | null> =>
     ipcRenderer.invoke("device:pickFolder", defaultPath),
