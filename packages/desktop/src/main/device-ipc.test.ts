@@ -380,3 +380,46 @@ describe("who can put an app on the Desktop", () => {
     expect(addToDesktop).not.toHaveBeenCalled();
   });
 });
+
+describe("the Mac app's downloaded update", () => {
+  const install = rs.fn(async () => undefined);
+  (ipcMain.handle as unknown as { mockClear(): void }).mockClear();
+  registerIpcHandlers(
+    {
+      runtime: { isReady: () => true, getDashboardUrl: () => ORIGIN },
+      activeTarget: () => ({ kind: "remote", instance: { id: "i", name: "n", origin: ORIGIN } }),
+    } as never,
+    {
+      openAuditWindow: rs.fn(),
+      cloudAccount: {} as never,
+      signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
+      device: {
+        status: () => status,
+        start: rs.fn(async () => undefined),
+        setEnabled: rs.fn(async () => undefined),
+        setKeepDisplayOn: rs.fn(),
+      },
+      appUpdate: { version: () => "1.2.5", install },
+    },
+  );
+  const handlers = new Map(
+    (ipcMain.handle as unknown as { mock: { calls: [string, Handler][] } }).mock.calls,
+  );
+
+  it("is told to the open Rome's page, which can install it", async () => {
+    expect(handlers.get("appUpdate:get")!(from(`${ORIGIN}/chat`))).toBe("1.2.5");
+    await handlers.get("appUpdate:install")!(from(`${ORIGIN}/chat`));
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("is no other page's", () => {
+    install.mockClear();
+    for (const channel of ["appUpdate:get", "appUpdate:install"]) {
+      expect(() => handlers.get(channel)!(from("https://evil.example/"))).toThrow(
+        `${channel} is not available to this page`,
+      );
+    }
+    expect(install).not.toHaveBeenCalled();
+  });
+});

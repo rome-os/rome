@@ -1,10 +1,12 @@
 import { ArrowUp, CircleAlert, CircleCheck, Loader2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useConciergeName } from "@/hooks/use-concierge";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
+import { useDesktopAppUpdate } from "@/hooks/use-desktop-app-update";
 import { useSystemUpgrade } from "@/hooks/use-system-upgrade";
 import { useUpgradeAvailable } from "@/hooks/use-upgrade-available";
 
@@ -12,7 +14,8 @@ type RowState =
   | { kind: "available"; version: string }
   | { kind: "updating"; version: string }
   | { kind: "failed"; version: string }
-  | { kind: "updated"; version: string };
+  | { kind: "updated"; version: string }
+  | { kind: "appAvailable"; version: string };
 
 /**
  * The sidebar's upgrade row, under the Rome logo. Shown to anyone signed in to
@@ -25,6 +28,10 @@ type RowState =
  * `labelled` is the rail with names shown: a full row. Without names it is
  * the icon alone, and the tooltip carries the text.
  *
+ * In the Mac app, the app's own downloaded update takes the row when Rome
+ * has nothing to show, and installs with a restart once confirmed. One row at
+ * a time, Rome's first.
+ *
  * `suppressed` hides the offer while the nightly upgrade banner is up, so
  * there is one way in at a time. An upgrade already running here keeps its
  * row.
@@ -36,6 +43,7 @@ export function UpgradeIndicator({
   suppressed: boolean;
   labelled: boolean;
 }) {
+  const { t } = useTranslation("common");
   const identity = useDashboardIdentity();
   const kind = identity.data?.kind;
   const { latest, current, recheck, rechecking } = useUpgradeAvailable(
@@ -43,6 +51,9 @@ export function UpgradeIndicator({
   );
   const upgrade = useSystemUpgrade(recheck, { finish: "report" });
   const [open, setOpen] = useState(false);
+  const appUpdate = useDesktopAppUpdate();
+  const [appOpen, setAppOpen] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const name = useConciergeName();
 
   // An accepted request ends the confirmation for good; the row carries the
@@ -62,7 +73,9 @@ export function UpgradeIndicator({
           }
         : latest !== null && !suppressed
           ? { kind: "available", version: latest }
-          : null;
+          : appUpdate && !suppressed
+            ? { kind: "appAvailable", version: appUpdate.version }
+            : null;
 
   return (
     <>
@@ -78,6 +91,8 @@ export function UpgradeIndicator({
             if (state.kind === "available") {
               upgrade.reset();
               setOpen(true);
+            } else if (state.kind === "appAvailable") {
+              setAppOpen(true);
             } else if (state.kind === "failed") {
               upgrade.retry();
             } else if (state.kind === "updated") {
@@ -95,6 +110,20 @@ export function UpgradeIndicator({
         upgrade={upgrade}
         onClose={() => setOpen(false)}
       />
+      {appUpdate ? (
+        <RomeConfirmDialog
+          open={appOpen}
+          title={t("upgradeIndicator.appConfirmTitle", { version: appUpdate.version })}
+          confirmLabel={t("upgradeIndicator.appConfirm")}
+          confirmDisabled={installing}
+          onCancel={() => setAppOpen(false)}
+          onConfirm={() => {
+            setInstalling(true);
+            // The app quits to install, so success ends this page.
+            appUpdate.install().catch(() => setInstalling(false));
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -115,7 +144,7 @@ function UpgradeRow({
   const { t } = useTranslation("common");
   const { version } = state;
   const icon: ReactNode =
-    state.kind === "available" ? (
+    state.kind === "available" || state.kind === "appAvailable" ? (
       <ArrowUp aria-hidden className="size-3.5 shrink-0" strokeWidth={2.5} />
     ) : state.kind === "updating" ? (
       <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
@@ -127,23 +156,27 @@ function UpgradeRow({
   // The row's own line is short and leaves the agent out; the tooltip and
   // the accessible name carry the whole sentence.
   const text =
-    state.kind === "available"
-      ? t("upgradeIndicator.available", { version })
-      : state.kind === "updating"
-        ? t("upgradeIndicator.updating", { version })
-        : state.kind === "failed"
-          ? t("upgradeIndicator.failed")
-          : t("upgradeIndicator.updated");
+    state.kind === "appAvailable"
+      ? t("upgradeIndicator.appAvailable", { version })
+      : state.kind === "available"
+        ? t("upgradeIndicator.available", { version })
+        : state.kind === "updating"
+          ? t("upgradeIndicator.updating", { version })
+          : state.kind === "failed"
+            ? t("upgradeIndicator.failed")
+            : t("upgradeIndicator.updated");
   const sentence =
-    state.kind === "available"
-      ? t("upgradeIndicator.availableFull", { name, version })
-      : state.kind === "updating"
-        ? t("upgradeIndicator.updatingFull", { name, version })
-        : state.kind === "failed"
-          ? reason
-            ? t("upgradeIndicator.failedReason", { version, message: reason })
-            : t("upgradeIndicator.failedFull", { version })
-          : t("upgradeIndicator.updatedFull", { name, version });
+    state.kind === "appAvailable"
+      ? t("upgradeIndicator.appAvailableFull", { version })
+      : state.kind === "available"
+        ? t("upgradeIndicator.availableFull", { name, version })
+        : state.kind === "updating"
+          ? t("upgradeIndicator.updatingFull", { name, version })
+          : state.kind === "failed"
+            ? reason
+              ? t("upgradeIndicator.failedReason", { version, message: reason })
+              : t("upgradeIndicator.failedFull", { version })
+            : t("upgradeIndicator.updatedFull", { name, version });
   const action =
     state.kind === "failed"
       ? t("upgradeIndicator.retry")

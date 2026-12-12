@@ -246,7 +246,11 @@
     "updated": "Updated",
     "updatedFull": "{{name}} updated to {{version}}",
     "retry": "Retry",
-    "reload": "Reload"
+    "reload": "Reload",
+    "appAvailable": "Update Mac app to {{version}}",
+    "appAvailableFull": "Update Rome for Mac to {{version}}",
+    "appConfirmTitle": "Update Rome for Mac to {{version}}?",
+    "appConfirm": "Restart and update"
   },
   "upgradeBanner": {
     "countdownTitle": "Update to Rome {{version}} is ready",

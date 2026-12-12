@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
@@ -408,5 +408,65 @@ describe("UpgradeIndicator", () => {
     } finally {
       rs.useRealTimers();
     }
+  });
+});
+
+describe("UpgradeIndicator in the Mac app", () => {
+  const APP_OFFER = "Update Rome for Mac to 1.2.5";
+
+  function installAppUpdate(version: string | null) {
+    let listener: ((next: string | null) => void) | null = null;
+    const bridge = {
+      get: rs.fn(async () => version),
+      install: rs.fn(async () => undefined),
+      onChange: rs.fn((callback: (next: string | null) => void) => {
+        listener = callback;
+        return () => {
+          listener = null;
+        };
+      }),
+    };
+    window.rome = { appUpdate: bridge };
+    return { bridge, push: (next: string | null) => listener?.(next) };
+  }
+
+  afterEach(() => {
+    delete window.rome;
+  });
+
+  it("offers the app's downloaded update when Rome has none, and restarts it on confirm", async () => {
+    mockBackend({ check: [available("1.2.0", "1.2.0")] });
+    const { bridge } = installAppUpdate("1.2.5");
+    renderIndicator();
+    const user = userEvent.setup();
+
+    const row = await screen.findByRole("button", { name: APP_OFFER });
+    expect(row.textContent).toBe("Update Mac app to 1.2.5");
+    await user.click(row);
+    expect(
+      await screen.findByRole("dialog", { name: "Update Rome for Mac to 1.2.5?" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Restart and update" }));
+    expect(bridge.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows Rome's offer first, one row at a time", async () => {
+    mockBackend({ check: [available("1.1.0", "1.2.0")] });
+    installAppUpdate("1.2.5");
+    renderIndicator();
+
+    expect(await screen.findByRole("button", { name: OFFER })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: APP_OFFER })).toBeNull();
+  });
+
+  it("shows the update the app reports once it is downloaded", async () => {
+    mockBackend({ check: [available("1.2.0", "1.2.0")] });
+    const { bridge, push } = installAppUpdate(null);
+    renderIndicator();
+    await waitFor(() => expect(bridge.get).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: APP_OFFER })).toBeNull();
+
+    act(() => push("1.2.5"));
+    expect(await screen.findByRole("button", { name: APP_OFFER })).toBeTruthy();
   });
 });

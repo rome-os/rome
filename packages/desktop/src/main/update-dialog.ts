@@ -16,7 +16,7 @@ export const RESTART_BUTTON = 0;
  *
  * `downloaded` — a check in this state returns early without doing anything,
  * so a lone OK would answer "ready to install" with no way to install. The
- * automatic prompt offers Restart Now; asking on purpose should not offer less.
+ * menu's Restart to Install installs it; asking on purpose should not offer less.
  *
  * `available` is not a state this ever sees — `update-available` starts the
  * download in the same tick, so a resolved check reads `downloading`.

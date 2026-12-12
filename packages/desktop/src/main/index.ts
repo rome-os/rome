@@ -91,6 +91,12 @@ async function openDebugLog(): Promise<void> {
   if (error) throw new Error(error);
 }
 
+/** The version of the update downloaded and waiting for a restart, or null. */
+function downloadedUpdate(): string | null {
+  const status = updateManager.getStatus();
+  return status.state === "downloaded" ? status.updateVersion : null;
+}
+
 async function bootstrap() {
   try {
     log.info("Bootstrap starting...");
@@ -320,10 +326,30 @@ async function bootstrap() {
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
       quickStart: () => quickStart,
+      appUpdate: {
+        version: downloadedUpdate,
+        install: async () => {
+          await updateManager.installUpdate();
+        },
+      },
       trayChats: (origin, chats) => {
         trayChats = { origin, chats };
         refreshTray();
       },
+    });
+
+    // The open Rome hears when an update is downloaded, and nothing more.
+    let offeredUpdate = downloadedUpdate();
+    updateManager.onChange(() => {
+      const version = downloadedUpdate();
+      if (version === offeredUpdate) return;
+      offeredUpdate = version;
+      const origin = instanceOrigin();
+      if (!origin) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
+        window.webContents.send("appUpdate:changed", version);
+      }
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);

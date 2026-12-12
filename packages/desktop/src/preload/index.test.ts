@@ -92,6 +92,7 @@ describe("preload bridge", () => {
       "apps",
       "quickStartShortcut",
       "tray",
+      "appUpdate",
     ]);
     expect(Object.keys(remote.apps as object)).toEqual([
       "addToDesktop",
@@ -288,4 +289,17 @@ it("renews the session on its own, and signs out only from a click", async () =>
   setUserActivation(true);
   await account.signOut();
   expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"], ["account:signOut"]]);
+});
+
+it("installs the app's update only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/chat");
+  const appUpdate = remote.appUpdate as { get(): Promise<unknown>; install(): Promise<void> };
+  setUserActivation(false);
+  await appUpdate.get();
+  await expect(appUpdate.install()).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["appUpdate:get"]]);
+
+  setUserActivation(true);
+  await appUpdate.install();
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["appUpdate:get"], ["appUpdate:install"]]);
 });
