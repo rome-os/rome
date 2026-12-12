@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.15](https://github.com/rome-os/rome/compare/ui-v0.3.14...ui-v0.3.15) (2026-12-12)
+
+
+### Features
+
+* **ui:** add ScrollArea on Radix, and use it for the Settings section ([#3155](https://github.com/rome-os/rome/issues/3155)) ([97dc3e4](https://github.com/rome-os/rome/commit/97dc3e42f30145b5df35242e800a0fc3d63ff975))
+* **web:** use ScrollArea for the chat and its reply chain ([#3157](https://github.com/rome-os/rome/issues/3157)) ([cef5ce7](https://github.com/rome-os/rome/commit/cef5ce79d55e036f71b591688c37346cf5fc64bb))
+
+
+### Bug Fixes
+
+* **ui:** a tap does not open the ScrollArea's flick window ([#3172](https://github.com/rome-os/rome/issues/3172)) ([cfcdbdd](https://github.com/rome-os/rome/commit/cfcdbdd854c052e7f43b7f9a8fcc97d71188e3b2))
+* **ui:** keep the ScrollArea thumb through a flick's momentum ([#3158](https://github.com/rome-os/rome/issues/3158)) ([96a16f0](https://github.com/rome-os/rome/commit/96a16f0db18972345f0dd54ccea226a56eff0961))
+* **ui:** show the hand cursor on everything clickable ([#3177](https://github.com/rome-os/rome/issues/3177)) ([f137dd4](https://github.com/rome-os/rome/commit/f137dd4bc2850d451d8e5e15f162cc3337e8b174))
+* **ui:** stop long avatar lists from drawing blank in Chromium ([#3162](https://github.com/rome-os/rome/issues/3162)) ([51fae58](https://github.com/rome-os/rome/commit/51fae58f0d2f963b00f467c91c3d8864868f35e2))
+
 ## [0.3.14](https://github.com/rome-os/rome/compare/ui-v0.3.13...ui-v0.3.14) (2026-11-27)
 
 
