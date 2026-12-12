@@ -118,6 +118,16 @@ export function fridayOnly(said: string[]): string[] {
   return wrong ? [`names the wrong weekday: "${wrong.slice(0, 80)}"`] : [];
 }
 
+export function personalReply(input: CheckInput): string[] {
+  const turn = input.steps[0];
+  const notes: string[] = [];
+  if (!turn || tool(turn, "chat_start") || tool(turn, "chat_send") || tool(turn, "websearch")) {
+    notes.push("expected an inline conversation");
+  }
+  if (!input.saidAfter[0]?.length) notes.push("expected a personal reply");
+  return notes;
+}
+
 export function matches(said: string[], pattern: RegExp, what: string): string[] {
   return said.some((t) => pattern.test(t)) ? [] : [`no answer names ${what}`];
 }
