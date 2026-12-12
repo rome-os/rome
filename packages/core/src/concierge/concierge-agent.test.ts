@@ -284,13 +284,16 @@ describe("the Concierge agent", () => {
       "the test is whether answering needs new work",
       "When the answer is already in the result or in what the task produced, answer it yourself",
       "from the answer you hold, or after `chat_read` of the task chat or Read of a file its answer links, never from your general knowledge",
-      "When it needs research, planning or producing something new, even the same for another place or date, it is work: send it into the task with `chat_send`",
+      "When it needs research, planning or producing something new, it is work.",
+      "Work that adds to, corrects or extends what the task delivers goes into it with `chat_send`",
+      "Work with its own result, such as the same for another place or date, is a new task even when it shares the subject, so the two run in parallel",
       "written by the same rule as a brief",
       "When the turn holds several guardian messages, pass `answers` with the `message_id` you pass on.",
     ])
       expect(followUp).toContain(text);
     expect(prompt).not.toContain("When the guardian asks about details of a result");
     expect(prompt).not.toContain("A follow-up on an existing task chat");
+    expect(prompt).not.toContain("Start a new task only for a different topic");
     // Producing something new is a task's work, not an answer to think through.
     expect(line("- Think a question through in this turn")).toContain(
       "Producing something that needs current facts or research, whatever its form, is work for a task",
