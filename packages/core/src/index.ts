@@ -455,6 +455,7 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
+import { deliverLineFrame, isLineFrame } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -2332,6 +2333,8 @@ async function main() {
       );
     }
     if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
+    const line = isLineFrame(event) ? await deliverLineFrame(connectionRegistry, event) : null;
+    if (line) return line;
     if (!drain.targetAppId) {
       log.warn("relay webhook dropped: no installed app takes it");
       return { status: 404 };
