@@ -12,7 +12,8 @@ A skill is a markdown document with front matter declaring its name, its descrip
 - A skill is *loaded*, not *executed*: when a task matches its description, the agent loads the body into its context for that turn. A skill never runs code itself.
 - Skills are owned by [apps](apps.md#rome-apps). Adding or modifying a skill takes effect on the next install of its owning app, and disabling an app removes its skills from the catalog.
 - The skill catalog is a flat index, not a hierarchy: skills from any app are equally discoverable.
-- Agents do not carry every skill in their prompt: skills are searched and injected on demand, so the catalog must stay cheap to traverse.
+- No prompt carries a skill's body: an agent loads it on demand, so the catalog must stay cheap to traverse.
+- An agent finds most skills only by search. The exception is the [custom skills](../domains/agents.md#skill): a core agent that does its own work reads their names and descriptions in its system prompt. It describes at most 40 and only names the rest.
 
 **Not to be confused with:**
 

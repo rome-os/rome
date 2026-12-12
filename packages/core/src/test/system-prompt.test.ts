@@ -410,6 +410,54 @@ describe("the system prompt", () => {
     expect(prompt).toContain("- `connector`: Connect third-party APIs via connector_proxy");
   });
 
+  it("lists only the skills of apps installed from source here under '# Custom Skills'", () => {
+    const app = (appId: string, mode: string, firstParty = false) => ({
+      appId,
+      firstParty,
+      source: { mode },
+      manifest: { description: `${appId} app` },
+    });
+    const appCatalog = {
+      listResolved: () => [
+        app("user-skills", "source"),
+        app("system", "source", true),
+        app("store-app", "appstore"),
+        app("packed", "bundle"),
+      ],
+      subscribe: () => () => {},
+    } as unknown as TestApps;
+    const skill = (ownerId: string, localName: string) => ({
+      name: `${ownerId}:${localName}`,
+      localName,
+      description: `${localName} know-how`,
+      content: "",
+      ownerType: "app" as const,
+      ownerId,
+    });
+
+    const prompt = createTestSystemPrompts({
+      apps: appCatalog,
+      skills: {
+        list: () => [
+          skill("user-skills", "weekly-report"),
+          skill("user-skills", "expense-filing"),
+          skill("system", "app-lifecycle"),
+          skill("store-app", "tips"),
+          skill("packed", "howto"),
+          skill("gone", "orphan"),
+        ],
+      },
+    }).build(core(mainConfig), plainText);
+
+    const listed = (prompt.split("\n\n---\n\n").find((s) => s.startsWith("# Custom Skills")) ?? "")
+      .split("\n")
+      .filter((line) => line.startsWith("- "));
+    expect(listed).toEqual([
+      "- `user-skills:expense-filing`: expense-filing know-how",
+      "- `user-skills:weekly-report`: weekly-report know-how",
+    ]);
+  });
+
   it("lets app-owned agents fully control their base prompt", () => {
     mkdirSync(mockPaths.profileMemoryDir, { recursive: true });
     writeFileSync(join(mockPaths.profileMemoryDir, "IDENTITY.md"), "Guardian identity");

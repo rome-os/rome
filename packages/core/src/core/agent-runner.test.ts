@@ -3711,6 +3711,7 @@ describe("AgentRunner", () => {
               ...(instance.publicOrigin ? { publicOrigin: instance.publicOrigin } : {}),
             },
             installedApps: instance.apps,
+            customSkills: [],
           }),
           // Memory is not part of the setup.
           memory: () => ({ index: `Memory read at ${Math.random()}`, projects: [] }),

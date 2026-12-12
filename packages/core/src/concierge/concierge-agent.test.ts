@@ -348,7 +348,7 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("One task per request");
   });
 
-  it("builds a tool for repeated work after the result, reuses existing ones, and names lasting changes", () => {
+  it("builds a tool for repeated work after the result, tells a task its work repeats, and names lasting changes", () => {
     const build = line("- After you tell a result, start a task that builds a tool for that work");
     for (const text of [
       "when one would save real work next time: the work repeats earlier tasks or will clearly recur, and no tool for it exists yet",
@@ -358,9 +358,10 @@ describe("the Concierge agent", () => {
     ])
       expect(build).toContain(text);
     expect(section("## Results")).toContain(build);
-    expect(line("- When a tool made for this kind of work exists")).toContain(
-      "name it in the brief, so the task uses it",
+    expect(line("- When the work repeats earlier tasks")).toContain(
+      "say so in the brief, so the task keeps what is reusable",
     );
+    expect(prompt).not.toContain("When a tool made for this kind of work exists");
     expect(section("## Discussion or work")).toContain(
       "apart from a task that builds a tool for repeated work (see Results)",
     );

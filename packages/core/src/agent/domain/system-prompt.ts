@@ -8,6 +8,12 @@ import type { WidgetDrawing } from "./widget-drawing.js";
 /** Per-project summary cap in Unicode code points, including the truncation marker. */
 export const PROJECT_SUMMARY_CHAR_LIMIT = 160;
 
+/** How many custom skills the fixed part describes. It only names the rest. */
+export const CUSTOM_SKILLS_DESCRIBED_MAX = 40;
+
+/** Per-skill description cap in Unicode code points, including the truncation marker. */
+export const CUSTOM_SKILL_DESCRIPTION_CHAR_LIMIT = 200;
+
 const SECTION_DIVIDER = "\n\n---\n\n";
 
 const DIAGRAMS_SECTION = [
@@ -49,6 +55,11 @@ export interface PromptMaterial {
   identity: string | null;
   runtime: RuntimeFacts;
   installedApps: readonly { appId: string; description: string }[];
+  /**
+   * The skills of the custom apps, the ones built on this instance, sorted by
+   * name. Never a skill that shipped with Rome or came from the App Store.
+   */
+  customSkills: readonly { name: string; description: string }[];
 }
 
 /** Value object. What memory adds, read each time a system prompt is built. */
@@ -69,8 +80,9 @@ export interface PromptSources {
  * The fixed part of a system prompt, the same for every session of the
  * agent. With `setup`, only what a session's setup counts
  * (docs/concepts/sessions.md#setup): the agent's own instructions, the
- * charter and the identity, without the runtime facts and the installed
- * apps, which change with the instance rather than with the agent.
+ * charter and the identity, without the runtime facts, the installed apps
+ * and the custom skills, which change with the instance rather than with the
+ * agent.
  */
 export function buildPromptPrefix(
   agent: PromptAgent,
@@ -112,6 +124,11 @@ export function buildPromptPrefix(
   const installedApps =
     options.setup || policy.delegatesWork ? null : installedAppsSection(material.installedApps);
   if (installedApps) sections.push(installedApps);
+
+  // Last, so a skill saved after a task changes only the end of the fixed part.
+  const customSkills =
+    options.setup || policy.delegatesWork ? null : customSkillsSection(material.customSkills);
+  if (customSkills) sections.push(customSkills);
 
   return sections.join(SECTION_DIVIDER);
 }
@@ -157,18 +174,20 @@ export function projectSummary(markdown: string): string | null {
       .filter((line) => line && !line.startsWith("#"));
     if (paragraphLines.length === 0) continue;
 
-    const summary = paragraphLines.join(" ");
-    const characters = Array.from(summary);
-    if (characters.length > PROJECT_SUMMARY_CHAR_LIMIT) {
-      return `${characters
-        .slice(0, PROJECT_SUMMARY_CHAR_LIMIT - 1)
-        .join("")
-        .trimEnd()}…`;
-    }
-    return summary;
+    return clip(paragraphLines.join(" "), PROJECT_SUMMARY_CHAR_LIMIT);
   }
 
   return null;
+}
+
+/** The text, cut to `limit` Unicode code points with a closing `…` when it is longer. */
+function clip(text: string, limit: number): string {
+  const characters = Array.from(text);
+  if (characters.length <= limit) return text;
+  return `${characters
+    .slice(0, limit - 1)
+    .join("")
+    .trimEnd()}…`;
 }
 
 // Ask only when the answer would change the direction of the work, state a short
@@ -277,6 +296,33 @@ function installedAppsSection(apps: PromptMaterial["installedApps"]): string | n
     "",
     ...apps.map((app) => `- \`${app.appId}\`: ${app.description}`),
   ].join("\n");
+}
+
+/**
+ * The skills kept from the guardian's own work, so an agent sees what exists
+ * before it starts and never has to guess a search for it. The skills that ship
+ * with Rome stay behind `search_skills`.
+ */
+function customSkillsSection(skills: PromptMaterial["customSkills"]): string | null {
+  if (skills.length === 0) return null;
+  const described = skills.slice(0, CUSTOM_SKILLS_DESCRIBED_MAX);
+  const named = skills.slice(CUSTOM_SKILLS_DESCRIBED_MAX);
+  const lines = [
+    "# Custom Skills",
+    "",
+    "Know-how this Rome kept from the guardian's own work, as the skills of its custom apps. Before work that one of them covers, read it with `read_skill` and follow it. When it proved wrong or incomplete, correct it in its app's source, by `system:app-lifecycle`.",
+    "",
+    ...described.map(
+      (skill) =>
+        `- \`${skill.name}\`: ${clip(skill.description.replace(/\s+/g, " ").trim(), CUSTOM_SKILL_DESCRIPTION_CHAR_LIMIT)}`,
+    ),
+  ];
+  if (named.length > 0) {
+    lines.push(
+      `- By name only, described by \`search_skills\`: ${named.map((skill) => `\`${skill.name}\``).join(", ")}`,
+    );
+  }
+  return lines.join("\n");
 }
 
 function projectsSection(projects: PromptMemory["projects"]): string {

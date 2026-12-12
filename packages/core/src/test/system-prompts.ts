@@ -8,7 +8,11 @@ const noApps: PromptSourceOptions["apps"] = {
   subscribe: () => () => {},
 };
 
-/** The production system prompts, reading a test's profile. No apps unless given. */
+const noSkills: PromptSourceOptions["skills"] = { list: () => [] };
+
+/** The production system prompts, reading a test's profile. No apps or skills unless given. */
 export function createTestSystemPrompts(options: Partial<PromptSourceOptions> = {}): SystemPrompts {
-  return createSystemPrompts({ sources: createPromptSources({ apps: noApps, ...options }) });
+  return createSystemPrompts({
+    sources: createPromptSources({ apps: noApps, skills: noSkills, ...options }),
+  });
 }
