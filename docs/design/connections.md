@@ -64,6 +64,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 
 - **Apps.** Connections uses its action contract to offer each kind's tools to agents, so every tool is offered and approved in the same way. It uses nothing else of Apps. Not yet true.
 - **Instance.** Connections uses this Rome's identity toward Rome Cloud to ask for the grants that Rome Cloud holds, such as the Google sign-in. *Not yet agreed.*
+- **Mailbox.** A kind whose platform or Rome Cloud gateway posts to Rome opens an [endpoint](mailbox.md) and takes its requests. Connections checks each request's signature itself, and decides which connection a request is for. *Not yet agreed.* Not yet true.
 - **Desktops.** Connections uses it to ask a device, when an agent reaches the device through a device connection. *Not yet decided.*
 
 ## Design decisions

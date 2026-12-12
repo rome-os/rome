@@ -1,95 +1,81 @@
 # Mailbox
 
+*Not yet agreed.*
+
 ## Purpose
 
-The mailbox lets a Rome that the internet cannot reach receive calls from outside. Rome Cloud holds each call until the Rome takes it, and the Rome hands each call to the part it is for.
+The mailbox gets each request that a service outside this Rome posts for it to the one part of Rome the request was posted for, also when the Rome cannot be reached from the internet or is stopped.
 
 ## Concepts
 
-**How does a call reach a Rome that nobody can dial?** Rome Cloud keeps one **mailbox** for each Rome, at a public **address**. A **sender** makes a **call** to that address, and the mailbox **holds** the call. The Rome **drains** its mailbox: it dials Rome Cloud itself and takes the held calls, oldest first. A Rome that was asleep takes its calls when it wakes.
+**Where does an outside service post when it cannot reach the Rome?** Each Rome has one **mailbox**. Its public side is at Rome Cloud, which the internet can reach. An outside service, such as LINE, GitHub or one of Rome Cloud's own gateways, posts a **request** there. The mailbox tells the service at once that it has the request, and holds it. The Rome connects out to Rome Cloud and fetches what the mailbox holds.
 
-**Which part of Rome is a call for?** A **consumer** is a kind of connection or an app. Each consumer has a **route**, which is an address under the mailbox's address. Rome gives a route's address to the sender that the consumer expects, and a call made to that address goes to that consumer.
+**Which part of Rome is a request for?** The mailbox has many **endpoints**. An endpoint is the mailbox's URL followed by a name. One part of Rome **opens** it and is its **receiver**. An outside service is set up with the endpoint of the part it posts for, for example as LINE's webhook URL. So the URL that a request was posted to says whom it is for, and nothing else in the request does.
 
-**When is a call finished?** The consumer **answers** each call: accepted, refused, or not now. Rome hands a call that got "not now" to the consumer again later. Rome **acknowledges** a call to the mailbox once the call is safe with Rome, and the mailbox then forgets it.
+**What if the receiver cannot take a request now?** The receiver answers each request with **taken** or **not yet**. A request answered "not yet" **waits**, and the mailbox hands it over again later. A request also waits while its receiver is not running, as while an app loads. Only the requests posted to the same URL wait behind it. All others go on.
+
+**Can a receiver believe a request?** Anyone who knows an endpoint can post to it. The receiver checks the outside service's signature itself, and it expects a request to come twice.
 
 | Word | What it is |
 | --- | --- |
-| Mailbox | The place in Rome Cloud that receives calls for one Rome and holds them until that Rome takes them. |
-| Address | The public URL of a mailbox. Whoever has it can make a call to the mailbox. |
-| Sender | Whoever makes a call: a platform such as LINE or GitHub, or the part of Rome Cloud that runs an official app, such as Rome's Slack app. |
-| Call | One HTTP request that a sender made to a mailbox: its method, address, headers and body, kept as sent. |
-| Hold | The mailbox stores a call and tells the sender so. The call stays until Rome acknowledges it. |
-| Drain | Rome takes the held calls from its mailbox, oldest first. |
-| Consumer | The part of Rome that a call is for: a kind of connection or an app. |
-| Route | An address under the mailbox's address that belongs to one consumer, such as the address Rome gives LINE for a LINE connection. |
-| Answer | What a consumer says about a call. Accepted: the consumer has it. Refused: the consumer will never take it. Not now: hand it over again later. |
-| Acknowledge | Rome tells the mailbox that a call is safe with Rome. The mailbox forgets the call. |
+| Mailbox | The place where services outside this Rome post requests for it: the public side at Rome Cloud that takes them, with the side in Rome that hands them over. It holds HTTP requests, and it is not an email inbox. |
+| Request | One HTTP request that an outside service posted to an endpoint: the path below the endpoint, the query, the headers and the body as they were sent, and the time the mailbox got it. |
+| Endpoint | A URL of the mailbox that one part of Rome opened: the mailbox's URL followed by a name. Unlike a route of Rome's own API, nobody outside gets an answer from it. A request posted to a longer URL that starts with the endpoint belongs to that endpoint. |
+| Open, close | A part of Rome opens an endpoint by name to become its receiver. The endpoint stays open across restarts until it is closed. |
+| Receiver | The part of Rome that opened an endpoint and takes its requests, such as a [kind](connections.md) of connection or an installed app. |
+| Taken | The receiver's answer that the mailbox never hands this request over again. The receiver also gives it for a request it throws away, such as one with a wrong signature. |
+| Not yet | The receiver's answer that it cannot take the request now and wants it again later. It is a state the receiver expects, such as a connection that is starting, and not a failure. |
+| Waits | A request waits from the moment the Rome fetched it until it leaves the mailbox. |
 
 ## Constraints
 
-**A call that the mailbox holds is not lost before its consumer answers accepted or refused.** Case: a consumer that answers "not now" for an hour still gets the call. Not yet true: Rome drops a call after two minutes of "not now", and the sender does not send it again.
-
-**A consumer gets the calls of its route in the order that the mailbox held them.**
-
-**A consumer never delays the calls of another consumer.** Case: Slack calls wait while the guardian approves Rome's Slack app, and mail and Discord calls keep arriving. Not yet true: all calls wait behind the oldest unanswered one, whichever consumer it is for.
-
-**Only the route decides which consumer gets a call.** The headers and the body of a call never decide. Not yet true: the headers decide for Slack, Discord, mail, GitHub and Google.
-
-**A route has one consumer.**
-
-**A consumer can get the same call more than once.** A consumer therefore recognizes a call that it already has.
-
-**The mailbox never reads a call.** Only the consumer can tell whether the sender is who it claims to be. See [the relay does not verify senders](../adrs/provider-agnostic-relay-over-edge-verification.md).
-
-**A sender never waits for Rome.** The sender hears that the mailbox holds the call, and never what the consumer answered. Case: a platform that reads an answer from the response, as Slack does when it checks a URL, calls Rome Cloud and not the mailbox.
+- **An endpoint has one receiver at a time.** Case: a second part of Rome that asks to open a name that has a receiver is refused.
+- **The endpoint alone decides who gets a request.** The mailbox reads no header and no body to choose. Case: a request posted to LINE's endpoint that carries the header of Rome's Slack app goes to LINE's receiver, which throws it away.
+- **A receiver gets the requests of one path in the order the mailbox got them.** A request is never handed over before an older request with the same endpoint and path has left the mailbox. Requests with different paths wait for nothing of each other. Case: a receiver that gives each of two Slack workspaces its own path below its endpoint keeps getting one workspace's requests while the other's wait.
+- **A receiver that does not take its requests delays no other endpoint.** Case: Rome's Discord bot connection restarts and its requests wait. A request that GitHub posts in that time is handed over at once.
+- **A request leaves the mailbox in four ways only.** Its receiver takes it. Its endpoint is not open. Its receiver failed on it five times. Or it waited too long: 24 hours since the Rome fetched it, or 1,000 newer requests wait at its endpoint. Case: a message that Discord delivers while the Discord bot connection restarts waits, and the connection gets it when it runs again.
+- **Everything in a request is the outside service's, and the mailbox adds only the time.** The mailbox checks no signature. A request that reaches a receiver proves only that someone posted it to that endpoint.
 
 ## Behavior at the edges
 
-1. **A sender hears "held" only after the mailbox stored the call.** It hears "try later" when the mailbox holds 1,000 calls or the sender calls too fast. It is refused when the call is larger than 1 MiB or Rome Cloud never made that address.
-2. **A consumer declares its routes, and Rome answers each route's address.** A kind of connection declares its routes with the kind. An app declares them in its manifest, and they sit under the app's own name. Not yet true: the wiring names Slack, Discord and LINE, and one app gets every other call.
-3. **Two consumers that declare the same route fail when Rome starts.** Not yet true.
-4. **A consumer gets a call as the sender made it, with one mark that it came through the mailbox.** The mark tells the consumer that the call can be hours old. Rome removes from a call every mark that only Rome sets.
-5. **A consumer that takes longer than 30 seconds has answered "not now".** Rome does not stop the consumer, so it can see the same call twice at one time.
-6. **A call to a route that no consumer declares is refused and logged.** Case: a platform still calls the route of an app that the guardian removed.
-7. **A consumer learns the address of its route from the mailbox.** There is no address while Rome is not linked to Rome Cloud.
-8. **The guardian sees whether Rome drains its mailbox, how many calls it holds, and the last call that failed.**
+1. **It opens an endpoint by name for the part of Rome that asks, and closes it when asked.** The name is one path segment. An endpoint that was open before a restart holds its requests until a part opens it again. Closing drops what waits there. Not yet true: no part opens an endpoint. The wiring picks the receiver from a request's headers, and one installed app gets every request that the wiring does not pick.
+2. **It answers the URL of an endpoint, or that this Rome has no mailbox.** The URL stays the same for as long as the Rome keeps its mailbox. A Rome has no mailbox when it is not signed up with Rome Cloud and the guardian pasted none. Not yet true: it answers the mailbox's URL with no name, and Rome Cloud's gateways accept no other URL.
+3. **It hands each request to the receiver of its endpoint.** While the receiver is not running, the request waits as if the receiver had answered "not yet".
+4. **The receiver answers "taken" or "not yet", and anything else is a failure.** A receiver that throws, or does not answer in time, failed. The mailbox hands the request over again after a pause, and the fifth failure drops it. Not yet true: "not yet" and a failure are one thing, and a request that is not taken within 2 minutes is dropped. Until then it holds the requests of every other receiver.
+5. **It drops a request posted to a name that is not open, and it writes that down.** The mailbox's URL with no name is not open. Case: a request for an app that the guardian uninstalled is dropped. Not yet true: Rome Cloud's gateways, Rome Cloud's mail and webhooks set up earlier post to the mailbox's URL with no name.
+6. **It tells the outside service only whether the mailbox has the request.** The service never learns the receiver's answer. The mailbox refuses a request that is larger than 1 MiB, requests that come faster than the mailbox allows, and every request while it holds 1,000 that the Rome has not fetched. Case: LINE's Verify button gets a success from a Rome that has no LINE connection.
+7. **It keeps what waits, and each open endpoint, across a restart of Rome.** Requests posted while the Rome is stopped or cannot connect are handed over when it connects again. Not yet true: Rome keeps nothing itself, and a request's 2 minutes start again after a restart.
+8. **It answers how the mailbox stands.** It says whether this Rome is connected to Rome Cloud, and for each endpoint how many requests wait and which request it dropped last and why. Not yet true: it answers one count and one failure for the whole mailbox.
 
 ## What it uses
 
-**Rome Cloud.** It makes the mailbox, gives Rome the right to drain it, and holds the calls.
-
-**Instance.** The mailbox proves to Rome Cloud which Rome asks, with the Rome's own sign-in to Rome Cloud.
-
-**Connections.** The mailbox hands a call to the connections of the kind that declared the route.
-
-**Apps.** The mailbox hands a call to the app that declared the route, as a request to the app's API.
+- **Instance.** The mailbox uses this Rome's identity toward Rome Cloud to get its mailbox and to renew its right to fetch from it.
 
 ## Design decisions
 
 ### Chosen
 
-**The route is part of the address, because the address is the one thing every sender carries.** A platform accepts a URL for its webhooks and nothing else. Only a sender inside Rome Cloud can add a header.
-
-**Rome stores a call before it acknowledges it, and then delivers each route's calls on their own.** One route's "not now" then holds only that route, and Rome can keep a call for as long as its consumer needs. The cost is one table and one delivery loop in Rome.
-
-**Rome drains its mailbox whenever it has one.** No consumer has to ask for the drain to start. An idle drain costs Rome Cloud nothing while the mailbox sleeps.
-
-**The mailbox in Rome Cloud answers the sender at once and never checks who it is.** See [the relay does not verify senders](../adrs/provider-agnostic-relay-over-edge-verification.md).
+- **The name is in the URL's path.** A URL is the only thing that every outside service lets Rome set. LINE and GitHub take a webhook URL and nothing else, so a name in a header could not serve them.
+- **Rome stores a request itself before it tells Rome Cloud that it has it, and hands requests over from its own store.** Rome Cloud gives the requests in one order and frees them only up to one point. A request left at Rome Cloud while its receiver is not ready would hold every newer request of every endpoint.
+- **The path below the endpoint is the unit of order.** A receiver that serves several accounts then keeps them apart with a path, and opens nothing when an account comes or goes.
+- **Rome Cloud checks no signature and knows no outside service.** [The decision record](../adrs/provider-agnostic-relay-over-edge-verification.md) holds the reasons.
+- **Rome connects out to Rome Cloud, over one connection for all endpoints.** A Rome behind a home router can be reached in no other way, and Rome Cloud pays for each open connection.
 
 ### Decided against
 
-**Asking each consumer in turn whether a call is its own.** The order of the consumers then decides a tie, each consumer reads a call that may belong to another, and nothing fails at start when two consumers would take the same call.
-
-**An app that passes calls on to core.** Mail for Rome's own email address then stops when the guardian removes the Connector app.
-
-**One mailbox for each consumer.** It gives each consumer its own order with no table in Rome. It multiplies the mailboxes and the open drains that Rome Cloud pays for by the number of consumers.
-
-**Holding all calls behind the oldest one, with a limit on "not now".** Each consumer then answers accepted for a call it cannot take, to spare the others, and the call is lost.
+- **Each part of Rome saying whether a request is its own.** Two parts can then claim one request, and the order they are asked in decides between them. A request that nobody claims needs one part that gets the rest, and only one part can be that.
+- **The mailbox knowing each outside service's mark, such as a header.** Every new service then changes the mailbox.
+- **One installed app that gets every request no part of core picks.** Rome's mail then stops when that app is uninstalled, and a second app cannot get requests.
+- **One mailbox at Rome Cloud for each receiver.** Each receiver then needs its own connection out, and Rome Cloud makes a mailbox for every new receiver.
+- **One order across all endpoints.** No receiver needs it, and it makes one receiver's trouble every receiver's delay.
+- **Dropping a request at once when its receiver is not ready, to keep the others moving.** A message is then lost whenever a connection restarts.
+- **Telling the outside service what the receiver answered.** The Rome may be stopped for hours, and the service would time out and post again.
 
 ### Accepted limits
 
-**An address that a sender already has keeps working.** A call to the mailbox's bare address goes to the Connector app, which is where Composio and GitHub send. A call that Rome Cloud marks as Slack or Discord goes to that kind until Rome Cloud calls the route's address.
-
-**A call is at most 1 MiB, and a mailbox holds at most 1,000 calls.** A Rome that stays away longer than that loses what senders do not send again.
-
-**One Rome drains one mailbox.** A second drain with the same right ends the first one.
+- **Rome pays for a forged request.** It travels the whole way and is thrown away only by the receiver.
+- **All endpoints of a Rome share what Rome Cloud allows one mailbox.** A flood to one endpoint makes Rome Cloud refuse requests for the others, by its limit on how fast requests come and, while the Rome is away, by the 1,000 requests it holds.
+- **A request can reach its receiver twice.** The mailbox does not mark the repeat.
+- **A request can be old when its receiver takes it.** The receiver decides from the request's time whether to still act on it.
+- **A new mailbox means new endpoints.** After the guardian replaces the mailbox, an outside service posts to the old endpoint until it is given the new one.
+- **Only one Rome fetches from a mailbox.** A second Rome that connects with the same right, as after a restored backup, ends the first one's connection.
