@@ -8,7 +8,7 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 ## Reference page
 
-[`JoinPage`](../../../packages/web/src/pages/JoinPage.tsx) at `/join/:token`, built on [`AuthScreen`](../../../packages/web/src/components/auth-screen.tsx). It shows both states: the invite, and the link that no longer works.
+[`JoinPage`](../../../packages/web/src/pages/JoinPage.tsx) at `/join/:token`, built on [`AuthScreen`](../../../packages/web/src/components/auth-screen.tsx). It shows both states: the invite, and the dead link.
 
 ## Regions
 
@@ -27,9 +27,9 @@ Not for a step inside the dashboard, where the sidebar is present. A short decis
 
 **No card.** On `/join` the logo, title, and button stand on the canvas with nothing around them. The screen holds one action, so a box would frame nothing else, and a resting card with a shadow would break [the State Shadow Rule](../../../DESIGN.md#named-rules-2).
 
-**The title takes the Display role.** On `/join` it reads "You're invited to a Rome". The title is the only heading on the screen, so it is the screen's one hero moment. Title and Section are for headings inside a page or a card.
+**The title takes the Display role.** On `/join` it names the person who sent the invite. The title is the only heading on the screen, so it is the screen's one hero moment. Title and Section are for headings inside a page or a card.
 
-**The title says what this step is, or what went wrong.** "This invite link no longer works" replaces the invite title when the link is dead, and the description says what to do next. The mark already says this is Rome, so the title never repeats a bare "Rome".
+**The title says what this step is, or what went wrong.** On `/join` with a dead link, the title says the link is dead, and the description says to ask the inviter for a new one. The mark already says this is Rome, so the title never repeats a bare "Rome".
 
 **One primary action, the full width of the column.** On `/connect` the only thing to press is "Connect to Rome Cloud". Another way to do the same step, such as "Use local password" on `/login`, is a quiet text button under it, never a second filled button.
 

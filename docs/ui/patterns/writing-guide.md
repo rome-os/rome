@@ -44,7 +44,7 @@ Each decision is a bold sentence, then one real case, then at most one more sent
 
 **Write the tempting wrong choice as a decision too.** A rule that only names the right choice does not stop the wrong one.
 
-> Prefer: "**The title takes the Display role.** On /join it reads “You're invited to a Rome”. The title is the only heading on the screen, so it is the screen's one hero moment; Title and Section are for headings inside a page or a card."
+> Prefer: "**The title takes the Display role.** On /join it names the person who sent the invite. The title is the only heading on the screen, so it is the screen's one hero moment; Title and Section are for headings inside a page or a card."
 > Over: "The title is 30px."
 
 ### Not there yet
