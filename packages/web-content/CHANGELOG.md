@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.31](https://github.com/rome-os/rome/compare/rome-web-components-v0.1.30...rome-web-components-v0.1.31) (2026-12-12)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @rome-os/ui bumped to 0.3.15
+
 ## [0.1.30](https://github.com/rome-os/rome/compare/rome-web-components-v0.1.29...rome-web-components-v0.1.30) (2026-11-27)
 
 
