@@ -140,14 +140,21 @@ export function useConciergeUnread(chatId: string | null): number {
  * {@link LIVE_QUERY_OPTIONS}' staleTime.
  */
 export function useConciergeChats(): ConciergeChatDto[] {
-  const { data } = useQuery({
+  return useConciergeChatsQuery().data?.chats ?? [];
+}
+
+/**
+ * The query behind {@link useConciergeChats}, for a reader that tells a list
+ * still loading (`data` undefined) from an empty one.
+ */
+export function useConciergeChatsQuery() {
+  return useQuery({
     queryKey: CONCIERGE_CHATS_QUERY_KEY,
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>("/api/concierge/chats", { signal, fallback: "" }),
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
   });
-  return data?.chats ?? [];
 }
 
 /**

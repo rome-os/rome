@@ -7,10 +7,9 @@ import { BrowserWindow, dialog, type MessageBoxOptions } from "electron";
  * dialog is the honest answer when everything is in the tray.
  */
 function dialogWindow(): BrowserWindow | undefined {
-  // The floating pill and the quitting notice are always-on-top slivers, and
-  // with the main window in the tray the pill is the only visible window. A
-  // sheet hung off either is unreadable, so they fall through to the
-  // windowless dialog like everything else in the tray.
+  // The quitting notice is an always-on-top sliver. A sheet hung off it is
+  // unreadable, so it falls through to the windowless dialog like everything
+  // else in the tray.
   const canHostDialog = (window: BrowserWindow): boolean =>
     !window.isDestroyed() && window.isVisible() && !window.isAlwaysOnTop();
 

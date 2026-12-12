@@ -12,12 +12,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsGroup } from "@/components/settings-group";
 import { Button } from "@/components/ui/button";
-import { ButtonGroup } from "@/components/ui/button-group";
+import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import { useConciergeName } from "@/hooks/use-concierge";
 import {
   type DesktopQuickStartShortcut,
   type DesktopQuickStartShortcutBridge,
+  type DesktopShareShortcut,
+  type DesktopShareShortcutBridge,
   desktopQuickStartShortcut,
+  desktopShareShortcutBridge,
 } from "@/lib/electron-shell";
 
 /**
@@ -28,6 +31,22 @@ export function ShortcutsGroup() {
   const { t } = useTranslation("settings");
   const bridge = desktopQuickStartShortcut();
   const [shortcut, setShortcut] = useState<DesktopQuickStartShortcut | null>(null);
+  const [shareBridge] = useState(desktopShareShortcutBridge);
+  const [share, setShare] = useState<DesktopShareShortcut | null>(null);
+
+  useEffect(() => {
+    if (!shareBridge) return;
+    let cancelled = false;
+    shareBridge
+      .get()
+      .then((value) => {
+        if (!cancelled) setShare(value);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [shareBridge]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -38,7 +57,7 @@ export function ShortcutsGroup() {
         if (!cancelled) setShortcut(value);
       })
       .catch(() => {});
-    // The key also changes from the tray, and while the app records.
+    // The key also changes while the app records.
     const off = bridge.onChange((value) => {
       if (!cancelled) setShortcut(value);
     });
@@ -48,13 +67,69 @@ export function ShortcutsGroup() {
     };
   }, [bridge]);
 
-  if (!bridge || !shortcut) return null;
+  const quickStart = bridge && shortcut;
+  const shareOn = shareBridge && share;
+  if (!quickStart && !shareOn) return null;
   return (
     <SettingsGroup title={t("shortcuts.title")}>
       <FormRows>
-        <QuickStartRow shortcut={shortcut} onChange={setShortcut} bridge={bridge} />
+        {quickStart ? (
+          <QuickStartRow shortcut={shortcut} onChange={setShortcut} bridge={bridge} />
+        ) : null}
+        {shareOn ? (
+          <ShareShortcutRow share={share} onStopped={() => setShare(null)} bridge={shareBridge} />
+        ) : null}
       </FormRows>
     </SettingsGroup>
+  );
+}
+
+/**
+ * The share shortcut, shown while it is on: its key opens an app with the
+ * text selected in any app. The key is chosen from an app's menu, and ✕ here
+ * turns it off whichever Rome's app it opens.
+ */
+function ShareShortcutRow({
+  share,
+  onStopped,
+  bridge,
+}: {
+  share: DesktopShareShortcut;
+  onStopped: () => void;
+  bridge: DesktopShareShortcutBridge;
+}) {
+  const { t } = useTranslation("settings");
+  return (
+    <FormRow>
+      <FormRowIcon>
+        <Keyboard />
+      </FormRowIcon>
+      <FormRowHeading>
+        <FormRowLabel>{t("shortcuts.share.title")}</FormRowLabel>
+        <FormRowDescription>
+          {t("shortcuts.share.description", { app: share.app })}
+        </FormRowDescription>
+      </FormRowHeading>
+      <FormRowControl>
+        <ButtonGroup>
+          <ButtonGroupText>{share.shortcut}</ButtonGroupText>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label={t("shortcuts.share.turnOff")}
+            title={t("shortcuts.share.turnOff")}
+            onClick={() => {
+              bridge
+                .stop()
+                .then(onStopped)
+                .catch(() => {});
+            }}
+          >
+            <X />
+          </Button>
+        </ButtonGroup>
+      </FormRowControl>
+    </FormRow>
   );
 }
 

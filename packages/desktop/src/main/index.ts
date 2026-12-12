@@ -1,5 +1,4 @@
 import { dirname, join } from "node:path";
-import { release } from "os";
 import { createHelperPermissionCache } from "@rome-os/node-core/host";
 import {
   app,
@@ -33,9 +32,8 @@ import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
 import { setupUpdater, updateManager } from "./updater";
 import { RESTART_BUTTON, updateDialogFor } from "./update-dialog";
 import { setupTray } from "./tray";
+import type { TrayChat } from "./tray-chats";
 import { openPath, showDesktopNotification } from "./notifications";
-import { setupFloatingPill } from "./floating-pill";
-import { supportsFloatingPill } from "./floating-pill-state";
 import { setupApplicationMenu } from "./menu";
 import { createRomeMenu } from "./rome-menu";
 import { trayMessages } from "./tray-i18n";
@@ -161,10 +159,6 @@ async function bootstrap() {
       await controller.signOut();
       locale.setAppPreference(null);
     };
-    const deviceListeners = new Set<() => void>();
-    const notifyDeviceListeners = () => {
-      for (const listener of deviceListeners) listener();
-    };
     const permissionCache = createHelperPermissionCache();
     let computerUseHelperPath: string | undefined;
     let computerUseSettings: ReturnType<typeof createComputerUseSettings> | undefined;
@@ -180,9 +174,9 @@ async function bootstrap() {
         getLocale: locale.resolve,
       });
       if (app.isPackaged) {
-        void removeLegacyComputerUse({ settings: desktopSettings })
-          .then(() => notifyDeviceListeners())
-          .catch((error) => log.warn(`Could not remove the earlier Computer Use helper: ${error}`));
+        void removeLegacyComputerUse({ settings: desktopSettings }).catch((error) =>
+          log.warn(`Could not remove the earlier Computer Use helper: ${error}`),
+        );
       }
     }
     const refreshPermissions = () => {
@@ -222,7 +216,6 @@ async function bootstrap() {
             }),
           onStatus: (status) => {
             keepAwake.sync(status);
-            notifyDeviceListeners();
             // Only the app's own pages and the open Rome hear it, as with device:get.
             const origin = controller.activeTarget().instance?.origin;
             for (const window of BrowserWindow.getAllWindows()) {
@@ -245,7 +238,6 @@ async function bootstrap() {
       setEnabled: async (enabled: boolean) => {
         writeDeviceEnabled(enabled);
         if (!enabled) computerUseSettings?.invalidatePermissions();
-        notifyDeviceListeners();
         if (enabled) refreshPermissions();
         await deviceHost?.stop();
         await device.start();
@@ -278,6 +270,10 @@ async function bootstrap() {
         : null;
     // Declared before the main window functions it opens, which come later.
     let quickStart: QuickStart | null = null;
+    // The open Rome's chats as its dashboard last reported them, for the tray,
+    // which is set up later.
+    let trayChats: { origin: string; chats: TrayChat[] } | null = null;
+    let refreshTray = (): void => {};
     const getOnboardingWindow = (event: IpcMainInvokeEvent) => {
       const win = mainWindow;
       return win &&
@@ -309,6 +305,10 @@ async function bootstrap() {
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
       quickStart: () => quickStart,
+      trayChats: (origin, chats) => {
+        trayChats = { origin, chats };
+        refreshTray();
+      },
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);
@@ -485,10 +485,20 @@ async function bootstrap() {
     let lastPhase: RuntimeStatus["phase"] | null = null;
     runtime.on("status", (status: RuntimeStatus) => {
       applicationMenu.rebuild();
+      refreshTray();
       if (status.phase === lastPhase) return;
       lastPhase = status.phase;
       void romeMenu.refresh();
     });
+
+    // Opens a chat of the open Rome in the main window.
+    const openChat = async (path: string): Promise<void> => {
+      await showMainWindow();
+      const origin = instanceOrigin();
+      if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
+      if (macOnboarding.deferNavigation(`${origin}${path}`)) return;
+      await openPath(mainWindow, origin, path);
+    };
 
     // The panel window type is AppKit's, as for the share shortcut.
     quickStart =
@@ -497,13 +507,7 @@ async function bootstrap() {
             origin: instanceOrigin,
             isReady: () => runtime.isReady(),
             showMainWindow,
-            openChat: async (path) => {
-              await showMainWindow();
-              const origin = instanceOrigin();
-              if (!origin || !mainWindow || mainWindow.isDestroyed()) return;
-              if (macOnboarding.deferNavigation(`${origin}${path}`)) return;
-              await openPath(mainWindow, origin, path);
-            },
+            openChat,
             // The main window's session, so the box speaks to the Rome as the
             // signed-in person.
             fetch: (url, init) => session.defaultSession.fetch(url, init),
@@ -513,7 +517,7 @@ async function bootstrap() {
             pauseOtherKeys: (paused) => shareShortcut?.setPaused(paused),
           })
         : null;
-    // The open Rome's Settings shows the key as it changes, there or from the tray.
+    // The open Rome's Settings shows the key as it changes.
     quickStart?.onChange(() => {
       const origin = instanceOrigin();
       const shortcut = quickStart?.shortcut();
@@ -524,40 +528,15 @@ async function bootstrap() {
       }
     });
 
-    // macOS only, and not yet macOS 27: the panel window type is what makes the
-    // pill unobtrusive, and it is AppKit's.
-    const pillSupported = supportsFloatingPill(process.platform, release());
-    // Without this line an icon that is off on purpose reads, in a log bundle,
-    // the same as one that failed to open.
-    if (!pillSupported) log.info(`Floating icon is off on ${process.platform} ${release()}`);
-    const floatingPill = pillSupported
-      ? setupFloatingPill({
-          showMainWindow,
-          openSettings,
-        })
-      : null;
-
-    setupTray({
-      getMainWindow: () => mainWindow,
-      ensureMainWindow: async () => {
-        if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-        mainWindow = await openMainWindow();
-        return mainWindow;
+    refreshTray = setupTray({
+      showMainWindow,
+      openChat,
+      chats: () => {
+        const origin = instanceOrigin();
+        return runtime.isReady() && origin && trayChats?.origin === origin ? trayChats.chats : null;
       },
-      openSettings,
-      romeMenu,
-      openAuditLog: openAuditWindow,
-      runtime,
-      floatingPill,
-      shareShortcut,
-      quickStart,
-      computerUseSettings,
       locale,
-      device: {
-        status: device.status,
-        onChange: (listener) => deviceListeners.add(listener),
-      },
-    });
+    }).refresh;
     setupUpdater();
     // The Rome keeps running in Rome Cloud; quitting only disconnects this
     // computer.

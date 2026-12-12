@@ -112,6 +112,58 @@ export function desktopShareShortcut(): ((appId: string) => Promise<{ shortcut: 
     : null;
 }
 
+/** The Mac app's share shortcut while it is on: its key and the name of the app it opens. */
+export interface DesktopShareShortcut {
+  shortcut: string;
+  app: string;
+}
+
+/** Settings' view of the share shortcut. The key belongs to the computer, whichever Rome's app it opens. */
+export interface DesktopShareShortcutBridge {
+  /** Null while the key is off. */
+  get(): Promise<DesktopShareShortcut | null>;
+  /** Turns the key off. */
+  stop(): Promise<void>;
+}
+
+/** The share shortcut's bridge, or null in a browser or a Mac app without it. */
+export function desktopShareShortcutBridge(): DesktopShareShortcutBridge | null {
+  if (!isElectronShell()) return null;
+  const apps = (window.rome as { apps?: { shareShortcut?: unknown; stopShareShortcut?: unknown } })
+    .apps;
+  const get = apps?.shareShortcut;
+  const stop = apps?.stopShareShortcut;
+  return typeof get === "function" && typeof stop === "function"
+    ? {
+        get: get as () => Promise<DesktopShareShortcut | null>,
+        stop: stop as () => Promise<void>,
+      }
+    : null;
+}
+
+/** A Concierge chat as the Mac app's menu bar icon lists it. */
+export interface DesktopTrayChat {
+  id: string;
+  /** The label the chat list shows for it. */
+  name: string;
+  main: boolean;
+  unread: number;
+  pinnedAt: string | null;
+  activityAt: string | null;
+}
+
+/** The Mac app's menu bar icon, which lists this Rome's Concierge chats with their unread counts. */
+export interface DesktopTrayBridge {
+  setChats(chats: DesktopTrayChat[]): Promise<void>;
+}
+
+/** The menu bar icon, or null in a browser or a Mac app without it. */
+export function desktopTray(): DesktopTrayBridge | null {
+  if (!isElectronShell()) return null;
+  const tray = (window.rome as { tray?: Partial<DesktopTrayBridge> }).tray;
+  return typeof tray?.setChats === "function" ? (tray as DesktopTrayBridge) : null;
+}
+
 /** A folder on this computer that the user picked in the system dialog. */
 export interface DesktopPickedFolder {
   path: string;

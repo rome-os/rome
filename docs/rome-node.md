@@ -485,7 +485,7 @@ most every 5 seconds when a request arrives. To start over, move the file away.
 first 256 KiB of a payload. The full stored payload of the app's log can be read
 with `rome-node audit show <seq> --content stdout --db ~/.rome-desktop/audit/audit.db`
 (`stdin`, `stderr`, and `file` work the same way). The desktop app shows its
-log in **Rome → Computer Use Log…**, also in the tray menu, and Settings → Devices in the
+log in **Rome → Computer Use Log…**, and Settings → Devices in the
 Rome it opened offers **Computer use log** in this computer's menu. That window is a
 local page of the app with the device pages' layout. The Rome's page can only ask
 the app to open it (`device.openAuditLog`). The log is read through channels that
@@ -668,10 +668,9 @@ the guide on request. While the grant is in progress, the page shows
 Rome has yet to ask macOS for permission. After the request it shows **On** and
 opens System Settings, where macOS decides whether Rome may show notifications.
 
-The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu,
-the tray menu and the floating icon opens the open Rome's Settings page. Before a
-Rome is open it only shows the main window. The **Rome** menu, in the tray menu and
-in the app menu for when the tray icon is hidden, holds the rest:
+The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu
+opens the open Rome's Settings page. Before a Rome is open it only shows the main
+window. The **Rome** menu in the app menu holds the rest:
 
 - The account's Romes, with a check on the open one and **Stopped** after any that
   is not running. Choosing another asks first, then opens it: in place on the
@@ -685,8 +684,8 @@ in the app menu for when the tray icon is hidden, holds the rest:
   this computer.
 
 A native menu cannot wait for the network, so the app reads the account's Romes
-ahead: at launch, after sign-in, and each time one of the two menus opens, for the
-next time it shows.
+ahead: at launch, after sign-in, and each time the menu opens, for the next time it
+shows.
 
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
@@ -725,8 +724,6 @@ window, and the Rome in a browser, cannot read or change the device.
 The same Rome's sidebar shows this computer's state beside the avatar. While the rail
 shows names, a few words under the name say it. While it shows icons only, a dot on the
 avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch.
-The tray menu shows the same state in one line: **This Mac: On**, **Off**, **Needs Permission**,
-**Connecting…** or **Offline**.
 
 While the switch is on and the computer is connected, the app keeps its display from sleeping,
 and macOS does not idle-sleep while the display stays on. A lost connection keeps
@@ -1228,12 +1225,10 @@ program, the helper has that program's grants instead.
 
 While the switch is on and a grant is missing, the account menu shows
 **Grant access** in place of the switch. It opens the permission
-guide beside System Settings, as **Set Up Permissions…** in the tray menu's
-**This Mac** line does. Use **Accessibility Settings…** or **Screen Recording
-Settings…** there to start at a specific pane. Turn on **Rome** in each pane. If
-Rome is missing from the list, drag it from the guide into System Settings. If
-macOS offers **Quit & Reopen** after the Screen Recording grant, **Later** is
-enough: the next window call starts a new helper that sees the grant.
+guide beside System Settings, as Settings → This Mac does. Turn on **Rome** in
+each pane. If Rome is missing from the list, drag it from the guide into System
+Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
+**Later** is enough: the next window call starts a new helper that sees the grant.
 
 `system.info.capabilities` reports Window Control with `id: "computer_use"`,
 `prefix: "computer"`, and `personal: true`. In the Mac app it also carries

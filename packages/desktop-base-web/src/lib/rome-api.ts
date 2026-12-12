@@ -128,14 +128,6 @@ export interface RomeApi {
     /** Opens the Rome Cloud dashboard in the browser. */
     openCloud(): Promise<void>;
   };
-  pill: {
-    setSize(width: number, height: number): void;
-    click(): void;
-    dragStart(grabX: number, grabY: number): void;
-    dragMove(): void;
-    dragEnd(): void;
-    contextMenu(): void;
-  };
   on(channel: "locale:changed", callback: (locale: DesktopLocale) => void): () => void;
   on(
     channel: "macPermissions:changed",
@@ -295,14 +287,6 @@ function createMockRomeApi(): RomeApi {
       openCloud: async () => {
         log("runtime.openCloud");
       },
-    },
-    pill: {
-      setSize: (width, height) => log("pill.setSize", width, height),
-      click: () => log("pill.click"),
-      dragStart: (grabX, grabY) => log("pill.dragStart", grabX, grabY),
-      dragMove: () => {},
-      dragEnd: () => log("pill.dragEnd"),
-      contextMenu: () => log("pill.contextMenu"),
     },
     on: (channel, callback) => {
       if (channel !== "macPermissions:changed") return () => {};

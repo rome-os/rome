@@ -68,6 +68,16 @@ const apps = {
   /** Makes the share shortcut open this app with the selected text. Resolves with the key. */
   useWithShareShortcut: (appId: string): Promise<{ shortcut: string }> =>
     ipcRenderer.invoke("apps:useWithShareShortcut", appId),
+  /** The share shortcut's key and the name of the app it opens, or null while it is off. */
+  shareShortcut: (): Promise<{ shortcut: string; app: string } | null> =>
+    ipcRenderer.invoke("apps:shareShortcut"),
+  /** Turns the share shortcut off, whichever app it opens. */
+  stopShareShortcut: (): Promise<void> => ipcRenderer.invoke("apps:stopShareShortcut"),
+};
+
+/** The menu bar icon, which lists the open Rome's Concierge chats with their unread counts. */
+const tray = {
+  setChats: (chats: unknown): Promise<void> => ipcRenderer.invoke("tray:setChats", chats),
 };
 
 /**
@@ -151,19 +161,6 @@ const api = {
     openCloud: (): Promise<void> => ipcRenderer.invoke("runtime:openCloud"),
   },
 
-  // One-way on purpose: the pill never needs an answer, and the main process
-  // owns all window geometry — the page only reports gestures.
-  pill: {
-    setSize: (width: number, height: number): void =>
-      ipcRenderer.send("pill:setSize", width, height),
-    click: (): void => ipcRenderer.send("pill:click"),
-    dragStart: (grabX: number, grabY: number): void =>
-      ipcRenderer.send("pill:dragStart", grabX, grabY),
-    dragMove: (): void => ipcRenderer.send("pill:dragMove"),
-    dragEnd: (): void => ipcRenderer.send("pill:dragEnd"),
-    contextMenu: (): void => ipcRenderer.send("pill:contextMenu"),
-  },
-
   on: (channel: string, callback: (...args: unknown[]) => void) => {
     const validChannels = [
       "runtime:status",
@@ -188,7 +185,8 @@ const api = {
 // `microphone` tells the dashboard this app gives it the microphone for voice
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
-// and so is `quickStartShortcut`, which Settings uses to change the quick start key.
+// and so are `quickStartShortcut`, which Settings uses to change the quick start key,
+// and `tray`, which the dashboard keeps up to date with its chats.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -198,7 +196,7 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps, quickStartShortcut } : {}),
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray } : {}),
         ...(permissionDashboard ? { macPermissions } : {}),
       },
 );
