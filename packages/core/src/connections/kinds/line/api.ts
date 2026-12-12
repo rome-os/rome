@@ -6,6 +6,14 @@
 const API = "https://api.line.me";
 const DATA_API = "https://api-data.line.me";
 
+/** Where the API and the files people send are, at LINE or at a fake LINE
+ *  that serves both from `apiUrl`. */
+function hostsOf(apiUrl: string | undefined): { api: string; data: string } {
+  if (!apiUrl) return { api: API, data: DATA_API };
+  const origin = new URL(apiUrl).origin;
+  return origin === API ? { api: API, data: DATA_API } : { api: origin, data: origin };
+}
+
 /** A token is minted again this long before LINE says it expires. */
 const TOKEN_MARGIN_MS = 60_000;
 
@@ -67,12 +75,16 @@ export interface LineCredentials {
 
 export class LineApi {
   private token: { value: string; expiresAt: number } | null = null;
+  private readonly hosts: { api: string; data: string };
 
   constructor(
     private readonly credentials: LineCredentials,
     private readonly fetchFn: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
-  ) {}
+    apiUrl?: string,
+  ) {
+    this.hosts = hostsOf(apiUrl);
+  }
 
   botInfo(signal?: AbortSignal): Promise<LineBotInfo> {
     return this.call("GET", "/v2/bot/info", undefined, { signal }) as Promise<LineBotInfo>;
@@ -173,7 +185,7 @@ export class LineApi {
    *  the body, so it allows for a large video. A video or audio file LINE is
    *  still preparing (202) is refused like a missing one. */
   async content(messageId: string): Promise<Response> {
-    const response = await this.fetchFn(`${DATA_API}/v2/bot/message/${messageId}/content`, {
+    const response = await this.fetchFn(`${this.hosts.data}/v2/bot/message/${messageId}/content`, {
       headers: { Authorization: `Bearer ${await this.accessToken()}` },
       signal: AbortSignal.timeout(CONTENT_TIMEOUT_MS),
     });
@@ -187,7 +199,7 @@ export class LineApi {
   private async accessToken(signal?: AbortSignal): Promise<string> {
     if (this.token && this.token.expiresAt - TOKEN_MARGIN_MS > this.now()) return this.token.value;
     const path = "/oauth2/v3/token";
-    const response = await this.fetchFn(`${API}${path}`, {
+    const response = await this.fetchFn(`${this.hosts.api}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -211,7 +223,7 @@ export class LineApi {
     options: { signal?: AbortSignal; headers?: Record<string, string> } = {},
   ): Promise<unknown> {
     const signal = options.signal ?? AbortSignal.timeout(15_000);
-    const response = await this.fetchFn(`${API}${path}`, {
+    const response = await this.fetchFn(`${this.hosts.api}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${await this.accessToken(signal)}`,
