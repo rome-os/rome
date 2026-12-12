@@ -21,7 +21,7 @@ enum UpdateGate {
     /// The oldest instance release with every API the app calls. Every entry
     /// raises it; the update it asks for runs in the background. Never below
     /// `blockingMinimumInstanceVersion`.
-    static let minimumInstanceVersion = "1.1.247"
+    static let minimumInstanceVersion = "1.1.263"
 
     // A feature that checks the instance's version itself compares it with
     // its own release, a constant declared here beside the minimums, never
