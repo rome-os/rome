@@ -11,10 +11,10 @@ Read this before adding or changing a pattern in this folder.
 
 ## What a pattern covers
 
-**A pattern is cut by the problem it solves: one task a reader comes to do, and the limits on it.** Name it after that task, never after how it looks.
+**A pattern is cut by the problem it solves: one task a reader comes to do, and the limits on it.** Name it after that task, as the reader would say it, never after how the screen looks.
 
-> Prefer: "Single-step screen", the reader arrives from outside Rome and takes one step.
-> Over: "Centered card", which names a look and fits pages with different tasks.
+> Prefer: "Get into Rome", what a reader who is not signed in wants.
+> Over: "Centered card" or "Single-step screen", which name the answer instead of the problem.
 
 **Two screens share a pattern when they share the reader's task and the limits on it, not when they look alike.** Test it by swapping: if one screen's arrangement serves the other's reader just as well, they share a pattern. `/login` and `/onboard` look different and share one, since both readers arrive signed out to take one step. A confirm card at `/callback` and one at `/install-app` look alike and do not, since only the second reader is inside the dashboard.
 

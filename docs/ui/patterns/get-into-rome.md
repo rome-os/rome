@@ -1,8 +1,8 @@
-# Single-step screen
+# Get into Rome
 
 ## Use it when
 
-The reader arrives from outside Rome, by a link or a redirect, and takes one step before going on: signing in, accepting an invite, connecting this Rome to Rome Cloud, or reading why that step failed.
+The reader is outside Rome and wants in. They arrive by a link or a redirect, are not signed in, and have no sidebar to find their way: signing in, accepting an invite, connecting this Rome to Rome Cloud, setting up the first account, or learning why one of these failed.
 
 Not for a step inside the dashboard, where the sidebar is present. A short decision there opens a dialog, and a longer one is a page in the shell ([layouts](../layouts.md)).
 

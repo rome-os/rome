@@ -10,6 +10,6 @@ Each pattern is one file, written by [writing-guide.md](writing-guide.md), and p
 
 Ask what the reader came to do, never how the content looks.
 
-- The reader arrives from outside Rome and takes one step before going on: [Single-step screen](single-step-screen.md).
+- The reader is outside Rome and wants in: [Get into Rome](get-into-rome.md).
 - The reader scans a collection inside the dashboard to find one item: [List](../layouts.md#list).
 - The reader changes settings one at a time and sees each change take: [Form](../layouts.md#form).
