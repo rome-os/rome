@@ -187,6 +187,14 @@ export function mergeConnectors(input: {
   return [...all.filter(isWatchable), ...all.filter((entry) => !isWatchable(entry))];
 }
 
+const FOLLOW_CARD = [
+  "Defaults: for a new follow, the catalog defaults. For an existing one, its saved `kinds[].on`, `options` and `preference` (keep saved false values, empty lists and a cleared preference), a catalog default only for what it lacks, with the guardian's asked-for changes on top.",
+  "Kinds: one optional `multi` question with the enabled kinds' labels in `defaults`, and a one-line `optionDescriptions` entry per label from the label and `requires`, promising nothing the catalog does not.",
+  "Options: one question each. Enum: `single` with value labels. Boolean: `single` yes/no. List: optional `text` with items joined by commas in `defaultText`, explained by `itemHint`.",
+  "An optional `text` question for their preference, with the saved one (or empty) in `defaultText`.",
+  "After the answer, send every kind as true or false (no answer: all false), enum labels as value keys, yes/no as booleans, list text as trimmed arrays (blank: empty), and the preference text or null.",
+].join("\n");
+
 /**
  * The following list as the Concierge reads it, leaving out what only a
  * client draws with: each entry's icon, connection id and how to connect it.
@@ -209,6 +217,7 @@ export function agentViewOf(list: ConciergeConnectorsResponse, service?: string)
       .filter((name, index, names) => names.indexOf(name) !== index),
   );
   return {
+    ...(service && entries.some(isWatchable) ? { followCard: FOLLOW_CARD } : {}),
     connectors: entries.map((entry) => {
       const { target, kinds, options, ...watch } = entry.capabilities.watch;
       return {
