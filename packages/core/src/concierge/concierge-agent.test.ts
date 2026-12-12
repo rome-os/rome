@@ -362,7 +362,7 @@ describe("the Concierge agent", () => {
     const build = line("- After you tell a result, start a task that builds a tool for that work");
     for (const text of [
       "only for work the guardian requested on at least two separate occasions",
-      "Allow one builder per turn. Tell it to do the work itself.",
+      "Allow one builder per turn. Tell it to build the tool without delegating or repeating the original work.",
       "limits it to the guardian's own apps and skills: no routine, nothing sent, nothing spent",
       "Start one at most once per kind of work, and never for a scheduled run or a builder's own result",
       "Start it with no message, and tell its result only when it built something",
