@@ -522,6 +522,17 @@ describe("ProfileMenu", () => {
       expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
     });
 
+    it("offers no Keep display on while a macOS grant is missing", async () => {
+      guardian();
+      const { bridge } = installBridge({ ...status("connected"), keepDisplayOn: true });
+      Object.assign(bridge, { setKeepDisplayOn: rs.fn() });
+      installPermissions("off");
+      renderMenu();
+      await userEvent.click(screen.getByRole("button", { name: "Account" }));
+      await screen.findByRole("menuitem", { name: /Grant access/ });
+      expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
+    });
+
     it("offers no Keep display on in an app without it", async () => {
       guardian();
       installBridge(status("connected"));

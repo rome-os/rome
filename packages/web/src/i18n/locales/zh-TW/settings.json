@@ -15,11 +15,17 @@
     "Trust": "信任",
     "Advanced": "進階",
     "Devices": "裝置",
-    "This Mac": "這台 Mac"
+    "This Mac": "權限"
   },
   "thisMac": {
     "description": "Rome 在這台 Mac 上能用的功能和對應的系統權限。",
     "rows": {
+      "device": {
+        "description": "執行程式、讀寫檔案、操作 app 視窗。"
+      },
+      "keepDisplayOn": {
+        "description": "Rome 可以使用這台 Mac 時，螢幕不熄滅，Mac 也不睡眠。"
+      },
       "notifications": {
         "title": "通知",
         "description": "任務完成或有人提到你時顯示提醒。"
@@ -31,21 +37,13 @@
       "shareSelection": {
         "title": "傳送選取文字給 Rome",
         "description": "需要 Rome 的「輔助使用」權限。"
-      },
-      "computerUse": {
-        "title": "操作 app 視窗",
-        "description": "使用輔助使用、螢幕與系統音訊錄製，其中輔助使用與傳送選取文字共用。"
       }
     },
     "on": "已開啟",
     "turnOn": "開啟",
-    "needsRegrant": "需要重新授權",
-    "regrant": "重新授權",
     "waiting": "等待在系統設定中授權",
     "denied": "已在系統設定中關閉",
     "openSettings": "開啟系統設定",
-    "deviceDisabled": "已在「裝置」中關閉",
-    "openDevices": "開啟「裝置」",
     "loadFailed": "無法讀取這台 Mac 的權限。",
     "actionFailed": "無法開啟授權流程。"
   },
