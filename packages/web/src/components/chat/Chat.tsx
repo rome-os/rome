@@ -112,6 +112,12 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import {
+  APP_ASK_ROME_EVENT,
+  type AppAskRomeEvent,
+  appComment,
+  foldAppComments,
+} from "@/components/chat/reply/app-quote";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
 import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
@@ -234,7 +240,7 @@ import {
   type WorkspaceContextSnapshot,
   useWorkspaceContextRegistry,
 } from "@/pages/free/workspace-context";
-import { applyAgentPlacement } from "@/pages/free/use-free-cells";
+import { applyAgentPlacement, showAppIfSessionActive } from "@/pages/free/use-free-cells";
 import { randomUUID } from "@/lib/random-uuid";
 import { DEFAULT_LARGE_MODEL_SELECTION, DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 
@@ -1163,11 +1169,19 @@ export function Chat({
   // is in focus, so Go to message reads history down to the message as
   // Respond in the Tasks panel does.
   const pinnedMessages = usePinnedMessagesState(mainSessionId ?? null);
+  // A comment's preview of a quote from an app's page shows the app's tab.
+  const showAppQuoted = useCallback(
+    (appId: string) => {
+      if (mainSessionId) showAppIfSessionActive(mainSessionId, appId);
+    },
+    [mainSessionId],
+  );
   const replyDraft = useReplyDraftState({
     chatId: mainSessionId ?? undefined,
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
     show: showInChat,
+    showApp: showAppQuoted,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
@@ -2363,7 +2377,9 @@ export function Chat({
         }
         adoptSession(sendingSessionId, snapshot.agentMention ?? null);
       }
-      const baseOptimisticText = buildOptimisticUserText(snapshot.text, snapshot.uploads);
+      // A comment from an app's page goes as part of the text.
+      const { text: sentText, comments } = foldAppComments(snapshot.text, snapshot.comments ?? []);
+      const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
       const optimisticText = snapshot.skillName
@@ -2373,7 +2389,6 @@ export function Chat({
         : baseOptimisticText;
       const last = chain.focus && lastTextMessage(chain.focus.messages);
       const replyTo = snapshot.replyTo ?? (last ? targetOf(last) : undefined);
-      const comments = snapshot.comments ?? [];
       // The quote shows at once; the accepted row carries the server's snapshot of it.
       const optimisticContent = JSON.stringify([
         ...(replyTo
@@ -2394,7 +2409,7 @@ export function Chat({
         sendingSessionId,
         async () => {
           const formData = new FormData();
-          formData.set("text", snapshot.text);
+          formData.set("text", sentText);
           if (snapshot.inputId) formData.set("inputId", snapshot.inputId);
           if (snapshot.skillName) formData.set("skillName", snapshot.skillName);
           if (snapshot.largeModelSelection)
@@ -2623,6 +2638,22 @@ export function Chat({
   // the side pane is hidden, not unmounted, while another tab shows, so its
   // field keeps a size and the voice input cannot tell by itself.
   const composerHidden = sharingRef.current || paneCoversChat || inPane?.active === false;
+
+  // Ask Rome on an app's page in the side pane puts its comment in this
+  // chat's composer (docs/domains/chats.md#comment). A pane that covers the
+  // chat steps aside, so the composer shows with it. A task chat in the pane
+  // takes none: the comment is for the chat the app is beside.
+  const paneCoversChatRef = useRef(paneCoversChat);
+  paneCoversChatRef.current = paneCoversChat;
+  const addComment = replyDraft.addComment;
+  const setPaneCollapsed = toolTrace.setPaneCollapsed;
+  useEffect(() => {
+    if (!workspaceEventBus || inPane || !addComment) return;
+    return workspaceEventBus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => {
+      if (paneCoversChatRef.current) setPaneCollapsed(true);
+      addComment(appComment(event));
+    });
+  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed]);
   useEffect(() => {
     if (composerHidden) composerRef.current?.stopVoiceInput();
   }, [composerHidden, composerRef]);

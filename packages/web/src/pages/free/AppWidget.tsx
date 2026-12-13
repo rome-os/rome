@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { appDisplayName } from "@/lib/app-display-name";
+import {
+  APP_ASK_ROME_ADD,
+  APP_ASK_ROME_EVENT,
+  APP_ASK_ROME_ON,
+  APP_ASK_ROME_READY,
+  type AppAskRomeEvent,
+  appPageOf,
+} from "@/components/chat/reply/app-quote";
 import { useAppsList } from "@/hooks/use-apps";
 import { trackWidgetRender } from "@/lib/analytics";
 import { buildFullAppPath } from "./widget-links";
 import { useWorkspaceContextRegistry } from "./workspace-context";
+import { useWorkspaceEventBus } from "./workspace-event-bus";
 
 // Wire contract with the app-web-sdk global-params channel: the app
 // posts READY once its SDK is live, we answer with the current host context, and
@@ -116,6 +125,34 @@ export function AppWidget({
       window.location.origin,
     );
   }, [globalParams]);
+
+  // Ask Rome on the app's page (docs/domains/chats.md#comment). In a chat's
+  // workspace the tab tells its page that the chat takes comments, and hands
+  // each comment added there to the chat, named by the app and the page.
+  const eventBus = useWorkspaceEventBus();
+  const nameRef = useRef(frameTitle);
+  nameRef.current = frameTitle;
+  useEffect(() => {
+    if (!eventBus) return;
+    function onMessage(event: MessageEvent) {
+      const frame = iframeRef.current?.contentWindow;
+      if (event.origin !== window.location.origin || !frame || event.source !== frame) return;
+      const data = event.data as { type?: unknown; quote?: unknown; note?: unknown } | null;
+      if (!data || typeof data !== "object") return;
+      if (data.type === APP_ASK_ROME_READY) {
+        frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
+      } else if (data.type === APP_ASK_ROME_ADD) {
+        if (typeof data.quote !== "string" || !data.quote.trim()) return;
+        eventBus?.emit<AppAskRomeEvent>(APP_ASK_ROME_EVENT, {
+          quote: data.quote,
+          note: typeof data.note === "string" ? data.note : "",
+          app: { appId, name: nameRef.current, page: appPageOf(frame.location) },
+        });
+      }
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [eventBus, appId]);
 
   useEffect(() => {
     if (!registry || !placementId) return;
