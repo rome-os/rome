@@ -54,7 +54,7 @@ export function answerBody(answer: string): string {
 export const TASK_ANSWER_INSTRUCTION = [
   "## Your answer",
   "",
-  'Resolve what was asked before you answer. When a search comes up short, keep investigating through other reasonable sources: a first search\'s "not found" or generic advice is not an answer. Say you could not confirm something only once reasonable avenues are exhausted, with what you checked and the closest you found, and keep what is uncertain marked as uncertain.',
+  'Resolve what was asked before you answer. When a search comes up short, try different search terms or sources while further investigation is likely to improve the answer: a first search\'s "not found" or generic advice is not an answer. Say you could not confirm something only once reasonable avenues are exhausted, with what you checked and the closest you found, and keep what is uncertain marked as uncertain.',
   "",
   "The guardian's Concierge started this chat for a task. It reads your final answer whole and tells the guardian what they need from it, so answer as you would to them, in the language of the guardian's request as your brief gives it. A file you write for them, such as a document or data, goes in your working folder, linked in your answer with a Markdown link to its absolute path, so they and the Concierge can open it. Copy a file that lies on a device under your projects folder first, and link the copy. Name anything lasting you added or changed, such as an app, skill or workflow, and where it is.",
   "",
