@@ -1,10 +1,14 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, expect, it, rs } from "@rstest/core";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
-import { desktopMacPermissions, type MacPermissions } from "@/lib/electron-shell";
+import {
+  type DesktopDeviceStatus,
+  desktopMacPermissions,
+  type MacPermissions,
+} from "@/lib/electron-shell";
 import SettingsDialog from "@/pages/SettingsDialog";
 import { normalizeTab } from "@/pages/SettingsTabPage";
 import { ThisMacSettings } from "./this-mac-settings";
@@ -40,7 +44,7 @@ function installBridge(initial = snapshot) {
       return off;
     }),
   };
-  window.rome = { macPermissions: bridge };
+  window.rome = { ...(window.rome as object | undefined), macPermissions: bridge };
   return { bridge, off, publish: (status: MacPermissions) => act(() => listener(status)) };
 }
 
@@ -55,7 +59,7 @@ it("offers the tab and resolves its slug only in the Mac dashboard", () => {
 
   window.rome = {};
   const browser = renderDialog();
-  expect(screen.queryByRole("link", { name: "This Mac" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Permissions" })).toBeNull();
   expect(normalizeTab("this-mac")).toBeNull();
   browser.unmount();
 
@@ -68,9 +72,11 @@ it("offers the tab and resolves its slug only in the Mac dashboard", () => {
     "Team",
     "Connections",
     "Devices",
-    "This Mac",
+    "Permissions",
   ]);
-  expect(screen.getByRole("link", { name: "This Mac" }).getAttribute("aria-current")).toBe("page");
+  expect(screen.getByRole("link", { name: "Permissions" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
   expect(normalizeTab("this-mac")).toBe("This Mac");
 });
 
@@ -80,90 +86,160 @@ function row(title: string) {
   return within(node);
 }
 
-it("renders permission states, dispatches the corresponding actions and follows change events", async () => {
-  const { bridge, off, publish } = installBridge();
-  const view = render(
+function installDevice(initial: DesktopDeviceStatus) {
+  let listener: ((status: DesktopDeviceStatus) => void) | null = null;
+  let current = initial;
+  const apply = (next: DesktopDeviceStatus) => {
+    current = next;
+    act(() => listener?.(next));
+    return next;
+  };
+  const device = {
+    get: rs.fn(async () => current),
+    setEnabled: rs.fn(async (enabled: boolean) =>
+      apply({ ...current, state: enabled ? "connected" : "disabled" } as DesktopDeviceStatus),
+    ),
+    setKeepDisplayOn: rs.fn(async (on: boolean) =>
+      apply({ ...current, keepDisplayOn: on } as DesktopDeviceStatus),
+    ),
+    onStatus: rs.fn((callback: (status: DesktopDeviceStatus) => void) => {
+      listener = callback;
+      return () => {
+        listener = null;
+      };
+    }),
+  };
+  window.rome = { ...(window.rome as object | undefined), device };
+  return device;
+}
+
+const mac = (state: "connected" | "disabled", keepDisplayOn = false): DesktopDeviceStatus => ({
+  state,
+  deviceId: "d1",
+  name: "RayBook",
+  keepDisplayOn,
+});
+
+function renderPage(bridge = desktopMacPermissions()!) {
+  return render(
     <MemoryRouter initialEntries={["/settings/this-mac"]}>
-      <ThisMacSettings bridge={desktopMacPermissions()!} />
+      <ThisMacSettings bridge={bridge} />
     </MemoryRouter>,
   );
-  await screen.findByText("Needs re-grant");
+}
+
+const titles = () =>
+  Array.from(document.querySelectorAll('[data-slot="form-row"] [data-slot="form-row-label"]')).map(
+    (label) => label.textContent,
+  );
+
+it("renders permission states, dispatches the corresponding actions and follows change events", async () => {
+  const { bridge, off, publish } = installBridge();
+  const view = renderPage();
+  await screen.findAllByText("Turned off in System Settings");
 
   const notifications = row("Notifications");
   const microphone = row("Microphone");
   const shareSelection = row("Send selected text to Rome");
-  const computerUse = row("Use app windows");
   expect(notifications.getByText("On")).toBeTruthy();
   expect(shareSelection.getByText("Turned off in System Settings")).toBeTruthy();
   await userEvent.click(notifications.getByRole("button", { name: "Open System Settings" }));
   await userEvent.click(microphone.getByRole("button", { name: "Turn on" }));
   await userEvent.click(shareSelection.getByRole("button", { name: "Open System Settings" }));
-  await userEvent.click(computerUse.getByRole("button", { name: "Re-grant" }));
-  expect(bridge.request.mock.calls).toEqual([["microphone"], ["computerUse"]]);
+  expect(bridge.request.mock.calls).toEqual([["microphone"]]);
   expect(bridge.openSystemSettings.mock.calls).toEqual([["notifications"], ["shareSelection"]]);
 
-  publish({
-    ...snapshot,
-    notificationsPreference: false,
-    microphone: "unknown",
-    computerUse: "waiting",
-  });
+  publish({ ...snapshot, notificationsPreference: false, microphone: "unknown" });
   expect(microphone.queryByRole("button")).toBeNull();
   expect(microphone.queryByText("On")).toBeNull();
-  expect(computerUse.getByText("Waiting for System Settings")).toBeTruthy();
-  expect(computerUse.queryByRole("button")).toBeNull();
   await userEvent.click(notifications.getByRole("button", { name: "Turn on" }));
   expect(bridge.request).toHaveBeenLastCalledWith("notifications");
-
-  publish({ ...snapshot, computerUse: "on" });
-  expect(computerUse.getByText("On")).toBeTruthy();
   view.unmount();
   expect(off).toHaveBeenCalledTimes(1);
 });
 
-it("offers the first notifications prompt after Skip and leaves an unknown Computer Use grant neutral", async () => {
-  const { bridge, publish } = installBridge({
-    ...snapshot,
-    notificationsRequested: false,
-    computerUse: "unknown",
-  });
-  render(
-    <MemoryRouter initialEntries={["/settings/this-mac"]}>
-      <ThisMacSettings bridge={bridge} />
-    </MemoryRouter>,
-  );
-  await screen.findByText("Turned off in System Settings");
+it("offers the first notifications prompt after Skip", async () => {
+  const { bridge, publish } = installBridge({ ...snapshot, notificationsRequested: false });
+  renderPage(bridge);
+  await screen.findAllByText("Turned off in System Settings");
   const notifications = row("Notifications");
-  const computerUse = row("Use app windows");
   expect(notifications.queryByText("On")).toBeNull();
-  expect(computerUse.queryByText("Needs re-grant")).toBeNull();
-  expect(computerUse.queryByRole("button")).toBeNull();
   await userEvent.click(notifications.getByRole("button", { name: "Turn on" }));
   expect(bridge.request).toHaveBeenCalledExactlyOnceWith("notifications");
-  publish({ ...snapshot, computerUse: "unknown" });
+  publish(snapshot);
   expect(notifications.getByText("On")).toBeTruthy();
   await userEvent.click(notifications.getByRole("button", { name: "Open System Settings" }));
   expect(bridge.openSystemSettings).toHaveBeenCalledExactlyOnceWith("notifications");
 });
 
-it("points Computer Use to Devices when this Mac is disabled as a device", async () => {
-  const { bridge } = installBridge({
+it("puts Let Rome use this Mac and Keep display on under Notifications", async () => {
+  installDevice(mac("connected"));
+  installBridge({ ...snapshot, computerUse: "on" });
+  renderPage();
+  await screen.findByText("Keep display on");
+  expect(titles()).toEqual([
+    "Notifications",
+    "Let Rome use this Mac",
+    "Keep display on",
+    "Microphone",
+    "Send selected text to Rome",
+  ]);
+});
+
+it("turns this Mac on with the switch, asks for the grant first, then offers Keep display on", async () => {
+  const device = installDevice(mac("disabled"));
+  const { bridge, publish } = installBridge({
     ...snapshot,
     computerUse: "off",
     computerUseDeviceEnabled: false,
   });
-  render(
-    <MemoryRouter initialEntries={["/settings/this-mac"]}>
-      <Routes>
-        <Route path="/settings/this-mac" element={<ThisMacSettings bridge={bridge} />} />
-        <Route path="/settings/devices" element={<div>Devices page</div>} />
-      </Routes>
-    </MemoryRouter>,
-  );
-  await screen.findByText("Turned off in Devices");
-  const computerUse = row("Use app windows");
-  expect(computerUse.queryByRole("button", { name: "Turn on" })).toBeNull();
-  await userEvent.click(computerUse.getByRole("button", { name: "Open Devices" }));
-  expect(bridge.request).not.toHaveBeenCalled();
-  expect(await screen.findByText("Devices page")).toBeTruthy();
+  renderPage(bridge);
+  const toggle = await screen.findByRole("switch", { name: "Let Rome use this Mac" });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText("Keep display on")).toBeNull();
+
+  await userEvent.click(toggle);
+  expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(true);
+  publish({ ...snapshot, computerUse: "off", computerUseDeviceEnabled: true });
+  const thisMac = row("Let Rome use this Mac");
+  await userEvent.click(thisMac.getByRole("button", { name: "Grant access" }));
+  expect(bridge.request).toHaveBeenCalledExactlyOnceWith("computerUse");
+  expect(thisMac.queryByRole("switch")).toBeNull();
+  expect(screen.queryByText("Keep display on")).toBeNull();
+
+  publish({ ...snapshot, computerUse: "on" });
+  expect(thisMac.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+  const keep = screen.getByRole("switch", { name: "Keep display on" });
+  expect(keep.getAttribute("aria-checked")).toBe("false");
+  await userEvent.click(keep);
+  expect(device.setKeepDisplayOn).toHaveBeenCalledExactlyOnceWith(true);
+  await waitFor(() => expect(keep.getAttribute("aria-checked")).toBe("true"));
+
+  await userEvent.click(thisMac.getByRole("switch"));
+  expect(device.setEnabled).toHaveBeenLastCalledWith(false);
+  await waitFor(() => expect(screen.queryByText("Keep display on")).toBeNull());
+});
+
+it("keeps the switch where this Mac cannot run Computer Use or the grant is still unknown", async () => {
+  installDevice(mac("connected"));
+  installBridge({ ...snapshot, computerUse: "off", computerUseAvailable: false });
+  renderPage();
+  expect(await screen.findByRole("switch", { name: "Let Rome use this Mac" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Grant access" })).toBeNull();
+  cleanup();
+  delete window.rome;
+
+  installDevice(mac("connected"));
+  installBridge({ ...snapshot, computerUse: "unknown" });
+  renderPage();
+  expect(await screen.findByRole("switch", { name: "Let Rome use this Mac" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Grant access" })).toBeNull();
+});
+
+it("shows no Let Rome use this Mac row while the app offers no device", async () => {
+  installBridge();
+  renderPage();
+  await screen.findAllByText("Turned off in System Settings");
+  expect(screen.queryByText("Let Rome use this Mac")).toBeNull();
+  expect(screen.queryByText("Keep display on")).toBeNull();
 });

@@ -15,11 +15,17 @@
     "Trust": "Trust",
     "Advanced": "Advanced",
     "Devices": "Devices",
-    "This Mac": "This Mac"
+    "This Mac": "Permissions"
   },
   "thisMac": {
     "description": "What Rome can do on this Mac, and the system permission each one needs.",
     "rows": {
+      "device": {
+        "description": "Run programs, read and write files, and use app windows."
+      },
+      "keepDisplayOn": {
+        "description": "While Rome may use this Mac, the display stays on and the Mac stays awake."
+      },
       "notifications": {
         "title": "Notifications",
         "description": "Get alerts when a task finishes or someone mentions you."
@@ -31,21 +37,13 @@
       "shareSelection": {
         "title": "Send selected text to Rome",
         "description": "Requires Accessibility for Rome."
-      },
-      "computerUse": {
-        "title": "Use app windows",
-        "description": "Uses Accessibility and Screen & System Audio Recording. Accessibility is shared with sending selected text."
       }
     },
     "on": "On",
     "turnOn": "Turn on",
-    "needsRegrant": "Needs re-grant",
-    "regrant": "Re-grant",
     "waiting": "Waiting for System Settings",
     "denied": "Turned off in System Settings",
     "openSettings": "Open System Settings",
-    "deviceDisabled": "Turned off in Devices",
-    "openDevices": "Open Devices",
     "loadFailed": "Could not read this Mac’s permissions.",
     "actionFailed": "Could not open the permission request."
   },
