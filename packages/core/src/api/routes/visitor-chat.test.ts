@@ -163,6 +163,17 @@ describe("visitor chat", () => {
       expect((await request(ADA, "/turns/t1/interrupt", { method: "POST" })).status).toBe(200);
     });
 
+    it("refuses an app id no app can have as an app not shared, after the sign-in", async () => {
+      const bad = (actor?: SessionActor) =>
+        actor
+          ? runWithSessionActor(actor, () =>
+              app.request("/visitor-chat/%2F%2F/open", { method: "POST" }),
+            )
+          : app.request("/visitor-chat/%2F%2F/open", { method: "POST" });
+      expect((await bad()).status).toBe(401);
+      expect((await bad(ADA)).status).toBe(403);
+    });
+
     it("refuses a member before any route runs", async () => {
       const res = await request(MEMBER, "/open", { method: "POST" });
       expect(res.status).toBe(403);

@@ -122,9 +122,9 @@ export function visitorChatRoutes(
   const app = new Hono<{ Variables: { visitorChat: Extract<VisitorAdmission, { ok: true }> } }>();
 
   app.use("/visitor-chat/:appId/*", async (c, next) => {
-    const appId = appIdParam(c);
-    if (!appId) return c.json({ error: "Invalid app id" }, 400);
-    const admitted = await admitVisitor(deps, appId);
+    // An id no app can have is an app shared with no one: whoever asks is
+    // refused as for any app not shared with them, never told the id is bad.
+    const admitted = await admitVisitor(deps, appIdParam(c) ?? "");
     if (!admitted.ok) return c.json({ error: admitted.error }, admitted.status);
     c.set("visitorChat", admitted);
     await next();
