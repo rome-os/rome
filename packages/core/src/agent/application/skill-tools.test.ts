@@ -52,3 +52,12 @@ describe("read_skill", () => {
     });
   });
 });
+
+describe("list_skills", () => {
+  it("lists skill names only, so a large catalog still fits in one tool result", async () => {
+    const tool = skillTools(catalog, romeToolRunner(log)).find((t) => t.name === "list_skills")!;
+    const result = await tool.handler({});
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0].text)).toEqual([{ name: "code-review:get-pr-diff" }]);
+  });
+});
