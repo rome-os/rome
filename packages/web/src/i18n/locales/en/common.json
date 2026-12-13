@@ -183,6 +183,7 @@
   "thisComputer": {
     "label": "Let Rome use this Mac",
     "grantAccess": "Grant access",
+    "grantHint": "Permissions are incomplete, so Computer Use can't work fully.",
     "keepDisplayOn": "Keep display on",
     "status": {
       "connected": "Connected",

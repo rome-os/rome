@@ -10,6 +10,7 @@ import {
 import { Bell, Laptop, Mic, Monitor, TextCursor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ComputerUseGrantHint } from "@/components/computer-use-grant-hint";
 import { SettingsGroup } from "@/components/settings-group";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -70,8 +71,8 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
   }
 
   const deviceOn = !!device && device.state !== "disabled";
-  // As in the account menu: with this Mac on, a missing macOS grant turns the switch into the way
-  // to grant it, and Keep display on waits until the switch is on again.
+  // As in the account menu: with this Mac on, a missing macOS grant adds Grant access beside the
+  // switch and changes nothing else.
   const needsGrant = deviceOn && computerUseNeedsGrant(permissions);
 
   function permissionRow({ id, Icon }: (typeof rows)[number]) {
@@ -129,34 +130,27 @@ export function ThisMacSettings({ bridge }: { bridge: DesktopMacPermissionsBridg
               <Laptop aria-hidden />
             </FormRowIcon>
             <FormRowHeading>
-              <FormRowLabel htmlFor={needsGrant ? undefined : "this-mac-device"}>
-                {tc("thisComputer.label")}
-              </FormRowLabel>
+              <FormRowLabel htmlFor="this-mac-device">{tc("thisComputer.label")}</FormRowLabel>
               <FormRowDescription>{t("thisMac.rows.device.description")}</FormRowDescription>
             </FormRowHeading>
-            <FormRowControl>
-              {needsGrant ? (
-                <Button
-                  variant="outline"
-                  size="sm"
+            <FormRowControl className="flex items-center gap-2">
+              {needsGrant && (
+                <ComputerUseGrantHint
                   disabled={!!busy}
-                  onClick={() => void run("computerUse", false)}
-                >
-                  {tc("thisComputer.grantAccess")}
-                </Button>
-              ) : (
-                <Switch
-                  id="this-mac-device"
-                  checked={deviceOn}
-                  disabled={device.busy}
-                  onCheckedChange={(on) => device.onEnabledChange(on)}
+                  onGrant={() => void run("computerUse", false)}
                 />
               )}
+              <Switch
+                id="this-mac-device"
+                checked={deviceOn}
+                disabled={device.busy}
+                onCheckedChange={(on) => device.onEnabledChange(on)}
+              />
             </FormRowControl>
           </FormRow>
         )}
-        {/* An older app has no such choice. */}
-        {deviceOn && !needsGrant && device.onKeepDisplayOnChange && (
+        {/* Only matters while Rome may use this Mac, and an older app has no such choice. */}
+        {deviceOn && device.onKeepDisplayOnChange && (
           <FormRow>
             <FormRowIcon>
               <Monitor aria-hidden />
