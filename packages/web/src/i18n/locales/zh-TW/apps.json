@@ -293,6 +293,6 @@
   },
   "appChat": {
     "button": "和 {{name}} 聊天",
-    "openFailed": "無法開啟這個對話，請重試。"
+    "openFailed": "打不開這個對話，請重試。"
   }
 }

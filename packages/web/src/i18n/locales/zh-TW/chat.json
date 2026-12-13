@@ -190,7 +190,7 @@
     "chooseApp": "選擇應用程式",
     "searchApps": "搜尋應用程式…",
     "noApps": "沒有帶頁面的應用程式",
-    "noAppMatches": "沒有符合「{{query}}」的應用程式",
+    "noAppMatches": "沒有匹配「{{query}}」的應用程式",
     "removeApp": "移除 {{name}}",
     "draftApp": "應用程式"
   },
