@@ -43,6 +43,9 @@ const CODEX_TOOLS_WITHOUT_BUILTINS = new Set([
   "read_mcp_resource",
   "request_user_input",
   "request_user_input_async",
+  // GPT-6.3 Astra's mid-turn message. Codex streams it as an agent message, so
+  // it reaches the chat as text like commentary does.
+  "send_message_to_user_async",
   "create_goal",
   "get_goal",
   "update_goal",
@@ -54,6 +57,9 @@ const CODEX_TOOLS_WITHOUT_BUILTINS = new Set([
   "send_message",
   "followup_task",
   "list_agents",
+  // Lists the models spawn_agent may pick. Codex 0.177 offers it beside the
+  // multi-agent tools above.
+  "list_agent_models",
   "wait_agent",
   "interrupt_agent",
 ]);
