@@ -10,7 +10,7 @@ import { openAppMainChat, refreshTopicChats } from "@/hooks/use-concierge";
  * App chats: Concierge chats with one app, which opens beside them
  * (docs/domains/chats.md#app-chat). Each app has one app main chat per
  * person, which the app's chat button and every Chat with app open; another
- * app chat starts as a topic chat with the app picked.
+ * app chat starts as a topic chat with the app chosen on its blank page.
  */
 
 /** What a navigation to an app chat carries in its history state. */
@@ -58,14 +58,6 @@ export function appTabAt(appId: string, page?: string): AppTab {
   } catch {
     return tab;
   }
-}
-
-/** The address of a new app chat with `appId`: a blank topic chat with the app picked and beside it. */
-export function newAppChatTarget(appId: string): { to: string; state: AppChatState } {
-  return {
-    to: "/chat",
-    state: { conciergeTopic: true, appChat: appId, widgets: [{ type: "app", appId }] },
-  };
 }
 
 /** The address of app main chat `chat`, with its app beside it at `page` when one is given. */

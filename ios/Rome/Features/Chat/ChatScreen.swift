@@ -470,8 +470,8 @@ struct ChatHeader: View {
     /// A topic chat before its first message: the right holds nothing, since
     /// it has no outputs, settings or anything to share until the chat exists.
     var blank = false
-    /// An app main chat's app icon, drawn whole in place of the avatar and
-    /// the name tag; `name` is then the app's.
+    /// An app chat's app icon, drawn whole in place of the round avatar;
+    /// `name` is then the app's.
     var tile: AnyView? = nil
 
     var body: some View {
@@ -519,8 +519,8 @@ struct ChatIdentity: View {
     var zoomSource: String? = nil
     /// After the poke: the Agent page.
     var onTap: (() -> Void)? = nil
-    /// An app's icon, drawn whole as the avatar's size in place of the
-    /// avatar and the name tag, as an app main chat shows its app.
+    /// An app's icon, drawn whole at the avatar's size in place of the round
+    /// avatar, as an app chat shows its app; the name tag stays under it.
     var tile: AnyView? = nil
 
     @State private var pokes = 0
@@ -577,39 +577,40 @@ struct ChatIdentity: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            if let tile {
-                tile
-                    .frame(width: Self.avatarSize, height: Self.avatarSize)
-                    .shadow(color: Palette.avatarShadow, radius: 4, x: 0, y: 1)
-                    .agentZoomSource(zoomSource, in: agentZoom)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        haptic.impactOccurred()
-                        haptic.prepare()
-                        onTap?()
-                    }
-            } else {
             VStack(spacing: -Self.overlap) {
-                // A solid disc: two overlapping layers never share a color
-                // (DESIGN.md 1). Busy, the mascot bobs and glances; at rest it
-                // blinks; under Reduce Motion it stays still.
-                Mascot(alive: busy && !reduceMotion, blinks: !reduceMotion, pokes: pokes)
-                    .frame(height: 28)
-                    .frame(width: Self.avatarSize, height: Self.avatarSize)
-                    .background(Palette.elevated, in: Circle())
-                    .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
-                    .shadow(color: Palette.avatarShadow, radius: 4, x: 0, y: 1)
-                    // The Agent page grows out of the avatar.
-                    .agentZoomSource(zoomSource, in: agentZoom)
-                    // The avatar: a soft tap, a reaction, then the Agent page.
-                    .contentShape(Circle())
-                    .onTapGesture {
-                        haptic.impactOccurred()
-                        haptic.prepare()
-                        pokes += 1
-                        onTap?()
-                    }
-                    .onAppear { haptic.prepare() }
+                if let tile {
+                    tile
+                        .frame(width: Self.avatarSize, height: Self.avatarSize)
+                        .shadow(color: Palette.avatarShadow, radius: 4, x: 0, y: 1)
+                        .agentZoomSource(zoomSource, in: agentZoom)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            haptic.impactOccurred()
+                            haptic.prepare()
+                            onTap?()
+                        }
+                } else {
+                    // A solid disc: two overlapping layers never share a color
+                    // (DESIGN.md 1). Busy, the mascot bobs and glances; at rest it
+                    // blinks; under Reduce Motion it stays still.
+                    Mascot(alive: busy && !reduceMotion, blinks: !reduceMotion, pokes: pokes)
+                        .frame(height: 28)
+                        .frame(width: Self.avatarSize, height: Self.avatarSize)
+                        .background(Palette.elevated, in: Circle())
+                        .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
+                        .shadow(color: Palette.avatarShadow, radius: 4, x: 0, y: 1)
+                        // The Agent page grows out of the avatar.
+                        .agentZoomSource(zoomSource, in: agentZoom)
+                        // The avatar: a soft tap, a reaction, then the Agent page.
+                        .contentShape(Circle())
+                        .onTapGesture {
+                            haptic.impactOccurred()
+                            haptic.prepare()
+                            pokes += 1
+                            onTap?()
+                        }
+                        .onAppear { haptic.prepare() }
+                }
                 // The name tag, over the avatar's lower edge; wider than the
                 // avatar for a long name, cut at the end past about eight CJK
                 // characters.
@@ -624,7 +625,6 @@ struct ChatIdentity: View {
                     .padding(.vertical, Self.tagPadding.vertical)
                     .modifier(HeaderCapsule())
                     .zIndex(1)
-            }
             }
             if let status {
                 // The status in its own capsule: one muted line, cut at the end.

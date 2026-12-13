@@ -990,8 +990,5 @@
     "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "刪除“{{decision}}”"
-  },
-  "appChat": {
-    "newChat": "與 {{name}} 新增對話"
   }
 }

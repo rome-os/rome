@@ -1,18 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { appMainChatTarget, appTabAt, newAppChatTarget } from "./app-chat";
-
-describe("newAppChatTarget", () => {
-  it("opens a blank topic chat with the app picked and beside it", () => {
-    expect(newAppChatTarget("weather")).toEqual({
-      to: "/chat",
-      state: {
-        conciergeTopic: true,
-        appChat: "weather",
-        widgets: [{ type: "app", appId: "weather" }],
-      },
-    });
-  });
-});
+import { appMainChatTarget, appTabAt } from "./app-chat";
 
 describe("appMainChatTarget", () => {
   const page = "/apps/weather/week/next?city=Paris";

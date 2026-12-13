@@ -65,9 +65,8 @@ export function ConciergeHeaderStatus({
   /** What the badge holds; the Concierge's mascot when not given. */
   avatar?: ReactNode;
   /**
-   * An app's own icon, drawn whole as a rounded square in place of the badge
-   * and the name tag, as an app main chat's header shows its app. It names
-   * the chat itself, so it carries the name as its label.
+   * An app's own icon, drawn whole as a rounded square in place of the round
+   * badge, as an app chat's header shows its app. The name tag stays under it.
    */
   tile?: ReactNode;
   /**
@@ -128,18 +127,16 @@ export function ConciergeHeaderStatus({
         >
           {tile}
         </div>
-      ) : (
-        <>
-          {badge ? badgeEl : null}
-          {nameEl}
-        </>
-      )}
+      ) : badge ? (
+        badgeEl
+      ) : null}
+      {nameEl}
       {showsActivity ? (
         <div
           data-concierge-header-activity
           aria-live="polite"
           className={cn(
-            badge && !tile ? "row-start-3" : "row-start-2",
+            badge || tile ? "row-start-3" : "row-start-2",
             "col-span-3 col-start-1 mt-1 flex h-6 min-w-0 max-w-[70%] items-center justify-self-center rounded-full px-3",
             status ? cn("pointer-events-auto", FLOATING_SURFACE) : "sr-only",
           )}

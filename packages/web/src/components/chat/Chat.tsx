@@ -165,7 +165,6 @@ import {
 } from "@/components/concierge/ChatHeaderActions";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
-import { newAppChatTarget } from "@/lib/app-chat";
 import { RomeInputDialog } from "@/components/rome-input-dialog";
 import { WorkspaceStoreContext } from "@/pages/free/workspace-store";
 import { useChatTaskList } from "@/components/concierge/TaskList";
@@ -2923,24 +2922,19 @@ export function Chat({
     // the badge, the name and the capsule stay put as the first message lands.
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
-      // here; a topic chat's own name is in the chat list. An app main chat
-      // shows its app's icon whole instead, named by the app.
-      name={conciergeDisplayName}
+      // here; a topic chat's own name is in the chat list. An app chat, its
+      // main chat or a topic with it, goes by its app: the app's icon whole
+      // and the app's name.
+      name={appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
       tile={
-        appMainChat ? (
+        appChatId ? (
           appChatIcon ? (
-            <img
-              src={appChatIcon}
-              alt={appChatName}
-              data-app-main-chat-icon
-              className="size-full object-cover"
-            />
+            <img src={appChatIcon} alt="" data-app-chat-icon className="size-full object-cover" />
           ) : (
             <span
-              role="img"
-              aria-label={appChatName}
-              data-app-main-chat-icon
+              aria-hidden
+              data-app-chat-icon
               className="flex size-full items-center justify-center bg-surface-muted text-subtle-foreground"
             >
               <AppWindow aria-hidden className="size-6" />
@@ -2978,17 +2972,6 @@ export function Chat({
           tasks={
             concierge && !conciergeEmpty
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
-              : undefined
-          }
-          newAppChat={
-            concierge && appChatId
-              ? {
-                  label: t("appChat.newChat", { name: appChatName }),
-                  open: () => {
-                    const target = newAppChatTarget(appChatId);
-                    navigate(target.to, { state: target.state });
-                  },
-                }
               : undefined
           }
           menu={headerMenu}
