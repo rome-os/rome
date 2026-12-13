@@ -1448,21 +1448,37 @@ describe("late messages in a voice conversation", () => {
     expect(texts(c)[1]).toBe("有新消息了，要听吗？");
   });
 
-  it("asks about each task once a conversation", async () => {
+  it("asks about each new report on a task, but about one report once", async () => {
     const c = setup({ tasksOf: oneTask });
-    c.conversation.arrived(late("system-1", "测试都过了。", "start-1"));
+    c.conversation.arrived(late("system-1", "要订哪天的？", "start-1", "msg-1"));
     await settled();
     c.clock.advance(OFFER_AFTER_QUIET_MS);
     expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
-    answer(c, "等会儿再说");
+    answer(c, "念吧");
     c.turns[0]?.end();
     await settled();
-
-    // The same task reports again: it was asked about already.
-    c.conversation.arrived(late("system-2", "又跑了一遍，还是都过了。", "start-1"));
+    // The same report's card, stored after Rome asked: it is not asked about again.
+    c.conversation.arrived({
+      id: "msg-2",
+      sessionId: "concierge",
+      turnId: "system-1",
+      role: "assistant",
+      content: JSON.stringify([
+        { type: "widget", forwardedFrom: { chatId: "task-1", title: "夏威夷酒店" } },
+      ]),
+    });
     await settled();
     c.clock.advance(60_000);
     expect(c.said).toHaveLength(1);
+
+    // The task reports again, such as its final result: Rome asks about it too.
+    c.conversation.arrived(late("system-2", "订好了，十二月二十号。", "start-1", "msg-3"));
+    await settled();
+    c.clock.advance(OFFER_AFTER_QUIET_MS);
+    expect(texts(c)).toHaveLength(2);
+    answer(c, "念吧");
+    expect(c.notes[1]).toContain("订好了，十二月二十号。");
+    expect(c.notes[1]).toContain("message msg-3");
   });
 
   it("does not offer the messages of the guardian's own spoken turn", async () => {

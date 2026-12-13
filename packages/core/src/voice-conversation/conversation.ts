@@ -304,7 +304,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const unsorted: AddedMessage[] = [];
   const offers: LateMessage[] = [];
   let clientReady = false;
-  // What was offered in this conversation, by key: each is offered once.
+  // The reports asked about in this conversation: each is asked about once,
+  // and a task's newer report is asked about again.
   const offered = new Set<string>();
   // The message Rome asked about and how, until the guardian's next turn.
   let asked: { message: LateMessage; question: string } | null = null;
@@ -466,7 +467,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       return;
     }
     offers.shift();
-    offered.add(next.key);
+    offered.add(reportOf(next));
     replies++;
     const to = replyIn(lastLanguage ?? languageOf(next.text));
     reply = to;
@@ -477,9 +478,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
     update();
   }
 
+  // One report: what it reports on, from one turn.
+  const reportOf = (message: LateMessage) =>
+    `${message.key}|${message.turnId ?? message.ids[0] ?? ""}`;
+
   // Files a late message under its task, with the reports waiting before it.
   const place = (message: LateMessage) => {
-    if (closed || offered.has(message.key)) return;
+    // More of a report already asked about, such as its card stored late, is not asked about again.
+    if (closed || offered.has(reportOf(message))) return;
     const waiting = offers.find((o) => o.key === message.key);
     if (waiting && waiting.turnId === message.turnId) {
       // More of the same turn's report, such as its card.

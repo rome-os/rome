@@ -25,7 +25,8 @@ export interface LateMessage {
    * its card or from the start message it replies to. Otherwise `msg:` and
    * itself, when several tasks share that start message, or `turn:` and its
    * turn.
-   * A conversation asks once per key.
+   * A conversation asks once per report: a key and the turn that said it.
+   * A newer turn's report on the same task is asked about again.
    */
   key: string;
   turnId: string | null;
