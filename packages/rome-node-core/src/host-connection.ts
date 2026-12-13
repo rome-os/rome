@@ -10,6 +10,7 @@ import type { Frame } from "./frame.js";
 import type { HostAudit } from "./executor.js";
 import {
   validId,
+  type GatewayBadge,
   type GatewayNotification,
   type InboundEnvelope,
   type OutboundEnvelope,
@@ -42,6 +43,8 @@ export interface HostConnectionOptions {
    * `rome-node` CLI, it is dropped.
    */
   onNotification?(notification: GatewayNotification): void;
+  /** The app icon count Rome Cloud sent with a notification, or alone. Without a handler it is dropped. */
+  onBadge?(badge: GatewayBadge): void;
   /** Connection changes are recorded here. */
   audit?: Pick<HostAudit, "host">;
 }
@@ -162,6 +165,7 @@ export async function runHostConnection(
       },
       onFrame: (frame) => void currentResponder().receiveFrame(frame),
       onNotification: options.onNotification,
+      onBadge: options.onBadge,
       onStatus: (status) => {
         if (status !== "online" && status !== "connecting") executor.disconnect();
         options.audit?.host(

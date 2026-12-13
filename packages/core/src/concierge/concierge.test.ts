@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
+import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -6637,6 +6637,20 @@ describe("Concierge chats", () => {
     ]);
   });
 
+  it("totals the unread messages of the owner's Concierge chats, each chat at most the cap", async () => {
+    const s = setup({ startEvents: false });
+    const counts: Record<string, number> = { [CONCIERGE_CHAT]: 3, [TOPIC_CHAT]: 250 };
+    const asked: number[] = [];
+    Object.assign(s.service.deps.webchatRepo, {
+      countUnreadAgentMessages: async (id: string, cap: number) => {
+        asked.push(cap);
+        return Math.min(counts[id] ?? 0, cap);
+      },
+    });
+    expect(await s.service.unreadTotal("guardian")).toBe(3 + CONCIERGE_UNREAD_CAP);
+    expect(asked).toEqual([CONCIERGE_UNREAD_CAP, CONCIERGE_UNREAD_CAP]);
+  });
+
   it("delivers to a live Concierge chat, and to the main chat for one archived, gone, or not a Concierge chat", async () => {
     const s = setup({ startEvents: false });
     expect(await s.service.deliveryChat(TOPIC_CHAT, "guardian")).toBe(TOPIC_CHAT);
@@ -6721,6 +6735,21 @@ describe("Concierge chats", () => {
     // The main chat is never restored.
     await s.service.restoreChat(CONCIERGE_CHAT, true);
     expect(restores).toHaveLength(1);
+  });
+
+  it("recounts its owner's app icon count when a topic chat is archived, deleted or restored", async () => {
+    const s = setup({ startEvents: false });
+    await s.storedChats.createSession(TOPIC_CHAT, "Calendar");
+    const changed = rs.spyOn(
+      (s.service as unknown as { badge: { changed(owner: string): void } }).badge,
+      "changed",
+    );
+    await s.storedChats.archiveSession(TOPIC_CHAT);
+    await s.service.retireChat(TOPIC_CHAT, "archived");
+    await s.storedChats.unarchiveSession(TOPIC_CHAT);
+    await s.service.restoreChat(TOPIC_CHAT, false);
+    await s.service.retireChat(TOPIC_CHAT, "deleted");
+    expect(changed.mock.calls).toEqual([["guardian"], ["guardian"], ["guardian"]]);
   });
 
   describe("ending a topic chat's follows and tasks before it is deleted", () => {

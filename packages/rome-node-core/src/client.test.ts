@@ -51,7 +51,10 @@ class Socket implements ClientSocket {
 afterEach(() => {
   vi.useRealTimers();
 });
-function fixture(onNotification?: (notification: unknown) => void) {
+function fixture(
+  onNotification?: (notification: unknown) => void,
+  onBadge?: (badge: unknown) => void,
+) {
   vi.useFakeTimers();
   const sockets: Socket[] = [];
   const messages = vi.fn();
@@ -70,6 +73,7 @@ function fixture(onNotification?: (notification: unknown) => void) {
     onFrame: frames,
     onStatus: statuses,
     onNotification,
+    onBadge,
     random: () => 0.5,
   });
   return { client, sockets, factory, messages, frames, statuses };
@@ -118,6 +122,65 @@ describe("notifications", () => {
       data: JSON.stringify({ id: "b", from: "peer", payload: "still works" }),
     });
     expect(f.messages).toHaveBeenCalledOnce();
+    f.client.stop();
+  });
+});
+
+describe("badges", () => {
+  const alert = {
+    type: "notification",
+    title: "Rome",
+    body: "Your report is ready",
+    instanceId: "inst-1",
+  };
+  it("hands an alert's badge to onBadge and the alert to onNotification", () => {
+    const onNotification = vi.fn();
+    const onBadge = vi.fn();
+    const f = fixture(onNotification, onBadge);
+    f.sockets[0].open();
+    f.sockets[0].emit("message", { data: JSON.stringify({ ...alert, badge: 3 }) });
+    expect(onBadge).toHaveBeenCalledExactlyOnceWith({ instanceId: "inst-1", count: 3 });
+    expect(onNotification).toHaveBeenCalledOnce();
+    f.client.stop();
+  });
+  it("hands a count-only notification to onBadge alone", () => {
+    const onNotification = vi.fn();
+    const onBadge = vi.fn();
+    const f = fixture(onNotification, onBadge);
+    f.sockets[0].open();
+    f.sockets[0].emit("message", {
+      data: JSON.stringify({ type: "notification", instanceId: "inst-1", badge: 0 }),
+    });
+    expect(onBadge).toHaveBeenCalledExactlyOnceWith({ instanceId: "inst-1", count: 0 });
+    expect(onNotification).not.toHaveBeenCalled();
+    expect(f.messages).not.toHaveBeenCalled();
+    f.client.stop();
+  });
+  it("ignores a bad badge, a relayed one, and a handler that throws", () => {
+    const onBadge = vi.fn(() => {
+      throw new Error("boom");
+    });
+    const onNotification = vi.fn();
+    const f = fixture(onNotification, onBadge);
+    f.sockets[0].open();
+    for (const badge of [-1, 1.5, "2"]) {
+      f.sockets[0].emit("message", { data: JSON.stringify({ ...alert, badge }) });
+    }
+    f.sockets[0].emit("message", {
+      data: JSON.stringify({
+        type: "notification",
+        instanceId: "inst-1",
+        badge: 2,
+        id: "x",
+        from: "p",
+      }),
+    });
+    expect(onBadge).not.toHaveBeenCalled();
+    // A bad badge leaves the alert itself to show.
+    expect(onNotification).toHaveBeenCalledTimes(3);
+    f.sockets[0].emit("message", { data: JSON.stringify({ ...alert, badge: 1 }) });
+    expect(onBadge).toHaveBeenCalledOnce();
+    expect(onNotification).toHaveBeenCalledTimes(4);
     f.client.stop();
   });
 });

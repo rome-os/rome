@@ -70,17 +70,22 @@ export function recountTrayChats(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
 }
 
-/** Sends the Concierge chats to the menu bar icon each time they change. */
+/**
+ * Sends the Concierge chats, and the unread total the server counted for them, to
+ * the menu bar icon each time they change.
+ */
 export function DesktopTraySync({ tray }: { tray: DesktopTrayBridge }) {
   const { t } = useTranslation("common");
   // Nothing is sent until the list loads, so a loading list never reads as no chats.
-  const chats = useConciergeChatsQuery().data?.chats;
+  const data = useConciergeChatsQuery().data;
+  const chats = data?.chats;
+  const unreadTotal = data?.unreadTotal;
   const { apps } = useAppsList();
   useEffect(() => {
     if (!chats) return;
-    tray.setChats(trayChats(chats, apps, t)).catch(() => {
+    tray.setChats(trayChats(chats, apps, t), unreadTotal).catch(() => {
       // The icon keeps what it had; the next change sends the list again.
     });
-  }, [tray, chats, apps, t]);
+  }, [tray, chats, unreadTotal, apps, t]);
   return null;
 }

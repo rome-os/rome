@@ -78,9 +78,13 @@ const apps = {
   stopShareShortcut: (): Promise<void> => ipcRenderer.invoke("apps:stopShareShortcut"),
 };
 
-/** The menu bar icon, which lists the open Rome's Concierge chats with their unread counts. */
+/**
+ * The menu bar icon, which lists the open Rome's Concierge chats with their unread
+ * counts, and shows `unreadTotal`, the Rome's own sum, beside it and on the Dock.
+ */
 const tray = {
-  setChats: (chats: unknown): Promise<void> => ipcRenderer.invoke("tray:setChats", chats),
+  setChats: (chats: unknown, unreadTotal?: unknown): Promise<void> =>
+    ipcRenderer.invoke("tray:setChats", chats, unreadTotal),
 };
 
 /**

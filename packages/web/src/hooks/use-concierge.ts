@@ -159,8 +159,9 @@ export function useConciergeChatsQuery() {
 
 /**
  * Clears chat `id`'s unread count wherever this tab holds it: the main chat's
- * badge and the Concierge's chat list. A read mark changes nothing else, so
- * nothing is fetched again for it.
+ * badge and the Concierge's chat list, whose unread total drops by the same
+ * count until the server says the next one (docs/domains/chats.md#app-icon-badge).
+ * A read mark changes nothing else, so nothing is fetched again for it.
  */
 export async function markConciergeChatReadInCache(
   queryClient: QueryClient,
@@ -169,14 +170,17 @@ export async function markConciergeChatReadInCache(
   await patchQueries<ConciergeSession>(queryClient, CONCIERGE_SESSION_QUERY_KEY, (session) =>
     session?.id === id && session.unread !== 0 ? { ...session, unread: 0 } : session,
   );
-  await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) =>
-    data?.chats.some((chat) => chat.id === id && chat.unread !== 0)
-      ? {
-          ...data,
-          chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
-        }
-      : data,
-  );
+  await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) => {
+    const read = data?.chats.find((chat) => chat.id === id && chat.unread !== 0);
+    if (!data || !read) return data;
+    return {
+      ...data,
+      chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
+      ...(data.unreadTotal === undefined
+        ? {}
+        : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
+    };
+  });
 }
 
 /**

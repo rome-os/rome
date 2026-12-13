@@ -18,7 +18,7 @@ import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
 import type { QuickStart } from "./quick-start";
-import { trayChatsSchema, type TrayChat } from "./tray-chats";
+import { trayChatsSchema, trayCountSchema, type TrayChat } from "./tray-chats";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
 import type { DesktopLocale } from "./locale";
@@ -58,7 +58,8 @@ interface IpcHandlerOptions {
    */
   appUpdate?: { version(): string | null; install(): Promise<void> };
   /** Takes the chats the open Rome's dashboard reports for the tray. */
-  trayChats?: (origin: string, chats: TrayChat[]) => void;
+  /** `count` is the Rome's unread total; undefined from a Rome that sends none. */
+  trayChats?: (origin: string, chats: TrayChat[], count: number | undefined) => void;
 }
 
 interface CloudState {
@@ -313,9 +314,11 @@ export function registerIpcHandlers(
   // list changes, and the tray lists them.
   const { trayChats } = options;
   if (trayChats) {
-    handleFromInstance("tray:setChats", dashboardOrigin, (_event, value) => {
+    handleFromInstance("tray:setChats", dashboardOrigin, (_event, value, count) => {
       const origin = dashboardOrigin();
-      if (origin) trayChats(origin, trayChatsSchema.parse(value));
+      if (origin) {
+        trayChats(origin, trayChatsSchema.parse(value), trayCountSchema.optional().parse(count));
+      }
     });
   }
 

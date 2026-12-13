@@ -285,6 +285,8 @@ final class LiveBackend: RomeBackend {
 
     func conciergeChats() async throws -> [ConciergeChat] {
         let response: ConciergeChatsResponse = try await client.get("/concierge/chats")
+        // The instance's own total is the icon's count; a read here comes off it.
+        AppBadge.shared.listed(response.chats, total: response.unreadTotal)
         return response.chats
     }
 
@@ -466,6 +468,8 @@ final class LiveBackend: RomeBackend {
     }
 
     func markRead(sessionId: String) async {
+        // This phone read the chat: the icon drops it before the instance's next push.
+        AppBadge.shared.read(sessionId)
         _ = try? await client.post("/chat/sessions/\(escape(sessionId))/read")
     }
 

@@ -78,6 +78,7 @@ import {
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
+import { ConciergeBadge } from "./badge.js";
 import { ConciergePush, type ConciergePushDeps, type SaidInTurn } from "./push.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, storedChatId } from "../webchat/owner.js";
 import {
@@ -326,6 +327,7 @@ export interface ConciergeDeps {
   webchatRepo: Pick<
     WebChatRepository,
     | "createSession"
+    | "countUnreadAgentMessages"
     | "getSession"
     | "chatOfSession"
     | "listSessions"
@@ -425,6 +427,28 @@ export type ResolvedTurn = TurnParams & {
  * they name or show needs no follow-up line yet.
  */
 export const FOLLOW_UP_GAP = 6;
+
+/** The most unread messages one chat counts; the dashboard's badge reads 99+ at this. */
+export const CONCIERGE_UNREAD_CAP = 100;
+
+/**
+ * Each chat's unread messages, counted up to {@link CONCIERGE_UNREAD_CAP}, and
+ * their sum: for a person's Concierge chats, the count their app icons show
+ * (docs/domains/chats.md#app-icon-badge). The one place it is added up.
+ */
+export async function unreadOfChats(
+  chats: readonly { id: string }[],
+  repo: Pick<WebChatRepository, "countUnreadAgentMessages">,
+): Promise<{ unread: Map<string, number>; total: number }> {
+  const unread = new Map<string, number>();
+  let total = 0;
+  for (const chat of chats) {
+    const count = await repo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP);
+    unread.set(chat.id, count);
+    total += count;
+  }
+  return { unread, total };
+}
 
 /** How many times the Concierge sends one task request back for what is missing. */
 export const SEND_BACK_MAX = 2;
@@ -536,14 +560,21 @@ export class ConciergeService {
   private failedBeforeStart: ((event: AgentTurnFailedBeforeStart) => void) | null = null;
   private attachedFollowing: ConciergeFollowing | null = null;
   private readonly push: ConciergePush | null;
+  private readonly badge: ConciergeBadge | null;
   /** When each open guardian message starts to show its turn working (docs/domains/chats.md#status). */
   readonly messageStatus: MessageStatusTracker;
 
   constructor(readonly deps: ConciergeDeps) {
     this.messageStatus = new MessageStatusTracker(() => this.deps.tasks.repo);
+    this.badge = deps.notify
+      ? new ConciergeBadge({ notify: deps.notify, total: (owner) => this.unreadTotal(owner) })
+      : null;
+    // A turn's end may leave new messages unread, whatever said them.
+    if (this.badge) this.watchTurns((chatId) => this.unreadChanged(chatId));
     this.push = deps.notify
       ? new ConciergePush({
           notify: deps.notify,
+          ...(this.badge ? { badge: this.badge } : {}),
           ownerOf: (chatId) => this.ownerOfChat(chatId),
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
@@ -565,6 +596,33 @@ export class ConciergeService {
    */
   said(said: SaidInTurn): void {
     this.push?.said(said);
+    this.unreadChanged(said.chatId);
+  }
+
+  /**
+   * Chat `chatId` may have a new unread count: a message came, or its owner
+   * read it. If it is a Concierge chat, its owner's app icons get the new
+   * total.
+   */
+  unreadChanged(chatId: string): void {
+    const badge = this.badge;
+    if (!badge) return;
+    void this.ownerOfConciergeChat(chatId)
+      .then((owner) => {
+        if (owner) badge.changed(owner);
+      })
+      .catch(() => {
+        // The next change counts again.
+      });
+  }
+
+  /**
+   * `owner`'s unread messages across their Concierge chats, each chat counted up to
+   * {@link CONCIERGE_UNREAD_CAP}: the one count their app icons show
+   * (docs/domains/chats.md#app-icon-badge).
+   */
+  async unreadTotal(owner: ConciergeOwner): Promise<number> {
+    return (await unreadOfChats(await this.listChatRows(owner), this.deps.webchatRepo)).total;
   }
 
   attachDashboard(dashboard: ConciergeDashboard): void {
@@ -1420,6 +1478,9 @@ export class ConciergeService {
       throw new Error("The main Concierge chat cannot be archived or deleted");
     if (!chat || !isConciergeChat(chat)) return null;
     const owner = ownerOf(chat);
+    // Its unread messages leave its owner's count; counted once the settle
+    // time ends, when it is archived or gone.
+    this.badge?.changed(owner);
     const main = await this.ensureChatId(owner);
     const follows =
       (await this.attachedFollowing?.moveToMainChat(
@@ -1462,6 +1523,8 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat || !isConciergeChat(chat) || this.isMainChat(chat)) return;
     const owner = ownerOf(chat);
+    // Its unread messages count again.
+    this.badge?.changed(owner);
     const main = storedChatId(mainChatIdOf(owner));
     const moved =
       (await this.attachedFollowing?.restoreToChat(chatId, main, owner, moveFollowsBack)) ?? 0;

@@ -5,7 +5,7 @@ import {
   type ConciergeConnectorsResponse,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { ChatSettingsError } from "../../concierge/service.js";
+import { CONCIERGE_UNREAD_CAP, ChatSettingsError, unreadOfChats } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -14,8 +14,7 @@ import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { appHasPage } from "./apps.js";
 
-/** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
-export const CONCIERGE_UNREAD_CAP = 100;
+export { CONCIERGE_UNREAD_CAP };
 
 /** An SSE stream of what `subscribe` emits, with a heartbeat, until the client goes. */
 export function streamEvents(
@@ -73,8 +72,11 @@ export function conciergeRoutes(
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
     }
+    const rows = await concierge.listChatRows(owner);
+    // Counted once: the rows' counts and the total the app icons show.
+    const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
     const chats = await Promise.all(
-      (await concierge.listChatRows(owner)).map(async (chat) => {
+      rows.map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,
@@ -82,14 +84,14 @@ export function conciergeRoutes(
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
-          unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
+          unread: unread.get(chat.id) ?? 0,
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
         };
       }),
     );
-    return c.json({ chats } satisfies ConciergeChatsResponse);
+    return c.json({ chats, unreadTotal } satisfies ConciergeChatsResponse);
   });
 
   // What archiving or deleting a topic chat moves to its owner's main chat: its follows and open tasks, and, while it is archived, the
