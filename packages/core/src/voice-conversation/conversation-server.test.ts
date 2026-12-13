@@ -475,6 +475,10 @@ describe("voice conversation socket", () => {
         named.push(`${chatId} ${messageId}`);
         return [{ chatId: "task-1", name: "Fix CI" }];
       },
+      taskOf: async (taskChatId) => {
+        named.push(`card ${taskChatId}`);
+        return null;
+      },
     });
     expect(watching.listener).toBeNull();
     client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
@@ -493,6 +497,15 @@ describe("voice conversation socket", () => {
     await until(() => named.length > 0, "named");
     // Only this chat's message is taken, and its task is named in this chat.
     expect(named).toEqual(["chat-1 start-1"]);
+    // A card names its task chat, which is looked up by that.
+    watching.listener?.({
+      sessionId: "chat-1",
+      turnId: "system-2",
+      role: "assistant",
+      content: JSON.stringify([{ type: "task_chat", chatId: "task-2", title: "Hotels" }]),
+    });
+    await until(() => named.length > 1, "card named");
+    expect(named).toEqual(["chat-1 start-1", "card task-2"]);
 
     client.send(JSON.stringify({ type: "stop" }));
     await closed;

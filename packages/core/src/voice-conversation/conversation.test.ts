@@ -16,6 +16,7 @@ import {
   type ReplyEvent,
   type ReplyTurn,
 } from "./conversation.js";
+import type { LateTask } from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 
 const RATE = 24_000;
@@ -81,7 +82,8 @@ const oneTask = async (messageId: string) =>
 function setup(
   options: {
     judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
-    tasksOf?: (messageId: string) => Promise<{ chatId: string; name: string }[]>;
+    tasksOf?: (messageId: string) => Promise<LateTask[]>;
+    taskOf?: (taskChatId: string) => Promise<LateTask | null>;
     chatBusy?: () => boolean;
     notReady?: boolean;
   } = {},
@@ -140,6 +142,7 @@ function setup(
       return { ...turn.turn, id: `spoken-${turns.length}` };
     },
     ...(options.tasksOf ? { tasksOf: options.tasksOf } : {}),
+    ...(options.taskOf ? { taskOf: options.taskOf } : {}),
     ...(options.chatBusy ? { chatBusy: options.chatBusy } : {}),
     message: (m) => messages.push(m),
     audio: (pcm) => played.push(pcm.byteLength),
@@ -1531,7 +1534,38 @@ describe("late messages in a voice conversation", () => {
     c.clock.advance(60_000);
     expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
     answer(c, "念吧");
-    expect(c.notes[0]).toContain("message msg-2, msg-1");
+    // In the order they came, whichever task was found first.
+    expect(c.notes[0]).toContain("message msg-1, msg-2");
+  });
+
+  it("names a task as the Concierge said it aloud, from its start message or its card, asking each a new way", async () => {
+    const c = setup({
+      tasksOf: async (messageId) =>
+        messageId === "start-1"
+          ? [{ chatId: "task-1", name: "Voice bug", spokenName: "查语音第二句不念的事" }]
+          : [],
+      taskOf: async (taskChatId) =>
+        taskChatId === "task-2"
+          ? { chatId: "task-2", name: "Hotels", spokenName: "订夏威夷的酒店" }
+          : null,
+    });
+    c.conversation.arrived(late("system-1", "找到原因了。", "start-1", "msg-1"));
+    c.conversation.arrived({
+      id: "msg-2",
+      sessionId: "concierge",
+      turnId: "system-2",
+      role: "assistant",
+      content: JSON.stringify([{ type: "task_chat", chatId: "task-2", title: "Hotels" }]),
+    });
+    await settled();
+    c.clock.advance(OFFER_AFTER_QUIET_MS);
+    expect(texts(c)).toEqual(["你让我查语音第二句不念的事，有结果了，要听吗？"]);
+    answer(c, "先不听");
+    expect(c.notes[0]).toContain('"你让我查语音第二句不念的事，有结果了，要听吗？"');
+    c.turns[0]?.end();
+    await settled();
+    c.clock.advance(OFFER_AFTER_QUIET_MS);
+    expect(texts(c)[1]).toBe("你交代的订夏威夷的酒店，有消息了，要听听吗？");
   });
 
   it("asks once about a turn's plain messages, which name no task", async () => {

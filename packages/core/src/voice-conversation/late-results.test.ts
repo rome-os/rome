@@ -19,7 +19,14 @@ describe("late messages", () => {
         JSON.stringify([{ type: "task_chat", chatId: "c1", title: "Fix CI", show: "ask" }]),
         "t2",
       ),
-    ).toMatchObject({ key: "task:c1", name: "Fix CI", task: true, events: [{ type: "shown" }] });
+    ).toMatchObject({
+      key: "task:c1",
+      taskChat: "c1",
+      name: "Fix CI",
+      spokenName: null,
+      task: true,
+      events: [{ type: "shown" }],
+    });
     expect(lateMessage(JSON.stringify([text("hello")]), "t3")).toMatchObject({
       key: "turn:t3",
       task: false,
@@ -45,6 +52,27 @@ describe("late messages", () => {
       "Fix CI has a result. Want to hear it?",
     );
     expect(offerLine({ name: "x".repeat(40), task: true }, "en")).toMatch(/^x{24}… has a result/);
+  });
+
+  it("asks by how the task is said aloud, in that phrase's language, taking the questions in turn", () => {
+    const voice = { name: "Voice bug", task: true, spokenName: "**查语音第二句不念的事**。" };
+    expect(offerLine(voice, "en", 0)).toBe("你让我查语音第二句不念的事，有结果了，要听吗？");
+    expect(offerLine(voice, "zh", 1)).toBe("你交代的查语音第二句不念的事，有消息了，要听听吗？");
+    expect(offerLine(voice, "zh", 2)).toBe("之前说的查语音第二句不念的事，结果出来了，现在听吗？");
+    expect(offerLine(voice, "zh", 3)).toBe(offerLine(voice, "zh", 0));
+    expect(
+      offerLine({ name: "Hotels", task: true, spokenName: "Find a hotel in Hawaii." }, "zh"),
+    ).toBe("You asked me to find a hotel in Hawaii. There's a result. Want to hear it?");
+    expect(offerLine({ name: "CI", task: true, spokenName: "check CI" }, "en", 1)).toBe(
+      "I have news on your request to check CI. Want to hear it?",
+    );
+    // Without one, the task's name, asked the same way each time.
+    expect(offerLine({ name: "夏威夷酒店", task: true, spokenName: null }, "zh", 2)).toBe(
+      "「夏威夷酒店」有结果了，要听吗？",
+    );
+    expect(offerLine({ name: "夏威夷酒店", task: true, spokenName: " ** " }, "zh", 1)).toBe(
+      "「夏威夷酒店」有结果了，要听吗？",
+    );
   });
 
   it("tells the agent what Rome asked and what the result says, for it to read the answer", () => {

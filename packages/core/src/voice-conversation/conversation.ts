@@ -26,7 +26,13 @@ import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js
 import { enoughWords, isEcho, isLateEcho, sameWords } from "./barge-in.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import { isGoodbye } from "./goodbye.js";
-import { type LateMessage, lateMessage, offerLine, offerNote } from "./late-results.js";
+import {
+  type LateMessage,
+  type LateTask,
+  lateMessage,
+  offerLine,
+  offerNote,
+} from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
 import {
@@ -142,8 +148,10 @@ export interface ConversationDeps {
    * one, three Chinese characters or two English words stop Rome.
    */
   judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
-  /** The tasks started at message `messageId`: each one's chat and name. */
-  tasksOf?: (messageId: string) => Promise<{ chatId: string; name: string }[]>;
+  /** The tasks started at message `messageId`: each one's chat, name and spoken name. */
+  tasksOf?: (messageId: string) => Promise<LateTask[]>;
+  /** The task whose chat is `taskChatId`, or null when there is none. */
+  taskOf?: (taskChatId: string) => Promise<LateTask | null>;
   /** Whether the chat runs a turn now, such as one still saying a report. */
   chatBusy?: () => boolean;
   /** Runs `fn` after `ms`, and returns the cancel. */
@@ -461,7 +469,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     replies++;
     const to = replyIn(lastLanguage ?? languageOf(next.text));
     reply = to;
-    const question = offerLine(next, to.language);
+    const question = offerLine(next, to.language, offered.size - 1);
     asked = { message: next, question };
     say(to, question);
     to.ended = true;
@@ -478,45 +486,59 @@ export function createConversation(deps: ConversationDeps): Conversation {
       waiting.ids.push(...message.ids);
       waiting.text = `${waiting.text}\n${message.text}`;
       waiting.name ??= message.name;
+      waiting.spokenName ??= message.spokenName;
     } else if (waiting) {
       // A newer report on the same task: the one before it is out of date.
-      offers[offers.indexOf(waiting)] = { ...message, name: message.name ?? waiting.name };
+      offers[offers.indexOf(waiting)] = {
+        ...message,
+        name: message.name ?? waiting.name,
+        spokenName: message.spokenName ?? waiting.spokenName,
+      };
     } else {
       offers.push(message);
     }
     considerOffer();
   };
 
-  // Files a message the chat got, once its task is known.
+  // Files a message the chat got, once its task is known. Messages are filed
+  // in the order they came, however long each one's task takes to find.
+  let filing = Promise.resolve();
   const file = (added: AddedMessage) => {
     if (added.turnId && ownTurns.has(added.turnId)) return;
     const message = lateMessage(added.content, added.turnId, added.id);
     if (!message) return;
-    if (!message.start || !deps.tasksOf) return place(message);
-    // A text result replies to its task's start message, and its card names
-    // the task chat: both are filed under the task chat, so one task is one offer.
-    deps.tasksOf(message.start).then(
-      (tasks) => {
-        const [task] = tasks;
-        if (tasks.length === 1 && task) {
-          message.key = `task:${task.chatId}`;
-          message.name ??= task.name;
-          message.task = true;
-        } else if (tasks.length > 1) {
-          // Several tasks started there: which one reports is not known, so
-          // the report is asked about on its own.
-          message.key = `msg:${message.ids[0] ?? message.key}`;
-          message.task = true;
-        }
-        place(message);
-      },
-      (err: unknown) => {
-        log.warn("late message's task not found", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        place(message);
-      },
-    );
+    const lookup = found(message).catch((err: unknown) => {
+      log.warn("late message's task not found", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    filing = filing.then(() => lookup).then(() => place(message));
+  };
+
+  // Finds the task a late message reports on, and how to say it. A card names
+  // its task chat. A text result replies to its task's start message, where
+  // the task is looked up: both are filed under the task chat, so one task is
+  // one offer.
+  const found = async (message: LateMessage) => {
+    if (message.taskChat) {
+      const task = await deps.taskOf?.(message.taskChat);
+      message.spokenName ??= task?.spokenName ?? null;
+      return;
+    }
+    if (!message.start || !deps.tasksOf) return;
+    const tasks = await deps.tasksOf(message.start);
+    const [task] = tasks;
+    if (tasks.length === 1 && task) {
+      message.key = `task:${task.chatId}`;
+      message.name ??= task.name;
+      message.spokenName ??= task.spokenName ?? null;
+      message.task = true;
+    } else if (tasks.length > 1) {
+      // Several tasks started there: which one reports is not known, so the
+      // report is asked about on its own.
+      message.key = `msg:${message.ids[0] ?? message.key}`;
+      message.task = true;
+    }
   };
 
   // A spoken turn was sent, or failed to be: what waited on it is sorted.

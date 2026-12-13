@@ -10,6 +10,14 @@ import type { ReplyEvent } from "./conversation.js";
 import { partsOf } from "./delivered-reply.js";
 import type { ReplyLanguage } from "./speakable.js";
 
+/** A task a late message may report on, as the conversation looks it up. */
+export interface LateTask {
+  chatId: string;
+  name: string;
+  /** How the Concierge said the task aloud when it started it, if it did. */
+  spokenName?: string | null;
+}
+
 /** A late message, as Rome offers it. */
 export interface LateMessage {
   /**
@@ -25,8 +33,12 @@ export interface LateMessage {
   ids: string[];
   /** The message it replies to, to look its task up by, while the task is not known. */
   start: string | null;
+  /** The task chat the message itself names, such as by its card. */
+  taskChat: string | null;
   /** The task's name, when the message itself carries it. */
   name: string | null;
+  /** How the task is said aloud, once its task is looked up. */
+  spokenName: string | null;
   /** Whether it reports on a task. */
   task: boolean;
   /** What reading it says and shows. */
@@ -80,7 +92,9 @@ export function lateMessage(
     turnId,
     ids: id ? [id] : [],
     start,
+    taskChat,
     name,
+    spokenName: null,
     task: Boolean(taskChat),
     events,
     text,
@@ -90,12 +104,47 @@ export function lateMessage(
 // A name read aloud stays short.
 const NAME_MAX = 24;
 
-/** What Rome asks before reading a late message. */
+// The questions that name a task by how it is said aloud, taken in turn so a
+// call with several results does not ask the same way each time. Each says
+// only that a result came, never whether the task went well.
+const SPOKEN_OFFERS: Record<ReplyLanguage, ((spoken: string) => string)[]> = {
+  zh: [
+    (spoken) => `你让我${spoken}，有结果了，要听吗？`,
+    (spoken) => `你交代的${spoken}，有消息了，要听听吗？`,
+    (spoken) => `之前说的${spoken}，结果出来了，现在听吗？`,
+  ],
+  en: [
+    (spoken) => `You asked me to ${spoken}. There's a result. Want to hear it?`,
+    (spoken) => `I have news on your request to ${spoken}. Want to hear it?`,
+    (spoken) => `Earlier you asked me to ${spoken}. The result is in. Want to hear it now?`,
+  ],
+};
+
+const plain = (text: string | null | undefined) =>
+  text?.replace(/[*_`#[\]【】<>]/g, "").trim() || null;
+
+/**
+ * What Rome asks before reading a late message: by how its task is said
+ * aloud when the Concierge wrote that, in that phrase's language, else by the
+ * task's name. `nth` counts the questions asked so far in the conversation,
+ * so the spoken questions take turns.
+ */
 export function offerLine(
-  message: Pick<LateMessage, "name" | "task">,
+  message: Pick<LateMessage, "name" | "task"> & { spokenName?: string | null },
   language: ReplyLanguage,
+  nth = 0,
 ): string {
-  const name = message.name?.replace(/[*_`#[\]【】<>]/g, "").trim();
+  // A phrase said inside a sentence ends with none of its own punctuation.
+  const spoken = plain(message.spokenName)?.replace(/[\s。．.，,！!？?；;：:]+$/u, "");
+  if (spoken) {
+    const zh = /\p{Script=Han}/u.test(spoken);
+    const offers = SPOKEN_OFFERS[zh ? "zh" : "en"];
+    // "Find a hotel" reads on as "…asked me to find a hotel".
+    const said = zh ? spoken : spoken.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
+    const offer = offers[nth % offers.length] ?? offers[0];
+    if (offer) return offer(said);
+  }
+  const name = plain(message.name);
   const short = name && name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name;
   if (language === "zh") {
     if (short) return `「${short}」有结果了，要听吗？`;

@@ -34,6 +34,7 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
 import type { AddedMessage } from "./delivered-reply.js";
+import type { LateTask } from "./late-results.js";
 import type { OverSpeechJudge } from "./over-speech.js";
 
 const log = createLogger("voice-conversation");
@@ -66,8 +67,10 @@ export interface VoiceConversationDeps {
   ): Promise<ReplyTurn>;
   /** Calls `listener` with each message added to any chat, and returns the unsubscribe. */
   watch?: (listener: (message: AddedMessage) => void) => () => void;
-  /** The tasks started at message `messageId` of `chatId`: each one's chat and name. */
-  tasksOf?: (chatId: string, messageId: string) => Promise<{ chatId: string; name: string }[]>;
+  /** The tasks started at message `messageId` of `chatId`: each one's chat, name and spoken name. */
+  tasksOf?: (chatId: string, messageId: string) => Promise<LateTask[]>;
+  /** The task whose chat is `taskChatId`, or null when there is none. */
+  taskOf?: (taskChatId: string) => Promise<LateTask | null>;
   /** Whether `chatId` runs a turn now. */
   isRunning?: (chatId: string) => boolean;
   usage?: TranscriptionUsageSink | null;
@@ -225,6 +228,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       : {}),
     tasksOf: (messageId) =>
       chatId && deps.tasksOf ? deps.tasksOf(chatId, messageId) : Promise.resolve([]),
+    taskOf: (taskChatId) => deps.taskOf?.(taskChatId) ?? Promise.resolve(null),
     chatBusy: () => Boolean(chatId && deps.isRunning?.(chatId)),
   });
 
