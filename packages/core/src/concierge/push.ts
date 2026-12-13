@@ -102,7 +102,7 @@ export interface ConciergePushDeps {
   /** `owner`'s dashboard language, or null. */
   language: (owner: ConciergeOwner) => Promise<string | null>;
   /** The app icon count each push carries. Absent, pushes carry none. */
-  badge?: Pick<ConciergeBadge, "forAlert" | "delivered">;
+  badge?: Pick<ConciergeBadge, "withCount">;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
@@ -348,16 +348,20 @@ export class ConciergePush {
     const words = said.private ? null : said.ownWords;
     const body = words ?? (await this.inLanguage(owner, FIXED_LINE));
     const recipient = recipientOf(owner);
-    // Counted as the push leaves, so it covers every message merged into it.
-    const badge = await this.deps.badge?.forAlert(owner).catch(() => undefined);
-    const outcome = await this.deps.notify.send({
+    const content = {
       body: pushBody(body),
       level,
       chatId,
       ...(recipient !== undefined ? { recipient } : {}),
-      ...(badge !== undefined ? { badge } : {}),
-    });
-    if (badge !== undefined && outcome.kind === "ok") this.deps.badge?.delivered(owner, badge);
+    };
+    // The alert carries the count of the moment it leaves, in turn with the
+    // owner's other counts; the count sent once changes settle corrects it.
+    const badge = this.deps.badge;
+    const outcome = badge
+      ? await badge.withCount(owner, (count) =>
+          this.deps.notify.send({ ...content, ...(count !== undefined ? { badge: count } : {}) }),
+        )
+      : await this.deps.notify.send(content);
     // The outcome only: the body never reaches a log.
     log.info("concierge push", {
       turnId,

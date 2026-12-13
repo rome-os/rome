@@ -55,8 +55,7 @@ describe("DesktopTraySync", () => {
         { id: "main", name: "", main: true, unread: 2 },
         { id: "topic", name: "Trip", main: false, unread: 5 },
       ],
-      // Counted on the server a moment later than the rows: one more came in.
-      unreadTotal: 8,
+      unreadTotal: 7,
     });
     render(
       <QueryClientProvider client={queryClient}>
@@ -64,12 +63,12 @@ describe("DesktopTraySync", () => {
       </QueryClientProvider>,
     );
     await waitFor(() => expect(setChats).toHaveBeenCalledTimes(1));
-    expect(setChats.mock.calls[0]?.[1]).toBe(8);
+    expect(setChats.mock.calls[0]?.[1]).toBe(7);
     await act(async () => {
       await markConciergeChatReadInCache(queryClient, "topic");
     });
     await waitFor(() => expect(setChats).toHaveBeenCalledTimes(2));
-    expect(setChats.mock.calls[1]?.[1]).toBe(3);
+    expect(setChats.mock.calls[1]?.[1]).toBe(2);
 
     // From a server before the total, nothing is made up.
     await act(async () => {

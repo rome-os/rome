@@ -6737,6 +6737,21 @@ describe("Concierge chats", () => {
     expect(restores).toHaveLength(1);
   });
 
+  it("recounts its owner's app icon count when a topic chat is archived, deleted or restored", async () => {
+    const s = setup({ startEvents: false });
+    await s.storedChats.createSession(TOPIC_CHAT, "Calendar");
+    const changed = rs.spyOn(
+      (s.service as unknown as { badge: { changed(owner: string): void } }).badge,
+      "changed",
+    );
+    await s.storedChats.archiveSession(TOPIC_CHAT);
+    await s.service.retireChat(TOPIC_CHAT, "archived");
+    await s.storedChats.unarchiveSession(TOPIC_CHAT);
+    await s.service.restoreChat(TOPIC_CHAT, false);
+    await s.service.retireChat(TOPIC_CHAT, "deleted");
+    expect(changed.mock.calls).toEqual([["guardian"], ["guardian"], ["guardian"]]);
+  });
+
   describe("ending a topic chat's follows and tasks before it is deleted", () => {
     /** "Calendar" has a task chat that runs, one that is finished, and one more that is open. */
     const withWork = async () => {

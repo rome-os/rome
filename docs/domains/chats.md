@@ -421,10 +421,12 @@ The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and
 The count on the Rome app's icon: the iPhone's home screen icon, and the Mac app's Dock icon and [tray](#tray). It says how many of the Concierge's messages wait unread for the person on that Rome.
 
 - Rome counts it, once, for every device: the unread messages of the person's [Concierge chats](#concierge-chat), each chat counted up to 100, as the chat list counts them. `GET /concierge/chats` answers it as `unreadTotal` beside the chats. No app adds counts up itself.
-- Whenever it may have changed, after a message in one of the person's Concierge chats or after they read one anywhere, Rome waits three seconds for more, counts, and pushes the count through Rome Cloud to their phones and Mac apps if it differs from the one they last got. A push for a message carries the count too. A push held back, by quiet hours or an active dashboard, still sends the count, alone, with nothing to show.
+- A push for a message carries the count of the moment it leaves, so the icon changes with it.
+- Whenever the count may have changed, after a message in one of the person's Concierge chats, after they read one anywhere, or after one is archived, restored or deleted, Rome waits three seconds for more, counts again, and pushes the count alone, with nothing to show, through Rome Cloud to their phones and Mac apps. It corrects whatever a device shows, so it goes out even when the count is the same. A message whose push was held back, by quiet hours or an active dashboard, still gets this count.
+- Rome sends a person's pushes that carry the count one at a time, each counted when its turn comes, so a count counted later never arrives before one counted earlier.
 - A device that reads a chat takes that chat's count off the last count it got at once, and the next count Rome pushes replaces it. The Mac app's dashboard takes it off the total it holds, and the iOS app off the count it last heard.
-- The Mac app shows the count of the Rome open in it, and takes the count its dashboard reads from `GET /concierge/chats` as well as the ones Rome Cloud pushes, the later of the two. The iPhone shows the last count pushed, whichever Rome it is for: iOS sets it while the app does not run.
-- The iPhone shows the number as it is. The Mac app reads 99+ from 100.
+- The Mac app shows the count of the Rome open in it, and takes the count its dashboard reads from `GET /concierge/chats` as well as the ones Rome Cloud pushes, the later of the two. The iPhone shows the last count pushed, whichever Rome it is for: iOS sets it while the app does not run, so with two Romes it shows whichever pushed last.
+- The iPhone shows the number as it is, and the total of each chat list the iOS app reads. The Mac app reads 99+ from 100.
 - Signing out of the iOS app, or turning its notifications off, clears the iPhone's count.
 - Only a hosted Rome reaches Rome Cloud. A Rome that is not hosted still gives the Mac app its count each time its dashboard reads its chats.
 

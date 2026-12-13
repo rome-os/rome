@@ -5,7 +5,7 @@ import {
   type ConciergeConnectorsResponse,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { CONCIERGE_UNREAD_CAP, ChatSettingsError } from "../../concierge/service.js";
+import { CONCIERGE_UNREAD_CAP, ChatSettingsError, unreadOfChats } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -72,8 +72,11 @@ export function conciergeRoutes(
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
     }
+    const rows = await concierge.listChatRows(owner);
+    // Counted once: the rows' counts and the total the app icons show.
+    const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
     const chats = await Promise.all(
-      (await concierge.listChatRows(owner)).map(async (chat) => {
+      rows.map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,
@@ -81,14 +84,13 @@ export function conciergeRoutes(
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
-          unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
+          unread: unread.get(chat.id) ?? 0,
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
         };
       }),
     );
-    const unreadTotal = await concierge.unreadTotal(owner);
     return c.json({ chats, unreadTotal } satisfies ConciergeChatsResponse);
   });
 

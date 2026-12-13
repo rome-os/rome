@@ -11,14 +11,15 @@ import Testing
     @Test func aReadHereTakesItsChatOffTheInstancesCount() {
         var shown: [Int] = []
         let badge = AppBadge { shown.append($0) }
-        badge.listed([chat("main", unread: 2), chat("topic", unread: 5)], total: 8)
+        badge.listed([chat("main", unread: 2), chat("topic", unread: 5)], total: 7)
+        #expect(shown == [7])
         badge.read("topic")
-        #expect(shown == [3])
-        #expect(badge.count == 3)
+        #expect(shown == [7, 2])
+        #expect(badge.count == 2)
         // Read again, or a chat with nothing unread: nothing changes.
         badge.read("topic")
         badge.read("task-chat")
-        #expect(shown == [3])
+        #expect(shown == [7, 2])
     }
 
     @Test func thePushedCountIsTheNextBase() {
@@ -27,7 +28,7 @@ import Testing
         badge.listed([chat("main", unread: 4)], total: 4)
         badge.pushed(9)
         badge.read("main")
-        #expect(shown == [5])
+        #expect(shown == [4, 5])
     }
 
     @Test func neverGoesBelowZero() {
@@ -35,7 +36,7 @@ import Testing
         let badge = AppBadge { shown.append($0) }
         badge.listed([chat("main", unread: 7)], total: 3)
         badge.read("main")
-        #expect(shown == [0])
+        #expect(shown == [3, 0])
     }
 
     @Test func leavesTheIconAloneWithoutTheInstancesCount() {
@@ -53,9 +54,9 @@ import Testing
         let badge = AppBadge { shown.append($0) }
         badge.listed([chat("main", unread: 2)], total: 2)
         badge.clear()
-        #expect(shown == [0])
+        #expect(shown == [2, 0])
         #expect(badge.count == nil)
         badge.read("main")
-        #expect(shown == [0])
+        #expect(shown == [2, 0])
     }
 }

@@ -285,9 +285,9 @@ import Testing
         badge.listed([ConciergeChat(id: "main", name: "", main: true, unread: 3)], total: 3)
         let push = PushCenter(registry: FakeRegistry(), system: FakeSystem(.on), defaults: UserDefaults(suiteName: "push-\(UUID())")!, store: .memory(), badge: badge)
         await push.setEnabled(true)
-        #expect(shown.isEmpty)
+        #expect(shown == [3])
         await push.setEnabled(false)
-        #expect(shown == [0])
+        #expect(shown == [3, 0])
         #expect(badge.count == nil)
     }
 

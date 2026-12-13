@@ -21,13 +21,14 @@ export interface ConciergeBadgeDeps {
 }
 
 /**
- * Pushes `owner`'s unread count whenever it may have changed: after a message
- * in one of their chats and after they read one. The count goes out alone,
- * with nothing to show, unless an alert just carried the same number.
+ * Sends every push that carries `owner`'s count, one at a time, each counted
+ * when its turn comes: an alert at once, with the count of that moment, and a
+ * count alone once changes settle, which corrects it. A count counted later is
+ * therefore never sent before one counted earlier.
  */
 export class ConciergeBadge {
-  /** The count each person's devices last got. */
-  private readonly sent = new Map<ConciergeOwner, number>();
+  /** Each person's sends, in the order they were asked for. */
+  private readonly queues = new Map<ConciergeOwner, Promise<unknown>>();
   /** People whose count waits out the settle time. */
   private readonly waiting = new Set<ConciergeOwner>();
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
@@ -36,44 +37,47 @@ export class ConciergeBadge {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref());
   }
 
-  /** `owner`'s count may have changed: it goes out once the settle time ends. */
+  /** `owner`'s count may have changed: it goes out alone once the settle time ends. */
   changed(owner: ConciergeOwner): void {
     if (this.waiting.has(owner)) return;
     this.waiting.add(owner);
     withoutSessionActor(() =>
       this.setTimer(() => {
         this.waiting.delete(owner);
-        void this.push(owner).catch((error: unknown) =>
-          log.warn("concierge badge failed", {
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
+        void this.withCount(owner, async (count) => {
+          if (count === undefined) return;
+          const recipient = recipientOf(owner);
+          const outcome = await this.deps.notify.send({
+            badge: count,
+            ...(recipient !== undefined ? { recipient } : {}),
+          });
+          log.info("concierge badge", {
+            recipient: recipient === undefined ? "guardian" : "visitor",
+            outcome: outcome.kind,
+          });
+        });
       }, BADGE_SETTLE_MS),
     );
   }
 
-  /** The count an alert to `owner` carries now. */
-  async forAlert(owner: ConciergeOwner): Promise<number> {
-    return await this.deps.total(owner);
-  }
-
-  /** An alert carried `count` to `owner`'s devices. */
-  delivered(owner: ConciergeOwner, count: number): void {
-    this.sent.set(owner, count);
-  }
-
-  private async push(owner: ConciergeOwner): Promise<void> {
-    const count = await this.deps.total(owner);
-    if (this.sent.get(owner) === count) return;
-    const recipient = recipientOf(owner);
-    const outcome = await this.deps.notify.send({
-      badge: count,
-      ...(recipient !== undefined ? { recipient } : {}),
+  /**
+   * Runs `send` after every earlier send to `owner` has ended, with their count
+   * taken as it starts, or undefined when counting failed. Answers what `send`
+   * answers; a failure of an earlier send holds no later one.
+   */
+  withCount<T>(owner: ConciergeOwner, send: (count: number | undefined) => Promise<T>): Promise<T> {
+    const run = (this.queues.get(owner) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => send(await this.deps.total(owner).catch(() => undefined)));
+    const queued = run.catch((error: unknown) =>
+      log.warn("concierge badge failed", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    this.queues.set(owner, queued);
+    void queued.then(() => {
+      if (this.queues.get(owner) === queued) this.queues.delete(owner);
     });
-    if (outcome.kind === "ok") this.sent.set(owner, count);
-    log.info("concierge badge", {
-      recipient: recipient === undefined ? "guardian" : "visitor",
-      outcome: outcome.kind,
-    });
+    return run;
   }
 }

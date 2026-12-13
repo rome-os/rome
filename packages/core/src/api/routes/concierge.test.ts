@@ -235,8 +235,6 @@ describe("/concierge/chats", () => {
           ...(appId ? { appId } : {}),
         };
       },
-      // The service sums each chat's count; here it answers one number.
-      unreadTotal: async () => 1,
       openAppMainChat: async (_owner: string, appId: string, name: string) => {
         const created = !openedMain.has(appId);
         openedMain.add(appId);

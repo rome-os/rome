@@ -12,9 +12,12 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 const GUARDIAN = "guardian";
 const VISITOR = "visitor:acct-v";
+const OK: SendOutcome = { kind: "ok", attempted: 1, sent: 1, failed: 0 };
 
 /** A badge on a fake clock: `fire` runs the timers that are set. */
-function badgeWith(options: { outcome?: () => SendOutcome } = {}) {
+function badgeWith(
+  options: { send?: (content: SystemNotifyContent) => Promise<SendOutcome> } = {},
+) {
   const totals = new Map<string, number>([
     [GUARDIAN, 4],
     [VISITOR, 1],
@@ -26,7 +29,7 @@ function badgeWith(options: { outcome?: () => SendOutcome } = {}) {
     notify: {
       send: async (content) => {
         sent.push(content);
-        return options.outcome?.() ?? { kind: "ok", attempted: 1, sent: 1, failed: 0 };
+        return (await options.send?.(content)) ?? OK;
       },
     },
     total: async (owner) => {
@@ -41,6 +44,15 @@ function badgeWith(options: { outcome?: () => SendOutcome } = {}) {
     await settle();
   };
   return { badge, sent, counted, totals, timers, fire };
+}
+
+/** A promise and the function that settles it. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 describe("ConciergeBadge", () => {
@@ -71,37 +83,69 @@ describe("ConciergeBadge", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("sends nothing when the count is the one last sent, by itself or an alert", async () => {
-    const { badge, sent, totals, fire } = badgeWith();
+  it("sends the count again after each change, even when it is the same", async () => {
+    const { badge, sent, fire } = badgeWith();
     badge.changed(GUARDIAN);
     await fire();
-    badge.changed(GUARDIAN);
-    await fire();
-    expect(sent).toHaveLength(1);
-    totals.set(GUARDIAN, 6);
-    badge.delivered(GUARDIAN, 6);
-    badge.changed(GUARDIAN);
-    await fire();
-    expect(sent).toHaveLength(1);
-    totals.set(GUARDIAN, 0);
-    badge.changed(GUARDIAN);
-    await fire();
-    expect(sent.map((content) => content.badge)).toEqual([4, 0]);
-  });
-
-  it("sends the count again after Rome Cloud did not take it", async () => {
-    let outcome: SendOutcome = { kind: "outcome_unknown" };
-    const { badge, sent, fire } = badgeWith({ outcome: () => outcome });
-    badge.changed(GUARDIAN);
-    await fire();
-    outcome = { kind: "ok", attempted: 1, sent: 1, failed: 0 };
     badge.changed(GUARDIAN);
     await fire();
     expect(sent.map((content) => content.badge)).toEqual([4, 4]);
   });
 
-  it("counts for an alert as the alert asks", async () => {
-    const { badge } = badgeWith();
-    expect(await badge.forAlert(VISITOR)).toBe(1);
+  it("sends one push of a person at a time, each counted when its turn comes", async () => {
+    const slow = deferred<SendOutcome>();
+    const { badge, sent, totals, fire } = badgeWith();
+    totals.set(GUARDIAN, 5);
+    // An alert leaves with 5, and Rome Cloud is slow to take it.
+    const alert = badge.withCount(GUARDIAN, async (count) => {
+      sent.push({ body: "hi", badge: count });
+      return await slow.promise;
+    });
+    await settle();
+    // Read meanwhile: the count drops to 0, and its correction waits for the alert.
+    totals.set(GUARDIAN, 0);
+    badge.changed(GUARDIAN);
+    await fire();
+    expect(sent.map((content) => content.badge)).toEqual([5]);
+    slow.resolve(OK);
+    await alert;
+    await settle();
+    expect(sent.map((content) => content.badge)).toEqual([5, 0]);
+  });
+
+  it("goes on after a send that failed", async () => {
+    let fail = true;
+    const { badge, sent, fire } = badgeWith({
+      send: async () => {
+        if (fail) throw new Error("network");
+        return OK;
+      },
+    });
+    badge.changed(GUARDIAN);
+    await fire();
+    fail = false;
+    badge.changed(GUARDIAN);
+    await fire();
+    expect(sent.map((content) => content.badge)).toEqual([4, 4]);
+  });
+
+  it("hands an alert no count when counting fails, and sends no count alone", async () => {
+    const sent: SystemNotifyContent[] = [];
+    const failing = new ConciergeBadge({
+      notify: {
+        send: async (content) => {
+          sent.push(content);
+          return OK;
+        },
+      },
+      total: async () => {
+        throw new Error("db");
+      },
+      setTimer: (fn) => fn(),
+    });
+    expect(await failing.withCount(GUARDIAN, async (count) => count)).toBeUndefined();
+    failing.changed(GUARDIAN);
+    await settle();
+    expect(sent).toEqual([]);
   });
 });
