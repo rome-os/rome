@@ -188,6 +188,46 @@ describe("AgentLoader", () => {
       expect(main.allowedSubagents).toContain("core:test-explore");
     });
 
+    it("starts a core agent's prompt with the prompt of the core agent it names", async () => {
+      const root = await mkdtemp(join(tmpdir(), "rome-core-prompt-of-"));
+      const agentYaml = (name: string, prompt: string, promptOf?: string) =>
+        [
+          `name: ${name}`,
+          "description: Prompt fixture.",
+          "tier: small",
+          "permissionMode: bypassPermissions",
+          "tools: []",
+          ...(promptOf ? [`promptOf: ${promptOf}`] : []),
+          `systemPromptPrefix: ${prompt}`,
+          "",
+        ].join("\n");
+      await writeFile(join(root, "host.yaml"), agentYaml("host", "Host rules."), "utf-8");
+      await writeFile(
+        join(root, "guest.yaml"),
+        agentYaml("guest", "Guest rules.", "core:host"),
+        "utf-8",
+      );
+      await writeFile(
+        join(root, "stray.yaml"),
+        agentYaml("stray", "Stray rules.", "core:absent"),
+        "utf-8",
+      );
+      try {
+        await loader.loadAll(root);
+        const agents = byId(loader);
+        expect(agents.get("core:guest")!.definition.systemPromptPrefix).toBe(
+          "Host rules.\n\nGuest rules.",
+        );
+        expect(agents.get("core:host")!.definition.systemPromptPrefix).toBe("Host rules.");
+        expect(agents.has("core:stray")).toBe(false);
+        expect(loader.getRegistryLoadFailures().map((failure) => failure.publicName)).toEqual([
+          "stray",
+        ]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
     it("loads a core agent without a subagent that is not in the catalog", async () => {
       const root = await mkdtemp(join(tmpdir(), "rome-core-subagents-"));
       const agentYaml = (name: string, subagents: string[]) =>

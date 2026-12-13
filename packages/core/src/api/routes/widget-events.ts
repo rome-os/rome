@@ -1,5 +1,5 @@
 import { isWidgetAppPath } from "@rome-os/app-runtime";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { currentChatOwner, currentSessionActor, memberEmail } from "../../access/session-actor.js";
 import type { WebChatRepository } from "../../webchat/repository.js";
 import { privateOwnerOf } from "../../webchat/privacy.js";
@@ -277,6 +277,11 @@ export interface WidgetEventDeps {
   /** Starts a connection's setup: the operation behind the Connections page's
    *  Connect. Absent, the connect card's Connect starts none and says so. */
   startSetup?: (request: SetupStartRequest) => Promise<SetupStartOutcome>;
+  /**
+   * Admits a visitor to app `appId`'s visitor chat (api/routes/visitor-chat.ts),
+   * answering the chat, or the refusal to send. Absent, a visitor answers no card.
+   */
+  admitVisitor?: (appId: string) => Promise<{ chatId: string } | Response>;
 }
 
 /**
@@ -295,8 +300,23 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
   /** The cards whose answer is on its way to their chat. */
   const answering = new Set<string>();
 
-  app.post("/chat/widgets/:id/events", async (c) => {
-    const widgetId = c.req.param("id");
+  // A visitor answers the agent's question cards in their visitor chat, and
+  // no other widget: an app's own cards show them their text.
+  app.post("/visitor-chat/:appId/widgets/:id/events", async (c) => {
+    if (!deps.admitVisitor) return c.json({ error: "No widget with this id" }, 404);
+    const appId = c.req.param("appId");
+    const admitted = await deps.admitVisitor(appId);
+    if (admitted instanceof Response) return admitted;
+    return handleEvent(c, c.req.param("id"), { appId, chatId: admitted.chatId });
+  });
+
+  app.post("/chat/widgets/:id/events", (c) => handleEvent(c, c.req.param("id")));
+
+  async function handleEvent(
+    c: Context,
+    widgetId: string,
+    visitor?: { appId: string; chatId: string },
+  ): Promise<Response> {
     const body = (await c.req.json().catch(() => null)) as {
       name?: unknown;
       context?: unknown;
@@ -309,7 +329,12 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     const message = await deps.webchatRepo.widgetMessage(widgetId);
     if (!message) return c.json({ error: "No widget with this id" }, 404);
     const widget = readWidget(message.chatId, message.content);
-    if (!widget) return c.json({ error: "No widget with this id" }, 404);
+    if (!widget || (visitor && message.chatId !== visitor.chatId)) {
+      return c.json({ error: "No widget with this id" }, 404);
+    }
+    if (visitor && (widget.appId !== "core" || widget.componentId !== "question-card")) {
+      return c.json({ error: "This widget takes no event here" }, 400);
+    }
     // A share-location card stays its chat's owner's: the position it takes is
     // read as theirs, and a client may answer it without being asked.
     if (widget.componentId === LOCATION_CARD_ID) {
@@ -343,6 +368,10 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
           : null) ?? (await deps.webchatRepo.askingDeviceOf(message.chatId));
       if (deviceId) headers.set(ASKING_DEVICE_HEADER, deviceId);
     }
+    // A visitor's answer goes in through the visitor chat's own door.
+    const turnsPath = visitor
+      ? `/api/visitor-chat/${encodeURIComponent(visitor.appId)}/turns`
+      : `/api/chat/sessions/${encodeURIComponent(widget.chatId)}/turns`;
     const to = (path: string, json: unknown) =>
       deps.forward(
         new Request(new URL(path, c.req.url), {
@@ -393,7 +422,9 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
         },
       });
       if (reply instanceof Response) return reply;
-      if ("answer" in reply) return answer(to, widget, widgetId, reply.answer, body?.turn);
+      if ("answer" in reply) {
+        return answer(to, turnsPath, widget, widgetId, reply.answer, body?.turn);
+      }
       if ("open" in reply) {
         const open = vetLink(reply.open, origin);
         return c.json(open ? { open } : {});
@@ -421,6 +452,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
       const declined = isObject(said.answer) && said.answer.dismissed === true;
       return answer(
         to,
+        turnsPath,
         widget,
         widgetId,
         { ...(declined ? { dismissed: true } : {}), from: widget.appId, value: said.answer },
@@ -432,7 +464,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     // The origin the guardian reached Rome at, which a relative link joins.
     const open = vetLink(said?.open, getExternalRequestOrigin(c.req.raw).origin);
     return c.json(open ? { open } : {});
-  });
+  }
 
   /** Whether the card in message `widgetId` is still the open one for its
    *  tool-use id: no answer has followed it. */
@@ -465,6 +497,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
    */
   async function answer(
     to: (path: string, json: unknown) => Response | Promise<Response>,
+    turnsPath: string,
     widget: StoredWidget,
     widgetId: string,
     output: unknown,
@@ -479,7 +512,7 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
     const turn = isObject(turnFields) ? turnFields : {};
     let res: Response;
     try {
-      res = await to(`/api/chat/sessions/${encodeURIComponent(widget.chatId)}/turns`, {
+      res = await to(turnsPath, {
         ...turn,
         // The message names the card pressed: a later card in the chat can
         // reuse its tool-use id.

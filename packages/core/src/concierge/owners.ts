@@ -13,7 +13,8 @@ export function recipientOf(owner: ConciergeOwner): string | undefined {
 
 /** An owner as their Concierge's turns name them. */
 export interface OwnerProfile {
-  role: "guardian" | "visitor";
+  /** `visitor` is a member; `app-visitor` a visitor of one shared app, in their visitor chat. */
+  role: "guardian" | "visitor" | "app-visitor";
   name?: string;
   email?: string;
 }

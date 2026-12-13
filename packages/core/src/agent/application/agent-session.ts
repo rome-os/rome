@@ -1132,11 +1132,7 @@ function sessionSetupOf(
   // falls back to relaying its `promptText` as prose; see `actionToolOutput`.
   // The answer feeds the cached system prompt, so the opener states it for
   // the session's life.
-  // An agent of one app's visitors draws no card: its chat shows only replies.
-  const widgets = widgetDrawingFor({
-    placeDrawsCards: init.drawsCards === true && !policy.appOnly,
-    isSubagent,
-  });
+  const widgets = widgetDrawingFor({ placeDrawsCards: init.drawsCards === true, isSubagent });
   const allowList = config.actions ?? [];
   const subagents = subagentsOf(deps.agentLoader, config);
   let externalMcpServers: Record<string, McpServerConfig> | undefined;
@@ -1170,6 +1166,9 @@ function sessionSetupOf(
       // plain-text forms. Otherwise the tool result claims a card was shown
       // while nothing mounted and the fork dead-ends.
       widgetsShow: showsWidgets(widgets, session.hasSpeaker),
+      // An app's own interactive card answers through routes its visitors
+      // cannot reach yet, so it shows them its text.
+      ...(policy.appOnly ? { actionWidgetsShow: false } : {}),
       log: deps.log,
       defer: session.defers ? deferTool : undefined,
       sessionTools: session.sessionTools,
@@ -1389,18 +1388,25 @@ async function storeContextSuccessor(
 }
 
 /**
+ * The session tools of an agent of one app's visitors: it talks and shows
+ * cards as the Concierge does. Every other one starts work, connects the
+ * guardian's accounts, follows, reads where the guardian is, or asks of
+ * the guardian's chats.
+ */
+const APP_ONLY_SESSION_TOOLS: ReadonlySet<string> = new Set(["say", "react", "show_card"]);
+
+/**
  * Where an agent's session tools come from: an agent that hands its work to
  * other chats proposes no routine, so its sessions carry no `propose_routine`.
- * An agent of one app's visitors carries none: they would connect the
- * guardian's accounts, ask where the guardian is, or draw cards it cannot.
+ * An agent of one app's visitors carries only {@link APP_ONLY_SESSION_TOOLS}.
  */
 function sessionToolsOf(
   deps: ManagerDeps,
   policy: Pick<AgentPolicy, "delegatesWork" | "appOnly">,
 ): SessionTools["forTurn"] {
   return async (turn, hasSpeaker) => {
-    if (policy.appOnly) return [];
     const tools = await deps.sessionTools.forTurn(turn, hasSpeaker);
+    if (policy.appOnly) return tools.filter((tool) => APP_ONLY_SESSION_TOOLS.has(tool.name));
     return policy.delegatesWork
       ? tools.filter((tool) => tool.name !== ROUTINE_PROPOSAL_TOOL)
       : tools;

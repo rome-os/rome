@@ -3764,12 +3764,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   });
 
-  app.get("/chat/sessions/:id/events", async (c) => {
-    const sessionId = c.req.param("id");
-    const lookup = await getStoredWebchatSession(c, sessionId);
-    if ("response" in lookup) return lookup.response;
-
-    return streamSSE(c, async (sse) => {
+  /** A chat's live events, as `shown` passes them (null holds one back). */
+  const sessionEventsStream = (
+    c: Context,
+    sessionId: string,
+    shown: (event: string, data: unknown) => unknown = (_event, data) => data,
+  ) =>
+    streamSSE(c, async (sse) => {
       let close!: () => void;
       let finished = false;
       const closed = new Promise<void>((resolve) => {
@@ -3790,8 +3791,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         });
       };
 
+      // A first frame at once: a proxy that holds a response until its first
+      // bytes would otherwise hold the stream open, unannounced, until the
+      // first event or keepalive.
+      write({ event: "keepalive", data: "" });
       unsubscribe = subscribeSessionEvents(sessionId, (event, data) => {
-        write({ event, data: JSON.stringify(data) });
+        const sent = shown(event, data);
+        if (sent !== null) write({ event, data: JSON.stringify(sent) });
       });
       heartbeat = setInterval(() => {
         write({ event: "keepalive", data: "" });
@@ -3799,6 +3805,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       sse.onAbort(finish);
       await closed;
     });
+
+  app.get("/chat/sessions/:id/events", async (c) => {
+    const sessionId = c.req.param("id");
+    const lookup = await getStoredWebchatSession(c, sessionId);
+    if ("response" in lookup) return lookup.response;
+
+    return sessionEventsStream(c, sessionId);
   });
 
   app.get("/chat/messages/:id/content", async (c) => {
@@ -4750,12 +4763,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const conciergeChat = isConciergeChat(session)
       ? await deps.concierge?.conciergeChat(sessionId)
       : null;
-    // A visitor chat is about its app as an app chat is
-    // (docs/domains/chats.md#visitor-chat).
-    const visitorApp = isVisitorChat(session) ? (session.appId ?? undefined) : undefined;
     // An app chat's workspace names only the page of its app open beside it,
     // which its `<app_context>` links; it opens no `<workspace_context>`.
-    const appChatId = conciergeChat?.appId ?? visitorApp;
+    const appChatId = conciergeChat?.appId;
     const appPage = appChatId
       ? (body.workspace?.apps ?? [])
           .filter((app) => app?.appId === appChatId && typeof app.url === "string")
@@ -4778,12 +4788,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       conciergeChat && deps.concierge
         ? await deps.concierge.turnHeader(conciergeChat, appPage)
         : null;
-    const visitorHeader =
-      visitorApp && deps.concierge
-        ? await deps.concierge.appContext(sessionId, visitorApp, appPage, { visitor: true })
-        : null;
-    const header = conciergeHeader ?? visitorHeader;
-    let promptText = header ? `${header}\n\n${contextPrompt}` : contextPrompt;
+    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
@@ -4795,7 +4800,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let displayName = "Guardian";
     let channelUserId = "guardian";
     const guardian = await deps.guardianPerson();
-    if (visitorApp && session.ownerKey) {
+    if (isVisitorChat(session) && session.ownerKey) {
       // A visitor chat speaks for its visitor, whom Rome keeps no person for.
       displayName = "Visitor";
       channelUserId = session.ownerKey;
@@ -6189,6 +6194,33 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     "stream_error",
     "keepalive",
   ]);
+  // What a visitor sees of a message: its words, cards and marks, never the
+  // trace or the sender records behind it. Only people's and the agent's.
+  const visitorMessage = (message: Record<string, unknown>) => {
+    if (message.role !== "user" && message.role !== "assistant") return null;
+    const { id, sessionId, turnId, role, content, createdAt, reaction, status, chatThreadId } =
+      message;
+    return {
+      id,
+      sessionId,
+      turnId,
+      role,
+      content,
+      createdAt,
+      ...(reaction !== undefined ? { reaction } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(chatThreadId !== undefined ? { chatThreadId } : {}),
+    };
+  };
+  // The live events a visitor's page follows, each as it shows them.
+  const VISITOR_CHAT_EVENTS: ReadonlySet<string> = new Set([
+    "message_insert",
+    "message_writing",
+    "message_reaction",
+    "message_status",
+    "chat_card_settled",
+    "session_running",
+  ]);
   const creatingVisitorChats = new Map<string, Promise<void>>();
   const createVisitorChat = async (admitted: {
     owner: string;
@@ -6229,18 +6261,18 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         await creating;
       },
       async messages(chatId) {
-        const rows = await deps.webchatRepo.getMessages(chatId);
-        return rows
-          .filter((row) => row.role === "user" || row.role === "assistant")
-          .map((row) => ({
-            id: row.id,
-            sessionId: row.sessionId,
-            turnId: row.turnId,
-            role: row.role,
-            content: row.content,
-            createdAt: row.createdAt.toISOString(),
-          }));
+        const rows = await enrichStoredMessages(chatId, await deps.webchatRepo.getMessages(chatId));
+        return rows.flatMap(
+          (row) => visitorMessage(row as unknown as Record<string, unknown>) ?? [],
+        );
       },
+      events: (c, chatId) =>
+        sessionEventsStream(c, chatId, (event, data) => {
+          if (!VISITOR_CHAT_EVENTS.has(event)) return null;
+          return event === "message_insert"
+            ? visitorMessage(data as Record<string, unknown>)
+            : data;
+        }),
       turns: (chatId) =>
         sessionTurns(chatId).map((turn) => ({ turnId: turn.turnId, status: turn.status })),
       send: (chatId, body) => handleChatSend(chatId, body as SendBody),

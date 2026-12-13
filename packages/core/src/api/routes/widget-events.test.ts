@@ -1044,3 +1044,70 @@ describe("an event on the share-location card core owns", () => {
     expect(turns).toHaveLength(1);
   });
 });
+
+describe("a visitor's event on a card of their visitor chat", () => {
+  const rows: Record<string, Row> = {
+    q: { chatId: "app-visitor-1", content: [question] },
+    elsewhere: { chatId: "app-visitor-2", content: [question] },
+    meal: { chatId: "app-visitor-1", content: [mealWidget("m1", "meals", "/pick")] },
+  };
+  const forwarded: { url: string; body: unknown }[] = [];
+  const app = widgetEventRoutes({
+    webchatRepo: {
+      askingDeviceOf: async () => null,
+      widgetMessage: async (id) =>
+        rows[id] ? { chatId: rows[id].chatId, content: JSON.stringify(rows[id].content) } : null,
+      getMessages: (async (chatId: string) =>
+        Object.entries(rows)
+          .filter(([, row]) => row.chatId === chatId)
+          .map(([id, row]) => ({
+            id,
+            role: "assistant",
+            content: JSON.stringify(row.content),
+          }))) as never,
+      getSession: (async (id: string) => ({ id, agentName: null, ownerKey: null })) as never,
+    },
+    admitVisitor: async (appId) =>
+      appId === "notes"
+        ? { chatId: "app-visitor-1" }
+        : Response.json({ error: "Forbidden" }, { status: 403 }),
+    forward: async (request) => {
+      forwarded.push({ url: new URL(request.url).pathname, body: await request.json() });
+      return Response.json({ ok: true });
+    },
+  });
+  const fire = (appId: string, widgetId: string, body: unknown) =>
+    app.request(`/visitor-chat/${appId}/widgets/${widgetId}/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify(body),
+    });
+
+  it("answers the agent's question card through the visitor chat's own door", async () => {
+    const res = await fire("notes", "q", { name: "rome:answer", context: { answers: [] } });
+    expect(res.status).toBe(200);
+    expect(forwarded).toEqual([
+      {
+        url: "/api/visitor-chat/notes/turns",
+        body: {
+          parts: [
+            {
+              type: "interaction_result",
+              toolUseId: "q1",
+              messageId: "q",
+              output: { answers: [] },
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("refuses a card of another chat, an app's card, and a visitor not admitted", async () => {
+    forwarded.length = 0;
+    expect((await fire("notes", "elsewhere", { name: "rome:answer" })).status).toBe(404);
+    expect((await fire("notes", "meal", { name: "/pick" })).status).toBe(400);
+    expect((await fire("other", "q", { name: "rome:answer" })).status).toBe(403);
+    expect(forwarded).toEqual([]);
+  });
+});

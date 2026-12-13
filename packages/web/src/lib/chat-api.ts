@@ -661,8 +661,9 @@ export interface WidgetEventOutcome {
 export async function postWidgetEvent(
   widgetId: string,
   body: { name: string; context?: unknown; turn?: Record<string, unknown> },
+  path: (widgetId: string) => string = widgetEventPath,
 ): Promise<WidgetEventOutcome> {
-  const res = await fetch(widgetEventPath(widgetId), {
+  const res = await fetch(path(widgetId), {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json" },

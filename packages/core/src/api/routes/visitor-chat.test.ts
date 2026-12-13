@@ -110,6 +110,7 @@ describe("visitor chat", () => {
         ensureChat: rs.fn(async () => {}),
         messages: rs.fn(async () => []),
         turns: rs.fn(() => []),
+        events: rs.fn((c) => c.json({ events: true })),
         send: rs.fn(async () => ({ status: 200 as const, body: { turnId: "t1" } })),
         turnIn: rs.fn(async (chat: string, turnId: string) => chat === chatId() && turnId === "t1"),
         stream: rs.fn((c) => c.json({ streaming: true })),
@@ -153,6 +154,36 @@ describe("visitor chat", () => {
         body: JSON.stringify({ text: " " }),
       });
       expect(empty.status).toBe(400);
+    });
+
+    it("sends the visitor's answer to a card, and nothing else with it", async () => {
+      const answer = {
+        type: "interaction_result",
+        toolUseId: "q1",
+        messageId: "m1",
+        output: { answers: [] },
+      };
+      const res = await request(ADA, "/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parts: [answer], inputId: "00000000-0000-4000-8000-000000000001" }),
+      });
+      expect(res.status).toBe(200);
+      expect(runtime.send).toHaveBeenCalledWith(chatId(), {
+        parts: [answer],
+        inputId: "00000000-0000-4000-8000-000000000001",
+      });
+      const twoParts = await request(ADA, "/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parts: [answer, { type: "text", content: "x" }] }),
+      });
+      expect(twoParts.status).toBe(400);
+    });
+
+    it("follows the visitor's own chat's live events", async () => {
+      expect((await request(ADA, "/events")).status).toBe(200);
+      expect(runtime.events).toHaveBeenCalledWith(expect.anything(), chatId());
     });
 
     it("follows and stops only a turn of the visitor's own chat", async () => {

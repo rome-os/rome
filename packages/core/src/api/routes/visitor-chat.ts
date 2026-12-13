@@ -88,10 +88,12 @@ export interface VisitorChatRuntime {
   messages(chatId: string): Promise<unknown[]>;
   /** The chat's turns that have not ended. */
   turns(chatId: string): unknown[];
+  /** The chat's live events a visitor follows: its messages as they are said, typing, reactions. */
+  events(c: Context, chatId: string): Response | Promise<Response>;
   /** Sends the visitor's text into the chat, as the composer sends it. */
   send(
     chatId: string,
-    body: { text: string; inputId?: string; workspace?: unknown },
+    body: { text?: string; parts?: unknown[]; inputId?: string; workspace?: unknown },
   ): Promise<VisitorRouteAnswer>;
   /** Whether turn `turnId` runs in chat `chatId`. */
   turnIn(chatId: string, turnId: string): Promise<boolean>;
@@ -101,9 +103,21 @@ export interface VisitorChatRuntime {
   stop(turnId: string): Promise<VisitorRouteAnswer>;
 }
 
-function appIdParam(c: Context): string | null {
+/** The one `interaction_result` part an answer to a card is, or null for anything else. */
+function cardAnswerOf(parts: unknown): Record<string, unknown> | null {
+  if (!Array.isArray(parts) || parts.length !== 1) return null;
+  const [part] = parts as unknown[];
+  if (!part || typeof part !== "object") return null;
+  const { type, toolUseId, messageId, output } = part as Record<string, unknown>;
+  if (type !== "interaction_result" || typeof toolUseId !== "string") return null;
+  if (!output || typeof output !== "object" || Array.isArray(output)) return null;
+  // The card pressed, which a widget's answer names.
+  return { type, toolUseId, ...(typeof messageId === "string" ? { messageId } : {}), output };
+}
+
+function appIdOf(segment: string): string | null {
   try {
-    return decodeAppIdPathSegment(c.req.param("appId") ?? "");
+    return decodeAppIdPathSegment(segment);
   } catch (err) {
     if (err instanceof InvalidAppApiPathError) return null;
     throw err;
@@ -111,9 +125,21 @@ function appIdParam(c: Context): string | null {
 }
 
 /**
+ * {@link admitVisitor} to the app a path segment names. An id no app can have
+ * is an app shared with no one: whoever asks is refused as for any app not
+ * shared with them, never told the id is bad.
+ */
+export function admitVisitorAt(
+  deps: Pick<ApiDeps, "db" | "dashboardAccessState" | "appCatalog">,
+  segment: string,
+): Promise<VisitorAdmission> {
+  return admitVisitor(deps, appIdOf(segment) ?? "");
+}
+
+/**
  * `/visitor-chat/:appId/...`: open the chat, read its messages and running
- * turns, send, follow a reply, and stop it. Every other chat route stays
- * closed to a visitor.
+ * turns, follow its live events, send text or a card's answer, follow a
+ * reply, and stop it. Every other chat route stays closed to a visitor.
  */
 export function visitorChatRoutes(
   deps: Pick<ApiDeps, "db" | "dashboardAccessState" | "appCatalog">,
@@ -122,9 +148,7 @@ export function visitorChatRoutes(
   const app = new Hono<{ Variables: { visitorChat: Extract<VisitorAdmission, { ok: true }> } }>();
 
   app.use("/visitor-chat/:appId/*", async (c, next) => {
-    // An id no app can have is an app shared with no one: whoever asks is
-    // refused as for any app not shared with them, never told the id is bad.
-    const admitted = await admitVisitor(deps, appIdParam(c) ?? "");
+    const admitted = await admitVisitorAt(deps, c.req.param("appId") ?? "");
     if (!admitted.ok) return c.json({ error: admitted.error }, admitted.status);
     c.set("visitorChat", admitted);
     await next();
@@ -141,19 +165,29 @@ export function visitorChatRoutes(
     return c.json({ messages: await runtime.messages(chatId), turns: runtime.turns(chatId) });
   });
 
+  app.get("/visitor-chat/:appId/events", async (c) => {
+    const admitted = c.get("visitorChat");
+    await runtime.ensureChat(admitted);
+    return runtime.events(c, admitted.chatId);
+  });
+
   app.post("/visitor-chat/:appId/turns", async (c) => {
     const admitted = c.get("visitorChat");
     const body = (await c.req.json().catch(() => null)) as {
       text?: unknown;
+      parts?: unknown;
       inputId?: unknown;
       workspace?: unknown;
     } | null;
-    // Text only: no files, cards, skills, replies or model picks.
+    // Text, or the answer to one of the chat's cards: no files, skills,
+    // replies or model picks.
     const text = typeof body?.text === "string" ? body.text : "";
-    if (!text.trim()) return c.json({ error: "text is required" }, 400);
+    const answer = cardAnswerOf(body?.parts);
+    if (!text.trim() && !answer)
+      return c.json({ error: "text or a card's answer is required" }, 400);
     await runtime.ensureChat(admitted);
     const sent = await runtime.send(admitted.chatId, {
-      text,
+      ...(answer ? { parts: [answer] } : { text }),
       ...(typeof body?.inputId === "string" ? { inputId: body.inputId } : {}),
       ...(body?.workspace !== undefined ? { workspace: body.workspace } : {}),
     });

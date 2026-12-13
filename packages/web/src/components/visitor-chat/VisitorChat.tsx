@@ -16,7 +16,7 @@ import { MessageList, type BlockActions } from "@/components/chat/MessageList";
 import { ConciergeComposer } from "@/components/chat/composer/ConciergeComposer";
 import { PublicTaskChatContext } from "@/components/chat/entries/TaskChatCard";
 import {
-  READ_ONLY_WIDGET_HOST,
+  type WidgetHost,
   WidgetHostContext,
 } from "@/components/chat/entries/widget-ui/turn-fields";
 import { MessageActionsProvider } from "@/components/chat/message-actions";
@@ -32,6 +32,7 @@ import type { ChatMessage } from "@/lib/chat-types";
 import { randomUUID } from "@/lib/random-uuid";
 import { cn } from "@/lib/utils";
 import { beginVisitorLogin } from "@/lib/visitor-login";
+import { visitorWidgetEventPath } from "@/lib/visitor-chat-api";
 import { useVisitorChat } from "./use-visitor-chat";
 
 const NO_OP = () => {};
@@ -100,23 +101,31 @@ function VisitorChatColumn({
   const chat = useVisitorChat(appId, signedIn);
   const identity = useMemo<AgentIdentity>(() => ({ name: appName, iconUrl }), [appName, iconUrl]);
   const mainSessionId = chat.chatId ?? "";
-  const rows = useMemo(() => {
+  const view = useMemo(() => {
     const bySession = new Map<string, ChatMessage[]>([[mainSessionId, chat.messages ?? []]]);
-    const view = buildChatView(bySession, mainSessionId, identity);
-    return buildRows(view.displayMessages, view.identityBySession, identity, {
-      runningTurnId: chat.runningTurnId,
-      isStreaming: chat.runningTurnId !== null,
-    });
-  }, [chat.messages, chat.runningTurnId, mainSessionId, identity]);
-  // Cards an action answers with show as their text, and do nothing.
+    return buildChatView(bySession, mainSessionId, identity);
+  }, [chat.messages, mainSessionId, identity]);
+  const rows = useMemo(
+    () =>
+      buildRows(view.displayMessages, view.identityBySession, identity, {
+        runningTurnId: chat.runningTurnId,
+        isStreaming: chat.runningTurnId !== null,
+      }),
+    [view, chat.runningTurnId, identity],
+  );
+  // The agent's question cards take the visitor's answer, as in a member's
+  // chat. An app's own cards show as their text, so none asks for more.
+  const { answer } = chat;
   const actions = useMemo<BlockActions>(
     () => ({
       onApprovalResolved: NO_OP,
-      onSubmitAppComponent: NO_OP,
-      onDismissAppComponent: NO_OP,
-      interactionResults: new Map(),
+      onSubmitAppComponent: (_sessionId, toolUseId, output) =>
+        answer(toolUseId, output, window.location.pathname),
+      onDismissAppComponent: (_sessionId, toolUseId) =>
+        answer(toolUseId, { dismissed: true }, window.location.pathname),
+      interactionResults: view.interactionResults,
     }),
-    [],
+    [answer, view.interactionResults],
   );
   // Nothing shows until the chat is read, so a chat with messages never
   // flashes its blank page first.
@@ -213,14 +222,18 @@ function VisitorChatColumn({
               live={{
                 isStreaming: chat.runningTurnId !== null,
                 runningTurnId: chat.runningTurnId,
-                writing: chat.runningTurnId
-                  ? {
-                      sessionId: mainSessionId,
-                      turnId: chat.runningTurnId,
-                      mode: "exact",
-                      writing: true,
-                    }
-                  : null,
+                // The dots follow the server's `message_writing`, and show
+                // while a turn runs until its first one arrives.
+                writing:
+                  chat.writing ??
+                  (chat.runningTurnId
+                    ? {
+                        sessionId: mainSessionId,
+                        turnId: chat.runningTurnId,
+                        mode: "exact",
+                        writing: true,
+                      }
+                    : null),
                 snapshot: null,
                 textStore: EMPTY_LIVE_TEXT,
                 identity,
@@ -277,6 +290,15 @@ export function VisitorChatPage({
   chatButton: ReactNode;
 }) {
   const { t } = useTranslation(["apps", "common"]);
+  // The agent's question cards answer through the visitor chat's own door,
+  // with the page of the app the visitor has open, as a message they send does.
+  const widgetHost = useMemo<WidgetHost>(
+    () => ({
+      turnFields: () => ({ workspace: { apps: [{ appId, url: window.location.pathname }] } }),
+      eventPath: visitorWidgetEventPath(appId),
+    }),
+    [appId],
+  );
   const [paneOpen, setPaneOpen] = useState(
     () => typeof window === "undefined" || window.matchMedia("(min-width: 768px)").matches,
   );
@@ -284,7 +306,7 @@ export function VisitorChatPage({
     <TooltipProvider delayDuration={150}>
       <PublicTaskChatContext.Provider value>
         <MessageActionsProvider value={false}>
-          <WidgetHostContext.Provider value={READ_ONLY_WIDGET_HOST}>
+          <WidgetHostContext.Provider value={widgetHost}>
             <main
               className={cn(
                 "bg-app-canvas",
