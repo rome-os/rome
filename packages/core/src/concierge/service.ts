@@ -252,6 +252,8 @@ export interface TaskChats {
       projectPath?: string;
       /** The chat's model, whatever the dashboard's model selector says. */
       model?: ModelSelectionId;
+      /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
+      modelBy?: "auto" | "owner";
       /** The effort its messages run at when they name none. */
       reasoningEffort?: "low" | "high";
       /** A folder on a device to work in, instead of a project. */
