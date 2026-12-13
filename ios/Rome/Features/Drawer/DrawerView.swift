@@ -124,8 +124,9 @@ struct DrawerView: View {
             .buttonStyle(PressScaleStyle(scale: 0.98))
 
             VStack(spacing: 2) {
+                // The main chat's mark, the web's Main chat row's.
                 DrawerItem(title: "Chat", selected: section == .chat, action: { onSection(.chat) }) {
-                    Image(systemName: "bubble.left")
+                    Image(systemName: "house")
                 }
                 // A dashboard admin has the whole dashboard, Apps and New app included.
                 DrawerItem(title: "Apps", selected: section == .apps, action: { onSection(.apps) }) {
@@ -565,8 +566,9 @@ private struct SidewaysDragCatcher: UIViewRepresentable {
     }
 }
 
-/// The pin on a pinned app chat's icon: the app's icon stays, and the pin
-/// sits on its top right corner, ringed in the row's fill.
+/// The pin on a pinned app chat's icon: the app's icon stays, and a filled
+/// pin sits on its top right corner, on a disc in the row's fill that keeps
+/// it apart from the icon.
 private struct PinCorner: View {
     let selected: Bool
 
@@ -574,11 +576,9 @@ private struct PinCorner: View {
         Image(systemName: "pin.fill")
             .romeFont(7, .semibold)
             .foregroundStyle(Palette.sub)
-            .frame(width: 13, height: 13)
-            .background(Palette.elevated, in: Circle())
-            .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
-            .padding(1.5)
+            .frame(width: 12, height: 12)
             .background(selected ? Palette.elevated : Palette.drawer, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
