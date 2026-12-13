@@ -29,6 +29,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EMPTY_LIVE_TEXT } from "@/hooks/live-text";
 import type { ChatMessage } from "@/lib/chat-types";
+import { randomUUID } from "@/lib/random-uuid";
 import { cn } from "@/lib/utils";
 import { beginVisitorLogin } from "@/lib/visitor-login";
 import { useVisitorChat } from "./use-visitor-chat";
@@ -146,7 +147,7 @@ function VisitorChatColumn({
         const text = snapshot.text.trim();
         if (!text) return;
         try {
-          await chat.send(text, snapshot.inputId ?? crypto.randomUUID(), window.location.pathname);
+          await chat.send(text, snapshot.inputId ?? randomUUID(), window.location.pathname);
         } catch (error) {
           toast.error(t("apps:visitorChat.sendFailed"));
           throw error;
