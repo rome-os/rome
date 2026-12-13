@@ -12,6 +12,7 @@ import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
   rstest: "importActual",
 };
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
+import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
 import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
@@ -3956,6 +3957,61 @@ describe("Chat Concierge jump to a message", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("concierge.tasks.sourceMissing"));
     expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  describe("a search result's message", () => {
+    function renderJumped(state: unknown) {
+      function HistoryState() {
+        return <output data-testid="history-state">{JSON.stringify(useLocation().state)}</output>;
+      }
+      return render(
+        <MemoryRouter initialEntries={[{ pathname: "/chat/concierge", state }]}>
+          {pane(<Chat sessionId="concierge" variant="concierge" />)}
+          <HistoryState />
+        </MemoryRouter>,
+        { wrapper: withQueries() },
+      );
+    }
+
+    it("opens the chat on the message it matched, read down to in one page, then forgets it", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(5), message(6)], nextCursor: "c1" })
+        .mockResolvedValueOnce({
+          messages: [message(1), message(2), message(3), message(4)],
+          nextCursor: null,
+        });
+      renderJumped(searchJumpState("concierge", "m-1"));
+
+      await waitFor(() => expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(rs.mocked(listSessionMessagePage).mock.calls.map((call) => call[1])).toEqual([
+        { limit: expect.any(Number) },
+        { limit: expect.any(Number), before: "c1", through: "m-1" },
+      ]);
+      // A reload or Back opens the chat as usual.
+      await waitFor(() => expect(screen.getByTestId("history-state").textContent).toBe("null"));
+    });
+
+    it("says so when the chat no longer has the message", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(3), message(4)], nextCursor: "c1" })
+        .mockResolvedValueOnce({ messages: [message(1), message(2)], nextCursor: null });
+      renderJumped(searchJumpState("concierge", "m-gone"));
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("searchJump.missing"));
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("leaves a jump meant for another chat alone", async () => {
+      rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+        messages: [message(1), message(2)],
+        nextCursor: "c1",
+      });
+      renderJumped(searchJumpState("other-chat", "m-1"));
+      await waitFor(() => expect(rows()).toBe(2));
+
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
+      expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(false);
+    });
   });
 
   describe("a click on a quote", () => {

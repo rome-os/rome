@@ -944,6 +944,9 @@
     "mainChat": "主对话",
     "backTo": "返回{{name}}"
   },
+  "searchJump": {
+    "missing": "在这个对话里找不到那条消息"
+  },
   "pinnedHint": {
     "kept": "在 {{provider}} 上",
     "owner": "你选了 {{model}}",

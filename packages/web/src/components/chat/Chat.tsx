@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Archive,
   ArchiveRestore,
@@ -113,6 +113,7 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
 import { PinnedMessageTab } from "@/components/chat/pin/PinnedMessageTab";
 import {
   PinnedMessagesProvider,
@@ -1053,6 +1054,40 @@ export function Chat({
     if (!concierge) return;
     return onConciergeJump(showSourceMessage);
   }, [concierge, showSourceMessage]);
+
+  // A search result opens its chat on the message it matched: once the first
+  // page is drawn, history reads down through it in one page and it lands
+  // tinted, as a quote's jump does. The jump leaves the history state at
+  // once, so a reload or Back opens the chat as usual.
+  const location = useLocation();
+  const searchJump = searchJumpOf(location.state, mainSessionId);
+  const firstPageShown = displayMessages.length > 0;
+  useEffect(() => {
+    const scroller = scrollerEl;
+    if (!searchJump || !scroller || !firstPageShown) return;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: withoutSearchJump(location.state),
+    });
+    void revealWhenLoaded(
+      () => findMessageAnchor(scroller, searchJump),
+      () => jumpToMessage(searchJump),
+      t("searchJump.missing"),
+      { through: searchJump },
+    );
+  }, [
+    searchJump,
+    scrollerEl,
+    firstPageShown,
+    navigate,
+    location.pathname,
+    location.search,
+    location.hash,
+    location.state,
+    revealWhenLoaded,
+    jumpToMessage,
+    t,
+  ]);
 
   // A Concierge chat opens the reply chain of a quote in place, and goes to
   // the original where the server has none.
