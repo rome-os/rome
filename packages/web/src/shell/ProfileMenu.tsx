@@ -17,9 +17,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { ComputerUseGrantHint } from "@/components/computer-use-grant-hint";
 import { useComputerUseGrant } from "@/hooks/use-computer-use-grant";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useThisDevice } from "@/hooks/use-this-device";
@@ -56,7 +56,7 @@ export function ProfileMenu({
   const navigate = useNavigate();
   const { data: identity } = useDashboardIdentity();
   const device = useThisDevice();
-  // With this computer on, a missing macOS grant turns the switch into the way to grant it.
+  // With this computer on, a missing macOS grant adds Grant access beside the switch.
   const computerUse = useComputerUseGrant();
   const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
@@ -246,7 +246,8 @@ export function ProfileMenu({
           <DropdownMenuContent
             side="top"
             align="start"
-            className="w-56"
+            // Grant access beside the switch needs room to keep the row on one line.
+            className={needsGrant ? "w-80" : "w-56"}
             onCloseAutoFocus={() => {
               refocused.current = true;
             }}
@@ -263,34 +264,22 @@ export function ProfileMenu({
             ) : null}
             {device ? (
               <>
-                {needsGrant ? (
-                  <DropdownMenuItem
-                    onSelect={() => computerUse?.grant()}
-                    className="justify-between gap-3"
-                  >
-                    {t("thisComputer.label")}
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      tabIndex={-1}
-                      className="pointer-events-none"
-                    >
-                      {t("thisComputer.grantAccess")}
-                    </Button>
-                  </DropdownMenuItem>
-                ) : (
-                  // The whole row toggles and the menu stays open, so the switch shows the result.
-                  <DropdownMenuItem
-                    role="menuitemcheckbox"
-                    aria-checked={device.state !== "disabled"}
-                    disabled={device.busy}
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      device.onEnabledChange(device.state === "disabled");
-                    }}
-                    className="justify-between gap-3"
-                  >
-                    {t("thisComputer.label")}
+                {/* The whole row toggles and the menu stays open, so the switch shows the result. */}
+                <DropdownMenuItem
+                  role="menuitemcheckbox"
+                  aria-checked={device.state !== "disabled"}
+                  disabled={device.busy}
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    device.onEnabledChange(device.state === "disabled");
+                  }}
+                  className="justify-between gap-3"
+                >
+                  <span className="whitespace-nowrap">{t("thisComputer.label")}</span>
+                  <span className="flex items-center gap-2">
+                    {needsGrant && computerUse ? (
+                      <ComputerUseGrantHint onGrant={computerUse.grant} />
+                    ) : null}
                     <Switch
                       size="sm"
                       checked={device.state !== "disabled"}
@@ -299,10 +288,10 @@ export function ProfileMenu({
                       aria-hidden
                       className="pointer-events-none"
                     />
-                  </DropdownMenuItem>
-                )}
-                {/* Only once Rome may use this Mac and every grant is in, and an older app has no such choice. */}
-                {device.state !== "disabled" && !needsGrant && device.onKeepDisplayOnChange ? (
+                  </span>
+                </DropdownMenuItem>
+                {/* Only matters while Rome may use this Mac, and an older app has no such choice. */}
+                {device.state !== "disabled" && device.onKeepDisplayOnChange ? (
                   <DropdownMenuItem
                     role="menuitemcheckbox"
                     aria-checked={device.keepDisplayOn === true}

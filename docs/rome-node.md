@@ -663,10 +663,10 @@ continues to Rome.
 In the Mac app, **Settings → Permissions** lists, in this order, notifications,
 **Let Rome use this Mac**, **Keep display on**, the microphone and sending selected
 text. **Let Rome use this Mac** and **Keep display on** are the same switches as in
-the avatar's menu and follow the same rules. While the device switch is on and a
-Computer Use grant is missing, **Grant access** replaces it and opens the guide.
-**Keep display on** shows only while the device switch is on and no grant is
-missing. The page reads Computer Use from the device's permission cache. The
+the avatar's menu and follow the same rules. **Keep display on** shows while the
+device switch is on. Computer Use grants change neither switch: while the device
+switch is on and a grant is missing, a yellow **Grant access** shows beside it and
+opens the guide. The page reads Computer Use from the device's permission cache. The
 notifications row offers **Turn on** if Rome has yet to ask macOS for permission.
 After the request it shows **On** and opens System Settings, where macOS decides
 whether Rome may show notifications.
@@ -740,7 +740,7 @@ window, and the Rome in a browser, cannot read or change the device.
 The same Rome's sidebar shows this computer's state beside the avatar. While the rail
 shows names, a few words under the name say it. While it shows icons only, a dot on the
 avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch,
-and below it, while that switch is on and no Computer Use grant is missing, **Keep display on**.
+and below it, while that switch is on, **Keep display on**.
 
 **Keep display on** is off until the user turns it on, and only a click changes it. Off, the app
 holds nothing, and the display and the computer sleep as macOS settings say. On, while
@@ -1243,8 +1243,9 @@ Accessibility and Screen Recording grants. The helper exits when the app closes
 the connection, after three minutes with no session. Started by any other
 program, the helper has that program's grants instead.
 
-While the switch is on and a grant is missing, the account menu shows
-**Grant access** in place of the switch. It opens the permission
+While the switch is on and a grant is missing, the account menu shows a yellow
+**Grant access** beside the switch, and hovering it says the permissions are
+incomplete. The switch stays as it is. **Grant access** opens the permission
 guide beside System Settings, as Settings → Permissions does. Turn on **Rome** in
 each pane. If Rome is missing from the list, drag it from the guide into System
 Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,

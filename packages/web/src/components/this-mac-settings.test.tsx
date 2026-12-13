@@ -186,7 +186,7 @@ it("puts Let Rome use this Mac and Keep display on under Notifications", async (
   ]);
 });
 
-it("turns this Mac on with the switch, asks for the grant first, then offers Keep display on", async () => {
+it("turns this Mac on with the switch, offers Keep display on, and adds Grant access while a grant is missing", async () => {
   const device = installDevice(mac("disabled"));
   const { bridge, publish } = installBridge({
     ...snapshot,
@@ -196,24 +196,25 @@ it("turns this Mac on with the switch, asks for the grant first, then offers Kee
   renderPage(bridge);
   const toggle = await screen.findByRole("switch", { name: "Let Rome use this Mac" });
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Grant access" })).toBeNull();
   expect(screen.queryByText("Keep display on")).toBeNull();
 
   await userEvent.click(toggle);
   expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(true);
   publish({ ...snapshot, computerUse: "off", computerUseDeviceEnabled: true });
   const thisMac = row("Let Rome use this Mac");
-  await userEvent.click(thisMac.getByRole("button", { name: "Grant access" }));
-  expect(bridge.request).toHaveBeenCalledExactlyOnceWith("computerUse");
-  expect(thisMac.queryByRole("switch")).toBeNull();
-  expect(screen.queryByText("Keep display on")).toBeNull();
-
-  publish({ ...snapshot, computerUse: "on" });
   expect(thisMac.getByRole("switch").getAttribute("aria-checked")).toBe("true");
   const keep = screen.getByRole("switch", { name: "Keep display on" });
-  expect(keep.getAttribute("aria-checked")).toBe("false");
   await userEvent.click(keep);
   expect(device.setKeepDisplayOn).toHaveBeenCalledExactlyOnceWith(true);
   await waitFor(() => expect(keep.getAttribute("aria-checked")).toBe("true"));
+
+  await userEvent.click(thisMac.getByRole("button", { name: "Grant access" }));
+  expect(bridge.request).toHaveBeenCalledExactlyOnceWith("computerUse");
+  expect(device.setEnabled).toHaveBeenCalledTimes(1);
+  publish({ ...snapshot, computerUse: "on" });
+  expect(thisMac.queryByRole("button", { name: "Grant access" })).toBeNull();
+  expect(keep.getAttribute("aria-checked")).toBe("true");
 
   await userEvent.click(thisMac.getByRole("switch"));
   expect(device.setEnabled).toHaveBeenLastCalledWith(false);

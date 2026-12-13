@@ -1,0 +1,39 @@
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+
+/**
+ * The yellow Grant access beside Let Rome use this Mac, shown while the switch is on and a macOS
+ * grant for Computer Use is missing. It never changes the switch itself.
+ */
+export function ComputerUseGrantHint({
+  onGrant,
+  disabled,
+}: {
+  onGrant: () => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation("common");
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="xs"
+            disabled={disabled}
+            variant="secondary"
+            className="bg-warning-bg text-warning-fg hover:bg-warning-bg/80"
+            onClick={(event) => {
+              // Inside the account menu's row, a click here must not toggle the switch too.
+              event.stopPropagation();
+              onGrant();
+            }}
+          >
+            {t("thisComputer.grantAccess")}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{t("thisComputer.grantHint")}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}

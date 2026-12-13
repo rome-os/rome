@@ -183,6 +183,7 @@
   "thisComputer": {
     "label": "让 Rome 使用这台 Mac",
     "grantAccess": "去授权",
+    "grantHint": "当前权限不完善，无法使用完整的 computer use 能力",
     "keepDisplayOn": "保持屏幕常亮",
     "status": {
       "connected": "已连接",

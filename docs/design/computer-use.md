@@ -61,7 +61,7 @@
 - **Window sessions stay scoped to one window instead of the whole desktop.** Global surfaces such as the Dock, menu bar extras, Spotlight and Notification Center stay out of reach. Agents open or switch apps through remote execution.
 
 - **The helper runs inside the Mac app as its child.** The app starts it on the first window call with a socket on descriptor 3, and the helper serves that one connection. It exits when the app closes the connection, three minutes after the last session. See [the ADR](../adrs/computer-use-runs-inside-the-mac-app.md).
-- **The person grants access in the Mac app.** The **Let Rome use this Mac** switch, in the account menu and in Settings → Permissions, turns into **Grant access** while a grant is missing and opens the permission guide. A window call refuses instead of opening anything on the Mac.
+- **The person grants access in the Mac app.** While a grant is missing, a yellow **Grant access** shows beside the **Let Rome use this Mac** switch, in the account menu and in Settings → Permissions, and opens the permission guide. Grants never change the switch or **Keep display on**. A window call refuses instead of opening anything on the Mac.
 - **A new helper sees a new Screen Recording grant.** A helper that misses a grant that a fresh check sees exits with `restart_required`, and the next call starts another.
 
 ### Decided against

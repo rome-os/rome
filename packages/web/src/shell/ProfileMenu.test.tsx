@@ -468,16 +468,36 @@ describe("ProfileMenu", () => {
     it.each([
       "off",
       "denied",
-    ])("turns the switch into Grant access while a macOS grant is %s, and opens the guide", async (computerUse) => {
+      "waiting",
+    ])("keeps the switch and adds Grant access beside it while a macOS grant is %s", async (computerUse) => {
       guardian();
-      installBridge(status("connected"));
+      const { bridge } = installBridge(status("connected"));
       const permissions = installPermissions(computerUse);
       renderMenu();
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
-      const row = await screen.findByRole("menuitem", { name: /Grant access/ });
-      expect(screen.queryByRole("menuitemcheckbox", { name: "Let Rome use this Mac" })).toBeNull();
-      await userEvent.click(row);
+      const grant = await screen.findByRole("button", { name: "Grant access" });
+      const row = screen.getByRole("menuitemcheckbox", { name: /Let Rome use this Mac/ });
+      expect(row.getAttribute("aria-checked")).toBe("true");
+      await userEvent.hover(grant);
+      expect(
+        (
+          await screen.findAllByText(
+            "Permissions are incomplete, so Computer Use can't work fully.",
+          )
+        ).length,
+      ).toBeGreaterThan(0);
+      await userEvent.click(grant);
       expect(permissions.request).toHaveBeenCalledWith("computerUse");
+      expect(bridge.setEnabled).not.toHaveBeenCalled();
+    });
+
+    it("offers no Grant access while the switch is off", async () => {
+      guardian();
+      installBridge(status("disabled"));
+      installPermissions("off", { computerUseDeviceEnabled: false });
+      renderMenu();
+      await openMenu();
+      expect(screen.queryByRole("button", { name: "Grant access" })).toBeNull();
     });
 
     it("keeps the switch once the grants are on, or where this Mac cannot run Computer Use", async () => {
@@ -522,15 +542,16 @@ describe("ProfileMenu", () => {
       expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
     });
 
-    it("offers no Keep display on while a macOS grant is missing", async () => {
+    it("offers Keep display on while a macOS grant is missing", async () => {
       guardian();
       const { bridge } = installBridge({ ...status("connected"), keepDisplayOn: true });
       Object.assign(bridge, { setKeepDisplayOn: rs.fn() });
       installPermissions("off");
       renderMenu();
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
-      await screen.findByRole("menuitem", { name: /Grant access/ });
-      expect(screen.queryByRole("menuitemcheckbox", { name: "Keep display on" })).toBeNull();
+      await screen.findByRole("button", { name: "Grant access" });
+      const keep = screen.getByRole("menuitemcheckbox", { name: "Keep display on" });
+      expect(keep.getAttribute("aria-checked")).toBe("true");
     });
 
     it("offers no Keep display on in an app without it", async () => {
