@@ -1630,10 +1630,11 @@ export class WebChatRepository {
    * text. Returns at most one match per session — its most recent matching
    * message — ordered by message recency, capped at `sessionLimit` sessions.
    */
-  /** `visibleTo` keeps only the chats a list shows that owner, before the limit. */
+  /** `visibleTo` keeps only the chats a list shows that owner, before the limit.
+   *  These tables find lines only, so `nameLimit` adds no chat here. */
   async searchSessionMessages(
     query: string,
-    options: { sessionLimit?: number; visibleTo?: string | null } = {},
+    options: { sessionLimit?: number; nameLimit?: number; visibleTo?: string | null } = {},
   ) {
     return this.searchSessionRows(query, options, ["user", "assistant", "notification"]);
   }
@@ -1677,6 +1678,7 @@ export class WebChatRepository {
         role: "user" | "assistant" | "notification";
         createdAt: Date;
         snippet: string;
+        matched: "line" | "name";
       };
     }[] = [];
     const seenSessions = new Set<string>();
@@ -1694,6 +1696,7 @@ export class WebChatRepository {
           role: row.message.role as "user" | "assistant" | "notification",
           createdAt: row.message.createdAt,
           snippet,
+          matched: "line",
         },
       });
       if (matches.length >= sessionLimit) break;

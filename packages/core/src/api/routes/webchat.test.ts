@@ -476,6 +476,45 @@ describe("Webchat API", () => {
     ]);
   });
 
+  it("finds chats by name when asked, the caller's own only, and says what matched", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
+    const chat = async (id: string, name: string, agentName: string | null, said: string) => {
+      await deps.webchatRepo.createSession(
+        id,
+        name,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        agentName,
+        "webchat",
+        null,
+        { ownerKey: "guardian" },
+      );
+      await deps.webchatRepo.addBackendMessage(id, `turn-${id}`, [{ type: "text", content: said }]);
+    };
+    await chat("said", "Plans", null, "the launch plan");
+    await chat("named", "Launch day", null, "All set for Friday");
+    await chat("private", "Launch notes", "core:concierge", "Draft ready");
+    const search = async (query: string) =>
+      (await (
+        await runWithSessionActor(visitor, () => app.request(`/chat/sessions/search?q=${query}`))
+      ).json()) as { session: { id: string }; message: { snippet: string; matched: string } }[];
+
+    expect((await search("launch")).map((match) => match.session.id)).toEqual(["said"]);
+    expect(
+      (await search("launch&names=1")).map((match) => [
+        match.session.id,
+        match.message.matched,
+        match.message.snippet,
+      ]),
+    ).toEqual([
+      ["said", "line", "the launch plan"],
+      ["named", "name", "All set for Friday"],
+    ]);
+  });
+
   it("reaches anyone's message by its id, and keeps a history read to the reader's own chats", async () => {
     const app = createWebchatRuntime(deps).routes;
     const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };

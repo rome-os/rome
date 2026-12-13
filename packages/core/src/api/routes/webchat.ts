@@ -3032,10 +3032,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/sessions/search", async (c) => {
     const query = (c.req.query("q") ?? "").trim();
     if (!query) return c.json([]);
-    // Other people's Concierge and task chats are left out before the limit,
-    // so all 20 are ones a list shows the caller.
+    // Other people's Concierge and task chats are left out before the limits,
+    // so all of them are ones a list shows the caller. Task chats and the
+    // other chats each get 20, so the many task chats never crowd the main
+    // chat and topic chats out. `names=1` also finds the chats only their
+    // names match, as many as the dashboard's search lists of each kind, so
+    // each of its rows has a line to show.
     const matches = await deps.webchatRepo.searchSessionMessages(query, {
       sessionLimit: 20,
+      nameLimit: c.req.query("names") === "1" ? 50 : 0,
       visibleTo: await currentChatOwner(),
     });
     return c.json(
@@ -3046,6 +3051,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           role: match.message.role,
           snippet: match.message.snippet,
           createdAt: match.message.createdAt.toISOString(),
+          matched: match.message.matched,
         },
       })),
     );

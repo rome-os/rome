@@ -122,9 +122,10 @@ export async function listSessions(
 
 /** Searches user + assistant message text across all chats (active and
  * archived). Returns one match per session — its most recent matching
- * message — newest first. */
+ * message — newest first, up to 20 task chats and 20 other chats. Then come
+ * the sessions only their names matched, each with its latest message. */
 export async function searchChatMessages(query: string): Promise<ChatSearchMessageMatch[]> {
-  const res = await fetch(`/api/chat/sessions/search?q=${encodeURIComponent(query)}`, {
+  const res = await fetch(`/api/chat/sessions/search?q=${encodeURIComponent(query)}&names=1`, {
     credentials: "include",
   });
   return jsonOrThrow<ChatSearchMessageMatch[]>(res);
