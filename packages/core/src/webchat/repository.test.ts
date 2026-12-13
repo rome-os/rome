@@ -951,6 +951,14 @@ describe("WebChatRepository", () => {
     const shown = ["plain", "weather-main"];
     expect(await listed()).toEqual({ list: shown, page: shown, project: shown, search: shown });
     expect((await repo.listSessionsPage()).total).toBe(2);
+    // A hidden chat's newer match takes no place in a search's limit.
+    await repo.addMessage("m-notes-late", "notes-topic", "user", textMessage);
+    expect(
+      ids((await repo.searchSessionMessages("rain", { sessionLimit: 1 })).map((m) => m.session)),
+    ).toHaveLength(1);
+    expect(
+      (await repo.searchSessionMessages("rain", { sessionLimit: 1 })).map((m) => m.session.id),
+    ).not.toContain("notes-topic");
     await expect(repo.getSession("notes-topic")).resolves.toMatchObject({ id: "notes-topic" });
     // No app installed: only chats with none.
     installed = [];

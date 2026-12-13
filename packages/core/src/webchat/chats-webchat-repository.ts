@@ -131,7 +131,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
   /** The dashboard chats' messages in Chats that match `query`, at most one
    *  per chat, most recent first. */
   private async searchChats(query: string, limit: number, visibleTo?: string | null) {
-    const hits = await this.reads.search(query, limit, visibleTo);
+    const hits = await this.reads.search(query, limit, visibleTo, this.installedAppIds());
     if (hits.length === 0) return [];
     const sessions = new Map(
       (
@@ -145,7 +145,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
                 hits.map((hit) => hit.chatId),
               ),
               isWebchatChat,
-              this.appInstalledSql(),
             ),
           )
       ).map((session) => [session.id, session]),

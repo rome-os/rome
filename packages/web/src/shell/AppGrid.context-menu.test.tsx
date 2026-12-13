@@ -5,7 +5,16 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
+import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
 import { AppGrid, STORAGE_KEY } from "./AppGrid";
+
+/** The catalog stream's handler, as the sidebar registers it. */
+const catalog = rs.hoisted(() => ({ onChange: null as null | (() => void) }));
+rs.mock("@/hooks/use-app-catalog-events", () => ({
+  useAppCatalogChanges: (_enabled: boolean, onChange: () => void) => {
+    catalog.onChange = onChange;
+  },
+}));
 
 const apps = [
   {
@@ -83,8 +92,10 @@ function LocationProbe() {
   );
 }
 
-function renderSidebar(initialPath = "/apps") {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderSidebar(
+  initialPath = "/apps",
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialPath]}>
@@ -229,6 +240,19 @@ it("opens a pinned app's app main chat, wherever it is used from, beside the app
   );
   // The server makes it on this first open, or answers the one there is.
   expect(opened).toEqual([{ appId: "recipe-box", main: true }]);
+});
+
+it("reads the chat lists again when an app is installed or uninstalled", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(CONCIERGE_CHATS_QUERY_KEY, []);
+  renderSidebar("/apps", queryClient);
+  await findPinnedAppLink();
+  expect(queryClient.getQueryState(CONCIERGE_CHATS_QUERY_KEY)?.isInvalidated).toBe(false);
+  // The chat lists leave out an uninstalled app's chats, so they follow the catalog.
+  catalog.onChange?.();
+  await waitFor(() =>
+    expect(queryClient.getQueryState(CONCIERGE_CHATS_QUERY_KEY)?.isInvalidated).toBe(true),
+  );
 });
 
 it("opens a pinned app's details page from its context menu", async () => {

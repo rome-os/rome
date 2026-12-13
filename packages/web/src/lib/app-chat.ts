@@ -4,7 +4,11 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { openAppMainChat, refreshTopicChats } from "@/hooks/use-concierge";
+import {
+  listConciergeChatInCache,
+  openAppMainChat,
+  refreshTopicChats,
+} from "@/hooks/use-concierge";
 
 /**
  * App chats: Concierge chats with one app, which opens beside them
@@ -85,6 +89,8 @@ export function useOpenAppChat(): (appId: string, page?: string) => void {
     (appId: string, page?: string) => {
       void openAppMainChat(appId).then(
         (chat) => {
+          // Listed before the page opens, so it opens as the app's chat at once.
+          listConciergeChatInCache(queryClient, chat);
           void refreshTopicChats(queryClient);
           const target = appMainChatTarget(chat, appId, page);
           navigate(target.to, { state: target.state });

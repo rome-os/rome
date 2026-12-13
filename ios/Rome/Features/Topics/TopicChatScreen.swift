@@ -71,7 +71,7 @@ struct TopicChatScreen: View {
                 onSettings: {
                     guard let chatId else { return }
                     composerFocused = false
-                    settings = ChatSettingsRequest(chatId: chatId)
+                    settings = ChatSettingsRequest(chatId: chatId, appMain: workspace.topicChat(chatId)?.appMain == true)
                 },
                 onPin: { pinned in
                     guard let chatId else { return }
@@ -98,7 +98,7 @@ struct TopicChatScreen: View {
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
         .sheet(item: $settings) { asked in
-            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
+            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
         }
         .askRomeCard(store)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }

@@ -180,6 +180,19 @@ export async function markConciergeChatReadInCache(
 }
 
 /**
+ * Lists Concierge chat `chat` in this tab's chat list at once, as the server
+ * answered it, so a page opened on it knows what it is before the list is read
+ * again. A chat the list already holds stays as it is.
+ */
+export function listConciergeChatInCache(queryClient: QueryClient, chat: ConciergeChatDto): void {
+  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) =>
+    data?.chats.some((listed) => listed.id === chat.id)
+      ? data
+      : { ...data, chats: [...(data?.chats ?? []), chat] },
+  );
+}
+
+/**
  * Refetches both lists a topic chat's row reads: the Concierge's own list,
  * which carries names and unread counts, and the chat list, which carries
  * activity times and the archived topic chats. Call it after anything that

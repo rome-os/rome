@@ -883,10 +883,15 @@ export class WebChatRepository {
     this.installedApps = installed;
   }
 
+  /** The apps {@link hideChatsOfUninstalledApps} keeps chats of, or undefined for every chat. */
+  protected installedAppIds(): readonly string[] | undefined {
+    return this.installedApps ? [...this.installedApps()] : undefined;
+  }
+
   /** The condition {@link hideChatsOfUninstalledApps} puts on a list of chats. */
   protected appInstalledSql(): SQL | undefined {
-    if (!this.installedApps) return undefined;
-    const installed = [...this.installedApps()];
+    const installed = this.installedAppIds();
+    if (!installed) return undefined;
     return installed.length === 0
       ? isNull(romeSessions.appId)
       : or(isNull(romeSessions.appId), inArray(romeSessions.appId, installed));

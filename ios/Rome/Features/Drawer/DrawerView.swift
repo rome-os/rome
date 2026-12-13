@@ -94,7 +94,7 @@ struct DrawerView: View {
         ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true).items, id: \.self) { item in
             switch item {
             case .settings:
-                Button { settings = ChatSettingsRequest(chatId: chat.id) } label: { Label("Settings", systemImage: "gearshape") }
+                Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true) } label: { Label("Settings", systemImage: "gearshape") }
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
             case .archive:
@@ -272,7 +272,7 @@ struct DrawerView: View {
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
             .sheet(item: $settings) { asked in
-                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
+                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
             }
 
             // The open Rome behind its latest release, or updating in the

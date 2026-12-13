@@ -35,6 +35,7 @@ import { useChatListModeForShell, useLastOrdinaryChatId } from "@/hooks/use-chat
 import { useChatSessionMayExist } from "@/hooks/use-chat-sessions";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useOpenAppChat } from "@/lib/app-chat";
+import { useRefreshTopicChats } from "@/hooks/use-concierge";
 import { railChatHref } from "@/lib/chat-list-mode";
 import { addAppToDesktop } from "@/lib/add-to-desktop";
 import { desktopApps, isElectronShell } from "@/lib/electron-shell";
@@ -236,10 +237,14 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
   const desktop = desktopApps();
   // The list query only revalidates on mount and window focus, but the shell
   // stays mounted while the agent builds an app in the chat beside it. Listen
-  // to the catalog stream so that app reaches the sidebar as it installs.
+  // to the catalog stream so that app reaches the sidebar as it installs. The
+  // chat lists leave out the chats of an app that is not installed
+  // (docs/domains/chats.md#app-chat), so they are read again too.
   const { bootstrap } = useAuthStateSnapshot();
+  const refreshChats = useRefreshTopicChats();
   useAppCatalogChanges(hasSession(bootstrap), () => {
     void invalidateApps.list();
+    refreshChats();
   });
 
   const { data: settings } = useSettings();

@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
+import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
 import { AppChatButton } from "./app-chat-button";
 
 function LocationProbe() {
@@ -44,11 +45,27 @@ describe("AppChatButton", () => {
       }
       return Response.json({}, { status: 404 });
     }) as typeof fetch);
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(CONCIERGE_CHATS_QUERY_KEY, {
+      chats: [{ id: "concierge", name: "Main chat", main: true, unread: 0 }],
+    });
+    // What the chat list holds when the page opens: the new chat is in it.
+    let listedOnOpen: unknown;
+    function ListedProbe() {
+      const location = useLocation();
+      if (location.pathname.startsWith("/chat/") && listedOnOpen === undefined) {
+        listedOnOpen = (
+          queryClient.getQueryData(CONCIERGE_CHATS_QUERY_KEY) as { chats: { id: string }[] }
+        ).chats.map((chat) => chat.id);
+      }
+      return null;
+    }
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/apps/weather/week?city=Paris"]}>
           <AppChatButton appId="weather" appName="Weather" besideActions />
           <LocationProbe />
+          <ListedProbe />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -64,5 +81,7 @@ describe("AppChatButton", () => {
       ),
     );
     expect(posted).toEqual([{ appId: "weather", main: true }]);
+    // Listed before the page opened, so the page knows it is the app's chat.
+    expect(listedOnOpen).toEqual(["concierge", "concierge-app-1"]);
   });
 });
