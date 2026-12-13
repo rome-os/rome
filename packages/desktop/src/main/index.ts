@@ -209,6 +209,12 @@ async function bootstrap() {
       }
     };
 
+    // The open Rome's unread count, as its dashboard or a Rome Cloud push last said
+    // it, whichever came later (docs/domains/chats.md#app-icon-badge).
+    let trayCount: { origin: string; count: number } | null = null;
+    // The tray is set up later; until then a new count waits for it.
+    let refreshTray = (): void => {};
+
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
     const deviceHost = !devDashboardUrl
@@ -236,6 +242,15 @@ async function bootstrap() {
               deferNavigation: macOnboarding.deferNavigation,
               createNotification: (options) => new Notification(options),
             }),
+          // Rome Cloud pushes the open Rome's count to this app as it pushes it to
+          // the phone; another Rome's count is not this window's.
+          onBadge: (badge) => {
+            const instance = controller.activeTarget().instance;
+            if (!instance || instance.id !== badge.instanceId) return;
+            const origin = instanceOrigin();
+            if (origin) trayCount = { origin, count: badge.count };
+            refreshTray();
+          },
           onStatus: (status) => {
             keepAwake.sync(status);
             sendDeviceStatus(withKeepDisplayOn(status));
@@ -292,7 +307,6 @@ async function bootstrap() {
     // The open Rome's chats as its dashboard last reported them, for the tray,
     // which is set up later.
     let trayChats: { origin: string; chats: TrayChat[] } | null = null;
-    let refreshTray = (): void => {};
     const getOnboardingWindow = (event: IpcMainInvokeEvent) => {
       const win = mainWindow;
       return win &&
@@ -332,8 +346,9 @@ async function bootstrap() {
           await updateManager.installUpdate();
         },
       },
-      trayChats: (origin, chats) => {
+      trayChats: (origin, chats, count) => {
         trayChats = { origin, chats };
+        if (count !== undefined) trayCount = { origin, count };
         refreshTray();
       },
     });
@@ -575,6 +590,10 @@ async function bootstrap() {
       chats: () => {
         const origin = instanceOrigin();
         return runtime.isReady() && origin && trayChats?.origin === origin ? trayChats.chats : null;
+      },
+      count: () => {
+        const origin = instanceOrigin();
+        return runtime.isReady() && origin && trayCount?.origin === origin ? trayCount.count : null;
       },
       locale,
     }).refresh;

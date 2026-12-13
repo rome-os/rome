@@ -235,6 +235,8 @@ describe("/concierge/chats", () => {
           ...(appId ? { appId } : {}),
         };
       },
+      // The service sums each chat's count; here it answers one number.
+      unreadTotal: async () => 1,
       openAppMainChat: async (_owner: string, appId: string, name: string) => {
         const created = !openedMain.has(appId);
         openedMain.add(appId);
@@ -254,7 +256,7 @@ describe("/concierge/chats", () => {
   });
   afterEach(() => testDb.close());
 
-  it("lists the Concierge chats, each with its unread count, last activity and pin", async () => {
+  it("lists the Concierge chats, each with its unread count, last activity and pin, and their total", async () => {
     await webchatRepo.createSession("concierge", "Concierge");
     rs.useFakeTimers();
     rs.setSystemTime(new Date("2029-01-01T00:00:00.000Z"));
@@ -281,6 +283,7 @@ describe("/concierge/chats", () => {
           pinnedAt: "2029-01-02T00:00:00.000Z",
         },
       ],
+      unreadTotal: 1,
     });
   });
 

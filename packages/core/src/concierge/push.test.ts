@@ -26,6 +26,10 @@ function pushWith(
     /** The owner's dashboards outright, in place of the one `dashboardActive` makes. */
     dashboards?: (owner: string) => DashboardSeen[];
     ownerOf?: (chatId: string) => Promise<string | null>;
+    badge?: {
+      forAlert: (owner: string) => Promise<number>;
+      delivered: (owner: string, count: number) => void;
+    };
   } = {},
 ) {
   let now = 1_000_000;
@@ -62,6 +66,7 @@ function pushWith(
       ),
     now: () => now,
     setTimer: (fn, ms) => timers.push({ at: now + ms, fn }),
+    ...(options.badge ? { badge: options.badge } : {}),
   });
   const advance = async (ms: number) => {
     // Messages said before the clock moves are handled at the time they were said.
@@ -128,6 +133,51 @@ describe("pushBody", () => {
 });
 
 describe("ConciergePush", () => {
+  it("carries the owner's unread count, taken as the push leaves, and records it once sent", async () => {
+    const delivered: Array<[string, number]> = [];
+    const { push, sent } = pushWith({
+      badge: {
+        forAlert: async (owner) => (owner === VISITOR ? 2 : 5),
+        delivered: (owner, count) => delivered.push([owner, count]),
+      },
+    });
+    push.said({ turnId: "t1", chatId: "c", ownWords: "hi", level: "active" });
+    push.said({ turnId: "t2", chatId: "v-1", ownWords: "hey", level: "passive" });
+    await settle();
+    expect(sent.map((content) => content.badge)).toEqual([5, 2]);
+    expect(delivered).toEqual([
+      [GUARDIAN, 5],
+      [VISITOR, 2],
+    ]);
+  });
+
+  it("records no count for a push Rome Cloud did not take", async () => {
+    const delivered: number[] = [];
+    const { push, sent } = pushWith({
+      outcome: async () => ({ kind: "outcome_unknown" }),
+      badge: { forAlert: async () => 3, delivered: (_owner, count) => delivered.push(count) },
+    });
+    push.said({ turnId: "t1", chatId: "c", ownWords: "hi", level: "active" });
+    await settle();
+    expect(sent[0]?.badge).toBe(3);
+    expect(delivered).toEqual([]);
+  });
+
+  it("still pushes, without a count, when counting fails", async () => {
+    const { push, sent } = pushWith({
+      badge: {
+        forAlert: async () => {
+          throw new Error("db");
+        },
+        delivered: () => {},
+      },
+    });
+    push.said({ turnId: "t1", chatId: "c", ownWords: "hi", level: "active" });
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("badge");
+  });
+
   it("pushes every message of a turn with a level, and nothing for a turn without one", async () => {
     const { push, sent, advance } = pushWith();
     push.said({ turnId: "t1", chatId: "c", ownWords: "first", level: "active" });

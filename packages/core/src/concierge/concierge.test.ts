@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
+import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -6635,6 +6635,20 @@ describe("Concierge chats", () => {
       { id: CONCIERGE_CHAT, name: "Concierge", main: true, activityAt: 1861920000, pinnedAt: null },
       { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: pinned },
     ]);
+  });
+
+  it("totals the unread messages of the owner's Concierge chats, each chat at most the cap", async () => {
+    const s = setup({ startEvents: false });
+    const counts: Record<string, number> = { [CONCIERGE_CHAT]: 3, [TOPIC_CHAT]: 250 };
+    const asked: number[] = [];
+    Object.assign(s.service.deps.webchatRepo, {
+      countUnreadAgentMessages: async (id: string, cap: number) => {
+        asked.push(cap);
+        return Math.min(counts[id] ?? 0, cap);
+      },
+    });
+    expect(await s.service.unreadTotal("guardian")).toBe(3 + CONCIERGE_UNREAD_CAP);
+    expect(asked).toEqual([CONCIERGE_UNREAD_CAP, CONCIERGE_UNREAD_CAP]);
   });
 
   it("delivers to a live Concierge chat, and to the main chat for one archived, gone, or not a Concierge chat", async () => {

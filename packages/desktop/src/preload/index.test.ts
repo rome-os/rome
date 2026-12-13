@@ -105,8 +105,11 @@ describe("preload bridge", () => {
   it("lets the open Rome's dashboard report its chats to the tray on macOS", async () => {
     const remote = await load("https:", "darwin");
     const chats = [{ id: "c1", name: "Main chat", main: true, unread: 2 }];
-    await (remote.tray as { setChats(chats: unknown): Promise<void> }).setChats(chats);
-    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats]]);
+    await (remote.tray as { setChats(chats: unknown, total?: unknown): Promise<void> }).setChats(
+      chats,
+      4,
+    );
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats, 4]]);
     expect((await load("https:")).tray).toBeUndefined();
   });
 

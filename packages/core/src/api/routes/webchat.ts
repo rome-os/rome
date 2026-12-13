@@ -3305,11 +3305,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in lookup) return lookup.response;
     // What a Concierge or task chat counts as unread is its owner's.
     const owner = privateOwnerOf(lookup.session);
-    const session =
-      owner === null || owner === (await currentChatOwner())
-        ? await deps.webchatRepo.markSessionRead(sessionId)
-        : lookup.session;
+    const marked = owner === null || owner === (await currentChatOwner());
+    const session = marked ? await deps.webchatRepo.markSessionRead(sessionId) : lookup.session;
     if (!session) return c.json({ error: "Session not found" }, 404);
+    // Its owner's app icons count it read now.
+    if (marked) deps.concierge?.unreadChanged(sessionId);
     return c.json({
       sessionId,
       lastSeenActivityAt: session.lastSeenActivityAt?.toISOString() ?? null,

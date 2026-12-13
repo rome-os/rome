@@ -293,6 +293,11 @@ describe("Webchat API", () => {
 
     // Reading another person's Concierge chat leaves what its owner has not read.
     const marked = rs.spyOn(deps.webchatRepo, "markSessionRead");
+    // A read its owner made changes the count their app icons show.
+    const changed: string[] = [];
+    deps.concierge = {
+      unreadChanged: (id: string) => changed.push(id),
+    } as never;
     for (const [actor, id] of [
       [visitor, "concierge"],
       [guardian, "concierge"],
@@ -301,6 +306,7 @@ describe("Webchat API", () => {
       expect(await status(actor, `/chat/sessions/${id}/read`, { method: "POST" })).toBe(200);
     }
     expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
+    expect(changed).toEqual(["concierge", "shared"]);
 
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (

@@ -989,7 +989,7 @@ final class AppModel {
         #endif
         self.images = images
         self.instanceConfiguration = instanceConfiguration
-        push = PushCenter(registry: cloud)
+        push = PushCenter(registry: cloud, badge: .shared)
         let target = TargetBox()
         // The Rome the app opens is the one Health syncs to, from launch on:
         // HealthKit can wake the app before any screen shows.
@@ -1626,6 +1626,7 @@ final class AppModel {
         widgetRequest = nil
         WidgetShelf.shared.clear()
         await push.signOut { await cloud.signOut() }
+        AppBadge.shared.clear()
         forgetAccountData()
         browserSignIn = nil
         phase = .signedOut

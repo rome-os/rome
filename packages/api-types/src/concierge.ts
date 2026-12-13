@@ -106,6 +106,11 @@ export interface ConciergeChatDto extends ConciergeChatRef {
 /** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
+  /**
+   * The caller's unread messages across these chats, the count the app icons
+   * show (docs/domains/chats.md#app-icon-badge). Absent from servers before it.
+   */
+  unreadTotal?: number;
 }
 
 /**

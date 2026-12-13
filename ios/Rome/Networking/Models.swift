@@ -513,6 +513,9 @@ enum ConciergeActivity: Hashable, Sendable {
 /// `GET /concierge/chats`: the main chat first, then the topic chats, oldest first.
 struct ConciergeChatsResponse: Codable, Sendable {
     var chats: [ConciergeChat]
+    /// The guardian's unread messages across these chats, the app icon's
+    /// count. Absent from instances before it.
+    var unreadTotal: Int?
 }
 
 // MARK: - Concierge tasks
