@@ -43,8 +43,8 @@ const CODEX_TOOLS_WITHOUT_BUILTINS = new Set([
   "read_mcp_resource",
   "request_user_input",
   "request_user_input_async",
-  // GPT-6.3 Astra's mid-turn message. Codex streams it as an agent message, so
-  // it reaches the chat as text like commentary does.
+  // GPT-6.3 Astra's mid-turn message. Codex streams it as a final-phase agent
+  // message, so it reaches the chat as text; the turn's last message stays its result.
   "send_message_to_user_async",
   "create_goal",
   "get_goal",
