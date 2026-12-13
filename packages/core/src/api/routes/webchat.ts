@@ -3791,10 +3791,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         });
       };
 
-      // A first frame at once: a proxy that holds a response until its first
-      // bytes would otherwise hold the stream open, unannounced, until the
-      // first event or keepalive.
-      write({ event: "keepalive", data: "" });
       unsubscribe = subscribeSessionEvents(sessionId, (event, data) => {
         const sent = shown(event, data);
         if (sent !== null) write({ event, data: JSON.stringify(sent) });
