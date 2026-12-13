@@ -344,13 +344,13 @@ describe("App chats", () => {
     expect(document.querySelector("[data-app-chat-group]")).toBeNull();
   });
 
-  it("keep their app's icon when pinned", () => {
+  it("keep their app's icon when pinned, with a pin on its corner", () => {
     const pinnedAt = new Date(NOW).toISOString();
     mount([topic("rain", 2, { appId: "weather", pinnedAt }), topic("plain", 3, { pinnedAt })]);
     const row = (id: string) =>
       document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
     expect(row("rain").querySelector("img[data-topic-app-icon]")).toBeTruthy();
-    expect(row("rain").querySelector("[data-topic-pinned]")).toBeNull();
+    expect(row("rain").querySelector("[data-topic-pinned]")).toBeTruthy();
     expect(row("plain").querySelector("[data-topic-pinned]")).toBeTruthy();
   });
 

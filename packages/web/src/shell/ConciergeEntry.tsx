@@ -373,8 +373,8 @@ function ConciergeTopicEntry({
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          {/* An app chat keeps its app's icon when pinned: the app says more
-              than the pin, and the pinned chats lead the list anyway. */}
+          {/* A pinned app chat keeps its app's icon, with a small pin on
+              its top right corner. */}
           {chat.appId ? (
             app?.iconUrl ? (
               <img
@@ -392,6 +392,15 @@ function ConciergeTopicEntry({
           ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
+          {pinned && chat.appId ? (
+            <span
+              aria-hidden
+              data-topic-pinned
+              className="absolute -top-1.5 -right-1.5 flex size-3 items-center justify-center rounded-full bg-surface text-subtle-foreground ring-2 ring-background group-hover:ring-surface-hover dark:group-hover:ring-surface"
+            >
+              <Pin className="size-2" />
+            </span>
+          ) : null}
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
         {/* The menu button floats over the row's end, so the name keeps clear

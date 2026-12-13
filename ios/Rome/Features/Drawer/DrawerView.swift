@@ -405,8 +405,9 @@ private struct DrawerItem<Icon: View>: View {
 }
 
 /// One topic chat, as the web lists it: its mark in the icon column (the
-/// app's icon for an app chat, pinned or not, else a pin when it is pinned,
-/// else `#`), its name, and how many replies wait unread.
+/// app's icon for an app chat, with a small pin on its corner when it is
+/// pinned, else a pin when it is pinned, else `#`), its name, and how many
+/// replies wait unread.
 private struct TopicItem: View {
     /// The icon column, as wide as the Chat and Apps icons above, so every
     /// name starts on one line.
@@ -439,6 +440,9 @@ private struct TopicItem: View {
                 Group {
                     if let app, let backend {
                         AppIcon(app: app, backend: backend, size: 20)
+                            .overlay(alignment: .topTrailing) {
+                                if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                            }
                     } else if pinned {
                         Image(systemName: "pin").romeFont(15)
                     } else {
@@ -558,6 +562,23 @@ private struct SidewaysDragCatcher: UIViewRepresentable {
             guard let list = view, let otherView = other.view else { return false }
             return !otherView.isDescendant(of: list)
         }
+    }
+}
+
+/// The pin on a pinned app chat's icon: the app's icon stays, and the pin
+/// sits on its top right corner, ringed in the row's fill.
+private struct PinCorner: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .romeFont(7, .semibold)
+            .foregroundStyle(Palette.sub)
+            .frame(width: 13, height: 13)
+            .background(Palette.elevated, in: Circle())
+            .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
+            .padding(1.5)
+            .background(selected ? Palette.elevated : Palette.drawer, in: Circle())
     }
 }
 
