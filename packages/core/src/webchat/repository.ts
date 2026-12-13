@@ -870,6 +870,28 @@ export class WebChatRepository {
     protected readonly records: SessionRecords = new SessionRecords(db, privateChildren),
   ) {}
 
+  /** The ids of the apps installed now, once Rome's app catalog is wired in. */
+  private installedApps: (() => readonly string[]) | null = null;
+
+  /**
+   * From now on, every list of chats leaves out a chat with an app that is not
+   * installed (docs/domains/chats.md#app-chat): the app's main chat and its
+   * app chats. They come back when the app does. A chat read by its id is
+   * still found, so what reports to it still lands there.
+   */
+  hideChatsOfUninstalledApps(installed: () => readonly string[]): void {
+    this.installedApps = installed;
+  }
+
+  /** The condition {@link hideChatsOfUninstalledApps} puts on a list of chats. */
+  protected appInstalledSql(): SQL | undefined {
+    if (!this.installedApps) return undefined;
+    const installed = [...this.installedApps()];
+    return installed.length === 0
+      ? isNull(romeSessions.appId)
+      : or(isNull(romeSessions.appId), inArray(romeSessions.appId, installed));
+  }
+
   /**
    * @deprecated Renames the agent of every chat saved under an agent's old
    * bare name, such as `coding`, to its app-prefixed name, such as
@@ -1582,6 +1604,7 @@ export class WebChatRepository {
         and(
           visibleTo(visibleToOwner),
           isWebchatChat,
+          this.appInstalledSql(),
           archivePredicate,
           ownerKey === undefined
             ? undefined
@@ -1634,6 +1657,7 @@ export class WebChatRepository {
         and(
           isWebchatChat,
           visibleTo(options.visibleTo),
+          this.appInstalledSql(),
           inArray(romeAgentMessages.role, [...roles]),
           ...likePredicates,
         ),
@@ -1734,7 +1758,7 @@ export class WebChatRepository {
           )
         )`
       : undefined;
-    const visible = visibleTo(options.visibleTo);
+    const visible = and(visibleTo(options.visibleTo), this.appInstalledSql());
     const predicates = [
       eq(romeSessions.projectPath, projectPath),
       isWebchatChat,
@@ -1786,7 +1810,7 @@ export class WebChatRepository {
           )
         )`
       : undefined;
-    const visible = visibleTo(options.visibleTo);
+    const visible = and(visibleTo(options.visibleTo), this.appInstalledSql());
     const predicates = [isWebchatChat, visible, cursorPredicate];
 
     const rows = await this.db

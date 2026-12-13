@@ -20,9 +20,22 @@ const apps = [
 ];
 
 let conciergeChats: Array<Record<string, unknown>> = [];
+/** What each POST to `/api/concierge/chats` asked for. */
+const opened: unknown[] = [];
 
 const fetchMock = rs.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input);
+  if (url === "/api/concierge/chats" && init?.method === "POST") {
+    opened.push(JSON.parse(String(init.body)));
+    return Response.json({
+      id: "concierge-app-1",
+      name: "Recipe Box",
+      main: false,
+      appId: "recipe-box",
+      appMain: true,
+      unread: 0,
+    });
+  }
   if (url === "/api/concierge/chats") {
     return new Response(JSON.stringify({ chats: conciergeChats }), {
       status: 200,
@@ -197,61 +210,25 @@ describe("Add to Desktop", () => {
   });
 });
 
-it("starts an app chat with a pinned app that has none, beside the app", async () => {
-  const user = userEvent.setup();
-  renderSidebar("/projects");
-
-  fireEvent.contextMenu(await findPinnedAppLink());
-  await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
-
-  expect(screen.getByTestId("location").textContent).toBe(
-    JSON.stringify({
-      pathname: "/chat",
-      search: "",
-      state: {
-        conciergeTopic: true,
-        appChat: "recipe-box",
-        widgets: [{ type: "app", appId: "recipe-box" }],
-      },
-    }),
-  );
-});
-
-it("opens a pinned app's latest app chat, wherever it is used from", async () => {
-  conciergeChats = [
-    { id: "main", name: "Main chat", main: true, unread: 0 },
-    {
-      id: "old",
-      name: "Old",
-      main: false,
-      unread: 0,
-      appId: "recipe-box",
-      activityAt: "2029-01-01T00:00:00Z",
-    },
-    {
-      id: "new",
-      name: "New",
-      main: false,
-      unread: 0,
-      appId: "recipe-box",
-      activityAt: "2029-01-02T00:00:00Z",
-    },
-    { id: "plain", name: "Plain", main: false, unread: 0, activityAt: "2029-01-03T00:00:00Z" },
-  ];
+it("opens a pinned app's app main chat, wherever it is used from, beside the app", async () => {
+  opened.length = 0;
   const user = userEvent.setup();
   renderSidebar("/chat/session-1?hideSidebar=1");
-  await waitFor(() =>
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/concierge/chats")).toBe(true),
-  );
 
   fireEvent.contextMenu(await findPinnedAppLink());
   await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
 
   await waitFor(() =>
     expect(screen.getByTestId("location").textContent).toBe(
-      JSON.stringify({ pathname: "/chat/new", search: "", state: {} }),
+      JSON.stringify({
+        pathname: "/chat/concierge-app-1",
+        search: "",
+        state: { widgets: [{ type: "app", appId: "recipe-box" }] },
+      }),
     ),
   );
+  // The server makes it on this first open, or answers the one there is.
+  expect(opened).toEqual([{ appId: "recipe-box", main: true }]);
 });
 
 it("opens a pinned app's details page from its context menu", async () => {

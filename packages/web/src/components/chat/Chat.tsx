@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import {
+  AppWindow,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -500,6 +501,12 @@ export interface ChatProps {
    * it, and its header starts another chat with the app.
    */
   appChatId?: string;
+  /**
+   * Whether this app chat is its app's app main chat
+   * (docs/domains/chats.md#app-main-chat): its header shows the app, and it
+   * is never archived or deleted.
+   */
+  appMainChat?: boolean;
 }
 
 /** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
@@ -547,12 +554,16 @@ export function Chat({
   conciergeMainChatId = CONCIERGE_CHAT_ID,
   conciergeName,
   appChatId,
+  appMainChat = false,
 }: ChatProps) {
   const concierge = variant === "concierge";
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
   const { t } = useTranslation("chat");
   const { apps: installedApps } = useAppsList({ enabled: appChatId !== undefined });
   const appChatName = appDisplayName(appChatId, installedApps, appChatId ?? "");
+  const appChatIcon = appChatId
+    ? installedApps?.find((app) => app.id === appChatId)?.iconUrl
+    : undefined;
   const navigate = useNavigate();
   const presentationMode = usePresentationMode();
   // `null` outside the workspace shell; sends simply skip injection.
@@ -2357,13 +2368,10 @@ export function Chat({
             formData.append("files", upload.file);
           }
           // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links,
-          // or the page a message handed over from the app's page names.
+          // An app chat sends only its app's tab, whose page its header links.
           const ws = concierge
             ? appChatId
-              ? snapshot.appPage
-                ? { builtins: [], apps: [{ appId: appChatId, url: snapshot.appPage }] }
-                : appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
               : null
             : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
@@ -2872,7 +2880,8 @@ export function Chat({
       label: t("share.title", "Share chat"),
       run: () => enterShareMode(),
     },
-    ...(isMainChat
+    // The main chat and an app main chat stay.
+    ...(isMainChat || appMainChat
       ? []
       : [
           isArchived
@@ -2914,9 +2923,25 @@ export function Chat({
     // the badge, the name and the capsule stay put as the first message lands.
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
-      // here; a topic chat's own name is in the chat list.
-      name={conciergeDisplayName}
+      // here; a topic chat's own name is in the chat list. An app main chat
+      // goes by its app, with the app's icon.
+      name={appMainChat ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
+      avatar={
+        appMainChat ? (
+          appChatIcon ? (
+            <img
+              src={appChatIcon}
+              alt=""
+              aria-hidden
+              data-app-main-chat-icon
+              className="size-6 rounded-6 object-cover"
+            />
+          ) : (
+            <AppWindow aria-hidden className="size-5 text-foreground/80" data-app-main-chat-icon />
+          )
+        ) : undefined
+      }
     />
   ) : (
     <ConciergeHeaderStatus
@@ -3502,6 +3527,7 @@ export function Chat({
             <ChatSettingsDialog
               open={settingsOpen}
               main={isMainChat}
+              {...(appMainChat ? { appName: appChatName } : {})}
               chatId={mainSessionId}
               onClose={() => setSettingsOpen(false)}
             />

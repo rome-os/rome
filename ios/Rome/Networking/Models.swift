@@ -343,10 +343,13 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     var activityAt: String? = nil
     /// When its owner pinned it; nil when not pinned.
     var pinnedAt: String? = nil
+    /// The chat is its owner's main chat with an app, which is never archived
+    /// or deleted. Absent for every other chat and on older instances.
+    var appMain: Bool? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt }
+    private enum CodingKeys: String, CodingKey { case id, name, main, unread, activity, activityAt, pinnedAt, appMain }
 
-    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil) {
+    init(id: String, name: String, main: Bool, unread: Int? = nil, activity: ConciergeActivity? = nil, activityAt: String? = nil, pinnedAt: String? = nil, appMain: Bool? = nil) {
         self.id = id
         self.name = name
         self.main = main
@@ -354,6 +357,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         self.activity = activity
         self.activityAt = activityAt
         self.pinnedAt = pinnedAt
+        self.appMain = appMain
     }
 
     init(from decoder: Decoder) throws {
@@ -365,6 +369,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         activity = (try? container.decodeIfPresent(JSONValue.self, forKey: .activity)).flatMap { $0 }.flatMap(ConciergeActivity.init(json:))
         activityAt = try? container.decodeIfPresent(String.self, forKey: .activityAt)
         pinnedAt = try? container.decodeIfPresent(String.self, forKey: .pinnedAt)
+        appMain = try? container.decodeIfPresent(Bool.self, forKey: .appMain)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -376,6 +381,7 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(activity?.json, forKey: .activity)
         try container.encodeIfPresent(activityAt, forKey: .activityAt)
         try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
+        try container.encodeIfPresent(appMain, forKey: .appMain)
     }
 }
 

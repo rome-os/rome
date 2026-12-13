@@ -292,13 +292,7 @@
     "networkFailed": "启动 Rome Cloud 登录时出现网络错误。"
   },
   "appChat": {
-    "placeholder": "给 {{name}} 发消息",
-    "expand": "给 {{name}} 发消息",
-    "minimize": "最小化",
-    "newChat": "新对话",
-    "untitled": "未命名",
-    "chats": "对话",
-    "chooseChat": "发送到 {{name}}",
-    "send": "发送"
+    "button": "和 {{name}} 聊天",
+    "openFailed": "打不开这个对话，请重试。"
   }
 }

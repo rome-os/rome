@@ -80,7 +80,13 @@ import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
 import { ConciergePush, type ConciergePushDeps, type SaidInTurn } from "./push.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, storedChatId } from "../webchat/owner.js";
-import { isMainConciergeChat, MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
+import {
+  appMainChatIdOf,
+  isAppMainChat,
+  isMainConciergeChat,
+  MAIN_CHAT_NAME,
+  mainChatIdOf,
+} from "./main-chat.js";
 import type { ChatCardSettledEvent, InputsSettledEvent } from "@rome/api-types/chat";
 import { openCards, settledCard, type TaskCardSources } from "./task-cards.js";
 import {
@@ -138,6 +144,7 @@ export const POSTPONED_CHECKS = 3;
 export { CONCIERGE_CHAT_ID, GUARDIAN_LANGUAGE_SETTING_KEY };
 export {
   CONCIERGE_AGENT_ID,
+  isAppMainChat,
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
@@ -171,6 +178,17 @@ export interface ConciergeChatRow extends ConciergeChatRef {
   pinnedAt: Date | null;
 }
 
+/** A Concierge chat's app fields: the app it is with, and whether it is that app's main chat. */
+function appFields(chat: {
+  id: string;
+  appId?: string | null;
+  agentName?: string | null;
+  ownerKey?: string | null;
+}): Pick<ConciergeChatRef, "appId" | "appMain"> {
+  if (!chat.appId) return {};
+  return { appId: chat.appId, ...(isAppMainChat(chat) ? { appMain: true as const } : {}) };
+}
+
 function chatRow(
   chat: {
     id: string;
@@ -178,6 +196,8 @@ function chatRow(
     activityAt: Date | number;
     pinnedAt?: Date | null;
     appId?: string | null;
+    agentName?: string | null;
+    ownerKey?: string | null;
   },
   main: boolean,
 ): ConciergeChatRow {
@@ -185,7 +205,7 @@ function chatRow(
     id: chat.id,
     name: chat.name,
     main,
-    ...(chat.appId ? { appId: chat.appId } : {}),
+    ...appFields(chat),
     activityAt: chat.activityAt,
     pinnedAt: chat.pinnedAt ?? null,
   };
@@ -474,6 +494,8 @@ export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
   /** The main chat being created, per owner, so concurrent calls share one. */
   private readonly creating = new Map<ConciergeOwner, Promise<string>>();
+  /** The app main chat being created, per chat id, so concurrent opens share one. */
+  private readonly creatingAppMain = new Map<string, Promise<string>>();
   private attached: ConciergeDashboard | null = null;
   private failedStarts = new Map<string, { turnId: string; starts: Map<string, string> }>();
   private approvalExpiry: ((chatId: string, turnDown: TurnDown) => Promise<number>) | null = null;
@@ -767,7 +789,9 @@ export class ConciergeService {
   async chatSettings(
     chatId: string,
     owner: ConciergeOwner,
-  ): Promise<(ConciergeChatSettings & { main: boolean; archived: boolean }) | null> {
+  ): Promise<
+    (ConciergeChatSettings & { main: boolean; appMain: boolean; archived: boolean }) | null
+  > {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
     const main = this.isMainChat(chat);
@@ -778,6 +802,7 @@ export class ConciergeService {
       notes: instructions.notes,
       decisions: instructions.decisions,
       main,
+      appMain: isAppMainChat(chat),
       archived: !!chat.archivedAt,
     };
   }
@@ -868,6 +893,9 @@ export class ConciergeService {
     }
     if (settings.main && update.name !== undefined) {
       throw new ChatSettingsError("The main chat keeps its name", "invalid");
+    }
+    if (settings.appMain && update.name !== undefined) {
+      throw new ChatSettingsError("An app's main chat keeps the app's name", "invalid");
     }
     // A client that read the list or the notes before someone else changed
     // them would overwrite that change: it reads them again instead. Checked
@@ -1103,7 +1131,7 @@ export class ConciergeService {
       id: chat.id,
       name: chat.name,
       main: this.isMainChat(chat),
-      ...(chat.appId ? { appId: chat.appId } : {}),
+      ...appFields(chat),
     };
   }
 
@@ -1160,11 +1188,12 @@ export class ConciergeService {
 
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
   async listChats(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRef[]> {
-    return (await this.listChatRows(owner)).map(({ id, name, main, appId }) => ({
+    return (await this.listChatRows(owner)).map(({ id, name, main, appId, appMain }) => ({
       id,
       name,
       main,
       ...(appId ? { appId } : {}),
+      ...(appMain ? { appMain } : {}),
     }));
   }
 
@@ -1228,6 +1257,63 @@ export class ConciergeService {
     if (folders.length > 0) await this.deps.webchatRepo.setWorkingFolders(id, folders);
     log.info("concierge topic chat started", { chatId: id, ...(appId ? { appId } : {}) });
     return { id, name: trimmed, main: false, ...(appId ? { appId } : {}) };
+  }
+
+  /**
+   * Opens `owner`'s app main chat with app `appId`
+   * (docs/domains/chats.md#app-main-chat): the existing one, else a new one,
+   * on their main chat's model. It is named `name`, the app's display name,
+   * and takes the app's current name whenever it is opened, so a client that
+   * shows the stored name stays current. Concurrent opens share one creation.
+   * The caller checks the app.
+   */
+  async openAppMainChat(
+    owner: ConciergeOwner,
+    appId: string,
+    name: string,
+  ): Promise<{ chat: ConciergeChatRef; created: boolean }> {
+    const id = appMainChatIdOf(owner, appId);
+    const existing = await this.deps.webchatRepo.getSession(id);
+    if (existing) {
+      if (existing.name !== name) await this.deps.webchatRepo.updateSessionName(id, name);
+      return { chat: { id, name, main: false, appId, appMain: true }, created: false };
+    }
+    let creating = this.creatingAppMain.get(id);
+    if (!creating) {
+      creating = this.createAppMainChat(owner, id, appId, name).finally(() =>
+        this.creatingAppMain.delete(id),
+      );
+      this.creatingAppMain.set(id, creating);
+    }
+    await creating;
+    return { chat: { id, name, main: false, appId, appMain: true }, created: true };
+  }
+
+  private async createAppMainChat(
+    owner: ConciergeOwner,
+    id: string,
+    appId: string,
+    name: string,
+  ): Promise<string> {
+    const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
+    await this.deps.webchatRepo.createSession(
+      id,
+      name,
+      undefined,
+      undefined,
+      main?.largeModelSelection ?? this.pickModel(),
+      undefined,
+      CONCIERGE_AGENT_ID,
+      "webchat",
+      null,
+      { ownerKey: owner },
+      null,
+      // As a topic chat: the main chat's model, as its owner or Rome chose it.
+      main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
+      appId,
+    );
+    log.info("concierge app main chat created", { chatId: id, appId });
+    return id;
   }
 
   /** What checking a chat's working folders needs. */

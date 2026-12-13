@@ -175,6 +175,10 @@ function mockBackend(initial: {
     if (url === "/api/apps/updates") {
       return ok({ upgradable: initial.upgradable ?? [] });
     }
+    if (url === "/api/concierge/chats" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { appId: string };
+      return ok({ id: `app-main-${body.appId}`, name: body.appId, main: false, unread: 0 });
+    }
     const publishMatch = url.match(/^\/api\/apps\/([^/]+)\/publish$/);
     if (publishMatch && method === "POST") {
       const id = decodeURIComponent(publishMatch[1]);
@@ -234,7 +238,7 @@ function LocationProbe() {
 }
 
 describe("AppsIndexPage reactivity", () => {
-  it("starts an app chat beside an app with a page, the app's first", async () => {
+  it("opens the app main chat of an app with a page, beside the app", async () => {
     const user = userEvent.setup();
     mockBackend({
       installed: [
@@ -254,15 +258,13 @@ describe("AppsIndexPage reactivity", () => {
     await user.click(await screen.findByLabelText("More actions for Weather"));
     await user.click(await screen.findByRole("menuitem", { name: "Chat with app" }));
 
-    expect(screen.getByTestId("location").textContent).toBe(
-      JSON.stringify({
-        pathname: "/chat",
-        state: {
-          conciergeTopic: true,
-          appChat: "weather",
-          widgets: [{ type: "app", appId: "weather" }],
-        },
-      }),
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(
+        JSON.stringify({
+          pathname: "/chat/app-main-weather",
+          state: { widgets: [{ type: "app", appId: "weather" }] },
+        }),
+      ),
     );
   });
 

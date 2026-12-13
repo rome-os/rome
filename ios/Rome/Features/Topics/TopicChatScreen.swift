@@ -368,7 +368,11 @@ private struct TopicChatHeader: View {
     var body: some View {
         let title = TopicChatsStore.title(chatId.flatMap(workspace.topicChat))
         let activity = workspace.topics.activity(for: chatId)
-        let menu = TopicHeaderMenu(blank: chatId == nil, archived: workspace.isArchivedTopic(chatId))
+        let menu = TopicHeaderMenu(
+            blank: chatId == nil,
+            archived: workspace.isArchivedTopic(chatId),
+            appMain: chatId.flatMap(workspace.topicChat)?.appMain == true
+        )
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
@@ -405,17 +409,20 @@ private struct TopicChatHeader: View {
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back.
+/// once it is back; an app's main chat, which the server never archives or
+/// deletes, only Settings and Pin.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool) {
+    init(blank: Bool, archived: Bool, appMain: Bool = false) {
         if blank {
             items = []
         } else if archived {
             items = [.unarchive, .delete]
+        } else if appMain {
+            items = [.settings, .pin]
         } else {
             items = [.settings, .pin, .archive, .delete]
         }

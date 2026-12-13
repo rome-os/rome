@@ -11,11 +11,10 @@ import {
   Pin,
   PinOff,
   Settings2,
-  Plus,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -50,8 +49,6 @@ import { ACTIVE_CLASS, IDLE_CLASS, LINK_CLASS } from "./sidebar-shared";
 import { useListEnd } from "@/hooks/use-list-end";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
-import { newAppChatTarget } from "@/lib/app-chat";
-import { canChatWithApp } from "@/hooks/use-app-lifecycle";
 
 const anyEvent = z.unknown();
 
@@ -232,10 +229,7 @@ export function ConciergeChats({
   const cutoff = Date.now() - WEEK_MS;
   const older: TopicChatRow[] = [];
   const current: TopicChatRow[] = [];
-  // App chats sit under their app, whatever their age (docs/domains/chats.md#app-chat).
-  const appGroups = groupAppChats(topics);
   for (const chat of topics) {
-    if (chat.appId) continue;
     if (
       chat.activityAt <= cutoff &&
       chat.pinnedAt === null &&
@@ -265,11 +259,10 @@ export function ConciergeChats({
     onReached: () => setOlderLimit(olderLimit + TOPIC_CHATS_PAGE),
     rootMargin: "0px 0px 160px 0px",
   });
-  const renderTopic = (chat: TopicChatRow, inGroup = false) => (
+  const renderTopic = (chat: TopicChatRow) => (
     <ConciergeTopicEntry
       key={chat.id}
       chat={chat}
-      inGroup={inGroup}
       active={activeSessionId === chat.id}
       onChanged={refresh}
       onGone={() => {
@@ -284,11 +277,6 @@ export function ConciergeChats({
       )}
       {visible.map((chat) => renderTopic(chat))}
       {hasMore ? <div ref={end.ref} aria-hidden className="h-px" data-topic-chats-end /> : null}
-      {appGroups.map((group) => (
-        <AppChatGroup key={group.appId} appId={group.appId}>
-          {group.chats.map((chat) => renderTopic(chat, true))}
-        </AppChatGroup>
-      ))}
       {older.length > 0 ? (
         <>
           <Button
@@ -314,87 +302,26 @@ export function ConciergeChats({
   );
 }
 
-/**
- * The app chats among `topics`, one group per app: each group's chats in
- * the list's order, and the group with the latest message first.
- */
-export function groupAppChats(
-  topics: readonly TopicChatRow[],
-): Array<{ appId: string; chats: TopicChatRow[] }> {
-  const groups = new Map<string, TopicChatRow[]>();
-  for (const chat of topics) {
-    if (!chat.appId) continue;
-    const chats = groups.get(chat.appId) ?? [];
-    chats.push(chat);
-    groups.set(chat.appId, chats);
-  }
-  const latest = (chats: readonly TopicChatRow[]) => Math.max(...chats.map((c) => c.activityAt));
-  return [...groups]
-    .map(([appId, chats]) => ({ appId, chats }))
-    .sort((a, b) => latest(b.chats) - latest(a.chats));
-}
-
-/**
- * An app's group in the topic list: the app's icon and name, a plus that
- * starts another chat with it, and its app chats under them.
- */
-function AppChatGroup({ appId, children }: { appId: string; children: ReactNode }) {
-  const { t } = useTranslation("common");
-  const navigate = useNavigate();
-  const { apps } = useAppsList();
-  const app = apps?.find((candidate) => candidate.id === appId);
-  const name = appDisplayName(appId, apps, appId);
-  const newChat = t("recentChats.newAppChat", { name });
-  return (
-    <section aria-label={name} data-app-chat-group={appId} className="mt-3">
-      <div className="group/app relative mb-[var(--row-gap)] flex items-center">
-        <div className={`${LINK_CLASS} ${IDLE_CLASS} pointer-events-none`}>
-          <span className="rome-sidebar-icon flex h-4 w-4 shrink-0 items-center justify-center">
-            {app?.iconUrl ? (
-              <img src={app.iconUrl} alt="" aria-hidden className="size-4 rounded-4 object-cover" />
-            ) : (
-              <AppWindow aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
-            )}
-          </span>
-          <span className="flex-1 truncate pr-[var(--control-h-sm)]">{name}</span>
-        </div>
-        {/* Only an installed app with a page starts another chat. */}
-        {app && canChatWithApp(app) ? (
-          <IconButton
-            size="sm"
-            label={newChat}
-            icon={<Plus aria-hidden />}
-            className="absolute right-1 text-subtle-foreground hover:text-foreground"
-            data-new-app-chat={appId}
-            onClick={() => {
-              const target = newAppChatTarget(appId);
-              navigate(target.to, { state: target.state });
-            }}
-          />
-        ) : null}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 function ConciergeTopicEntry({
   chat,
-  inGroup = false,
   active,
   onChanged,
   onGone,
 }: {
   chat: TopicChatRow;
-  /** Under its app's group: no icon of its own, unless it is pinned. */
-  inGroup?: boolean;
   active: boolean;
   onChanged: () => void;
   onGone: () => void;
 }) {
   const { t } = useTranslation("common");
+  // An app chat shows its app's icon (docs/domains/chats.md#app-chat), and an
+  // app main chat the app's name as it is now.
+  const { apps } = useAppsList({ enabled: chat.appId !== undefined });
+  const app = chat.appId ? apps?.find((candidate) => candidate.id === chat.appId) : undefined;
   // An untitled chat shows as a new chat until its first message names it.
-  const name = chat.name || t("recentChats.newChat");
+  const name =
+    (chat.appMain && chat.appId ? appDisplayName(chat.appId, apps, chat.name) : chat.name) ||
+    t("recentChats.newChat");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const count = active ? 0 : chat.unread;
   const label = count >= CONCIERGE_UNREAD_CAP ? "99+" : String(count);
@@ -448,7 +375,19 @@ function ConciergeTopicEntry({
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
           {pinned ? (
             <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
-          ) : inGroup ? null : (
+          ) : chat.appId ? (
+            app?.iconUrl ? (
+              <img
+                src={app.iconUrl}
+                alt=""
+                aria-hidden
+                data-topic-app-icon
+                className="size-4 shrink-0 rounded-4 object-cover"
+              />
+            ) : (
+              <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
+            )
+          ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
@@ -488,7 +427,8 @@ function ConciergeTopicEntry({
               {pinned ? t("recentChats.unpin") : t("recentChats.pin")}
             </DropdownMenuItem>
           )}
-          {chat.archived ? (
+          {/* An app main chat stays, as the main chat does. */}
+          {chat.appMain ? null : chat.archived ? (
             <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
               <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("recentChats.unarchive")}
@@ -499,15 +439,18 @@ function ConciergeTopicEntry({
               {t("recentChats.archive")}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
-            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {t("recentChats.delete")}
-          </DropdownMenuItem>
+          {chat.appMain ? null : (
+            <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
+              <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t("recentChats.delete")}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <ChatSettingsDialog
         open={settingsOpen}
         chatId={chat.id}
+        {...(chat.appMain ? { appName: name } : {})}
         onClose={() => {
           setSettingsOpen(false);
           onChanged();

@@ -145,6 +145,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
                 hits.map((hit) => hit.chatId),
               ),
               isWebchatChat,
+              this.appInstalledSql(),
             ),
           )
       ).map((session) => [session.id, session]),

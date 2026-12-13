@@ -912,6 +912,54 @@ describe("WebChatRepository", () => {
     });
   });
 
+  it("leaves a chat with an app that is not installed out of every list, and finds it by id", async () => {
+    const withApp = (id: string, appId: string | null) =>
+      repo.createSession(
+        id,
+        id,
+        undefined,
+        undefined,
+        null,
+        undefined,
+        null,
+        "webchat",
+        null,
+        {},
+        null,
+        "auto",
+        appId,
+      );
+    await withApp("plain", null);
+    await withApp("weather-main", "weather");
+    await withApp("notes-topic", "notes");
+    const textMessage = JSON.stringify([{ type: "text", content: "rain later" }]);
+    for (const id of ["plain", "weather-main", "notes-topic"]) {
+      await repo.addMessage(`m-${id}`, id, "user", textMessage);
+    }
+    const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id).sort();
+    const listed = async () => ({
+      list: ids(await repo.listSessions("all")),
+      page: ids((await repo.listSessionsPage()).sessions),
+      project: ids((await repo.listSessionsByProjectPath("default")).sessions),
+      search: ids((await repo.searchSessionMessages("rain")).map((match) => match.session)),
+    });
+    const every = ["notes-topic", "plain", "weather-main"];
+    expect(await listed()).toEqual({ list: every, page: every, project: every, search: every });
+
+    let installed = ["weather"];
+    repo.hideChatsOfUninstalledApps(() => installed);
+    const shown = ["plain", "weather-main"];
+    expect(await listed()).toEqual({ list: shown, page: shown, project: shown, search: shown });
+    expect((await repo.listSessionsPage()).total).toBe(2);
+    await expect(repo.getSession("notes-topic")).resolves.toMatchObject({ id: "notes-topic" });
+    // No app installed: only chats with none.
+    installed = [];
+    expect((await listed()).list).toEqual(["plain"]);
+    // Installed again, its chats come back.
+    installed = ["notes", "weather"];
+    expect((await listed()).list).toEqual(every);
+  });
+
   describe("channel conversation continuity", () => {
     const textContent = (text: string) => JSON.stringify([{ type: "text", content: text }]);
 

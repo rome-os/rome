@@ -159,7 +159,6 @@
       "previous30Days": "过去 30 天",
       "older": "更早"
     },
-    "newAppChat": "与 {{name}} 新建对话",
     "agentOnlyPrompt": {
       "card": "主动的 Agent 来了",
       "upgrade": "升级",

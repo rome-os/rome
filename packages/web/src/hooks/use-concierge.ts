@@ -248,3 +248,17 @@ export async function startConciergeTopicChat(
     fallback: "",
   });
 }
+
+/**
+ * Opens the caller's app main chat with app `appId`
+ * (docs/domains/chats.md#app-main-chat): the one they have, else a new one,
+ * which the server makes on this first open. Answers it.
+ */
+export async function openAppMainChat(appId: string): Promise<ConciergeChatDto> {
+  const body: ConciergeChatStartRequest = { appId, main: true };
+  return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
+    method: "POST",
+    json: body,
+    fallback: "",
+  });
+}
