@@ -1572,7 +1572,10 @@ describe("late messages in a voice conversation", () => {
       sessionId: "concierge",
       turnId: "system-2",
       role: "assistant",
-      content: JSON.stringify([{ type: "task_chat", chatId: "task-2", title: "Hotels" }]),
+      // A forwarded result card names its task chat.
+      content: JSON.stringify([
+        { type: "widget", text: "订好了。", forwardedFrom: { chatId: "task-2", title: "Hotels" } },
+      ]),
     });
     await settled();
     c.clock.advance(OFFER_AFTER_QUIET_MS);
@@ -1601,6 +1604,24 @@ describe("late messages in a voice conversation", () => {
     expect(c.said).toEqual([]);
     c.clock.advance(1);
     expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
+  });
+
+  it("asks about a task's question card as waiting, in the language of its name before anyone spoke", async () => {
+    const c = setup();
+    c.conversation.arrived({
+      id: "msg-1",
+      sessionId: "concierge",
+      turnId: "system-1",
+      role: "assistant",
+      content: JSON.stringify([
+        { type: "task_chat", chatId: "task-1", title: "夏威夷酒店", show: "ask" },
+      ]),
+    });
+    await settled();
+    c.clock.advance(OFFER_AFTER_QUIET_MS);
+    expect(texts(c)).toEqual(["「夏威夷酒店」在等你回复，要听吗？"]);
+    answer(c, "念吧");
+    expect(c.notes[0]).toContain("not a result");
   });
 
   it("asks once about a turn's plain messages, which name no task", async () => {

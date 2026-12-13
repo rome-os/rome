@@ -32,6 +32,7 @@ import {
   lateMessage,
   offerLine,
   offerNote,
+  wordsOf,
 } from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
@@ -469,7 +470,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     offers.shift();
     offered.add(reportOf(next));
     replies++;
-    const to = replyIn(lastLanguage ?? languageOf(next.text));
+    const to = replyIn(lastLanguage ?? languageOf(wordsOf(next)));
     reply = to;
     const question = offerLine(next, to.language, offered.size - 1);
     asked = { message: next, question };
@@ -486,20 +487,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const place = (message: LateMessage) => {
     // More of a report already asked about, such as its card stored late, is not asked about again.
     if (closed || offered.has(reportOf(message))) return;
-    const waiting = offers.find((o) => o.key === message.key);
-    if (waiting && waiting.turnId === message.turnId) {
+    const queued = offers.find((o) => o.key === message.key);
+    if (queued && queued.turnId === message.turnId) {
       // More of the same turn's report, such as its card.
-      waiting.events.push(...message.events);
-      waiting.ids.push(...message.ids);
-      waiting.text = `${waiting.text}\n${message.text}`;
-      waiting.name ??= message.name;
-      waiting.spokenName ??= message.spokenName;
-    } else if (waiting) {
+      queued.events.push(...message.events);
+      queued.ids.push(...message.ids);
+      queued.text = `${queued.text}\n${message.text}`;
+      queued.name ??= message.name;
+      queued.spokenName ??= message.spokenName;
+      queued.waiting ||= message.waiting;
+      queued.waitingOn ??= message.waitingOn;
+    } else if (queued) {
       // A newer report on the same task: the one before it is out of date.
-      offers[offers.indexOf(waiting)] = {
+      offers[offers.indexOf(queued)] = {
         ...message,
-        name: message.name ?? waiting.name,
-        spokenName: message.spokenName ?? waiting.spokenName,
+        name: message.name ?? queued.name,
+        spokenName: message.spokenName ?? queued.spokenName,
       };
     } else {
       offers.push(message);

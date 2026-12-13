@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { lateMessage, offerLine, offerNote } from "./late-results.js";
+import { lateMessage, offerLine, offerNote, wordsOf } from "./late-results.js";
 
 describe("late messages", () => {
   it("keys a report by the task chat its card names, or by its turn, keeping the start message it quotes for the task to be found", () => {
@@ -25,6 +25,8 @@ describe("late messages", () => {
       name: "Fix CI",
       spokenName: null,
       task: true,
+      // A task chat part is the task's question or approval, not a result.
+      waiting: true,
       events: [{ type: "shown" }],
     });
     expect(lateMessage(JSON.stringify([text("hello")]), "t3")).toMatchObject({
@@ -52,6 +54,80 @@ describe("late messages", () => {
       "Fix CI has a result. Want to hear it?",
     );
     expect(offerLine({ name: "x".repeat(40), task: true }, "en")).toMatch(/^x{24}… has a result/);
+  });
+
+  it("says what a card's own line of text says, and tells its language by words, not by what stands for a card", () => {
+    const result = lateMessage(
+      JSON.stringify([
+        {
+          type: "widget",
+          text: "三家酒店都订得到。",
+          forwardedFrom: { chatId: "c1", title: "酒店" },
+        },
+      ]),
+      "t1",
+    );
+    expect(result).toMatchObject({ key: "task:c1", text: "三家酒店都订得到。", waiting: false });
+    const card = lateMessage(
+      JSON.stringify([{ type: "task_chat", chatId: "c2", title: "夏威夷酒店", show: "ask" }]),
+      "t2",
+    );
+    if (!card) throw new Error("expected a late message");
+    expect(card.text).toBe("[Something the chat shows, such as a card]");
+    expect(wordsOf(card)).toBe("夏威夷酒店");
+    // A task card, not a question, waits on no one.
+    expect(
+      lateMessage(JSON.stringify([{ type: "task_chat", chatId: "c3", show: "task" }]), "t3")
+        ?.waiting,
+    ).toBe(false);
+  });
+
+  it("asks about a task's question or approval as waiting on the guardian, not as a result", () => {
+    expect(offerLine({ name: "夏威夷酒店", task: true, waiting: true }, "zh", 1)).toBe(
+      "「夏威夷酒店」在等你回复，要听吗？",
+    );
+    expect(offerLine({ name: null, task: true, waiting: true }, "zh")).toBe(
+      "有个任务在等你回复，要听吗？",
+    );
+    expect(offerLine({ name: "Fix CI", task: true, waiting: true }, "en")).toBe(
+      "Fix CI is waiting for your reply. Want to hear it?",
+    );
+    expect(
+      offerLine(
+        { name: "Hotels", task: true, waiting: true, spokenName: "订夏威夷的酒店" },
+        "en",
+        2,
+      ),
+    ).toBe("你让我订夏威夷的酒店，那边在等你回复，要听吗？");
+    const card = lateMessage(
+      JSON.stringify([{ type: "task_chat", chatId: "task-9", title: "Hotels", show: "ask" }]),
+      "t1",
+      "msg-9",
+    );
+    // The card says what it waits on: the agent need not read the task chat to tell an approval.
+    const approval = lateMessage(
+      JSON.stringify([
+        {
+          type: "task_chat",
+          chatId: "task-8",
+          title: "Deploy",
+          show: "ask",
+          waitedOn: { kind: "approval", id: "a1" },
+        },
+      ]),
+      "t2",
+    );
+    if (!approval) throw new Error("expected a late message");
+    expect(approval.waitingOn).toBe("approval");
+    expect(offerNote(approval, "q")).toContain("It is about the approval of task chat task-8");
+    if (!card) throw new Error("expected a late message");
+    const note = offerNote(card, "「Hotels」在等你回复，要听吗？");
+    expect(note).toContain(
+      "question or approval of task chat task-9 that waits on their reply (message msg-9 in this chat), not a result",
+    );
+    expect(note).toContain('<request untrusted="true">');
+    expect(note).toContain("do not take a spoken answer as the decision");
+    expect(note).not.toContain("tell them the whole result");
   });
 
   it("asks by how the task is said aloud, in that phrase's language, taking the questions in turn", () => {
