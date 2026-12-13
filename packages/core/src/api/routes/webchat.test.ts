@@ -3308,6 +3308,23 @@ describe("Webchat API", () => {
       expect(listFiles).not.toHaveBeenCalled();
     });
 
+    it("starts a task chat on Rome's model or on the one its owner named", async () => {
+      const { runtime } = createWebchatRuntime(deps);
+      const auto = await runtime.startChat({ model: "anthropic/claude-sonnet-5-5" }, "guardian");
+      expect(await deps.webchatRepo.getSession(auto)).toMatchObject({
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        largeModelSelectionBy: "auto",
+      });
+      const named = await runtime.startChat(
+        { model: "anthropic/claude-haiku-5-5", modelBy: "owner" },
+        "guardian",
+      );
+      expect(await deps.webchatRepo.getSession(named)).toMatchObject({
+        largeModelSelection: "anthropic/claude-haiku-5-5",
+        largeModelSelectionBy: "owner",
+      });
+    });
+
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
       mockDevices(async (_deviceId, path) =>
         path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },

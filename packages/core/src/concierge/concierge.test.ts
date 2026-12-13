@@ -1902,6 +1902,46 @@ describe("Concierge tools", () => {
     const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain("model must be one of fast, strong");
+    // A floating name is no exact model.
+    const alias = await s.tool("chat_start", { title: "X", brief: "X", model: "opus" });
+    expect(alias.isError).toBe(true);
+  });
+
+  it("chat_start runs a task on the exact model the guardian named, kept as theirs", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "openai/gpt-6-luna",
+      effort: "low",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        model: "openai/gpt-6-luna",
+        modelBy: "owner",
+        reasoningEffort: "low",
+      }),
+      "guardian",
+    );
+    // With no default provider yet, the named model still holds.
+    s.service.deps.defaults = undefined;
+    await s.tool("chat_start", {
+      title: "Plan",
+      brief: "Plan it",
+      model: "anthropic/claude-haiku-5-5",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-haiku-5-5", modelBy: "owner" }),
+      "guardian",
+    );
+    // A strength stays Rome's choice.
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ modelBy: expect.anything() }),
+      "guardian",
+    );
   });
 
   it("chat_start runs a task on the default provider when Rome chose the Concierge chat's model", async () => {

@@ -364,6 +364,8 @@ export interface ChatStart {
   projectPath?: string;
   /** The chat's model, stored as a model menu pick is, whatever the model selector says. */
   model?: ModelSelectionId;
+  /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
+  modelBy?: "auto" | "owner";
   /** The effort its messages run at when they name none. */
   reasoningEffort?: ModelReasoningEffort;
   /** A folder on a device to work in, checked as a new chat's is. Excludes a project. */
@@ -6022,7 +6024,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const landing = landingOf(sent.body);
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
-    async startChat({ model, reasoningEffort, ...input }, ownerKey) {
+    async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
       // A task chat is the owner's whose Concierge started it.
       const started = await startChat(input, ownerKey);
       const id = started.body.id;
@@ -6036,9 +6038,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         }
         throw new Error(routeError(started));
       }
-      // The model and effort Rome picked for the chat hold whatever the
-      // dashboard's model selector says, as a Concierge chat's model does.
-      if (model) await deps.webchatRepo.updateSessionLargeModelSelection(id, model, "auto");
+      // The model and effort picked for the chat hold whatever the dashboard's
+      // model selector says, as a Concierge chat's model does.
+      if (model) {
+        await deps.webchatRepo.updateSessionLargeModelSelection(id, model, modelBy ?? "auto");
+      }
       if (reasoningEffort) await deps.webchatRepo.updateSessionReasoningEffort(id, reasoningEffort);
       return id;
     },
