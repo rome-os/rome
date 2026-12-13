@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
@@ -10,6 +10,7 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useRecordAppOpened } from "@/hooks/use-recent-apps";
 import { useTheme } from "@/hooks/use-theme";
 import { getActiveLocale } from "@/i18n";
+import { useOpenAppChat } from "@/lib/app-chat";
 
 interface AppManifestResponse {
   appId: string;
@@ -89,6 +90,29 @@ export default function AppFullPage() {
   const isTopLevel = typeof window !== "undefined" && window.self === window.top;
   useRecordAppOpened(appId, isGuardian && isTopLevel);
 
+  // The guardian or a member on a shared app's page chats with it in their own
+  // app main chat, as from the app's dashboard page, never in a visitor chat.
+  // Not inside a chat's side pane, which is that chat already.
+  const member =
+    manifest?.visitorChat === true &&
+    isTopLevel &&
+    (isGuardian || manifest.dashboardAccessAllowed === true);
+  const openAppChat = useOpenAppChat();
+  // Signed in from a visitor chat's sign-in, which comes back with `?chat`, as
+  // a member: their own app main chat opens instead. `?chat` goes first, in
+  // place, so Back from the chat lands on the app, not on this hand-off again.
+  // The ref holds while the replace renders, and through StrictMode's rerun.
+  const openedOwnChat = useRef(false);
+  useEffect(() => {
+    if (!member || !chatOpen || !appId || openedOwnChat.current) return;
+    openedOwnChat.current = true;
+    const rest = new URLSearchParams(location.search);
+    rest.delete("chat");
+    const search = rest.toString();
+    navigate({ search: search ? `?${search}` : "" }, { replace: true });
+    openAppChat(appId);
+  }, [member, chatOpen, appId, openAppChat, location.search, navigate]);
+
   if (error) {
     return (
       <main className="min-h-dvh bg-app-canvas pb-safe pt-safe">
@@ -141,8 +165,8 @@ export default function AppFullPage() {
   );
 
   // A visitor chats about a shared app here; the guardian and the members
-  // chat with it in the dashboard. Someone not signed in sees the chat too,
-  // and signs in where its composer would be.
+  // chat with it in their app main chat (`member` above). Someone not signed
+  // in sees the chat too, and signs in where its composer would be.
   const caller = manifest.bootstrap.caller;
   const visitorChat =
     manifest.visitorChat === true &&
@@ -171,5 +195,12 @@ export default function AppFullPage() {
     );
   }
 
-  return <main className="min-h-dvh bg-app-canvas pb-safe pt-safe">{app}</main>;
+  return (
+    <main className="min-h-dvh bg-app-canvas pb-safe pt-safe">
+      {app}
+      {member ? (
+        <AppChatButton appId={manifest.appId} appName={manifest.appName} besideActions={false} />
+      ) : null}
+    </main>
+  );
 }

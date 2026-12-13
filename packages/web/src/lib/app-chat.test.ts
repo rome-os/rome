@@ -24,7 +24,13 @@ describe("appMainChatTarget", () => {
       appId: "weather",
       route: "café",
     });
+    expect(appTabAt("weather", "/full/apps/weather/week/next?city=Paris")).toEqual(tab);
+    expect(appTabAt("weather", "/full/apps/weather")).toEqual({ type: "app", appId: "weather" });
     expect(appTabAt("weather", "/apps/weatherly/week")).toEqual({ type: "app", appId: "weather" });
+    expect(appTabAt("weather", "/fullapps/weather/week")).toEqual({
+      type: "app",
+      appId: "weather",
+    });
     expect(appTabAt("weather", "/apps/weather/%E0%A4%A")).toEqual({
       type: "app",
       appId: "weather",

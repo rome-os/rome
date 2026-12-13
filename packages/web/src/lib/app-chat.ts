@@ -37,7 +37,8 @@ export interface AppTab {
 
 /**
  * App `appId`'s tab at `page`, an address of the app's own page
- * (`/apps/<appId>/<route>?<params>`). Any other address, or none, opens the
+ * (`/apps/<appId>/<route>?<params>`, or the same under `/full`, the app's
+ * own page outside the dashboard). Any other address, or none, opens the
  * app's home page.
  */
 export function appTabAt(appId: string, page?: string): AppTab {
@@ -46,8 +47,9 @@ export function appTabAt(appId: string, page?: string): AppTab {
   const home = `/apps/${encodeURIComponent(appId)}`;
   try {
     const url = new URL(page, "http://rome.invalid");
-    if (url.pathname !== home && !url.pathname.startsWith(`${home}/`)) return tab;
-    const route = url.pathname
+    const path = url.pathname.replace(/^\/full(?=\/apps\/)/, "");
+    if (path !== home && !path.startsWith(`${home}/`)) return tab;
+    const route = path
       .slice(home.length)
       .split("/")
       .filter(Boolean)
