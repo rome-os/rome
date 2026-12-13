@@ -373,9 +373,9 @@ function ConciergeTopicEntry({
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          {pinned ? (
-            <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
-          ) : chat.appId ? (
+          {/* An app chat keeps its app's icon when pinned: the app says more
+              than the pin, and the pinned chats lead the list anyway. */}
+          {chat.appId ? (
             app?.iconUrl ? (
               <img
                 src={app.iconUrl}
@@ -387,6 +387,8 @@ function ConciergeTopicEntry({
             ) : (
               <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
             )
+          ) : pinned ? (
+            <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
           ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
