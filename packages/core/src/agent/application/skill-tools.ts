@@ -99,3 +99,23 @@ export function skillTools(
     },
   ];
 }
+
+/**
+ * The skills of app `appId` alone, for an agent of its visitors; none for a
+ * chat with no app. They leave out the folder a skill ships in: that agent
+ * reads no file.
+ */
+export function appSkills(
+  catalog: Pick<SkillCatalog, "list" | "find">,
+  appId: string | undefined,
+): Pick<SkillCatalog, "list" | "find"> {
+  const own = (skill: Skill | undefined): Skill | undefined => {
+    if (!appId || skill?.ownerType !== "app" || skill.ownerId !== appId) return undefined;
+    const { directory: _directory, files: _files, ...rest } = skill;
+    return rest;
+  };
+  return {
+    list: () => catalog.list().flatMap((skill) => own(skill) ?? []),
+    find: (name) => own(catalog.find(name)),
+  };
+}

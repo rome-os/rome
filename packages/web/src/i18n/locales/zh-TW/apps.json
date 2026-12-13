@@ -170,6 +170,7 @@
       "copyLink": "複製連結",
       "linkCopied": "已複製",
       "linkSaveFirst": "儲存存取權限後再分享此連結。",
+      "visitorChat": "訪客可以聊這個應用程式",
       "cancel": "取消",
       "done": "完成",
       "save": "儲存存取權限",
@@ -294,5 +295,10 @@
   "appChat": {
     "button": "和 {{name}} 聊天",
     "openFailed": "打不開這個對話，請重試。"
+  },
+  "visitorChat": {
+    "appOnly": "只看 {{name}}",
+    "back": "返回 {{name}}",
+    "sendFailed": "沒發出去，請再試一次。"
   }
 }

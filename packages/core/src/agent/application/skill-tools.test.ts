@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { Skill, SkillCatalog } from "../domain/skill.js";
 import { romeToolRunner } from "./rome-tool-runner.js";
-import { skillTools } from "./skill-tools.js";
+import { appSkills, skillTools } from "./skill-tools.js";
 
 const getPrDiff: Skill = {
   name: "code-review:get-pr-diff",
@@ -59,5 +59,25 @@ describe("list_skills", () => {
     const result = await tool.handler({});
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.content[0].text)).toEqual([{ name: "code-review:get-pr-diff" }]);
+  });
+});
+
+describe("appSkills", () => {
+  const other: Skill = { ...getPrDiff, name: "notes:howto", localName: "howto", ownerId: "notes" };
+  const shipped: Skill = { ...getPrDiff, directory: "/apps/code-review/skills/x", files: ["a.md"] };
+  const both: SkillCatalog = {
+    list: () => [shipped, other],
+    find: (name) => [shipped, other].find((skill) => skill.name === name),
+  };
+
+  it("reads the chat's app's own skills alone, without the folder they ship in", () => {
+    const skills = appSkills(both, "code-review");
+    expect(skills.list()).toEqual([getPrDiff]);
+    expect(skills.find("code-review:get-pr-diff")).toEqual(getPrDiff);
+    expect(skills.find("notes:howto")).toBeUndefined();
+  });
+
+  it("reads none in a chat with no app", () => {
+    expect(appSkills(both, undefined).list()).toEqual([]);
   });
 });
