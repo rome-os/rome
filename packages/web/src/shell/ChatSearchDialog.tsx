@@ -20,12 +20,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import type { InstalledAppCard } from "@rome/api-types/apps";
-import type { ConciergeTaskStatusResult } from "@rome/api-types/concierge-task-status";
-import { TASK_LINKS_PAGE, type TaskLinksResponse } from "@rome/api-types/task-list";
 import { getBuiltinAppIcon } from "@/lib/builtin-app-icons";
 import { TileIcon } from "@/components/app-tile-icon";
 import { AgentMentionChip } from "@/components/chat/composer/AgentMentionChip";
 import { taskStatusKey } from "@/components/chat/task-link/TaskLink";
+import { TaskLinksScope, useTaskLink } from "@/components/chat/task-link/task-links";
 import { TaskGlyph } from "@/components/concierge/TaskGlyph";
 import { RomeLogo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
@@ -72,7 +71,6 @@ import type {
   ChatSession,
 } from "@/lib/chat-types";
 import { formatMessageTimestamp } from "@/lib/message-timestamp";
-import { fetchJson } from "@/lib/fetch-json";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { cn } from "@/lib/utils";
 import { randomUUID } from "@/lib/random-uuid";
@@ -252,27 +250,53 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
   return <>{parts}</>;
 }
 
+/** What may sit just before an emphasis mark that opens, and just after one that closes. */
+const BEFORE_OPEN = String.raw`(^|[\s(\["'…“‘*_~])`;
+const AFTER_CLOSE = String.raw`(?=$|[\s)\].,;:!?…，。、；：！？）"'”’*_~])`;
+/** Inline code stands in prose as <index> while its marks are read. */
+const CODE_START = "";
+const CODE_END = "";
+const OPENS_ON = String.raw`(?=[\p{L}\p{N}${CODE_START}])`;
+const EMPHASIS = new RegExp(
+  `${BEFORE_OPEN}(\\*\\*\\*|___|\\*\\*|__|~~|\\*|_)${OPENS_ON}(.+?)(?<=[^\\s*_~])\\2${AFTER_CLOSE}`,
+  "gu",
+);
+/** A closing mark whose opening one the cut at the snippet's start took. */
+const CUT_CLOSE = new RegExp(`^(…[^*_~]*?[^\\s*_~])(\\*\\*|__|~~)${AFTER_CLOSE}`, "u");
+/** An opening mark whose closing one the cut at the snippet's end took. */
+const CUT_OPEN = new RegExp(`${BEFORE_OPEN}(\\*\\*|__|~~)${OPENS_ON}([^*_~]*…)$`, "u");
+
 /**
- * A message snippet as plain text: the Markdown marks the transcript draws as
- * formatting (bold, italics, strikethrough, code, headings, quotes, bullets,
- * links) are taken out, so a row reads as the bubble does. A snippet is cut
- * from the middle of a message, so a mark whose pair was cut off goes too.
- * Underscores inside a word, as in snake_case, stay.
+ * A message snippet as plain text, as its bubble reads: links become their
+ * text, and the marks of headings, quotes, bullets, bold, italics and
+ * strikethrough go, while a mark that is not formatting stays, such as
+ * `2**10`, `src/**` or snake_case. Inline code keeps its text as written and
+ * loses its backticks. A snippet is cut from the middle of a message, so a
+ * bold mark whose pair the cut took goes too.
  */
 export function plainSnippet(snippet: string): string {
-  return (
-    snippet
-      // A link or an image reads as its text.
-      .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
-      // A heading, quote, bullet or number at the start of a line.
-      .replace(/(^…?|\n)[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d{1,3}[.)][ \t]+)/g, "$1")
-      .replace(/\*\*|__|~~|`+/g, "")
-      // A lone * or _ that opens or closes emphasis.
-      .replace(/(^|[\s(\[…])[*_](?=\S)/g, "$1")
-      .replace(/(\S)[*_](?=$|[\s)\].,;:!?…，。、；：！？）])/g, "$1")
-      .replace(/\s+/g, " ")
-      .trim()
-  );
+  const code: string[] = [];
+  let plain = snippet
+    .replace(/(`+)([^`]+?)\1/g, (_span, _ticks, text: string) => {
+      code.push(text);
+      return `${CODE_START}${code.length - 1}${CODE_END}`;
+    })
+    // A link or an image reads as its text.
+    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
+    // A heading, quote, bullet or number at the start of a line.
+    .replace(/(^…?|\n)[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d{1,3}[.)][ \t]+)/g, "$1")
+    // A backtick a cut left without its pair.
+    .replace(/`+/g, "");
+  // Emphasis inside emphasis, such as **bold _italic_**, takes a second pass.
+  for (let pass = 0; pass < 2; pass++) plain = plain.replace(EMPHASIS, "$1$3");
+  plain = plain.replace(CUT_CLOSE, "$1").replace(CUT_OPEN, "$1$3");
+  return plain
+    .replace(
+      new RegExp(`${CODE_START}(\\d+)${CODE_END}`, "g"),
+      (_mark, index: string) => code[Number(index)],
+    )
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function rankSession(session: ChatSession, normalizedQuery: string): number | null {
@@ -292,6 +316,19 @@ function rankSession(session: ChatSession, normalizedQuery: string): number | nu
   return 0;
 }
 
+/** A task row's status, once its task link is read: its mark and its word. */
+function TaskRowStatus({ id }: { id: string }) {
+  const { t } = useTranslation("chat");
+  const link = useTaskLink(id);
+  if (link.state !== "found") return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1" data-task-status>
+      <TaskGlyph status={link.task} className="size-3" />
+      {t(`taskLink.status.${taskStatusKey(link.task)}`)}
+    </span>
+  );
+}
+
 /**
  * One chat in the result list. Memoized with its inputs only, so a keystroke
  * redraws the rows whose highlighting changes and an unrelated update (a
@@ -305,7 +342,6 @@ const ChatResultRow = memo(function ChatResultRow({
   kind,
   appName,
   appIconUrl,
-  taskStatus,
   showProject,
   onOpen,
 }: {
@@ -317,14 +353,11 @@ const ChatResultRow = memo(function ChatResultRow({
   /** The app an app chat is with, and its icon, else null. */
   appName: string | null;
   appIconUrl: string | null;
-  /** A task chat's status, once read. */
-  taskStatus: ConciergeTaskStatusResult | undefined;
   /** Whether chats are in more than one project, so the project tells them apart. */
   showProject: boolean;
   onOpen: (sessionId: string, messageId?: string) => void;
 }) {
   const { t } = useTranslation("common");
-  const { t: tChat } = useTranslation("chat");
   const archived = Boolean(session.archivedAt);
   const project = session.projectPath || session.projectName;
   const timestamp = useMemo(() => formatMessageTimestamp(session.activityAt), [session.activityAt]);
@@ -352,7 +385,9 @@ const ChatResultRow = memo(function ChatResultRow({
   return (
     <CommandItem
       value={`chat:${session.id}`}
-      onSelect={() => onOpen(session.id, match?.id)}
+      // A notification line has no place in the transcript to land on, so it
+      // opens the chat as usual.
+      onSelect={() => onOpen(session.id, match?.role === "notification" ? undefined : match?.id)}
       className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
     >
       <span
@@ -389,12 +424,7 @@ const ChatResultRow = memo(function ChatResultRow({
             data-chat-kind={kind}
           >
             {kindLabel ? <span className="shrink-0">{kindLabel}</span> : null}
-            {taskStatus ? (
-              <span className="inline-flex shrink-0 items-center gap-1" data-task-status>
-                <TaskGlyph status={taskStatus} className="size-3" />
-                {tChat(`taskLink.status.${taskStatusKey(taskStatus)}`)}
-              </span>
-            ) : null}
+            {kind === "task" ? <TaskRowStatus id={session.id} /> : null}
             {showProject ? (
               // On a narrow row the project moves to a line of its own.
               <span className="inline-flex min-w-0 max-w-full items-center gap-1">
@@ -656,53 +686,6 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       1,
     [sessions],
   );
-
-  // A task row says whether its task is done. The statuses of the task chats
-  // drawn are read once per opening, in one request, after typing settles;
-  // the main chat's task links answer for any of the owner's tasks.
-  const [taskStatuses, setTaskStatuses] = useState<ReadonlyMap<string, ConciergeTaskStatusResult>>(
-    () => new Map(),
-  );
-  const askedTaskStatusRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (!open) return;
-    setTaskStatuses(new Map());
-    askedTaskStatusRef.current = new Set();
-  }, [open]);
-  const drawnTaskIds = useMemo(
-    () =>
-      visibleEntries
-        .filter((entry) => chatKind(entry.session) === "task")
-        .map((entry) => entry.session.id),
-    [visibleEntries],
-  );
-  useEffect(() => {
-    if (!open || !mainChatId) return;
-    const asked = askedTaskStatusRef.current;
-    const ids = drawnTaskIds.filter((id) => !asked.has(id)).slice(0, TASK_LINKS_PAGE);
-    if (ids.length === 0) return;
-    const timer = window.setTimeout(() => {
-      for (const id of ids) asked.add(id);
-      fetchJson<TaskLinksResponse>(
-        `/api/chats/${encodeURIComponent(mainChatId)}/task-links?ids=${encodeURIComponent(ids.join(","))}`,
-        { fallback: "Failed to read the task statuses" },
-      )
-        .then(({ tasks }) => {
-          // A later keystroke keeps what was read; a later opening reads again.
-          if (asked !== askedTaskStatusRef.current) return;
-          setTaskStatuses((prev) => {
-            const next = new Map(prev);
-            for (const task of tasks) {
-              next.set(task.id, { status: task.status, endReason: task.endReason });
-            }
-            return next;
-          });
-        })
-        // A row whose status could not be read just leaves it out.
-        .catch(() => {});
-    }, CONTENT_SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [drawnTaskIds, mainChatId, open]);
 
   const openSessionById = useCallback(
     (sessionId: string, messageId?: string) => {
@@ -1022,7 +1005,9 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     );
   });
 
-  const chatItems = visibleEntries.map((entry) => {
+  // A task row's status comes from the task links read, through the main chat,
+  // whose links answer for any of its owner's tasks.
+  const chatRows = visibleEntries.map((entry) => {
     const kind = chatKind(entry.session, mainChatId);
     const appId = kind === "topic" ? entry.session.appId : null;
     const app = appId ? apps?.find((candidate) => candidate.id === appId) : undefined;
@@ -1036,12 +1021,12 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
         kind={kind}
         appName={appId ? appDisplayName(appId, apps ?? null, appId) : null}
         appIconUrl={app?.iconUrl ?? null}
-        taskStatus={kind === "task" ? taskStatuses.get(entry.session.id) : undefined}
         showProject={showProject}
         onOpen={openSessionById}
       />
     );
   });
+  const chatItems = <TaskLinksScope chatId={open ? mainChatId : null}>{chatRows}</TaskLinksScope>;
 
   return (
     <Dialog

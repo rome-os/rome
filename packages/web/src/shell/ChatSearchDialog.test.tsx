@@ -488,6 +488,34 @@ describe("ChatSearchDialog", () => {
     });
   });
 
+  it("opens a notification match as the chat, which has no place in the transcript to land on", async () => {
+    const chat = chatSession("noticed", "Random notes", "work/rome");
+    mockSessionSearch(
+      [chat],
+      [
+        {
+          session: chat,
+          message: {
+            id: "n1",
+            role: "notification",
+            snippet: "the roadmap moved",
+            createdAt: "2026-07-14T10:00:00.000Z",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "roadmap");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    await user.click(screen.getAllByRole("option")[0]);
+
+    expect(screen.getByTestId("location").textContent).toBe("/chat/noticed");
+    expect(screen.getByTestId("location-state").textContent).toBe("null");
+  });
+
   it("keeps apps out of the blank state, then groups them before matching chats", async () => {
     mockSessionSearch(
       [chatSession("road-chat", "Roadmap review", "work/rome")],
@@ -943,10 +971,20 @@ describe("plainSnippet", () => {
     );
   });
 
-  it("drops a mark whose pair the snippet cut off, and keeps snake_case", () => {
+  it("drops a bold mark whose pair the snippet cut off", () => {
     expect(plainSnippet("…roadmap** is set")).toBe("…roadmap is set");
+    expect(plainSnippet("the plan is **almost…")).toBe("the plan is almost…");
+  });
+
+  it("keeps marks that are not formatting, and inline code as written", () => {
     expect(plainSnippet("call read_chat_messages now")).toBe("call read_chat_messages now");
     expect(plainSnippet("2 * 3 = 6")).toBe("2 * 3 = 6");
+    expect(plainSnippet("x = 2**10")).toBe("x = 2**10");
+    expect(plainSnippet("match src/**/*.ts")).toBe("match src/**/*.ts");
+    expect(plainSnippet("edit `__init__.py` and **`pr#12`**")).toBe("edit __init__.py and pr#12");
+    expect(plainSnippet("**粗体**，然后 ***both*** and **bold _italic_**")).toBe(
+      "粗体，然后 both and bold italic",
+    );
   });
 });
 

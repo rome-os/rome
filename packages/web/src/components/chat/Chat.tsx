@@ -1504,21 +1504,27 @@ export function Chat({
             );
             return next;
           });
+        // A refetch of the newest page leaves older loaded pages, and the
+        // cursor that reaches past them, as they are. The cursor lands in the
+        // same commit as the messages, so what runs when they draw, such as a
+        // search result's jump, knows whether older history remains.
+        const setsCursor = !loadedSessionsRef.current.has(id) || restart;
+        const commitPage = () => {
+          commitMessages();
+          if (setsCursor) setOlderCursor(id, page.nextCursor);
+        };
         const handLayoutToHost = onSessionLayoutRef.current;
         if (handLayoutToHost && !loadedSessionsRef.current.has(id)) {
           // The host's layout store re-renders synchronously while this state
           // update is not, so flush both together: the tool panel and the
           // messages then appear in one frame instead of reflowing the chat.
           flushSync(() => {
-            commitMessages();
+            commitPage();
             handLayoutToHost(id, page.layout ?? null);
           });
         } else {
-          commitMessages();
+          commitPage();
         }
-        // A refetch of the newest page leaves older loaded pages, and the
-        // cursor that reaches past them, as they are.
-        if (!loadedSessionsRef.current.has(id) || restart) setOlderCursor(id, page.nextCursor);
         if (localBeforeFetch) {
           const local = localOptimisticMessageIdsRef.current.get(id);
           for (const messageId of localBeforeFetch) local?.delete(messageId);

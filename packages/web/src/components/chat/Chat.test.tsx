@@ -3960,13 +3960,15 @@ describe("Chat Concierge jump to a message", () => {
   });
 
   describe("a search result's message", () => {
-    function renderJumped(state: unknown) {
+    function renderJumped(state: unknown, onSessionLayout?: () => void) {
       function HistoryState() {
         return <output data-testid="history-state">{JSON.stringify(useLocation().state)}</output>;
       }
       return render(
         <MemoryRouter initialEntries={[{ pathname: "/chat/concierge", state }]}>
-          {pane(<Chat sessionId="concierge" variant="concierge" />)}
+          {pane(
+            <Chat sessionId="concierge" variant="concierge" onSessionLayout={onSessionLayout} />,
+          )}
           <HistoryState />
         </MemoryRouter>,
         { wrapper: withQueries() },
@@ -3989,6 +3991,20 @@ describe("Chat Concierge jump to a message", () => {
       ]);
       // A reload or Back opens the chat as usual.
       await waitFor(() => expect(screen.getByTestId("history-state").textContent).toBe("null"));
+    });
+
+    it("reads older history to the message in the workspace, which draws the first page with the layout", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(5), message(6)], nextCursor: "c1" })
+        .mockResolvedValueOnce({
+          messages: [message(1), message(2), message(3), message(4)],
+          nextCursor: null,
+        });
+      renderJumped(searchJumpState("concierge", "m-1"), rs.fn());
+
+      await waitFor(() => expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
     });
 
     it("says so when the chat no longer has the message", async () => {
