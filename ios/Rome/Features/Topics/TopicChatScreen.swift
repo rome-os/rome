@@ -382,7 +382,7 @@ private struct TopicChatHeader: View {
         let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
         // An app chat, its main chat or a topic with it, goes by its app, its
-        // icon drawn whole; a new topic chat by the app it picked.
+        // icon inside the avatar; a new topic chat by the app it picked.
         let app: InstalledApp? = if let chat {
             chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
         } else if chatId == nil {
@@ -418,7 +418,7 @@ private struct TopicChatHeader: View {
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.avatarSize)) }
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status

@@ -64,23 +64,6 @@ describe("ConciergeHeaderStatus", () => {
     );
   });
 
-  it("draws an app's icon whole in place of the badge, with the name tag under it", () => {
-    const { container } = render(
-      <ConciergeHeaderStatus
-        name="Weather"
-        activity={{ kind: "working" }}
-        tile={<img src="/icon.png" alt="" data-testid="icon" />}
-      />,
-    );
-    expect(container.querySelector("[data-concierge-header-tile] img")).toBeTruthy();
-    expect(container.querySelector("[data-concierge-header-badge]")).toBeNull();
-    const tag = container.querySelector<HTMLElement>("[data-concierge-header-name]")!;
-    expect(tag.textContent).toBe("Weather");
-    expect(tag.className).toContain("row-start-2");
-    const capsule = container.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
-    expect(capsule.className).toContain("row-start-3");
-  });
-
   it("says a running task chat's title, and how many more run", () => {
     const { container } = render(
       <ConciergeHeaderStatus

@@ -470,8 +470,8 @@ struct ChatHeader: View {
     /// A topic chat before its first message: the right holds nothing, since
     /// it has no outputs, settings or anything to share until the chat exists.
     var blank = false
-    /// An app chat's app icon, drawn whole in place of the round avatar;
-    /// `name` is then the app's.
+    /// An app chat's app icon, cut round inside the avatar in place of the
+    /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
 
     var body: some View {
@@ -519,8 +519,8 @@ struct ChatIdentity: View {
     var zoomSource: String? = nil
     /// After the poke: the Agent page.
     var onTap: (() -> Void)? = nil
-    /// An app's icon, drawn whole at the avatar's size in place of the round
-    /// avatar, as an app chat shows its app; the name tag stays under it.
+    /// An app's icon, cut round inside the avatar in place of the mascot, as
+    /// an app chat shows its app; the name tag stays under it.
     var tile: AnyView? = nil
 
     @State private var pokes = 0
@@ -535,6 +535,8 @@ struct ChatIdentity: View {
     }
 
     static let avatarSize: CGFloat = 50
+    /// An app's icon inside the avatar: about 78% of it, as on the web.
+    static let tileSize: CGFloat = 39
     /// How far the name tag reaches up over the avatar's lower edge.
     static let overlap: CGFloat = 6
     /// The name tag's padding around its text.
@@ -579,11 +581,17 @@ struct ChatIdentity: View {
         VStack(spacing: 4) {
             VStack(spacing: -Self.overlap) {
                 if let tile {
+                    // The same disc as the mascot's, the app's icon cut round
+                    // inside it with a ring of the disc around.
                     tile
+                        .frame(width: Self.tileSize, height: Self.tileSize)
+                        .clipShape(Circle())
                         .frame(width: Self.avatarSize, height: Self.avatarSize)
+                        .background(Palette.elevated, in: Circle())
+                        .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
                         .shadow(color: Palette.avatarShadow, radius: 4, x: 0, y: 1)
                         .agentZoomSource(zoomSource, in: agentZoom)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                         .onTapGesture {
                             haptic.impactOccurred()
                             haptic.prepare()

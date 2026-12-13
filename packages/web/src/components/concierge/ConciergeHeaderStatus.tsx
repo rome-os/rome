@@ -54,7 +54,6 @@ export function ConciergeHeaderStatus({
   activity = { kind: "idle" },
   badge = true,
   avatar,
-  tile,
   showsActivity = true,
 }: {
   name: ReactNode;
@@ -64,11 +63,6 @@ export function ConciergeHeaderStatus({
   badge?: boolean;
   /** What the badge holds; the Concierge's mascot when not given. */
   avatar?: ReactNode;
-  /**
-   * An app's own icon, drawn whole as a rounded square in place of the round
-   * badge, as an app chat's header shows its app. The name tag stays under it.
-   */
-  tile?: ReactNode;
   /**
    * Whether the activity capsule shows under the name: the Concierge's. An
    * ordinary chat's header has none, and its name tag may run longer.
@@ -120,23 +114,14 @@ export function ConciergeHeaderStatus({
   );
   return (
     <div data-concierge-header-status data-activity={activity.kind} className="contents">
-      {tile ? (
-        <div
-          data-concierge-header-tile
-          className="pointer-events-auto col-start-2 row-start-1 size-11 justify-self-center overflow-hidden rounded-12 shadow-1"
-        >
-          {tile}
-        </div>
-      ) : badge ? (
-        badgeEl
-      ) : null}
+      {badge ? badgeEl : null}
       {nameEl}
       {showsActivity ? (
         <div
           data-concierge-header-activity
           aria-live="polite"
           className={cn(
-            badge || tile ? "row-start-3" : "row-start-2",
+            badge ? "row-start-3" : "row-start-2",
             "col-span-3 col-start-1 mt-1 flex h-6 min-w-0 max-w-[70%] items-center justify-self-center rounded-full px-3",
             status ? cn("pointer-events-auto", FLOATING_SURFACE) : "sr-only",
           )}
