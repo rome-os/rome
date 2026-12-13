@@ -60,10 +60,10 @@ struct DrawerView: View {
         chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
     }
 
-    /// A row of the current list, or of Older (`nested`), indented under it.
-    private func topicRow(_ chat: ConciergeChat, nested: Bool = false) -> some View {
+    /// A row of the current list or of Older.
+    private func topicRow(_ chat: ConciergeChat) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested, app: app(of: chat), backend: workspace.backend) {
+        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -75,9 +75,9 @@ struct DrawerView: View {
     }
 
     /// An archived chat's row: it opens read only, and its menu unarchives
-    /// or deletes it. Indented under Archived (`nested`).
-    private func archivedRow(_ chat: ConciergeChat, nested: Bool = true) -> some View {
-        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested, app: app(of: chat), backend: workspace.backend) {
+    /// or deletes it.
+    private func archivedRow(_ chat: ConciergeChat) -> some View {
+        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         .zIndex(section == .topic(chat.id) ? 1 : 0)
@@ -124,8 +124,9 @@ struct DrawerView: View {
             .buttonStyle(PressScaleStyle(scale: 0.98))
 
             VStack(spacing: 2) {
+                // The main chat's mark, the web's Main chat row's.
                 DrawerItem(title: "Chat", selected: section == .chat, action: { onSection(.chat) }) {
-                    Image(systemName: "bubble.left")
+                    Image(systemName: "house")
                 }
                 // A dashboard admin has the whole dashboard, Apps and New app included.
                 DrawerItem(title: "Apps", selected: section == .apps, action: { onSection(.apps) }) {
@@ -205,7 +206,7 @@ struct DrawerView: View {
                 ForEach(rows) { chat in topicRow(chat) }
                 if folded {
                     // Folded, an open archived chat stays reachable too.
-                    ForEach(TopicChatsStore.foldedRows(archived, openId: openId)) { chat in archivedRow(chat, nested: false) }
+                    ForEach(TopicChatsStore.foldedRows(archived, openId: openId)) { chat in archivedRow(chat) }
                 }
                 if !folded && rows.count < groups.current.count {
                     Color.clear
@@ -222,7 +223,7 @@ struct DrawerView: View {
                     .accessibilityIdentifier("older-topic-chats-header")
                     .drawerRow()
                     if topics.olderExpanded {
-                        ForEach(groups.older.prefix(olderShown)) { chat in topicRow(chat, nested: true) }
+                        ForEach(groups.older.prefix(olderShown)) { chat in topicRow(chat) }
                         if olderShown < groups.older.count {
                             Color.clear
                                 .frame(height: 1)
@@ -332,9 +333,9 @@ private struct OpenKey: Hashable {
     let place: OpenPlace
 }
 
-/// The Older and Archived rows under the topic chats: the name, how many
-/// chats it holds, and a chevron that turns as it opens in place. As large
-/// as the "Topic chats" header but lighter, and flush with the chat names.
+/// The Older and Archived rows under the topic chats, as the web's Older
+/// row: a chevron in the icon column that turns as it opens in place, then
+/// the name and how many chats it holds, in the muted text color.
 private struct DrawerGroupRow: View {
     let title: LocalizedStringKey
     let count: Int
@@ -343,15 +344,19 @@ private struct DrawerGroupRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Text(title).romeFont(13, .medium)
-                Spacer(minLength: 8)
-                Text(verbatim: "\(count)")
-                    .romeFont(12, monospacedDigits: true)
+            HStack(spacing: 12) {
                 Image(systemName: "chevron.right")
-                    .romeFont(10, .bold)
+                    .romeFont(13, .medium)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: TopicItem.iconWidth)
                     .accessibilityHidden(true)
+                HStack(spacing: 0) {
+                    Text(title)
+                    Text(verbatim: " · \(count)")
+                }
+                .romeFont(16, monospacedDigits: true)
+                .lineLimit(1)
+                Spacer(minLength: 8)
             }
             .foregroundStyle(Palette.sub)
             .padding(.horizontal, 12)
@@ -400,16 +405,20 @@ private struct DrawerItem<Icon: View>: View {
     }
 }
 
-/// One topic chat: its name, and how many replies wait unread, else a pin
-/// when it is pinned.
+/// One topic chat, as the web lists it: its mark in the icon column (the
+/// app's icon for an app chat, with a small pin on its corner when it is
+/// pinned, else a pin when it is pinned, else `#`), its name, and how many
+/// replies wait unread.
 private struct TopicItem: View {
+    /// The icon column, as wide as the Chat and Apps icons above, so every
+    /// name starts on one line.
+    static let iconWidth: CGFloat = 22
+
     let chat: ConciergeChat
     let selected: Bool
     let pinned: Bool
     /// An archived chat's name, in the muted text color.
     var muted = false
-    /// A row inside Older or Archived, indented under its group's row.
-    var nested = false
     /// An app chat's app, whose icon leads the row, as on the web.
     var app: InstalledApp? = nil
     var backend: RomeBackend? = nil
@@ -428,10 +437,22 @@ private struct TopicItem: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                if let app, let backend {
-                    AppIcon(app: app, backend: backend, size: 20)
+            HStack(spacing: 12) {
+                Group {
+                    if let app, let backend {
+                        AppIcon(app: app, backend: backend, size: 20)
+                            .overlay(alignment: .topTrailing) {
+                                if pinned { PinCorner(selected: selected).offset(x: 5, y: -5) }
+                            }
+                    } else if pinned {
+                        Image(systemName: "pin").romeFont(15)
+                    } else {
+                        Image(systemName: "number").romeFont(15)
+                    }
                 }
+                .foregroundStyle(Palette.sub)
+                .frame(width: Self.iconWidth)
+                .accessibilityHidden(true)
                 Text(verbatim: TopicChatsStore.title(chat))
                     // The highlight shows the selection; the weight stays.
                     .romeFont(16)
@@ -440,15 +461,9 @@ private struct TopicItem: View {
                 Spacer(minLength: 8)
                 if unread > 0 {
                     UnreadBadge(count: unread)
-                } else if pinned {
-                    Image(systemName: "pin.fill")
-                        .romeFont(12)
-                        .foregroundStyle(Palette.sub)
-                        .accessibilityHidden(true)
                 }
             }
-            .padding(.leading, nested ? 36 : 12)
-            .padding(.trailing, 12)
+            .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .background {
                 if selected {
@@ -551,7 +566,23 @@ private struct SidewaysDragCatcher: UIViewRepresentable {
     }
 }
 
-/// How many replies wait unread, in the drawer's primary capsule.
+/// The pin on a pinned app chat's icon: the app's icon stays, and a filled
+/// pin sits on its top right corner, on a disc in the row's fill that keeps
+/// it apart from the icon.
+private struct PinCorner: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .romeFont(7, .semibold)
+            .foregroundStyle(Palette.sub)
+            .frame(width: 12, height: 12)
+            .background(selected ? Palette.elevated : Palette.drawer, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// How many replies wait unread, in the web sidebar's unread red.
 private struct UnreadBadge: View {
     let count: Int
 
@@ -561,7 +592,7 @@ private struct UnreadBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
             .frame(minWidth: 20, minHeight: 20)
-            .background(Palette.primary, in: Capsule())
+            .background(Palette.unread, in: Capsule())
     }
 }
 

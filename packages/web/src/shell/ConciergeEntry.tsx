@@ -6,12 +6,12 @@ import {
   ChevronDown,
   AppWindow,
   ChevronRight,
+  House,
   Ellipsis,
   Hash,
   Pin,
   PinOff,
   Settings2,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -180,7 +180,7 @@ export function ConciergeEntry({ chatId, active }: { chatId: string; active: boo
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          <Sparkles className="size-4 shrink-0" aria-hidden />
+          <House className="size-4 shrink-0" aria-hidden />
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
         <span className="flex-1 truncate">{t("recentChats.mainChat")}</span>
@@ -373,9 +373,9 @@ function ConciergeTopicEntry({
         }
       >
         <span className="rome-sidebar-icon relative flex h-4 w-4 shrink-0 items-center justify-center text-subtle-foreground">
-          {pinned ? (
-            <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
-          ) : chat.appId ? (
+          {/* A pinned app chat keeps its app's icon, with a small pin on
+              its top right corner. */}
+          {chat.appId ? (
             app?.iconUrl ? (
               <img
                 src={app.iconUrl}
@@ -387,9 +387,21 @@ function ConciergeTopicEntry({
             ) : (
               <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />
             )
+          ) : pinned ? (
+            <Pin aria-hidden className="size-4 shrink-0" data-topic-pinned />
           ) : (
             <Hash aria-hidden className="size-4 shrink-0" />
           )}
+          {pinned && chat.appId ? (
+            // On a disc in the row's fill, as the unread count's corner.
+            <span
+              aria-hidden
+              data-topic-pinned
+              className={`absolute -top-1.5 -right-1.5 flex size-3 items-center justify-center rounded-full text-subtle-foreground ${active ? "bg-surface dark:bg-surface-hover" : "bg-background group-hover:bg-surface-hover dark:group-hover:bg-surface"}`}
+            >
+              <Pin className="size-2 fill-current" />
+            </span>
+          ) : null}
           {count > 0 ? <UnreadCorner count={count} label={label} /> : null}
         </span>
         {/* The menu button floats over the row's end, so the name keeps clear

@@ -344,6 +344,16 @@ describe("App chats", () => {
     expect(document.querySelector("[data-app-chat-group]")).toBeNull();
   });
 
+  it("keep their app's icon when pinned, with a pin on its corner", () => {
+    const pinnedAt = new Date(NOW).toISOString();
+    mount([topic("rain", 2, { appId: "weather", pinnedAt }), topic("plain", 3, { pinnedAt })]);
+    const row = (id: string) =>
+      document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
+    expect(row("rain").querySelector("img[data-topic-app-icon]")).toBeTruthy();
+    expect(row("rain").querySelector("[data-topic-pinned]")).toBeTruthy();
+    expect(row("plain").querySelector("[data-topic-pinned]")).toBeTruthy();
+  });
+
   it("name an app main chat after its app as it is now, and offer no archive or delete", async () => {
     mount([topic("concierge-app-1", 1, { appId: "weather", appMain: true, name: "Old name" })]);
     const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
