@@ -181,10 +181,22 @@ struct TopicChatScreen: View {
         workspace.topics.markRead(store.sessionId)
     }
 
+    /// The app of an app main chat; nil for any other chat.
+    private var appMainApp: InstalledApp? {
+        guard let chat = chatId.flatMap(workspace.topicChat), chat.appMain == true, let appId = chat.appId else { return nil }
+        return workspace.installedApp(appId, name: chat.name)
+    }
+
     @ViewBuilder
     private var content: some View {
         if loadedBlank, let store {
-            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel) {
+            // An app main chat's blank page names its app, with the app's icon.
+            let app = appMainApp
+            BlankChatGreeting(
+                headline: app.map { BlankChatCopy.appMainHeadline($0.name) } ?? BlankChatCopy.topicHeadline,
+                name: workspace.accountLabel,
+                mark: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: 36)) }
+            ) {
                 // A pinned chat always says so, an empty one too.
                 if let hint = PinnedHintLine.footer(store) { hint }
             }
@@ -366,17 +378,20 @@ private struct TopicChatHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let title = TopicChatsStore.title(chatId.flatMap(workspace.topicChat))
+        let chat = chatId.flatMap(workspace.topicChat)
+        let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
+        // An app main chat goes by its app, its icon drawn whole.
+        let app = chat.flatMap { chat in chat.appMain == true ? chat.appId.map { workspace.installedApp($0, name: chat.name) } : nil }
         let menu = TopicHeaderMenu(
             blank: chatId == nil,
             archived: workspace.isArchivedTopic(chatId),
-            appMain: chatId.flatMap(workspace.topicChat)?.appMain == true
+            appMain: chat?.appMain == true
         )
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
-            name: workspace.agentDisplayName,
+            name: app?.name ?? workspace.agentDisplayName,
             menuTitle: title,
             activity: activity,
             announces: chatId != nil && model.visibleChat == chatId,
@@ -395,7 +410,8 @@ private struct TopicChatHeader: View {
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
-            blank: chatId == nil
+            blank: chatId == nil,
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.avatarSize)) }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status

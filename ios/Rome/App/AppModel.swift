@@ -352,6 +352,11 @@ final class Workspace {
         set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host, defaults: defaults).save(newValue) } }
     }
 
+    /// The app a new topic chat's blank page picked (Choose app), which its
+    /// first message starts it as an app chat with; nil for a plain topic
+    /// chat. Kept while the app runs, as the web keeps it on its draft page.
+    var newTopicApp: InstalledApp?
+
     /// Starts a topic chat, then sends it its first message, in that order.
     /// Until the chat exists, the message is kept under the blank chat's
     /// draft key: a failed start or a kill does not lose it.
@@ -379,20 +384,40 @@ final class Workspace {
     func startEmptyTopicChat() async -> TranscriptStore? {
         startFailure = nil
         let folders = newTopicFolders
+        let appId = newTopicApp?.id
         let chat: ConciergeChat
         do {
-            chat = try await backend.startTopicChat(workingFolders: folders)
+            chat = try await backend.startTopicChat(workingFolders: folders, appId: appId)
         } catch {
             startFailure = SendFailure(error)
             return nil
         }
         // The chat holds them now; the next blank page starts with none.
         if !folders.isEmpty { newTopicFolders = [] }
+        newTopicApp = nil
         topics.add(chat)
         let store = topicStore(chat.id)
         store.beginEmpty()
         store.start()
         return store
+    }
+
+    /// Opens the person's app main chat with `appId`, made on the server at
+    /// its first open, and lists it; answers its id, or nil when the server
+    /// could not.
+    func openAppMainChat(_ appId: String) async -> String? {
+        guard let chat = try? await backend.openAppMainChat(appId: appId) else { return nil }
+        topics.add(chat)
+        return chat.id
+    }
+
+    /// App `appId` as the apps list last had it. One it does not hold, such
+    /// as an app that ships with Rome, which Apps leaves out, goes by `name`
+    /// and the icon path the instance gives every app with one.
+    func installedApp(_ appId: String, name: String? = nil) -> InstalledApp {
+        if let app = apps.first(where: { $0.id == appId }) { return app }
+        let segment = appId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? appId
+        return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon")
     }
 
     /// A Concierge chat's settings, as the server has them.

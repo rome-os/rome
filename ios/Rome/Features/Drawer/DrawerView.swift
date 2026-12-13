@@ -55,10 +55,15 @@ struct DrawerView: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25), change)
     }
 
+    /// The app an app chat is with, for its row's icon; nil for any other chat.
+    private func app(of chat: ConciergeChat) -> InstalledApp? {
+        chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
+    }
+
     /// A row of the current list, or of Older (`nested`), indented under it.
     private func topicRow(_ chat: ConciergeChat, nested: Bool = false) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested) {
+        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -72,7 +77,7 @@ struct DrawerView: View {
     /// An archived chat's row: it opens read only, and its menu unarchives
     /// or deletes it. Indented under Archived (`nested`).
     private func archivedRow(_ chat: ConciergeChat, nested: Bool = true) -> some View {
-        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested) {
+        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         .zIndex(section == .topic(chat.id) ? 1 : 0)
@@ -405,6 +410,9 @@ private struct TopicItem: View {
     var muted = false
     /// A row inside Older or Archived, indented under its group's row.
     var nested = false
+    /// An app chat's app, whose icon leads the row, as on the web.
+    var app: InstalledApp? = nil
+    var backend: RomeBackend? = nil
     let action: () -> Void
 
     private var unread: Int { chat.unread ?? 0 }
@@ -421,6 +429,9 @@ private struct TopicItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
+                if let app, let backend {
+                    AppIcon(app: app, backend: backend, size: 20)
+                }
                 Text(verbatim: TopicChatsStore.title(chat))
                     // The highlight shows the selection; the weight stays.
                     .romeFont(16)

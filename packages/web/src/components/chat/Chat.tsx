@@ -2924,21 +2924,27 @@ export function Chat({
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
       // here; a topic chat's own name is in the chat list. An app main chat
-      // goes by its app, with the app's icon.
-      name={appMainChat ? appChatName : conciergeDisplayName}
+      // shows its app's icon whole instead, named by the app.
+      name={conciergeDisplayName}
       activity={conciergeActivity}
-      avatar={
+      tile={
         appMainChat ? (
           appChatIcon ? (
             <img
               src={appChatIcon}
-              alt=""
-              aria-hidden
+              alt={appChatName}
               data-app-main-chat-icon
-              className="size-6 rounded-6 object-cover"
+              className="size-full object-cover"
             />
           ) : (
-            <AppWindow aria-hidden className="size-5 text-foreground/80" data-app-main-chat-icon />
+            <span
+              role="img"
+              aria-label={appChatName}
+              data-app-main-chat-icon
+              className="flex size-full items-center justify-center bg-surface-muted text-subtle-foreground"
+            >
+              <AppWindow aria-hidden className="size-6" />
+            </span>
           )
         ) : undefined
       }

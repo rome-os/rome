@@ -3,18 +3,26 @@ import SwiftUI
 /// What the main Chat and a topic chat show before their first message, the
 /// web's blank page on a phone: the mascot, a hello and the chat's headline,
 /// resting on the composer. `below` holds a new topic chat's working folders.
+/// An app main chat shows its app's icon in place of the mascot (`mark`).
 struct BlankChatGreeting<Below: View>: View {
     let headline: String
     /// Who is signed in, as their account names them.
     let name: String?
+    var mark: AnyView? = nil
     @ViewBuilder var below: Below
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
-            MascotMark(ink: Palette.fg, screen: Palette.bg)
-                .frame(width: 36)
-                .accessibilityHidden(true)
+            if let mark {
+                mark
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+            } else {
+                MascotMark(ink: Palette.fg, screen: Palette.bg)
+                    .frame(width: 36)
+                    .accessibilityHidden(true)
+            }
             Text(verbatim: BlankChatCopy.greeting(name))
                 .romeFont(26, design: .serif)
                 .foregroundStyle(Palette.sub)
@@ -35,8 +43,8 @@ struct BlankChatGreeting<Below: View>: View {
 }
 
 extension BlankChatGreeting where Below == EmptyView {
-    init(headline: String, name: String?) {
-        self.init(headline: headline, name: name) { EmptyView() }
+    init(headline: String, name: String?, mark: AnyView? = nil) {
+        self.init(headline: headline, name: name, mark: mark) { EmptyView() }
     }
 }
 
@@ -53,6 +61,8 @@ enum BlankChatPage {
 enum BlankChatCopy {
     static var mainHeadline: String { String(localized: "What should we get done?") }
     static var topicHeadline: String { String(localized: "What's this topic about?") }
+    /// An app main chat's, by its app's name.
+    static func appMainHeadline(_ app: String) -> String { String(localized: "What should we do with \(app)?") }
 
     /// "Hi Ada," by the first word of the account's name, or "Welcome," when
     /// it has none, or only an email address.
