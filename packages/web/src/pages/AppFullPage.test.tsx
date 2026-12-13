@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as React from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import i18n from "@/i18n";
 import AppFullPage from "./AppFullPage";
 
@@ -88,6 +88,16 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
+/** The browser's Back button. */
+function Back() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Back
+    </button>
+  );
+}
+
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -98,6 +108,7 @@ function renderAt(path: string) {
           <Route path="/chat/*" element={<Where />} />
         </Routes>
         <Where />
+        <Back />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -123,6 +134,19 @@ describe("a shared app's page", () => {
     await waitFor(() => expect(where()).toContain("/chat/concierge-app-1"));
     expect(calls.filter((call) => call === "POST /api/concierge/chats")).toHaveLength(1);
     expect(calls.some((call) => call.includes("/api/visitor-chat/"))).toBe(false);
+  });
+
+  it("lands on the app, not the chat again, when the member goes Back from it", async () => {
+    member = true;
+    renderAt("/full/apps/notes?chat");
+    await waitFor(() => expect(where()).toContain("/chat/concierge-app-1"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    await waitFor(() => expect(where()).toContain("/full/apps/notes"));
+    expect(await screen.findByRole("button", { name: "Chat with Notes" })).toBeTruthy();
+    expect(where()).not.toContain("/chat/concierge-app-1");
+    expect(calls.filter((call) => call === "POST /api/concierge/chats")).toHaveLength(1);
   });
 
   it("gives a visitor the visitor chat, which `?chat` opens", async () => {

@@ -99,13 +99,19 @@ export default function AppFullPage() {
     (isGuardian || manifest.dashboardAccessAllowed === true);
   const openAppChat = useOpenAppChat();
   // Signed in from a visitor chat's sign-in, which comes back with `?chat`, as
-  // a member: their own app main chat opens instead.
+  // a member: their own app main chat opens instead. `?chat` goes first, in
+  // place, so Back from the chat lands on the app, not on this hand-off again.
+  // The ref holds while the replace renders, and through StrictMode's rerun.
   const openedOwnChat = useRef(false);
   useEffect(() => {
     if (!member || !chatOpen || !appId || openedOwnChat.current) return;
     openedOwnChat.current = true;
+    const rest = new URLSearchParams(location.search);
+    rest.delete("chat");
+    const search = rest.toString();
+    navigate({ search: search ? `?${search}` : "" }, { replace: true });
     openAppChat(appId);
-  }, [member, chatOpen, appId, openAppChat]);
+  }, [member, chatOpen, appId, openAppChat, location.search, navigate]);
 
   if (error) {
     return (
