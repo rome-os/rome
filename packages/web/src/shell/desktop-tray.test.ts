@@ -26,6 +26,7 @@ describe("trayChats", () => {
             appId: "@ray/notes",
             activityAt: "2026-12-02T00:00:00Z",
           }),
+          chat({ id: "app-main", name: "Old name", appId: "@ray/notes", appMain: true }),
         ],
         [{ id: "@ray/notes", displayName: "Notes" }],
         t,
@@ -62,6 +63,15 @@ describe("trayChats", () => {
         unread: 0,
         pinnedAt: null,
         activityAt: "2026-12-02T00:00:00Z",
+      },
+      // An app main chat goes by its app as it is named now.
+      {
+        id: "app-main",
+        name: "Notes",
+        main: false,
+        unread: 0,
+        pinnedAt: null,
+        activityAt: null,
       },
     ]);
   });

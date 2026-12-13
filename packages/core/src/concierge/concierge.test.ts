@@ -53,7 +53,7 @@ import {
 } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
-import { mainChatIdOf } from "./main-chat.js";
+import { appMainChatIdOf, isAppMainChat, mainChatIdOf } from "./main-chat.js";
 import { createConciergeOwners } from "./owners.js";
 import {
   CONCIERGE_ACCOUNT,
@@ -3164,6 +3164,7 @@ describe("Concierge tools", () => {
         notes: "Discuss first.",
         decisions: [],
         main: true,
+        appMain: false,
         archived: false,
       });
       // Another owner's main chat is not theirs to read here.
@@ -3484,6 +3485,85 @@ describe("Concierge tools", () => {
     ).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("offline") });
     expect(s.deps.webchatRepo.createSession).not.toHaveBeenCalled();
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+  });
+
+  it("opens one app main chat per person and app, created on first open and named after the app", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    // The stored chat, as the repository keeps it.
+    rs.mocked(s.deps.webchatRepo.createSession).mockImplementation((async (
+      id: string,
+      name: string,
+      ...rest: unknown[]
+    ) => {
+      const owner = rest[7] as { ownerKey?: string };
+      s.sessions.set(id, {
+        id,
+        name,
+        triggerKind: null,
+        agentName: CONCIERGE_AGENT_ID,
+        ownerKey: owner.ownerKey,
+        appId: rest[10],
+        createdAt: new Date(1),
+      });
+    }) as never);
+    const id = appMainChatIdOf("guardian", "weather");
+    // Two opens at once make one chat.
+    const [first, again] = await Promise.all([
+      s.service.openAppMainChat("guardian", "weather", "Weather"),
+      s.service.openAppMainChat("guardian", "weather", "Weather"),
+    ]);
+    expect(first).toEqual({
+      chat: { id, name: "Weather", main: false, appId: "weather", appMain: true },
+      created: true,
+    });
+    expect(again.chat.id).toBe(id);
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledTimes(1);
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledWith(
+      id,
+      "Weather",
+      undefined,
+      undefined,
+      "anthropic/claude-opus-5-5[1m]",
+      undefined,
+      CONCIERGE_AGENT_ID,
+      "webchat",
+      null,
+      { ownerKey: "guardian" },
+      null,
+      "auto",
+      "weather",
+    );
+    // Opened again, it is the same chat, and takes the app's new name.
+    expect(await s.service.openAppMainChat("guardian", "weather", "Rain")).toEqual({
+      chat: { id, name: "Rain", main: false, appId: "weather", appMain: true },
+      created: false,
+    });
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith(id, "Rain");
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledTimes(1);
+    // Another person, or another app, has its own.
+    expect(appMainChatIdOf("visitor:acct-ann", "weather")).not.toBe(id);
+    expect(appMainChatIdOf("guardian", "notes")).not.toBe(id);
+    expect(await s.service.listChats()).toEqual([
+      { id: CONCIERGE_CHAT, name: "Concierge", main: true },
+      { id: TOPIC_CHAT, name: "Calendar", main: false },
+      { id, name: "Rain", main: false, appId: "weather", appMain: true },
+    ]);
+    // It keeps the app's name.
+    await expect(
+      s.service.updateChatSettings(id, "guardian", { name: "Mine" }),
+    ).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("tells an app main chat from an app chat with the same app", () => {
+    const id = appMainChatIdOf("guardian", "weather");
+    const chat = { id, appId: "weather", agentName: CONCIERGE_AGENT_ID, ownerKey: "guardian" };
+    expect(isAppMainChat(chat)).toBe(true);
+    // The guardian's chats may record no owner.
+    expect(isAppMainChat({ ...chat, ownerKey: null })).toBe(true);
+    expect(isAppMainChat({ ...chat, id: "topic-9" })).toBe(false);
+    expect(isAppMainChat({ ...chat, appId: "notes" })).toBe(false);
+    expect(isAppMainChat({ ...chat, ownerKey: "visitor:acct-ann" })).toBe(false);
   });
 
   it("chat_start asks for the request plus only what the task cannot find", async () => {

@@ -14,6 +14,9 @@ import type { ChatComposerHandle } from "@/components/chat/ChatComposer";
 import { ChatEmptyState, DraftGreeting } from "@/components/chat/ChatEmptyState";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { DraftWorkingFolders } from "@/components/concierge/DraftWorkingFolders";
+import { DraftApp } from "@/components/concierge/DraftApp";
+import { useAppsList } from "@/hooks/use-apps";
+import { appDisplayName } from "@/lib/app-display-name";
 import { getSession } from "@/lib/chat-api";
 import {
   clearUnchangedChatDraft,
@@ -147,6 +150,7 @@ export function ChatComponent({
   // first send creates one. Moving between it and an ordinary draft mounts a
   // fresh surface, as any return to a draft does.
   const location = useLocation();
+  const navigate = useNavigate();
   // On a Rome with Agent only every blank chat is a topic chat, since that
   // chat list shows no common chat, unless it names an agent to talk to. A
   // blank chat waits for the layout to know which it is.
@@ -189,15 +193,32 @@ export function ChatComponent({
   );
   // While the first send starts the chat, the folders it sends are fixed.
   const [startingTopic, setStartingTopic] = useState(false);
-  // An app chat (docs/domains/chats.md#app-chat): a listed topic chat with an
-  // app, or a blank topic chat opened for one, which its first send creates
-  // with that app.
+  // An app chat (docs/domains/chats.md#app-chat): a listed chat with an app,
+  // or a blank topic chat opened for one or with one picked, which its first
+  // send creates with that app. The app rides the draft's history state, so
+  // picking one keeps what is typed.
   const draftAppId = wantsTopicDraft
     ? (location.state as AppChatState | null)?.appChat || undefined
     : undefined;
-  const appId =
-    conciergeChats.find((chat) => chat.id === sessionId)?.appId ??
-    (topicDraft ? (draftAppId ?? createdAppId) : undefined);
+  const listedChat = conciergeChats.find((chat) => chat.id === sessionId);
+  const appId = listedChat?.appId ?? (topicDraft ? (draftAppId ?? createdAppId) : undefined);
+  const pickDraftApp = useCallback(
+    (picked: string | null) => {
+      const { appChat: _app, ...rest } = (location.state ?? {}) as AppChatState &
+        Record<string, unknown>;
+      navigate(location.pathname + location.search, {
+        replace: true,
+        // The picked app opens beside the draft.
+        state: picked
+          ? { ...rest, appChat: picked, widgets: [{ type: "app", appId: picked }] }
+          : rest,
+      });
+    },
+    [navigate, location.pathname, location.search, location.state],
+  );
+  const { apps: installedApps } = useAppsList({ enabled: appId !== undefined });
+  const appName = appId ? appDisplayName(appId, installedApps, listedChat?.name || appId) : "";
+  const appIcon = appId ? installedApps?.find((app) => app.id === appId)?.iconUrl : undefined;
   const surfaceKey = !sessionId || sessionId === createdSessionId ? `draft-${draftKey}` : sessionId;
   // Queued before the host's own update, so the render that receives the new
   // sessionId already knows this surface created it and keeps the key.
@@ -214,7 +235,6 @@ export function ChatComponent({
     if (!sessionId && !layoutPending && !coarsePointer) composerRef.current?.focus();
   }, [sessionId, layoutPending, coarsePointer, topicDraft]);
 
-  const navigate = useNavigate();
   useEffect(() => {
     if (sessionId || layoutPending) return;
     const hasTextOrSkill = initialDraftText !== undefined || initialSkillName !== undefined;
@@ -238,9 +258,6 @@ export function ChatComponent({
       "agentMention",
       "agentName",
       "widgets",
-      // Sent by the effect below; never carried on, so it is sent once.
-      "appChatSend",
-      "appChatPage",
     ];
     if (!prefillKeys.some((key) => key in state)) return;
     for (const key of prefillKeys) delete state[key];
@@ -397,44 +414,6 @@ export function ChatComponent({
     }
   }, [queryClient, draftFolders, draftAppId]);
 
-  // A message sent from an app's page (`appChatSend`) is sent here once the
-  // chat opens, then dropped from history, so a reload or Back does not send
-  // it again.
-  const appChatSend = (location.state as AppChatState | null)?.appChatSend;
-  // The page of the app it was written on, which it is sent with.
-  const appChatPage = (location.state as AppChatState | null)?.appChatPage;
-  // The history entry it came with, so an effect run twice before the entry
-  // is replaced (React's development double run) sends it once.
-  const appChatSentFor = useRef<string | null>(null);
-  useEffect(() => {
-    // A blank chat's composer is not there until the layout is read.
-    if (!appChatSend || layoutPending || appChatSentFor.current === location.key) return;
-    appChatSentFor.current = location.key;
-    const {
-      appChatSend: _sent,
-      appChatPage: _page,
-      ...rest
-    } = (location.state ?? {}) as AppChatState;
-    navigate(location.pathname + location.search, {
-      replace: true,
-      state: Object.keys(rest).length ? rest : null,
-    });
-    // The box it was typed in is gone, so a failed send leaves it in this
-    // chat's field to send again.
-    composerRef.current?.submit(appChatSend, {
-      keepOnFailure: true,
-      ...(appChatPage ? { appPage: appChatPage } : {}),
-    });
-  }, [
-    appChatSend,
-    appChatPage,
-    layoutPending,
-    location.key,
-    location.pathname,
-    location.search,
-    location.state,
-    navigate,
-  ]);
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {
       try {
@@ -472,23 +451,37 @@ export function ChatComponent({
         conciergeMainChatId={concierge.chatId ?? CONCIERGE_CHAT_ID}
         conciergeName={conciergeName}
         appChatId={isConcierge ? appId : undefined}
+        appMainChat={isConcierge && listedChat?.appMain === true}
         startSession={topicDraft ? startTopicChat : undefined}
         draftFolders={
           topicDraft ? (
-            <DraftWorkingFolders
-              folders={draftFolders}
-              disabled={startingTopic}
-              onChange={pickFolders}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <DraftWorkingFolders
+                folders={draftFolders}
+                disabled={startingTopic}
+                onChange={pickFolders}
+              />
+              <DraftApp
+                appId={draftAppId ?? null}
+                disabled={startingTopic}
+                onChange={pickDraftApp}
+              />
+            </div>
           ) : undefined
         }
         // The main chat and a topic chat open on the same blank page; only
         // the headline, and a new topic chat's folders, tell them apart.
+        // An app main chat's names its app, and shows the app's icon.
         blankGreeting={
           isConcierge ? (
             <DraftGreeting
               name={signedInName}
-              headline={t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")}
+              headline={
+                listedChat?.appMain
+                  ? t("empty.appMainHeadline", { name: appName })
+                  : t(isMainConcierge ? "empty.mainHeadline" : "empty.topicHeadline")
+              }
+              {...(listedChat?.appMain ? { iconUrl: appIcon ?? null } : {})}
             />
           ) : undefined
         }

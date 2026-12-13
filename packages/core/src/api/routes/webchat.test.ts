@@ -63,7 +63,8 @@ import {
   webchatProjects,
 } from "../../db/schema.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
-import { TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
+import { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
+import { appMainChatIdOf } from "../../concierge/main-chat.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { guardianSeatCreated, memberContext } from "../../access/application/members.js";
@@ -2665,6 +2666,41 @@ describe("Webchat API", () => {
         body: JSON.stringify({ archived: "yes" }),
       });
       expect(res.status).toBe(400);
+    });
+
+    it("refuses to archive or delete an app main chat, as the main chat", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const id = appMainChatIdOf("guardian", "weather");
+      const appChat = (chatId: string) =>
+        deps.webchatRepo.createSession(
+          chatId,
+          "Weather",
+          undefined,
+          undefined,
+          null,
+          undefined,
+          CONCIERGE_AGENT_ID,
+          "webchat",
+          null,
+          { ownerKey: "guardian" },
+          null,
+          "auto",
+          "weather",
+        );
+      await appChat(id);
+      const archive = await app.request(`/chat/sessions/${id}/archive`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      });
+      expect(archive.status).toBe(409);
+      expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE" })).status).toBe(409);
+      await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({ archivedAt: null });
+      // Another chat with the app is an app chat, which goes.
+      await appChat("weather-topic");
+      expect((await app.request("/chat/sessions/weather-topic", { method: "DELETE" })).status).toBe(
+        200,
+      );
     });
 
     it("returns 404 archiving an unknown session", async () => {

@@ -41,6 +41,7 @@ import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../webchat/constants.js";
 import {
   CONCIERGE_ACCOUNT,
   type ConciergeService,
+  isAppMainChat,
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
@@ -627,7 +628,11 @@ export async function buildConciergeTools(
       chats.filter(isConciergeChat).map(async (chat) => ({
         chatId: chat.id,
         title: chat.name,
-        kind: service.isMainChat(chat) ? "main chat" : "topic chat",
+        kind: service.isMainChat(chat)
+          ? "main chat"
+          : isAppMainChat(chat)
+            ? "app main chat"
+            : "topic chat",
         owner: await nameOf(ownerOf(chat)),
       })),
     );
@@ -1825,9 +1830,11 @@ export async function buildConciergeTools(
                 ? "task chat"
                 : isMainConciergeChat(chat)
                   ? "main chat"
-                  : isConciergeChat(chat)
-                    ? "topic chat"
-                    : "dashboard chat",
+                  : isAppMainChat(chat)
+                    ? "app main chat"
+                    : isConciergeChat(chat)
+                      ? "topic chat"
+                      : "dashboard chat",
             status: statusOf(running, await findListEntry(chatId)),
             ...(plan ? { plan: planForRead(plan) } : {}),
             ...(taskStatus
@@ -2091,7 +2098,7 @@ export async function buildConciergeTools(
                     .map((chat) => ({
                       chatId: chat.id,
                       title: chat.name,
-                      kind: chat.main ? "main chat" : "topic chat",
+                      kind: chat.main ? "main chat" : chat.appMain ? "app main chat" : "topic chat",
                     }));
           return [...conciergeChats, ...taskChats];
         }),

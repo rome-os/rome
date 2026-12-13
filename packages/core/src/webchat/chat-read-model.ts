@@ -356,8 +356,15 @@ export class ChatReadModel {
    * `query`, case-insensitive, each with its most recent matching line and a
    * snippet around the first hit, most recent first, at most `limit` chats.
    */
-  /** `visibleTo` keeps only the chats a search shows that owner, before the limit. */
-  async search(query: string, limit: number, visibleTo?: string | null): Promise<ChatSearchHit[]> {
+  /** `visibleTo` keeps only the chats a search shows that owner, and
+   *  `installedApps` only the chats with no app or one of those apps, before
+   *  the limits. */
+  async search(
+    query: string,
+    limit: number,
+    visibleTo?: string | null,
+    installedApps?: readonly string[],
+  ): Promise<ChatSearchHit[]> {
     const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
     const matchesEveryTerm = sql.join(
@@ -396,6 +403,16 @@ export class ChatReadModel {
               },
               visibleTo,
             )}`
+      }
+      ${
+        installedApps === undefined
+          ? sql``
+          : installedApps.length === 0
+            ? sql`AND s.app_id IS NULL`
+            : sql`AND (s.app_id IS NULL OR s.app_id IN (${sql.join(
+                installedApps.map((id) => sql`${id}`),
+                sql`, `,
+              )}))`
       }
       ORDER BY m.said_at DESC, m.id DESC
       LIMIT ${SEARCH_SCAN_LIMIT}

@@ -55,10 +55,15 @@ struct DrawerView: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25), change)
     }
 
+    /// The app an app chat is with, for its row's icon; nil for any other chat.
+    private func app(of chat: ConciergeChat) -> InstalledApp? {
+        chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
+    }
+
     /// A row of the current list, or of Older (`nested`), indented under it.
     private func topicRow(_ chat: ConciergeChat, nested: Bool = false) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested) {
+        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, nested: nested, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -72,7 +77,7 @@ struct DrawerView: View {
     /// An archived chat's row: it opens read only, and its menu unarchives
     /// or deletes it. Indented under Archived (`nested`).
     private func archivedRow(_ chat: ConciergeChat, nested: Bool = true) -> some View {
-        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested) {
+        TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: false, muted: true, nested: nested, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         .zIndex(section == .topic(chat.id) ? 1 : 0)
@@ -82,14 +87,14 @@ struct DrawerView: View {
 
     /// The same items as the chat's header "…" (`TopicHeaderMenu`): Settings,
     /// which renames it too, Pin, Archive and Delete; an archived chat only
-    /// Unarchive and Delete. No row has swipe actions: these are seldom used,
+    /// Unarchive and Delete; an app's main chat only Settings and Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {
-        ForEach(TopicHeaderMenu(blank: false, archived: archived).items, id: \.self) { item in
+        ForEach(TopicHeaderMenu(blank: false, archived: archived, appMain: chat.appMain == true).items, id: \.self) { item in
             switch item {
             case .settings:
-                Button { settings = ChatSettingsRequest(chatId: chat.id) } label: { Label("Settings", systemImage: "gearshape") }
+                Button { settings = ChatSettingsRequest(chatId: chat.id, appMain: chat.appMain == true) } label: { Label("Settings", systemImage: "gearshape") }
             case .pin:
                 TopicPinButton(pinned: pinned) { pin(chat.id, !pinned) }
             case .archive:
@@ -267,7 +272,7 @@ struct DrawerView: View {
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
             .sheet(item: $settings) { asked in
-                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
+                ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
             }
 
             // The open Rome behind its latest release, or updating in the
@@ -405,6 +410,9 @@ private struct TopicItem: View {
     var muted = false
     /// A row inside Older or Archived, indented under its group's row.
     var nested = false
+    /// An app chat's app, whose icon leads the row, as on the web.
+    var app: InstalledApp? = nil
+    var backend: RomeBackend? = nil
     let action: () -> Void
 
     private var unread: Int { chat.unread ?? 0 }
@@ -421,6 +429,9 @@ private struct TopicItem: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
+                if let app, let backend {
+                    AppIcon(app: app, backend: backend, size: 20)
+                }
                 Text(verbatim: TopicChatsStore.title(chat))
                     // The highlight shows the selection; the weight stays.
                     .romeFont(16)

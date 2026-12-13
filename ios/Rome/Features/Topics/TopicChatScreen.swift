@@ -71,7 +71,7 @@ struct TopicChatScreen: View {
                 onSettings: {
                     guard let chatId else { return }
                     composerFocused = false
-                    settings = ChatSettingsRequest(chatId: chatId)
+                    settings = ChatSettingsRequest(chatId: chatId, appMain: workspace.topicChat(chatId)?.appMain == true)
                 },
                 onPin: { pinned in
                     guard let chatId else { return }
@@ -98,7 +98,7 @@ struct TopicChatScreen: View {
         // Reply brings the keyboard up.
         .onChange(of: store?.replies) { composerFocused = true }
         .sheet(item: $settings) { asked in
-            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId)
+            ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain)
         }
         .askRomeCard(store)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
@@ -181,10 +181,22 @@ struct TopicChatScreen: View {
         workspace.topics.markRead(store.sessionId)
     }
 
+    /// The app of an app main chat; nil for any other chat.
+    private var appMainApp: InstalledApp? {
+        guard let chat = chatId.flatMap(workspace.topicChat), chat.appMain == true, let appId = chat.appId else { return nil }
+        return workspace.installedApp(appId, name: chat.name)
+    }
+
     @ViewBuilder
     private var content: some View {
         if loadedBlank, let store {
-            BlankChatGreeting(headline: BlankChatCopy.topicHeadline, name: workspace.accountLabel) {
+            // An app main chat's blank page names its app, with the app's icon.
+            let app = appMainApp
+            BlankChatGreeting(
+                headline: app.map { BlankChatCopy.appMainHeadline($0.name) } ?? BlankChatCopy.topicHeadline,
+                name: workspace.accountLabel,
+                mark: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: 36)) }
+            ) {
                 // A pinned chat always says so, an empty one too.
                 if let hint = PinnedHintLine.footer(store) { hint }
             }
@@ -366,13 +378,27 @@ private struct TopicChatHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let title = TopicChatsStore.title(chatId.flatMap(workspace.topicChat))
+        let chat = chatId.flatMap(workspace.topicChat)
+        let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
-        let menu = TopicHeaderMenu(blank: chatId == nil, archived: workspace.isArchivedTopic(chatId))
+        // An app chat, its main chat or a topic with it, goes by its app, its
+        // icon inside the avatar; a new topic chat by the app it picked.
+        let app: InstalledApp? = if let chat {
+            chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
+        } else if chatId == nil {
+            workspace.newTopicApp
+        } else {
+            nil
+        }
+        let menu = TopicHeaderMenu(
+            blank: chatId == nil,
+            archived: workspace.isArchivedTopic(chatId),
+            appMain: chat?.appMain == true
+        )
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
-            name: workspace.agentDisplayName,
+            name: app?.name ?? workspace.agentDisplayName,
             menuTitle: title,
             activity: activity,
             announces: chatId != nil && model.visibleChat == chatId,
@@ -391,7 +417,8 @@ private struct TopicChatHeader: View {
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
-            blank: chatId == nil
+            blank: chatId == nil,
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
@@ -405,17 +432,20 @@ private struct TopicChatHeader: View {
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back.
+/// once it is back; an app's main chat, which the server never archives or
+/// deletes, only Settings and Pin.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, archive, unarchive, delete }
 
     let items: [Item]
 
-    init(blank: Bool, archived: Bool) {
+    init(blank: Bool, archived: Bool, appMain: Bool = false) {
         if blank {
             items = []
         } else if archived {
             items = [.unarchive, .delete]
+        } else if appMain {
+            items = [.settings, .pin]
         } else {
             items = [.settings, .pin, .archive, .delete]
         }

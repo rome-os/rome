@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "An app's chat button and Choose app open or start app chats (POST /concierge/chats with appId, main), which instances know only from #3300",
+      "pr": 3300,
+      "server": "#3300"
+    }
+  ]
 }

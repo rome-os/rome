@@ -186,7 +186,13 @@
       "tasks": "任務",
       "outputs": "產出",
       "needsYouDot": "有任務需要你"
-    }
+    },
+    "chooseApp": "選擇應用程式",
+    "searchApps": "搜尋應用程式…",
+    "noApps": "沒有帶頁面的應用程式",
+    "noAppMatches": "沒有匹配「{{query}}」的應用程式",
+    "removeApp": "移除 {{name}}",
+    "draftApp": "應用程式"
   },
   "reply": {
     "action": "回覆",
@@ -711,6 +717,7 @@
     "headline": "我們從哪裡開始?",
     "mainHeadline": "今天要做點什麼?",
     "topicHeadline": "這個話題聊什麼?",
+    "appMainHeadline": "和 {{name}} 一起做點什麼?",
     "pinnedChats": "置頂對話",
     "romeNews": "Rome 動態",
     "startWithPrompt": "試試這些提示"
@@ -983,8 +990,5 @@
     "decisionsFull": "這個對話最多記錄 {{max}} 項決定。刪除一項才能再記錄。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "刪除“{{decision}}”"
-  },
-  "appChat": {
-    "newChat": "與 {{name}} 新增對話"
   }
 }

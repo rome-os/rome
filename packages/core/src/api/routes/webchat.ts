@@ -19,6 +19,7 @@ import { chatOutputsRoutes } from "./chat-outputs.js";
 import {
   type ConciergeService,
   type RunningTurn,
+  isAppMainChat,
   isConciergeChat,
   privateOwnerOf,
   isMainConciergeChat,
@@ -3360,10 +3361,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getTopLevelWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
-    // The main Concierge chat stays; a topic chat hands its follows and open
-    // tasks to it first (docs/domains/chats.md#topic-chat).
+    // The main Concierge chat and an app main chat stay; a topic chat hands
+    // its follows and open tasks to the main chat first
+    // (docs/domains/chats.md#topic-chat).
     if (isMainConciergeChat(session)) {
       return c.json({ error: "The main Concierge chat cannot be deleted" }, 409);
+    }
+    if (isAppMainChat(session)) {
+      return c.json({ error: "An app's main chat cannot be deleted" }, 409);
     }
     // `followsAndTasks=stop` ends them first, so retireChat has nothing to move.
     const isTopic = isConciergeChat(session);
@@ -3418,6 +3423,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     if (body.archived && isMainConciergeChat(lookup.session)) {
       return c.json({ error: "The main Concierge chat cannot be archived" }, 409);
+    }
+    if (body.archived && isAppMainChat(lookup.session)) {
+      return c.json({ error: "An app's main chat cannot be archived" }, 409);
     }
     const isTopic = isConciergeChat(lookup.session);
     // A repeated archive changes nothing, so a topic chat is not retired twice.

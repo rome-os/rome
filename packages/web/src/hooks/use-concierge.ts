@@ -180,6 +180,19 @@ export async function markConciergeChatReadInCache(
 }
 
 /**
+ * Lists Concierge chat `chat` in this tab's chat list at once, as the server
+ * answered it, so a page opened on it knows what it is before the list is read
+ * again. A chat the list already holds stays as it is.
+ */
+export function listConciergeChatInCache(queryClient: QueryClient, chat: ConciergeChatDto): void {
+  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) =>
+    data?.chats.some((listed) => listed.id === chat.id)
+      ? data
+      : { ...data, chats: [...(data?.chats ?? []), chat] },
+  );
+}
+
+/**
  * Refetches both lists a topic chat's row reads: the Concierge's own list,
  * which carries names and unread counts, and the chat list, which carries
  * activity times and the archived topic chats. Call it after anything that
@@ -242,6 +255,20 @@ export async function startConciergeTopicChat(
     ...(workingFolders.length > 0 ? { workingFolders } : {}),
     ...(appId ? { appId } : {}),
   };
+  return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
+    method: "POST",
+    json: body,
+    fallback: "",
+  });
+}
+
+/**
+ * Opens the caller's app main chat with app `appId`
+ * (docs/domains/chats.md#app-main-chat): the one they have, else a new one,
+ * which the server makes on this first open. Answers it.
+ */
+export async function openAppMainChat(appId: string): Promise<ConciergeChatDto> {
+  const body: ConciergeChatStartRequest = { appId, main: true };
   return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
     method: "POST",
     json: body,

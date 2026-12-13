@@ -292,13 +292,7 @@
     "networkFailed": "Network error while starting Rome Cloud sign-in."
   },
   "appChat": {
-    "placeholder": "Message {{name}}",
-    "expand": "Message {{name}}",
-    "minimize": "Minimize",
-    "newChat": "New chat",
-    "untitled": "Untitled",
-    "chats": "Chats",
-    "chooseChat": "Send to {{name}}",
-    "send": "Send"
+    "button": "Chat with {{name}}",
+    "openFailed": "Couldn't open the chat. Try again."
   }
 }

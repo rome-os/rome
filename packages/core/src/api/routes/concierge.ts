@@ -81,6 +81,7 @@ export function conciergeRoutes(
           name: chat.name,
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
+          ...(chat.appMain ? { appMain: true as const } : {}),
           unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
@@ -111,9 +112,11 @@ export function conciergeRoutes(
   });
 
   // Starts a topic chat for the caller on their main chat's model, with the
-  // working folders it names, an app chat when the body names an app. 404
-  // without the Concierge service; 400 with the reason for a folder that
-  // fails its check or an app it cannot open beside the chat.
+  // working folders it names, an app chat when the body names an app. With
+  // `main: true` and an app it opens the caller's app main chat instead: 200
+  // with the one they have, 201 with a new one. 404 without the Concierge
+  // service; 400 with the reason for a folder that fails its check or an app
+  // it cannot open beside the chat.
   app.post("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -127,11 +130,22 @@ export function conciergeRoutes(
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
+    if (body.main === true && body.appId === undefined) {
+      return c.json({ error: "main needs an appId" }, 400);
+    }
     // An app chat is with an app the dashboard can open beside it.
     if (body.appId !== undefined) {
       const appId = body.appId;
       if (typeof appId !== "string" || !deps.appCatalog || !appHasPage(deps.appCatalog, appId)) {
         return c.json({ error: "appId must name an installed app with a page" }, 400);
+      }
+      if (body.main === true) {
+        const name = deps.appCatalog?.get(appId)?.displayName ?? appId;
+        const { chat, created } = await concierge.openAppMainChat(owner, appId, name);
+        const unread = created
+          ? 0
+          : await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP);
+        return c.json({ ...chat, unread }, created ? 201 : 200);
       }
     }
     // Working folders a new chat's blank page picked: each is checked as its
