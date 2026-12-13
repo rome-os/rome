@@ -1055,15 +1055,24 @@ export class ConciergeService {
    */
   private readonly appPages = new Map<string, string>();
 
-  /** The `<app_context>` line of app chat `chatId` with `appId`, at `page` when a message names one. */
-  private async appContext(
+  /**
+   * The `<app_context>` line of app chat `chatId` with `appId`, at `page` when
+   * a message names one. A visitor chat's (docs/domains/chats.md#visitor-chat)
+   * leaves out the app's source folder, a path on this machine.
+   */
+  async appContext(
     chatId: string,
     appId: string,
     page: string | null | undefined,
+    { visitor = false }: { visitor?: boolean } = {},
   ): Promise<string> {
     if (page) this.appPages.set(chatId, page);
     const app = (await this.deps.describeApp?.(appId)) ?? null;
-    return appContextBlock(appId, app, this.appPages.get(chatId) ?? appHomePath(appId));
+    return appContextBlock(
+      appId,
+      app && visitor ? { ...app, sourceFolder: null } : app,
+      this.appPages.get(chatId) ?? appHomePath(appId),
+    );
   }
 
   /**

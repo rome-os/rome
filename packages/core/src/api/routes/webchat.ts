@@ -167,6 +167,8 @@ import { MessageWriting, messageWritingModeOf } from "../../core/message-writing
 import { webchatSessionKey } from "../../core/agent-session-key.js";
 import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
 import { appPagePath } from "../../concierge/app-context.js";
+import { visitorChatRoutes } from "./visitor-chat.js";
+import { APP_VISITOR_AGENT_ID, isVisitorChat } from "../../webchat/privacy.js";
 import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
@@ -1001,6 +1003,8 @@ interface WebchatSseEvent {
 interface StreamSubscriber {
   sse: SSEStreamingApi;
   queue: Promise<void>;
+  /** The only events it is sent, when not all: a visitor follows the reply text alone. */
+  only?: ReadonlySet<string>;
 }
 
 /**
@@ -2608,6 +2612,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     entry: StreamSubscriber,
     evt: WebchatSseEvent,
   ): void => {
+    if (entry.only && !entry.only.has(evt.event)) return;
     entry.queue = entry.queue.then(async () => {
       if (!stream.subscribers.has(subscriberId)) return;
       try {
@@ -2866,10 +2871,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const attachSubscriber = (
     stream: ActiveWebchatStream,
     sse: SSEStreamingApi,
+    only?: ReadonlySet<string>,
   ): { subscriberId: string; entry: StreamSubscriber } => {
     const subscriberId = randomUUID();
     const replay = [...stream.events.values()];
-    const entry: StreamSubscriber = { sse, queue: Promise.resolve() };
+    const entry: StreamSubscriber = { sse, queue: Promise.resolve(), ...(only ? { only } : {}) };
     stream.subscribers.set(subscriberId, entry);
     for (const evt of replay) {
       enqueueSubscriberWrite(stream, subscriberId, entry, evt);
@@ -4115,6 +4121,32 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   app.get("/chat/sessions/:id/turns", (c) => c.json(sessionTurns(c.req.param("id"))));
 
+  /** Sends `c` a turn's stream: what it already said, then what it says until it ends. */
+  const followStream = (c: Context, stream: ActiveWebchatStream, only?: ReadonlySet<string>) =>
+    streamSSE(c, async (sse) => {
+      const { subscriberId, entry } = attachSubscriber(stream, sse, only);
+      // Keepalive rides each subscriber's own write chain (not emitToStream:
+      // it must never enter the replay buffer). A write to a dead connection
+      // rejects and drops the subscriber via enqueueSubscriberWrite's guard.
+      const keepalive = setInterval(() => {
+        enqueueSubscriberWrite(stream, subscriberId, entry, { event: "keepalive", data: "" });
+      }, TURN_STREAM_KEEPALIVE_INTERVAL_MS);
+      sse.onAbort(() => {
+        stream.subscribers.delete(subscriberId);
+      });
+      try {
+        if (!stream.finished) {
+          await stream.onFinish;
+        }
+        // Flush this consumer's chained writes (replay and/or the terminal
+        // `done`, which is emitted before onFinish resolves) before streamSSE's
+        // finally closes the writer — close would silently drop pending frames.
+        await entry.queue;
+      } finally {
+        clearInterval(keepalive);
+      }
+    });
+
   app.get("/chat/turns/:turnId/stream", (c) => {
     const turnId = c.req.param("turnId");
     const stream = streamsByTurnId.get(turnId);
@@ -4197,29 +4229,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       });
     }
 
-    return streamSSE(c, async (sse) => {
-      const { subscriberId, entry } = attachSubscriber(stream, sse);
-      // Keepalive rides each subscriber's own write chain (not emitToStream:
-      // it must never enter the replay buffer). A write to a dead connection
-      // rejects and drops the subscriber via enqueueSubscriberWrite's guard.
-      const keepalive = setInterval(() => {
-        enqueueSubscriberWrite(stream, subscriberId, entry, { event: "keepalive", data: "" });
-      }, TURN_STREAM_KEEPALIVE_INTERVAL_MS);
-      sse.onAbort(() => {
-        stream.subscribers.delete(subscriberId);
-      });
-      try {
-        if (!stream.finished) {
-          await stream.onFinish;
-        }
-        // Flush this consumer's chained writes (replay and/or the terminal
-        // `done`, which is emitted before onFinish resolves) before streamSSE's
-        // finally closes the writer — close would silently drop pending frames.
-        await entry.queue;
-      } finally {
-        clearInterval(keepalive);
-      }
-    });
+    return followStream(c, stream);
   });
 
   type SendBody = {
@@ -4740,9 +4750,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const conciergeChat = isConciergeChat(session)
       ? await deps.concierge?.conciergeChat(sessionId)
       : null;
+    // A visitor chat is about its app as an app chat is
+    // (docs/domains/chats.md#visitor-chat).
+    const visitorApp = isVisitorChat(session) ? (session.appId ?? undefined) : undefined;
     // An app chat's workspace names only the page of its app open beside it,
     // which its `<app_context>` links; it opens no `<workspace_context>`.
-    const appChatId = conciergeChat?.appId;
+    const appChatId = conciergeChat?.appId ?? visitorApp;
     const appPage = appChatId
       ? (body.workspace?.apps ?? [])
           .filter((app) => app?.appId === appChatId && typeof app.url === "string")
@@ -4765,7 +4778,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       conciergeChat && deps.concierge
         ? await deps.concierge.turnHeader(conciergeChat, appPage)
         : null;
-    let promptText = conciergeHeader ? `${conciergeHeader}\n\n${contextPrompt}` : contextPrompt;
+    const visitorHeader =
+      visitorApp && deps.concierge
+        ? await deps.concierge.appContext(sessionId, visitorApp, appPage, { visitor: true })
+        : null;
+    const header = conciergeHeader ?? visitorHeader;
+    let promptText = header ? `${header}\n\n${contextPrompt}` : contextPrompt;
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
@@ -4777,7 +4795,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let displayName = "Guardian";
     let channelUserId = "guardian";
     const guardian = await deps.guardianPerson();
-    if (guardian) {
+    if (visitorApp && session.ownerKey) {
+      // A visitor chat speaks for its visitor, whom Rome keeps no person for.
+      displayName = "Visitor";
+      channelUserId = session.ownerKey;
+    } else if (guardian) {
       displayName = guardian.name ?? displayName;
       channelUserId = guardian.id;
     }
@@ -4981,6 +5003,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           workingDir,
           threadContext,
           contextSuffix,
+          // The app of an app's chat, whose actions alone an agent of its
+          // visitors calls.
+          ...(session.appId ? { appId: session.appId } : {}),
           // Null clears a selection an open session still holds, so a chat
           // switched back to Auto follows its pin again.
           selectionId: modelSelection?.id ?? null,
@@ -6153,6 +6178,87 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (stopped.status >= 400 && stopped.status !== 404) throw new Error(routeError(stopped));
     },
   };
+
+  // The one chat a visitor of a shared app has about it
+  // (docs/domains/chats.md#visitor-chat). It shows messages only: the work
+  // behind a reply, its trace and tool calls, stays out of it.
+  const VISITOR_STREAM_EVENTS: ReadonlySet<WebchatEventName> = new Set([
+    "assistant_text",
+    "turn_id",
+    "done",
+    "stream_error",
+    "keepalive",
+  ]);
+  const creatingVisitorChats = new Map<string, Promise<void>>();
+  const createVisitorChat = async (admitted: {
+    owner: string;
+    chatId: string;
+    appId: string;
+    appName: string;
+  }): Promise<void> => {
+    if (await deps.webchatRepo.getSession(admitted.chatId)) return;
+    await deps.webchatRepo.createSession(
+      admitted.chatId,
+      admitted.appName,
+      undefined,
+      undefined,
+      null,
+      undefined,
+      APP_VISITOR_AGENT_ID,
+      "webchat",
+      null,
+      { ownerKey: admitted.owner },
+      null,
+      null,
+      admitted.appId,
+    );
+    log.info("visitor chat created", { chatId: admitted.chatId, appId: admitted.appId });
+  };
+  app.route(
+    "/",
+    visitorChatRoutes(deps, {
+      async ensureChat(admitted) {
+        // Two opens at once make one chat.
+        let creating = creatingVisitorChats.get(admitted.chatId);
+        if (!creating) {
+          creating = createVisitorChat(admitted).finally(() =>
+            creatingVisitorChats.delete(admitted.chatId),
+          );
+          creatingVisitorChats.set(admitted.chatId, creating);
+        }
+        await creating;
+      },
+      async messages(chatId) {
+        const rows = await deps.webchatRepo.getMessages(chatId);
+        return rows
+          .filter((row) => row.role === "user" || row.role === "assistant")
+          .map((row) => ({
+            id: row.id,
+            sessionId: row.sessionId,
+            turnId: row.turnId,
+            role: row.role,
+            content: row.content,
+            createdAt: row.createdAt.toISOString(),
+          }));
+      },
+      turns: (chatId) =>
+        sessionTurns(chatId).map((turn) => ({ turnId: turn.turnId, status: turn.status })),
+      send: (chatId, body) => handleChatSend(chatId, body as SendBody),
+      async turnIn(chatId, turnId) {
+        const chatOfTurn =
+          streamsByTurnId.get(turnId)?.sessionId ??
+          deps.agentTurnStreamRegistry.get(turnId)?.chatId ??
+          (await deps.webchatRepo.sessionIdOfTurn(turnId));
+        return chatOfTurn === chatId;
+      },
+      stream(c, turnId) {
+        const stream = streamsByTurnId.get(turnId);
+        if (!stream) return c.json({ error: "No stream for turn" }, 404);
+        return followStream(c, stream, VISITOR_STREAM_EVENTS);
+      },
+      stop: (turnId) => interruptTurn(turnId),
+    }),
+  );
 
   return { routes: app, runtime };
 }

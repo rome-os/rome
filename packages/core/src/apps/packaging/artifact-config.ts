@@ -144,6 +144,7 @@ export const AgentConfigSchema = z
         handoffOnRenewal: z.boolean().optional(),
         taskChecks: z.boolean().optional(),
         delegatesWork: z.boolean().optional(),
+        appOnly: z.boolean().optional(),
       })
       .strict()
       .optional(),

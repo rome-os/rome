@@ -254,12 +254,26 @@ A [topic chat](#topic-chat) with one app, which opens beside it. Each app has on
 A person's one standing [app chat](#app-chat) with an app, as the [main chat](#main-chat) is theirs with the Concierge.
 
 - Its id is fixed by the person and the app, so there is one per person and app. It is made the first time its owner opens it, and is there the next time. Installing an app makes none, and a member who joins later gets theirs the same way.
-- The app's page on the dashboard has a round chat button beside the app's actions button, "Chat with …". It opens the app main chat with the app in the side panel on the page it was on. Chat with app in the app's menus opens it too, at the app's home page. In the iOS app, an app's sheet has a chat button in its header that opens it; the phone has no side panel, so the app does not open beside it. The guardian and members have the button. A visitor to the app alone does not.
+- The app's page on the dashboard has a round chat button beside the app's actions button, "Chat with …". It opens the app main chat with the app in the side panel on the page it was on. Chat with app in the app's menus opens it too, at the app's home page. In the iOS app, an app's sheet has a chat button in its header that opens it; the phone has no side panel, so the app does not open beside it. The guardian and members have the button. A visitor to the app alone has a [visitor chat](#visitor-chat) instead.
 - Its name is the app's: Rome stores the app's name when it makes the chat and each time it is opened, and the dashboard shows the app's name as it is now. Its first message does not name it, and Settings cannot rename it.
 - It is never archived or deleted: Rome refuses both, and the chat list, the chat's header and the iOS app offer neither. Its ⋯ menu holds Settings and Pin. It may be pinned.
 - Before its first message it shows the blank page with the app's icon and "What should we do with …?", and no working folders, as the main chat.
 - The chat list shows it as one row among the topic chats, with the app's icon and name, and a week without a message folds it into Older as any topic chat. Opened and never used, it still shows there, as an empty main chat would.
 - The Concierge's list of chats calls it an app main chat.
+
+## Visitor chat
+
+A visitor's one chat about a shared app, with the agent `core:app-visitor` (`packages/core/agents/app-visitor.yaml`), not the Concierge.
+
+- The guardian turns it on for each app, with "Visitors can chat about this app" in the app's access dialog. It is off by default. The box shows while the app is shared, with a list of emails or with anyone who has the link, and Rome keeps the setting while the app is private, so sharing it again brings the chat back.
+- Its id is fixed by the visitor and the app, as an app main chat's is. Rome makes it the first time the visitor opens it. It has no topic, and the visitor cannot rename, delete, archive or share it.
+- Every request to it asks four things again: someone is signed in who is not on the team, the app is shared with them, its chat is on, and the app is installed. The guardian and the members chat with the app in their app main chat. A visitor reaches the chat only through `/api/visitor-chat/<app>/`, which opens it, reads its messages, sends text, follows a reply and stops it. The server finds the chat from the visitor and the app, so a visitor reaches no other chat.
+- It is private to the visitor, as a Concierge chat is to its owner: the guardian sees it in no list and no search.
+- The agent uses the app's own actions, except those that need an approval, which a visitor cannot give. It reads the app's own skills, and searches and reads the web. It has no files, no memory, no `defer`, no session tools and no cards, and its system prompt leaves out the guardian's profile, the command line tools and the other apps. Its prompt keeps it to the app and keeps the guardian's and the team's matters out of its answers. An action runs as the visitor, so the app sees a visitor call it.
+- Each turn opens with the `<app_context>` header of an app chat, without the app's source folder.
+- On the shared app's page, a visitor who may chat has the round chat button. It opens the chat in the middle and the app in the side panel, as a member's app main chat shows them, without the chat list. The address stays the app's, with `?chat`. The header has the app's badge and name and no buttons of its own, the side panel has the app's tab alone, which cannot close, and the box takes text only. The chat shows the visitor's messages and the agent's replies, never the work behind them, and a card an action answers with shows as its text. Someone not signed in sees the chat too, with "Sign in with Rome Cloud" where the box would be, and comes back to the chat signed in.
+- When the share ends, the chat is turned off or the app is uninstalled, the next request is refused. The chat is kept, and comes back as it was when it is allowed again. A visitor who becomes a member chats in their app main chat, and their visitor chat stays stored.
+- An app's action knows only that a visitor calls it, not which one. An action that lists everything shows the visitor everything the app holds, as the app's own page does. An app that keeps visitors' data apart checks who calls it.
 
 ## Task
 

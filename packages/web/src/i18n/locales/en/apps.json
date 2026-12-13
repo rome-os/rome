@@ -170,6 +170,7 @@
       "copyLink": "Copy link",
       "linkCopied": "Copied",
       "linkSaveFirst": "Save access before sharing this link.",
+      "visitorChat": "Visitors can chat about this app",
       "cancel": "Cancel",
       "done": "Done",
       "save": "Save access",
@@ -294,5 +295,10 @@
   "appChat": {
     "button": "Chat with {{name}}",
     "openFailed": "Couldn't open the chat. Try again."
+  },
+  "visitorChat": {
+    "appOnly": "Show {{name}} only",
+    "back": "Back to {{name}}",
+    "sendFailed": "Couldn't send. Try again."
   }
 }

@@ -105,12 +105,15 @@ export function buildPromptPrefix(
   }
 
   // Every core agent that does its own work, because these executables are
-  // global runtime capabilities.
-  if (!policy.delegatesWork) sections.push(COMMAND_LINE_TOOLS_SECTION);
+  // global runtime capabilities. An agent of one app's visitors has no shell.
+  if (!policy.delegatesWork && !policy.appOnly) sections.push(COMMAND_LINE_TOOLS_SECTION);
 
-  // An agent that delegates its work reaches no app itself.
+  // An agent that delegates its work reaches no app itself, and an agent of
+  // one app's visitors reaches only that app, which its chat names.
   const installedApps =
-    options.setup || policy.delegatesWork ? null : installedAppsSection(material.installedApps);
+    options.setup || policy.delegatesWork || policy.appOnly
+      ? null
+      : installedAppsSection(material.installedApps);
   if (installedApps) sections.push(installedApps);
 
   return sections.join(SECTION_DIVIDER);

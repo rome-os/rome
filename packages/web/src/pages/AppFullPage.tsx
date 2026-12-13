@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
+import { AppChatButton } from "@/components/app-chat-button";
 import { RomeAppHost } from "@/components/rome-app-host";
+import { VisitorChatPage } from "@/components/visitor-chat/VisitorChat";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useRecordAppOpened } from "@/hooks/use-recent-apps";
@@ -16,6 +18,11 @@ interface AppManifestResponse {
   styleUrls: string[];
   accessMode?: "private" | "public" | "cloud-email";
   callerAccessAllowed?: boolean;
+  /** Whether the caller may enter the dashboard: the guardian or a member. */
+  dashboardAccessAllowed?: boolean;
+  /** Visitors may chat about the app (docs/domains/chats.md#visitor-chat). */
+  visitorChat?: boolean;
+  iconUrl?: string | null;
   bootstrap: {
     appId: string;
     version: string;
@@ -40,6 +47,10 @@ export default function AppFullPage() {
   const splat = params["*"] ?? "";
   const [manifest, setManifest] = useState<AppManifestResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // The visitor's chat is open, so a reload or a sign-in comes back to it.
+  const chatOpen = new URLSearchParams(location.search).has("chat");
 
   useDocumentTitle(manifest?.appName ?? null);
 
@@ -119,15 +130,46 @@ export default function AppFullPage() {
     },
   };
 
-  return (
-    <main className="min-h-dvh bg-app-canvas pb-safe pt-safe">
-      <RomeAppHost
+  const app = (
+    <RomeAppHost
+      appId={manifest.appId}
+      appName={manifest.appName}
+      entryUrl={manifest.entryUrl}
+      styleUrls={manifest.styleUrls}
+      bootstrap={bootstrap}
+    />
+  );
+
+  // A visitor chats about a shared app here; the guardian and the members
+  // chat with it in the dashboard. Someone not signed in sees the chat too,
+  // and signs in where its composer would be.
+  const caller = manifest.bootstrap.caller;
+  const visitorChat =
+    manifest.visitorChat === true &&
+    caller?.kind !== "guardian" &&
+    manifest.dashboardAccessAllowed !== true &&
+    (caller?.kind === "visitor" ? manifest.callerAccessAllowed === true : true);
+  if (visitorChat) {
+    return (
+      <VisitorChatPage
         appId={manifest.appId}
         appName={manifest.appName}
-        entryUrl={manifest.entryUrl}
-        styleUrls={manifest.styleUrls}
-        bootstrap={bootstrap}
+        iconUrl={manifest.iconUrl ?? null}
+        signedIn={caller?.kind === "visitor"}
+        chatOpen={chatOpen}
+        onCloseChat={() => navigate({ search: "" }, { replace: true })}
+        app={app}
+        chatButton={
+          <AppChatButton
+            appId={manifest.appId}
+            appName={manifest.appName}
+            besideActions={false}
+            onOpen={() => navigate({ search: "?chat" })}
+          />
+        }
       />
-    </main>
-  );
+    );
+  }
+
+  return <main className="min-h-dvh bg-app-canvas pb-safe pt-safe">{app}</main>;
 }
