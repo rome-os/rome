@@ -18,6 +18,7 @@ import {
 } from "./conversation.js";
 import type { LateTask } from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
+import { THINKING_TONE_MS } from "./thinking-tone.js";
 
 const RATE = 24_000;
 /** `ms` of audio at the speaker's rate. */
@@ -1566,6 +1567,24 @@ describe("late messages in a voice conversation", () => {
     await settled();
     c.clock.advance(OFFER_AFTER_QUIET_MS);
     expect(texts(c)[1]).toBe("你交代的订夏威夷的酒店，有消息了，要听听吗？");
+  });
+
+  it("asks once a tone the reply ended during has played and both were quiet", async () => {
+    const c = setup();
+    c.conversation.heard("帮我查一下", "");
+    c.conversation.endpoint();
+    await settled();
+    // The agent works with nothing said: the tone plays.
+    c.clock.advance(THINKING_TONE_AFTER_MS);
+    c.conversation.arrived(late("system-1", "PR 合并了。"));
+    await settled();
+    // The reply ends with nothing said while the tone still plays.
+    c.turns[0]?.end();
+    await settled();
+    c.clock.advance(THINKING_TONE_MS + OFFER_AFTER_QUIET_MS - 1);
+    expect(c.said).toEqual([]);
+    c.clock.advance(1);
+    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
   });
 
   it("asks once about a turn's plain messages, which name no task", async () => {

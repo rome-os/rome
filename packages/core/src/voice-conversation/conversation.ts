@@ -453,8 +453,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const next = offers[0];
     if (!next) return;
     const working = reply !== null && (!reply.ended || queue.length > 0);
+    if (begun || deciding || working) return;
+    // Rome's audio and any tone count as Rome speaking: the quiet starts once they have played.
     const playing = Math.max(playsUntil, toneUntil);
-    if (begun || deciding || working || now() < playing) return;
     if (deps.chatBusy?.()) {
       stopOffering = schedule(CHAT_BUSY_RECHECK_MS, considerOffer);
       return;
