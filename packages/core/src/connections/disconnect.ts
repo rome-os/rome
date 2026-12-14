@@ -42,7 +42,9 @@ export async function disconnectConnection(
       target = settled.grant.connectionId;
     }
   }
-  const connection = registry.all().find((c) => c.id === target) ?? found;
+  const connection = registry.all().find((c) => c.id === target);
+  // Another disconnect, such as a second click, ended it during the cancel.
+  if (!connection) return { status: "disconnected", connection: found };
   const ended = await registry.disconnect(connection.id);
   return { status: "disconnected", connection, ...accessKept(ended) };
 }

@@ -567,6 +567,19 @@ describe("disconnecting a connection with a setup still running", () => {
     expect((await submitInput(app, reconnect.json.cid, "good")).status).toBe(409);
     expect(registry.find("fake-telegram")).toEqual([]);
   });
+  it("answers ok to a second Disconnect sent while the first cancels the setup", async () => {
+    const { app, registry } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const conn = registry.find("fake-telegram")[0]!;
+    await start(app, conn.id);
+
+    const disconnect = () =>
+      app.request(`/connections/${conn.id}`, { method: "DELETE", headers: SAME_ORIGIN });
+    const [one, two] = await Promise.all([disconnect(), disconnect()]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
 });
 
 describe("a dashboard tab loaded before the grant rename", () => {
