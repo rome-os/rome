@@ -92,7 +92,9 @@ export function isTerminalSetup(state: SetupState): boolean {
 // ── Fetchers (non-throwing where the caller drives UI on the result) ────────
 
 export interface SetupStart {
-  cid: string;
+  /** Absent when the start only hands the guardian to a page, with no setup
+   *  behind it to follow (a Composio sign-in, Shopify's install page). */
+  cid?: string;
   state: SetupState;
   reattached: boolean;
 }

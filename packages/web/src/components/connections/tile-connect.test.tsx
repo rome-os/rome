@@ -560,6 +560,44 @@ describe("TileConnect", () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
   });
 
+  describe("a start with no setup behind it, as Composio's sign-in", () => {
+    function handOff() {
+      rs.spyOn(globalThis, "fetch").mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              connectionKind: "composio:notion",
+              state: { status: "awaiting-redirect", url: "https://composio/notion" },
+            }),
+            { status: 200 },
+          ),
+      );
+    }
+
+    it("opens its page and offers Connect again", async () => {
+      handOff();
+      renderTile("composio:notion");
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect composio:notion" }));
+
+      await waitFor(() => expect(opened).toEqual(["https://composio/notion"]));
+      await screen.findByRole("button", { name: "Connect composio:notion" });
+    });
+
+    it("offers its page as a link the guardian can cancel when the browser blocks the tab", async () => {
+      handOff();
+      rs.spyOn(window, "open").mockReturnValue(null);
+      renderTile("composio:notion");
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect composio:notion" }));
+
+      const link = await screen.findByRole("link", { name: /^Continue in/ });
+      expect(link.getAttribute("href")).toBe("https://composio/notion");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByRole("button", { name: "Connect composio:notion" })).toBeTruthy();
+    });
+  });
+
   it("says why a setup failed and offers Connect again", async () => {
     fakeSetups({ status: "failed", reason: "Rome Cloud is unreachable." });
     const { onFlash } = renderTile("email");

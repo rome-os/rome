@@ -129,11 +129,16 @@ export function TileConnect({
 
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
+  // A start with no setup behind it (a Composio sign-in, Shopify's install
+  // page) has nothing to follow once its page opens.
+  const [handedOff, setHandedOff] = useState(false);
+  const followable = setup.cid !== null;
   useEffect(() => {
     if (!platformPage || opened.current === platformPage) return;
     opened.current = platformPage;
     if (!openPage(platformPage)) setBlockedPage(platformPage);
-  }, [platformPage]);
+    else if (!followable) setHandedOff(true);
+  }, [platformPage, followable]);
 
   const asks = state !== null && asksHere(state);
   useEffect(() => {
@@ -161,6 +166,13 @@ export function TileConnect({
     if (failure) onFlash(failure);
     close();
   }, [ended, failure, onFlash, close]);
+  // The tile goes back to Connect, and the list reads again when the guardian
+  // returns from the page.
+  useEffect(() => {
+    if (!handedOff) return;
+    setHandedOff(false);
+    close();
+  }, [handedOff, close]);
   // A setup the server lost (a restart, say) leaves the runner empty.
   const lost = started && !setup.busy && !setup.cid && !setup.state && !setup.error;
   useEffect(() => {
@@ -213,7 +225,7 @@ export function TileConnect({
           ) : (
             <Spinner size="sm" label={t("common.connecting")} />
           )}
-          {setup.cid ? (
+          {setup.cid || blockedPage ? (
             <Button type="button" size="sm" variant="outline" onClick={cancel}>
               {t("common.cancel")}
             </Button>

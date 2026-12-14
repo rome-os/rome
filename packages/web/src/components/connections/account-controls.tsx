@@ -71,12 +71,15 @@ export function AccountControls({
 export function AddAccount({
   card,
   start,
+  first = false,
   onRefresh,
   onFlash,
   onOpenAccount,
 }: {
   card: Pick<ConnectionCard, "service" | "kindLabel">;
   start: string;
+  /** No account is connected yet, so the button says Connect. */
+  first?: boolean;
   onRefresh: () => void;
   onFlash: (message: string) => void;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
@@ -98,7 +101,7 @@ export function AddAccount({
       service={card.service}
       name={card.kindLabel}
       start={start}
-      label={t("connections.accounts.add")}
+      label={first ? undefined : t("connections.accounts.add")}
       cancelOnLeave
       onConnected={(connectionId) => void opened(connectionId)}
       onRefresh={onRefresh}

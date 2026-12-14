@@ -160,7 +160,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this
           // new account's setup.
-          if (cancelOnLeave && result.ok) void cancelSetup(result.start.cid);
+          if (cancelOnLeave && result.ok && result.start.cid) void cancelSetup(result.start.cid);
           return;
         }
         if (generation !== generationRef.current) return;
@@ -174,7 +174,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
         doneFiredRef.current = false;
         dismissedCidRef.current = null;
         cidGenerationRef.current = generation;
-        setCid(result.start.cid);
+        setCid(result.start.cid ?? null);
         settle(result.start.state);
       })();
     },

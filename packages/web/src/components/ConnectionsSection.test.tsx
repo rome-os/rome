@@ -553,6 +553,15 @@ describe("ConnectionsSection — Composio", () => {
     expect(requests).toContain("DELETE /api/connections/composio%3Agooglecalendar");
   });
 
+  it("offers Connect, not another account, in a Composio kind's detail with no account", async () => {
+    renderSection([], { kinds: [NOTION], composio: composioStatus() });
+    await openMoreServices();
+    fireEvent.click(within(moreList()).getByRole("button", { name: "Open Notion" }));
+    const pane = screen.getByRole("dialog", { name: "Notion" });
+    expect(within(pane).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
+    expect(within(pane).queryByRole("button", { name: "Add another account" })).toBeNull();
+  });
+
   it("shows a search's matches in More services without opening it", () => {
     renderSection([], { kinds: [NOTION], composio: composioStatus() });
     fireEvent.change(screen.getByLabelText("Search connections"), { target: { value: "notion" } });

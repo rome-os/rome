@@ -142,6 +142,7 @@ function KindAccounts({
         <AddAccount
           card={{ service: kind.kind, kindLabel: kind.name }}
           start={kind.connect.start}
+          first={kind.accounts.length === 0}
           onRefresh={onRefresh}
           onFlash={onFlash}
           onOpenAccount={onOpenAccount ?? (() => onRefresh())}
