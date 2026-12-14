@@ -27,3 +27,24 @@ export function isMainConciergeChat(chat: {
 }): boolean {
   return isConciergeChat(chat) && chat.id === mainChatIdOf(ownerOf(chat));
 }
+
+/**
+ * The id of `owner`'s app main chat with app `appId`
+ * (docs/domains/chats.md#app-main-chat): one per person and app, so opening
+ * it again, or after the app comes back, finds the same chat.
+ */
+export function appMainChatIdOf(owner: ConciergeOwner, appId: string): string {
+  return `concierge-app-${createHash("sha256").update(`${owner}\n${appId}`).digest("hex").slice(0, 24)}`;
+}
+
+/** Whether a chat is its owner's app main chat with the app it is with. */
+export function isAppMainChat(chat: {
+  id: string;
+  appId?: string | null;
+  agentName?: string | null;
+  ownerKey?: string | null;
+}): boolean {
+  return (
+    !!chat.appId && isConciergeChat(chat) && chat.id === appMainChatIdOf(ownerOf(chat), chat.appId)
+  );
+}

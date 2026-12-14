@@ -14,7 +14,7 @@ import {
   type GrantDisplay,
   type GrantState,
 } from "@/lib/connections-api";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -69,6 +69,7 @@ function githubCard(
     connectionKind: "github",
     label: "GitHub",
     state: stateOfGrants({ user: state }),
+    status: statusOfState(stateOfGrants({ user: state })),
     grants: { user: state },
     display: { user: display },
     capabilities: {
@@ -100,6 +101,7 @@ function githubAppCard(
     connectionKind: "github_app",
     label: "GitHub",
     state: stateOfGrants({ user: state }),
+    status: statusOfState(stateOfGrants({ user: state })),
     grants: { user: state },
     display: { user: null },
     capabilities: {
@@ -133,6 +135,7 @@ function shopifyCard(
     connectionKind: "shopify",
     label: "Shopify",
     state: stateOfGrants({ store: state }),
+    status: statusOfState(stateOfGrants({ store: state })),
     grants: { store: state },
     display: { store: display },
     capabilities: {

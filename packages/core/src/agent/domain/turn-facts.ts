@@ -40,6 +40,12 @@ export interface TurnFacts {
   isSubagent: boolean;
   /** The actions the agent's definition lets it call. */
   actions: readonly string[];
+  /**
+   * For an agent of one app's visitors (policy `appOnly`), the app whose
+   * actions alone the turn calls, in place of `actions`: null when its chat
+   * is with no app, so it calls none. Undefined for any other agent.
+   */
+  app?: string | null;
   /** How the session's cards draw. */
   widgets: WidgetDrawing;
   /** The running turn's id, or undefined between turns. */

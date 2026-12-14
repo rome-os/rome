@@ -97,6 +97,7 @@ import { byChannel, readAccountAgent } from "../chats/connected-accounts/account
 import { SessionQueryService } from "../sessions/query-service.js";
 import type { ApiConfig, ApiDeps, ApiHandle } from "./deps.js";
 import { requireConnectionRegistry, requireSetupManager } from "./helpers.js";
+import { kindOffered } from "./kinds-on-trial.js";
 import { startConnectionSetup } from "../connections/setup/start.js";
 
 const log = createLogger("api");
@@ -262,7 +263,11 @@ export function buildApp(
       startSetup: async (request) => {
         const startedBy = await requestRomeCloudAccount();
         return startConnectionSetup(
-          { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
+          {
+            registry: requireConnectionRegistry(deps),
+            manager: requireSetupManager(deps),
+            offered: kindOffered,
+          },
           { ...request, ...(startedBy ? { startedBy } : {}) },
         );
       },
@@ -437,11 +442,29 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             speaking: () => readSpeakingPick(deps.settingsRepo),
             ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
-            send: (chatId, text, inputId, signal) =>
-              webchatRuntime.sendSpoken(chatId, text, signal, inputId),
+            send: (chatId, text, inputId, signal, note) =>
+              webchatRuntime.sendSpoken(chatId, text, signal, inputId, note),
             ...(deps.phoneWatching
               ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
               : {}),
+            watch: (listener) => deps.webchatRepo.onMessageInserted(listener),
+            // A late result is filed under the task started at the message it quotes.
+            tasksOf: async (chatId, messageId) =>
+              ((await deps.concierge?.deps.tasks.repo.listStartedAt(chatId, messageId)) ?? []).map(
+                (task) => ({
+                  chatId: task.chat.id,
+                  name: task.chat.name,
+                  spokenName: task.row.spokenName,
+                }),
+              ),
+            // A task's card names its task chat.
+            taskOf: async (taskChatId) => {
+              const task = await deps.concierge?.deps.tasks.repo.findBySession(taskChatId);
+              return task
+                ? { chatId: task.id, name: task.title, spokenName: task.spokenName }
+                : null;
+            },
+            isRunning: (chatId) => webchatRuntime.isRunning(chatId),
             usage: deps.transcriptionUsage ?? null,
             ...(deps.overSpeechJudges ? { judges: deps.overSpeechJudges } : {}),
           })

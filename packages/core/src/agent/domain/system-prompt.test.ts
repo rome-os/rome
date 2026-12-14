@@ -83,6 +83,16 @@ describe("buildPromptPrefix", () => {
     );
   });
 
+  it("gives an agent of one app's visitors no command line tools and no other apps", () => {
+    const prefix = buildPromptPrefix(
+      { ...agent, name: "app-visitor", policy: { loadMemory: false, appOnly: true } },
+      material,
+    );
+    expect(prefix).not.toContain("# Runtime Context");
+    expect(prefix).not.toContain("# Command Line Tools");
+    expect(prefix).not.toContain("# Installed Apps");
+  });
+
   it("leaves a heading the identity already has", () => {
     const prefix = buildPromptPrefix(agent, { ...material, identity: "# identity\n\nMine." });
     expect(prefix).toContain("# identity\n\nMine.");

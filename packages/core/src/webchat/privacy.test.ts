@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { createTestDb, type TestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "./chats-webchat-repository.js";
-import { type ChatPrivacyRow, PRIVATE_CHILD_TRIGGER_KIND, privateOwnerOf } from "./privacy.js";
+import {
+  canOpen,
+  type ChatPrivacyRow,
+  PRIVATE_CHILD_TRIGGER_KIND,
+  privateOwnerOf,
+} from "./privacy.js";
 
 const VISITOR = "visitor:a";
 
@@ -15,6 +20,18 @@ describe("whose Concierge a chat is, read off the chat's own row", () => {
     for (const row of rows) expect(privateOwnerOf(row)).toBe(VISITOR);
     // The guardian's main chat records no owner, and is the guardian's.
     expect(privateOwnerOf({ id: "concierge", agentName: "core:concierge" })).toBe("guardian");
+  });
+
+  it("is the visitor's for a visitor chat, which no one else's list shows", () => {
+    expect(
+      privateOwnerOf({ id: "app-visitor-1", agentName: "core:app-visitor", ownerKey: VISITOR }),
+    ).toBe(VISITOR);
+    expect(
+      canOpen(
+        { id: "app-visitor-1", agentName: "core:app-visitor", ownerKey: VISITOR },
+        "guardian",
+      ),
+    ).toBe(false);
   });
 
   it("is no one's for an ordinary chat and an ordinary fork", () => {
@@ -46,6 +63,29 @@ describe("whose Concierge a chat is, read off the chat's own row", () => {
           ownerKey,
         },
       );
+
+    it("lists a visitor chat for its visitor alone", async () => {
+      await repo.createSession(
+        "app-visitor-1",
+        "Notes",
+        undefined,
+        undefined,
+        null,
+        undefined,
+        "core:app-visitor",
+        "webchat",
+        null,
+        { ownerKey: VISITOR },
+        null,
+        null,
+        "notes",
+      );
+      await chat("plain", "guardian");
+      const ids = async (owner: string) =>
+        (await repo.listSessions("active", undefined, owner)).map((row) => row.id);
+      expect(await ids("guardian")).toEqual(["plain"]);
+      expect(await ids(VISITOR)).toContain("app-visitor-1");
+    });
 
     it("of a member's task chat is theirs from the start, and after the task chat is gone", async () => {
       await chat("task", VISITOR);

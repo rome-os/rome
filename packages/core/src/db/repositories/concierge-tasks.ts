@@ -49,6 +49,8 @@ export interface ConciergeTaskRow {
   chatId: string | null;
   sourceMessageId: number | null;
   note: string | null;
+  /** How the task is said aloud, as the Concierge wrote it at the start; null for none. */
+  spokenName: string | null;
   stoppedAt: Date | null;
   lastOutcome: TaskChatRow["lastOutcome"];
   outcomeUnsaid: boolean;
@@ -91,6 +93,12 @@ export interface ConciergeTaskWrite {
   chatId?: string | null;
   /** A message of the task's Concierge chat, by its key there; the caller has checked it. */
   sourceMessageId?: string | null;
+}
+
+/** What a task is made with: what the Concierge may change later, and how the task is said aloud. */
+export interface ConciergeTaskCreate extends ConciergeTaskWrite {
+  /** How the task is said aloud, such as "查语音第二句不念的事". */
+  spokenName?: string | null;
 }
 
 /** `write`: settles the task events owed for the row. `refresh`: tells readers
@@ -151,6 +159,7 @@ function toRow({ task, name, ownerKey, createdAt, archivedAt }: JoinedTask): Con
     chatId: task.conciergeChatId,
     sourceMessageId: task.sourceMessageId,
     note: task.note,
+    spokenName: task.spokenName,
     stoppedAt: task.stoppedAt,
     lastOutcome: task.lastOutcome,
     outcomeUnsaid: task.outcomeUnsaid,
@@ -607,7 +616,7 @@ export class ConciergeTasksRepository {
    */
   async create(
     sessionId: string,
-    write: ConciergeTaskWrite = {},
+    write: ConciergeTaskCreate = {},
     now = new Date(),
   ): Promise<ConciergeTaskRow> {
     const chatId = write.chatId ?? null;
@@ -636,6 +645,7 @@ export class ConciergeTasksRepository {
               ? null
               : this.sources.idOf(chatId ?? CONCIERGE_CHAT_ID, write.sourceMessageId),
           note: write.note ?? null,
+          spokenName: write.spokenName ?? null,
           updatedAt: now,
         })
         .run();

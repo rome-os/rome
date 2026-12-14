@@ -1,0 +1,279 @@
+{
+  "header": {
+    "title": "例行工作",
+    "createButton": "建立例行工作"
+  },
+  "loading": "正在載入例行工作...",
+  "stats": {
+    "total": "總計",
+    "active": "已啟用",
+    "paused": "已暫停",
+    "nextUp": "下一個",
+    "noUpcoming": "目前沒有即將執行的例行工作",
+    "etaOverdue": "已到執行時間"
+  },
+  "trigger": {
+    "schedule": "定時",
+    "event-bus": "事件",
+    "manual": "手動"
+  },
+  "filter": {
+    "all": "全部例行工作",
+    "active": "已啟用",
+    "disabled": "已暫停",
+    "failing": "失敗",
+    "schedule": "定時",
+    "eventBus": "事件",
+    "manual": "手動"
+  },
+  "relativeDetailed": {
+    "starting": "即將開始",
+    "inMinutes": "{{minutes}} 分鐘後",
+    "inHours": "{{hours}} 小時後",
+    "inHoursMinutes": "{{hours}} 小時 {{minutes}} 分鐘後",
+    "inDays": "{{days}} 天後",
+    "inDaysHours": "{{days}} 天 {{hours}} 小時後"
+  },
+  "tabs": {
+    "timeline": "時間軸",
+    "calendar": "行事曆",
+    "list": "清單",
+    "viewLabel": "例行工作檢視"
+  },
+  "timeline": {
+    "scheduleOnly": "時間軸檢視僅適用於排程類型的例行工作。"
+  },
+  "calendar": {
+    "scheduleOnly": "行事曆檢視僅適用於排程類型的例行工作。",
+    "noRoutinesThisDay": "當天沒有例行工作",
+    "selectedHeading": "{{year}} 年 {{month}} {{day}} 日",
+    "monthYear": "{{year}} 年 {{month}}",
+    "prevMonth": "上個月",
+    "nextMonth": "下個月",
+    "months": {
+      "0": "1 月",
+      "1": "2 月",
+      "2": "3 月",
+      "3": "4 月",
+      "4": "5 月",
+      "5": "6 月",
+      "6": "7 月",
+      "7": "8 月",
+      "8": "9 月",
+      "9": "10 月",
+      "10": "11 月",
+      "11": "12 月"
+    },
+    "dayShort": {
+      "0": "日",
+      "1": "一",
+      "2": "二",
+      "3": "三",
+      "4": "四",
+      "5": "五",
+      "6": "六"
+    }
+  },
+  "now": "現在",
+  "routine": {
+    "badgeDisabled": "已暫停",
+    "statusActive": "已啟用",
+    "statusDisabled": "已暫停",
+    "noNextRun": "無下次執行",
+    "noRoutinesScheduled": "暫無例行工作",
+    "disable": "停用",
+    "enable": "啟用",
+    "delete": "刪除",
+    "confirm": "確認",
+    "cancel": "取消"
+  },
+  "schedule": {
+    "subtypeOneOff": "單次",
+    "subtypeRecurring": "週期"
+  },
+  "table": {
+    "filterPlaceholder": "篩選例行工作...",
+    "empty": "暫無例行工作",
+    "emptyFiltered": "沒有符合條件的例行工作"
+  },
+  "datetime": {
+    "missing": "—"
+  },
+  "modal": {
+    "title": "建立例行工作",
+    "submit": "建立例行工作",
+    "submitting": "建立中...",
+    "cancel": "取消",
+    "triggerDescriptions": {
+      "schedule": "按時間觸發——單次日期或週期規則。",
+      "event-bus": "當內部事件匯流排發出符合條件的事件時觸發。",
+      "manual": "不會自動觸發——只能在此處手動執行。"
+    },
+    "fields": {
+      "triggerType": "觸發類型",
+      "name": "名稱",
+      "scheduleSubtype": "頻率",
+      "timezone": "時區",
+      "localTime": "當地時間",
+      "startDate": "日期",
+      "frequency": "頻率",
+      "daysOfWeek": "星期",
+      "dayOfMonth": "每月幾號",
+      "eventName": "事件名稱",
+      "sourcePattern": "來源比對模式（選填）",
+      "actionName": "動作名稱",
+      "argsJson": "引數（JSON 物件）"
+    },
+    "placeholders": {
+      "name": "每日站會提醒",
+      "startDate": "選擇日期",
+      "eventName": "order.created",
+      "sourcePattern": "deploy_*",
+      "actionName": "send_reminder",
+      "argsJson": "{\"message\": \"該開站會了！\"}"
+    },
+    "hints": {
+      "eventName": "應用程式或聯結器發布的事件類型。",
+      "sourcePattern": "可使用萬用字元比對事件來源（例如動作名稱）；留空則符合所有來源。",
+      "manual": "此例行工作沒有自動觸發器，僅在你點選「立即執行」時執行。"
+    },
+    "actionPicker": {
+      "placeholder": "選擇一個動作…",
+      "searchPlaceholder": "搜尋動作…",
+      "empty": "沒有符合條件的動作",
+      "loading": "正在載入動作…",
+      "loadFailed": "載入動作清單失敗",
+      "listUnavailable": "無法載入動作清單——請手動輸入動作名稱。",
+      "needsApproval": "需要核准",
+      "required": "必填",
+      "noArgs": "此動作不需要引數，填 {} 即可。",
+      "oneOf": "可選值：",
+      "insertTemplate": "填入範例引數",
+      "argsValid": "引數符合 {{name}} 的要求"
+    },
+    "errors": {
+      "nameRequired": "名稱和動作不能為空",
+      "unknownAction": "「{{name}}」不是已註冊的動作——請從清單中選擇",
+      "argMissing": "缺少必填引數「{{name}}」",
+      "argType": "引數「{{name}}」應為 {{expected}}",
+      "argUnknown": "此動作不接受名為「{{name}}」的引數",
+      "argSchema": "引數「{{path}}」{{message}}",
+      "invalidJson": "引數 JSON 格式無效",
+      "argsObject": "引數必須是 JSON 物件，不能是陣列或基礎型別",
+      "eventNameRequired": "事件名稱不能為空",
+      "startDateRequired": "單次執行需要選擇日期",
+      "weekdayRequired": "至少選擇一天",
+      "dayOfMonthRequired": "每月幾號需在 1 到 31 之間",
+      "createFailed": "建立例行工作失敗",
+      "networkError": "網路錯誤"
+    }
+  },
+  "run": {
+    "now": "現在執行",
+    "ariaLabel": "立即執行 {{name}}",
+    "loadingLabel": "正在執行 {{name}}"
+  },
+  "stop": {
+    "now": "停止",
+    "ariaLabel": "停止 {{name}}",
+    "loadingLabel": "正在停止 {{name}}"
+  },
+  "errors": {
+    "toggleFailed": "更新例行工作失敗",
+    "deleteFailed": "刪除例行工作失敗",
+    "runFailed": "執行例行工作失敗",
+    "stopFailed": "停止例行工作失敗",
+    "networkError": "網路錯誤",
+    "dismiss": "關閉",
+    "loadFailed": "載入例行工作失敗",
+    "retry": "重試"
+  },
+  "frequencies": {
+    "DAILY": "每天",
+    "WEEKLY": "每週",
+    "MONTHLY": "每月"
+  },
+  "weekdays": {
+    "MO": "週一",
+    "TU": "週二",
+    "WE": "週三",
+    "TH": "週四",
+    "FR": "週五",
+    "SA": "週六",
+    "SU": "週日"
+  },
+  "sections": {
+    "schedule": {
+      "title": "按時間"
+    },
+    "event": {
+      "title": "當某事發生時"
+    },
+    "manual": {
+      "title": "手動執行"
+    },
+    "done": {
+      "title": "已完成",
+      "subtitle": "已經執行過的一次性例行工作。"
+    }
+  },
+  "done": {
+    "badge": "已完成",
+    "ranAt": "執行於 {{when}}"
+  },
+  "toggle": {
+    "on": "開",
+    "off": "關",
+    "ariaLabel": "開啟或關閉 {{name}}"
+  },
+  "status": {
+    "active": "已啟用",
+    "running": "正在執行",
+    "paused": "已暫停",
+    "failed": "失敗",
+    "failedAriaLabel": "{{name}}，上次執行失敗"
+  },
+  "failedLine": "上次執行失敗 · {{when}}",
+  "footer": {
+    "next": "下次執行 {{when}}",
+    "ran": "執行於 {{when}}",
+    "runningNow": "正在執行",
+    "noUpcoming": "目前沒有即將執行的例行工作"
+  },
+  "history": {
+    "toggle": "歷史",
+    "loading": "正在載入歷史...",
+    "error": "無法載入歷史。",
+    "empty": "尚未執行。",
+    "ran": "執行於 {{when}}",
+    "running": "正在執行",
+    "pending": "執行於 {{when}}，等待核准",
+    "cancelled": "已取消 {{when}}"
+  },
+  "menu": {
+    "ariaLabel": "例行工作選項"
+  },
+  "delete": {
+    "menuItem": "刪除",
+    "dialogTitle": "刪除此例行工作？",
+    "dialogBody": "這將停止其執行並永久刪除。此操作無法撤銷。",
+    "confirm": "刪除",
+    "cancel": "保留"
+  },
+  "managed": {
+    "badge": "由 {{app}} 管理",
+    "deleteDisabled": "由 {{app}} 管理 — 請在該應用程式中刪除"
+  },
+  "detail": {
+    "view": "檢視詳細資訊",
+    "back": "全部例行工作",
+    "notFound": "未找到例行工作。",
+    "runHistory": "執行歷史",
+    "trace": "執行追蹤",
+    "traceLoading": "正在載入追蹤…",
+    "traceError": "無法載入執行追蹤。",
+    "noTrace": "此次執行沒有留下執行記錄。",
+    "whatItRuns": "執行內容",
+    "action": "動作"
+  }
+}

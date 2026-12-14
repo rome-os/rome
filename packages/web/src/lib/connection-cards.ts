@@ -22,7 +22,7 @@
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type {
   ApiConnection,
-  CapabilityDegradation,
+  ApiConnectionStatus,
   ConnectHint,
   ConnectionState,
   GithubAppInstall,
@@ -54,6 +54,8 @@ export interface ConnectionSlot {
   accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
+  /** How the backing connection stands, as core answers it. */
+  status: ApiConnectionStatus | null;
   display: GrantDisplay | null;
   /** Folded display identity (displayName, else handle, else email). */
   identity: string | null;
@@ -80,9 +82,6 @@ export interface ConnectionCard {
   service: string;
   label: string;
   kind: "channel" | "oauth" | "composio";
-  /** Transient runtime impairment. The underlying grant can remain authorized
-   *  and recover automatically while this warning is present. */
-  degradation: CapabilityDegradation | null;
   slots: ConnectionSlot[];
   connect: ConnectHint | null;
   /** Canonical id of the account's agent, or null when it has none and Rome
@@ -97,9 +96,6 @@ export interface ConnectionCard {
   link: AccountLink | null;
   /** Whether the service offers "add another account". */
   severalAccounts: boolean;
-  /** Rome holds access, but its channel does not know which account it is,
-   *  so it hears and sends nothing. */
-  accountUnknown?: boolean;
   /** Rome's GitHub App only: where to install it, and how many installations
    *  the connection reaches. */
   install?: GithubAppInstall;
@@ -199,6 +195,7 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       grant,
       accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
+      status: connection.status,
       display,
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
@@ -206,13 +203,6 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
     };
   });
-}
-
-function runtimeDegradation(connection: ApiConnection): CapabilityDegradation | null {
-  for (const status of Object.values(connection.capabilities)) {
-    if (status.state === "unlocked" && status.degradation) return status.degradation;
-  }
-  return null;
 }
 
 /** The card route an account opens at: its channel id, else its service for a
@@ -243,7 +233,6 @@ function toCard(connection: ApiConnection): ConnectionCard {
     // list is known (`labelAccounts`).
     label: connection.kindLabel,
     kind: OAUTH_SERVICES.has(connection.connectionKind) ? "oauth" : "channel",
-    degradation: runtimeDegradation(connection),
     slots,
     connect: connection.connect,
     // The bot's link only. A folded personal account (`telegram_user`) keeps
@@ -252,15 +241,8 @@ function toCard(connection: ApiConnection): ConnectionCard {
     linkReported: connection.agent !== undefined,
     link: connection.link ?? null,
     severalAccounts: connection.severalAccounts === true,
-    ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
     ...(connection.install ? { install: connection.install } : {}),
   };
-}
-
-/** A working connection whose channel does not know its account hears and
- *  sends nothing. */
-function accountUnknown(connection: ApiConnection): boolean {
-  return connection.accountUnknown === true && connection.state === "working";
 }
 
 /** The Composio ACCOUNT broker as a card. Not a registry connection — its Auth
@@ -274,13 +256,13 @@ function composioCard(status: ComposioCliStatus): ConnectionCard {
     kindLabel: "Composio",
     label: "Composio",
     kind: "composio",
-    degradation: null,
     slots: [
       {
         key: "user",
         connectionId: null,
         grant: null,
         state: status.loggedIn ? "working" : null,
+        status: status.loggedIn ? { state: "working" } : null,
         display: null,
         identity: null,
         activeSetupCid: null,
@@ -337,8 +319,6 @@ export function buildConnectionCards(
       cards.get(brand) ?? [...cards.values()].find((candidate) => candidate.service === brand);
     if (card) {
       card.slots.push(...sessionSlots);
-      card.degradation ??= runtimeDegradation(connection);
-      if (accountUnknown(connection)) card.accountUnknown = true;
     } else {
       cards.set(brand, {
         route: brand,
@@ -347,14 +327,12 @@ export function buildConnectionCards(
         kindLabel: "Telegram",
         label: "Telegram",
         kind: "channel",
-        degradation: runtimeDegradation(connection),
         slots: sessionSlots,
         connect: null,
         agent: null,
         linkReported: false,
         link: null,
         severalAccounts: false,
-        ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
       });
     }
   }

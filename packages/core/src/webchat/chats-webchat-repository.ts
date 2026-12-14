@@ -119,19 +119,38 @@ export class ChatsWebChatRepository extends WebChatRepository {
   protected override readonly ownerSpokeAtColumn = chatsSessionOwnerSpokeAt;
 
   /** Searches the dashboard chats' messages in Chats, at most one match per
-   *  chat, the most recent, most recent first. A dashboard notice is not in
-   *  Chats yet (#1672), so search, like the transcript, leaves it out. */
+   *  chat, the most recent, most recent first: up to `sessionLimit` task
+   *  chats and as many other chats. With `nameLimit`, up to that many more
+   *  chats of each kind whose name matches follow, each with its latest line.
+   *  A dashboard notice is not in Chats yet (#1672), so search, like the
+   *  transcript, leaves it out. */
   override async searchSessionMessages(
     query: string,
-    options: { sessionLimit?: number; visibleTo?: string | null } = {},
+    options: { sessionLimit?: number; nameLimit?: number; visibleTo?: string | null } = {},
   ) {
-    return this.searchChats(query, Math.max(1, options.sessionLimit ?? 20), options.visibleTo);
+    return this.searchChats(
+      query,
+      Math.max(1, options.sessionLimit ?? 20),
+      options.visibleTo,
+      Math.max(0, options.nameLimit ?? 0),
+    );
   }
 
   /** The dashboard chats' messages in Chats that match `query`, at most one
-   *  per chat, most recent first. */
-  private async searchChats(query: string, limit: number, visibleTo?: string | null) {
-    const hits = await this.reads.search(query, limit, visibleTo);
+   *  per chat, most recent first, then the chats only their names matched. */
+  private async searchChats(
+    query: string,
+    limit: number,
+    visibleTo: string | null | undefined,
+    nameLimit: number,
+  ) {
+    const hits = await this.reads.search(
+      query,
+      limit,
+      visibleTo,
+      this.installedAppIds(),
+      nameLimit,
+    );
     if (hits.length === 0) return [];
     const sessions = new Map(
       (
@@ -160,6 +179,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
             role: hit.role,
             createdAt: hit.createdAt,
             snippet: hit.snippet,
+            matched: hit.matched,
           },
         },
       ];

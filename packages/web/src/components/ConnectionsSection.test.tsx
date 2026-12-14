@@ -10,7 +10,7 @@ import { COMPOSIO_WAIT_MS, ConnectionsSection } from "@/components/ConnectionsSe
 import SettingsDialog from "@/pages/SettingsDialog";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 rs.mock("sonner", () => ({
   toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
@@ -45,11 +45,13 @@ function grantDisplay(overrides: Partial<GrantDisplay> = {}): GrantDisplay {
 function connection(
   overrides: Partial<ApiConnection> & Pick<ApiConnection, "connectionKind">,
 ): ApiConnection {
+  const state = overrides.id === null ? null : stateOfGrants(overrides.grants ?? {});
   return {
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
-    state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    state,
+    status: statusOfState(overrides.state === undefined ? state : overrides.state),
     grants: {},
     display: {},
     capabilities: {
@@ -276,7 +278,7 @@ describe("ConnectionsSection — cards", () => {
     expect(row.querySelector("svg.lucide-triangle-alert")).toBeTruthy();
   });
 
-  it("keeps a stale LinkedIn runtime under Connected, Working with an attention dot, since it retries by itself", () => {
+  it("keeps a LinkedIn whose runtime retries by itself under Connected, plainly Working", () => {
     renderSection([
       ...minimalConnections(),
       connection({
@@ -299,7 +301,7 @@ describe("ConnectionsSection — cards", () => {
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
     const row = within(connectedList()).getByRole("button", { name: "Open LinkedIn" });
     expect(within(row).getByText("Working")).toBeTruthy();
-    expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-warning");
+    expect(row.querySelector("span[aria-hidden]")?.className).toContain("bg-success");
   });
 });
 
@@ -363,13 +365,17 @@ describe("ConnectionsSection — Connected and Add", () => {
     expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
   });
 
-  it("leaves an unknown account on a card of two accounts to its detail", () => {
+  it("gives an unknown account on a card of two accounts its access again from the tile", () => {
     renderSection([
       telegramBot("authorized", "rome_bot"),
-      { ...telegramUser("authorized"), accountUnknown: true } as ApiConnection,
+      {
+        ...telegramUser("authorized"),
+        status: { state: "broken", reason: "account-unknown" },
+      },
     ]);
-    expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
-    expect(within(attentionList()).getByRole("button", { name: "Open Telegram" })).toBeTruthy();
+    expect(
+      within(attentionList()).getByRole("button", { name: "Reconnect Telegram" }),
+    ).toBeTruthy();
   });
 
   it("offers no Reconnect where the connection still works", () => {
@@ -379,10 +385,21 @@ describe("ConnectionsSection — Connected and Add", () => {
         connectionKind: "github_app",
         grants: { user: "authorized" },
         install: { url: "https://github.com/apps/rome/installations/new", installations: 0 },
+        status: {
+          state: "needs-setup",
+          settings: [
+            {
+              id: "github-app.install",
+              params: {},
+              text: "Install Rome's GitHub App on a repository",
+              url: "https://github.com/apps/rome/installations/new",
+            },
+          ],
+        },
       }),
     ]);
     const tile = within(attentionList()).getByRole("button", { name: /^Open GitHub/ });
-    expect(within(tile).getByText("Working")).toBeTruthy();
+    expect(within(tile).getByText("Needs setup")).toBeTruthy();
     expect(within(attentionList()).queryByRole("button", { name: /^Reconnect/ })).toBeNull();
   });
 

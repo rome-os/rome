@@ -791,10 +791,14 @@ export class CodexAppServerProvider implements ModelProvider {
         if (lifecycle !== "completed") return;
         if (!item.text) return;
         const blockId = typeof item.id === "string" && item.id ? item.id : undefined;
-        const turnPhase = mapPhase(item.phase);
+        // Codex marks a send_message_to_user_async message final_answer, but the
+        // turn goes on and its real answer would replace it. As commentary it
+        // stays its own message in the chat.
+        const sentMidTurn = item.delivery === "async";
+        const turnPhase = sentMidTurn ? "commentary" : mapPhase(item.phase);
         // The final answer is carried by the terminal `result` block; commentary
         // is promoted by the UI. (Anthropic provider mirrors this split.)
-        if (turnPhase === "final" || item.phase == null) {
+        if (!sentMidTurn && (turnPhase === "final" || item.phase == null)) {
           if (activeTurn) activeTurn.finalText = item.text;
         }
         if (params.config.outputSchema) return;

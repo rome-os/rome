@@ -91,6 +91,18 @@ describe("NotifyClient.send", () => {
     expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
   });
 
+  it("sends a badge, 0 included, beside a body or alone", async () => {
+    const fetchImpl = rs.fn(async (..._a: Parameters<typeof fetch>) =>
+      jsonRes(200, { attempted: 1, sent: 1, failed: 0 }),
+    );
+    await client({ fetchImpl }).send({ body: "hi", badge: 3 });
+    await client({ fetchImpl }).send({ badge: 0 });
+    expect(fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { body: "hi", badge: 3 },
+      { badge: 0 },
+    ]);
+  });
+
   it("names a visitor recipient, and sends none for the guardian", async () => {
     const fetchImpl = rs.fn(async (..._a: Parameters<typeof fetch>) =>
       jsonRes(200, { attempted: 1, sent: 1, failed: 0, recipient: "acct-v" }),

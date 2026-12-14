@@ -922,6 +922,9 @@ async function main() {
     },
   });
   const appStore = createAppStoreService({ appCatalog });
+  // A chat with an app that is not installed leaves every chat list until the
+  // app is installed again (docs/domains/chats.md#app-chat).
+  webchatRepo.hideChatsOfUninstalledApps(() => appCatalog.list().map((view) => view.appId));
 
   // Subscribers ordered agentLoader → actionLoader → skillCatalog →
   // artifactLoadFailures → actionRegistry → channelHook → runtimeStatus.

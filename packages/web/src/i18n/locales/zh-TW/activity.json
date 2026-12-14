@@ -1,0 +1,51 @@
+{
+  "trace": {
+    "archived": "此回合對話的步驟已封存。",
+    "loading": "正在載入追蹤…",
+    "retry": "重試",
+    "failed": "錯誤",
+    "failedWithReason": "錯誤: {{reason}}",
+    "stoppedByUser": "使用者已停止",
+    "thinking": "思考中…",
+    "thoughtFor": "已思考 {{duration}}",
+    "subagents": {
+      "ariaLabel": "已委派的子代理",
+      "openTrace": "開啟 {{agent}} 的追蹤",
+      "status": {
+        "running": "執行中",
+        "completed": "已完成",
+        "failed": "失敗",
+        "cancelled": "已取消"
+      }
+    },
+    "summary": {
+      "appsUsedSingle": "使用了 {{count}} 個應用程式",
+      "appsUsedMultiple": "使用了 {{count}} 個應用程式",
+      "stepsSingle": "{{count}} 步",
+      "stepsMultiple": "{{count}} 步",
+      "joiner": " · ",
+      "stoppedSuffix": " · 已停止",
+      "failedSuffix": " · 錯誤",
+      "liveAppsSingle": "{{count}} 個應用程式",
+      "liveAppsMultiple": "{{count}} 個應用程式",
+      "liveStep": "第 {{count}} 步",
+      "activity": {
+        "usingApp": "使用 {{app}}",
+        "thinking": "思考中…",
+        "responding": "回覆中…"
+      }
+    },
+    "drawer": {
+      "title": "追蹤",
+      "live": "即時",
+      "ariaLabel": "代理追蹤",
+      "closeAriaLabel": "關閉追蹤",
+      "loadFailedHttp": "載入追蹤失敗 (HTTP {{status}})",
+      "notAvailable": "尚無追蹤資料",
+      "loadFailed": "載入追蹤失敗",
+      "loadFailedReason": "載入追蹤失敗: {{reason}}",
+      "dumpTitle": "下載原始 trace JSON",
+      "dumpAriaLabel": "下載原始 trace JSON"
+    }
+  }
+}

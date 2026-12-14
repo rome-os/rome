@@ -5,7 +5,7 @@ import {
   type ConciergeConnectorsResponse,
   type ConciergeChatSettings,
 } from "@rome/api-types/concierge";
-import { ChatSettingsError } from "../../concierge/service.js";
+import { CONCIERGE_UNREAD_CAP, ChatSettingsError, unreadOfChats } from "../../concierge/service.js";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -14,8 +14,7 @@ import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { appHasPage } from "./apps.js";
 
-/** The most unread messages the Concierge entry counts; the badge reads 99+ at this. */
-export const CONCIERGE_UNREAD_CAP = 100;
+export { CONCIERGE_UNREAD_CAP };
 
 /** An SSE stream of what `subscribe` emits, with a heartbeat, until the client goes. */
 export function streamEvents(
@@ -73,22 +72,26 @@ export function conciergeRoutes(
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
     }
+    const rows = await concierge.listChatRows(owner);
+    // Counted once: the rows' counts and the total the app icons show.
+    const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
     const chats = await Promise.all(
-      (await concierge.listChatRows(owner)).map(async (chat) => {
+      rows.map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,
           name: chat.name,
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
-          unread: await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP),
+          ...(chat.appMain ? { appMain: true as const } : {}),
+          unread: unread.get(chat.id) ?? 0,
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
         };
       }),
     );
-    return c.json({ chats } satisfies ConciergeChatsResponse);
+    return c.json({ chats, unreadTotal } satisfies ConciergeChatsResponse);
   });
 
   // What archiving or deleting a topic chat moves to its owner's main chat: its follows and open tasks, and, while it is archived, the
@@ -111,9 +114,11 @@ export function conciergeRoutes(
   });
 
   // Starts a topic chat for the caller on their main chat's model, with the
-  // working folders it names, an app chat when the body names an app. 404
-  // without the Concierge service; 400 with the reason for a folder that
-  // fails its check or an app it cannot open beside the chat.
+  // working folders it names, an app chat when the body names an app. With
+  // `main: true` and an app it opens the caller's app main chat instead: 200
+  // with the one they have, 201 with a new one. 404 without the Concierge
+  // service; 400 with the reason for a folder that fails its check or an app
+  // it cannot open beside the chat.
   app.post("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -127,11 +132,22 @@ export function conciergeRoutes(
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       return c.json({ error: "name must not be empty" }, 400);
     }
+    if (body.main === true && body.appId === undefined) {
+      return c.json({ error: "main needs an appId" }, 400);
+    }
     // An app chat is with an app the dashboard can open beside it.
     if (body.appId !== undefined) {
       const appId = body.appId;
       if (typeof appId !== "string" || !deps.appCatalog || !appHasPage(deps.appCatalog, appId)) {
         return c.json({ error: "appId must name an installed app with a page" }, 400);
+      }
+      if (body.main === true) {
+        const name = deps.appCatalog?.get(appId)?.displayName ?? appId;
+        const { chat, created } = await concierge.openAppMainChat(owner, appId, name);
+        const unread = created
+          ? 0
+          : await deps.webchatRepo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP);
+        return c.json({ ...chat, unread }, created ? 201 : 200);
       }
     }
     // Working folders a new chat's blank page picked: each is checked as its

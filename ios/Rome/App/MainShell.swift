@@ -274,7 +274,7 @@ struct MainShell: View {
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
                 .instancePageSheet(workspace: workspace, url: $page)
-                .appSheet(workspace: workspace, app: $openApp, start: openAppStart)
+                .appSheet(workspace: workspace, app: $openApp, start: openAppStart, onChat: { app in openAppChat(app) })
                 .linkedFileViewer(backend: workspace.backend, request: $linkedFile, top: geometry.safeAreaInsets.top + 58, shown: { workspace.linkedFileShown = $0 }) { page = $0 }
                 .environment(\.isVisitor, workspace.isVisitor)
                 .environment(\.shareAgentName, AgentName.display(workspace.agentName))
@@ -643,6 +643,17 @@ struct MainShell: View {
                     }
                 }
             }
+        }
+    }
+
+    /// An app's chat button: its app main chat in front, the app's sheet
+    /// closed, as the web opens it beside the app.
+    private func openAppChat(_ app: InstalledApp) {
+        Task {
+            guard let id = await workspace.openAppMainChat(app.id) else { return }
+            openApp = nil
+            agentPage = nil
+            show(.topic(id))
         }
     }
 
