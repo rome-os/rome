@@ -99,6 +99,7 @@ export function AddAccount({
       name={card.kindLabel}
       start={start}
       label={t("connections.accounts.add")}
+      cancelOnLeave
       onConnected={(connectionId) => void opened(connectionId)}
       onRefresh={onRefresh}
       onFlash={onFlash}

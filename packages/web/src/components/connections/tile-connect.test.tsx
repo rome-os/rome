@@ -324,10 +324,19 @@ describe("TileConnect", () => {
       },
     };
     const answers: unknown[] = [];
+    const starts: unknown[] = [];
+    // Like core, a start while a setup is live joins it, unless forced.
+    let live: string | null = null;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/start")) return json({ cid: `cid-${answers.length}`, state: modeForm });
+      if (url.endsWith("/start")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        starts.push(body.force);
+        if (live && body.force !== true) return json({ cid: live, state: qr, reattached: true });
+        live = `cid-${starts.length}`;
+        return json({ cid: live, state: modeForm });
+      }
       if (url.endsWith("/input")) {
         answers.push(JSON.parse(String(init?.body)).answers);
         return json({ accepted: true, state: qr });
@@ -349,6 +358,7 @@ describe("TileConnect", () => {
     await within(dialog).findByText("Domain");
     expect(within(dialog).queryByText("Setup method")).toBeNull();
     expect(answers).toHaveLength(1);
+    expect(starts).toEqual([undefined, true]);
   });
 
   it("keeps the dialog when the old QR setup reads cancelled before the restart answers", async () => {
@@ -558,5 +568,62 @@ describe("TileConnect", () => {
 
     await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Rome Cloud is unreachable."));
     expect(screen.getByRole("button", { name: "Connect Email" })).toBeTruthy();
+  });
+
+  describe("adding an account, which ends when the guardian leaves", () => {
+    function renderAdd() {
+      return render(
+        <MemoryRouter>
+          <TileConnect
+            service="telegram"
+            name="Telegram bot"
+            start={startPath("telegram")}
+            cancelOnLeave
+            onRefresh={rs.fn()}
+            onFlash={rs.fn()}
+          />
+        </MemoryRouter>,
+      );
+    }
+
+    function fakeServer(startAnswer: Promise<Response>) {
+      const cancelled: string[] = [];
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/start")) return startAnswer;
+        if (url.endsWith("/cancel")) {
+          cancelled.push(url);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ state: TOKEN_FORM }), { status: 200 });
+      });
+      return cancelled;
+    }
+
+    const TOKEN_FORM: SetupState = {
+      status: "awaiting-input",
+      form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
+    };
+    const started = () =>
+      new Response(JSON.stringify({ cid: "cid-add", state: TOKEN_FORM }), { status: 200 });
+
+    it("cancels the setup it started", async () => {
+      const cancelled = fakeServer(Promise.resolve(started()));
+      const { unmount } = renderAdd();
+      fireEvent.click(screen.getByRole("button", { name: /Telegram bot/ }));
+      await screen.findByRole("dialog");
+      unmount();
+      await waitFor(() => expect(cancelled).toEqual(["/api/setups/cid-add/cancel"]));
+    });
+
+    it("cancels a setup whose start answers after it left", async () => {
+      let answer!: (response: Response) => void;
+      const cancelled = fakeServer(new Promise((resolve) => (answer = resolve)));
+      const { unmount } = renderAdd();
+      fireEvent.click(screen.getByRole("button", { name: /Telegram bot/ }));
+      unmount();
+      answer(started());
+      await waitFor(() => expect(cancelled).toEqual(["/api/setups/cid-add/cancel"]));
+    });
   });
 });

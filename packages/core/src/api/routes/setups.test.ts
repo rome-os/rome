@@ -991,6 +991,21 @@ describe("POST /connections/:idOrKind/start", () => {
     expect(json.state?.status).toBe("awaiting-input");
   });
 
+  it("joins the live setup on a second start, and starts over when forced", async () => {
+    const { app } = harness();
+    const first = await startAt(app, "fake-telegram");
+    const again = await startAt(app, "fake-telegram");
+    expect(again.json.cid).toBe(first.json.cid);
+    const forced = await app.request("/connections/fake-telegram/start", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: JSON.stringify({ force: true }),
+    });
+    const { cid } = (await forced.json()) as { cid?: string };
+    expect(cid).toBeDefined();
+    expect(cid).not.toBe(first.json.cid);
+  });
+
   it("adds another account to a kind that allows several", async () => {
     const { app, registry } = harness();
     const descriptor = registry.getDescriptor("fake-telegram");

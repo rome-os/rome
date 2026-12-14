@@ -116,8 +116,11 @@ export async function startSetup(
 
 /** Start connecting at a kind's `connect.start`, or an account's
  *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
-export async function startSetupAt(start: string): Promise<SetupStartResult> {
-  return postSetupStart(start, {});
+export async function startSetupAt(
+  start: string,
+  opts: { force?: boolean } = {},
+): Promise<SetupStartResult> {
+  return postSetupStart(start, opts.force ? { force: true } : {});
 }
 
 async function postSetupStart(

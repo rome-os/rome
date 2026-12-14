@@ -155,7 +155,7 @@ export function useSetup(options: UseSetupOptions): SetupRunner {
       const generation = generationRef.current;
       void (async () => {
         const result = startAt
-          ? await startSetupAt(startAt)
+          ? await startSetupAt(startAt, { force })
           : await startSetup(idOrKind, grant, { force, another });
         if (unmountedRef.current) {
           // The card that asked went away first, so nothing could finish this

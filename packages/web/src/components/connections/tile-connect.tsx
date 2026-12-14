@@ -30,6 +30,7 @@ export function TileConnect({
   again = false,
   label,
   onConnected,
+  cancelOnLeave = false,
   onRefresh,
   onFlash,
 }: {
@@ -46,6 +47,9 @@ export function TileConnect({
   label?: string;
   /** Called with the account the setup connected, in place of refreshing. */
   onConnected?: (connectionId: string | null) => void;
+  /** Cancel the setup when the tile goes away, so a new account cannot
+   *  connect after the guardian left the pane that asked for it. */
+  cancelOnLeave?: boolean;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -69,6 +73,7 @@ export function TileConnect({
     idOrKind: service,
     grant: "",
     startAt: start,
+    cancelOnLeave,
     onDone: (connectionId) => {
       setStarted(false);
       setDialog(false);
