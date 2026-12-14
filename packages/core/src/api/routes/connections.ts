@@ -10,7 +10,9 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
-import { kindEntries } from "./connection-kinds.js";
+import { composioKindEntries, kindEntries } from "./connection-kinds.js";
+import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
+import { isComposioId } from "../../connections/composio/index.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -458,14 +460,20 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
+    // Composio answers over the network, so its read runs alongside the local one.
+    const composioRead = platform === undefined ? readComposioAccounts(deps) : null;
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    if (platform !== undefined) return c.json({ connections });
+    if (!composioRead) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
-    const kinds = kindEntries(connections, {
-      excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
-      offers: (kind) => offersKind(registry, kind),
-    });
+    const composio = await composioRead;
+    const kinds = [
+      ...kindEntries(connections, {
+        excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+        offers: (kind) => offersKind(registry, kind),
+      }),
+      ...(composio ? composioKindEntries(composio) : []),
+    ];
     return c.json({ kinds, connections });
   });
 
@@ -527,7 +535,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const outcome = await disconnectConnection(requireConnectionRegistry(deps), c.req.param("id"));
+    const id = c.req.param("id");
+    if (isComposioId(id)) return disconnectComposioConnection(c, deps, id);
+    const outcome = await disconnectConnection(
+      requireConnectionRegistry(deps),
+      deps.setupManager,
+      id,
+    );
     if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
     return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });

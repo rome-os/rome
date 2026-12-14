@@ -27,6 +27,7 @@ import { CLOUD_GUARDIAN_PASSWORD_SENTINEL } from "../../access/guardian-auth-sta
 import { feishu } from "../../connections/kinds/feishu/index.js";
 import { discordApp, romeCloudDiscordApp } from "../../connections/kinds/discord-app/index.js";
 import { slackAppTeam } from "../../connections/kinds/slack-app/index.js";
+import { line } from "../../connections/kinds/line/index.js";
 import { linkedin } from "../../connections/kinds/linkedin/index.js";
 import type { KindMount } from "../../connections/kind-mount.js";
 import { ConnectionRegistry, DrizzleConnectionsRepository } from "../../connections/index.js";
@@ -47,7 +48,7 @@ export const OUTSIDER = { accountId: "acct-outsider", email: "outsider@team-veri
 /** The daemon's mount lists in `src/index.ts`, by factory name. `mountDrift`
  *  compares them with what this file mounts. */
 export const MOUNTED_FEATURES = [] as const;
-export const MOUNTED_KINDS = ["feishu", "discordApp", "slackAppTeam", "linkedin"] as const;
+export const MOUNTED_KINDS = ["feishu", "discordApp", "slackAppTeam", "line", "linkedin"] as const;
 
 export interface InstanceOptions {
   /** Emails on the dashboard list at boot. */
@@ -142,6 +143,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
         unlinked: async () => false,
       },
     }),
+    line({ depositUrl: async () => null }),
     linkedin({
       syncSink: deps.linkedInStoreRepo,
       minIntervalMs: 60_000,

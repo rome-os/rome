@@ -160,6 +160,8 @@ export type TreeClickModifiers = Pick<
 
 export interface TreeSlice {
   nodes: TreeNode[];
+  /** Whether the root listing has answered once, so an empty `nodes` means an empty root. */
+  rootLoaded: boolean;
   expandedPaths: Set<string>;
   setExpanded(paths: Set<string>): void;
   expandAncestors(path: string | null, opts?: { includePath?: boolean }): void;

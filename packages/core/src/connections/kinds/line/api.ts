@@ -19,6 +19,13 @@ const TOKEN_MARGIN_MS = 60_000;
 
 /** How long fetching a file a user sent may take, its body included. */
 const CONTENT_TIMEOUT_MS = 120_000;
+const CALL_TIMEOUT_MS = 15_000;
+
+/** A call ends at its own time limit, or sooner when the caller's signal aborts. */
+function limited(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(CALL_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 /** LINE answered a call with an error status. */
 export class LineApiError extends Error {
@@ -207,7 +214,7 @@ export class LineApi {
         client_id: this.credentials.channelId,
         client_secret: this.credentials.channelSecret,
       }),
-      signal: signal ?? AbortSignal.timeout(15_000),
+      signal: limited(signal),
     });
     const text = await response.text();
     if (!response.ok) throw new LineApiError(response.status, path, text);
@@ -222,7 +229,7 @@ export class LineApi {
     body?: unknown,
     options: { signal?: AbortSignal; headers?: Record<string, string> } = {},
   ): Promise<unknown> {
-    const signal = options.signal ?? AbortSignal.timeout(15_000);
+    const signal = limited(options.signal);
     const response = await this.fetchFn(`${this.hosts.api}${path}`, {
       method,
       headers: {
