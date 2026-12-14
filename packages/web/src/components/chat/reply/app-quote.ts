@@ -5,13 +5,15 @@ import type { AppQuoteSource, DraftComment } from "./reply-draft";
  * Ask Rome on an app's page beside the chat (docs/domains/chats.md#comment).
  * The app's tab is a same-origin frame of the app's full page, so the two talk
  * by message: the page asks whether its tab takes comments, the tab answers,
- * and the page hands over each comment added.
+ * and the page hands over each comment added. A chat not made yet takes none.
  */
 
 /** The page asks its tab whether it takes comments. */
 export const APP_ASK_ROME_READY = "rome:ask-rome:ready";
-/** The tab answers that it takes comments. */
+/** The tab answers that it takes comments, or says so once its chat is made. */
 export const APP_ASK_ROME_ON = "rome:ask-rome:on";
+/** The tab says it takes comments no longer, as when a new chat opens beside it. */
+export const APP_ASK_ROME_OFF = "rome:ask-rome:off";
 /** The page hands over a comment: `{ quote, note }`. */
 export const APP_ASK_ROME_ADD = "rome:ask-rome:add";
 /** The workspace event that carries a comment from an app's tab to the chat beside it. */

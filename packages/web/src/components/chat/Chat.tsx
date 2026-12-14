@@ -2643,18 +2643,19 @@ export function Chat({
   // Ask Rome on an app's page in the side pane puts its comment in this
   // chat's composer (docs/domains/chats.md#comment). A pane that covers the
   // chat steps aside, so the composer shows with it. A task chat in the pane
-  // takes none: the comment is for the chat the app is beside.
+  // takes none: the comment is for the chat the app is beside. Nor does a chat
+  // not made yet, whose draft would not keep it.
   const paneCoversChatRef = useRef(paneCoversChat);
   paneCoversChatRef.current = paneCoversChat;
   const addComment = replyDraft.addComment;
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
-    if (!workspaceEventBus || inPane || !addComment) return;
+    if (!workspaceEventBus || inPane || !addComment || !mainSessionId) return;
     return workspaceEventBus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => {
       if (paneCoversChatRef.current) setPaneCollapsed(true);
       addComment(appComment(event));
     });
-  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed]);
+  }, [workspaceEventBus, inPane, addComment, setPaneCollapsed, mainSessionId]);
   useEffect(() => {
     if (composerHidden) composerRef.current?.stopVoiceInput();
   }, [composerHidden, composerRef]);

@@ -4,6 +4,7 @@ import { appDisplayName } from "@/lib/app-display-name";
 import {
   APP_ASK_ROME_ADD,
   APP_ASK_ROME_EVENT,
+  APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
   type AppAskRomeEvent,
@@ -128,8 +129,13 @@ export function AppWidget({
 
   // Ask Rome on the app's page (docs/domains/chats.md#comment). In a chat's
   // workspace the tab tells its page that the chat takes comments, and hands
-  // each comment added there to the chat, named by the app and the page.
+  // each comment added there to the chat, named by the app and the page. A
+  // chat not made yet takes none: its draft would not keep them. Its first
+  // message makes it, and the page is told then.
   const eventBus = useWorkspaceEventBus();
+  const takesComments = eventBus !== null && Boolean(sessionId);
+  const takesRef = useRef(takesComments);
+  takesRef.current = takesComments;
   const nameRef = useRef(frameTitle);
   nameRef.current = frameTitle;
   useEffect(() => {
@@ -138,7 +144,7 @@ export function AppWidget({
       const frame = iframeRef.current?.contentWindow;
       if (event.origin !== window.location.origin || !frame || event.source !== frame) return;
       const data = event.data as { type?: unknown; quote?: unknown; note?: unknown } | null;
-      if (!data || typeof data !== "object") return;
+      if (!data || typeof data !== "object" || !takesRef.current) return;
       if (data.type === APP_ASK_ROME_READY) {
         frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
       } else if (data.type === APP_ASK_ROME_ADD) {
@@ -153,6 +159,16 @@ export function AppWidget({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [eventBus, appId]);
+  // A chat made, or left for a new one, while the page is up tells it so.
+  const toldRef = useRef(takesComments);
+  useEffect(() => {
+    if (toldRef.current === takesComments) return;
+    toldRef.current = takesComments;
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: takesComments ? APP_ASK_ROME_ON : APP_ASK_ROME_OFF },
+      window.location.origin,
+    );
+  }, [takesComments]);
 
   useEffect(() => {
     if (!registry || !placementId) return;

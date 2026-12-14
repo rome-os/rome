@@ -13,6 +13,7 @@ import { ReplyBar } from "./ReplyBar";
 import {
   APP_ASK_ROME_ADD,
   APP_ASK_ROME_EVENT,
+  APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
   type AppAskRomeEvent,
@@ -217,7 +218,7 @@ describe("Ask Rome on an app's page in the side panel", () => {
     bus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => heard.push(event));
     render(
       <WorkspaceEventBusContext.Provider value={bus}>
-        <AppWidget appId="mirror" dragging={false} />
+        <AppWidget appId="mirror" sessionId="s1" dragging={false} />
       </WorkspaceEventBusContext.Provider>,
     );
     const frame = (screen.getByTitle("Mirror") as HTMLIFrameElement).contentWindow!;
@@ -240,8 +241,51 @@ describe("Ask Rome on an app's page in the side panel", () => {
     ]);
   });
 
+  it("is offered once the chat's first message makes it, not before", () => {
+    const bus = createWorkspaceEventBus();
+    const heard: AppAskRomeEvent[] = [];
+    bus.on<AppAskRomeEvent>(APP_ASK_ROME_EVENT, (event) => heard.push(event));
+    const tab = (sessionId?: string) => (
+      <WorkspaceEventBusContext.Provider value={bus}>
+        <AppWidget appId="mirror" sessionId={sessionId} dragging={false} />
+      </WorkspaceEventBusContext.Provider>
+    );
+    const { rerender } = render(tab());
+    const frame = (screen.getByTitle("Mirror") as HTMLIFrameElement).contentWindow!;
+    const answered = rs.spyOn(frame, "postMessage").mockImplementation(() => {});
+    const send = (data: unknown) =>
+      window.dispatchEvent(
+        new MessageEvent("message", { data, origin: window.location.origin, source: frame }),
+      );
+
+    // A new chat's draft would not keep the comment, so the tab does not answer.
+    send({ type: APP_ASK_ROME_READY });
+    send({ type: APP_ASK_ROME_ADD, quote: "12 this week", note: "" });
+    expect(answered).not.toHaveBeenCalledWith({ type: APP_ASK_ROME_ON }, expect.anything());
+    expect(heard).toEqual([]);
+
+    rerender(tab("s1"));
+    expect(answered).toHaveBeenLastCalledWith({ type: APP_ASK_ROME_ON }, window.location.origin);
+    rerender(tab());
+    expect(answered).toHaveBeenLastCalledWith({ type: APP_ASK_ROME_OFF }, window.location.origin);
+  });
+
+  it("offers nothing again once the tab says its chat takes none", async () => {
+    const { answer } = inFrame();
+    render(
+      <App>
+        <AppAskRome appId="mirror" />
+      </App>,
+    );
+    answer({ type: APP_ASK_ROME_ON });
+    answer({ type: APP_ASK_ROME_OFF });
+    selectApp();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(screen.queryByRole("button", { name: "Ask Rome" })).toBeNull();
+  });
+
   it("is not answered outside a chat's workspace", () => {
-    render(<AppWidget appId="mirror" dragging={false} />);
+    render(<AppWidget appId="mirror" sessionId="s1" dragging={false} />);
     const frame = (screen.getByTitle("Mirror") as HTMLIFrameElement).contentWindow!;
     const answered = rs.spyOn(frame, "postMessage").mockImplementation(() => {});
     window.dispatchEvent(

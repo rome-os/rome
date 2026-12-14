@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AskRomePopover, useAskRome } from "@/components/chat/reply/AskRomePopover";
 import {
   APP_ASK_ROME_ADD,
+  APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
   appQuoteText,
@@ -63,7 +64,9 @@ export function AppAskRome({ appId }: { appId: string }) {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== parent) return;
       const data = event.data as { type?: unknown } | null;
-      if (data && typeof data === "object" && data.type === APP_ASK_ROME_ON) setOn(true);
+      if (!data || typeof data !== "object") return;
+      if (data.type === APP_ASK_ROME_ON) setOn(true);
+      else if (data.type === APP_ASK_ROME_OFF) setOn(false);
     };
     window.addEventListener("message", onMessage);
     parent.postMessage({ type: APP_ASK_ROME_READY }, window.location.origin);
