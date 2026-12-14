@@ -5,7 +5,7 @@
 import { Hono, type Context } from "hono";
 import {
   type ComposioAccounts,
-  ComposioSignedOutError,
+  ComposioUnavailableError,
   composioId,
   composioServiceOf,
 } from "../../connections/composio/index.js";
@@ -36,7 +36,9 @@ export async function readComposioAccounts(deps: ApiDeps): Promise<ComposioAccou
  *  where the guardian allows the service, as a setup that waits on it. */
 export async function startComposioConnection(c: Context, deps: ApiDeps, id: string) {
   const service = composioServiceOf(id);
-  if (!service || !deps.composio) return c.json({ error: "Unknown connection." }, 404);
+  // A service Rome connects itself is listed only so its leftover account can
+  // be disconnected; it starts no new one.
+  if (!service?.offered || !deps.composio) return c.json({ error: "Unknown connection." }, 404);
   const callbackUrl = `${getExternalRequestOrigin(c.req.raw).origin}${RETURN_PATH}`;
   try {
     const outcome = await deps.composio.start(service, callbackUrl);
@@ -49,7 +51,7 @@ export async function startComposioConnection(c: Context, deps: ApiDeps, id: str
           : { status: "done", grant: { connectionId: composioId(service.toolkit) } },
     });
   } catch (err) {
-    if (err instanceof ComposioSignedOutError) return c.json({ error: err.message }, 409);
+    if (err instanceof ComposioUnavailableError) return c.json({ error: err.message }, 409);
     log.warn("Could not start a Composio connection", {
       toolkit: service.toolkit,
       error: message(err),
@@ -69,7 +71,7 @@ export async function disconnectComposioConnection(c: Context, deps: ApiDeps, id
     await deps.composio.disconnect(service);
     return c.json({ ok: true });
   } catch (err) {
-    if (err instanceof ComposioSignedOutError) return c.json({ error: err.message }, 409);
+    if (err instanceof ComposioUnavailableError) return c.json({ error: err.message }, 409);
     log.warn("Could not disconnect a Composio connection", {
       toolkit: service.toolkit,
       error: message(err),

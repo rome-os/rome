@@ -1,4 +1,4 @@
-import type { AppDbContext } from "@rome-os/app-runtime";
+import type { AppDbContext, AppSettingsRepository } from "@rome-os/app-runtime";
 
 import { ComposioClient } from "./composio-client.js";
 import { type CliProject, listCliProjects, readSessionOrgId } from "./composio-login.js";
@@ -20,8 +20,55 @@ export interface PinnedProject {
 
 type ProjectRef = { orgId: string; projectId: string };
 
+/** Where the pin is kept. */
+export interface PinStore {
+  read(): Promise<PinnedProject | null>;
+  write(project: PinnedProject): Promise<void>;
+}
+
+/** The Rome setting that holds the pin. Core reads it too, so the services
+ *  core lists from Composio are the ones in this project. */
+export const PIN_SETTING = "composioProject";
+
+function asPin(value: unknown): PinnedProject | null {
+  const pin = value as Partial<PinnedProject> | null;
+  return pin && typeof pin.orgId === "string" && typeof pin.projectId === "string"
+    ? { orgId: pin.orgId, projectId: pin.projectId, projectName: pin.projectName ?? pin.projectId }
+    : null;
+}
+
+/**
+ * The pin in Rome's settings. A pin this app kept in its own settings before
+ * moves there on the first read; the old copy stays, unread.
+ */
+export function romePinStore(
+  settings: Pick<AppSettingsRepository, "get" | "set">,
+  ownSettings: Pick<SettingsStore, "get">,
+): PinStore {
+  return {
+    async read() {
+      const pinned = asPin(await settings.get(PIN_SETTING));
+      if (pinned) return pinned;
+      const raw = await ownSettings.get("composioProject");
+      let earlier: PinnedProject | null = null;
+      try {
+        earlier = raw ? asPin(JSON.parse(raw)) : null;
+      } catch {
+        earlier = null;
+      }
+      if (earlier) await settings.set(PIN_SETTING, earlier);
+      return earlier;
+    },
+    async write(project) {
+      await settings.set(PIN_SETTING, project);
+    },
+  };
+}
+
 export interface PinDeps {
-  store: Pick<SettingsStore, "get" | "set">;
+  pin: PinStore;
+  /** This app's settings, which hold the webhook endpoint. */
+  store: Pick<SettingsStore, "get">;
   apiKey: string;
   /** The CLI session's organization id, which the project headers carry. */
   orgId(): Promise<string | null>;
@@ -32,30 +79,8 @@ export interface PinDeps {
   ): Pick<ComposioClient, "defaultProject" | "webhookSubscriptionExists">;
 }
 
-export async function readPinnedProject(
-  store: Pick<SettingsStore, "get">,
-): Promise<PinnedProject | null> {
-  const raw = await store.get("composioProject");
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Partial<PinnedProject>;
-    return typeof value.orgId === "string" && typeof value.projectId === "string"
-      ? {
-          orgId: value.orgId,
-          projectId: value.projectId,
-          projectName: value.projectName ?? value.projectId,
-        }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function pinProject(
-  store: Pick<SettingsStore, "set">,
-  project: PinnedProject,
-): Promise<PinnedProject> {
-  await store.set("composioProject", JSON.stringify(project));
+export async function pinProject(pin: PinStore, project: PinnedProject): Promise<PinnedProject> {
+  await pin.write(project);
   return project;
 }
 
@@ -64,7 +89,7 @@ export async function pinDefaultProject(deps: PinDeps): Promise<PinnedProject> {
   const fallback = await deps.clientFor(null).defaultProject();
   const orgId = (await deps.orgId()) ?? fallback.orgId;
   if (!orgId) throw new Error("The Composio session names no organization");
-  return pinProject(deps.store, {
+  return pinProject(deps.pin, {
     orgId,
     projectId: fallback.projectId,
     projectName: fallback.projectName,
@@ -88,7 +113,7 @@ async function discoverProject(deps: PinDeps): Promise<PinnedProject> {
     for (const project of await deps.listProjects()) {
       const client = deps.clientFor({ orgId, projectId: project.id });
       if (await client.webhookSubscriptionExists(endpointId)) {
-        return pinProject(deps.store, { orgId, projectId: project.id, projectName: project.name });
+        return pinProject(deps.pin, { orgId, projectId: project.id, projectName: project.name });
       }
     }
   }
@@ -103,16 +128,21 @@ async function discoverProject(deps: PinDeps): Promise<PinnedProject> {
  */
 export async function ensurePinnedProject(deps: PinDeps): Promise<PinnedProject | null> {
   if (!deps.apiKey.startsWith("uak_")) return null;
-  const pinned = await readPinnedProject(deps.store);
+  const pinned = await deps.pin.read();
   const orgId = await deps.orgId();
   if (pinned && (!orgId || pinned.orgId === orgId)) return pinned;
   return discoverProject(deps);
 }
 
 /** The live dependencies: this app's settings, the CLI session and project list, and Composio. */
-export function livePinDeps(db: AppDbContext, apiKey: string): PinDeps & { store: SettingsStore } {
+export function livePinDeps(
+  ctx: { db: AppDbContext; repositories: { settings: AppSettingsRepository } },
+  apiKey: string,
+): PinDeps & { store: SettingsStore } {
+  const store = new SettingsStore(ctx.db);
   return {
-    store: new SettingsStore(db),
+    pin: romePinStore(ctx.repositories.settings, store),
+    store,
     apiKey,
     orgId: readSessionOrgId,
     listProjects: listCliProjects,
@@ -129,10 +159,10 @@ let pinning: Promise<PinnedProject | null> | null = null;
  * CLI unreachable), which callers refuse on; the next call tries again.
  */
 export async function pinnedProjectFor(
-  db: AppDbContext,
+  ctx: { db: AppDbContext; repositories: { settings: AppSettingsRepository } },
   apiKey: string,
 ): Promise<PinnedProject | null> {
-  pinning ??= ensurePinnedProject(livePinDeps(db, apiKey))
+  pinning ??= ensurePinnedProject(livePinDeps(ctx, apiKey))
     .catch(() => null)
     .finally(() => {
       pinning = null;

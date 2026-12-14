@@ -30,7 +30,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug }) => {
-      const client = await loadConnectorClient(deps.appContext.db);
+      const client = await loadConnectorClient(deps.appContext);
       if (!client) {
         return {
           status: "error",

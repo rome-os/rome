@@ -14,7 +14,6 @@ import {
   COMPOSIO_SERVICES,
   type ComposioAccounts,
   composioId,
-  SIGN_IN_TO_COMPOSIO,
 } from "../../connections/composio/index.js";
 import type { ConnectionView } from "./connections.js";
 
@@ -154,18 +153,22 @@ const composioStatus = (status: string): ConnectionStatus =>
     : { state: "broken", reason: "access-refused" };
 
 /** One entry per service Rome offers through Composio, each with Rome's one
- *  account there. Kind and account share the id `composio:<service>`. */
+ *  account there. Kind and account share the id `composio:<service>`. A
+ *  service Rome connects itself shows only while a leftover account remains,
+ *  so the guardian can disconnect it. */
 export function composioKindEntries(composio: ComposioAccounts): KindEntry[] {
-  return COMPOSIO_SERVICES.map((service) => {
+  const entries: KindEntry[] = [];
+  for (const service of COMPOSIO_SERVICES) {
     const id = composioId(service.toolkit);
-    const start: ConnectStart = composio.signedIn
+    const start: ConnectStart = composio.ready
       ? { start: startPath(id) }
-      : { unavailable: SIGN_IN_TO_COMPOSIO };
-    const found = composio.signedIn
+      : { unavailable: composio.reason };
+    const found = composio.ready
       ? composio.accounts.filter((account) => account.toolkit === service.toolkit)
       : [];
     // Rome keeps one account per service; a working one wins over leftovers.
     const account = found.find((a) => a.status.toUpperCase() === "ACTIVE") ?? found[0];
+    if (!service.offered && !account) continue;
     const accounts: AccountEntry[] = account
       ? [
           {
@@ -173,12 +176,14 @@ export function composioKindEntries(composio: ComposioAccounts): KindEntry[] {
             name: null,
             handle: null,
             status: composioStatus(account.status),
-            ...(composioStatus(account.status).state === "broken" ? { reconnect: start } : {}),
+            ...(service.offered && composioStatus(account.status).state === "broken"
+              ? { reconnect: start }
+              : {}),
           },
         ]
       : [];
     const icon = serviceIconUrls(`glyph:${service.glyph}`);
-    return {
+    entries.push({
       kind: id,
       name: service.name,
       icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
@@ -186,6 +191,7 @@ export function composioKindEntries(composio: ComposioAccounts): KindEntry[] {
       status: mostUrgent(accounts),
       connect: accounts.length === 0 ? start : null,
       accounts,
-    };
-  });
+    });
+  }
+  return entries;
 }

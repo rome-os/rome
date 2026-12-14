@@ -2,7 +2,7 @@
 // from the Connector app's `ComposioClient`, which keeps its own copy.
 
 import { Composio } from "@composio/client";
-import type { ComposioApi } from "./index.js";
+import type { ComposioApi, ComposioProject } from "./index.js";
 import {
   AliasConflictError,
   isAliasConflict,
@@ -17,24 +17,42 @@ const BASE_URL = "https://backend.composio.dev";
  * A key the CLI saves for a person (`uak_`) goes on its own header; a
  * project's key (`ak_`) on `x-api-key`. Each is refused on the other's.
  *
- * A person's key reaches every project of their Composio account, and with no
- * project named, Composio's default one. The Connector app may have pinned
- * another project in its own settings, which core cannot read, so this
- * addresses the default project.
+ * A person's key reaches every project of their Composio account, so it names
+ * the project the Connector app pinned; with none named, Composio uses its
+ * default one. A project's key reaches only its own project.
  */
-function authHeaderFor(apiKey: string): Record<string, string> {
-  return apiKey.startsWith("uak_") ? { "x-user-api-key": apiKey } : { "x-api-key": apiKey };
+function headersFor(apiKey: string, project: ComposioProject | null): Record<string, string> {
+  if (!apiKey.startsWith("uak_")) return { "x-api-key": apiKey };
+  return {
+    "x-user-api-key": apiKey,
+    ...(project ? { "x-org-id": project.orgId, "x-project-id": project.projectId } : {}),
+  };
 }
 
-/** Two connects of one service at once share one lookup, so they make one sign-in setup. */
+/** Two connects of one service at once share one lookup, so they make one
+ *  sign-in setup. Keyed by key and project too, so a lookup never answers for
+ *  another one. */
 const ensuring = new Map<string, Promise<string>>();
 
-export function composioRestApi(apiKey: string): ComposioApi {
+export function composioRestApi(apiKey: string, project: ComposioProject | null): ComposioApi {
   const rest = new Composio({
     apiKey: null,
     baseURL: BASE_URL,
-    defaultHeaders: authHeaderFor(apiKey),
+    defaultHeaders: headersFor(apiKey, project),
   });
+
+  type Query = Parameters<typeof rest.connectedAccounts.list>[0];
+  /** Every page of the connected accounts `query` names. */
+  async function allAccounts(query: Query) {
+    const items = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await rest.connectedAccounts.list({ ...query, ...(cursor ? { cursor } : {}) });
+      items.push(...page.items);
+      cursor = page.next_cursor;
+    } while (cursor);
+    return items;
+  }
 
   async function ensureAuthConfig(toolkit: string): Promise<string> {
     const existing = await rest.authConfigs.list({ toolkit_slug: toolkit });
@@ -67,14 +85,11 @@ export function composioRestApi(apiKey: string): ComposioApi {
 
   return {
     async listAccounts(userId) {
-      return (await rest.connectedAccounts.list({ user_ids: [userId] })).items;
+      return allAccounts({ user_ids: [userId] });
     },
     async listByToolkit(userId, toolkit) {
-      const list = await rest.connectedAccounts.list({
-        user_ids: [userId],
-        toolkit_slugs: [toolkit],
-      });
-      return list.items.map((item) => ({
+      const items = await allAccounts({ user_ids: [userId], toolkit_slugs: [toolkit] });
+      return items.map((item) => ({
         id: item.id,
         alias: item.alias ?? null,
         status: item.status,
@@ -102,7 +117,7 @@ export function composioRestApi(apiKey: string): ComposioApi {
       }
     },
     async ensureAuthConfig(toolkit) {
-      const key = toolkit.toLowerCase();
+      const key = `${apiKey}|${project?.projectId ?? ""}|${toolkit.toLowerCase()}`;
       const running = ensuring.get(key);
       if (running) return running;
       const work = ensureAuthConfig(toolkit).finally(() => ensuring.delete(key));

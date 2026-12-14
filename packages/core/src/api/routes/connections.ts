@@ -535,7 +535,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     }
     const id = c.req.param("id");
     if (isComposioId(id)) return disconnectComposioConnection(c, deps, id);
-    const outcome = await disconnectConnection(requireConnectionRegistry(deps), id);
+    const outcome = await disconnectConnection(
+      requireConnectionRegistry(deps),
+      deps.setupManager,
+      id,
+    );
     if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
     return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
+import { SIGN_IN_TO_COMPOSIO } from "../../connections/composio/index.js";
 import type { ConnectionStatus } from "../../connections/status.js";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
 import type { ConnectionView } from "./connections.js";
@@ -162,7 +163,7 @@ describe("composioKindEntries", () => {
     entries.find((entry) => entry.kind === "composio:notion")!;
 
   it("lists each offered service, with no account and no way to connect while signed out", () => {
-    const entries = composioKindEntries({ signedIn: false });
+    const entries = composioKindEntries({ ready: false, reason: SIGN_IN_TO_COMPOSIO });
     expect(entries.map((entry) => entry.kind)).not.toContain("composio:gmail");
     expect(notionOf(entries)).toMatchObject({
       name: "Notion",
@@ -175,14 +176,14 @@ describe("composioKindEntries", () => {
   });
 
   it("offers a service with no account through its start path", () => {
-    const notion = notionOf(composioKindEntries({ signedIn: true, accounts: [] }));
+    const notion = notionOf(composioKindEntries({ ready: true, accounts: [] }));
     expect(notion.connect).toEqual({ start: "/api/connections/composio%3Anotion/start" });
   });
 
   it("shows a connected service's account, and offers no second", () => {
     const notion = notionOf(
       composioKindEntries({
-        signedIn: true,
+        ready: true,
         accounts: [{ id: "ca_1", toolkit: "notion", status: "ACTIVE" }],
       }),
     );
@@ -196,7 +197,7 @@ describe("composioKindEntries", () => {
     for (const status of ["EXPIRED", "INACTIVE", "REVOKED"]) {
       const notion = notionOf(
         composioKindEntries({
-          signedIn: true,
+          ready: true,
           accounts: [{ id: "ca_1", toolkit: "notion", status }],
         }),
       );
@@ -205,5 +206,14 @@ describe("composioKindEntries", () => {
         start: "/api/connections/composio%3Anotion/start",
       });
     }
+  });
+
+  it("lists a leftover account on a service Rome connects itself, with no way to connect again", () => {
+    const gmail = composioKindEntries({
+      ready: true,
+      accounts: [{ id: "ca_1", toolkit: "gmail", status: "EXPIRED" }],
+    }).find((entry) => entry.kind === "composio:gmail")!;
+    expect(gmail).toMatchObject({ status: broken, connect: null });
+    expect(gmail.accounts[0]!.reconnect).toBeUndefined();
   });
 });

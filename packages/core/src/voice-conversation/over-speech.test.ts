@@ -73,6 +73,8 @@ describe("over-speech judge", () => {
     expect(validatePortableOutputSchema(opened[0]?.config.outputSchema)).toEqual([]);
     // An answer to Rome's question takes the turn, however short.
     expect(opened[0]?.config.systemPrompt).toContain("An answer to a question Rome asked");
+    // Rome answers while the agent works too, not only while it speaks.
+    expect(opened[0]?.config.systemPrompt).toContain("working on their request");
     expect(opened[0]?.tools.listTools("subagents")).toEqual([]);
 
     await expect(judge.judge("嗯", ["从前有座山。"], false)).resolves.toBe("backchannel");

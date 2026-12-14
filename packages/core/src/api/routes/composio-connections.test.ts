@@ -27,6 +27,8 @@ function makeApp(api: Partial<ComposioApi>, apiKey: string | null = "ak_test") {
   registry.register(makePasteTalk().descriptor);
   const composio = new ComposioConnections({
     apiKey: async () => apiKey,
+    project: async () => null,
+    orgId: async () => null,
     api: () => api as ComposioApi,
   });
   const deps = { db, connectionRegistry: registry, composio } as ApiDeps;

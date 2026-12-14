@@ -224,6 +224,11 @@ export async function readComposioApiKey(): Promise<string | null> {
   return stringOrNull((await readStoredUserData())?.api_key)?.trim() ?? null;
 }
 
+/** The Composio organization the CLI signed in to, or null when it names none. */
+export async function readComposioOrgId(): Promise<string | null> {
+  return stringOrNull((await readStoredUserData())?.org_id);
+}
+
 function hasStoredApiKey(userData: ComposioUserData | null): boolean {
   return (
     stringOrNull(userData?.api_key) !== null || stringOrNull(process.env.COMPOSIO_API_KEY) !== null
