@@ -5,6 +5,7 @@ import {
   index,
   uniqueIndex,
   real,
+  blob,
   primaryKey,
   type SQLiteColumn,
 } from "drizzle-orm/sqlite-core";
@@ -1086,6 +1087,43 @@ export const usageOutbox = sqliteTable(
   },
   (table) => [uniqueIndex("idx_usage_outbox_event").on(table.type, table.eventId)],
 );
+
+/** Requests fetched from this Rome's relay mailbox that no receiver has
+ *  taken yet (relay/delivery.ts). Each leaves when its receiver answers, or
+ *  when the delivery drops it. */
+export const mailboxRequests = sqliteTable(
+  "mailbox_requests",
+  {
+    /** Fetch order. Requests of one order key are handed over in it. */
+    position: integer("position").primaryKey({ autoIncrement: true }),
+    /** `<mailbox id>:<seq>`, the same on every hand-over. */
+    id: text("id").notNull().unique(),
+    /** `kind:<kind>` or `app:<app id>`. */
+    owner: text("owner").notNull(),
+    /** The segments below the owner's endpoint. */
+    path: text("path", { mode: "json" }).$type<string[]>().notNull(),
+    /** The owner and the path: requests with one key keep their order. */
+    orderKey: text("order_key").notNull(),
+    method: text("method").notNull(),
+    query: text("query").notNull(),
+    headers: text("headers", { mode: "json" }).$type<Record<string, string>>().notNull(),
+    body: blob("body", { mode: "buffer" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+    fetchedAt: integer("fetched_at", { mode: "timestamp_ms" }).notNull(),
+    failures: integer("failures").notNull().default(0),
+    waits: integer("waits").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("idx_mailbox_requests_order").on(table.orderKey, table.position)],
+);
+
+/** How far into each relay mailbox this Rome has kept requests. The fetch loop
+ *  acknowledges up to it, and skips a request at or below it that the relay
+ *  sends again after a lost acknowledgement. */
+export const mailboxCursors = sqliteTable("mailbox_cursors", {
+  mailboxId: text("mailbox_id").primaryKey(),
+  seq: integer("seq").notNull(),
+});
 
 export const webhookInvocations = sqliteTable(
   "webhook_invocations",
