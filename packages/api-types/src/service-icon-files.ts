@@ -14,6 +14,7 @@ export const SERVICE_ICON_FILES: Readonly<
   "brand-feishu": { source: "c60b2233a12e", light: "eeb18e1a51f5", dark: "96871cc6b7a8" },
   "brand-github": { source: "81fe8552fdf9", light: "6c53a9ef23e4", dark: "ae42e00e95d4" },
   "brand-google": { source: "ad5f771f1d5c", light: "43ae0c6029dc", dark: "65d70a0b58e8" },
+  "brand-line": { source: "07ff37065da2", light: "b6cfc1d4e0d2" },
   "brand-linkedin": { source: "c5fd3c4c9a24", light: "acbc86fb8a2c" },
   "brand-microsoft": { source: "6f39d424927a", light: "a7c40b679228", dark: "824b20483964" },
   "brand-shopify": { source: "f3ecf2cc3c31", light: "81f0aa4da173", dark: "376291879e40" },
