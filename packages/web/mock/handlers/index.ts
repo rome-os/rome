@@ -32,7 +32,6 @@ import {
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
-import type { Capability } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import type { SettingsMap } from "@/hooks/use-settings";
 import { CONCIERGE_AGENT_ID } from "@/hooks/use-concierge";
@@ -72,7 +71,13 @@ import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import { platformOf } from "@rome/api-types/platform";
-import { CHAT_RULE_DEFAULTS, chatRuleDefaultsOf, connections } from "./connections-store";
+import {
+  CHAT_RULE_DEFAULTS,
+  chatRuleDefaultsOf,
+  connectionKindHandlers,
+  connections,
+  lockCapabilities,
+} from "./connections-store";
 
 /** The questions of the mock `ask_question` card: one per layout the card takes. */
 const WAITLIST_QUESTIONS: Question[] = [
@@ -2231,7 +2236,7 @@ export const handlers = [
   http.get("/api/agents", () =>
     HttpResponse.json({ agents: mockAgentNames.map((name) => ({ name })) }),
   ),
-  http.get("/api/connections", () => HttpResponse.json(connections)),
+  ...connectionKindHandlers,
   // The iPhone app's battery-and-network capability, as a phone reports it,
   // so a device connect card's page has something to describe.
   http.get("/api/device-connections", () =>
@@ -2356,19 +2361,7 @@ export const handlers = [
     connection.state = null;
     connection.status = null;
     connection.display[grant] = null;
-    // Which capability a grant backs is the registry's to know, and a fixture
-    // cannot reproduce that map without inventing it. What it can say without
-    // inventing anything: every connection here holds exactly one grant, so
-    // losing it locks whatever that connection had unlocked. Capabilities the
-    // service never offered stay `unsupported` rather than being reported as
-    // merely unauthorized. A multi-grant fixture would need the real map.
-    for (const [capability, status] of Object.entries(connection.capabilities)) {
-      if (status.state !== "unlocked") continue;
-      connection.capabilities[capability as Capability] = {
-        state: "needs-auth",
-        missingGrants: [grant],
-      };
-    }
+    lockCapabilities(connection, grant);
     // Core ends the connection of a service that names its accounts, which
     // the services that take an agent are.
     const unconnectedAccount = Boolean(connection.link);

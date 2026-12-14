@@ -2,6 +2,9 @@
 // connection, with its accounts, which the dashboard and the iOS app draw one
 // tile each. The server is packages/core/src/api/routes/connection-kinds.ts.
 // Vocabulary: docs/design/connections.md.
+//
+// Released iOS builds read this shape, so it only ever gains fields: never
+// rename or remove one, or change its type.
 
 /** One setting on the platform that stops some or all of what a connection
  *  does, with where the guardian changes it. */

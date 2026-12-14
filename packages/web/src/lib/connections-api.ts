@@ -180,6 +180,16 @@ export function connectionsRefreshInterval(
   };
 }
 
+/** `GET /api/connections` by kind, as core answers it; the Connections list
+ *  draws one tile per kind. */
+export type {
+  AccountEntry as Account,
+  ConnectStart as Connect,
+  ConnectionStatus as Status,
+  KindEntry as Kind,
+  NeededSetting as Setting,
+} from "@rome/api-types/connection-kinds";
+
 export async function fetchConnections(): Promise<ApiConnection[]> {
   const payload = await fetchJson<{ connections: ApiConnection[] }>("/api/connections", {
     fallback: "Failed to load connections.",
