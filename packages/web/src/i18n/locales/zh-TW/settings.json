@@ -808,8 +808,7 @@
     },
     "feishu": {
       "title": "飛書",
-      "guardianLinked": "你的飛書帳號已繫結為守護者。",
-      "existingApp": "使用已有應用程式"
+      "guardianLinked": "你的飛書帳號已繫結為守護者。"
     }
   },
   "favors": {
