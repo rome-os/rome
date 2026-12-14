@@ -110,7 +110,7 @@ describe("kindCard", () => {
     const card = kindCard(kind, [placeholder, telegram]);
     expect(card?.slots[0]?.connectionId).toBe("conn-1");
     expect(card?.route).toBe("telegram");
-    expect(card?.label).toBe("Telegram");
+    expect(card?.label).toBe("Telegram bot");
     expect(isConnectedCard(card!)).toBe(true);
   });
 
@@ -147,7 +147,7 @@ describe("listedAccountCard", () => {
       conn({ connectionKind: "telegram", id: "conn-2", grants: { bot: "authorized" } }),
     ];
     expect(listedAccountCard({ kind, account: kind.accounts[1]! }, connections)?.label).toBe(
-      "Telegram · @ops_bot",
+      "Telegram bot · @ops_bot",
     );
   });
 });

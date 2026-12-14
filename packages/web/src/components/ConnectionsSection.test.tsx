@@ -240,7 +240,7 @@ describe("ConnectionsSection — tiles", () => {
 describe("ConnectionsSection — one account", () => {
   it("shows only the kind's name on the tile, under Connected while it works", () => {
     renderSection([telegramBot("authorized", "@rome_bot")]);
-    const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
+    const card = within(connectedList()).getByRole("button", { name: "Open Telegram bot" });
     expect(card).toBeTruthy();
     expect(within(tile("telegram")).queryByText(/@rome_bot/)).toBeNull();
     expect(within(tile("telegram")).getAllByRole("button")).toEqual([card]);
@@ -320,7 +320,7 @@ describe("ConnectionsSection — one account", () => {
 
   it("shows no account badge on a tile or in its detail", () => {
     renderSection([telegramBot("authorized", "@rome_bot")]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
     for (const badge of ["Bot", "Personal account", "Official app", "Agent inbox", "Store"]) {
       expect(screen.queryByText(badge)).toBeNull();
     }
@@ -333,10 +333,10 @@ describe("ConnectionsSection — several accounts", () => {
   it("shows only the kind's name and Resolve while one of them needs the guardian", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), second()]);
 
-    const card = within(attentionList()).getByRole("button", { name: "Open Telegram" });
+    const card = within(attentionList()).getByRole("button", { name: "Open Telegram bot" });
     // No account count, and no account on the tile.
     expect(card.textContent).not.toMatch(/\d|rome_bot|ops_bot/);
-    const resolve = within(tile("telegram")).getByRole("button", { name: "Resolve Telegram" });
+    const resolve = within(tile("telegram")).getByRole("button", { name: "Resolve Telegram bot" });
     expect(within(tile("telegram")).getAllByRole("button")).toEqual([card, resolve]);
   });
 
@@ -345,7 +345,7 @@ describe("ConnectionsSection — several accounts", () => {
       telegramBot("authorized", "@rome_bot"),
       telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
     ]);
-    const card = within(connectedList()).getByRole("button", { name: "Open Telegram" });
+    const card = within(connectedList()).getByRole("button", { name: "Open Telegram bot" });
     expect(within(card).queryByText("Working")).toBeNull();
     expect(card.querySelector(".bg-warning")).toBeNull();
   });
@@ -353,13 +353,13 @@ describe("ConnectionsSection — several accounts", () => {
   it("lists each account in the detail, with its status, fix and Disconnect", async () => {
     const onRefresh = rs.fn(async () => null);
     renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
 
-    const pane = screen.getByRole("dialog", { name: "Telegram" });
+    const pane = screen.getByRole("dialog", { name: "Telegram bot" });
     const rows = within(pane).getAllByRole("button", { name: /^Open Rome/ });
     expect(rows).toHaveLength(2);
     expect(within(pane).getByText("@ops_bot")).toBeTruthy();
-    expect(within(pane).getByRole("button", { name: "Reconnect Telegram" })).toBeTruthy();
+    expect(within(pane).getByRole("button", { name: "Reconnect Telegram bot" })).toBeTruthy();
     expect(within(pane).getByRole("button", { name: "Add another account" })).toBeTruthy();
 
     fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
@@ -371,17 +371,17 @@ describe("ConnectionsSection — several accounts", () => {
 
   it("opens one account's own detail from its row", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), second()]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
     fireEvent.click(
       within(screen.getByRole("dialog")).getAllByRole("button", { name: "Open Rome" })[0]!,
     );
-    expect(screen.getByRole("dialog", { name: "Telegram · Rome" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Telegram bot · Rome" })).toBeTruthy();
   });
 
   it("offers no other account where core says none can be added", () => {
     const connections = [telegramBot("authorized", "@rome_bot"), second()];
     renderSection(connections, { kinds: kindsOf(connections, { closed: ["telegram"] }) });
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
     expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
   });
 });

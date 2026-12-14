@@ -205,9 +205,9 @@ describe("TileConnect", () => {
     });
     const { onRefresh } = renderTile("telegram");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
 
-    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram bot" });
     expect(opened).toEqual([]);
     fireEvent.change(within(dialog).getByLabelText("Bot token"), {
       target: { value: "123:abc" },
@@ -216,7 +216,7 @@ describe("TileConnect", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onRefresh).toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram.", expect.anything());
+    expect(toast.success).toHaveBeenCalledWith("Connected to Telegram bot.", expect.anything());
   });
 
   it("shows the fields and links of a form, without its instructions", async () => {
@@ -234,9 +234,9 @@ describe("TileConnect", () => {
     });
     renderTile("telegram");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
 
-    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram bot" });
     expect(within(dialog).getByLabelText("Bot token")).toBeTruthy();
     expect(within(dialog).getByRole("link", { name: "Open @BotFather" })).toBeTruthy();
     for (const prose of [
@@ -414,8 +414,8 @@ describe("TileConnect", () => {
       form: { fields: [{ name: "token", label: "Bot token", secret: true }] },
     });
     const { onFlash } = renderTile("telegram");
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Telegram bot" });
     rs.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 404 }));
 
     fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
@@ -425,7 +425,7 @@ describe("TileConnect", () => {
     expect(onFlash).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("button", { name: "Connect Telegram" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Telegram bot" })).toBeTruthy();
   });
 
   it("drops an answer to a closed dialog, so it cannot end the next Connect", async () => {
@@ -443,15 +443,15 @@ describe("TileConnect", () => {
     });
     renderTile("telegram");
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
-    let dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
+    let dialog = await screen.findByRole("dialog", { name: "Connect Telegram bot" });
     fireEvent.change(within(dialog).getByLabelText("Bot token"), { target: { value: "123:abc" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram" }));
-    dialog = await screen.findByRole("dialog", { name: "Connect Telegram" });
+    fireEvent.click(screen.getByRole("button", { name: "Connect Telegram bot" }));
+    dialog = await screen.findByRole("dialog", { name: "Connect Telegram bot" });
     answerOld(new Response(JSON.stringify({ accepted: true, state: { status: "cancelled" } })));
 
     await new Promise((resolve) => setTimeout(resolve, 50));
