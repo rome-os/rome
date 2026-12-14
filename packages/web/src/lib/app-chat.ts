@@ -4,11 +4,19 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import type { DraftComment } from "@/components/chat/reply/reply-draft";
 import {
   listConciergeChatInCache,
   openAppMainChat,
   refreshTopicChats,
 } from "@/hooks/use-concierge";
+import {
+  currentAuthEpoch,
+  loadChatDraft,
+  loadChatDrafts,
+  saveChatDraft,
+} from "./chat-draft-storage";
+import { randomUUID } from "./random-uuid";
 
 /**
  * App chats: Concierge chats with one app, which opens beside them
@@ -79,27 +87,52 @@ export function appMainChatTarget(
 }
 
 /**
+ * Puts `comment` after the comments in chat `chatId`'s draft, so its composer
+ * opens with it (docs/domains/chats.md#draft). The drafts read as the page
+ * started come first, so the comment joins them rather than replacing them.
+ */
+async function addDraftComment(chatId: string, comment: Omit<DraftComment, "id">) {
+  await loadChatDrafts();
+  const comments = loadChatDraft(chatId)?.comments ?? [];
+  saveChatDraft(
+    chatId,
+    { comments: [...comments, { ...comment, id: randomUUID() }] },
+    currentAuthEpoch(),
+  );
+}
+
+/**
  * Opens app `appId`'s app main chat, which the server makes on its first
  * open, with the app beside it: at `page`, an address of the app's own page,
- * when one is given, as from the app's chat button.
+ * when one is given, as from the app's chat button. A `comment`, as Ask Rome
+ * on the app's page makes, goes into the chat's draft first. Answers whether
+ * the chat opened.
  */
-export function useOpenAppChat(): (appId: string, page?: string) => void {
+export function useOpenAppChat(): (
+  appId: string,
+  page?: string,
+  comment?: Omit<DraftComment, "id">,
+) => Promise<boolean> {
   const { t } = useTranslation("apps");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   return useCallback(
-    (appId: string, page?: string) => {
-      void openAppMainChat(appId).then(
-        (chat) => {
+    (appId: string, page?: string, comment?: Omit<DraftComment, "id">) =>
+      openAppMainChat(appId).then(
+        async (chat) => {
+          if (comment) await addDraftComment(chat.id, comment);
           // Listed before the page opens, so it opens as the app's chat at once.
           listConciergeChatInCache(queryClient, chat);
           void refreshTopicChats(queryClient);
           const target = appMainChatTarget(chat, appId, page);
           navigate(target.to, { state: target.state });
+          return true;
         },
-        () => toast.error(t("appChat.openFailed")),
-      );
-    },
+        () => {
+          toast.error(t("appChat.openFailed"));
+          return false;
+        },
+      ),
     [navigate, queryClient, t],
   );
 }

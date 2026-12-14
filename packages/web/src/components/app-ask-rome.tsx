@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
-import { AskRomePopover, useAskRome } from "@/components/chat/reply/AskRomePopover";
+import { useLocation } from "react-router-dom";
+import {
+  AskRomePopover,
+  type AskRomePick,
+  useAskRome,
+} from "@/components/chat/reply/AskRomePopover";
 import {
   APP_ASK_ROME_ADD,
   APP_ASK_ROME_OFF,
   APP_ASK_ROME_ON,
   APP_ASK_ROME_READY,
+  appComment,
+  appPageOf,
   appQuoteText,
 } from "@/components/chat/reply/app-quote";
 import { rangeText } from "@/components/chat/reply/quote-scope";
+import { useOpenAppChat } from "@/lib/app-chat";
 
 /**
  * The range selected in `root`, an app's shadow root, or null when nothing in
@@ -48,6 +56,16 @@ function appRoot(appId: string): ShadowRoot | null {
   return null;
 }
 
+/** Reads what is selected in app `appId` on this page, as Ask Rome quotes it. */
+function readAppSelection(appId: string): AskRomePick | null {
+  const root = appRoot(appId);
+  const range = root ? appSelectionRange(root) : null;
+  if (!range) return null;
+  const quote = appQuoteText(rangeText(range));
+  if (!quote) return null;
+  return { quotes: [{ messageId: "", author: "guardian" as const, quote }], range };
+}
+
 /**
  * Ask Rome on app `appId`'s page while it shows in a chat's side panel
  * (docs/domains/chats.md#comment). The page is a frame of the panel's app
@@ -73,14 +91,7 @@ export function AppAskRome({ appId }: { appId: string }) {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  const read = useCallback(() => {
-    const root = appRoot(appId);
-    const range = root ? appSelectionRange(root) : null;
-    if (!range) return null;
-    const quote = appQuoteText(rangeText(range));
-    if (!quote) return null;
-    return { quotes: [{ messageId: "", author: "guardian" as const, quote }], range };
-  }, [appId]);
+  const read = useCallback(() => readAppSelection(appId), [appId]);
   const ask = useAskRome(on ? read : null, null);
 
   return (
@@ -92,6 +103,37 @@ export function AppAskRome({ appId }: { appId: string }) {
           window.location.origin,
         )
       }
+    />
+  );
+}
+
+/**
+ * Ask Rome on app `appId`'s own page, where its chat button is
+ * (docs/domains/chats.md#comment). Add opens the app's app main chat, as the
+ * chat button does, with the app beside it at this page and the comment in
+ * the chat's composer. The chat is not sent to: the owner sends it. When the
+ * chat cannot be opened, the card stays with the note.
+ */
+export function AppPageAskRome({ appId, appName }: { appId: string; appName: string }) {
+  const location = useLocation();
+  const openAppChat = useOpenAppChat();
+  const read = useCallback(() => readAppSelection(appId), [appId]);
+  const ask = useAskRome(read, null);
+  return (
+    <AskRomePopover
+      ask={ask}
+      onAdd={(picked, note) => {
+        const page = appPageOf(location);
+        return openAppChat(
+          appId,
+          page,
+          appComment({
+            quote: picked.quotes[0]?.quote ?? "",
+            note,
+            app: { appId, name: appName, page },
+          }),
+        );
+      }}
     />
   );
 }
