@@ -271,6 +271,35 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.kind("google")?.accounts.first { $0.id == store.current("c-old") }?.label == "new@example.com")
     }
 
+    /// Closing the sheet just after a reconnect finished still records the
+    /// account it replaced, read from the setup once before stopping.
+    @Test func closingTheSheetAfterAReconnectStillFollowsTheNewAccount() async {
+        let backend = FakeBackend()
+        let reconnect = "/api/connections/c-old/start"
+        let page = "https://accounts.example.com/authorize?state=s"
+        backend.replies = [
+            "/api/connections": [
+                list(kind("google", "Google", status: broken, accounts: [account("c-old", "old@example.com", broken, reconnect: reconnect)])),
+                list(kind("google", "Google", status: working, accounts: [account("c-new", "new@example.com")])),
+            ],
+            reconnect: [ConnectReply(ok: true, body: .object([
+                "cid": .string("setup-5"),
+                "state": .object(["status": .string("awaiting-redirect"), "url": .string(page)]),
+            ]))],
+            "/api/setups/setup-5": [setup(["status": .string("done"), "grant": .object(["connectionId": .string("c-new"), "ended": .string("c-old")])])],
+        ]
+        let browser = SilentBrowser()
+        let store = ServiceConnectionsStore(backend: backend, browser: browser)
+        store.sleep = { _ in try? await Task.sleep(for: .seconds(60)) }
+        await store.load()
+        store.start(store.kind("google")?.accounts.first?.reconnect, for: "google#c-old")
+        for _ in 0..<200 where browser.opened.isEmpty { await Task.yield() }
+        store.debugSheetClosed()
+        for _ in 0..<200 where store.current("c-old") == "c-old" { await Task.yield() }
+        #expect(store.current("c-old") == "c-new")
+        #expect(store.phases["google#c-old"] == nil)
+    }
+
     /// Disconnect ends the account by its id, a Composio service's too, and
     /// a warning from the instance stays on the page.
     @Test func disconnectsByAccountId() async {

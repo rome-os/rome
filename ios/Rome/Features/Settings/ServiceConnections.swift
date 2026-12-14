@@ -41,6 +41,8 @@ final class ServiceConnectionsStore {
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
+    /// The setup each running connect follows, by page key.
+    @ObservationIgnored private var setups: [String: String] = [:]
     /// Waits between a setup's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
@@ -108,12 +110,14 @@ final class ServiceConnectionsStore {
         guard case .start(let path) = action else { return }
         runs[key]?.cancel()
         onTheWeb.remove(key)
+        afterDisconnect[key] = nil
         phases[key] = .connecting
         runs[key] = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.follow(path)
+            let outcome = await self.follow(path, for: key)
             guard !Task.isCancelled else { return }
             self.runs[key] = nil
+            self.setups[key] = nil
             await self.load()
             // The page reads the account from the list; only a failure or a
             // step on the web stays.
@@ -133,7 +137,7 @@ final class ServiceConnectionsStore {
         case onTheWeb
     }
 
-    private func follow(_ path: String) async -> Outcome {
+    private func follow(_ path: String, for key: String) async -> Outcome {
         defer { browser.close() }
         guard let apiPath = ConnectRunner.apiPath(path) else { return .ended(.failed(String(localized: "This connection cannot start here"))) }
         let returnOrigin = backend.origin.map { JSONValue.string($0.absoluteString) } ?? .null
@@ -146,6 +150,7 @@ final class ServiceConnectionsStore {
         guard let cid = started.body["cid"]?.string else {
             return await followWithoutSetup(started.body)
         }
+        setups[key] = cid
         var step = SetupStep(state: started.body["state"])
         var opened: String?
         for _ in 0..<ConnectTiming.attempts {
@@ -212,7 +217,19 @@ final class ServiceConnectionsStore {
             phases[key] = nil
         }
         runs = [:]
-        Task { await load() }
+        let followed = Array(setups.values)
+        setups = [:]
+        Task {
+            // A reconnect may have finished just before the sheet closed:
+            // read each setup once, so a page on a replaced account follows.
+            for cid in followed {
+                if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(Self.segment(cid))", body: nil), read.ok,
+                   case .done(let newId?, let endedId?) = SetupStep(state: read.body["state"]), newId != endedId {
+                    replaced[endedId] = newId
+                }
+            }
+            await load()
+        }
     }
 
     /// Ends the account's connection, a Composio service's too.
