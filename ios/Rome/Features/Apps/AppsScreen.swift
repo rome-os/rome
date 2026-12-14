@@ -46,7 +46,8 @@ struct AppsScreen: View {
                             .padding(.top, 60)
                     } else {
                         let recent = RecentApps.pick(recentIDs, from: apps)
-                        let actions = AppGrid.Actions(store: workspace.appActions, onAction: run)
+                        // As in the app's sheet: no app menu for a visitor.
+                        let actions = workspace.isVisitor ? nil : AppGrid.Actions(store: workspace.appActions, onAction: run)
                         if recent.isEmpty {
                             AppGrid(title: "My apps", apps: apps, backend: workspace.backend, actions: actions, onOpen: onOpen) { showIdeas = true }
                         } else {

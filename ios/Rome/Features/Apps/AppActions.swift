@@ -234,7 +234,10 @@ final class AppActionsStore {
         case .uninstall, .uninstallAndErase:
             do { try await backend.uninstallApp(id: app.id, purge: action == .uninstallAndErase) } catch { wrote = false }
             let apps = await reloadApps()
-            if !wrote, let apps, !apps.contains(where: { $0.id == app.id }) { wrote = true }
+            // A plain uninstall is done once the list no longer has the app.
+            // An erase is not: the server removes the app before its data,
+            // so only its own answer says the data is gone.
+            if !wrote, action == .uninstall, let apps, !apps.contains(where: { $0.id == app.id }) { wrote = true }
             if wrote { upgrades[app.id] = nil }
         default:
             return false

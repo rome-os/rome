@@ -173,6 +173,16 @@ import Testing
         #expect(store.failure == nil)
     }
 
+    /// The server removes the app before its data: an app gone from the
+    /// list says nothing of a failed erase.
+    @Test func aFailedEraseSaysSoThoughTheAppIsGone() async {
+        let backend = FakeBackend()
+        backend.appWriteError = .server(status: 500, message: nil)
+        let store = store(backend)
+        #expect(!(await store.perform(.uninstallAndErase, on: app())))
+        #expect(store.failure == AppActionsStore.failure(.uninstallAndErase, name: "Habits"))
+    }
+
     @Test func aFailedWriteSaysSoAndKeepsTheUpgrade() async {
         let backend = FakeBackend()
         backend.appList = [app()]
