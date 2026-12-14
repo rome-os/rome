@@ -32,8 +32,10 @@ export interface KindSource {
 
 /** A service Composio connects, as Rome lists it. */
 export interface ComposioServiceSource {
+  /** Composio's name for the service, such as `notion`. */
   toolkit: string;
   name: string;
+  /** The service's mark, as `glyph:<id>` names it to `serviceIconUrls`. */
   glyph: string;
   /** Whether Rome connects a new account of it through Composio; false for a
    *  service Rome connects itself. */
