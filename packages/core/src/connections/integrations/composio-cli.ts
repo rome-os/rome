@@ -218,6 +218,12 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
+/** The key the Composio CLI saved when it signed in, or null when signed out.
+ *  The Connector app reads the same key. */
+export async function readComposioApiKey(): Promise<string | null> {
+  return stringOrNull((await readStoredUserData())?.api_key)?.trim() ?? null;
+}
+
 function hasStoredApiKey(userData: ComposioUserData | null): boolean {
   return (
     stringOrNull(userData?.api_key) !== null || stringOrNull(process.env.COMPOSIO_API_KEY) !== null
