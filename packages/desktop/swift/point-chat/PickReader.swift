@@ -25,6 +25,8 @@ struct WindowHit {
   let pid: pid_t
   let bounds: CGRect
   let title: String?
+  /// The window level; 0 for ordinary app windows.
+  let layer: Int
 }
 
 enum PickReader {
@@ -43,55 +45,73 @@ enum PickReader {
     "AXRadioButton", "AXPopUpButton", "AXTab", "AXRow", "AXListItem",
   ]
 
-  /// The front window under `point` that is not this helper's. The helper's
-  /// own panels cover the screen while picking, so asking Accessibility which
-  /// element is at a point would answer with them.
-  static func window(at point: CGPoint) -> WindowHit? {
+  /// The windows under `point`, front first, leaving out this helper's and
+  /// screen-wide shields. The helper's own panels cover the screen while
+  /// picking, so asking Accessibility which element is at a point would
+  /// answer with them.
+  static func windows(at point: CGPoint) -> [WindowHit] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-      return nil
+      return []
     }
-    for row in rows {
-      guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID else { continue }
-      if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { continue }
+    let displays = displayBounds()
+    return rows.compactMap { row in
+      guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID else { return nil }
+      if let alpha = row[kCGWindowAlpha as String] as? Double, alpha == 0 { return nil }
       guard let raw = row[kCGWindowBounds as String] as? NSDictionary,
         let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point)
-      else { continue }
+      else { return nil }
+      let layer = row[kCGWindowLayer as String] as? Int ?? 0
+      // A clear window above every app over a whole display, such as the one
+      // a screen recording puts up, shows nothing to pick.
+      if layer > 0, displays.contains(where: { bounds.contains($0) }) { return nil }
       // The title needs Screen Recording; without it the list leaves it out.
-      return WindowHit(pid: pid, bounds: bounds, title: row[kCGWindowName as String] as? String)
+      return WindowHit(pid: pid, bounds: bounds, title: row[kCGWindowName as String] as? String, layer: layer)
     }
-    return nil
+  }
+
+  static func displayBounds() -> [CGRect] {
+    var count: UInt32 = 0
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+    return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
   }
 
   /// What is under `point`: the element Accessibility finds there, or the
-  /// whole window when the app answers nothing, such as a game. Without
-  /// `full`, only what the highlight shows is read, which is fast enough to
-  /// follow the pointer.
-  /// `before` gets the app's pid before Accessibility is asked, unless the app is blocked.
+  /// whole window when an ordinary app window answers nothing, such as a
+  /// game. A window above the ordinary level that answers nothing is passed
+  /// over for the one under it, since such windows are often clear overlays.
+  /// Without `full`, only what the highlight shows is read, which is fast
+  /// enough to follow the pointer. `before` gets each app's pid before
+  /// Accessibility is asked, unless the app is blocked.
   static func element(at point: CGPoint, full: Bool, before: (pid_t) -> Void = { _ in }) -> Pick? {
-    guard let hit = window(at: point) else { return nil }
-    let app = NSRunningApplication(processIdentifier: hit.pid)
-    let appName = app?.localizedName ?? ""
-    if BlockedApps.blocked(bundleID: app?.bundleIdentifier) {
-      return Pick(frame: hit.bounds, appName: appName, pid: hit.pid, blocked: true, summary: appName)
+    for hit in windows(at: point) {
+      let app = NSRunningApplication(processIdentifier: hit.pid)
+      let appName = app?.localizedName ?? ""
+      if BlockedApps.blocked(bundleID: app?.bundleIdentifier) {
+        return Pick(frame: hit.bounds, appName: appName, pid: hit.pid, blocked: true, summary: appName)
+      }
+      before(hit.pid)
+      let appElement = AXUIElementCreateApplication(hit.pid)
+      AXUIElementSetMessagingTimeout(appElement, timeout)
+      var found: AXUIElement?
+      var result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &found)
+      if result != .success {
+        // WebKit can fail the first hit on a link and answer the next.
+        usleep(50_000)
+        result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &found)
+      }
+      guard result == .success, let element = found else {
+        if hit.layer != 0 { continue }
+        var fields = ["app": appName]
+        if let title = hit.title, !title.isEmpty { fields["window"] = title }
+        return Pick(fields: fields, frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
+      }
+      return read(target(of: element, within: hit.bounds), appName: appName, pid: hit.pid, full: full)
+        ?? Pick(fields: ["app": appName], frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
     }
-    before(hit.pid)
-    let appElement = AXUIElementCreateApplication(hit.pid)
-    AXUIElementSetMessagingTimeout(appElement, timeout)
-    var found: AXUIElement?
-    var result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &found)
-    if result != .success {
-      // WebKit can fail the first hit on a link and answer the next.
-      usleep(50_000)
-      result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &found)
-    }
-    guard result == .success, let element = found else {
-      var fields = ["app": appName]
-      if let title = hit.title, !title.isEmpty { fields["window"] = title }
-      return Pick(fields: fields, frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
-    }
-    return read(target(of: element, within: hit.bounds), appName: appName, pid: hit.pid, full: full)
-      ?? Pick(fields: ["app": appName], frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
+    return nil
   }
 
   /// A dragged area: its size, with the app and window under its middle when
@@ -100,7 +120,7 @@ enum PickReader {
     var fields = ["area": "\(Int(rect.width.rounded()))x\(Int(rect.height.rounded()))"]
     var appName = ""
     var pid: pid_t = 0
-    if let hit = window(at: CGPoint(x: rect.midX, y: rect.midY)) {
+    if let hit = windows(at: CGPoint(x: rect.midX, y: rect.midY)).first {
       let app = NSRunningApplication(processIdentifier: hit.pid)
       if !BlockedApps.blocked(bundleID: app?.bundleIdentifier) {
         appName = app?.localizedName ?? ""
