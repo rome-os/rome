@@ -38,12 +38,22 @@ enum PickReader {
 
   /// Roles that run inside a line of text, so their text joins it.
   static let inlineRoles: Set<String> = ["AXStaticText", "AXLink", "AXImage"]
-  /// Roles a hit on a piece of text climbs to, so a pick is the link, button
-  /// or paragraph the user sees rather than one styled run of its text.
-  static let blockRoles: Set<String> = [
-    "AXLink", "AXButton", "AXHeading", "AXGroup", "AXCell", "AXMenuItem", "AXCheckBox",
-    "AXRadioButton", "AXPopUpButton", "AXTab", "AXRow", "AXListItem",
+  /// Controls: a pick inside one is the control, and a control counts whatever its size.
+  static let controlRoles: Set<String> = [
+    "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+    "AXMenuItem", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSlider",
+    "AXSwitch", "AXIncrementor", "AXDisclosureTriangle", "AXSecureTextField",
   ]
+  /// Items that stand for one thing in a list, table or outline.
+  static let itemRoles: Set<String> = ["AXHeading", "AXCell", "AXRow", "AXListItem"]
+  /// Where looking up stops: past these a pick would be a whole page or window.
+  static let stopRoles: Set<String> = ["AXWebArea", "AXWindow", "AXApplication", "AXScrollArea", "AXSplitGroup"]
+  /// How far up a hit looks for a control holding it.
+  static let controlDepth = 8
+  /// How far up a hit looks for a meaningful element.
+  static let climbDepth = 12
+  /// A side shorter than this, in points, is too small to pick, unless it is a control.
+  static let smallestSide: CGFloat = 8
 
   /// The windows under `point`, front first, leaving out this helper's and
   /// screen-wide shields. The helper's own panels cover the screen while
@@ -78,9 +88,9 @@ enum PickReader {
     return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
   }
 
-  /// What is under `point`: the element Accessibility finds there, or the
-  /// whole window when an ordinary app window answers nothing, such as a
-  /// game. A window above the ordinary level that answers nothing is passed
+  /// What is under `point`: the meaningful element Accessibility finds there,
+  /// nil for blank space, or the whole window when an ordinary app window
+  /// answers nothing, such as a game. A window above the ordinary level that answers nothing is passed
   /// over for the one under it, since such windows are often clear overlays.
   /// Without `full`, only what the highlight shows is read, which is fast
   /// enough to follow the pointer. `before` gets each app's pid before
@@ -108,8 +118,9 @@ enum PickReader {
         if let title = hit.title, !title.isEmpty { fields["window"] = title }
         return Pick(fields: fields, frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
       }
-      return read(target(of: element, within: hit.bounds), appName: appName, pid: hit.pid, full: full)
-        ?? Pick(fields: ["app": appName], frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
+      // Blank space: nothing there means anything, so nothing is picked.
+      guard let picked = target(of: element, within: hit.bounds) else { return nil }
+      return read(picked, appName: appName, pid: hit.pid, full: full)
     }
     return nil
   }
@@ -181,14 +192,65 @@ enum PickReader {
       || string(element, kAXRoleAttribute) == "AXSecureTextField"
   }
 
-  /// The element a hit means: a run of text climbs to the link, button or
-  /// paragraph holding it, while that is no taller than half the window.
-  static func target(of element: AXUIElement, within window: CGRect) -> AXUIElement {
-    guard string(element, kAXRoleAttribute) == "AXStaticText",
-      let up = parent(element), let role = string(up, kAXRoleAttribute), blockRoles.contains(role),
-      let rect = frame(up), rect.height <= window.height / 2
-    else { return element }
-    return up
+  /// Whether `text` says something: more than spaces and punctuation.
+  static func says(_ text: String?) -> Bool {
+    text?.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) } ?? false
+  }
+
+  /// Whether `element` means something by itself: a control of any size; else,
+  /// at least `smallestSide` on each side, a run of text, a named image, a list
+  /// item, row, cell or heading, or an element with its own name or value, or
+  /// a block whose own children are text. A container with none of these is
+  /// layout, as browsers report every `div`.
+  static func meaningful(_ element: AXUIElement) -> Bool {
+    let role = string(element, kAXRoleAttribute) ?? ""
+    guard let rect = frame(element) else { return false }
+    if controlRoles.contains(role) { return true }
+    if min(rect.width, rect.height) < smallestSide { return false }
+    switch role {
+    case "AXStaticText": return says(string(element, kAXValueAttribute))
+    case "AXImage": return says(string(element, kAXTitleAttribute) ?? string(element, kAXDescriptionAttribute))
+    default: break
+    }
+    if itemRoles.contains(role) { return true }
+    if says(string(element, kAXTitleAttribute) ?? string(element, kAXDescriptionAttribute)) { return true }
+    if says(string(element, kAXValueAttribute)) { return true }
+    return children(element).prefix(30).contains {
+      string($0, kAXRoleAttribute) == "AXStaticText" && says(string($0, kAXValueAttribute))
+    }
+  }
+
+  /// The element a hit means, or nil for blank space. A hit inside a control
+  /// is the control. A run of text is its block. Anything else climbs to the
+  /// nearest meaningful element, no larger than half the window and never
+  /// past a page, scroll area or window. These follow what DevTools and
+  /// Playwright drop from the accessibility tree: unnamed generic containers
+  /// and the parts inside a control.
+  static func target(of element: AXUIElement, within window: CGRect) -> AXUIElement? {
+    let limit = window.width * window.height / 2
+    let fits = { (node: AXUIElement) -> Bool in
+      guard let rect = frame(node) else { return false }
+      return rect.width * rect.height <= limit
+    }
+    var node = element
+    for _ in 0..<controlDepth {
+      if controlRoles.contains(string(node, kAXRoleAttribute) ?? "") { return node }
+      guard let up = parent(node), !stopRoles.contains(string(up, kAXRoleAttribute) ?? "") else { break }
+      node = up
+    }
+    node = element
+    if string(element, kAXRoleAttribute) == "AXStaticText", let up = parent(element),
+      !stopRoles.contains(string(up, kAXRoleAttribute) ?? ""), fits(up)
+    {
+      node = up
+    }
+    for _ in 0..<climbDepth {
+      if stopRoles.contains(string(node, kAXRoleAttribute) ?? "") || !fits(node) { return nil }
+      if meaningful(node) { return node }
+      guard let up = parent(node) else { return nil }
+      node = up
+    }
+    return nil
   }
 
   static func read(_ element: AXUIElement, appName: String, pid: pid_t, full: Bool) -> Pick? {

@@ -169,7 +169,7 @@ final class PickMode {
         // Chromium builds its tree once asked, so the first hit may have
         // found only the page's frame. Ask again while the pointer rests.
         if changed {
-          for delay in [0.25, 0.8, 1.6] {
+          for delay in [0.25, 0.8, 1.6, 3.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.moved() }
           }
         }

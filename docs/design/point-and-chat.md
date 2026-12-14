@@ -6,7 +6,7 @@
 
 ## Concepts
 
-**What can the user pick?** A **pick** is one element of another app, found through Accessibility at the point the user clicks, or one **area** the user drags over. A run of text climbs to the link, button or paragraph that holds it, so the pick is what the user sees as one thing. An app that answers nothing, such as a game, gives its whole window.
+**What can the user pick?** A **pick** is one meaningful element of another app, found through Accessibility at the point the user clicks, or one **area** the user drags over. A **meaningful element** is a control of any size, or, at least 8 points on each side, a run of text, a named image, a heading, list item, row or cell, an element with its own name or value, or a block whose own children are text. A click inside a control picks the control, looking up to 8 levels. A run of text picks its block. Any other hit climbs to the nearest meaningful element. Climbing stops at half the window's area, and at a web page, scroll area or window. Blank space, where it finds nothing, picks nothing. An app that answers nothing, such as a game, gives its whole window.
 
 **What does the message carry?** The user's text comes first, so the chat list and notifications show it. Then comes the **pick block**, a fenced block in the `element_pick` language, and then the **pick picture**, a PNG of the pick and eight points around it, attached as `pick.png`.
 
@@ -48,6 +48,7 @@
 
 ### Chosen
 
+- **Layout is not a pick.** Browsers report every `div` as a group, so a hit on blank space inside a card lands on wrappers without a name or text. As DevTools and Playwright leave unnamed generic nodes and the parts inside a control out of the accessibility tree, the pick skips them.
 - **Its own key, apart from the quick start key.** Pointing is one press, not a press and then a choice in the box.
 - **The pick rides in the message text, not in a new kind of message part.** Core, the API and every chat client stay as they are, and any client that does not know the block shows it as a code block.
 - **The picture is taken whenever Screen Recording is allowed.** The user sees the outline of what goes, and the picture is limited to it.
@@ -60,5 +61,6 @@
 ### Accepted limits
 
 - **Point and Chat works on macOS only.** Windows and Linux have no Rome desktop app.
-- **The first read of a Chromium or Electron app can find only the page's frame.** The helper reads again while the pointer rests, after the app builds its tree.
+- **The first read of a Chromium or Electron app can find only the page's frame.** The helper reads again while the pointer rests, up to three seconds, after the app builds its tree.
+- **Content without text, such as a canvas, has no element to pick.** The user drags an area over it instead.
 - **An area's picture can show password fields.** Only an element's own password fields and those inside it are known and blacked out.
