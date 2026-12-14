@@ -352,8 +352,10 @@ final class PickMode {
     bottomLeft(rect).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
   }
 
-  /// Shows the drag area, or the hovered element, on every display's panel.
-  /// A new hover moves the outline there; a drag follows the pointer at once.
+  /// Shows the drag area with its size, or the hovered element, on every
+  /// display's panel. An element is outlined without a caption, unless Rome
+  /// may not pick it, which the caption says. A new hover moves the outline
+  /// there; a drag follows the pointer at once.
   private func redraw(animated: Bool) {
     let shown: (rect: CGRect, color: NSColor, text: String)?
     if let area = dragRect {
@@ -363,7 +365,7 @@ final class PickMode {
       shown =
         pick.blocked
         ? (pick.frame, NSColor.systemGray, cantPick.replacingOccurrences(of: "{app}", with: pick.appName))
-        : (pick.frame, romeOrange, pick.summary)
+        : (pick.frame, romeOrange, "")
     } else {
       shown = nil
     }
