@@ -106,6 +106,10 @@ If `app.yaml` declares `web`, open `/apps/<appId>` and verify:
 - loading, empty, error, and content states are represented where applicable
 - the UI still looks coherent after a page refresh
 
+In the normal state, flag notes that justify implementation choices or describe
+hypothetical failures without helping the user decide what to do. Keep required
+disclosures and warnings the user needs before acting.
+
 For apps with persisted user data, create or use a safe test record, refresh,
 and confirm the state still appears.
 
