@@ -1,9 +1,21 @@
 // @rstest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
-import { AppAskRome } from "@/components/app-ask-rome";
+import { AppAskRome, AppPageAskRome } from "@/components/app-ask-rome";
+import { IDBFactory } from "fake-indexeddb";
+import {
+  currentAuthEpoch,
+  forgetChatDraftsForTests,
+  loadChatDraft,
+  loadChatDrafts,
+  resetChatDraftsForTests,
+  saveChatDraft,
+  settleChatDraftWritesForTests,
+} from "@/lib/chat-draft-storage";
 import { AppWidget } from "@/pages/free/AppWidget";
 import {
   createWorkspaceEventBus,
@@ -114,42 +126,42 @@ describe("a quote from an app's page", () => {
   });
 });
 
+/** An app mounted in a shadow root, as the app host mounts it. */
+function App({ children }: { children?: ReactNode }) {
+  return (
+    <>
+      <div
+        data-app-id="mirror"
+        ref={(host) => {
+          if (!host || host.shadowRoot) return;
+          host.attachShadow({ mode: "open" }).innerHTML =
+            "<div><h2>Chats</h2><p>12 this week</p></div>";
+        }}
+      />
+      {children}
+    </>
+  );
+}
+
+/** Selects the app's text: jsdom keeps no selection in a shadow tree, so the composed range stands in. */
+function selectApp() {
+  const root = document.querySelector("[data-app-id]")!.shadowRoot!;
+  const [heading, line] = root.querySelectorAll("h2, p");
+  const composed = new StaticRange({
+    startContainer: heading!.firstChild!,
+    startOffset: 0,
+    endContainer: line!.firstChild!,
+    endOffset: 2,
+  });
+  rs.spyOn(document, "getSelection").mockReturnValue({
+    rangeCount: 1,
+    getComposedRanges: () => [composed],
+    removeAllRanges: () => {},
+  } as unknown as Selection);
+  fireEvent.pointerUp(document);
+}
+
 describe("Ask Rome on an app's page in the side panel", () => {
-  /** An app mounted in a shadow root, as the app host mounts it. */
-  function App({ children }: { children?: ReactNode }) {
-    return (
-      <>
-        <div
-          data-app-id="mirror"
-          ref={(host) => {
-            if (!host || host.shadowRoot) return;
-            host.attachShadow({ mode: "open" }).innerHTML =
-              "<div><h2>Chats</h2><p>12 this week</p></div>";
-          }}
-        />
-        {children}
-      </>
-    );
-  }
-
-  /** Selects the app's text: jsdom keeps no selection in a shadow tree, so the composed range stands in. */
-  function selectApp() {
-    const root = document.querySelector("[data-app-id]")!.shadowRoot!;
-    const [heading, line] = root.querySelectorAll("h2, p");
-    const composed = new StaticRange({
-      startContainer: heading!.firstChild!,
-      startOffset: 0,
-      endContainer: line!.firstChild!,
-      endOffset: 2,
-    });
-    rs.spyOn(document, "getSelection").mockReturnValue({
-      rangeCount: 1,
-      getComposedRanges: () => [composed],
-      removeAllRanges: () => {},
-    } as unknown as Selection);
-    fireEvent.pointerUp(document);
-  }
-
   /** The page in a frame: its parent is the frame's host window. */
   function inFrame() {
     const host = document.createElement("iframe");
@@ -296,5 +308,178 @@ describe("Ask Rome on an app's page in the side panel", () => {
       }),
     );
     expect(answered).not.toHaveBeenCalledWith({ type: APP_ASK_ROME_ON }, expect.anything());
+  });
+});
+
+describe("Ask Rome on an app's own page", () => {
+  const chat = {
+    id: "concierge-app-1",
+    name: "Mirror",
+    main: false,
+    appId: "mirror",
+    appMain: true,
+    unread: 0,
+  };
+
+  beforeEach(async () => {
+    await resetChatDraftsForTests();
+  });
+
+  function LocationProbe() {
+    const location = useLocation();
+    return (
+      <div data-testid="location">
+        {JSON.stringify({ pathname: location.pathname, state: location.state })}
+      </div>
+    );
+  }
+
+  /** The app's own page at `/apps/mirror/weekly?week=48`, and what the chat button's open posts. */
+  function renderPage(open: () => Response) {
+    const posted: unknown[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (String(input) === "/api/concierge/chats" && init?.method === "POST") {
+        posted.push(JSON.parse(String(init.body)));
+        return open();
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/apps/mirror/weekly?week=48"]}>
+          <App>
+            <AppPageAskRome appId="mirror" appName="Mirror" />
+          </App>
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return posted;
+  }
+
+  async function addNote(text: string) {
+    selectApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Ask Rome" }));
+    const note = document.querySelector("[data-ask-rome] textarea") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: text } });
+    fireEvent.keyDown(note, { key: "Enter" });
+  }
+
+  it("opens the app main chat beside the app at this page, with the comment in its draft", async () => {
+    const posted = renderPage(() => Response.json(chat));
+
+    await addNote(" why so few? ");
+
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("location").textContent!)).toEqual({
+        pathname: "/chat/concierge-app-1",
+        state: {
+          widgets: [{ type: "app", appId: "mirror", route: "weekly", params: { week: "48" } }],
+        },
+      }),
+    );
+    expect(posted).toEqual([{ appId: "mirror", main: true }]);
+    // Put in the composer, not sent: the owner sends it.
+    expect(loadChatDraft("concierge-app-1")?.comments).toEqual([
+      {
+        id: expect.any(String),
+        quotes: [{ messageId: "", author: "guardian", quote: "Chats\n12" }],
+        note: "why so few?",
+        app: { appId: "mirror", name: "Mirror", page: "/apps/mirror/weekly?week=48" },
+      },
+    ]);
+    expect(document.querySelector("[data-ask-rome]")).toBeNull();
+  });
+
+  it("joins the comments the chat's draft already holds", async () => {
+    saveChatDraft(
+      "concierge-app-1",
+      {
+        comments: [
+          { id: "old", note: "", quotes: [{ messageId: "m1", author: "agent", quote: "Hi" }] },
+        ],
+      },
+      currentAuthEpoch(),
+    );
+    renderPage(() => Response.json(chat));
+
+    await addNote("");
+
+    await waitFor(() => expect(loadChatDraft("concierge-app-1")?.comments).toHaveLength(2));
+    expect(loadChatDraft("concierge-app-1")?.comments[0]?.id).toBe("old");
+  });
+
+  it("waits for the stored drafts on a first read slower than a second, and keeps their comments", async () => {
+    const factory = new IDBFactory();
+    rs.stubGlobal("indexedDB", factory);
+    try {
+      await resetChatDraftsForTests();
+      await loadChatDrafts();
+      const old = {
+        id: "old",
+        note: "",
+        quotes: [{ messageId: "m1", author: "agent" as const, quote: "Hi" }],
+      };
+      saveChatDraft("concierge-app-1", { comments: [old] }, currentAuthEpoch());
+      await settleChatDraftWritesForTests();
+      // A new page whose first read of the drafts outlasts its one-second wait.
+      forgetChatDraftsForTests();
+      rs.stubGlobal("indexedDB", {
+        open: (name: string, version?: number) => {
+          const slow = {} as { result?: IDBDatabase; onsuccess?: () => void; onerror?: () => void };
+          setTimeout(() => {
+            const req = factory.open(name, version);
+            req.onsuccess = () => {
+              slow.result = req.result;
+              slow.onsuccess?.();
+            };
+            req.onerror = () => slow.onerror?.();
+          }, 2_500);
+          return slow;
+        },
+      });
+      await loadChatDrafts();
+      expect(loadChatDraft("concierge-app-1")).toBeNull();
+      renderPage(() => Response.json(chat));
+
+      await addNote("why so few?");
+
+      await waitFor(
+        () =>
+          expect(JSON.parse(screen.getByTestId("location").textContent!).pathname).toBe(
+            "/chat/concierge-app-1",
+          ),
+        { timeout: 4_000 },
+      );
+      // Once the read lands, it must not put back a draft without the new comment.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1_500)));
+      expect(loadChatDraft("concierge-app-1")?.comments.map((c) => c.id ?? "")).toEqual([
+        "old",
+        expect.any(String),
+      ]);
+      expect(loadChatDraft("concierge-app-1")?.comments[1]?.note).toBe("why so few?");
+    } finally {
+      rs.unstubAllGlobals();
+      await resetChatDraftsForTests();
+    }
+  }, 10_000);
+
+  it("keeps the card and its note when the chat cannot be opened", async () => {
+    renderPage(() => Response.json({ error: "down" }, { status: 503 }));
+
+    await addNote("why so few?");
+
+    const add = document.querySelector<HTMLButtonElement>("[data-ask-rome] button[type=submit]")!;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    expect((document.querySelector("[data-ask-rome] textarea") as HTMLTextAreaElement).value).toBe(
+      "why so few?",
+    );
+    expect(JSON.parse(screen.getByTestId("location").textContent!).pathname).toBe(
+      "/apps/mirror/weekly",
+    );
+    expect(loadChatDraft("concierge-app-1")).toBeNull();
   });
 });

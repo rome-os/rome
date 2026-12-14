@@ -109,7 +109,9 @@ export function useAskRome(
 /**
  * The Ask Rome button above a resting selection, and the card it opens with
  * the quotes and a note field. Add, or Enter, hands the note to `onAdd`.
- * `refusal` says why the comment cannot be added, in place of Add.
+ * `refusal` says why the comment cannot be added, in place of Add. An `onAdd`
+ * that answers a promise keeps the card, with Add off, until it settles, and
+ * keeps it with the note when it answers false.
  */
 export function AskRomePopover({
   ask,
@@ -118,17 +120,28 @@ export function AskRomePopover({
 }: {
   ask: AskRome;
   refusal?: string | null;
-  onAdd: (picked: AskRomePick, note: string) => void;
+  onAdd: (picked: AskRomePick, note: string) => void | Promise<boolean>;
 }) {
   const { t } = useTranslation("chat");
   const coarsePointer = useCoarsePointer();
+  const [adding, setAdding] = useState(false);
   const { picked, writing, setWriting, note, setNote, close, anchor } = ask;
   if (!picked) return null;
-  const add = () => {
-    if (refusal) return;
-    onAdd(picked, note.trim());
+  const added = () => {
     window.getSelection()?.removeAllRanges();
     close();
+  };
+  const add = () => {
+    if (refusal || adding) return;
+    const done = onAdd(picked, note.trim());
+    if (!done) return added();
+    setAdding(true);
+    void done
+      .catch(() => false)
+      .then((ok) => {
+        setAdding(false);
+        if (ok) added();
+      });
   };
 
   return (
@@ -183,7 +196,7 @@ export function AskRomePopover({
                   {refusal}
                 </span>
               ) : null}
-              <Button type="submit" size="sm" disabled={!!refusal}>
+              <Button type="submit" size="sm" disabled={!!refusal || adding}>
                 {t("comment.add")}
               </Button>
             </div>

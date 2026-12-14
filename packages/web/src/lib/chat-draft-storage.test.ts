@@ -3,6 +3,7 @@ import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import {
+  chatDraftsRead,
   clearAllChatDrafts,
   clearChatDraft,
   clearSentChatDraft,
@@ -39,6 +40,37 @@ afterEach(() => {
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
 });
+
+/** `factory`, answering each open only after `ms`. */
+function slowIndexedDB(factory: IDBFactory, ms: number): IDBFactory {
+  return {
+    open: (name: string, version?: number) => {
+      const slow = {} as {
+        result?: IDBDatabase;
+        error?: DOMException | null;
+        onupgradeneeded?: () => void;
+        onsuccess?: () => void;
+        onerror?: () => void;
+      };
+      setTimeout(() => {
+        const req = factory.open(name, version);
+        req.onupgradeneeded = () => {
+          slow.result = req.result;
+          slow.onupgradeneeded?.();
+        };
+        req.onsuccess = () => {
+          slow.result = req.result;
+          slow.onsuccess?.();
+        };
+        req.onerror = () => {
+          slow.error = req.error;
+          slow.onerror?.();
+        };
+      }, ms);
+      return slow;
+    },
+  } as unknown as IDBFactory;
+}
 
 function save(key: string, patch: Parameters<typeof saveChatDraft>[1]) {
   saveChatDraft(key, patch, currentAuthEpoch());
@@ -376,6 +408,35 @@ describe("the store's limits", () => {
     await loadChatDrafts();
 
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("tells a change built on a draft once a first read slower than a second finishes", async () => {
+    save("chat-a", { comments: [comment] });
+    await settleChatDraftWritesForTests();
+    rs.stubGlobal("indexedDB", slowIndexedDB(indexedDB, 1_500));
+    forgetChatDraftsForTests();
+
+    // The page starts after a second without the drafts, and the read goes on.
+    await loadChatDrafts();
+    expect(loadChatDraft("chat-a")).toBeNull();
+
+    expect(await chatDraftsRead()).toBe(true);
+    expect(loadChatDraft("chat-a")?.comments).toEqual([comment]);
+  });
+
+  it("tells a change built on a draft that the drafts are not read when IndexedDB does not answer", async () => {
+    rs.useFakeTimers();
+    try {
+      rs.stubGlobal("indexedDB", { open: () => ({}) });
+      forgetChatDraftsForTests();
+
+      const read = chatDraftsRead();
+      await rs.advanceTimersByTimeAsync(10_000);
+
+      expect(await read).toBe(false);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("keeps the old records when moving them into IndexedDB fails", async () => {
