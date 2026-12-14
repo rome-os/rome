@@ -28,6 +28,7 @@ const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }
 const ORDER = [
   "telegram",
   "telegram_user",
+  "line",
   "whatsapp",
   "linkedin",
   "discord_app",

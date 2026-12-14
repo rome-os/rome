@@ -77,6 +77,7 @@ import {
   chatRuleDefaultsOf,
   connectionKindHandlers,
   connections,
+  lockCapabilities,
 } from "./connections-store";
 
 /** The questions of the mock `ask_question` card: one per layout the card takes. */
@@ -2361,19 +2362,7 @@ export const handlers = [
     connection.state = null;
     connection.status = null;
     connection.display[grant] = null;
-    // Which capability a grant backs is the registry's to know, and a fixture
-    // cannot reproduce that map without inventing it. What it can say without
-    // inventing anything: every connection here holds exactly one grant, so
-    // losing it locks whatever that connection had unlocked. Capabilities the
-    // service never offered stay `unsupported` rather than being reported as
-    // merely unauthorized. A multi-grant fixture would need the real map.
-    for (const [capability, status] of Object.entries(connection.capabilities)) {
-      if (status.state !== "unlocked") continue;
-      connection.capabilities[capability as Capability] = {
-        state: "needs-auth",
-        missingGrants: [grant],
-      };
-    }
+    lockCapabilities(connection, grant);
     // Core ends the connection of a service that names its accounts, which
     // the services that take an agent are.
     const unconnectedAccount = Boolean(connection.link);
