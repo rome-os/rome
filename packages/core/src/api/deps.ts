@@ -16,6 +16,7 @@ import type { ActionLoader } from "../apps/actions/loader.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { AppConnectionAccessRepository } from "../connections/app-connection-access.js";
 import type { GithubAppInstall } from "../connections/github-app/install.js";
+import type { ComposioConnections } from "../connections/composio/index.js";
 import type { Person } from "../identity/identity.js";
 import type {
   Channels,
@@ -337,6 +338,8 @@ export interface ApiDeps {
   /** Where to install Rome's GitHub App and how many installations the
    *  `github_app` connection reaches, shown on its view. */
   githubAppInstall?: (connected: boolean) => Promise<GithubAppInstall>;
+  /** The services Composio connects for Rome, listed beside Rome's own kinds. */
+  composio?: ComposioConnections;
 }
 
 export interface ApiHandle {
