@@ -51,6 +51,7 @@ async function setup(
   // Never said anything.
   await webchatRepo.createSession("empty", "Empty");
   const selected: Array<[string, string | null]> = [];
+  const forgot: string[] = [];
   const settings = options.settings ?? new Map<string, unknown>();
   // The plain chat last ran Opus.
   const lastModel = options.lastModel ?? {
@@ -67,6 +68,9 @@ async function setup(
     lastModel: async (chatId) => lastModel[chatId] ?? null,
     agentTier: () => options.tier,
     romeModel: (chat) => options.romeModel?.[chat.id] ?? null,
+    forgetModel: async (chatId) => {
+      forgot.push(chatId);
+    },
     settings: {
       get: async (key: string) => (settings.get(key) ?? null) as never,
       set: async (key: string, value: unknown) => {
@@ -89,7 +93,7 @@ async function setup(
     const chat = await webchatRepo.getSession(id);
     return { selection: chat?.largeModelSelection, by: chat?.largeModelSelectionBy };
   };
-  return { providers, row, selected, webchatRepo, settings };
+  return { providers, row, selected, forgot, webchatRepo, settings };
 }
 
 describe("which provider a chat that follows the default runs on", () => {
@@ -553,31 +557,24 @@ describe("a pinned chat always reports it is pinned", () => {
     expect(selected.at(-1)).toEqual(["fast", "openai/gpt-6-luna"]);
   });
 
-  it("Back to default puts an owner's pick on its agent's tier, even on the default provider", async () => {
-    const { providers, row, selected, webchatRepo } = await setup({
+  it("Back to default turns an owner's pick to Auto and forgets its session's pin, even on the default provider", async () => {
+    const { providers, row, selected, forgot, webchatRepo } = await setup({
       currentDefault: "anthropic",
-      tier: "large",
     });
     await webchatRepo.updateSessionLargeModelSelection(
       "picked",
       "anthropic/claude-sonnet-5-5",
       "owner",
     );
-    // Stored as Rome's exact choice, so the live session runs Opus next: Auto
-    // would keep its pin on the Sonnet it last ran, on the same provider.
-    expect(await providers.follow("picked")).toBe("anthropic/claude-opus-5-5[1m]");
-    expect(await row("picked")).toEqual({ selection: "anthropic/claude-opus-5-5[1m]", by: "auto" });
-    expect(selected.at(-1)).toEqual(["picked", "anthropic/claude-opus-5-5[1m]"]);
-    expect(
-      pinnedModelOf({
-        largeModelSelection: "anthropic/claude-opus-5-5[1m]",
-        largeModelSelectionBy: "auto",
-      }),
-    ).toBeNull();
+    expect(await providers.follow("picked")).toBeNull();
+    expect(await row("picked")).toEqual({ selection: null, by: null });
+    expect(selected.at(-1)).toEqual(["picked", null]);
+    // The pin on Sonnet would keep Auto there on the same provider.
+    expect(forgot).toEqual(["picked"]);
   });
 
   it("Back to default treats a model stored with no record of who chose it as its owner's", async () => {
-    const { providers, row, webchatRepo } = await setup({ currentDefault: "openai" });
+    const { providers, row, forgot, webchatRepo } = await setup({ currentDefault: "anthropic" });
     await webchatRepo.createSession(
       "legacy",
       "Legacy",
@@ -593,12 +590,13 @@ describe("a pinned chat always reports it is pinned", () => {
       null,
     );
     expect(await row("legacy")).toEqual({ selection: "anthropic/claude-sonnet-5-5", by: null });
-    expect(await providers.follow("legacy")).toBe("openai/gpt-6-luna");
-    expect(await row("legacy")).toEqual({ selection: "openai/gpt-6-luna", by: "auto" });
+    expect(await providers.follow("legacy")).toBeNull();
+    expect(await row("legacy")).toEqual({ selection: null, by: null });
+    expect(forgot).toEqual(["legacy"]);
   });
 
   it("Back to default puts a chat Rome picks a model for on that model, owner's pick or kept", async () => {
-    const { providers, row, selected, webchatRepo } = await setup({
+    const { providers, row, selected, forgot, webchatRepo } = await setup({
       currentDefault: "anthropic",
       romeModel: {
         picked: "anthropic/claude-opus-5-5[1m]",
@@ -617,6 +615,8 @@ describe("a pinned chat always reports it is pinned", () => {
     await providers.keep("fast", "anthropic");
     expect(await providers.follow("fast")).toBe("anthropic/claude-opus-5-5[1m]");
     expect(await row("fast")).toEqual({ selection: "anthropic/claude-opus-5-5[1m]", by: "auto" });
+    // An exact model needs no forgotten pin.
+    expect(forgot).toEqual([]);
   });
 
   it("Back to default does nothing for a chat that follows the default", async () => {
@@ -671,7 +671,6 @@ it("clears an unknown choice on explicit Back to default, without guessing its o
   });
   await webchatRepo.updateSessionLargeModelSelection("plain", "unknown-old-choice", "owner");
   await providers.follow("plain");
-  // The default's model of the chat's agent's tier, not a guess at the old target.
-  expect(await row("plain")).toEqual({ selection: "anthropic/claude-sonnet-5-5", by: "auto" });
+  expect(await row("plain")).toEqual({ selection: null, by: null });
   expect(providers.heldProvider("webchat:plain")).toBeUndefined();
 });

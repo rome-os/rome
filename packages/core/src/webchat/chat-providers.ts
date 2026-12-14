@@ -130,6 +130,11 @@ export interface ChatProvidersDeps {
   /** The tier the chat's agent asks for, when it names one. */
   agentTier?: (agentName: string | null) => ModelTier | undefined;
   /**
+   * Forgets the session model pin of the chat's session, live or stored, so
+   * its next turn resolves its model as a new chat's would.
+   */
+  forgetModel?: (chatId: string, agentName: string | null) => Promise<void>;
+  /**
    * The model Rome picks for a chat of its kind on the default now, such as a
    * Concierge chat's strong model. Null when the chat runs by its agent's tier.
    */
@@ -157,8 +162,9 @@ export interface ChatProviders {
    * next run, on the model a chat that never left the default runs. A chat
    * Rome picks a model for takes that one. A kept chat runs the default at the
    * strength it runs now, since Rome chose that strength. An owner's pick
-   * takes its agent's tier on the default, as Rome's choice. Returns the model
-   * it stores, or null when it stores none or already followed the default.
+   * turns to Auto and its session forgets the model it ran, so it runs its
+   * agent's tier on the default. Returns the model it stores, or null when it
+   * stores none or already followed the default.
    */
   follow(chatId: string): Promise<ModelSelectionId | null>;
   /**
@@ -192,16 +198,6 @@ export function selectionOfModel(model: string, providerId?: string): ModelSelec
 }
 
 export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
-  /** The model of the chat's agent's tier on `provider`, at its strength. */
-  const ofTier = (agentName: string | null, provider: AccountedProviderId): ModelSelectionId => {
-    const tier = deps.agentTier?.(agentName);
-    return selectionOfStrength(
-      provider,
-      tier === "large" ? "strong" : "fast",
-      deps.accounts.read().openai?.account,
-    );
-  };
-
   /**
    * The model a chat is kept on, on `provider`: its stored model, else the one
    * its session last ran, else its agent's tier, each at the same strength.
@@ -229,7 +225,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
       if (MODEL_SELECTIONS[ran].providerId === provider) return ran;
       return selectionOfStrength(provider, strengthOfSelection(ran, codexAccount), codexAccount);
     }
-    return ofTier(agentName, provider);
+    const tier = deps.agentTier?.(agentName);
+    return selectionOfStrength(provider, tier === "large" ? "strong" : "fast", codexAccount);
   };
 
   // The held conversations, by root session key.
@@ -391,11 +388,15 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const rome = deps.romeModel?.(chat) ?? null;
         let next: ModelSelectionId | null;
         if (rome) next = rome;
-        // The owner chose the strength too, so the chat takes its agent's tier
-        // on the default. Stored, it runs that model, where Auto would keep the
-        // session's pin on the owner's model while it is on the same provider.
-        else if (pin.by === "owner")
-          next = current ? ofTier(agentName, providerOfDefault(current)) : null;
+        // The owner chose the strength too: Auto, with the session's pin on
+        // the owner's model forgotten, so the next turn runs its agent's tier
+        // on the default, as a new chat's would.
+        else if (pin.by === "owner") {
+          await deps.webchatRepo.updateSessionLargeModelSelection(chatId, null, "auto");
+          await deps.forgetModel?.(chatId, agentName);
+          deps.selectModel(chatId, agentName, null);
+          return null;
+        }
         // Held with no model of its own, as a fork is: it follows the
         // default at the strength of the model it last ran, as Rome's choice.
         else if (!isModelSelectionId(stored)) {

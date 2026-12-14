@@ -247,6 +247,28 @@ describe("DrizzleSessionRepository", () => {
     expect(seconds(found.lastActiveAt)).toBe(seconds(streaming.lastActiveAt));
   });
 
+  it("save() writes a forgotten pin alone, so another instance's thread stays", async () => {
+    const session = Session.create("main", { continuityKey: "k" });
+    session.recordTurn({ provider: "anthropic", modelThreadId: "t-1", model: "claude-sonnet-5-5" });
+    await repo.add(session);
+    const recording = (await repo.session(session.id))!;
+    const forgetting = (await repo.session(session.id))!;
+
+    recording.recordTurn({
+      provider: "anthropic",
+      modelThreadId: "t-2",
+      model: "claude-sonnet-5-5",
+    });
+    await repo.save(recording);
+    forgetting.forgetModel();
+    await repo.save(forgetting);
+
+    const found = (await repo.session(session.id))!;
+    expect(found.model).toBeNull();
+    expect(found.provider).toBe("anthropic");
+    expect(found.modelThreadId).toBe("t-2");
+  });
+
   it("replace() carries over the chat the retired session's row names", async () => {
     const session = Session.create("main", { continuityKey: "k" });
     await repo.add(session);

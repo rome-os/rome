@@ -1727,6 +1727,16 @@ async function main() {
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
     romeModel: (chat) => concierge.romeModel(chat),
+    forgetModel: async (chatId, agentName) => {
+      const key = { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) };
+      const live = agentSessionManager.find(key);
+      if (live?.forgetModel) return live.forgetModel();
+      const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
+      const stored = await sessionRepository.current(key.channelThreadKey, agent);
+      if (!stored?.model) return;
+      stored.forgetModel();
+      await sessionRepository.save(stored);
+    },
   });
   await chatProviders.ready();
   const actionWorkerCoordinator = new ActionWorkerCoordinator(actionEngine);
