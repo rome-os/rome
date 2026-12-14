@@ -16,7 +16,9 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 | Kind of connection of Rome's Slack app | Set in the kind's mount | The workspace, added by Rome Cloud's Slack gateway | Rome Cloud's Slack gateway |
 | Kind of connection of Rome's Discord bot | Set in the kind's mount | The server, added by Rome Cloud's Discord gateway | Rome Cloud's Discord gateway |
 | Email kind of connection | Set in the kind's mount | None | Rome Cloud's mail service |
-| Connector app | `api.mailbox: /webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
+| Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
+
+Not yet true: Slack and Discord requests carry no path, and Rome's own email reaches its connection through the Connector app.
 
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook. Not yet true: Rome Cloud's gateways accept only the mailbox's URL with no name.
 2. The outside service posts a request to that URL `mailbox.post`.
@@ -26,9 +28,9 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 True only of the whole:
 
 - A message sent while Rome is stopped reaches its connection once Rome runs again.
-- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/c1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
-- A Slack workspace that waits for the guardian's approval delays no other workspace.
-- Rome's own email reaches the email kind of connection whether or not the Connector app is installed.
+- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/c1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature. Not yet true: the header sends it to Slack.
+- A Slack workspace that waits for the guardian's approval delays no other workspace. Not yet true: one hold covers every workspace.
+- Rome's own email reaches the email kind of connection whether or not the Connector app is installed. Not yet true.
 
 ## 2. Always: a request acts in Rome only after its receiver checked the outside service's signature
 
@@ -36,7 +38,7 @@ Why: anyone who knows a URL can post to it ([decision record](../adrs/provider-a
 
 - Entry: the mailbox. A posted request reaches Rome only through `mailbox.request`, which hands it over as the outside service sent it, less any `x-rome-internal-` header.
 - The mailbox checks no signature `mailbox.post`.
-- Each receiver checks the signature before it acts, and before it answers "not yet".
+- Each receiver checks the signature before it acts, and before it answers "not yet", except while Rome loads the app or starts the connection that will check it. Not yet true: Slack's setup and an app that answers 503 ask for the request again unchecked.
 - An app is called as an anonymous caller, with no cookie and no authorization header.
 - Check: No check yet.
 
@@ -44,5 +46,5 @@ Why: anyone who knows a URL can post to it ([decision record](../adrs/provider-a
 
 Why: a disabled app may stay disabled for long, and nothing can check a signature for it while it is off.
 
-- Entry: the app host's receiver for the app answers rejected while the app is disabled, and not yet while it loads.
+- Entry: the app host's receiver for the app answers rejected while the app is disabled, and not yet while it loads. Not yet true: a disabled app's requests are dropped as having no receiver.
 - Check: No check yet.
