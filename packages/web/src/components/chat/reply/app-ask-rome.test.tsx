@@ -6,11 +6,15 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
 import { AppAskRome, AppPageAskRome } from "@/components/app-ask-rome";
+import { IDBFactory } from "fake-indexeddb";
 import {
   currentAuthEpoch,
+  forgetChatDraftsForTests,
   loadChatDraft,
+  loadChatDrafts,
   resetChatDraftsForTests,
   saveChatDraft,
+  settleChatDraftWritesForTests,
 } from "@/lib/chat-draft-storage";
 import { AppWidget } from "@/pages/free/AppWidget";
 import {
@@ -407,6 +411,61 @@ describe("Ask Rome on an app's own page", () => {
     await waitFor(() => expect(loadChatDraft("concierge-app-1")?.comments).toHaveLength(2));
     expect(loadChatDraft("concierge-app-1")?.comments[0]?.id).toBe("old");
   });
+
+  it("waits for the stored drafts on a first read slower than a second, and keeps their comments", async () => {
+    const factory = new IDBFactory();
+    rs.stubGlobal("indexedDB", factory);
+    try {
+      await resetChatDraftsForTests();
+      await loadChatDrafts();
+      const old = {
+        id: "old",
+        note: "",
+        quotes: [{ messageId: "m1", author: "agent" as const, quote: "Hi" }],
+      };
+      saveChatDraft("concierge-app-1", { comments: [old] }, currentAuthEpoch());
+      await settleChatDraftWritesForTests();
+      // A new page whose first read of the drafts outlasts its one-second wait.
+      forgetChatDraftsForTests();
+      rs.stubGlobal("indexedDB", {
+        open: (name: string, version?: number) => {
+          const slow = {} as { result?: IDBDatabase; onsuccess?: () => void; onerror?: () => void };
+          setTimeout(() => {
+            const req = factory.open(name, version);
+            req.onsuccess = () => {
+              slow.result = req.result;
+              slow.onsuccess?.();
+            };
+            req.onerror = () => slow.onerror?.();
+          }, 2_500);
+          return slow;
+        },
+      });
+      await loadChatDrafts();
+      expect(loadChatDraft("concierge-app-1")).toBeNull();
+      renderPage(() => Response.json(chat));
+
+      await addNote("why so few?");
+
+      await waitFor(
+        () =>
+          expect(JSON.parse(screen.getByTestId("location").textContent!).pathname).toBe(
+            "/chat/concierge-app-1",
+          ),
+        { timeout: 4_000 },
+      );
+      // Once the read lands, it must not put back a draft without the new comment.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1_500)));
+      expect(loadChatDraft("concierge-app-1")?.comments.map((c) => c.id ?? "")).toEqual([
+        "old",
+        expect.any(String),
+      ]);
+      expect(loadChatDraft("concierge-app-1")?.comments[1]?.note).toBe("why so few?");
+    } finally {
+      rs.unstubAllGlobals();
+      await resetChatDraftsForTests();
+    }
+  }, 10_000);
 
   it("keeps the card and its note when the chat cannot be opened", async () => {
     renderPage(() => Response.json({ error: "down" }, { status: 503 }));

@@ -11,9 +11,9 @@ import {
   refreshTopicChats,
 } from "@/hooks/use-concierge";
 import {
+  chatDraftsRead,
   currentAuthEpoch,
   loadChatDraft,
-  loadChatDrafts,
   saveChatDraft,
 } from "./chat-draft-storage";
 import { randomUUID } from "./random-uuid";
@@ -88,25 +88,30 @@ export function appMainChatTarget(
 
 /**
  * Puts `comment` after the comments in chat `chatId`'s draft, so its composer
- * opens with it (docs/domains/chats.md#draft). The drafts read as the page
- * started come first, so the comment joins them rather than replacing them.
+ * opens with it (docs/domains/chats.md#draft). It waits until the stored
+ * drafts are read, so the comment joins the ones there rather than replacing
+ * them, and answers false, adding nothing, when they cannot be read.
  */
-async function addDraftComment(chatId: string, comment: Omit<DraftComment, "id">) {
-  await loadChatDrafts();
+async function addDraftComment(
+  chatId: string,
+  comment: Omit<DraftComment, "id">,
+): Promise<boolean> {
+  if (!(await chatDraftsRead())) return false;
   const comments = loadChatDraft(chatId)?.comments ?? [];
   saveChatDraft(
     chatId,
     { comments: [...comments, { ...comment, id: randomUUID() }] },
     currentAuthEpoch(),
   );
+  return true;
 }
 
 /**
  * Opens app `appId`'s app main chat, which the server makes on its first
  * open, with the app beside it: at `page`, an address of the app's own page,
  * when one is given, as from the app's chat button. A `comment`, as Ask Rome
- * on the app's page makes, goes into the chat's draft first. Answers whether
- * the chat opened.
+ * on the app's page makes, goes into the chat's draft first, and the chat
+ * opens only once it is there. Answers whether the chat opened.
  */
 export function useOpenAppChat(): (
   appId: string,
@@ -120,7 +125,10 @@ export function useOpenAppChat(): (
     (appId: string, page?: string, comment?: Omit<DraftComment, "id">) =>
       openAppMainChat(appId).then(
         async (chat) => {
-          if (comment) await addDraftComment(chat.id, comment);
+          if (comment && !(await addDraftComment(chat.id, comment))) {
+            toast.error(t("appChat.openFailed"));
+            return false;
+          }
           // Listed before the page opens, so it opens as the app's chat at once.
           listConciergeChatInCache(queryClient, chat);
           void refreshTopicChats(queryClient);
