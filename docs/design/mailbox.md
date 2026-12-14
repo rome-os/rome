@@ -48,8 +48,8 @@ The mailbox hands each request over at least once. A request comes again with th
    - A request with the same endpoint and path as an older one is handed over only after the older one has left. Requests on different paths wait for nothing of each other. Case: workspace `T222` waits for the guardian's approval and its receiver answers not yet. Events of `T111` keep arriving. Not yet true: one order holds across the whole mailbox.
    - A receiver that is slow, or never answers, holds only its own path. Case: Rome's Discord bot restarts and its requests wait. A message LINE posts meanwhile is handed over at once. Not yet true: a request that is not taken holds every other request for up to 2 minutes.
    - After "not yet" the mailbox hands the request over again, sooner at first and then every 30 seconds. Not yet true: today it tries again after 1, 5, 30 and 60 seconds, within 2 minutes.
-   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the outside service posted it. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE delivers while connection `c1` waits for the guardian to reconnect is handed over once the guardian reconnects that day. Not yet true: a request that is not taken within 2 minutes is dropped.
-   - A path holds at most 1,000 requests. A request that comes to a full path is refused, so the outside service tries it again later, and the requests already there stay. Not yet true: no path has a limit.
+   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the internet side first handed it to Rome. Nothing is deleted while Rome is offline. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE delivers while connection `c1` waits for the guardian to reconnect is handed over once the guardian reconnects that day. Not yet true: a request that is not taken within 2 minutes is dropped.
+   - A path holds at most 1,000 requests, and the mailbox at most 10,000. A request that comes when either is full is refused, so the outside service tries it again later, and the requests already there stay. Not yet true: no path has a limit.
    - Requires: the receiver answers "not yet" only for a request whose signature it checked, or while Rome loads the app or starts the connection that will check it. Anyone who knows a URL can post to it, so a forged request waits only until that check can run, and keeps real ones off only its own path.
    - Requires: the receiver treats a request it already took as taken.
 
@@ -60,7 +60,7 @@ The mailbox hands each request over at least once. A request comes again with th
 
 5. `status` **Answer how the mailbox stands.** Not yet true: it answers one count and one failure for the whole mailbox.
    - It says whether Rome is fetching from its mailbox now.
-   - For each endpoint, it says which request its receiver last rejected or failed on, and why. What the internet side deletes after five failures or 24 hours, or refuses on a full path, does not show.
+   - For each endpoint, it says which request its receiver last rejected or failed on, and why. What the internet side deletes after five failures or 24 hours, or refuses when full, does not show.
 
 ## Required interface
 
