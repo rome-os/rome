@@ -1,13 +1,21 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import { LineApi, LineApiError, type LineCredentials } from "./api.js";
-import { createLineDescriptor, directChatOf, makeLineSetup } from "./descriptor.js";
+import {
+  WEBHOOK_RECHECK_MS,
+  WEBHOOK_REREAD_MS,
+  createLineDescriptor,
+  directChatOf,
+  makeLineSetup,
+} from "./descriptor.js";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
 class FakeApi extends LineApi {
   endpoint: string | null = null;
+  /** Whether Use webhook is on in LINE. */
+  active = false;
   constructor(private readonly credentials_: LineCredentials) {
     super(credentials_);
   }
@@ -28,7 +36,7 @@ class FakeApi extends LineApi {
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
       );
     }
-    return this.endpoint ? { endpoint: this.endpoint, active: false } : null;
+    return this.endpoint ? { endpoint: this.endpoint, active: this.active } : null;
   }
 }
 
@@ -172,5 +180,115 @@ describe("the LINE talker", () => {
     expect(await call()).toEqual({ status: 500 });
     accepts = true;
     expect(await call()).toEqual({ status: 200 });
+  });
+});
+
+describe("a running LINE connection", () => {
+  it("needs setup while Use webhook is off in LINE, and reads it again from time to time", async () => {
+    rs.useFakeTimers();
+    try {
+      const apis: FakeApi[] = [];
+      const talker = createLineDescriptor({
+        depositUrl: async () => "https://relay.test/h/a.b",
+        apiOf: (credentials) => {
+          const api = new FakeApi(credentials);
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      expect(talker?.neededSettings?.()).toEqual([
+        {
+          id: "line.webhook",
+          params: {},
+          text: "Turn on Webhook in LINE's response settings",
+          url: "https://manager.line.biz/account/%40rome/setting/response",
+        },
+      ]);
+
+      for (const api of apis) api.active = true;
+      await rs.advanceTimersByTimeAsync(WEBHOOK_REREAD_MS);
+      expect(talker?.neededSettings?.()).toEqual([]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("reads Use webhook again soon after a status read finds it off", async () => {
+    rs.useFakeTimers();
+    try {
+      const apis: FakeApi[] = [];
+      const talker = createLineDescriptor({
+        depositUrl: async () => "https://relay.test/h/a.b",
+        apiOf: (credentials) => {
+          const api = new FakeApi(credentials);
+          apis.push(api);
+          return api;
+        },
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(0);
+      expect(talker?.neededSettings?.()).toHaveLength(1);
+
+      for (const api of apis) api.active = true;
+      await rs.advanceTimersByTimeAsync(WEBHOOK_RECHECK_MS + 1);
+      // The first read after the wait still answers what was known, and asks LINE.
+      expect(talker?.neededSettings?.()).toHaveLength(1);
+      await rs.advanceTimersByTimeAsync(0);
+      expect(talker?.neededSettings?.()).toEqual([]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("keeps going when the mailbox's address cannot be read", async () => {
+    rs.useFakeTimers();
+    try {
+      let reads = 0;
+      const talker = createLineDescriptor({
+        depositUrl: async () => {
+          reads++;
+          throw new Error("settings store unavailable");
+        },
+        apiOf: (credentials) => new FakeApi(credentials),
+      }).capabilities.talker?.build(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        { connectionId: "c1", persist: async () => {}, registerIngress: () => () => {} } as never,
+      );
+      talker?.start(
+        () => {},
+        () => {},
+      );
+      await rs.advanceTimersByTimeAsync(WEBHOOK_REREAD_MS);
+      expect(reads).toBe(2);
+      expect(talker?.neededSettings?.()).toEqual([]);
+      await talker?.stop();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 });

@@ -8,6 +8,7 @@ import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
+import type { NeededSetting } from "../../status.js";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -22,6 +23,11 @@ import { type LineCredentials, LineApi, isLineCredentialError } from "./api.js";
 import { LINE_KIND, LINE_WEBHOOK_PATH } from "./webhook.js";
 
 const log = createLogger("line");
+
+/** How often a running connection reads Use webhook again from LINE. */
+export const WEBHOOK_REREAD_MS = 10 * 60_000;
+/** While Use webhook is off, the soonest a status read asks LINE again. */
+export const WEBHOOK_RECHECK_MS = 30_000;
 
 /** A LINE user's id: `U` and 32 hex digits. A group's starts `C`, a room's `R`. */
 const LINE_USER_ID = /^U[0-9a-f]{32}$/;
@@ -236,21 +242,37 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               : error;
           };
 
+          let webhookOff = false;
+          let basicId: string | null = null;
+          let rereading: ReturnType<typeof setInterval> | null = null;
+          let lastRead = Number.NEGATIVE_INFINITY;
+          let reading = false;
+
           // The mailbox's address can change, so each start points LINE at it.
-          const pointWebhook = async () => {
-            const depositUrl = await deps.depositUrl();
-            if (!depositUrl) return;
+          // The guardian can turn Use webhook off in LINE at any time, so it is
+          // read again from time to time (docs/design/connections.md).
+          const readWebhook = async (point: boolean) => {
+            if (reading) return;
+            reading = true;
+            lastRead = Date.now();
             try {
-              const current = await api.webhookEndpoint();
-              if (current?.endpoint !== webhookOf(depositUrl)) {
+              const depositUrl = await deps.depositUrl();
+              if (!depositUrl) return;
+              let current = await api.webhookEndpoint();
+              if (point && current?.endpoint !== webhookOf(depositUrl)) {
                 await api.setWebhookEndpoint(webhookOf(depositUrl));
+                current = await api.webhookEndpoint();
               }
+              webhookOff = current?.active === false;
+              if (webhookOff && basicId === null) basicId = (await api.botInfo()).basicId;
             } catch (error) {
               if (isLineCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
                 return;
               }
-              log.warn("line webhook check on start failed", { error: describe(error) });
+              log.warn("line webhook check failed", { error: describe(error) });
+            } finally {
+              reading = false;
             }
           };
 
@@ -267,13 +289,33 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 const signature = typeof frame.signature === "string" ? frame.signature : "";
                 return adapter.ingest(body, signature, deliver);
               });
-              void pointWebhook();
+              void readWebhook(true);
+              rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);
+              rereading.unref?.();
             },
             stop() {
+              if (rereading) clearInterval(rereading);
+              rereading = null;
               unregister?.();
               unregister = null;
               releaseMailbox?.();
               releaseMailbox = null;
+            },
+            neededSettings(): NeededSetting[] {
+              if (!webhookOff) return [];
+              // While it is off, someone may be turning it on: read it again
+              // soon, so the fix shows within about the dashboard's refresh.
+              if (Date.now() - lastRead > WEBHOOK_RECHECK_MS) void readWebhook(false);
+              return [
+                {
+                  id: "line.webhook",
+                  params: {},
+                  text: "Turn on Webhook in LINE's response settings",
+                  url: basicId
+                    ? `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`
+                    : "https://manager.line.biz/",
+                },
+              ];
             },
             typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
             inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
