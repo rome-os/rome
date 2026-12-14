@@ -2,7 +2,7 @@
 // Composio that cannot answer leaves the rest of the list standing.
 
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, onTestFinished } from "@rstest/core";
 import { ComposioConnections, type ComposioApi } from "../../connections/composio/index.js";
 import { ROME_MANAGED_ALIAS } from "../../connections/composio/managed-accounts.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
@@ -10,6 +10,7 @@ import { ConnectionRegistry } from "../../connections/registry.js";
 import { makePasteTalk } from "../../connections/test-fixtures.js";
 import { createTestDb } from "../../test/helpers.js";
 import type { ApiDeps } from "../deps.js";
+import { readComposioAccounts } from "./composio-connections.js";
 import { connectionsRoutes } from "./connections.js";
 import { setupsRoutes } from "./setups.js";
 
@@ -19,6 +20,11 @@ afterEach(() => {
 });
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
+
+function restoreEnv(name: string, value: string | undefined) {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
 
 function makeApp(api: Partial<ComposioApi>, apiKey: string | null = "ak_test") {
   const { db, close } = createTestDb();
@@ -58,7 +64,17 @@ describe("Composio services on the Connections routes", () => {
     expect(kinds).toEqual(["fake-telegram"]);
   });
 
-  it("starts one with the page to allow it, coming back to this Rome", async () => {
+  it("starts one with the page to allow it, coming back to this Rome's own address", async () => {
+    const saved = {
+      origin: process.env.PANTHEON_INSTANCE_ORIGIN,
+      loopback: process.env.ROME_LOOPBACK_CALLBACK_ORIGIN,
+    };
+    process.env.PANTHEON_INSTANCE_ORIGIN = "https://acme.romeos.cc";
+    delete process.env.ROME_LOOPBACK_CALLBACK_ORIGIN;
+    onTestFinished(() => {
+      restoreEnv("PANTHEON_INSTANCE_ORIGIN", saved.origin);
+      restoreEnv("ROME_LOOPBACK_CALLBACK_ORIGIN", saved.loopback);
+    });
     const callbacks: string[] = [];
     const app = makeApp({
       ensureAuthConfig: async () => "ac_1",
@@ -76,7 +92,7 @@ describe("Composio services on the Connections routes", () => {
     expect(await res.json()).toMatchObject({
       state: { status: "awaiting-redirect", url: "https://connect.composio.dev/link/abc" },
     });
-    expect(callbacks).toEqual(["http://rome.example/api/connections/composio/return"]);
+    expect(callbacks).toEqual(["https://acme.romeos.cc/settings/connections"]);
   });
 
   it("refuses to start one while signed out, and one it does not offer", async () => {
@@ -108,5 +124,15 @@ describe("Composio services on the Connections routes", () => {
     });
     expect(res.status).toBe(200);
     expect(deleted).toEqual(["ca_1"]);
+  });
+
+  it("goes on without Composio when it does not answer within the deadline", async () => {
+    const composio = new ComposioConnections({
+      apiKey: async () => "ak_test",
+      project: async () => null,
+      orgId: async () => null,
+      api: () => ({ listAccounts: () => new Promise(() => {}) }) as unknown as ComposioApi,
+    });
+    expect(await readComposioAccounts({ composio } as ApiDeps, 10)).toBeNull();
   });
 });

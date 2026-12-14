@@ -460,11 +460,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (accountId !== undefined && platform === undefined) {
       return c.json({ error: "Name the platform an account id is on." }, 400);
     }
+    // Composio answers over the network, so its read runs alongside the local one.
+    const composioRead = platform === undefined ? readComposioAccounts(deps) : null;
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    if (platform !== undefined) return c.json({ connections });
+    if (!composioRead) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
-    const composio = await readComposioAccounts(deps);
+    const composio = await composioRead;
     const kinds = [
       ...kindEntries(connections, {
         excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],

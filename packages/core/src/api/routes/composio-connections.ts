@@ -2,33 +2,49 @@
 // account are `composio:<service>`: the routes that list, start and
 // disconnect connections hand those ids here.
 
-import { Hono, type Context } from "hono";
+import type { Context } from "hono";
 import {
   type ComposioAccounts,
   ComposioUnavailableError,
   composioId,
   composioServiceOf,
 } from "../../connections/composio/index.js";
-import { getExternalRequestOrigin } from "../../lib/request-origin.js";
+import { getInstanceOrigin } from "../../instance/rome-cloud-origin.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("composio-connections");
 
-/** Where Composio sends the guardian back after they allow a service. */
-const RETURN_PATH = "/api/connections/composio/return";
+/** Where Composio sends the guardian back after they allow a service: the
+ *  Connections page, which lists the account Composio recorded. */
+const RETURN_PATH = "/settings/connections";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Rome's Composio accounts, or null when Composio cannot answer, so the
- *  list goes on without them. */
-export async function readComposioAccounts(deps: ApiDeps): Promise<ComposioAccounts | null> {
+/** How long the Connections list waits on Composio before it goes on without it. */
+const COMPOSIO_LIST_DEADLINE_MS = 3000;
+
+/** Rome's Composio accounts, or null when Composio fails or does not answer
+ *  within the deadline, so the list goes on without them. */
+export async function readComposioAccounts(
+  deps: ApiDeps,
+  deadlineMs = COMPOSIO_LIST_DEADLINE_MS,
+): Promise<ComposioAccounts | null> {
   if (!deps.composio) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), deadlineMs);
+  });
   try {
-    return await deps.composio.accounts();
+    const answer = await Promise.race([deps.composio.accounts(), late]);
+    if (answer !== "late") return answer;
+    log.warn("Composio did not list accounts in time", { deadlineMs });
+    return null;
   } catch (err) {
     log.warn("Could not list Composio accounts", { error: message(err) });
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -39,7 +55,7 @@ export async function startComposioConnection(c: Context, deps: ApiDeps, id: str
   // A service Rome connects itself is listed only so its leftover account can
   // be disconnected; it starts no new one.
   if (!service?.offered || !deps.composio) return c.json({ error: "Unknown connection." }, 404);
-  const callbackUrl = `${getExternalRequestOrigin(c.req.raw).origin}${RETURN_PATH}`;
+  const callbackUrl = `${getInstanceOrigin()}${RETURN_PATH}`;
   try {
     const outcome = await deps.composio.start(service, callbackUrl);
     c.header("Cache-Control", "no-store");
@@ -78,15 +94,4 @@ export async function disconnectComposioConnection(c: Context, deps: ApiDeps, id
     });
     return c.json({ error: `Composio could not disconnect ${service.name}. Try again.` }, 502);
   }
-}
-
-/**
- * Composio sends the guardian here once they allowed the service or gave up.
- * Composio has recorded the account either way, and the next list reads it,
- * so this only takes the guardian back to Connections.
- */
-export function composioReturnRoutes(): Hono {
-  const app = new Hono();
-  app.get("/connections/composio/return", (c) => c.redirect("/settings/connections", 302));
-  return app;
 }
