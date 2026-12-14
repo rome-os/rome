@@ -546,6 +546,29 @@ describe("teardown serialization (#4)", () => {
   });
 });
 
+describe("disconnecting a connection with a setup still running", () => {
+  it("cancels the setup, so finishing it later cannot reconnect", async () => {
+    const { app, registry } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const conn = registry.find("fake-telegram")[0]!;
+    // A reconnect the guardian left open.
+    const reconnect = await start(app, conn.id);
+    expect(reconnect.json.state.status).toBe("awaiting-input");
+
+    const del = await app.request(`/connections/${conn.id}`, {
+      method: "DELETE",
+      headers: SAME_ORIGIN,
+    });
+    expect(del.status).toBe(200);
+
+    const poll = await app.request(`/setups/${reconnect.json.cid}`);
+    expect(((await poll.json()) as { state: { status: string } }).state.status).toBe("cancelled");
+    expect((await submitInput(app, reconnect.json.cid, "good")).status).toBe(409);
+    expect(registry.find("fake-telegram")).toEqual([]);
+  });
+});
+
 describe("a dashboard tab loaded before the grant rename", () => {
   it("still finds the finished setup's grant under conferral", async () => {
     const { app } = harness();

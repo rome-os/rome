@@ -3,6 +3,7 @@
 // docs/design/connections.md.
 
 import type { ConnectionRegistry } from "./registry.js";
+import type { SetupManager } from "./setup/manager.js";
 import type { Connection } from "./types.js";
 
 export type DisconnectOutcome =
@@ -16,13 +17,32 @@ export type DisconnectOutcome =
  * connection (a token file, `gh`'s login) is cleared with it, and a kind that
  * takes back its access at the platform does so first. When taking it back
  * fails, the outcome carries a warning to tell the guardian.
+ *
+ * A setup still running on the connection, such as a reconnect the guardian
+ * left open, is cancelled first, so it cannot bring the access back after the
+ * disconnect. A fix that finished on another account as the cancel landed
+ * ended this connection and started one to that account; the disconnect ends
+ * that one, since it is the access the guardian asked to take away.
  */
 export async function disconnectConnection(
   registry: Pick<ConnectionRegistry, "all" | "disconnect">,
+  setups: Pick<SetupManager, "cancelActive"> | undefined,
   connectionId: string,
 ): Promise<DisconnectOutcome> {
-  const connection = registry.all().find((c) => c.id === connectionId);
-  if (!connection) return { status: "not-found" };
+  const found = registry.all().find((c) => c.id === connectionId);
+  if (!found) return { status: "not-found" };
+  let target = found.id;
+  for (const grant of setups ? Object.keys(found.auth.grants()) : []) {
+    const settled = await setups?.cancelActive(found.id, grant);
+    if (
+      settled?.status === "done" &&
+      settled.grant.ended === found.id &&
+      settled.grant.connectionId
+    ) {
+      target = settled.grant.connectionId;
+    }
+  }
+  const connection = registry.all().find((c) => c.id === target) ?? found;
   const ended = await registry.disconnect(connection.id);
   return { status: "disconnected", connection, ...accessKept(ended) };
 }
