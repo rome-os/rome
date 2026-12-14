@@ -63,6 +63,12 @@ describe("the instruction every task chat gets", () => {
     expect(TASK_ANSWER_INSTRUCTION).not.toMatch(/\d+ (characters|words|sentences)/);
   });
 
+  it("resolves the question before it answers, without claiming certainty it lacks", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain("Resolve what was asked before you answer.");
+    expect(TASK_ANSWER_INSTRUCTION).toContain("only once reasonable avenues are exhausted");
+    expect(TASK_ANSWER_INSTRUCTION).toContain("keep what is uncertain marked as uncertain");
+  });
+
   it("links a file it writes by its absolute path", () => {
     expect(TASK_ANSWER_INSTRUCTION).toContain("goes in your working folder");
     expect(TASK_ANSWER_INSTRUCTION).toContain("a Markdown link to its absolute path");
