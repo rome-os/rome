@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Settings → Connections reads connections by kind (GET /api/connections kinds, POST /api/connections/:kind/start, GET /api/setups/:cid), which instances know only from #3273",
+      "pr": 3316,
+      "server": "#3273"
+    }
+  ]
 }
