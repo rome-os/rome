@@ -215,6 +215,9 @@ struct ElementPickChip: View {
                 }
             }
         }
+        // Open, it takes the bubble's whole width, so the values wrap there
+        // and the row is measured as tall as it is drawn.
+        .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
     }
 
     private func toggle() {
