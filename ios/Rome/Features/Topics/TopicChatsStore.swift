@@ -46,8 +46,12 @@ final class TopicChatsStore {
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
     /// Whether the drawer or the iPad sidebar shows the list. Only a list on
-    /// screen follows turns; it is read again each time it shows.
-    @ObservationIgnored private(set) var shown = true
+    /// screen follows every turn; it is read again each time it shows.
+    /// Hidden, the drawer button marks unread replies in its place.
+    private(set) var shown = true
+    /// The chat on screen, which the drawer button leaves out: it is read as
+    /// it shows. Nil while nothing shows one, or something covers it.
+    @ObservationIgnored private var onScreen: String?
     /// Chats read for once while the list did not hold them.
     @ObservationIgnored private var askedFor: Set<String> = []
     /// Chats still not a topic chat after that read: never read for again.
@@ -132,6 +136,27 @@ final class TopicChatsStore {
     /// Replies waiting unread in the main chat, for its row in the drawer.
     /// The main chat is no topic chat: the folded header leaves it out.
     private(set) var mainUnread = 0
+
+    /// Whether a reply waits unread in a chat of the list other than
+    /// `chatId`, the main chat included, for the dot on the drawer button.
+    func hasUnread(besides chatId: String?) -> Bool {
+        let mainShows = chatId == conciergeChatID || (chatId != nil && chatId == mainChatId)
+        if !mainShows && mainUnread > 0 { return true }
+        return chats.contains { $0.id != chatId && ($0.unread ?? 0) > 0 }
+    }
+
+    /// The chat on screen changed: its own turns never read the list.
+    func noteOnScreen(_ chatId: String?) {
+        onScreen = chatId
+    }
+
+    /// Whether `chatId` is the chat on screen, the main chat by either id.
+    private func isOnScreen(_ chatId: String) -> Bool {
+        guard let onScreen else { return false }
+        if onScreen == chatId { return true }
+        let main: Set<String?> = [conciergeChatID, mainChatId]
+        return main.contains(onScreen) && main.contains(chatId)
+    }
 
     /// Replies waiting unread across every topic chat, for the folded header.
     var unreadCount: Int {
@@ -409,7 +434,14 @@ final class TopicChatsStore {
     private func handle(_ event: LiveEvent) {
         switch event {
         case .sessionRunning(let id, let running):
-            guard shown else { return }
+            guard shown else {
+                // Hidden, a turn's end in another chat of the list may leave
+                // a reply for the drawer button's dot. The chat on screen is
+                // read as it shows, and a new chat waits for the drawer.
+                let listed = id == conciergeChatID || id == mainChatId || chat(id) != nil
+                if !running && listed && !isOnScreen(id) { refresh() }
+                return
+            }
             if id == conciergeChatID || id == mainChatId {
                 // The main chat's turn may have started or renamed a topic
                 // chat, which tells no event, as on the web.
@@ -427,7 +459,8 @@ final class TopicChatsStore {
             if let kind = list.kind(id), kind != .topic { return }
             readForUnknown(id)
         case .reconnected:
-            if shown { refresh() }
+            // Events may have been missed, the dot's included.
+            refresh()
         default:
             break
         }

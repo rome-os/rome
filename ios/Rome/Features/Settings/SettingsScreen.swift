@@ -17,9 +17,7 @@ struct PageHeader: View {
     var body: some View {
         HStack {
             if let onMenu {
-                GlassCircleButton(accessibilityLabel: "Open navigation", action: onMenu) {
-                    MenuGlyph()
-                }
+                DrawerButton(action: onMenu)
             } else if onClose == nil {
                 GlassCircleButton(accessibilityLabel: "Back", action: { dismiss() }) {
                     Image(systemName: "chevron.left").romeFont(17, .semibold)

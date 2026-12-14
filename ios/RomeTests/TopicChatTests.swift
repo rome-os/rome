@@ -196,6 +196,28 @@ import Testing
         #expect(store.mainUnread == 1)
     }
 
+    /// The drawer button's dot: a reply unread in any chat of the list, the
+    /// main chat included, but the one on screen.
+    @Test func theDrawerButtonsDotLeavesOutTheChatOnScreen() async {
+        let backend = FakeBackend()
+        backend.mainUnread = 2
+        backend.topicChats = [
+            ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 1),
+            ConciergeChat(id: "topic-2", name: "Notes", main: false, unread: 0),
+        ]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.hasUnread(besides: nil))
+        #expect(store.hasUnread(besides: "topic-1"))
+        #expect(store.hasUnread(besides: conciergeChatID))
+        store.markRead("topic-1")
+        #expect(!store.hasUnread(besides: conciergeChatID))
+        #expect(store.hasUnread(besides: "topic-2"))
+        store.markRead(conciergeChatID)
+        #expect(!store.hasUnread(besides: nil))
+    }
+
     @Test func archiveRemovesTheChatFromTheDrawer() async {
         let backend = FakeBackend()
         backend.topicChats = [

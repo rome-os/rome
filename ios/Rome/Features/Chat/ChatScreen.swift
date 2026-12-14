@@ -490,9 +490,7 @@ struct ChatHeader: View {
         // buttons never move. A status line grows the pill down, past the
         // row, over the transcript, never pushing it.
         HStack(alignment: .center) {
-            GlassCircleButton(accessibilityLabel: "Open navigation", action: onMenu) {
-                MenuGlyph()
-            }
+            DrawerButton(action: onMenu)
             // As wide as the capsule on the right, so the identity stays in the middle.
             .frame(width: ChatHeaderButtons.width, alignment: .leading)
             ChatIdentity.Slot { ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile) }
@@ -864,9 +862,7 @@ struct DrawerPageHeader: View {
 
     var body: some View {
         HStack {
-            GlassCircleButton(accessibilityLabel: "Open navigation", action: onMenu) {
-                MenuGlyph()
-            }
+            DrawerButton(action: onMenu)
             PlainHeaderTitle(title: title)
             // Balances the button, so the title sits in the middle.
             Color.clear.frame(width: 44, height: 44)
@@ -898,6 +894,33 @@ struct PlainHeaderTitle: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The drawer button at the left of a first-level page's header. While the
+/// drawer's list is off screen, a dot in Rome's orange says a reply waits in
+/// one of its chats other than the one on screen; the drawer holds the
+/// counts. The dot looks like the Tasks dot and sits where it does.
+struct DrawerButton: View {
+    let action: () -> Void
+    @Environment(AppModel.self) private var model
+
+    private var dot: Bool {
+        guard let topics = model.workspace?.topics, !topics.shown else { return false }
+        return topics.hasUnread(besides: model.visibleChat)
+    }
+
+    var body: some View {
+        let dot = dot
+        GlassCircleButton(accessibilityLabel: "Open navigation", action: action) {
+            MenuGlyph()
+                .overlay(alignment: .topTrailing) {
+                    if dot {
+                        Circle().fill(Palette.primary).frame(width: 7, height: 7).offset(x: 3, y: -3)
+                    }
+                }
+        }
+        .accessibilityValue(dot ? Text("Unread messages in other chats") : Text(verbatim: ""))
     }
 }
 

@@ -274,8 +274,9 @@ enum SnapshotRunner {
                 try? await Task.sleep(for: .seconds(0.4))
             }
             // The main chat's unread replies on its Chat row, from a topic chat,
-            // and none while the main chat is the open one.
-            if only.isEmpty || !only.isDisjoint(with: ["05e2-drawer-main-unread", "05e3-drawer-main-open"]),
+            // and none while the main chat is the open one. Closed, the drawer
+            // button keeps a dot for them.
+            if only.isEmpty || !only.isDisjoint(with: ["05e2-drawer-main-unread", "05e4-drawer-button-dot", "05e3-drawer-main-open"]),
                let demo = model.workspace?.backend as? DemoBackend {
                 demo.mainUnread = 3
                 model.debugCommand = .section(.topic("topic-trip"))
@@ -283,6 +284,7 @@ enum SnapshotRunner {
                 await capture("05e2-drawer-main-unread", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
                 model.debugCommand = .drawer(false)
                 try? await Task.sleep(for: .seconds(0.4))
+                await capture("05e4-drawer-button-dot", style: styleName, in: directory, wait: 1) {}
                 model.debugCommand = .section(.chat)
                 try? await Task.sleep(for: .seconds(0.4))
                 await capture("05e3-drawer-main-open", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
