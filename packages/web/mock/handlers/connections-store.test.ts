@@ -51,4 +51,10 @@ describe("the mock's connections by kind", () => {
     expect(fixed.accounts[0]!.status).toEqual({ state: "working" });
     expect(fixed.connect).toBeNull();
   });
+
+  it("offers no Composio account of a service Rome connects itself", async () => {
+    const kinds = (await listed()).kinds.map((kind) => kind.kind);
+    expect(kinds).not.toContain("composio:discord");
+    expect(kinds).not.toContain("composio:linkedin");
+  });
 });

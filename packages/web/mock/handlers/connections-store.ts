@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import type { ApiConnection, Capability, Kind } from "@/lib/connections-api";
-import { composioKindEntries } from "@rome/api-types/connection-kind-entries";
+import { composioKindEntries, composioServices } from "@rome/api-types/connection-kind-entries";
 import { kindsOf } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
@@ -374,12 +374,9 @@ export function connectionKinds(): Kind[] {
     // account.
     ...kindsOf(connections.connections, { closed: ["discord"] }),
     ...composioKindEntries(
-      composioCatalog.map((entry) => ({
-        toolkit: entry.slug,
-        name: entry.name,
-        glyph: entry.glyph,
-        offered: !entry.romeManaged,
-      })),
+      composioServices(
+        composioCatalog.map((entry) => ({ toolkit: entry.slug, displayName: entry.name })),
+      ),
       {
         ready: true,
         accounts: composioAccounts.map((account) => ({
