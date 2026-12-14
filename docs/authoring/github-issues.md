@@ -16,7 +16,7 @@ Two questions decide the type. Does the system break its own intended behavior? 
 
 ## Title
 
-A title reads `<area>: <statement>`. The area is a lower-case component or surface name, such as `relay`, `connector`, `docs`, `web`. An issue in a planned set reads the same way — a step code such as `[D1]` never leads a title, because the ordering lives in the blocked-by edges.
+A title reads `<area>: <statement>`. The area is a lower-case component or surface name, such as `relay`, `connector`, `docs`, `web`.
 
 Each type's rulebook fixes the mood of the statement.
 

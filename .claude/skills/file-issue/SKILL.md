@@ -26,6 +26,7 @@ Decide the type with the two questions from github-issues.md, in order:
 
 1. Does the system break its own intended behavior? → **bug report**.
 2. Is the change already decided and scoped? → **task spec**.
+   If it takes more than one PR, it is a **tracking issue**, the task spec for multi-PR work in [github-issues-task-spec.md](../../../docs/authoring/github-issues-task-spec.md#tracking-issue). Its Target and Work items take the place of Scope and Acceptance.
 3. Otherwise → **feature request**. A pain point with no feature attached, and a feature idea, both file as a feature request.
 
 When the description supports two readings that change the type — a symptom the user may or may not consider intended behavior, or a change the user may or may not have decided — ask which one holds. Carry the question into step 3 rather than asking it alone.
@@ -62,7 +63,7 @@ Skip the round when no question earns a slot. Ask a second round only when an an
 2. Write every required section of the type, in the order its rulebook lists, and only the optional sections the evidence fills. Situation opens the body and names no file, symbol, or line number. Sections after Situation carry the exact strings, paths, and commands.
 3. For a feature request, write Possible directions only when the user presents a direction in the description or in an answer, and list only the directions the user presented. Otherwise omit the section. A direction the skill would invent on its own stays out of the issue.
 4. Set the labels: the type label, plus exactly one priority label for a bug report, plus `ready-for-agent` for a task spec an agent can implement from the body alone. A feature request never carries `ready-for-agent`.
-5. Check the draft against the type's rulebook once more: every required section present, Possible fixes and Possible directions pick nothing, Suspected root cause states its confidence, every Acceptance item names what proves it, Scope names what stays out.
+5. Check the draft against the type's rulebook once more: every required section present, Possible fixes and Possible directions pick nothing, Suspected root cause states its confidence, every Acceptance item names what proves it, Scope names what stays out. A tracking issue has Target and Work items instead of Scope and Acceptance, and every work item names the Target line it serves.
 
 ## 5. Approve
 
