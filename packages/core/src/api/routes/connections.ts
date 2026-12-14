@@ -30,7 +30,7 @@ import {
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
 import { connectionStatus, type ConnectionStatus } from "../../connections/status.js";
-import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
+import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
   CapabilityStatus,
@@ -509,26 +509,14 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const name = c.req.param("name");
     if (!(name in conn.auth.grants())) return c.json({ error: "Unknown grant." }, 404);
 
-    // Cancel a live setup first, OUTSIDE the grant's section, so it cannot
-    // re-import the credential after the revoke (a setup waiting at its
-    // guardian-link unwinds with no write; one already committing runs to
-    // `done` first, then the disconnect wins as the final state). The
-    // disconnect itself runs inside that section.
-    const settled = await deps.setupManager?.cancelActive(conn.id, name);
-    // A fix that was committing when the cancel landed may have reached
-    // another account: it ended this connection and started one to that
-    // account. The guardian asked to take away the access they were fixing,
-    // so the disconnect ends the connection the fix started.
-    const target =
-      settled?.status === "done" && settled.grant.ended === conn.id
-        ? settled.grant.connectionId
-        : conn.id;
-    const ended =
-      target && findConnection(registry, target) ? await registry.disconnect(target) : {};
+    // The connection ends with its grant, the same way as `DELETE /connections/:id`.
+    const outcome = await disconnectConnection(registry, deps.setupManager, conn.id);
     c.header("Cache-Control", "no-store");
-    // The connection ended either way. The platform may still hold the access
-    // when taking it back failed, so the guardian is told.
-    return c.json({ ok: true, connection: null, ...accessKept(ended) });
+    return c.json({
+      ok: true,
+      connection: null,
+      ...(outcome.status === "disconnected" && outcome.warning ? { warning: outcome.warning } : {}),
+    });
   });
 
   app.delete("/connections/:id", async (c) => {
