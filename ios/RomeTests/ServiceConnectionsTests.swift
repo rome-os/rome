@@ -351,6 +351,12 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(SetupStep(state: .object(["status": .string("presenting"), "view": browserSignIn])) == .onTheWeb)
         #expect(SetupStep(state: .object(["status": .string("failed"), "reason": .string("Denied")])) == .failed("Denied"))
         #expect(SetupStep(state: .object(["status": .string("cancelled")])) == .cancelled)
+        // Slack's install: one page to approve on, then core waits.
+        let slackApproval: JSONValue = .object([
+            "progress": .bool(true),
+            "links": .array([.object(["label": .string("Open Slack"), "url": .string("https://slack.com/oauth/v2/authorize?x=1")])]),
+        ])
+        #expect(SetupStep(state: .object(["status": .string("presenting"), "view": slackApproval])) == .openPage("https://slack.com/oauth/v2/authorize?x=1"))
         #expect(SetupStep(state: .object(["status": .string("unknown")])) == .failed(nil))
     }
 

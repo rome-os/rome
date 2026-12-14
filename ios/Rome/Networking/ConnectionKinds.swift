@@ -160,9 +160,21 @@ enum SetupStep: Equatable, Sendable {
             // A working view still waits on the guardian when it gives them
             // something to open, follow or scan, such as signing in to
             // LinkedIn in Rome's browser.
+            // A view that only offers one page on the web to approve on, as
+            // Slack's install does, opens it here and keeps waiting.
             let view = value?["view"]
-            let asks = ["links", "steps"].contains { !(view?[$0]?.array ?? []).isEmpty } || view?["qr"]?.string != nil
-            self = view?["progress"]?.bool == true && !asks ? .wait : .onTheWeb
+            let links = view?["links"]?.array ?? []
+            let steps = view?["steps"]?.array ?? []
+            let qr = view?["qr"]?.string != nil
+            let working = view?["progress"]?.bool == true
+            if working, steps.isEmpty, !qr, links.isEmpty {
+                self = .wait
+            } else if working, steps.isEmpty, !qr, links.count == 1,
+                      let url = links[0]["url"]?.string, url.lowercased().hasPrefix("https://") {
+                self = .openPage(url)
+            } else {
+                self = .onTheWeb
+            }
         case "awaiting-input": self = .onTheWeb
         case "done": self = .done(connectionId: value?["grant"]?["connectionId"]?.string, ended: value?["grant"]?["ended"]?.string)
         case "failed": self = .failed(value?["reason"]?.string)
