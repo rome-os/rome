@@ -46,12 +46,13 @@ enum PickReader {
   ]
   /// Items that stand for one thing in a list, table or outline.
   static let itemRoles: Set<String> = ["AXHeading", "AXCell", "AXRow", "AXListItem"]
-  /// Where looking up stops: past these a pick would be a whole page or window.
-  static let stopRoles: Set<String> = ["AXWebArea", "AXWindow", "AXApplication", "AXScrollArea", "AXSplitGroup"]
+  /// Where looking up stops. A page, scroll area or window is picked whole;
+  /// past the application there is nothing to pick.
+  static let stopRoles: Set<String> = ["AXWebArea", "AXScrollArea", "AXWindow", "AXApplication"]
   /// How far up a hit looks for a control holding it.
   static let controlDepth = 8
-  /// How far up a hit looks for a meaningful element.
-  static let climbDepth = 12
+  /// How far up a hit looks for a meaningful element, as far as the page lookup goes.
+  static let climbDepth = 40
   /// A side shorter than this, in points, is too small to pick, unless it is a control.
   static let smallestSide: CGFloat = 8
 
@@ -89,8 +90,8 @@ enum PickReader {
   }
 
   /// What is under `point`: the meaningful element Accessibility finds there,
-  /// nil for blank space, or the whole window when an ordinary app window
-  /// answers nothing, such as a game. A window above the ordinary level that answers nothing is passed
+  /// the page, scroll area or window holding blank space, or the whole window
+  /// when an ordinary app window answers nothing, such as a game. A window above the ordinary level that answers nothing is passed
   /// over for the one under it, since such windows are often clear overlays.
   /// Without `full`, only what the highlight shows is read, which is fast
   /// enough to follow the pointer. `before` gets each app's pid before
@@ -118,8 +119,7 @@ enum PickReader {
         if let title = hit.title, !title.isEmpty { fields["window"] = title }
         return Pick(fields: fields, frame: hit.bounds, appName: appName, pid: hit.pid, summary: appName)
       }
-      // Blank space: nothing there means anything, so nothing is picked.
-      guard let picked = target(of: element, within: hit.bounds) else { return nil }
+      guard let picked = target(of: element) else { return nil }
       return read(picked, appName: appName, pid: hit.pid, full: full)
     }
     return nil
@@ -220,18 +220,13 @@ enum PickReader {
     }
   }
 
-  /// The element a hit means, or nil for blank space. A hit inside a control
-  /// is the control. A run of text is its block. Anything else climbs to the
-  /// nearest meaningful element, no larger than half the window and never
-  /// past a page, scroll area or window. These follow what DevTools and
+  /// The element a hit means. A hit inside a control is the control. A run of
+  /// text is its block. Anything else climbs to the nearest meaningful
+  /// element, of any size, and blank space climbs to the page or scroll area
+  /// holding it, else to its window. The climb passes over what DevTools and
   /// Playwright drop from the accessibility tree: unnamed generic containers
-  /// and the parts inside a control.
-  static func target(of element: AXUIElement, within window: CGRect) -> AXUIElement? {
-    let limit = window.width * window.height / 2
-    let fits = { (node: AXUIElement) -> Bool in
-      guard let rect = frame(node) else { return false }
-      return rect.width * rect.height <= limit
-    }
+  /// and the parts inside a control. Nil when the climb finds no window.
+  static func target(of element: AXUIElement) -> AXUIElement? {
     var node = element
     for _ in 0..<controlDepth {
       if controlRoles.contains(string(node, kAXRoleAttribute) ?? "") { return node }
@@ -240,13 +235,14 @@ enum PickReader {
     }
     node = element
     if string(element, kAXRoleAttribute) == "AXStaticText", let up = parent(element),
-      !stopRoles.contains(string(up, kAXRoleAttribute) ?? ""), fits(up)
+      !stopRoles.contains(string(up, kAXRoleAttribute) ?? "")
     {
       node = up
     }
     for _ in 0..<climbDepth {
-      if stopRoles.contains(string(node, kAXRoleAttribute) ?? "") || !fits(node) { return nil }
-      if meaningful(node) { return node }
+      let role = string(node, kAXRoleAttribute) ?? ""
+      if role == "AXApplication" { return nil }
+      if stopRoles.contains(role) || meaningful(node) { return node }
       guard let up = parent(node) else { return nil }
       node = up
     }

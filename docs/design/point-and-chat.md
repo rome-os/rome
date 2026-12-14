@@ -6,7 +6,7 @@
 
 ## Concepts
 
-**What can the user pick?** A **pick** is one meaningful element of another app, found through Accessibility at the point the user clicks, or one **area** the user drags over. A **meaningful element** is a control of any size, or, at least 8 points on each side, a run of text, a named image, a heading, list item, row or cell, an element with its own name or value, or a block whose own children are text. A click inside a control picks the control, looking up to 8 levels. A run of text picks its block. Any other hit climbs to the nearest meaningful element. Climbing stops at half the window's area, and at a web page, scroll area or window. Blank space, where it finds nothing, picks nothing. An app that answers nothing, such as a game, gives its whole window.
+**What can the user pick?** A **pick** is one meaningful element of another app, found through Accessibility at the point the user clicks, or one **area** the user drags over. A **meaningful element** is a control of any size, or, at least 8 points on each side, a run of text, a named image, a heading, list item, row or cell, an element with its own name or value, or a block whose own children are text. A click inside a control picks the control, looking up to 8 levels. A run of text picks its block. Any other hit climbs to the nearest meaningful element, of any size. Blank space climbs to the web page or scroll area holding it and picks it whole, or else picks the whole window. An app that answers nothing, such as a game, gives its whole window.
 
 **What does the message carry?** The user's text comes first, so the chat list and notifications show it. Then comes the **pick block**, a fenced block in the `element_pick` language, and then the **pick picture**, a PNG of the pick and eight points around it, attached as `pick.png`.
 
@@ -49,6 +49,7 @@
 ### Chosen
 
 - **Layout is not a pick.** Browsers report every `div` as a group, so a hit on blank space inside a card lands on wrappers without a name or text. As DevTools and Playwright leave unnamed generic nodes and the parts inside a control out of the accessibility tree, the pick skips them.
+- **No element is too large to pick.** A whole web page or window is a fair thing to ask about, and element inspectors and UI automation tools put no size limit on what they pick either. Blank space picks what holds it rather than nothing.
 - **Rome, System Settings and terminals can be picked.** Computer Use stays out of them because an agent could approve its own requests in Rome, change its own permissions in System Settings, or run commands in a terminal. Point and Chat only reads, and only the person at the Mac starts it.
 - **Its own key, apart from the quick start key.** Pointing is one press, not a press and then a choice in the box.
 - **The pick rides in the message text, not in a new kind of message part.** Core, the API and every chat client stay as they are, and any client that does not know the block shows it as a code block.
@@ -64,5 +65,6 @@
 
 - **Point and Chat works on macOS only.** Windows and Linux have no Rome desktop app.
 - **The first read of a Chromium or Electron app can find only the page's frame.** The helper reads again while the pointer rests, up to three seconds, after the app builds its tree.
-- **Content without text, such as a canvas, has no element to pick.** The user drags an area over it instead.
+- **Content without text, such as a canvas, has no element of its own.** A click there picks what holds it, so the user drags an area over it instead.
+- **A Chromium browser's own toolbar and tabs pick its whole window.** Chromium answers a hit there with the window, though its tree holds the buttons and tabs.
 - **An area's picture can show password fields.** Only an element's own password fields and those inside it are known and blacked out.
