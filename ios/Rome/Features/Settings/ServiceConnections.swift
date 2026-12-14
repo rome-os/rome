@@ -256,6 +256,15 @@ final class ServiceConnectionsStore {
         return ended
     }
 
+    /// Whether a page has nothing left to show after a disconnect from it:
+    /// an account's page (`kind#account`), or a retired kind's page once the
+    /// kind left the list. A warning from the instance keeps either page, and
+    /// a listed kind's own page stays to offer Connect again.
+    func leavesPage(_ pageKey: String) -> Bool {
+        guard afterDisconnect[pageKey] == nil else { return false }
+        return pageKey.contains("#") || kind(String(pageKey.prefix { $0 != "#" })) == nil
+    }
+
     private static func segment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? value
     }
@@ -566,11 +575,7 @@ struct ServiceConnectionScreen: View {
         ) { account in
             Button("Disconnect", role: .destructive) {
                 Task {
-                    // An account's page has nothing left to show: go back,
-                    // unless the instance has something to say about it. A
-                    // kind's own page stays, to offer Connect again.
-                    if await store.disconnect(account, from: key), key.contains("#"),
-                       store.afterDisconnect[key] == nil { dismiss() }
+                    if await store.disconnect(account, from: key), store.leavesPage(key) { dismiss() }
                 }
             }
             Button("Cancel", role: .cancel) {}

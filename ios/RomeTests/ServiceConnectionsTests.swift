@@ -327,6 +327,35 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.disconnecting.isEmpty)
     }
 
+    /// A page with nothing left after a disconnect goes back: an account's
+    /// page, or a retired kind's page once the kind left the list. A listed
+    /// kind's own page stays, to offer Connect again.
+    @Test func leavesAPageWithNothingLeft() async {
+        let backend = FakeBackend()
+        backend.replies = [
+            "/api/connections": [
+                list(
+                    kind("discord-bot", "Discord (legacy)", status: working, accounts: [account("c-old", "old-bot")]),
+                    kind("github", "GitHub", status: working, connect: .object(["start": .string("/api/connections/github/start")]), accounts: [account("c-1", "lin-dev")])
+                ),
+                list(kind("github", "GitHub", status: working, connect: .object(["start": .string("/api/connections/github/start")]), accounts: [account("c-1", "lin-dev")])),
+                list(kind("github", "GitHub", connect: .object(["start": .string("/api/connections/github/start")]))),
+            ],
+            "/api/connections/c-old": [ConnectReply(ok: true, body: .object(["ok": .bool(true)]))],
+            "/api/connections/c-1": [ConnectReply(ok: true, body: .object(["ok": .bool(true)]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        // The retired kind left the list with its last account.
+        #expect(await store.disconnect(store.kind("discord-bot")!.accounts[0], from: "discord-bot"))
+        #expect(store.kind("discord-bot") == nil)
+        #expect(store.leavesPage("discord-bot"))
+        // GitHub stays listed: its own page stays, an account's page goes.
+        #expect(await store.disconnect(store.kind("github")!.accounts[0], from: "github"))
+        #expect(!store.leavesPage("github"))
+        #expect(store.leavesPage("github#c-1"))
+    }
+
     /// A refused disconnect says why.
     @Test func aRefusedDisconnectSaysWhy() async {
         let backend = FakeBackend()
