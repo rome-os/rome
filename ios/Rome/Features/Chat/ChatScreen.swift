@@ -484,15 +484,26 @@ struct ChatHeader: View {
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
+    /// Pushed over a page, as an app's chat over its app: Back in place of
+    /// the drawer button, and `onMenu` goes back.
+    var backs = false
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
         // buttons never move. A status line grows the pill down, past the
         // row, over the transcript, never pushing it.
         HStack(alignment: .center) {
-            DrawerButton(action: onMenu)
-            // As wide as the capsule on the right, so the identity stays in the middle.
-            .frame(width: ChatHeaderButtons.width, alignment: .leading)
+            if backs {
+                GlassCircleButton(accessibilityLabel: "Back", action: onMenu) {
+                    Image(systemName: "chevron.left").romeFont(17, .semibold)
+                }
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
+            } else {
+                DrawerButton(action: onMenu)
+                // As wide as the capsule on the right, so the identity stays in the middle.
+                .frame(width: ChatHeaderButtons.width, alignment: .leading)
+            }
             ChatIdentity.Slot { ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile) }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {

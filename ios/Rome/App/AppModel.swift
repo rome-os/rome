@@ -402,6 +402,12 @@ final class Workspace {
         return store
     }
 
+    /// The person's app main chat with `appId`, when the list of topic chats
+    /// already holds it: it opens with no request.
+    func listedAppMainChat(_ appId: String) -> String? {
+        topics.chats.first { $0.appMain == true && $0.appId == appId }?.id
+    }
+
     /// Opens the person's app main chat with `appId`, made on the server at
     /// its first open, and lists it; answers its id, or nil when the server
     /// could not.

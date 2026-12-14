@@ -18,6 +18,9 @@ struct TopicChatScreen: View {
     /// Nothing covers the chat, the drawer included; read for a blank chat,
     /// which `visibleChat` cannot name.
     var inFront = true
+    /// Pushed over an app in its sheet: the header has Back in place of the
+    /// drawer button, and `onMenu` goes back.
+    var backs = false
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -62,6 +65,7 @@ struct TopicChatScreen: View {
                 chatId: chatId,
                 draftKey: draftKey,
                 share: store?.share,
+                backs: backs,
                 onMenu: {
                     // The keyboard would stay up over the drawer.
                     composerFocused = false
@@ -361,6 +365,8 @@ private struct TopicChatHeader: View {
     let chatId: String?
     let draftKey: String
     let share: ChatShareFlow?
+    /// Back in place of the drawer button (`TopicChatScreen.backs`).
+    let backs: Bool
     let onMenu: () -> Void
     /// The Agent page for this chat, on a tab or as it was last.
     let onAgent: (AgentTab?) -> Void
@@ -411,7 +417,8 @@ private struct TopicChatHeader: View {
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) }
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
+            backs: backs
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status

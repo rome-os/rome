@@ -192,7 +192,7 @@ private let twoTurns = [
         #expect(MainShell.visibleChat(section: .chat, path: [], covered: workspace.sheetCoversChat) == conciergeChatID)
         workspace.linkedFileShown = true
         #expect(MainShell.visibleChat(section: .chat, path: [], covered: workspace.sheetCoversChat) == nil)
-        #expect(MainShell.visibleChat(agentPath: [.taskChat(chatId: "t1", title: "T")], covered: workspace.sheetCoversChat) == nil)
+        #expect(MainShell.visibleChat(pushed: [.taskChat(chatId: "t1", title: "T")], covered: workspace.sheetCoversChat) == nil)
         workspace.linkedFileShown = false
         #expect(MainShell.visibleChat(section: .topic("c1"), path: [], covered: workspace.sheetCoversChat) == "c1")
     }
