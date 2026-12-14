@@ -9,6 +9,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { ChatPictureSet } from "@/components/chat/ChatPictureSet";
 import { CollapsibleCard, CollapsibleSection } from "@/components/chat/CollapsibleCard";
+import { ElementPickChip } from "@/components/chat/ElementPickChip";
+import { parseElementPick } from "@/lib/element-pick";
 import { fenceBodyLines, parsePictureSet } from "@/lib/picture-set";
 
 // The live preview and persisted transcript mount different Markdown trees.
@@ -45,9 +47,6 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
     disclosureScope !== null && fenceOffset !== undefined
       ? `${disclosureScope}:${fenceOffset}`
       : null;
-  const [open, setOpen] = useState(() =>
-    disclosureKey === null ? true : (disclosureState?.get(disclosureKey) ?? true),
-  );
   const code = isValidElement<{
     className?: string;
     "data-block"?: string;
@@ -57,6 +56,16 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
     ? children
     : null;
   const language = /(?:^|\s)language-([^\s]+)/.exec(code?.props.className ?? "")?.[1];
+  // A code block starts open. An `element_pick` fence starts closed, as a chip
+  // or as code: its fields are data the reader seldom needs.
+  const [open, setOpen] = useState(() => {
+    const initial = language !== "element_pick";
+    return disclosureKey === null ? initial : (disclosureState?.get(disclosureKey) ?? initial);
+  });
+  const onOpenChange = (next: boolean) => {
+    if (disclosureKey !== null) disclosureState?.set(disclosureKey, next);
+    setOpen(next);
+  };
   // A `pictures` fence is a set of pictures in a reply. One with no safe
   // picture stays a code block.
   const pictureSet =
@@ -66,19 +75,27 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
           complete: fenceLinesEnded(node, code.props.children),
         })
       : null;
+  // An `element_pick` fence is an element picked on the sender's screen. One
+  // that does not read as an element stays a code block.
+  const elementPick =
+    language === "element_pick" && typeof code?.props.children === "string"
+      ? parseElementPick(code.props.children, {
+          complete: fenceLinesEnded(node, code.props.children),
+        })
+      : null;
   const isMermaid = language === "mermaid";
   const label = isMermaid ? t("markdown.mermaid") : (language ?? t("markdown.code"));
 
   if (pictureSet) return <ChatPictureSet set={pictureSet} />;
+  if (elementPick) {
+    return <ElementPickChip pick={elementPick} open={open} onOpenChange={onOpenChange} />;
+  }
 
   return (
     <CollapsibleCard className="min-w-0" data-chat-code-block={isMermaid ? "mermaid" : "code"}>
       <CollapsibleSection
         open={open}
-        onOpenChange={(next) => {
-          if (disclosureKey !== null) disclosureState?.set(disclosureKey, next);
-          setOpen(next);
-        }}
+        onOpenChange={onOpenChange}
         title={<span className="truncate text-aux text-muted-foreground">{label}</span>}
       >
         {/* Streamdown's pre renderer marks its child as block code. Keep that
