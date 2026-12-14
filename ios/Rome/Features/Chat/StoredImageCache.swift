@@ -1,14 +1,17 @@
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Pictures already loaded, so scrolling back does not fetch them again. It
 /// holds at most 64 MB of decoded pixels in memory, let go when the app goes
 /// to the background (`leftForBackground`), and on disk
-/// (`ImageDiskCache.thumbnails`) the fetched bytes of the open instance's
-/// pictures, so they show offline, after a relaunch, and on return: an
-/// `/api/assets/` file as it is, a project or memory file with its ETag,
-/// asked about again on first use (`Keeping`). The app uses `shared`; a test
-/// makes its own, so it never sees another test's pictures or resets.
+/// (`ImageDiskCache.thumbnails`) the pictures shown while an instance is
+/// open, so they show offline, after a relaunch, and on return: an
+/// `/api/assets/` file or a picture of the open web as it is, a project or
+/// memory file with its ETag, asked about once each time the instance opens
+/// (`Keeping`). The app uses `shared`; a test makes its own, so it never sees
+/// another test's pictures or resets.
 @MainActor
 final class StoredImageCache {
     static let shared = StoredImageCache(disk: .thumbnails)
@@ -23,7 +26,9 @@ final class StoredImageCache {
     private let disk: ImageDiskCache?
     /// The open instance, whose folder on disk is read and written; nil when none is open.
     private var instance: String?
-    /// The largest picture kept on disk, in bytes; thumbnails are 5–30 KB.
+    /// The largest fetched file kept on disk as it came, in bytes; the
+    /// instance's thumbnails are 5–30 KB. A larger one, such as an original
+    /// from the open web, is kept as the picture shown, encoded again.
     nonisolated static let diskLimit = 1024 * 1024
     /// Pictures written since the disk was last trimmed.
     private var writes = 0
@@ -49,6 +54,7 @@ final class StoredImageCache {
     func reset(instance: String? = nil, account: AccountStamp = .unchecked) {
         scope = UUID()
         cache.removeAllObjects()
+        revalidated.removeAll()
         self.instance = instance
         self.account = account
         if let disk, let instance {
@@ -76,16 +82,24 @@ final class StoredImageCache {
 
     /// How a fetched picture is kept beyond memory.
     enum Keeping: Sendable {
-        /// In memory only: a picture from the open web.
+        /// In memory only: a picture shown with no instance's loaders, such
+        /// as in a preview.
         case memory
         /// On disk, used as it is: an `/api/assets/` file, which never
-        /// changes at its name.
+        /// changes at its name, and a picture of the open web, which seldom
+        /// does: fetching it again each time a row is rebuilt costs more
+        /// than a rare stale copy.
         case unchanging
-        /// On disk with its ETag, and asked about again on first use: a
-        /// project or memory file, which can be rewritten at its path. An
-        /// unchanged one costs a 304; offline, the kept copy shows.
+        /// On disk with its ETag, and asked about once each time the
+        /// instance opens: a project or memory file, which can be rewritten
+        /// at its path. An unchanged one costs a 304; offline, the kept copy
+        /// shows.
         case revalidated
     }
+
+    /// The `.revalidated` pictures the instance answered for since it
+    /// opened: their kept copies are used as they are until the next `reset`.
+    private var revalidated: Set<String> = []
 
     /// The account the open workspace belongs to.
     private var account = AccountStamp.unchecked
@@ -124,7 +138,7 @@ final class StoredImageCache {
         if let disk, let instance {
             kept = await Task.detached(priority: .userInitiated) { disk.dataAndTag(instance: instance, key: name) }.value
         }
-        if let kept, keeping == .unchanging, let image = await Self.decode(kept.data, maxPixel: maxPixel) {
+        if let kept, keeping == .unchanging || revalidated.contains(name), let image = await Self.decode(kept.data, maxPixel: maxPixel) {
             store(image, for: key)
             return image
         }
@@ -140,10 +154,10 @@ final class StoredImageCache {
         let data = response.data ?? kept?.data
         guard let data, let image = await Self.decode(data, maxPixel: maxPixel) else { throw APIError.decoding }
         store(image, for: key)
+        if keeping == .revalidated, scope == self.scope { revalidated.insert(name) }
         // Only while the same workspace is open: after a switch or sign-out,
         // even back to the same instance, nothing writes the old load back.
-        // Only thumbnails: a picture too large to shrink comes as its original.
-        if let disk, let instance, scope == self.scope, response.data != nil, data.count <= Self.diskLimit {
+        if let disk, let instance, scope == self.scope, response.data != nil {
             let etag = keeping == .revalidated ? response.etag : nil
             writes += 1
             let trims = writes >= 20
@@ -152,7 +166,8 @@ final class StoredImageCache {
             // while the account is in use: a sign-out waits for a write that
             // passed the check, and wipes after it.
             await Task.detached(priority: .utility) {
-                account.ifCurrent { disk.store(data, etag: etag, instance: instance, key: name) }
+                guard let kept = data.count <= Self.diskLimit ? data : Self.encoded(image) else { return }
+                account.ifCurrent { disk.store(kept, etag: etag, instance: instance, key: name) }
             }.value
             if trims { Task.detached(priority: .utility) { disk.trim() } }
         }
@@ -163,6 +178,17 @@ final class StoredImageCache {
     /// in memory where `name` will look for it.
     func seed(_ name: String, image: CGImage) {
         store(image, for: key(name))
+    }
+
+    /// `image` as a file: a PNG when it has transparency, else a JPEG.
+    nonisolated static func encoded(_ image: CGImage) -> Data? {
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let type = opaque ? UTType.jpeg : UTType.png
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
     }
 
     /// Decoded small and off the main actor: a picture from the web may be huge.
