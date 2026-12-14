@@ -26,15 +26,28 @@ function authHeaderFor(apiKey: string): Record<string, string> {
   return apiKey.startsWith("uak_") ? { "x-user-api-key": apiKey } : { "x-api-key": apiKey };
 }
 
-/** Two connects of one service at once share one lookup, so they make one sign-in setup. */
-const ensuring = new Map<string, Promise<string>>();
-
 export function composioRestApi(apiKey: string): ComposioApi {
   const rest = new Composio({
     apiKey: null,
     baseURL: BASE_URL,
     defaultHeaders: authHeaderFor(apiKey),
   });
+  /** Two connects of one service at once share one lookup, so they make one
+   *  sign-in setup. Kept per key, so a lookup never answers for another key. */
+  const ensuring = new Map<string, Promise<string>>();
+
+  type Query = Parameters<typeof rest.connectedAccounts.list>[0];
+  /** Every page of the connected accounts `query` names. */
+  async function allAccounts(query: Query) {
+    const items = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await rest.connectedAccounts.list({ ...query, ...(cursor ? { cursor } : {}) });
+      items.push(...page.items);
+      cursor = page.next_cursor;
+    } while (cursor);
+    return items;
+  }
 
   async function ensureAuthConfig(toolkit: string): Promise<string> {
     const existing = await rest.authConfigs.list({ toolkit_slug: toolkit });
@@ -67,14 +80,11 @@ export function composioRestApi(apiKey: string): ComposioApi {
 
   return {
     async listAccounts(userId) {
-      return (await rest.connectedAccounts.list({ user_ids: [userId] })).items;
+      return allAccounts({ user_ids: [userId] });
     },
     async listByToolkit(userId, toolkit) {
-      const list = await rest.connectedAccounts.list({
-        user_ids: [userId],
-        toolkit_slugs: [toolkit],
-      });
-      return list.items.map((item) => ({
+      const items = await allAccounts({ user_ids: [userId], toolkit_slugs: [toolkit] });
+      return items.map((item) => ({
         id: item.id,
         alias: item.alias ?? null,
         status: item.status,
