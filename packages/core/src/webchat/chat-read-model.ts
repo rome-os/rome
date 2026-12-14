@@ -20,8 +20,8 @@
 // Nothing reads through it yet: the dashboard still reads its legacy tables
 // until the Chats switch moves it here.
 
-import { shownSql } from "./privacy.js";
-import { sql } from "drizzle-orm";
+import { shownSql, TASK_CHAT_TRIGGER_KIND } from "./privacy.js";
+import { type SQL, sql } from "drizzle-orm";
 import { automatedSource } from "./automated-source.js";
 import type { AgentInputState, ChatId } from "@rome-os/app-runtime";
 import { CHAT_MESSAGES, CHATS } from "../chats/storage/messages-sql.js";
@@ -80,6 +80,18 @@ export interface ChatSearchHit {
   role: TranscriptRole;
   snippet: string;
   createdAt: Date;
+  /** What matched: a line, or only the chat's name, when the line is the
+   *  chat's latest. */
+  matched: "line" | "name";
+}
+
+interface SearchRow {
+  line: number;
+  id: string;
+  chat_id: string;
+  from_rome: number;
+  text: string;
+  said_at: number;
 }
 
 // A task chat whose task ended waits on no one: its open cards are closed
@@ -182,7 +194,6 @@ export const chatsSessionOwnerSpokeAt = sql<number | null>`(
   and coalesce(m."sender_account_id", '') not like 'automated::%'
 )`;
 
-const SEARCH_SCAN_LIMIT = 400;
 const SNIPPET_CONTEXT = 40;
 const SNIPPET_LENGTH = 160;
 const LIKE_ESCAPE = "\\";
@@ -354,93 +365,123 @@ export class ChatReadModel {
   /**
    * The dashboard chats whose lines hold every whitespace-separated term of
    * `query`, case-insensitive, each with its most recent matching line and a
-   * snippet around the first hit, most recent first, at most `limit` chats.
+   * snippet around the first hit, most recent first. Task chats and the other
+   * chats each get up to `limit`, so the many task chats never crowd the main
+   * chat and topic chats out.
+   *
+   * With `nameLimit`, up to that many more chats of each kind follow whose
+   * name holds every term but whose hit is not among those, each with its
+   * latest line from Rome (else its latest line) as the snippet, most recent
+   * activity first. `visibleTo` keeps only the chats a search shows that
+   * owner, and `installedApps` only the chats with no app or one of those
+   * apps, before the limits.
    */
-  /** `visibleTo` keeps only the chats a search shows that owner, and
-   *  `installedApps` only the chats with no app or one of those apps, before
-   *  the limits. */
   async search(
     query: string,
     limit: number,
     visibleTo?: string | null,
     installedApps?: readonly string[],
+    nameLimit = 0,
   ): Promise<ChatSearchHit[]> {
     const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
-    const matchesEveryTerm = sql.join(
-      terms.map((term) => sql`lower(m.text) LIKE ${`%${escapeLike(term)}%`} ESCAPE ${LIKE_ESCAPE}`),
-      sql` AND `,
-    );
-    const rows = await this.db.all<{
-      line: number;
-      id: string;
-      chat_id: string;
-      from_rome: number;
-      text: string;
-      said_at: number;
-    }>(sql`
-      SELECT m.id AS line, m.key AS id, s.id AS chat_id,
+    const shown =
+      visibleTo === undefined
+        ? sql``
+        : sql`AND ${shownSql(
+            {
+              id: sql`s.id`,
+              agentName: sql`s.agent_name`,
+              ownerKey: sql`s.owner_key`,
+              triggerKind: sql`s.trigger_kind`,
+            },
+            visibleTo,
+          )}`;
+    const ofInstalledApp =
+      installedApps === undefined
+        ? sql``
+        : installedApps.length === 0
+          ? sql`AND s.app_id IS NULL`
+          : sql`AND (s.app_id IS NULL OR s.app_id IN (${sql.join(
+              installedApps.map((id) => sql`${id}`),
+              sql`, `,
+            )}))`;
+    const isTask = sql`coalesce(s.trigger_kind, '') = ${TASK_CHAT_TRIGGER_KIND}`;
+    const rows = await this.db.all<SearchRow>(sql`
+      SELECT m.id AS line, m.key AS id, hit.chat_id,
         m.sender_agent IS NOT NULL AS from_rome, m.text, m.said_at
-      -- CROSS JOIN keeps the lines outside: one pass over them, which the
-      -- match needs anyway, and the joins only for the lines that match.
-      -- Left to choose, SQLite reaches every line through each chat's index.
-      FROM ${CHAT_MESSAGES} m
-      CROSS JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = 'webchat'
-      -- A speaker finds what its transcript draws: its own thread, from when it
-      -- joined.
-      CROSS JOIN rome_sessions s ON s.chat_id = c.id AND m.thread_id IS s.thread_id
-        AND m.said_at >= s.created_at
-      WHERE ${matchesEveryTerm}
-      ${
-        visibleTo === undefined
-          ? sql``
-          : sql`AND ${shownSql(
-              {
-                id: sql`s.id`,
-                agentName: sql`s.agent_name`,
-                ownerKey: sql`s.owner_key`,
-                triggerKind: sql`s.trigger_kind`,
-              },
-              visibleTo,
-            )}`
-      }
-      ${
-        installedApps === undefined
-          ? sql``
-          : installedApps.length === 0
-            ? sql`AND s.app_id IS NULL`
-            : sql`AND (s.app_id IS NULL OR s.app_id IN (${sql.join(
-                installedApps.map((id) => sql`${id}`),
-                sql`, `,
-              )}))`
-      }
+      FROM (
+        -- Each kind ranks its chats by their latest matching line.
+        SELECT line, chat_id,
+          row_number() OVER (PARTITION BY task ORDER BY said_at DESC, line DESC) AS rank
+        FROM (
+          SELECT m.id AS line, s.id AS chat_id, m.said_at, ${isTask} AS task,
+            row_number() OVER (PARTITION BY s.id ORDER BY m.said_at DESC, m.id DESC) AS nth
+          -- CROSS JOIN keeps the lines outside: one pass over them, which the
+          -- match needs anyway, and the joins only for the lines that match.
+          -- Left to choose, SQLite reaches every line through each chat's index.
+          FROM ${CHAT_MESSAGES} m
+          CROSS JOIN ${CHATS} c ON c.id = m.chat_id AND c.platform = 'webchat'
+          -- A speaker finds what its transcript draws: its own thread, from
+          -- when it joined.
+          CROSS JOIN rome_sessions s ON s.chat_id = c.id AND m.thread_id IS s.thread_id
+            AND m.said_at >= s.created_at
+          WHERE ${termsIn(sql`m.text`, terms)} ${shown} ${ofInstalledApp}
+        ) WHERE nth = 1
+      ) hit
+      -- Only the lines that are shown carry their text out of the ranking.
+      CROSS JOIN ${CHAT_MESSAGES} m ON m.id = hit.line
+      WHERE hit.rank <= ${limit}
       ORDER BY m.said_at DESC, m.id DESC
-      LIMIT ${SEARCH_SCAN_LIMIT}
     `);
+    const found = rows.map((row) => row.chat_id);
+    const named =
+      nameLimit > 0
+        ? await this.db.all<SearchRow>(sql`
+      SELECT m.id AS line, m.key AS id, named.chat_id,
+        m.sender_agent IS NOT NULL AS from_rome, m.text, m.said_at
+      FROM (
+        SELECT s.id AS chat_id, s.chat_id AS place, s.thread_id, s.created_at AS since,
+          row_number() OVER (PARTITION BY ${isTask} ORDER BY s.activity_at DESC, s.id DESC) AS rank
+        FROM rome_sessions s
+        CROSS JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
+        WHERE ${termsIn(sql`s.name`, terms)} ${shown} ${ofInstalledApp}
+          AND s.id NOT IN (SELECT value FROM json_each(${JSON.stringify(found)}))
+      ) named
+      -- The chat's latest line from Rome says where it got to; a chat Rome
+      -- has not answered yet shows its latest line.
+      CROSS JOIN ${CHAT_MESSAGES} m ON m.id = coalesce(
+        (${latestLine(sql`AND l.sender_agent IS NOT NULL`)}),
+        (${latestLine(sql``)})
+      )
+      WHERE named.rank <= ${nameLimit}
+      ORDER BY m.said_at DESC, m.id DESC
+    `)
+        : [];
     // A hit draws as its line does in the transcript, under the line's
     // first turn link whichever speaker holds it.
-    const links = this.links.turnsOf(rows.map((row) => row.line));
-    const hits: ChatSearchHit[] = [];
-    const seen = new Set<string>();
-    for (const row of rows) {
-      if (seen.has(row.chat_id)) continue;
-      const snippet = snippetAround(row.text.replace(/\s+/g, " ").trim(), terms);
-      if (!snippet) continue;
-      seen.add(row.chat_id);
-      hits.push({
-        chatId: row.chat_id,
-        messageId: row.id,
-        role: row.from_rome
-          ? "assistant"
-          : links.get(row.line)?.role === "prompt"
-            ? "user"
-            : "notification",
-        snippet,
-        createdAt: new Date(row.said_at * 1000),
-      });
-      if (hits.length >= limit) break;
-    }
-    return hits;
+    const links = this.links.turnsOf([...rows, ...named].map((row) => row.line));
+    const hit = (row: SearchRow, snippet: string | null, matched: ChatSearchHit["matched"]) =>
+      snippet
+        ? [
+            {
+              chatId: row.chat_id,
+              messageId: row.id,
+              role: row.from_rome
+                ? ("assistant" as const)
+                : links.get(row.line)?.role === "prompt"
+                  ? ("user" as const)
+                  : ("notification" as const),
+              snippet,
+              createdAt: new Date(row.said_at * 1000),
+              matched,
+            },
+          ]
+        : [];
+    return [
+      ...rows.flatMap((row) => hit(row, snippetAround(flatten(row.text), terms), "line")),
+      ...named.flatMap((row) => hit(row, snippetFromStart(flatten(row.text)), "name")),
+    ];
   }
 
   /**
@@ -499,6 +540,28 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (character) => `${LIKE_ESCAPE}${character}`);
 }
 
+/** Whether `column` holds every one of `terms`, which are lower case. */
+function termsIn(column: SQL, terms: readonly string[]): SQL {
+  return sql.join(
+    terms.map(
+      (term) => sql`lower(${column}) LIKE ${`%${escapeLike(term)}%`} ESCAPE ${LIKE_ESCAPE}`,
+    ),
+    sql` AND `,
+  );
+}
+
+/** The id of the `named` chat's latest line with words, narrowed by `where`. */
+function latestLine(where: SQL): SQL {
+  return sql`SELECT l.id FROM ${CHAT_MESSAGES} l
+    WHERE l.chat_id = named.place AND l.thread_id IS named.thread_id
+      AND l.said_at >= named.since AND l.text <> '' ${where}
+    ORDER BY l.said_at DESC, l.id DESC LIMIT 1`;
+}
+
+function flatten(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 function snippetAround(text: string, terms: string[]): string | null {
   const lowered = text.toLocaleLowerCase();
   let firstHit = Number.POSITIVE_INFINITY;
@@ -514,4 +577,11 @@ function snippetAround(text: string, terms: string[]): string | null {
   }
   const end = Math.min(text.length, start + SNIPPET_LENGTH);
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+}
+
+/** The start of `text`, up to {@link SNIPPET_LENGTH} characters, or null
+ *  when it has no words. */
+function snippetFromStart(text: string): string | null {
+  if (!text) return null;
+  return text.length > SNIPPET_LENGTH ? `${text.slice(0, SNIPPET_LENGTH).trim()}…` : text;
 }

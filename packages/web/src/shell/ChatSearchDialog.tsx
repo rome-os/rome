@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Archive,
   Check,
+  ChevronRight,
   Folder,
   MessageSquare,
   Plus,
@@ -32,6 +33,7 @@ import {
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppsList } from "@/hooks/use-apps";
 import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useChatSessions } from "@/hooks/use-chat-sessions";
@@ -47,7 +49,7 @@ import {
 } from "@/lib/chat-api";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
 import { isChatSearchShortcut, chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
-import { activeSessionFromPath, chatPath, sessionActivityTime } from "@/lib/chat-session";
+import { activeSessionFromPath, chatKind, chatPath, sessionActivityTime } from "@/lib/chat-session";
 import { loadedConciergeChatId } from "@/hooks/use-concierge";
 import type {
   AgentCatalogGroup,
@@ -84,7 +86,13 @@ const RECENT_CHAT_LIMIT = 10;
  * matches first, and more typing narrows the rest.
  */
 const MAX_CHAT_RESULTS = 50;
+/** The task chats the All tab lists before a row that opens the Tasks tab. */
+const ALL_TAB_TASK_LIMIT = 3;
 const CONTENT_SEARCH_DEBOUNCE_MS = 200;
+
+/** Which results a search shows: everything, or one kind. Task chats are a
+ * kind of their own, so the many of them never push the chats down. */
+type SearchTab = "all" | "chats" | "tasks" | "apps";
 
 /** One row of the result list: a session, plus the message-content hit that
  * surfaced it (absent when the session matched by title/project only). */
@@ -344,6 +352,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
   const location = useLocation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<SearchTab>("all");
   // The agent a new chat will go to. Once pinned, the field holds the
   // message rather than a search.
   const [agentMention, setAgentMention] = useState<AgentMention | null>(null);
@@ -402,6 +411,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     openGenerationRef.current += 1;
     if (!open) return;
     setQuery("");
+    setTab("all");
     setAgentMention(null);
     setAgentCatalog(null);
     setSendError(null);
@@ -522,31 +532,49 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       .map((entry) => entry.session);
   }, [normalizedQuery, sessions]);
 
-  // Title/project matches first (existing ranking), then sessions that only
-  // matched via message content, ordered by match recency. A session that
-  // matched both ways keeps its title rank and gains the snippet.
-  const visibleEntries = useMemo<SearchEntry[]>(() => {
+  // Task chats and the other chats are listed apart, each with the sessions
+  // whose title or project matched first (existing ranking), then those only
+  // the server found: by message content, most recent first, then by name. A
+  // session that matched both ways keeps its title rank and gains the
+  // snippet, and the server gives a title match its latest message.
+  const { visibleEntries, taskEntries } = useMemo<{
+    visibleEntries: SearchEntry[];
+    taskEntries: SearchEntry[];
+  }>(() => {
     if (!normalizedQuery) {
-      return matchingSessions.slice(0, RECENT_CHAT_LIMIT).map((session) => ({ session }));
+      return {
+        visibleEntries: matchingSessions
+          .slice(0, RECENT_CHAT_LIMIT)
+          .map((session) => ({ session })),
+        taskEntries: [],
+      };
     }
     const currentContentMatches = contentSearchQuery === trimmedQuery ? contentMatches : [];
     const matchBySession = new Map(
       currentContentMatches.map((match) => [match.session.id, match.message] as const),
     );
-    const entries: SearchEntry[] = matchingSessions.slice(0, MAX_CHAT_RESULTS).map((session) => ({
-      session,
-      match: matchBySession.get(session.id),
-    }));
+    const chats: SearchEntry[] = [];
+    const tasks: SearchEntry[] = [];
+    const add = (session: ChatSession, match: SearchEntry["match"]) => {
+      const entries = chatKind(session, mainChatId) === "task" ? tasks : chats;
+      if (entries.length < MAX_CHAT_RESULTS) entries.push({ session, match });
+    };
+    for (const session of matchingSessions) add(session, matchBySession.get(session.id));
     // The endpoint returns one match per session, so only a session that
     // already matched by title needs skipping here.
     const titleMatched = new Set(matchingSessions.map((session) => session.id));
     for (const match of currentContentMatches) {
-      if (entries.length >= MAX_CHAT_RESULTS) break;
-      if (titleMatched.has(match.session.id)) continue;
-      entries.push({ session: match.session, match: match.message });
+      if (!titleMatched.has(match.session.id)) add(match.session, match.message);
     }
-    return entries;
-  }, [contentMatches, contentSearchQuery, matchingSessions, normalizedQuery, trimmedQuery]);
+    return { visibleEntries: chats, taskEntries: tasks };
+  }, [
+    contentMatches,
+    contentSearchQuery,
+    mainChatId,
+    matchingSessions,
+    normalizedQuery,
+    trimmedQuery,
+  ]);
 
   const queryTerms = useMemo(
     () => (normalizedQuery ? normalizedQuery.split(/\s+/) : []),
@@ -709,15 +737,26 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
   const chatLoading = sessions === null && !loadError;
   const contentPending = isSearching && contentSearchQuery !== trimmedQuery;
   const showNewChatResult = isSearching && offersCommonChats && newChatMatches;
-  const resultCount =
-    Number(showNewChatResult) +
-    matchingPageEntries.length +
-    matchingApps.length +
-    visibleEntries.length;
+  // Pages and the New chat command show under All only.
+  const tabCounts: Record<SearchTab, number> = {
+    all:
+      Number(showNewChatResult) +
+      matchingPageEntries.length +
+      matchingApps.length +
+      visibleEntries.length +
+      taskEntries.length,
+    chats: visibleEntries.length,
+    tasks: taskEntries.length,
+    apps: matchingApps.length,
+  };
+  const shows = (kind: Exclude<SearchTab, "all">) => tab === "all" || tab === kind;
+  const resultCount = isSearching ? tabCounts[tab] : visibleEntries.length;
   const relevantLoading = isSearching
     ? chatLoading || appsLoading || contentLoading || contentPending
     : chatLoading;
   const hasResults = resultCount > 0;
+  // Another tab has what this one does not.
+  const resultsElsewhere = !hasResults && tabCounts.all > 0;
   const hasPartialFailure = isSearching && (loadError || Boolean(appsError));
   const agentCatalogLoading = pickingAgent && agentCatalog === null && !agentCatalogError;
   const agentCount = matchingAgentGroups.reduce((count, group) => count + group.agents.length, 0);
@@ -869,7 +908,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     );
   });
 
-  const chatItems = visibleEntries.map((entry) => (
+  const chatRow = (entry: SearchEntry) => (
     <ChatResultRow
       key={`chat:${entry.session.id}`}
       session={entry.session}
@@ -878,7 +917,40 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
       current={entry.session.id === currentSessionId}
       onOpen={openSessionById}
     />
-  ));
+  );
+  const chatItems = visibleEntries.map(chatRow);
+  const taskItems = (tab === "all" ? taskEntries.slice(0, ALL_TAB_TASK_LIMIT) : taskEntries).map(
+    chatRow,
+  );
+  const moreTasks = tab === "all" ? taskEntries.length - ALL_TAB_TASK_LIMIT : 0;
+  const allTasksLabel = t("recentChats.searchAllTasks", { count: taskEntries.length });
+  const allTasksItem =
+    moreTasks > 0 ? (
+      <CommandItem
+        key="command:all-tasks"
+        value="command:all-tasks"
+        aria-label={allTasksLabel}
+        onSelect={() => setTab("tasks")}
+        className="group min-h-10 gap-3 rounded-8 px-2 py-2 text-left text-aux text-muted-foreground data-[selected=true]:bg-surface-hover data-[selected=true]:text-foreground"
+      >
+        <span className="inline-flex w-9 shrink-0 justify-center">
+          <ChevronRight className="size-4" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{allTasksLabel}</span>
+      </CommandItem>
+    ) : null;
+
+  const tabLabel = (label: string, count: number) => (
+    <span className="whitespace-nowrap">
+      {label} <span className="tabular-nums text-muted-foreground">{count}</span>
+    </span>
+  );
+  const tabOptions: { value: SearchTab; label: ReactNode }[] = [
+    { value: "all", label: tabLabel(t("recentChats.searchTabAll"), tabCounts.all) },
+    { value: "chats", label: tabLabel(t("recentChats.searchChatsGroup"), tabCounts.chats) },
+    { value: "tasks", label: tabLabel(t("recentChats.searchTasksGroup"), tabCounts.tasks) },
+    { value: "apps", label: tabLabel(t("recentChats.searchAppsGroup"), tabCounts.apps) },
+  ];
 
   return (
     <Dialog
@@ -1068,6 +1140,22 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
             )
           ) : (
             <>
+              {/* A mouse pick hands the keys back to the field, so typing and
+                  ↑↓ go on from there; a keyboard pick keeps its focus. */}
+              <div
+                className="overflow-x-auto px-4 pt-3"
+                onClick={(event) => {
+                  if (event.detail > 0) inputRef.current?.focus();
+                }}
+              >
+                <SegmentedControl
+                  size="sm"
+                  aria-label={t("recentChats.searchTabsLabel")}
+                  options={tabOptions}
+                  value={tab}
+                  onValueChange={setTab}
+                />
+              </div>
               {hasResults ? (
                 <div
                   className="flex items-center gap-2 px-4 pb-1 pt-3 text-aux text-muted-foreground"
@@ -1133,14 +1221,18 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
                   >
                     <SearchX className="mb-3 size-6 text-muted-foreground" aria-hidden />
                     <p className="text-ui text-foreground">
-                      {hasPartialFailure
-                        ? t("recentChats.searchNoAvailableResults")
-                        : t("recentChats.searchNoResults")}
+                      {resultsElsewhere
+                        ? t("recentChats.searchNoTabResults")
+                        : hasPartialFailure
+                          ? t("recentChats.searchNoAvailableResults")
+                          : t("recentChats.searchNoResults")}
                     </p>
                     <p className="mt-1 text-aux text-muted-foreground">
-                      {hasPartialFailure
-                        ? t("recentChats.searchNoAvailableResultsDescription")
-                        : t("recentChats.searchNoResultsDescription")}
+                      {resultsElsewhere
+                        ? t("recentChats.searchNoTabResultsDescription")
+                        : hasPartialFailure
+                          ? t("recentChats.searchNoAvailableResultsDescription")
+                          : t("recentChats.searchNoResultsDescription")}
                     </p>
                   </div>
                 )
@@ -1166,18 +1258,25 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
               <>
                 {hasResults &&
                 isSearching &&
+                tab === "all" &&
                 (showNewChatResult || matchingPageEntries.length > 0) ? (
                   <CommandGroup heading={t("recentChats.searchPagesGroup")}>
                     {showNewChatResult ? newChatItem : null}
                     {pageItems}
                   </CommandGroup>
                 ) : null}
-                {hasResults && isSearching && matchingApps.length > 0 ? (
+                {hasResults && isSearching && shows("apps") && matchingApps.length > 0 ? (
                   <CommandGroup heading={t("recentChats.searchAppsGroup")}>{appItems}</CommandGroup>
                 ) : null}
-                {hasResults && isSearching && visibleEntries.length > 0 ? (
+                {hasResults && isSearching && shows("chats") && visibleEntries.length > 0 ? (
                   <CommandGroup heading={t("recentChats.searchChatsGroup")}>
                     {chatItems}
+                  </CommandGroup>
+                ) : null}
+                {hasResults && isSearching && shows("tasks") && taskEntries.length > 0 ? (
+                  <CommandGroup heading={t("recentChats.searchTasksGroup")}>
+                    {taskItems}
+                    {allTasksItem}
                   </CommandGroup>
                 ) : null}
                 {hasResults && !isSearching ? chatItems : null}
