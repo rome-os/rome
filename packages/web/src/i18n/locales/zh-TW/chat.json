@@ -7,6 +7,21 @@
     "mermaid": "Mermaid 圖表",
     "imageNotAvailable": "圖片無法顯示"
   },
+  "elementPick": {
+    "area": "區域 {{size}}",
+    "fields": {
+      "app": "應用程式",
+      "window": "視窗",
+      "page": "頁面",
+      "url": "網址",
+      "element": "元素",
+      "label": "名稱",
+      "value": "值",
+      "text": "文字",
+      "selected_text": "選取的文字",
+      "area": "區域"
+    }
+  },
   "title": "Rome",
   "concierge": {
     "typing": "正在輸入",

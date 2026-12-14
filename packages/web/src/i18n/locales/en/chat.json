@@ -7,6 +7,21 @@
     "mermaid": "Mermaid diagram",
     "imageNotAvailable": "Image not available"
   },
+  "elementPick": {
+    "area": "Area {{size}}",
+    "fields": {
+      "app": "App",
+      "window": "Window",
+      "page": "Page",
+      "url": "Address",
+      "element": "Element",
+      "label": "Name",
+      "value": "Value",
+      "text": "Text",
+      "selected_text": "Selected text",
+      "area": "Area"
+    }
+  },
   "title": "Rome",
   "concierge": {
     "typing": "Typing",
