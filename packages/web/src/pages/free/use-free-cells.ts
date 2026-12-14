@@ -386,18 +386,20 @@ function nextOrder(placements: WidgetPlacement[]): number {
   return placements.reduce((max, p) => Math.max(max, p.order), 0) + 1;
 }
 
+/** Marks tab `id` unread, unless it is the tab in view. */
+function markUnread(id: string): void {
+  if ((toolView.collapsed || toolView.activeId !== id) && !toolView.unreadIds.includes(id)) {
+    saveToolView({ ...toolView, unreadIds: [...toolView.unreadIds, id] });
+    notify();
+  }
+}
+
 export function autoPlaceProjects(activate = false): string | null {
   const current = getSnapshot();
   const existing = current.find((p) => p.type === "projects");
   if (existing) {
     if (activate) selectTool(existing.id);
-    else if (
-      (toolView.collapsed || toolView.activeId !== existing.id) &&
-      !toolView.unreadIds.includes(existing.id)
-    ) {
-      saveToolView({ ...toolView, unreadIds: [...toolView.unreadIds, existing.id] });
-      notify();
-    }
+    else markUnread(existing.id);
     return existing.id;
   }
 
@@ -488,6 +490,17 @@ export function autoPlaceApp(
   persist(next.placements);
   if (activate) selectTool(next.id);
   return next.id;
+}
+
+/**
+ * Shows app `appId`, which the agent just installed. A tab already on it keeps
+ * its page and is only marked unread: the page reloads the app itself when the
+ * app's web bundle changed (AppWidget). Otherwise the app gets a tab.
+ */
+export function placeInstalledApp(appId: string): void {
+  const existing = getSnapshot().find((p) => p.type === "app" && p.targetId === appId);
+  if (existing) markUnread(existing.id);
+  else autoPlaceApp(appId);
 }
 
 // Agent placements already applied: the tile each one mounted, keyed by layout
