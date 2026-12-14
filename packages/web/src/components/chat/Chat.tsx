@@ -1169,7 +1169,8 @@ export function Chat({
   // is in focus, so Go to message reads history down to the message as
   // Respond in the Tasks panel does.
   const pinnedMessages = usePinnedMessagesState(mainSessionId ?? null);
-  // A comment's preview of a quote from an app's page shows the app's tab.
+  // A comment's preview of a quote from an app's page shows the app's tab. A
+  // chat not made yet has no tabs of its own to show, so its quote stays text.
   const showAppQuoted = useCallback(
     (appId: string) => {
       if (mainSessionId) showAppIfSessionActive(mainSessionId, appId);
@@ -1181,7 +1182,7 @@ export function Chat({
     sessionId: mainSessionId ?? null,
     jump: concierge ? chain.open : showQuotedMessage,
     show: showInChat,
-    showApp: showAppQuoted,
+    showApp: mainSessionId ? showAppQuoted : undefined,
     onDismiss: chain.close,
     focusComposer: () => composerRef.current?.focus(),
   });
