@@ -57,6 +57,12 @@ export function inCoreOrder(kinds: readonly Kind[]): Kind[] {
   return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
+/** Kinds that cannot be connected beside each other: GitHub's two ways. */
+const EXCLUDES: Record<string, readonly string[]> = {
+  github: ["github_app"],
+  github_app: ["github"],
+};
+
 /** A kind offered under another kind's tile while neither is connected. */
 const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
   github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
@@ -86,7 +92,8 @@ function startOf(connection: ApiConnection, target: string): Kind["connect"] & o
  * The `kinds` core answers for `connections`, by the rules of core's
  * `kindEntries`: one per kind, each with the accounts that give Rome access
  * and the status of the one that most needs the guardian. A kind offers a new
- * account while it has none or takes several; GitHub's whole-account way goes
+ * account while it has none or takes several, and only while no kind it
+ * excludes has an account; GitHub's whole-account way goes
  * under Rome's GitHub App while neither has an account.
  */
 export function kindsOf(
@@ -104,9 +111,8 @@ export function kindsOf(
   for (const entry of connections) {
     byKind.set(entry.connectionKind, [...(byKind.get(entry.connectionKind) ?? []), entry]);
   }
-  const entries = new Map<string, Kind>();
-  for (const [kind, ofKind] of byKind) {
-    const accounts = ofKind
+  const accountsOf = (kind: string) =>
+    (byKind.get(kind) ?? [])
       .filter((entry) => entry.id !== null && entry.status !== null)
       .map((entry): Account => {
         const display = Object.values(entry.display).find((value) => value !== null) ?? null;
@@ -119,7 +125,12 @@ export function kindsOf(
           ...(status.state === "broken" ? { reconnect: startOf(entry, entry.id!) } : {}),
         };
       });
-    const offered = !closed.includes(kind);
+  const entries = new Map<string, Kind>();
+  for (const [kind, ofKind] of byKind) {
+    const accounts = accountsOf(kind);
+    const offered =
+      !closed.includes(kind) &&
+      !(EXCLUDES[kind] ?? []).some((other) => accountsOf(other).length > 0);
     if (!offered && accounts.length === 0) continue;
     const first = ofKind[0]!;
     const addable = accounts.length === 0 || first.severalAccounts === true;

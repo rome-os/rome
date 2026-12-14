@@ -32,7 +32,6 @@ import {
   type WorkingFolder,
   type WorkingFolderInput,
 } from "@rome/api-types/concierge";
-import type { Capability } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import type { SettingsMap } from "@/hooks/use-settings";
 import { CONCIERGE_AGENT_ID } from "@/hooks/use-concierge";
