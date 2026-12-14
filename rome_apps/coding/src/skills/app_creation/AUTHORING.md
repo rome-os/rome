@@ -176,6 +176,9 @@ lets the agent hand over `[Ticket T-1423](/apps/tickets/T-1423)` instead of
 
 - Drive views from the route: read it with `getCurrentAppPath()` /
   `subscribeToAppPath(cb)`, change it with `navigateToApp(path)`.
+- Keep the top-left app title linked to the app home when replacing the
+  template header. Clicking it should return to the initial view and scroll
+  to the top immediately, even from the home route.
 - Keep path ids stable and human-meaningful — they end up in shareable links.
 
 See REFERENCE.md → "Rome App access" for the path shape and helper APIs.
