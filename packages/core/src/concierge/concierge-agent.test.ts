@@ -167,7 +167,7 @@ describe("the Concierge agent", () => {
     const each = section("## Each message");
     expect(each).toContain("Handle each guardian message in exactly one of three ways:");
     expect(each).toContain(
-      "When you interpreted or reworded what they said, the same line carries your reading",
+      "When you interpreted what they said, the same line carries your reading",
     );
     expect(each).toContain("👍 for a plain yes or an instruction you only note");
     expect(each).toContain("A thanks or an OK never starts a task.");
@@ -284,13 +284,16 @@ describe("the Concierge agent", () => {
       "the test is whether answering needs new work",
       "When the answer is already in the result or in what the task produced, answer it yourself",
       "from the answer you hold, or after `chat_read` of the task chat or Read of a file its answer links, never from your general knowledge",
-      "When it needs research, planning or producing something new, even the same for another place or date, it is work: send it into the task with `chat_send`",
+      "When it needs research, planning or producing something new, it is work.",
+      "Work that adds to, corrects or extends what the task delivers goes into it with `chat_send`",
+      "Work with its own result, such as the same for another place or date, is a new task even when it shares the subject, so the two run in parallel",
       "written by the same rule as a brief",
       "When the turn holds several guardian messages, pass `answers` with the `message_id` you pass on.",
     ])
       expect(followUp).toContain(text);
     expect(prompt).not.toContain("When the guardian asks about details of a result");
     expect(prompt).not.toContain("A follow-up on an existing task chat");
+    expect(prompt).not.toContain("Start a new task only for a different topic");
     // Producing something new is a task's work, not an answer to think through.
     expect(line("- Think a question through in this turn")).toContain(
       "Producing something that needs current facts or research, whatever its form, is work for a task",
@@ -327,11 +330,13 @@ describe("the Concierge agent", () => {
   it("writes a task's brief as the request plus only what the task lacks, and splits only independent parts", () => {
     const start = line("- Start it with `chat_start`");
     for (const text of [
-      "It already has memory, this chat's instructions, the Charter and its own rules for doing and reporting work, but not this conversation",
-      "Write the guardian's request once, in their language, keeping their scope, numbers and must and never words as they said them",
-      "Add only what this conversation settled that the task cannot find itself",
+      "which has every tool and skill, memory, this chat's instructions, the Charter and its own rules for working and reporting, but not this conversation",
+      "Write a natural, direct brief in the guardian's language",
+      "Keep their intent, scope and every constraint as strong as they said it, with numbers, names and text to use as is exact",
+      "Add only what the task cannot find itself",
       "the paths of files they attached",
-      "Never repeat what the task already has, and leave to it how to do the work and how to answer, unless the guardian asked for a method or sequence",
+      "label your assumptions as yours",
+      "Leave how to do the work and how to answer to the task unless they asked for a method",
       "a simple request with nothing to add is one line",
     ])
       expect(start).toContain(text);

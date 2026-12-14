@@ -27,7 +27,10 @@ interface DeviceConnection {
  * so the page never pairs a translated name with an English summary.
  */
 function wordsOf(connection: DeviceConnection, language: string): DeviceLabel {
-  const local = connection.labels?.[language];
+  // Devices may have Simplified words only, which Traditional readers prefer to English.
+  const local =
+    connection.labels?.[language] ??
+    (language === "zh-TW" ? connection.labels?.["zh-CN"] : undefined);
   if (local) return local;
   const english = connection.labels?.en;
   const summary = english?.summary ?? connection.summary ?? undefined;

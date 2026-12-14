@@ -70,13 +70,20 @@ rs.mock("electron", () => ({
   shell: { openExternal: rs.fn() },
 }));
 rs.mock("./selection", () => ({ readSelectedText: rs.fn() }));
-rs.mock("../app-shims/identity", () => ({ fetchAppIdentity: rs.fn() }));
+rs.mock("../app-shims/identity", () => ({
+  fetchAppIdentity: rs.fn(),
+  AppManifestError: class extends Error {
+    constructor(readonly status: number) {
+      super(`manifest ${status}`);
+    }
+  },
+}));
 rs.mock("../lifecycle", () => ({ isQuitting: () => false }));
 rs.mock("../logger", () => ({
   createLogger: () => ({ info: rs.fn(), warn: rs.fn() }),
 }));
 
-import { fetchAppIdentity } from "../app-shims/identity";
+import { AppManifestError, fetchAppIdentity } from "../app-shims/identity";
 import { readSelectedText } from "./selection";
 import { setupShareShortcut } from "./index";
 import {
@@ -264,6 +271,23 @@ describe("refreshing the saved app", () => {
     await flush();
     expect(settings.saved()).toBeNull();
     expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(false);
+  });
+
+  it("turns the key off when the Rome no longer has the app", async () => {
+    const settings = store();
+    rs.mocked(fetchAppIdentity).mockRejectedValue(new AppManifestError(404));
+    setupShareShortcut(settings, async () => {});
+    await flush();
+    expect(settings.saved()).toBeNull();
+    expect(electron.shortcuts.has(SHARE_SHORTCUT_ACCELERATOR)).toBe(false);
+  });
+
+  it("keeps the saved app when the Rome answers with another error", async () => {
+    const settings = store();
+    rs.mocked(fetchAppIdentity).mockRejectedValue(new AppManifestError(502));
+    setupShareShortcut(settings, async () => {});
+    await flush();
+    expect(settings.saved()).toEqual(TARGET);
   });
 
   it("keeps the saved app when the Rome can't be read", async () => {

@@ -13,17 +13,18 @@ final class ReplyMenuTests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication.forUITests()
         app.launchEnvironment["ROME_DEMO"] = "long-chat"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         return app
     }
 
-    /// A bubble of the demo's long chat whose text has `marker`, well inside
-    /// the screen, up the chat, so the newest rows are out of view: going to
-    /// the bottom would be seen.
+    /// A bubble of the demo's long chat whose text starts with `marker`,
+    /// well inside the screen, up the chat, so the newest rows are out of
+    /// view: going to the bottom would be seen.
     @MainActor
     private func bubble(_ app: XCUIApplication, _ marker: String) -> XCUIElement {
-        let texts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '第' AND label CONTAINS %@", marker))
+        let texts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", marker))
         let window = app.windows.firstMatch
         XCTAssertTrue(window.staticTexts.firstMatch.waitForExistence(timeout: 20))
         let height = window.frame.height
@@ -79,10 +80,10 @@ final class ReplyMenuTests: XCTestCase {
     @MainActor
     func testASwipeDoesNotReply() {
         let app = launch()
-        let answer = bubble(app, "个回答")
+        let answer = bubble(app, "Answer ")
         swipe(answer, by: 140)
         swipe(answer, by: -140)
-        let question = bubble(app, "个问题")
+        let question = bubble(app, "Question ")
         swipe(question, by: 140)
         XCTAssertFalse(app.buttons["Cancel reply"].waitForExistence(timeout: 2))
     }
@@ -92,7 +93,7 @@ final class ReplyMenuTests: XCTestCase {
     @MainActor
     func testReplyInTheMenuKeepsTheMessageInView() {
         let app = launch()
-        let message = bubble(app, "个问题")
+        let message = bubble(app, "Question ")
         let label = message.label
         openMenu(app, on: message, showing: "Reply").tap()
         XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "no reply bar")
@@ -104,11 +105,11 @@ final class ReplyMenuTests: XCTestCase {
     @MainActor
     func testReportInTheMenuSendsTheReply() {
         let app = launch()
-        let question = bubble(app, "个问题")
+        let question = bubble(app, "Question ")
         openMenu(app, on: question, showing: "Copy")
         XCTAssertFalse(app.buttons["Report"].exists, "Report on the guardian's own message")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-        let answer = bubble(app, "个回答")
+        let answer = bubble(app, "Answer ")
         openMenu(app, on: answer, showing: "Report").tap()
         let note = app.textFields["report-note"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), "no Report sheet")

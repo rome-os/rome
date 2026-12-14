@@ -50,7 +50,6 @@ import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import {
   admitVisitor,
-  beginDashboardVisitorFlow,
   dashboardErrorRedirect,
   type PendingVisitorLoginDraft,
   pendingErrorRedirect,
@@ -92,8 +91,9 @@ const LOGIN_STATE_COOKIE = "rome_cloud_login_state";
 // constant, not a per-instance value; it becomes the `id_token` audience.
 const OAUTH_CLIENT_ID = "rome-instance";
 // Asks Rome Cloud to name whichever account signs in, not only the owner. A
-// Rome Cloud without it refuses a request that carries an unknown scope, so it
-// is sent only when Rome Cloud lists it.
+// Rome Cloud without it refuses a request that carries an unknown scope, so
+// the guardian's sign-in sends it only when Rome Cloud lists it. A visitor's
+// sign-in always sends it, because it has no other request to make.
 const ANY_ACCOUNT_SCOPE = "rome:any_account";
 const DISCOVERY_TTL_MS = 10 * 60_000;
 const DISCOVERY_TIMEOUT_MS = 3_000;
@@ -222,9 +222,9 @@ export function cloudLoginRoutes(deps: ApiDeps, seams: CloudLoginSeams = {}): Ho
 
 export interface CloudLogin {
   routes: Hono;
-  /** Starts a visitor's attempt on this sign-in. Answers null when Rome Cloud
-   *  cannot name any account for this box yet. */
-  beginVisitorSignIn(c: Context, entry: PendingVisitorLoginDraft): Promise<string | null>;
+  /** Starts a visitor's attempt on this sign-in. Answers null when this Rome
+   *  has no Rome Cloud to ask. */
+  beginVisitorSignIn(c: Context, entry: PendingVisitorLoginDraft): string | null;
 }
 
 export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): CloudLogin {
@@ -291,15 +291,14 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
 
   // An app, an invite link and the member sign-in start here, so they make the
   // same round trip as the guardian and are bound to the browser the same way.
-  async function beginVisitorSignIn(
-    c: Context,
-    entry: PendingVisitorLoginDraft,
-  ): Promise<string | null> {
+  function beginVisitorSignIn(c: Context, entry: PendingVisitorLoginDraft): string | null {
     const origin = getRomeCloudOrigin();
-    // Not gated on the guardian's Rome Cloud sign-in being on: a Rome whose
-    // guardian signs in with a password still lets visitors in this way.
-    if (!origin || !isInstanceLinked()) return null;
-    if (!(await listsAnyAccountScope(origin))) return null;
+    // Not gated on the guardian's Rome Cloud sign-in being on, nor on this Rome
+    // being linked: a Rome whose guardian signs in with a password, or one Rome
+    // Cloud does not know yet, still lets visitors in this way. Rome Cloud is
+    // not asked first whether it names any account, because a visitor has no
+    // other way in.
+    if (!origin) return null;
     const redirectUri = new URL(CALLBACK_PATH, getInstanceOrigin()).toString();
     const attempt = createPendingLogin("browser", redirectUri, true, entry);
     setLoginStateCookie(c, attempt.state);
@@ -691,6 +690,18 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
       return c.redirect(pendingErrorRedirect(entry, admitted.reason));
     }
     issueVisitorSession(c, identity.accountId, email, favorViewerToken, avatarUrl);
+    if (entry.scope === "dashboard" && entry.replacesGuardian) {
+      // Rome Cloud can send the guardian's own account back through here,
+      // and that is no switch: the guardian stays the guardian.
+      const seat = await getGuardianAuthState(deps.db);
+      if (identity.accountId !== seat.accountId) {
+        deleteCookie(c, COOKIE_NAME, {
+          path: "/",
+          secure: shouldSecureCookie(c.req.raw),
+          sameSite: "Lax",
+        });
+      }
+    }
     return c.redirect(entry.next);
   }
 
@@ -725,18 +736,25 @@ export function createCloudLogin(deps: ApiDeps, seams: CloudLoginSeams = {}): Cl
     return c.redirect(successRedirect());
   }
 
-  // A signed-in Rome Cloud account that does not own this box. The login UI has
-  // one "Continue with Rome Cloud" button, so this owns the fork: when a member
-  // is invited, the browser goes on to the visitor attestation flow (it already
-  // holds a Rome Cloud session, and the visitor callback still enforces the
-  // allow-list). With no member invited there is nothing to dispatch to.
+  // A signed-in Rome Cloud account that does not own this box, on a sign-in
+  // that could not say which account it has. The login UI has one "Continue
+  // with Rome Cloud" button, so this owns the fork: when a member is invited,
+  // the browser makes a second trip that may name any account, and this Rome's
+  // own record decides at the end of it. With no member invited there is
+  // nothing to send the browser on to.
   function notOwnerRedirect(c: Context) {
     if (deps.dashboardAccessState.hasCloudEmailAccess()) {
       // Ends where the guardian's sign-in does, so the page the member was
-      // sent to sign in from opens next (useCloudLoginReturn).
-      const authorizeUrl = beginDashboardVisitorFlow(c, successRedirect());
+      // sent to sign in from opens next (useCloudLoginReturn). The person chose
+      // this account in this browser, so the member's session replaces a
+      // guardian session it holds.
+      const authorizeUrl = beginVisitorSignIn(c, {
+        scope: "dashboard",
+        next: successRedirect(),
+        replacesGuardian: true,
+      });
       if (authorizeUrl) {
-        log.info("cloud login not-owner; dispatching to dashboard admin flow");
+        log.info("cloud login not-owner; starting the member's sign-in");
         return c.redirect(authorizeUrl);
       }
     }

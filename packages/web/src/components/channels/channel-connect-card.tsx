@@ -222,7 +222,7 @@ export function ChannelConnectCard({
   const connected = slot.state !== null;
   // A broken connection is fixed in place: disconnecting would remove the
   // account, and an account that connects again starts with no history.
-  const broken = slot.state === "broken";
+  const broken = slot.status?.state === "broken";
 
   const [disconnecting, setDisconnecting] = useState(false);
   // Disconnecting an account removes it, so the guardian confirms the cost first.
@@ -280,8 +280,8 @@ export function ChannelConnectCard({
   const setupStatus = setup.state?.status;
   const { reset } = setup;
   useEffect(() => {
-    if (slot.state === "working" && setupStatus === "done") reset();
-  }, [slot.state, setupStatus, reset]);
+    if (slot.status?.state === "working" && setupStatus === "done") reset();
+  }, [slot.status?.state, setupStatus, reset]);
 
   // A cancelled setup returns the card straight to Connect / Reconnect, matching
   // OAuthConnectionSection instead of parking on a dead "Cancelled + Try again" view.

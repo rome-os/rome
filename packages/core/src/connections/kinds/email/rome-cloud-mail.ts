@@ -205,14 +205,18 @@ export class RomeCloudMailProvider implements MailProvider {
     const token = await cloudBearer();
     if (!token) {
       throw new MailProviderError(
-        "instance is not enrolled (no instance token)",
+        "This Rome is not connected to Rome Cloud, which provides its email address.",
         undefined,
         "no_token",
       );
     }
     const origin = getRomeCloudOrigin();
     if (!origin) {
-      throw new MailProviderError("Rome Cloud origin is not configured", undefined, "unconfigured");
+      throw new MailProviderError(
+        "This Rome is not connected to Rome Cloud, which provides its email address.",
+        undefined,
+        "unconfigured",
+      );
     }
     return { token, origin };
   }

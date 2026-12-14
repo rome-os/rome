@@ -1,16 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { createPkce } from "@rome-os/libs/pkce";
 import { hostname } from "node:os";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { deleteCookie } from "hono/cookie";
 import { Hono, type Context } from "hono";
 import {
-  COOKIE_NAME,
   VISITOR_COOKIE_NAME,
   createVisitorSessionEnvelope,
-  issueVisitorSession,
   shouldSecureCookie,
 } from "../../access/auth.js";
-import { getGuardianAuthState } from "../../access/guardian-auth-state.js";
 import { normalizeVisitorEmail } from "../../access/visitor-email.js";
 import { isValidAppId } from "../../apps/packaging/app-id.js";
 import { getInstanceOrigin, getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
@@ -27,16 +24,14 @@ import type { ApiDeps } from "../deps.js";
 
 const log = createLogger("api:visitor-auth");
 
-const CALLBACK_PATH = "/api/auth/visitor/callback";
+// The address the phone's request names. Rome Cloud issues the phone's code
+// for this address only, and no route answers there: a browser's sign-in ends
+// at the callback the guardian's does.
+const NATIVE_REDIRECT_PATH = "/api/auth/visitor/callback";
 const PENDING_TTL_MS = 10 * 60_000;
 
-// A browser attempt finishes at the callback, which sets the cookie. A native
-// attempt finishes at `/auth/visitor/native/complete`, which returns the session
-// as JSON. Neither can be redeemed at the other's endpoint.
-type VisitorChannel = "browser" | "native";
-
+// The phone's attempt, which finishes at `/auth/visitor/native/complete`.
 type PendingVisitorLogin = PendingVisitorLoginDraft & {
-  channel: VisitorChannel;
   verifier: string;
   expiresAt: number;
 };
@@ -57,28 +52,12 @@ interface AccountSessionResponse {
 
 export interface VisitorAuthSeams {
   fetchImpl?: typeof fetch;
-  /** Starts the attempt on the sign-in the guardian uses. Answers null when
-   *  that cannot carry it, and the attempt starts on the older path. */
-  beginVisitorSignIn?: (c: Context, entry: PendingVisitorLoginDraft) => Promise<string | null>;
+  /** Starts a browser's attempt on the sign-in the guardian uses. Answers null
+   *  when this Rome has no Rome Cloud to ask. */
+  beginVisitorSignIn: (c: Context, entry: PendingVisitorLoginDraft) => string | null;
 }
 
 const pending = new Map<string, PendingVisitorLogin>();
-
-// Ties an attempt that ends the guardian's session to the browser that started
-// it. Without it, a callback URL finished under a member's account could be
-// handed to the guardian and sign them out of their own seat.
-const SWITCH_STATE_COOKIE = "rome_visitor_switch_state";
-
-function switchStateCookieOptions(c: Context) {
-  const secure = shouldSecureCookie(c.req.raw);
-  return { path: "/", secure, ...(secure && { prefix: "host" as const }) };
-}
-
-function readSwitchState(c: Context): string | undefined {
-  return shouldSecureCookie(c.req.raw)
-    ? getCookie(c, SWITCH_STATE_COOKIE, "host")
-    : getCookie(c, SWITCH_STATE_COOKIE);
-}
 
 function sweepExpired(now: number): void {
   for (const [state, entry] of pending) {
@@ -156,30 +135,25 @@ interface VisitorAuthorizationRequest {
   intent: "signin";
 }
 
-// Mint PKCE + state, register the pending attempt, and return the parameters
-// of the Rome Cloud `/instance/authorize` request for it. Returns null when no
-// Rome Cloud origin is configured. The pending map is module-scoped, so an
-// entry registered here is redeemable on its channel no matter which route
-// started it.
-function registerVisitorAttempt(
+// Mint PKCE + state, register the phone's pending attempt, and return the
+// parameters of the Rome Cloud `/instance/authorize` request for it. Returns
+// null when no Rome Cloud origin is configured.
+function registerNativeAttempt(
   entry: PendingVisitorLoginDraft,
-  channel: VisitorChannel,
-): { request: VisitorAuthorizationRequest; origin: string; expiresAt: number } | null {
-  const origin = getRomeCloudOrigin();
-  if (!origin) return null;
+): { request: VisitorAuthorizationRequest; expiresAt: number } | null {
+  if (!getRomeCloudOrigin()) return null;
 
   const now = Date.now();
   sweepExpired(now);
   const pkce = createPkce();
   const state = randomBytes(16).toString("base64url");
   const expiresAt = now + PENDING_TTL_MS;
-  pending.set(state, { ...entry, channel, verifier: pkce.verifier, expiresAt });
+  pending.set(state, { ...entry, verifier: pkce.verifier, expiresAt });
 
   return {
-    origin,
     expiresAt,
     request: {
-      redirect_uri: new URL(CALLBACK_PATH, getInstanceOrigin()).toString(),
+      redirect_uri: new URL(NATIVE_REDIRECT_PATH, getInstanceOrigin()).toString(),
       code_challenge: pkce.challenge,
       code_challenge_method: "S256",
       state,
@@ -187,42 +161,6 @@ function registerVisitorAttempt(
       intent: "signin",
     },
   };
-}
-
-// The browser attempt's Rome Cloud `/instance/authorize` URL, or null when no
-// Rome Cloud origin is configured.
-function beginVisitorFlow(entry: PendingVisitorLoginDraft, switching?: Context): string | null {
-  const attempt = registerVisitorAttempt(entry, "browser");
-  if (!attempt) return null;
-  if (switching) {
-    setCookie(switching, SWITCH_STATE_COOKIE, attempt.request.state, {
-      ...switchStateCookieOptions(switching),
-      httpOnly: true,
-      // Lax still sends it on Rome Cloud's top-level redirect back to the callback.
-      sameSite: "Lax",
-      maxAge: PENDING_TTL_MS / 1000,
-    });
-  }
-  const authorizeUrl = new URL("/instance/authorize", attempt.origin);
-  for (const [key, value] of Object.entries(attempt.request)) {
-    authorizeUrl.searchParams.set(key, value);
-  }
-  return authorizeUrl.toString();
-}
-
-// Start a dashboard-scoped visitor attempt outside the POST route. Used by the
-// cloud-login callback's not-owner dispatch: a Rome Cloud account that isn't
-// the guardian gets re-routed here so an invited email still lands a visitor
-// session from the single "Continue with Rome Cloud" button. The caller gates
-// on the dashboard allow-list; the visitor callback re-checks it regardless.
-// The person chose this account in the browser `c` answers, so the member's
-// session replaces a guardian session that browser holds. Otherwise the
-// guardian's cookie would win and the person would stay the guardian.
-export function beginDashboardVisitorFlow(c: Context, next?: string): string | null {
-  return beginVisitorFlow(
-    { scope: "dashboard", next: normalizeDashboardNext(next), replacesGuardian: true },
-    c,
-  );
 }
 
 export type VisitorAdmission =
@@ -290,7 +228,7 @@ export async function recordVisitorSignIn(
   );
 }
 
-export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): Hono {
+export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams): Hono {
   const app = new Hono();
   const fetchImpl = seams.fetchImpl ?? globalThis.fetch;
   const visitorProfiles = new VisitorProfilesRepository(deps.db);
@@ -308,9 +246,9 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     | { ok: false; reason: "forbidden"; email: string }
     | { ok: false; reason: "invite" };
 
-  // Both channels redeem a code here: the Rome Cloud exchange, the checks on
-  // what it returns, the dashboard allow-list re-check, and the profile write.
-  // Only how the session reaches the caller differs. A network throw propagates.
+  // Redeems the phone's code: the Rome Cloud exchange, the checks on what it
+  // returns, the dashboard allow-list re-check, and the profile write. A
+  // network throw propagates.
   async function redeemVisitorCode(
     origin: string,
     code: string,
@@ -410,8 +348,7 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
       };
     }
 
-    const authorizeUrl =
-      (await seams.beginVisitorSignIn?.(c, pendingEntry)) ?? beginVisitorFlow(pendingEntry);
+    const authorizeUrl = seams.beginVisitorSignIn(c, pendingEntry);
     if (!authorizeUrl) {
       return c.json({ error: "pantheon_origin_unconfigured" }, 503);
     }
@@ -431,78 +368,15 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     return c.json({ success: true });
   });
 
-  app.get("/auth/visitor/callback", async (c) => {
-    const state = c.req.query("state");
-    const code = c.req.query("code");
-    const oauthError = c.req.query("error");
-
-    const entry = state ? pending.get(state) : undefined;
-    if (!state || !entry || entry.channel !== "browser") {
-      return c.redirect("/?visitor=error&reason=state");
-    }
-    pending.delete(state);
-    if (entry.expiresAt <= Date.now()) {
-      return c.redirect(pendingErrorRedirect(entry, "expired"));
-    }
-    if (oauthError || !code) {
-      return c.redirect(pendingErrorRedirect(entry, "denied"));
-    }
-
-    const origin = getRomeCloudOrigin();
-    if (!origin) {
-      return c.redirect(pendingErrorRedirect(entry, "unconfigured"));
-    }
-
-    try {
-      const redeemed = await redeemVisitorCode(origin, code, entry);
-      if (!redeemed.ok) {
-        if (redeemed.reason === "forbidden") {
-          // The fragment keeps the rejected email out of request URLs and referrers.
-          c.header("Cache-Control", "no-store");
-          return c.redirect(
-            `${dashboardErrorRedirect("forbidden")}#email=${encodeURIComponent(redeemed.email)}`,
-          );
-        }
-        return c.redirect(pendingErrorRedirect(entry, redeemed.reason));
-      }
-      issueVisitorSession(
-        c,
-        redeemed.accountId,
-        redeemed.email,
-        redeemed.favorViewerToken,
-        redeemed.avatarUrl,
-      );
-      if (entry.scope === "dashboard" && entry.replacesGuardian) {
-        // Rome Cloud can send the guardian's own account back through here,
-        // and that is no switch: the guardian stays the guardian.
-        const seat = await getGuardianAuthState(deps.db);
-        if (readSwitchState(c) === state && redeemed.accountId !== seat.accountId) {
-          deleteCookie(c, COOKIE_NAME, {
-            path: "/",
-            secure: shouldSecureCookie(c.req.raw),
-            sameSite: "Lax",
-          });
-        }
-        deleteCookie(c, SWITCH_STATE_COOKIE, switchStateCookieOptions(c));
-      }
-      return c.redirect(entry.next);
-    } catch (err) {
-      log.warn("visitor login errored", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return c.redirect(pendingErrorRedirect(entry, "network"));
-    }
-  });
-
-  // The phone's dashboard admin sign-in. It asks for the same PKCE-bound
-  // request the browser flow sends to Rome Cloud, has Rome Cloud issue the code
-  // for it, and brings the code back to `/auth/visitor/native/complete`.
+  // The phone's dashboard admin sign-in. It asks for a PKCE-bound request,
+  // has Rome Cloud issue the code for it, and brings the code back to
+  // `/auth/visitor/native/complete`.
   app.post("/auth/visitor/native/start", (c) => {
     c.header("Cache-Control", "no-store");
     if (!deps.dashboardAccessState.hasSignInEmails()) {
       return c.json({ error: "dashboard_not_cloud_email_restricted" }, 404);
     }
-    const attempt = registerVisitorAttempt({ scope: "dashboard", next: "/" }, "native");
+    const attempt = registerNativeAttempt({ scope: "dashboard", next: "/" });
     if (!attempt) {
       return c.json({ error: "pantheon_origin_unconfigured" }, 503);
     }
@@ -513,15 +387,15 @@ export function visitorAuthRoutes(deps: ApiDeps, seams: VisitorAuthSeams = {}): 
     });
   });
 
-  // Redeems the phone's code like the callback does, and returns the visitor
-  // session as JSON instead of setting the cookie.
+  // Redeems the phone's code and returns the visitor session as JSON, with no
+  // cookie set.
   app.post("/auth/visitor/native/complete", async (c) => {
     c.header("Cache-Control", "no-store");
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const state = typeof body?.state === "string" ? body.state : null;
     const code = typeof body?.code === "string" ? body.code : null;
     const entry = state ? pending.get(state) : undefined;
-    if (!state || !entry || entry.channel !== "native") {
+    if (!state || !entry) {
       return c.json({ error: "invalid_state" }, 400);
     }
     pending.delete(state);

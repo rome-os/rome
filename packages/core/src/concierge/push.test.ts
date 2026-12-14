@@ -26,6 +26,9 @@ function pushWith(
     /** The owner's dashboards outright, in place of the one `dashboardActive` makes. */
     dashboards?: (owner: string) => DashboardSeen[];
     ownerOf?: (chatId: string) => Promise<string | null>;
+    badge?: {
+      withCount: <T>(owner: string, send: (count: number | undefined) => Promise<T>) => Promise<T>;
+    };
   } = {},
 ) {
   let now = 1_000_000;
@@ -62,6 +65,7 @@ function pushWith(
       ),
     now: () => now,
     setTimer: (fn, ms) => timers.push({ at: now + ms, fn }),
+    ...(options.badge ? { badge: options.badge } : {}),
   });
   const advance = async (ms: number) => {
     // Messages said before the clock moves are handled at the time they were said.
@@ -128,6 +132,33 @@ describe("pushBody", () => {
 });
 
 describe("ConciergePush", () => {
+  it("carries the owner's unread count, counted in turn as the push leaves", async () => {
+    const asked: string[] = [];
+    const { push, sent } = pushWith({
+      badge: {
+        withCount: async (owner, send) => {
+          asked.push(owner);
+          return await send(owner === VISITOR ? 2 : 5);
+        },
+      },
+    });
+    push.said({ turnId: "t1", chatId: "c", ownWords: "hi", level: "active" });
+    push.said({ turnId: "t2", chatId: "v-1", ownWords: "hey", level: "passive" });
+    await settle();
+    expect(asked).toEqual([GUARDIAN, VISITOR]);
+    expect(sent.map((content) => content.badge)).toEqual([5, 2]);
+  });
+
+  it("still pushes, without a count, when counting fails", async () => {
+    const { push, sent } = pushWith({
+      badge: { withCount: async (_owner, send) => await send(undefined) },
+    });
+    push.said({ turnId: "t1", chatId: "c", ownWords: "hi", level: "active" });
+    await settle();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("badge");
+  });
+
   it("pushes every message of a turn with a level, and nothing for a turn without one", async () => {
     const { push, sent, advance } = pushWith();
     push.said({ turnId: "t1", chatId: "c", ownWords: "first", level: "active" });
@@ -206,6 +237,7 @@ describe("ConciergePush", () => {
   it("pushes a fixed line in the dashboard's language, English by default", async () => {
     for (const [language, line] of [
       ["zh-CN", "有个任务有了新进展"],
+      ["zh-TW", "有個任務有了新進展"],
       ["en", "A task has an update"],
       [null, "A task has an update"],
       ["constructor", "A task has an update"],

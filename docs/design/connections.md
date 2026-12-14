@@ -56,7 +56,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 3. **Only the kind that made a message's `raw` reads its shape.** A platform fact a kind exposes gets a named field. Not yet true.
 4. **It delivers a chat's messages in order and at least once, and a repeat has the same id.** Partly checked: `adapter-conformance.ts` checks order where a kind has groups and lookups.
 5. **It reports what the platform said and decides nothing from it, when an account connects as when a message arrives.** The text is what the sender wrote, with nothing added. It reports every message the platform delivered and leaves none out. Not yet true for Feishu messages with only media and no text, and for Discord system notices. It names an account by the platform's id, and who the account belongs to is for Rome to work out. A message that is only mentions and a command, such as `/stop`, reports the bare command as its text, with the mentions kept in `mentions`: that is reporting, not deciding. Partly checked: `reports-facts.test.ts` bans the addressing and bot fields. The rest is checked by review.
-6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own. Not yet true: the dashboard works out the state from grants and other facts.
+6. **It answers each connection's state, with the settings it needs or the reconnect it needs.** Whoever shows a connection shows that answer and works out no state of its own. Not yet true for a device connection, which is still working, off or broken.
 
 ## What it uses
 
@@ -74,6 +74,7 @@ What Connections takes from other parts of Rome. It uses no other part that is n
 - **Needs setup is fixed on the platform, and broken by a reconnect.** The two never hold together: a setting is read through the grant, so while only a reconnect helps, Rome cannot read the settings. Each kind reads its settings from the platform when the connection starts and again from time to time, and reports them as the platform says.
 - **A state names one step.** Working needs none, needs setup needs the named settings changed, and broken needs a reconnect. A disabled connection needs enabling, if the guardian wants it.
 - **A reconnect makes a new grant, and a renewal keeps it.** What the guardian allowed under one grant ends with that grant, so giving access again never inherits what was allowed before. A renewal by the platform is not the guardian giving access again.
+- **Core answers what a connection is, and the dashboard and the iOS app only show it.** Which kinds Rome offers, what each kind is called, how a connection stands and whether another account can be added come from core. A rule the iOS app would otherwise repeat belongs in core. A frontend keeps only display choices, such as layout and wording.
 - **Rome Cloud binds an official app installation to a Rome only as [Binding an official app installation to a Rome](official-app-installations.md) says.**
 
 ### Decided against

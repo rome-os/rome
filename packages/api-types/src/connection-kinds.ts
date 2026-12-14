@@ -1,0 +1,61 @@
+// Wire types of `GET /api/connections` by kind: one entry per kind of
+// connection, with its accounts, which the dashboard and the iOS app draw one
+// tile each. The server is packages/core/src/api/routes/connection-kinds.ts.
+// Vocabulary: docs/design/connections.md.
+
+/** One setting on the platform that stops some or all of what a connection
+ *  does, with where the guardian changes it. */
+export interface NeededSetting {
+  /** Which setting, as `<kind>.<setting>` such as `github-app.install`, so a
+   *  client words it in its own language. */
+  id: string;
+  /** The values its wording names, such as the GitHub account's `login`. */
+  params: Record<string, string>;
+  /** The setting in English, for a client that knows no wording for `id`. */
+  text: string;
+  /** The platform's page where it is changed, or null when the platform
+   *  names none. */
+  url: string | null;
+}
+
+/** Why only reconnecting fixes a broken connection. */
+export type BrokenReason =
+  /** The platform stopped accepting the access. */
+  | "access-refused"
+  /** The access works, but Rome cannot tell which account it reaches. */
+  | "account-unknown";
+
+/** How a connection stands: working, needs setup, or broken. */
+export type ConnectionStatus =
+  | { state: "working" }
+  | { state: "needs-setup"; settings: NeededSetting[] }
+  | { state: "broken"; reason: BrokenReason };
+
+/** How a client starts connecting: POST `start`, or why this Rome cannot. */
+export type ConnectStart = { start: string } | { unavailable: string };
+
+export interface AccountEntry {
+  id: string;
+  /** The account as the platform names it, such as "Rome". */
+  name: string | null;
+  /** The account's handle, email or number, such as "@rome_guardian_bot". */
+  handle: string | null;
+  status: ConnectionStatus;
+  /** Only on a broken account: what fixes it. */
+  reconnect?: ConnectStart;
+}
+
+export interface KindEntry {
+  kind: string;
+  name: string;
+  icon: { url: string | null; darkUrl?: string };
+  /** Who holds the access the guardian gave: Rome, or Composio. */
+  origin: "rome" | "composio";
+  /** The state of the account that most needs the guardian; null with no account. */
+  status: ConnectionStatus | null;
+  /** How to connect a new account; null when no new account can be added. */
+  connect: ConnectStart | null;
+  /** Another kind that reaches the same account, offered under this one. */
+  otherWays?: KindEntry[];
+  accounts: AccountEntry[];
+}

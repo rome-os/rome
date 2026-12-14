@@ -170,6 +170,7 @@
       "copyLink": "复制链接",
       "linkCopied": "已复制",
       "linkSaveFirst": "保存访问权限后再分享此链接。",
+      "visitorChat": "访客可以聊这个应用",
       "cancel": "取消",
       "done": "完成",
       "save": "保存访问权限",
@@ -292,13 +293,12 @@
     "networkFailed": "启动 Rome Cloud 登录时出现网络错误。"
   },
   "appChat": {
-    "placeholder": "给 {{name}} 发消息",
-    "expand": "给 {{name}} 发消息",
-    "minimize": "最小化",
-    "newChat": "新对话",
-    "untitled": "未命名",
-    "chats": "对话",
-    "chooseChat": "发送到 {{name}}",
-    "send": "发送"
+    "button": "和 {{name}} 聊天",
+    "openFailed": "打不开这个对话，请重试。"
+  },
+  "visitorChat": {
+    "appOnly": "只看 {{name}}",
+    "back": "返回 {{name}}",
+    "sendFailed": "没发出去，请再试一次。"
   }
 }

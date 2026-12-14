@@ -76,6 +76,13 @@ export interface ConciergeChatRef {
    * from servers before app chats.
    */
   appId?: string;
+  /**
+   * The chat is its owner's app main chat with `appId`
+   * (docs/domains/chats.md#app-main-chat): one per person and app, never
+   * archived or deleted. Absent for every other chat. Not `main`, which
+   * clients read as the owner's main chat.
+   */
+  appMain?: true;
 }
 
 /** A Concierge chat: the main chat, or a topic chat its owner started. */
@@ -99,6 +106,11 @@ export interface ConciergeChatDto extends ConciergeChatRef {
 /** `GET /api/concierge/chats`: the main chat first, then the topic chats, oldest first. */
 export interface ConciergeChatsResponse {
   chats: ConciergeChatDto[];
+  /**
+   * The caller's unread messages across these chats, the count the app icons
+   * show (docs/domains/chats.md#app-icon-badge). Absent from servers before it.
+   */
+  unreadTotal?: number;
 }
 
 /**
@@ -222,6 +234,13 @@ export interface ConciergeChatStartRequest {
   workingFolders?: WorkingFolderInput[];
   /** Starts an app chat with this installed app, which must have a page. */
   appId?: string;
+  /**
+   * With `appId`: opens the caller's app main chat with the app instead
+   * (docs/domains/chats.md#app-main-chat), the existing one when there is
+   * one, else a new one named after the app. `name` and `workingFolders` are
+   * ignored. The server answers 200 for an existing chat and 201 for a new one.
+   */
+  main?: boolean;
 }
 
 /**

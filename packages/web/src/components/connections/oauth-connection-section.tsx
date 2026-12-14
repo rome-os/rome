@@ -304,7 +304,7 @@ export function OAuthConnectionSection({
   // Connected (working or broken): the account identity is the card
   // title. The handle/email becomes the subtitle when it adds information
   // beyond the title.
-  const expired = slot.state === "broken";
+  const expired = slot.status?.state === "broken";
   const accountLine = slot.identity ?? label;
 
   const disconnectAction = (

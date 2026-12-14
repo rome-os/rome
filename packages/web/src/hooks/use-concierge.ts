@@ -140,20 +140,28 @@ export function useConciergeUnread(chatId: string | null): number {
  * {@link LIVE_QUERY_OPTIONS}' staleTime.
  */
 export function useConciergeChats(): ConciergeChatDto[] {
-  const { data } = useQuery({
+  return useConciergeChatsQuery().data?.chats ?? [];
+}
+
+/**
+ * The query behind {@link useConciergeChats}, for a reader that tells a list
+ * still loading (`data` undefined) from an empty one.
+ */
+export function useConciergeChatsQuery() {
+  return useQuery({
     queryKey: CONCIERGE_CHATS_QUERY_KEY,
     queryFn: ({ signal }) =>
       fetchJson<ConciergeChatsResponse>("/api/concierge/chats", { signal, fallback: "" }),
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
   });
-  return data?.chats ?? [];
 }
 
 /**
  * Clears chat `id`'s unread count wherever this tab holds it: the main chat's
- * badge and the Concierge's chat list. A read mark changes nothing else, so
- * nothing is fetched again for it.
+ * badge and the Concierge's chat list, whose unread total drops by the same
+ * count until the server says the next one (docs/domains/chats.md#app-icon-badge).
+ * A read mark changes nothing else, so nothing is fetched again for it.
  */
 export async function markConciergeChatReadInCache(
   queryClient: QueryClient,
@@ -162,13 +170,29 @@ export async function markConciergeChatReadInCache(
   await patchQueries<ConciergeSession>(queryClient, CONCIERGE_SESSION_QUERY_KEY, (session) =>
     session?.id === id && session.unread !== 0 ? { ...session, unread: 0 } : session,
   );
-  await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) =>
-    data?.chats.some((chat) => chat.id === id && chat.unread !== 0)
-      ? {
-          ...data,
-          chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
-        }
-      : data,
+  await patchQueries<ConciergeChatsResponse>(queryClient, CONCIERGE_CHATS_QUERY_KEY, (data) => {
+    const read = data?.chats.find((chat) => chat.id === id && chat.unread !== 0);
+    if (!data || !read) return data;
+    return {
+      ...data,
+      chats: data.chats.map((chat) => (chat.id === id ? { ...chat, unread: 0 } : chat)),
+      ...(data.unreadTotal === undefined
+        ? {}
+        : { unreadTotal: Math.max(0, data.unreadTotal - read.unread) }),
+    };
+  });
+}
+
+/**
+ * Lists Concierge chat `chat` in this tab's chat list at once, as the server
+ * answered it, so a page opened on it knows what it is before the list is read
+ * again. A chat the list already holds stays as it is.
+ */
+export function listConciergeChatInCache(queryClient: QueryClient, chat: ConciergeChatDto): void {
+  queryClient.setQueryData<ConciergeChatsResponse>(CONCIERGE_CHATS_QUERY_KEY, (data) =>
+    data?.chats.some((listed) => listed.id === chat.id)
+      ? data
+      : { ...data, chats: [...(data?.chats ?? []), chat] },
   );
 }
 
@@ -235,6 +259,20 @@ export async function startConciergeTopicChat(
     ...(workingFolders.length > 0 ? { workingFolders } : {}),
     ...(appId ? { appId } : {}),
   };
+  return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
+    method: "POST",
+    json: body,
+    fallback: "",
+  });
+}
+
+/**
+ * Opens the caller's app main chat with app `appId`
+ * (docs/domains/chats.md#app-main-chat): the one they have, else a new one,
+ * which the server makes on this first open. Answers it.
+ */
+export async function openAppMainChat(appId: string): Promise<ConciergeChatDto> {
+  const body: ConciergeChatStartRequest = { appId, main: true };
   return fetchJson<ConciergeChatDto>("/api/concierge/chats", {
     method: "POST",
     json: body,

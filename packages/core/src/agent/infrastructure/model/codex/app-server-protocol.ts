@@ -41,6 +41,8 @@ export interface AgentMessageItem {
   id: string;
   text: string;
   phase: MessagePhase | null;
+  /** `async` marks a send_message_to_user_async message, sent while the turn goes on. */
+  delivery?: "async" | null;
   memoryCitation?: unknown;
 }
 

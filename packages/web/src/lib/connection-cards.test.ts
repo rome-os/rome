@@ -1,3 +1,4 @@
+import { KIND_LABELS } from "@/test/kind-labels";
 import { describe, expect, it } from "@rstest/core";
 import {
   accountRoute,
@@ -8,7 +9,7 @@ import {
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 
 /**
  * The presentation fold over `GET /api/connections`: one card per service,
@@ -25,10 +26,13 @@ function display(overrides: Partial<GrantDisplay> = {}): GrantDisplay {
 function conn(
   overrides: Partial<ApiConnection> & Pick<ApiConnection, "connectionKind">,
 ): ApiConnection {
+  const state = overrides.id === null ? null : stateOfGrants(overrides.grants ?? {});
   return {
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
-    state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
+    state,
+    status: statusOfState(overrides.state === undefined ? state : overrides.state),
     grants: {},
     display: {},
     capabilities: {
@@ -75,34 +79,6 @@ describe("buildConnectionCards — active setup discovery", () => {
     ]);
     const discord = cards.find((c) => c.service === "discord");
     expect(discord?.slots[0].activeSetupCid).toBeNull();
-  });
-});
-
-describe("buildConnectionCards — runtime degradation", () => {
-  it("projects an unlocked capability degradation onto its connection card", () => {
-    const cards = buildConnectionCards([
-      conn({
-        connectionKind: "linkedin",
-        grants: { session: "authorized" },
-        capabilities: {
-          chat: {
-            state: "unlocked",
-            degradation: {
-              reason: "LinkedIn reported a stale session.",
-              retryAt: "2026-07-20T12:00:00.000Z",
-            },
-          },
-          act: { state: "unsupported" },
-          watch: { state: "unsupported" },
-        },
-      }),
-    ]);
-
-    expect(cards[0].degradation).toEqual({
-      reason: "LinkedIn reported a stale session.",
-      retryAt: "2026-07-20T12:00:00.000Z",
-    });
-    expect(cards[0].slots[0].state).toBe("working");
   });
 });
 
@@ -168,19 +144,18 @@ describe("buildConnectionCards — Telegram fold", () => {
     expect(cards[0].slots.map((slot) => slot.key)).toEqual(["bot", "session"]);
   });
 
-  it("marks the Telegram card when the folded personal account's channel knows no account", () => {
-    const user = conn({
-      connectionKind: "telegram_user",
-      id: "conn-tg-user",
-      grants: { session: "authorized" },
-      accountUnknown: true,
-    });
-    const withBot = buildConnectionCards([
+  it("keeps each folded account's own status on its slot", () => {
+    const unknown = { state: "broken", reason: "account-unknown" } as const;
+    const cards = buildConnectionCards([
       conn({ connectionKind: "telegram", id: "conn-tg", grants: { bot: "authorized" } }),
-      user,
+      conn({
+        connectionKind: "telegram_user",
+        id: "conn-tg-user",
+        grants: { session: "authorized" },
+        status: unknown,
+      }),
     ]);
-    expect(withBot[0].accountUnknown).toBe(true);
-    expect(buildConnectionCards([user])[0].accountUnknown).toBe(true);
+    expect(cards[0].slots.map((slot) => slot.status)).toEqual([{ state: "working" }, unknown]);
   });
 
   it("a personal account with no telegram connection still yields a Telegram card with just the session slot", () => {
@@ -241,6 +216,7 @@ describe("buildConnectionCards — Composio card", () => {
         connectionId: null,
         grant: null,
         state: null,
+        status: null,
         display: null,
         identity: null,
         activeSetupCid: null,
@@ -250,6 +226,7 @@ describe("buildConnectionCards — Composio card", () => {
 
     const loggedIn = buildConnectionCards([], composio({ loggedIn: true }));
     expect(loggedIn[0].slots[0].state).toBe("working");
+    expect(loggedIn[0].slots[0].status).toEqual({ state: "working" });
     expect(loggedIn[0].slots[0].accountType).toBeUndefined();
   });
 });
@@ -417,15 +394,13 @@ describe("buildConnectionCards — kind and labels", () => {
     expect(kindOf("email")).toBe("channel");
   });
 
-  it("uses brand labels for known services and capitalizes unknown ones", () => {
+  it("names each card by the kind's name core gives", () => {
     const cards = buildConnectionCards([
-      conn({ connectionKind: "github" }),
-      conn({ connectionKind: "whatsapp" }),
-      conn({ connectionKind: "zulip" }),
+      conn({ connectionKind: "discord", kindLabel: "Discord (legacy)" }),
+      conn({ connectionKind: "zulip", kindLabel: "Zulip" }),
     ]);
     const labelOf = (service: string) => cards.find((c) => c.service === service)?.label;
-    expect(labelOf("github")).toBe("GitHub");
-    expect(labelOf("whatsapp")).toBe("WhatsApp");
+    expect(labelOf("discord")).toBe("Discord (legacy)");
     expect(labelOf("zulip")).toBe("Zulip");
   });
 

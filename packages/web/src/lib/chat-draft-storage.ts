@@ -108,6 +108,7 @@ const commentSchema = z.object({
       quote: z.string(),
     }),
   ),
+  app: z.object({ appId: z.string(), name: z.string(), page: z.string() }).optional(),
 });
 const workingFolderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("project"), path: z.string() }),

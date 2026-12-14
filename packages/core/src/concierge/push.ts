@@ -11,6 +11,7 @@ import type { NotifyLevel, SendOutcome, SystemNotifyContent } from "../instance/
 import type { DashboardSeen } from "../lib/dashboard-activity.js";
 import { createLogger } from "../logger.js";
 import type { ConciergeOwner } from "../webchat/owner.js";
+import type { ConciergeBadge } from "./badge.js";
 import { recipientOf } from "./owners.js";
 
 const log = createLogger("concierge-push");
@@ -100,6 +101,8 @@ export interface ConciergePushDeps {
   dashboards?: () => ReadonlyMap<ConciergeOwner, readonly DashboardSeen[]>;
   /** `owner`'s dashboard language, or null. */
   language: (owner: ConciergeOwner) => Promise<string | null>;
+  /** The app icon count each push carries. Absent, pushes carry none. */
+  badge?: Pick<ConciergeBadge, "withCount">;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
@@ -124,6 +127,7 @@ export interface SaidInTurn {
 export const FIXED_LINE: Record<string, string> = {
   en: "A task has an update",
   "zh-CN": "有个任务有了新进展",
+  "zh-TW": "有個任務有了新進展",
 };
 
 /** Who the phone and dashboard holds cover, at one moment. */
@@ -344,12 +348,20 @@ export class ConciergePush {
     const words = said.private ? null : said.ownWords;
     const body = words ?? (await this.inLanguage(owner, FIXED_LINE));
     const recipient = recipientOf(owner);
-    const outcome = await this.deps.notify.send({
+    const content = {
       body: pushBody(body),
       level,
       chatId,
       ...(recipient !== undefined ? { recipient } : {}),
-    });
+    };
+    // The alert carries the count of the moment it leaves, in turn with the
+    // owner's other counts; the count sent once changes settle corrects it.
+    const badge = this.deps.badge;
+    const outcome = badge
+      ? await badge.withCount(owner, (count) =>
+          this.deps.notify.send({ ...content, ...(count !== undefined ? { badge: count } : {}) }),
+        )
+      : await this.deps.notify.send(content);
     // The outcome only: the body never reaches a log.
     log.info("concierge push", {
       turnId,

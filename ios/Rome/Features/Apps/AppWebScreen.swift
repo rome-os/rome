@@ -11,6 +11,9 @@ struct AppWebScreen: View {
     var pageURL: URL? = nil
     /// A page of the app itself a chat linked to, opened in place of its first.
     var startURL: URL? = nil
+    /// Opens the app's app main chat (docs/domains/chats.md#app-main-chat);
+    /// nil for a page of the instance, which has none.
+    var onChat: ((InstalledApp) -> Void)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -84,6 +87,12 @@ struct AppWebScreen: View {
                 Image(systemName: "xmark").romeFont(15, .semibold)
             }
             PlainHeaderTitle(title: Text(verbatim: app.name), size: PlainHeaderTitle.secondarySize)
+            if let onChat, pageURL == nil {
+                GlassCircleButton(accessibilityLabel: "Chat with \(app.name)", action: { onChat(app) }) {
+                    Image(systemName: "bubble.left").romeFont(16, .semibold)
+                }
+                .accessibilityIdentifier("app-chat")
+            }
             Menu {
                 Button { failed = false; reloads += 1 } label: {
                     Label("Reload", systemImage: "arrow.clockwise")
@@ -151,10 +160,11 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
+    let onChat: ((InstalledApp) -> Void)?
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
-            AppWebScreen(workspace: workspace, app: app, startURL: start)
+            AppWebScreen(workspace: workspace, app: app, startURL: start, onChat: onChat)
                 .id(app.id)
                 .modifier(WebSheetPresentation(dragToClose: false))
         }
@@ -195,8 +205,9 @@ extension View {
 
     /// The app set in `app` rises in a sheet over this view.
     /// `start` is a page of the app to open in place of its first.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil) -> some View {
-        modifier(AppSheet(workspace: workspace, app: app, start: start))
+    /// `onChat`, when given, puts the app's chat button in its header.
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onChat: ((InstalledApp) -> Void)? = nil) -> some View {
+        modifier(AppSheet(workspace: workspace, app: app, start: start, onChat: onChat))
     }
 }
 

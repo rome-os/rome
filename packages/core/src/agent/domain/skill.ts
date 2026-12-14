@@ -35,7 +35,7 @@ interface SkillSummary {
   ownerId: string;
 }
 
-export function toSkillSummary(skill: Skill): SkillSummary {
+function toSkillSummary(skill: Skill): SkillSummary {
   return {
     name: skill.name,
     description: skill.description,

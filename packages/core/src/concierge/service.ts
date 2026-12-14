@@ -78,9 +78,16 @@ import {
 import type { TaskChecks } from "./task-checks.js";
 import { RESOLVED_BY_STOP, type TurnDown } from "./approval-expiry.js";
 import type { NotifyLevel } from "../instance/notify-client.js";
+import { ConciergeBadge } from "./badge.js";
 import { ConciergePush, type ConciergePushDeps, type SaidInTurn } from "./push.js";
 import { type ConciergeOwner, GUARDIAN_OWNER, ownerOf, storedChatId } from "../webchat/owner.js";
-import { isMainConciergeChat, MAIN_CHAT_NAME, mainChatIdOf } from "./main-chat.js";
+import {
+  appMainChatIdOf,
+  isAppMainChat,
+  isMainConciergeChat,
+  MAIN_CHAT_NAME,
+  mainChatIdOf,
+} from "./main-chat.js";
 import type { ChatCardSettledEvent, InputsSettledEvent } from "@rome/api-types/chat";
 import { openCards, settledCard, type TaskCardSources } from "./task-cards.js";
 import {
@@ -138,6 +145,7 @@ export const POSTPONED_CHECKS = 3;
 export { CONCIERGE_CHAT_ID, GUARDIAN_LANGUAGE_SETTING_KEY };
 export {
   CONCIERGE_AGENT_ID,
+  isAppMainChat,
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
@@ -171,6 +179,17 @@ export interface ConciergeChatRow extends ConciergeChatRef {
   pinnedAt: Date | null;
 }
 
+/** A Concierge chat's app fields: the app it is with, and whether it is that app's main chat. */
+function appFields(chat: {
+  id: string;
+  appId?: string | null;
+  agentName?: string | null;
+  ownerKey?: string | null;
+}): Pick<ConciergeChatRef, "appId" | "appMain"> {
+  if (!chat.appId) return {};
+  return { appId: chat.appId, ...(isAppMainChat(chat) ? { appMain: true as const } : {}) };
+}
+
 function chatRow(
   chat: {
     id: string;
@@ -178,6 +197,8 @@ function chatRow(
     activityAt: Date | number;
     pinnedAt?: Date | null;
     appId?: string | null;
+    agentName?: string | null;
+    ownerKey?: string | null;
   },
   main: boolean,
 ): ConciergeChatRow {
@@ -185,7 +206,7 @@ function chatRow(
     id: chat.id,
     name: chat.name,
     main,
-    ...(chat.appId ? { appId: chat.appId } : {}),
+    ...appFields(chat),
     activityAt: chat.activityAt,
     pinnedAt: chat.pinnedAt ?? null,
   };
@@ -231,6 +252,8 @@ export interface TaskChats {
       projectPath?: string;
       /** The chat's model, whatever the dashboard's model selector says. */
       model?: ModelSelectionId;
+      /** Who chose `model`: Rome ("auto", the default), which follows the default provider, or its owner. */
+      modelBy?: "auto" | "owner";
       /** The effort its messages run at when they name none. */
       reasoningEffort?: "low" | "high";
       /** A folder on a device to work in, instead of a project. */
@@ -306,6 +329,7 @@ export interface ConciergeDeps {
   webchatRepo: Pick<
     WebChatRepository,
     | "createSession"
+    | "countUnreadAgentMessages"
     | "getSession"
     | "chatOfSession"
     | "listSessions"
@@ -406,6 +430,28 @@ export type ResolvedTurn = TurnParams & {
  */
 export const FOLLOW_UP_GAP = 6;
 
+/** The most unread messages one chat counts; the dashboard's badge reads 99+ at this. */
+export const CONCIERGE_UNREAD_CAP = 100;
+
+/**
+ * Each chat's unread messages, counted up to {@link CONCIERGE_UNREAD_CAP}, and
+ * their sum: for a person's Concierge chats, the count their app icons show
+ * (docs/domains/chats.md#app-icon-badge). The one place it is added up.
+ */
+export async function unreadOfChats(
+  chats: readonly { id: string }[],
+  repo: Pick<WebChatRepository, "countUnreadAgentMessages">,
+): Promise<{ unread: Map<string, number>; total: number }> {
+  const unread = new Map<string, number>();
+  let total = 0;
+  for (const chat of chats) {
+    const count = await repo.countUnreadAgentMessages(chat.id, CONCIERGE_UNREAD_CAP);
+    unread.set(chat.id, count);
+    total += count;
+  }
+  return { unread, total };
+}
+
 /** How many times the Concierge sends one task request back for what is missing. */
 export const SEND_BACK_MAX = 2;
 
@@ -474,6 +520,8 @@ export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
   /** The main chat being created, per owner, so concurrent calls share one. */
   private readonly creating = new Map<ConciergeOwner, Promise<string>>();
+  /** The app main chat being created, per chat id, so concurrent opens share one. */
+  private readonly creatingAppMain = new Map<string, Promise<string>>();
   private attached: ConciergeDashboard | null = null;
   private failedStarts = new Map<string, { turnId: string; starts: Map<string, string> }>();
   private approvalExpiry: ((chatId: string, turnDown: TurnDown) => Promise<number>) | null = null;
@@ -514,14 +562,21 @@ export class ConciergeService {
   private failedBeforeStart: ((event: AgentTurnFailedBeforeStart) => void) | null = null;
   private attachedFollowing: ConciergeFollowing | null = null;
   private readonly push: ConciergePush | null;
+  private readonly badge: ConciergeBadge | null;
   /** When each open guardian message starts to show its turn working (docs/domains/chats.md#status). */
   readonly messageStatus: MessageStatusTracker;
 
   constructor(readonly deps: ConciergeDeps) {
     this.messageStatus = new MessageStatusTracker(() => this.deps.tasks.repo);
+    this.badge = deps.notify
+      ? new ConciergeBadge({ notify: deps.notify, total: (owner) => this.unreadTotal(owner) })
+      : null;
+    // A turn's end may leave new messages unread, whatever said them.
+    if (this.badge) this.watchTurns((chatId) => this.unreadChanged(chatId));
     this.push = deps.notify
       ? new ConciergePush({
           notify: deps.notify,
+          ...(this.badge ? { badge: this.badge } : {}),
           ownerOf: (chatId) => this.ownerOfChat(chatId),
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
@@ -543,6 +598,33 @@ export class ConciergeService {
    */
   said(said: SaidInTurn): void {
     this.push?.said(said);
+    this.unreadChanged(said.chatId);
+  }
+
+  /**
+   * Chat `chatId` may have a new unread count: a message came, or its owner
+   * read it. If it is a Concierge chat, its owner's app icons get the new
+   * total.
+   */
+  unreadChanged(chatId: string): void {
+    const badge = this.badge;
+    if (!badge) return;
+    void this.ownerOfConciergeChat(chatId)
+      .then((owner) => {
+        if (owner) badge.changed(owner);
+      })
+      .catch(() => {
+        // The next change counts again.
+      });
+  }
+
+  /**
+   * `owner`'s unread messages across their Concierge chats, each chat counted up to
+   * {@link CONCIERGE_UNREAD_CAP}: the one count their app icons show
+   * (docs/domains/chats.md#app-icon-badge).
+   */
+  async unreadTotal(owner: ConciergeOwner): Promise<number> {
+    return (await unreadOfChats(await this.listChatRows(owner), this.deps.webchatRepo)).total;
   }
 
   attachDashboard(dashboard: ConciergeDashboard): void {
@@ -767,7 +849,9 @@ export class ConciergeService {
   async chatSettings(
     chatId: string,
     owner: ConciergeOwner,
-  ): Promise<(ConciergeChatSettings & { main: boolean; archived: boolean }) | null> {
+  ): Promise<
+    (ConciergeChatSettings & { main: boolean; appMain: boolean; archived: boolean }) | null
+  > {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat || !isConciergeChat(chat) || ownerOf(chat) !== owner) return null;
     const main = this.isMainChat(chat);
@@ -778,6 +862,7 @@ export class ConciergeService {
       notes: instructions.notes,
       decisions: instructions.decisions,
       main,
+      appMain: isAppMainChat(chat),
       archived: !!chat.archivedAt,
     };
   }
@@ -868,6 +953,9 @@ export class ConciergeService {
     }
     if (settings.main && update.name !== undefined) {
       throw new ChatSettingsError("The main chat keeps its name", "invalid");
+    }
+    if (settings.appMain && update.name !== undefined) {
+      throw new ChatSettingsError("An app's main chat keeps the app's name", "invalid");
     }
     // A client that read the list or the notes before someone else changed
     // them would overwrite that change: it reads them again instead. Checked
@@ -1027,15 +1115,24 @@ export class ConciergeService {
    */
   private readonly appPages = new Map<string, string>();
 
-  /** The `<app_context>` line of app chat `chatId` with `appId`, at `page` when a message names one. */
-  private async appContext(
+  /**
+   * The `<app_context>` line of app chat `chatId` with `appId`, at `page` when
+   * a message names one. A visitor chat's (docs/domains/chats.md#visitor-chat)
+   * leaves out the app's source folder, a path on this machine.
+   */
+  async appContext(
     chatId: string,
     appId: string,
     page: string | null | undefined,
+    { visitor = false }: { visitor?: boolean } = {},
   ): Promise<string> {
     if (page) this.appPages.set(chatId, page);
     const app = (await this.deps.describeApp?.(appId)) ?? null;
-    return appContextBlock(appId, app, this.appPages.get(chatId) ?? appHomePath(appId));
+    return appContextBlock(
+      appId,
+      app && visitor ? { ...app, sourceFolder: null } : app,
+      this.appPages.get(chatId) ?? appHomePath(appId),
+    );
   }
 
   /**
@@ -1103,7 +1200,7 @@ export class ConciergeService {
       id: chat.id,
       name: chat.name,
       main: this.isMainChat(chat),
-      ...(chat.appId ? { appId: chat.appId } : {}),
+      ...appFields(chat),
     };
   }
 
@@ -1160,11 +1257,12 @@ export class ConciergeService {
 
   /** An owner's Concierge chats: the main chat first, then the topic chats, oldest first. */
   async listChats(owner: ConciergeOwner = GUARDIAN_OWNER): Promise<ConciergeChatRef[]> {
-    return (await this.listChatRows(owner)).map(({ id, name, main, appId }) => ({
+    return (await this.listChatRows(owner)).map(({ id, name, main, appId, appMain }) => ({
       id,
       name,
       main,
       ...(appId ? { appId } : {}),
+      ...(appMain ? { appMain } : {}),
     }));
   }
 
@@ -1228,6 +1326,63 @@ export class ConciergeService {
     if (folders.length > 0) await this.deps.webchatRepo.setWorkingFolders(id, folders);
     log.info("concierge topic chat started", { chatId: id, ...(appId ? { appId } : {}) });
     return { id, name: trimmed, main: false, ...(appId ? { appId } : {}) };
+  }
+
+  /**
+   * Opens `owner`'s app main chat with app `appId`
+   * (docs/domains/chats.md#app-main-chat): the existing one, else a new one,
+   * on their main chat's model. It is named `name`, the app's display name,
+   * and takes the app's current name whenever it is opened, so a client that
+   * shows the stored name stays current. Concurrent opens share one creation.
+   * The caller checks the app.
+   */
+  async openAppMainChat(
+    owner: ConciergeOwner,
+    appId: string,
+    name: string,
+  ): Promise<{ chat: ConciergeChatRef; created: boolean }> {
+    const id = appMainChatIdOf(owner, appId);
+    const existing = await this.deps.webchatRepo.getSession(id);
+    if (existing) {
+      if (existing.name !== name) await this.deps.webchatRepo.updateSessionName(id, name);
+      return { chat: { id, name, main: false, appId, appMain: true }, created: false };
+    }
+    let creating = this.creatingAppMain.get(id);
+    if (!creating) {
+      creating = this.createAppMainChat(owner, id, appId, name).finally(() =>
+        this.creatingAppMain.delete(id),
+      );
+      this.creatingAppMain.set(id, creating);
+    }
+    await creating;
+    return { chat: { id, name, main: false, appId, appMain: true }, created: true };
+  }
+
+  private async createAppMainChat(
+    owner: ConciergeOwner,
+    id: string,
+    appId: string,
+    name: string,
+  ): Promise<string> {
+    const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
+    await this.deps.webchatRepo.createSession(
+      id,
+      name,
+      undefined,
+      undefined,
+      main?.largeModelSelection ?? this.pickModel(),
+      undefined,
+      CONCIERGE_AGENT_ID,
+      "webchat",
+      null,
+      { ownerKey: owner },
+      null,
+      // As a topic chat: the main chat's model, as its owner or Rome chose it.
+      main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
+      appId,
+    );
+    log.info("concierge app main chat created", { chatId: id, appId });
+    return id;
   }
 
   /** What checking a chat's working folders needs. */
@@ -1325,6 +1480,9 @@ export class ConciergeService {
       throw new Error("The main Concierge chat cannot be archived or deleted");
     if (!chat || !isConciergeChat(chat)) return null;
     const owner = ownerOf(chat);
+    // Its unread messages leave its owner's count; counted once the settle
+    // time ends, when it is archived or gone.
+    this.badge?.changed(owner);
     const main = await this.ensureChatId(owner);
     const follows =
       (await this.attachedFollowing?.moveToMainChat(
@@ -1367,6 +1525,8 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (!chat || !isConciergeChat(chat) || this.isMainChat(chat)) return;
     const owner = ownerOf(chat);
+    // Its unread messages count again.
+    this.badge?.changed(owner);
     const main = storedChatId(mainChatIdOf(owner));
     const moved =
       (await this.attachedFollowing?.restoreToChat(chatId, main, owner, moveFollowsBack)) ?? 0;

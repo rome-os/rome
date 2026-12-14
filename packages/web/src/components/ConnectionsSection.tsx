@@ -25,7 +25,6 @@ import {
   buildConnectionCards,
   cardAccounts,
   isConnectedCard,
-  isOffered,
   type ConnectionCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
@@ -119,12 +118,8 @@ export function ConnectionsSection({
       .join(" ")} ${withDescription ? describe(card) : ""}`
       .toLocaleLowerCase()
       .includes(needle);
-  // Amber means the guardian has something to do, except on a connection
-  // that still works and retries by itself.
-  const needsAttention = (card: ConnectionCard) => {
-    const status = connectionStatus(card);
-    return status.tone === "attention" && !status.selfRetrying;
-  };
+  // Amber means the guardian has something to do.
+  const needsAttention = (card: ConnectionCard) => connectionStatus(card).tone === "attention";
 
   // The services Rome reaches through Composio, from the Connector app.
   const composioInstalled = composio?.installed === true;
@@ -168,8 +163,7 @@ export function ConnectionsSection({
     ...workingServices.filter((row) => matchesService(row, false)),
   ];
   const shownAvailable = cards.filter(
-    (card) =>
-      !isConnectedCard(card) && card.kind !== "composio" && isOffered(card) && matches(card, true),
+    (card) => !isConnectedCard(card) && card.kind !== "composio" && matches(card, true),
   );
   const shownAvailableServices = composioServices.rows.available.filter((row) =>
     matchesService(row, true),
@@ -253,12 +247,7 @@ export function ConnectionsSection({
   // reconnects from its pane.
   const renderAttention = (row: ConnectionCard | ComposioServiceRow) => {
     const brokenOf = (card: ConnectionCard) =>
-      card.slots.find((slot) => slot.state === "broken") ??
-      // The card does not say which account is unknown, so only a card of
-      // one account reconnects it from the tile.
-      (card.accountUnknown && card.slots.length === 1 && card.slots[0]!.state === "working"
-        ? card.slots[0]
-        : undefined);
+      card.slots.find((slot) => slot.status?.state === "broken");
     // The account to give access again.
     const account =
       // A service the host cannot offer opens its detail, which says why.

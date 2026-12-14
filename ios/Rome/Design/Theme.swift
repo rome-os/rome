@@ -55,6 +55,9 @@ enum Palette {
     static let primaryText = dynamic(0xB4532F, 0xEE9A7C)
 
     static let destructive = dynamic(0xE0232B, 0xFF6056)
+    /// The drawer's unread counts: the web sidebar's one red, the same in
+    /// light and dark, with white numerals.
+    static let unread = dynamic(0xE80010, 0xE80010)
     static let dangerSoft = dynamic(rgba: (0xE0232B, 0.09), (0xFF6056, 0.14))
     static let warning = dynamic(0xE9AB2B, 0xF3B94C)
     static let warningText = dynamic(0x8A5600, 0xF7C15F)

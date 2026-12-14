@@ -73,7 +73,8 @@ export interface ChatSession {
 }
 
 /** One hit from `GET /chat/sessions/search`: the session plus its most recent
- * message whose transcript text matched the query. */
+ * message whose transcript text matched the query, or, for a session only its
+ * name matched, its latest message. */
 export interface ChatSearchMessageMatch {
   session: ChatSession;
   message: {
@@ -81,6 +82,8 @@ export interface ChatSearchMessageMatch {
     role: "user" | "assistant" | "notification";
     snippet: string;
     createdAt: string;
+    /** What matched: the message, or only the session's name. Absent from an older server. */
+    matched?: "line" | "name";
   };
 }
 

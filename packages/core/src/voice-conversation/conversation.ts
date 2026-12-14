@@ -1,13 +1,18 @@
 // One voice conversation: what Rome does with what it hears, and what it says
 // back. Each finished turn of the guardian's goes to the chat. The reply is
-// read as it streams, cut into sentences and spoken. Speaking over the reply
-// stops it, unless the model tells it is only listening along, such as an
-// "嗯" or an "OK". Until anything is said, a soft tone plays once the agent
+// read as it streams, cut into sentences and spoken. Speaking while Rome
+// answers, over its reply or while the agent still works, stops the answer,
+// unless the model tells it is only listening along, such as an "嗯" or an
+// "OK". Until anything is said, a soft tone plays once the agent
 // starts work such as a data read or a task, or after a long quiet, and slow
 // work, such as handing off a task, gets one short line that names it. A turn
 // that only says goodbye goes to no one: Rome says a short farewell, and the
-// conversation ends once it has played. The socket, listening and the chat are
-// the caller's: this file holds no I/O of its own, so tests drive it by hand.
+// conversation ends once it has played. A message the chat gets outside the
+// guardian's spoken turns, such as a task's result, is offered once both are
+// quiet for 3 s. The answer goes to the chat as a turn, with a note on what
+// was asked, so the agent reads it (`late-results.ts`). The socket, listening
+// and the chat are the caller's: this file holds no I/O of its own, so tests
+// drive it by hand.
 
 import type {
   VoiceConversationServerMessage,
@@ -20,7 +25,16 @@ import { isWorkingTool, WORKING_GRACE_MS } from "../concierge/message-status.js"
 import { createLogger } from "../logger.js";
 import type { SpeakerListener, SpeakerSession } from "../voice-output/speaker.js";
 import { enoughWords, isEcho, isLateEcho, sameWords } from "./barge-in.js";
+import type { AddedMessage } from "./delivered-reply.js";
 import { isGoodbye } from "./goodbye.js";
+import {
+  type LateMessage,
+  type LateTask,
+  lateMessage,
+  offerLine,
+  offerNote,
+  wordsOf,
+} from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 import { createSentenceSplitter, type SentenceSplitter } from "./sentences.js";
 import {
@@ -56,6 +70,11 @@ export const SPOKEN_TURN_NOTE = [
   "</voice_context>",
 ].join("\n");
 
+/** How long the guardian and Rome are both quiet before Rome offers a late message. */
+export const OFFER_AFTER_QUIET_MS = 3_000;
+// While the chat's own turn still runs, such as a report still being said, how
+// often Rome looks again.
+const CHAT_BUSY_RECHECK_MS = 1_000;
 /**
  * How long a working tool call runs before the thinking tone plays: as long
  * as before the chat shows the message being worked on.
@@ -70,8 +89,8 @@ const FAILED = {
   en: "Something went wrong. The details are in the chat.",
 };
 /**
- * How long Rome talks over the guardian while the judge of their words has no
- * verdict, or waits for the verdict on a turn they ended. Past it, the word
+ * How long Rome goes on answering while the judge of the guardian's words has
+ * no verdict, or waits for the verdict on a turn they ended. Past it, the word
  * count decides, as without a judge, so speaking over Rome still stops it.
  */
 export const OVER_SPEECH_WAIT_MS = 1_500;
@@ -102,6 +121,8 @@ export type ReplyEvent =
 
 /** A turn of the chat's agent, as far as the conversation reads it. */
 export interface ReplyTurn {
+  /** The turn's id, so its own messages are not taken for late ones. */
+  id?: string;
   events(): AsyncIterable<ReplyEvent>;
 }
 
@@ -110,9 +131,10 @@ export interface ConversationDeps {
    * Sends the guardian's turn to the chat as the message `inputId`, and
    * resolves with the turn that answers it. Rejects when the chat refuses it.
    * `signal` aborts once the conversation no longer waits for that turn, so
-   * the send lets go of what it holds.
+   * the send lets go of what it holds. `note`, when given, follows the spoken
+   * note in the turn's prompt, for that turn only.
    */
-  send(text: string, inputId: string, signal: AbortSignal): Promise<ReplyTurn>;
+  send(text: string, inputId: string, signal: AbortSignal, note?: string): Promise<ReplyTurn>;
   /** A text frame to the client. */
   message(message: VoiceConversationServerMessage): void;
   /** Reply audio to the client, in the order to play it. */
@@ -122,12 +144,18 @@ export interface ConversationDeps {
   /** Ends the conversation as the guardian asked, by saying goodbye. */
   end(): void;
   /**
-   * What words said while Rome speaks mean: listening along, or taking the
-   * turn. `saying` is what Rome says, its latest sentences last. `finished`:
+   * What words said while Rome answers mean: listening along, or taking the
+   * turn. `saying` is what Rome has said, its latest sentences last. `finished`:
    * the guardian ended the turn, so the verdict is never `unsure`. Without
    * one, three Chinese characters or two English words stop Rome.
    */
   judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
+  /** The tasks started at message `messageId`: each one's chat, name and spoken name. */
+  tasksOf?: (messageId: string) => Promise<LateTask[]>;
+  /** The task whose chat is `taskChatId`, or null when there is none. */
+  taskOf?: (taskChatId: string) => Promise<LateTask | null>;
+  /** Whether the chat runs a turn now, such as one still saying a report. */
+  chatBusy?: () => boolean;
   /** Runs `fn` after `ms`, and returns the cancel. */
   schedule?: (ms: number, fn: () => void) => () => void;
   now?: () => number;
@@ -142,6 +170,10 @@ export interface Conversation {
   heard(settled: string, pending: string): void;
   /** The guardian finished a turn. */
   endpoint(): void;
+  /** The client can play Rome's audio now. Nothing is offered before. */
+  ready(): void;
+  /** A message the chat got, from any turn. One outside the guardian's spoken turns is offered. */
+  arrived(message: AddedMessage): void;
   /** Stops speaking and reading. Nothing is sent after this. */
   close(): void;
 }
@@ -202,9 +234,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let lateEcho: string[] | null = null;
   // The sentences Rome played again during such a turn: any of their words may come back.
   let lateAfter: Queued[] = [];
-  // Words said while Rome speaks its reply, with a judge: the model tells
-  // whether the guardian listens along, so Rome goes on, or takes the turn.
-  // The guardian's turn was heard while Rome spoke.
+  // Words said while Rome answers, with a judge: the model tells whether the
+  // guardian listens along, so Rome goes on, or takes the turn.
+  // The guardian's turn was heard while Rome answered.
   let over = false;
   // The latest verdict on the turn's words, and the words it was asked on.
   let verdict: { words: string; is: OverSpeech } | null = null;
@@ -214,15 +246,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let unjudged = false;
   // Counts the guardian's turns, so a verdict on an earlier one is let go.
   let turnNo = 0;
-  // Ends Rome's wait for a verdict on the words said over it: once it runs
-  // out, the word count decides. Only listening along ends it, so the wait is
-  // bounded however many questions the words take.
+  // Ends Rome's wait for a verdict on the words said while it answers: once
+  // it runs out, the word count decides. Only listening along ends it, so the
+  // wait is bounded however many questions the words take.
   let stopTurnWait: (() => void) | null = null;
   // What the guardian said listening along, sent with their next turn.
   const held: string[] = [];
   // Rome's sentences sent to play, with when each starts to play, for the judge.
   let lastSaid: { text: string; startsAt: number }[] = [];
-  // A turn ended over the reply, while its verdict is awaited.
+  // A turn ended while Rome answers, awaiting its verdict.
   let deciding: { text: string; cancel: () => void } | null = null;
 
   let reply: Reply | null = null;
@@ -267,6 +299,22 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // When the last tone ends, as the client plays it. A tone is not speaking.
   let toneUntil = 0;
 
+  // Late messages. Those that come while a spoken turn is sent wait until its
+  // id is known, so its own messages are not offered.
+  const ownTurns = new Set<string>();
+  let sending = 0;
+  const unsorted: AddedMessage[] = [];
+  const offers: LateMessage[] = [];
+  let clientReady = false;
+  // The reports asked about in this conversation: each is asked about once,
+  // and a task's newer report is asked about again.
+  const offered = new Set<string>();
+  // The message Rome asked about and how, until the guardian's next turn.
+  let asked: { message: LateMessage; question: string } | null = null;
+  let lastHeardAt = 0;
+  let lastLanguage: ReplyLanguage | null = null;
+  let stopOffering: (() => void) | null = null;
+
   const setState = (next: VoiceConversationState) => {
     if (next === state || closed) return;
     state = next;
@@ -306,6 +354,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       stopTone();
       stopTone = null;
     }
+    considerOffer();
   };
 
   const play = (pcm: Uint8Array) => {
@@ -397,6 +446,119 @@ export function createConversation(deps: ConversationDeps): Conversation {
     lined: false,
     left: new AbortController(),
   });
+
+  // Offers the next late message once the guardian and Rome have both been quiet long enough.
+  function considerOffer() {
+    stopOffering?.();
+    stopOffering = null;
+    // One question at a time: the next waits for the answer to the last.
+    if (closed || leaving || !speaker || !clientReady || asked) return;
+    const next = offers[0];
+    if (!next) return;
+    const working = reply !== null && (!reply.ended || queue.length > 0);
+    if (begun || deciding || working) return;
+    // Rome's audio and any tone count as Rome speaking: the quiet starts once they have played.
+    const playing = Math.max(playsUntil, toneUntil);
+    if (deps.chatBusy?.()) {
+      stopOffering = schedule(CHAT_BUSY_RECHECK_MS, considerOffer);
+      return;
+    }
+    const wait = Math.max(lastHeardAt, playing) + OFFER_AFTER_QUIET_MS - now();
+    if (wait > 0) {
+      stopOffering = schedule(wait, considerOffer);
+      return;
+    }
+    offers.shift();
+    offered.add(reportOf(next));
+    replies++;
+    const to = replyIn(lastLanguage ?? languageOf(wordsOf(next)));
+    reply = to;
+    const question = offerLine(next, to.language, offered.size - 1);
+    asked = { message: next, question };
+    say(to, question);
+    to.ended = true;
+    update();
+  }
+
+  // One report: what it reports on, from one turn.
+  const reportOf = (message: LateMessage) =>
+    `${message.key}|${message.turnId ?? message.ids[0] ?? ""}`;
+
+  // Files a late message under its task, with the reports waiting before it.
+  const place = (message: LateMessage) => {
+    // More of a report already asked about, such as its card stored late, is not asked about again.
+    if (closed || offered.has(reportOf(message))) return;
+    const queued = offers.find((o) => o.key === message.key);
+    if (queued && queued.turnId === message.turnId) {
+      // More of the same turn's report, such as its card.
+      queued.events.push(...message.events);
+      queued.ids.push(...message.ids);
+      queued.text = `${queued.text}\n${message.text}`;
+      queued.name ??= message.name;
+      queued.spokenName ??= message.spokenName;
+      queued.waiting ||= message.waiting;
+      queued.waitingOn ??= message.waitingOn;
+    } else if (queued) {
+      // A newer report on the same task: the one before it is out of date.
+      offers[offers.indexOf(queued)] = {
+        ...message,
+        name: message.name ?? queued.name,
+        spokenName: message.spokenName ?? queued.spokenName,
+      };
+    } else {
+      offers.push(message);
+    }
+    considerOffer();
+  };
+
+  // Files a message the chat got, once its task is known. Messages are filed
+  // in the order they came, however long each one's task takes to find.
+  let filing = Promise.resolve();
+  const file = (added: AddedMessage) => {
+    if (added.turnId && ownTurns.has(added.turnId)) return;
+    const message = lateMessage(added.content, added.turnId, added.id);
+    if (!message) return;
+    const lookup = found(message).catch((err: unknown) => {
+      log.warn("late message's task not found", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    filing = filing.then(() => lookup).then(() => place(message));
+  };
+
+  // Finds the task a late message reports on, and how to say it. A card names
+  // its task chat. A text result replies to its task's start message, where
+  // the task is looked up: both are filed under the task chat, so one task is
+  // one offer.
+  const found = async (message: LateMessage) => {
+    if (message.taskChat) {
+      const task = await deps.taskOf?.(message.taskChat);
+      message.spokenName ??= task?.spokenName ?? null;
+      return;
+    }
+    if (!message.start || !deps.tasksOf) return;
+    const tasks = await deps.tasksOf(message.start);
+    const [task] = tasks;
+    if (tasks.length === 1 && task) {
+      message.key = `task:${task.chatId}`;
+      message.name ??= task.name;
+      message.spokenName ??= task.spokenName ?? null;
+      message.task = true;
+    } else if (tasks.length > 1) {
+      // Several tasks started there: which one reports is not known, so the
+      // report is asked about on its own.
+      message.key = `msg:${message.ids[0] ?? message.key}`;
+      message.task = true;
+    }
+  };
+
+  // A spoken turn was sent, or failed to be: what waited on it is sorted.
+  const sent = (turnId: string | undefined) => {
+    if (turnId) ownTurns.add(turnId);
+    sending--;
+    if (sending > 0 || closed) return;
+    for (const added of unsorted.splice(0)) file(added);
+  };
 
   // Stops the reply: what is said and queued, and what the client still plays.
   const drop = () => {
@@ -528,9 +690,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     maybeLeave();
   };
 
-  // Rome can be heard speaking: its audio plays, or a sentence waits to. Not
-  // the quiet after its audio while the agent's turn ends, when what the
-  // guardian says is an answer, not words said over Rome.
+  // Rome can be heard speaking: its audio plays, or a sentence waits to.
   const audible = () => now() < playsUntil || queue.length > 0;
 
   // Rome's words that may come back in the turn under way. A turn begun after
@@ -545,6 +705,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       .filter((s) => s.startsAt <= now())
       .slice(-3)
       .map((s) => s.text);
+
+  // Rome answers the guardian's turn: it can be heard, or it has begun to say
+  // something and the agent's turn has not ended, as in the quiet while it
+  // looks something up after its first sentence. An "嗯" then, or Rome's own
+  // word coming back, is not a new turn. Before Rome says anything, words are
+  // often the rest of the guardian's own turn, cut off by recognition.
+  const answering = () => audible() || (reply !== null && !reply.ended && saying().length > 0);
 
   // The guardian speaks over the reply: Rome stops it.
   const interrupt = () => {
@@ -595,12 +762,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
           endTurnWait();
           // The words may have become Rome's own since they were asked about.
           if (isEcho(`${settled}${pending}`, backOf())) return;
-          if (audible() || (reply !== null && !reply.ended)) interrupt();
+          if (answering()) interrupt();
           return;
         }
         if (is === "backchannel") endTurnWait();
         const latest = `${settled}${pending}`;
-        if (!sameWords(latest, words) && audible() && !isEcho(latest, backOf())) ask(latest);
+        if (!sameWords(latest, words) && answering() && !isEcho(latest, backOf())) ask(latest);
       },
       (err: unknown) => {
         if (no !== turnNo || closed) return;
@@ -613,7 +780,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     );
   };
 
-  // A turn ended over the reply: Rome goes on while the verdict comes, and
+  // A turn ended while Rome answers: Rome goes on while the verdict comes, and
   // holds the words for the guardian's next turn when they only listen along.
   // With no verdict in time, the turn stops the reply, as without a judge.
   const decide = (text: string, answer: Promise<OverSpeech>) => {
@@ -665,6 +832,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
       .join(" ")
       .trim();
     if (!text) return;
+    lastHeardAt = now();
+    lastLanguage = languageOf(text);
+    // An answer to "want to hear it?" goes to the chat as any turn does. The
+    // agent reads it, told what was asked and what the result says.
+    const note = asked ? offerNote(asked.message, asked.question) : undefined;
+    asked = null;
     drop();
     // The guardian has had their say: what Rome said before, such as a
     // question they answered, is not what their next words react to.
@@ -676,16 +849,20 @@ export function createConversation(deps: ConversationDeps): Conversation {
     const inputId = randomUUID();
     deps.message({ type: "turn", text, inputId });
     update();
-    deps.send(text, inputId, to.left.signal).then(
-      (turn) =>
-        read(to, turn).catch((err: unknown) => {
+    sending++;
+    deps.send(text, inputId, to.left.signal, note).then(
+      (turn) => {
+        sent(turn.id);
+        return read(to, turn).catch((err: unknown) => {
           // The reply still shows in the chat. Rome says what it has.
           log.warn("voice reply not read", {
             error: err instanceof Error ? err.message : String(err),
           });
           if (reply === to) finish(to);
-        }),
+        });
+      },
       (err: unknown) => {
+        sent(undefined);
         if (reply !== to || closed) return;
         log.warn("voice turn not sent", {
           error: err instanceof Error ? err.message : String(err),
@@ -724,12 +901,21 @@ export function createConversation(deps: ConversationDeps): Conversation {
       speaker = session;
     },
 
+    ready() {
+      if (closed) return;
+      clientReady = true;
+      // The quiet before a first offer counts from here.
+      lastHeardAt = Math.max(lastHeardAt, now());
+      considerOffer();
+    },
+
     heard(newSettled, newPending) {
       if (closed || leaving) return;
       settled += newSettled;
       pending = newPending;
       deps.message({ type: "heard", settled, pending });
       const words = `${settled}${pending}`;
+      if (words.trim()) lastHeardAt = now();
       if (!begun && words.trim()) {
         begun = true;
         begunAt = now();
@@ -742,7 +928,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       }
       const back = backOf();
       if (deps.judge && !unjudged) {
-        if (!words.trim() || !audible()) return;
+        if (!words.trim() || !answering()) return;
         over = true;
         if (!isEcho(words, back)) ask(words);
       } else if (state === "speaking" && enoughWords(words) && !isEcho(words, back)) {
@@ -792,13 +978,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
         (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
+        update();
         return;
       }
-      // Said over Rome: Rome goes on if the guardian only listens along. Once
-      // Rome's audio has ended, only words already judged are held back.
+      // Said while Rome answers: Rome goes on if the guardian only listens
+      // along. Once the answer is over, only words already judged are held back.
       const judge = deps.judge;
       const judged = (known && sameWords(known.words, text)) || (out && sameWords(out.words, text));
-      if (!judge || !overReply || !(audible() || judged || deciding)) {
+      if (!judge || !overReply || !(answering() || judged || deciding)) {
         take(text);
         return;
       }
@@ -824,12 +1011,23 @@ export function createConversation(deps: ConversationDeps): Conversation {
       decide(text, answer);
     },
 
+    arrived(added) {
+      if (closed || added.role !== "assistant") return;
+      if (added.turnId && ownTurns.has(added.turnId)) return;
+      if (sending > 0) unsorted.push(added);
+      else file(added);
+    },
+
     close() {
       if (closed) return;
       closed = true;
       deciding?.cancel();
       deciding = null;
       held.length = 0;
+      // Late messages stay in the chat. Nothing more is offered.
+      offers.length = 0;
+      unsorted.length = 0;
+      stopOffering?.();
       reply?.left.abort();
       reply = null;
       queue.length = 0;
