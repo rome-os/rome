@@ -256,6 +256,9 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           };
 
           return {
+            // The adapter answers 500 for a message Chats did not accept, so the
+            // mailbox sends the call again; that needs `deliver`'s acceptance.
+            awaitsAcceptance: true,
             start(deliver, onFault): void {
               fault = onFault;
               releaseMailbox = deps.claimMailbox?.() ?? null;

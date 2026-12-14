@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import { LineApi, LineApiError, type LineCredentials } from "./api.js";
@@ -125,5 +126,51 @@ describe("directChatOf", () => {
 describe("the LINE kind", () => {
   it("holds one account per Rome, so it offers no other account", () => {
     expect(createLineDescriptor({ depositUrl: async () => null }).severalAccounts).toBeFalsy();
+  });
+});
+
+describe("the LINE talker", () => {
+  it("asks the mailbox to send a message again until Chats accepts it", async () => {
+    const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
+    let ingress: ((input: unknown) => Promise<unknown>) | null = null;
+    const talker = createLineDescriptor({
+      depositUrl: async () => null,
+      apiOf: (credentials) => new FakeApi(credentials),
+    }).capabilities.talker?.build({ material, expiresAt: "never" }, {
+      connectionId: "c1",
+      persist: async () => {},
+      registerIngress: (handler: (input: unknown) => Promise<unknown>) => {
+        ingress = handler;
+        return () => {};
+      },
+    } as never);
+    // The registry hands `deliver`'s acceptance only to a talker that waits for it.
+    expect(talker?.awaitsAcceptance).toBe(true);
+
+    let accepts = false;
+    talker?.start(
+      async () => {
+        if (!accepts) throw new Error("not recorded");
+      },
+      () => {},
+    );
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        destination: "Ubot",
+        events: [
+          {
+            type: "message",
+            timestamp: Date.now(),
+            source: { type: "group", groupId: "Cgroup" },
+            message: { id: "m1", type: "text", text: "hi" },
+          },
+        ],
+      }),
+    );
+    const signature = createHmac("sha256", "right").update(body).digest("base64");
+    const call = () => (ingress as (input: unknown) => Promise<unknown>)({ body, signature });
+    expect(await call()).toEqual({ status: 500 });
+    accepts = true;
+    expect(await call()).toEqual({ status: 200 });
   });
 });
