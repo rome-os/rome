@@ -979,6 +979,45 @@ describe("POST /connections/:idOrKind/start", () => {
       expect(json.state).toEqual({ status: "awaiting-redirect", url: SHOPIFY_INSTALL_URL });
     });
 
+    const brokered = {
+      beginRedirect: async () => "https://broker.example/authorize",
+      redeem: async (): Promise<never> => {
+        throw new Error("Not redeemed in this test.");
+      },
+    };
+
+    it("starts GitHub through the setup, which a client follows by its cid", async () => {
+      const { app, registry } = harness();
+      registry.register(makeOAuthProviderDescriptor("github", brokered));
+      const { res, json } = await startAt(app, "github");
+      expect(res.status).toBe(200);
+      expect(json.cid).toBeTruthy();
+      await rs.waitFor(async () => {
+        const poll = await app.request(`/setups/${json.cid}`);
+        const { state } = (await poll.json()) as { state: { status: string; url?: string } };
+        expect(state).toEqual({
+          status: "awaiting-redirect",
+          url: "https://broker.example/authorize",
+        });
+      });
+    });
+
+    it("keeps GitHub's setup checks, such as the GitHub App being connected", async () => {
+      const { app, registry } = harness();
+      registry.register(
+        makeOAuthProviderDescriptor("github", {
+          ...brokered,
+          blockedBy: () => "GitHub App is connected.",
+        }),
+      );
+      const { json } = await startAt(app, "github");
+      await rs.waitFor(async () => {
+        const poll = await app.request(`/setups/${json.cid}`);
+        const { state } = (await poll.json()) as { state: { status: string } };
+        expect(state.status).toBe("failed");
+      });
+    });
+
     it("says why it cannot start while this Rome has no Rome Cloud", async () => {
       delete process.env.PANTHEON_BASE_ORIGIN;
       delete process.env.PANTHEON_DOMAIN;

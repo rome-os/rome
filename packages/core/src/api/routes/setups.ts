@@ -21,7 +21,6 @@ import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
-import { isOAuthProvider } from "../../connections/oauth/oauth-providers.js";
 import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
@@ -89,9 +88,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const kind = account?.connectionKind ?? idOrKind;
     const descriptor = registry.getDescriptor(kind);
     if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
-    // A provider Rome Cloud brokers starts at the link it has always used,
-    // such as Shopify's install page, which asks for the store itself.
-    if (isOAuthProvider(kind)) {
+    // Shopify starts at its install page, which asks for the store itself.
+    if (kind === "shopify") {
       const link = createRomeCloudOAuthStartUrl(kind, {
         reconnect: account?.state() === "broken",
       });
