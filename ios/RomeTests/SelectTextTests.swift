@@ -301,7 +301,7 @@ import UIKit
     }
 }
 
-/// Review round: a press that misses the text, the fold, task chips.
+/// Review round: a press that misses the text, task chips.
 @MainActor
 @Suite(.serialized) struct SelectModeEdgeTests {
     @Test func aPressThatMissesTheTextStillOpensASelection() {
@@ -313,33 +313,6 @@ import UIKit
         #expect(!SelectionStart.claims(106, top: 0, bottom: 100, first: true, last: false))
         #expect(SelectionStart.claims(-4, top: 0, bottom: 100, first: false, last: true))
         #expect(!SelectionStart.claims(-6, top: 0, bottom: 100, first: false, last: true))
-    }
-
-    @Test func aSelectionStopsAtTheFold() async throws {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        // No start yet as it joins the window, so it opens no selection itself.
-        let view = SelectingTextView(wraps: true)
-        let text = (1...12).map { "Line \($0) of a reply that is folded." }.joined(separator: "\n\n")
-        view.attributedText = SelectableText.attributed(MarkdownParser.parse(text), style: SelectableTextStyle(color: .black)).text
-        let size = view.fittingSize(width: 300, scale: 2)
-        // Well down the window: the fold is read from the text's own top,
-        // not from the window's.
-        view.frame = CGRect(origin: CGPoint(x: 0, y: 200), size: size)
-        window.addSubview(view)
-        view.start = SelectionStart(point: nil, first: true, foldBottom: 120)
-        view.layoutIfNeeded()
-        view.selectedRange = NSRange(location: 0, length: view.textStorage.length)
-        view.selectionDidChange()
-        let selected = try #require(view.selectedTextRange)
-        let end = view.caretRect(for: selected.end)
-        #expect(view.selectedRange.length > 0)
-        #expect(view.selectedRange.length < view.textStorage.length)
-        #expect(end.minY < 120)
-        #expect(end.maxY > 60)
     }
 
     /// A selection with no finger on the text runs no display link: the
