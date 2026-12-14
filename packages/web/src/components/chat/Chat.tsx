@@ -1055,40 +1055,6 @@ export function Chat({
     return onConciergeJump(showSourceMessage);
   }, [concierge, showSourceMessage]);
 
-  // A search result opens its chat on the message it matched: once the first
-  // page is drawn, history reads down through it in one page and it lands
-  // tinted, as a quote's jump does. The jump leaves the history state at
-  // once, so a reload or Back opens the chat as usual.
-  const location = useLocation();
-  const searchJump = searchJumpOf(location.state, mainSessionId);
-  const firstPageShown = displayMessages.length > 0;
-  useEffect(() => {
-    const scroller = scrollerEl;
-    if (!searchJump || !scroller || !firstPageShown) return;
-    navigate(`${location.pathname}${location.search}${location.hash}`, {
-      replace: true,
-      state: withoutSearchJump(location.state),
-    });
-    void revealWhenLoaded(
-      () => findMessageAnchor(scroller, searchJump),
-      () => jumpToMessage(searchJump),
-      t("searchJump.missing"),
-      { through: searchJump },
-    );
-  }, [
-    searchJump,
-    scrollerEl,
-    firstPageShown,
-    navigate,
-    location.pathname,
-    location.search,
-    location.hash,
-    location.state,
-    revealWhenLoaded,
-    jumpToMessage,
-    t,
-  ]);
-
   // A Concierge chat opens the reply chain of a quote in place, and goes to
   // the original where the server has none.
   const chain = useChainFocus({
@@ -1144,6 +1110,45 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
+
+  // A search result opens its chat on the message it matched: once the first
+  // page is drawn, history reads down through it in one page and it lands
+  // tinted, as a quote's jump does, out of a reply chain in focus. The jump
+  // leaves the history state at once, so a reload or Back opens the chat as
+  // usual.
+  const location = useLocation();
+  const searchJump = searchJumpOf(location.state, mainSessionId);
+  const firstPageShown = displayMessages.length > 0;
+  useEffect(() => {
+    const scroller = scrollerEl;
+    if (!searchJump || !scroller || !firstPageShown) return;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: withoutSearchJump(location.state),
+    });
+    void closeChain().then(() =>
+      revealWhenLoaded(
+        () => findMessageAnchor(scroller, searchJump),
+        () => jumpToMessage(searchJump),
+        t("searchJump.missing"),
+        { through: searchJump },
+      ),
+    );
+  }, [
+    searchJump,
+    scrollerEl,
+    firstPageShown,
+    navigate,
+    location.pathname,
+    location.search,
+    location.hash,
+    location.state,
+    closeChain,
+    revealWhenLoaded,
+    jumpToMessage,
+    t,
+  ]);
+
   // Messages pinned above the message box. The tab hides while a reply chain
   // is in focus, so Go to message reads history down to the message as
   // Respond in the Tasks panel does.

@@ -253,9 +253,9 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
 /** What may sit just before an emphasis mark that opens, and just after one that closes. */
 const BEFORE_OPEN = String.raw`(^|[\s(\["'…“‘*_~])`;
 const AFTER_CLOSE = String.raw`(?=$|[\s)\].,;:!?…，。、；：！？）"'”’*_~])`;
-/** Inline code stands in prose as <index> while its marks are read. */
-const CODE_START = "";
-const CODE_END = "";
+/** Inline code stands in prose as U+E000, its index, U+E001 while its marks are read. */
+const CODE_START = "\uE000";
+const CODE_END = "\uE001";
 const OPENS_ON = String.raw`(?=[\p{L}\p{N}${CODE_START}])`;
 const EMPHASIS = new RegExp(
   `${BEFORE_OPEN}(\\*\\*\\*|___|\\*\\*|__|~~|\\*|_)${OPENS_ON}(.+?)(?<=[^\\s*_~])\\2${AFTER_CLOSE}`,

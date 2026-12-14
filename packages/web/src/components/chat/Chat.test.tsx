@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { forwardRef, memo, useImperativeHandle, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatSession } from "@/lib/chat-types";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -4015,6 +4015,46 @@ describe("Chat Concierge jump to a message", () => {
 
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith("searchJump.missing"));
       expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("closes a reply chain in focus before it lands, in the chat already open", async () => {
+      rs.mocked(getThreadPage).mockResolvedValueOnce({
+        messages: [message(1), message(2)],
+        hasOlder: false,
+        hasNewer: false,
+      });
+      rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+        messages: [message(1), message(2), message(3)],
+        nextCursor: null,
+      });
+      function SearchResult() {
+        const navigate = useNavigate();
+        return (
+          <button
+            type="button"
+            onClick={() =>
+              navigate("/chat/concierge", { state: searchJumpState("concierge", "m-3") })
+            }
+          >
+            Open the match
+          </button>
+        );
+      }
+      render(
+        <MemoryRouter initialEntries={["/chat/concierge"]}>
+          <ThemeProvider>{pane(<Chat sessionId="concierge" variant="concierge" />)}</ThemeProvider>
+          <SearchResult />
+        </MemoryRouter>,
+        { wrapper: withQueries() },
+      );
+      await waitFor(() => expect(rows()).toBe(3));
+      fireEvent.click(screen.getByTestId("quote-jump"));
+      await waitFor(() => expect(document.querySelector("[data-chain-layer]")).not.toBeNull());
+
+      fireEvent.click(screen.getByText("Open the match"));
+
+      await waitFor(() => expect(document.querySelector("[data-chain-layer]")).toBeNull());
+      await waitFor(() => expect(anchor("m-3")?.hasAttribute("data-timeline-landed")).toBe(true));
     });
 
     it("leaves a jump meant for another chat alone", async () => {
