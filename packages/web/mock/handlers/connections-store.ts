@@ -65,7 +65,6 @@ const ledger: LedgerEntry[] = [
     // account needs setting up.
     id: "github-app-demo",
     connectionKind: "github_app",
-
     connectsThrough: "sign-in",
     label: "GitHub · Rome Demo",
     state: "working",
@@ -141,7 +140,6 @@ const ledger: LedgerEntry[] = [
   {
     id: "discord-1",
     connectionKind: "discord",
-
     connectsThrough: "setup",
     label: "Discord · Rome",
     state: "working",
@@ -168,7 +166,6 @@ const ledger: LedgerEntry[] = [
   {
     id: "discord-app-1",
     connectionKind: "discord_app",
-
     connectsThrough: "setup",
     label: "Discord · Rome",
     state: "working",
@@ -193,7 +190,6 @@ const ledger: LedgerEntry[] = [
   {
     id: "telegram-1",
     connectionKind: "telegram",
-
     connectsThrough: "setup",
     label: "Telegram · Rome",
     state: "working",
@@ -221,7 +217,6 @@ const ledger: LedgerEntry[] = [
     // A second bot whose token Telegram stopped accepting.
     id: "telegram-2",
     connectionKind: "telegram",
-
     connectsThrough: "setup",
     label: "Telegram · Rome Ops",
     state: "broken",
@@ -249,7 +244,6 @@ const ledger: LedgerEntry[] = [
     // The guardian's own Telegram account: a kind of its own.
     id: "telegram-user-1",
     connectionKind: "telegram_user",
-
     connectsThrough: "setup",
     label: "Telegram · Guardian",
     state: "working",
@@ -278,7 +272,6 @@ const ledger: LedgerEntry[] = [
     // whether WhatsApp is connected at all.
     id: "whatsapp-1",
     connectionKind: "whatsapp",
-
     connectsThrough: "setup",
     label: "WhatsApp · Rome",
     state: "working",
@@ -303,7 +296,6 @@ const ledger: LedgerEntry[] = [
   {
     id: "linkedin-1",
     connectionKind: "linkedin",
-
     connectsThrough: "setup",
     label: "LinkedIn · Rome",
     state: "working",

@@ -118,7 +118,9 @@ export interface ConnectHint {
   unavailableReason: string | null;
 }
 
-/** How a kind is connected: a sign-in on the platform, or Rome's setup. */
+/** How a kind is connected: a sign-in on the platform, or Rome's setup.
+ *  Clients pick the layout from this, never from whether `connect` is null:
+ *  a setup kind gets a `connect` too where this Rome cannot connect it. */
 export type ConnectsThrough = "sign-in" | "setup";
 
 const connectsThrough = (connectionKind: string): ConnectsThrough =>
