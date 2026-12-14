@@ -29,15 +29,17 @@ function headersFor(apiKey: string, project: ComposioProject | null): Record<str
   };
 }
 
+/** Two connects of one service at once share one lookup, so they make one
+ *  sign-in setup. Keyed by key and project too, so a lookup never answers for
+ *  another one. */
+const ensuring = new Map<string, Promise<string>>();
+
 export function composioRestApi(apiKey: string, project: ComposioProject | null): ComposioApi {
   const rest = new Composio({
     apiKey: null,
     baseURL: BASE_URL,
     defaultHeaders: headersFor(apiKey, project),
   });
-  /** Two connects of one service at once share one lookup, so they make one
-   *  sign-in setup. Kept per key, so a lookup never answers for another key. */
-  const ensuring = new Map<string, Promise<string>>();
 
   type Query = Parameters<typeof rest.connectedAccounts.list>[0];
   /** Every page of the connected accounts `query` names. */
@@ -115,7 +117,7 @@ export function composioRestApi(apiKey: string, project: ComposioProject | null)
       }
     },
     async ensureAuthConfig(toolkit) {
-      const key = toolkit.toLowerCase();
+      const key = `${apiKey}|${project?.projectId ?? ""}|${toolkit.toLowerCase()}`;
       const running = ensuring.get(key);
       if (running) return running;
       const work = ensureAuthConfig(toolkit).finally(() => ensuring.delete(key));

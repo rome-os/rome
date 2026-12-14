@@ -140,6 +140,10 @@ export class ComposioConnections {
        *  so until one is pinned Rome reaches none of its accounts: the default
        *  project can change, and another Rome may use it. */
       project(): Promise<ComposioProject | null>;
+      /** The Composio organization the key signed in to. A pin made in
+       *  another one, before the guardian signed in to another account, is
+       *  no pin. */
+      orgId(): Promise<string | null>;
       api(apiKey: string, project: ComposioProject | null): ComposioApi;
     },
   ) {}
@@ -148,8 +152,9 @@ export class ComposioConnections {
   private async reach(): Promise<ComposioApi | { reason: string }> {
     const key = await this.deps.apiKey();
     if (!key) return { reason: SIGN_IN_TO_COMPOSIO };
-    const project = await this.deps.project();
-    if (key.startsWith("uak_") && !project) return { reason: CHOOSE_COMPOSIO_PROJECT };
+    if (!key.startsWith("uak_")) return this.deps.api(key, null);
+    const [project, orgId] = await Promise.all([this.deps.project(), this.deps.orgId()]);
+    if (!project || (orgId && project.orgId !== orgId)) return { reason: CHOOSE_COMPOSIO_PROJECT };
     return this.deps.api(key, project);
   }
 

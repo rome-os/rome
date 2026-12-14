@@ -40,6 +40,7 @@ function fakeComposio(accounts: (AccountRow & { userId?: string })[] = []) {
     new ComposioConnections({
       apiKey: async () => key,
       project: async () => project,
+      orgId: async () => "ok_org",
       api: (apiKey, addressed) => {
         keys.push(apiKey);
         projects.push(addressed);
@@ -90,6 +91,16 @@ describe("ComposioConnections", () => {
     expect(await connections(null).accounts()).toEqual({
       ready: false,
       reason: SIGN_IN_TO_COMPOSIO,
+    });
+    expect(keys).toEqual([]);
+  });
+
+  it("reaches no account with a pin made in another Composio organization", async () => {
+    const { connections, keys } = fakeComposio();
+    const elsewhere = { orgId: "ok_old_account", projectId: "pr_kept" };
+    expect(await connections("uak_test", elsewhere).accounts()).toEqual({
+      ready: false,
+      reason: CHOOSE_COMPOSIO_PROJECT,
     });
     expect(keys).toEqual([]);
   });
