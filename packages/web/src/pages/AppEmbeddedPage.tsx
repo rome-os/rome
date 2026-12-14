@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
 import { AppActionsFab } from "@/components/app-actions-fab";
-import { AppChatDock } from "@/components/app-chat-dock";
+import { AppChatButton } from "@/components/app-chat-button";
 import { RomeAppHost } from "@/components/rome-app-host";
 import { SlotContent } from "@/components/slot";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -163,10 +163,8 @@ export default function AppEmbeddedPage() {
   // renders through AppFullPage and never mounts it — that surface is
   // user-facing.
   return (
-    // A column, so the app chat box sits at the bottom of a short page too.
     // It must not shrink: in the Mac app the shell's <main> scrolls with a
-    // fixed height, and a column shrunk to one screen holds the sticky message
-    // box there while the app overflows past it.
+    // fixed height, and a column shrunk to one screen cuts the app off there.
     <div className="flex min-h-full shrink-0 flex-col bg-app-canvas">
       <RomeAppHost
         appId={manifest.appId}
@@ -175,10 +173,14 @@ export default function AppEmbeddedPage() {
         styleUrls={styleUrls}
         bootstrap={bootstrap}
       />
-      {/* The guardian and members message the app's app chat from here; a
+      {/* The guardian and members open the app's app main chat from here; a
           visitor to the app alone has no Concierge. */}
       {isGuardian || manifest.dashboardAccessAllowed === true ? (
-        <AppChatDock key={manifest.appId} appId={manifest.appId} />
+        <AppChatButton
+          appId={manifest.appId}
+          appName={manifest.appName}
+          besideActions={isGuardian}
+        />
       ) : null}
       {isGuardian ? <AppActionsFab appId={manifest.appId} /> : null}
       {/* On a phone the sidebar is a closed drawer and the tab title is out of

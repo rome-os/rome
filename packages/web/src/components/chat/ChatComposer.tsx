@@ -110,11 +110,6 @@ export interface ChatComposerSnapshot {
   // The message this turn replies to, sent as `replyToMessageId` (and
   // `replyQuote` for a selection).
   replyTo?: ReplyTarget;
-  // The page of an app chat's app the message was written on, an
-  // `/apps/<appId>/…` address. Sent as the chat's workspace in place of what
-  // its app tab says, which may not have opened yet
-  // (docs/domains/chats.md#app-chat).
-  appPage?: string;
   // How a Concierge message meets a running turn, sent as `priority`. Unset,
   // it supersedes the turn ("now"); during a voice conversation it joins the
   // turn or waits for it ("next"), so the spoken reply is not cut off.
@@ -137,8 +132,6 @@ export interface ChatComposerSendControls {
 /** How {@link ChatComposerHandle.submit} sends text that was not typed in the field. */
 export interface ChatComposerSubmitOptions {
   skillName?: string;
-  keepOnFailure?: boolean;
-  appPage?: string;
 }
 
 export interface ChatComposerHandle {
@@ -152,9 +145,6 @@ export interface ChatComposerHandle {
    * provided text plus the composer's *current* selections (model /
    * project / reasoning / skill) so a programmatic send is as faithful as a
    * user-typed one. No-op while the composer is busy or the turn is empty.
-   * `keepOnFailure` puts the text in the empty field when the send fails, for
-   * text that was never in it, such as a message handed over from an app's
-   * page; `appPage` is the page of the app it was written on.
    */
   submit: (text: string, opts?: ChatComposerSubmitOptions) => void;
   /**
@@ -642,7 +632,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           deviceFolder: draftDeviceFolder ?? undefined,
           agentMention: draftAgentMention ?? undefined,
           skillName,
-          ...(opts?.appPage ? { appPage: opts.appPage } : {}),
         };
         void invokeOnSend(snapshot)
           .then(() => {
@@ -654,12 +643,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           .catch(() => {
             // The imperative submit path leaves its inputs in place, so the
             // parent error banner is sufficient and the turn remains retryable.
-            // Text that was never in the field goes there, so it is not lost.
-            if (opts?.keepOnFailure) {
-              setInputText((current) =>
-                current === "" && !voiceActiveRef.current ? trimmed : current,
-              );
-            }
           });
       },
       getMetadataSnapshot: () => ({

@@ -9,6 +9,7 @@ import { DetailPane } from "@/components/connections/detail-pane";
 import { DiscordServersSection } from "@/components/connections/discord-servers-section";
 import type { TeamDiscord } from "@/components/team-discord";
 import type { ConnectionSlot } from "@/lib/connection-cards";
+import { statusOfState } from "@/test/connection-state";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -62,6 +63,7 @@ function officialApp(state: ConnectionSlot["state"], identity: string | null) {
     connectionId: "discord-app-1",
     grant: "bot",
     state,
+    status: statusOfState(state),
     identity,
     display: null,
     activeSetupCid: null,

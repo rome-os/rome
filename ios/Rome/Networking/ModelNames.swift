@@ -22,6 +22,7 @@ enum ModelNames {
         "claude-fable-5-1[1m]": "Fable 5.1",
         "claude-fable-5-1": "Fable 5.1",
         "claude-fable-5[1m]": "Fable 5",
+        "gpt-6.3-astra": "GPT-6.3 Astra",
         "gpt-6-astra": "GPT-6 Astra",
         "gpt-6.1-sol": "GPT-6.1 Sol",
         "gpt-6-sol": "GPT-6 Sol",

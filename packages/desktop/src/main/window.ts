@@ -21,7 +21,7 @@ const AUDIT_HTML = path.join(__dirname, "..", "..", "src", "renderer", "audit.ht
 
 /**
  * Whether a response carries a document this app serves, and so should be given
- * the policy below: the packaged welcome, audit and pill pages, all `file:`.
+ * the policy below: the packaged welcome and audit pages, both `file:`.
  *
  * The Rome the window opens is a website with its own headers, served the same
  * way to a browser, and so are the provider sign-in pages it navigates to. A

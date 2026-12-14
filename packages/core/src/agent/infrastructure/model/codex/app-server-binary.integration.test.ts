@@ -97,7 +97,7 @@ async function startMockModel(): Promise<MockModel> {
  * paginated-history contract that Rome's borrowed exact forks depend on.
  */
 describe("bundled Codex app-server", () => {
-  it("lists GPT-6.2 models from the bundled catalog", async () => {
+  it("lists GPT-6.2 and GPT-6.3 models from the bundled catalog", async () => {
     const { home, close } = await startMockModel();
     const client = new AppServerClient({
       cwd: home,
@@ -120,6 +120,7 @@ describe("bundled Codex app-server", () => {
         expect.arrayContaining([
           expect.objectContaining({ model: "gpt-6.2-sol", hidden: false }),
           expect.objectContaining({ model: "gpt-6.2-astra", hidden: false }),
+          expect.objectContaining({ model: "gpt-6.3-astra", hidden: false }),
         ]),
       );
     } finally {

@@ -106,6 +106,7 @@
         "src/**/*.verify.tsx",
         ".storybook/*.test.{ts,tsx}",
         "src/test/setup.ts",
+        "scripts/i18n-zh-tw.ts",
         "rstest.config.mts",
         ".storybook/rsbuild.config.ts",
         ".storybook/*.test.ts",

@@ -7,7 +7,7 @@ import { assertWidgetAlone } from "../webchat/widget-message.js";
 import { withAskingDevice } from "../connections/device/live-route.js";
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { DrizzleTx } from "../db/index.js";
-import { FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
+import { CONCIERGE_UNREAD_CAP, FOLLOW_UP_GAP, POSTPONED_CHECKS } from "./service.js";
 import type {
   Account,
   AgentTurnFinishedEvent,
@@ -53,7 +53,7 @@ import {
 } from "./events.js";
 import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
-import { mainChatIdOf } from "./main-chat.js";
+import { appMainChatIdOf, isAppMainChat, mainChatIdOf } from "./main-chat.js";
 import { createConciergeOwners } from "./owners.js";
 import {
   CONCIERGE_ACCOUNT,
@@ -1829,6 +1829,35 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
   });
 
+  it("chat_start keeps how the task is said aloud, and refuses one too long before starting anything", async () => {
+    const s = setup();
+    const started = await s.tool("chat_start", {
+      title: "Voice bug",
+      spokenName: "查语音第二句不念的事",
+      brief: "查一下语音第二句为什么不念",
+    });
+    expect(started.isError).not.toBe(true);
+    expect(await s.tasks.repo.get("task-1")).toMatchObject({
+      title: "Voice bug",
+      spokenName: "查语音第二句不念的事",
+    });
+
+    const refused = await s.tool("chat_start", {
+      title: "Hotels",
+      spokenName: "a".repeat(51),
+      brief: "Find a hotel",
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("spokenName is too long: 51 characters, at most 50");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("chat_start leaves a task it gave no spoken name without one", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Build", brief: "Build it", spokenName: " " });
+    expect((await s.tasks.repo.get("task-1"))?.spokenName).toBeNull();
+  });
+
   it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
     const s = setup();
     // 49 letters and one emoji of several code points: 50 characters as a person counts them.
@@ -1902,6 +1931,46 @@ describe("Concierge tools", () => {
     const refused = await s.tool("chat_start", { title: "X", brief: "X", model: "huge" });
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain("model must be one of fast, strong");
+    // A floating name is no exact model.
+    const alias = await s.tool("chat_start", { title: "X", brief: "X", model: "opus" });
+    expect(alias.isError).toBe(true);
+  });
+
+  it("chat_start runs a task on the exact model the guardian named, kept as theirs", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", {
+      title: "Draft",
+      brief: "Draft it",
+      model: "openai/gpt-6-luna",
+      effort: "low",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        model: "openai/gpt-6-luna",
+        modelBy: "owner",
+        reasoningEffort: "low",
+      }),
+      "guardian",
+    );
+    // With no default provider yet, the named model still holds.
+    s.service.deps.defaults = undefined;
+    await s.tool("chat_start", {
+      title: "Plan",
+      brief: "Plan it",
+      model: "anthropic/claude-haiku-5-5",
+    });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "anthropic/claude-haiku-5-5", modelBy: "owner" }),
+      "guardian",
+    );
+    // A strength stays Rome's choice.
+    s.service.deps.defaults = { current: () => "anthropic" };
+    await s.tool("chat_start", { title: "Hours", brief: "Find the hours", model: "fast" });
+    expect(s.chats.startChat).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ modelBy: expect.anything() }),
+      "guardian",
+    );
   });
 
   it("chat_start runs a task on the default provider when Rome chose the Concierge chat's model", async () => {
@@ -3164,6 +3233,7 @@ describe("Concierge tools", () => {
         notes: "Discuss first.",
         decisions: [],
         main: true,
+        appMain: false,
         archived: false,
       });
       // Another owner's main chat is not theirs to read here.
@@ -3484,6 +3554,85 @@ describe("Concierge tools", () => {
     ).rejects.toMatchObject({ code: "invalid", message: expect.stringContaining("offline") });
     expect(s.deps.webchatRepo.createSession).not.toHaveBeenCalled();
     expect(s.deps.webchatRepo.setWorkingFolders).not.toHaveBeenCalled();
+  });
+
+  it("opens one app main chat per person and app, created on first open and named after the app", async () => {
+    const s = setup();
+    s.service.deps.defaults = { current: () => "anthropic" };
+    // The stored chat, as the repository keeps it.
+    rs.mocked(s.deps.webchatRepo.createSession).mockImplementation((async (
+      id: string,
+      name: string,
+      ...rest: unknown[]
+    ) => {
+      const owner = rest[7] as { ownerKey?: string };
+      s.sessions.set(id, {
+        id,
+        name,
+        triggerKind: null,
+        agentName: CONCIERGE_AGENT_ID,
+        ownerKey: owner.ownerKey,
+        appId: rest[10],
+        createdAt: new Date(1),
+      });
+    }) as never);
+    const id = appMainChatIdOf("guardian", "weather");
+    // Two opens at once make one chat.
+    const [first, again] = await Promise.all([
+      s.service.openAppMainChat("guardian", "weather", "Weather"),
+      s.service.openAppMainChat("guardian", "weather", "Weather"),
+    ]);
+    expect(first).toEqual({
+      chat: { id, name: "Weather", main: false, appId: "weather", appMain: true },
+      created: true,
+    });
+    expect(again.chat.id).toBe(id);
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledTimes(1);
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledWith(
+      id,
+      "Weather",
+      undefined,
+      undefined,
+      "anthropic/claude-opus-5-5[1m]",
+      undefined,
+      CONCIERGE_AGENT_ID,
+      "webchat",
+      null,
+      { ownerKey: "guardian" },
+      null,
+      "auto",
+      "weather",
+    );
+    // Opened again, it is the same chat, and takes the app's new name.
+    expect(await s.service.openAppMainChat("guardian", "weather", "Rain")).toEqual({
+      chat: { id, name: "Rain", main: false, appId: "weather", appMain: true },
+      created: false,
+    });
+    expect(s.deps.webchatRepo.updateSessionName).toHaveBeenCalledWith(id, "Rain");
+    expect(s.deps.webchatRepo.createSession).toHaveBeenCalledTimes(1);
+    // Another person, or another app, has its own.
+    expect(appMainChatIdOf("visitor:acct-ann", "weather")).not.toBe(id);
+    expect(appMainChatIdOf("guardian", "notes")).not.toBe(id);
+    expect(await s.service.listChats()).toEqual([
+      { id: CONCIERGE_CHAT, name: "Concierge", main: true },
+      { id: TOPIC_CHAT, name: "Calendar", main: false },
+      { id, name: "Rain", main: false, appId: "weather", appMain: true },
+    ]);
+    // It keeps the app's name.
+    await expect(
+      s.service.updateChatSettings(id, "guardian", { name: "Mine" }),
+    ).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("tells an app main chat from an app chat with the same app", () => {
+    const id = appMainChatIdOf("guardian", "weather");
+    const chat = { id, appId: "weather", agentName: CONCIERGE_AGENT_ID, ownerKey: "guardian" };
+    expect(isAppMainChat(chat)).toBe(true);
+    // The guardian's chats may record no owner.
+    expect(isAppMainChat({ ...chat, ownerKey: null })).toBe(true);
+    expect(isAppMainChat({ ...chat, id: "topic-9" })).toBe(false);
+    expect(isAppMainChat({ ...chat, appId: "notes" })).toBe(false);
+    expect(isAppMainChat({ ...chat, ownerKey: "visitor:acct-ann" })).toBe(false);
   });
 
   it("chat_start asks for the request plus only what the task cannot find", async () => {
@@ -6557,6 +6706,20 @@ describe("Concierge chats", () => {
     ]);
   });
 
+  it("totals the unread messages of the owner's Concierge chats, each chat at most the cap", async () => {
+    const s = setup({ startEvents: false });
+    const counts: Record<string, number> = { [CONCIERGE_CHAT]: 3, [TOPIC_CHAT]: 250 };
+    const asked: number[] = [];
+    Object.assign(s.service.deps.webchatRepo, {
+      countUnreadAgentMessages: async (id: string, cap: number) => {
+        asked.push(cap);
+        return Math.min(counts[id] ?? 0, cap);
+      },
+    });
+    expect(await s.service.unreadTotal("guardian")).toBe(3 + CONCIERGE_UNREAD_CAP);
+    expect(asked).toEqual([CONCIERGE_UNREAD_CAP, CONCIERGE_UNREAD_CAP]);
+  });
+
   it("delivers to a live Concierge chat, and to the main chat for one archived, gone, or not a Concierge chat", async () => {
     const s = setup({ startEvents: false });
     expect(await s.service.deliveryChat(TOPIC_CHAT, "guardian")).toBe(TOPIC_CHAT);
@@ -6641,6 +6804,21 @@ describe("Concierge chats", () => {
     // The main chat is never restored.
     await s.service.restoreChat(CONCIERGE_CHAT, true);
     expect(restores).toHaveLength(1);
+  });
+
+  it("recounts its owner's app icon count when a topic chat is archived, deleted or restored", async () => {
+    const s = setup({ startEvents: false });
+    await s.storedChats.createSession(TOPIC_CHAT, "Calendar");
+    const changed = rs.spyOn(
+      (s.service as unknown as { badge: { changed(owner: string): void } }).badge,
+      "changed",
+    );
+    await s.storedChats.archiveSession(TOPIC_CHAT);
+    await s.service.retireChat(TOPIC_CHAT, "archived");
+    await s.storedChats.unarchiveSession(TOPIC_CHAT);
+    await s.service.restoreChat(TOPIC_CHAT, false);
+    await s.service.retireChat(TOPIC_CHAT, "deleted");
+    expect(changed.mock.calls).toEqual([["guardian"], ["guardian"], ["guardian"]]);
   });
 
   describe("ending a topic chat's follows and tasks before it is deleted", () => {

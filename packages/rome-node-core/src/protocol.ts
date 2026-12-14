@@ -108,6 +108,31 @@ export function gatewayNotification(value: unknown): GatewayNotification | null 
   return notification;
 }
 
+/**
+ * The app icon count a notification frame carries: the person's unread messages on
+ * `instanceId`. A frame with a badge may have no title and body; it then only sets
+ * the count.
+ */
+export interface GatewayBadge {
+  instanceId: string;
+  count: number;
+}
+
+/**
+ * Reads the badge of a notification frame, an alert or a count-only one, or returns
+ * null when the frame is no notification or carries no valid badge.
+ */
+export function gatewayBadge(value: unknown): GatewayBadge | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (item.type !== "notification" || Object.hasOwn(item, "id") || Object.hasOwn(item, "from"))
+    return null;
+  if (!text(item.instanceId, NOTIFICATION_LIMITS.id)) return null;
+  const count = item.badge;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+  return { instanceId: item.instanceId, count };
+}
+
 export function byteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }

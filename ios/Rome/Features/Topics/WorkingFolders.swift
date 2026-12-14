@@ -82,6 +82,8 @@ struct NewTopicFolderRow: View {
             }
             .buttonStyle(PressScaleStyle())
             .disabled(disabled)
+            // The app it is with, beside its folders, as on the web.
+            NewTopicAppChip(workspace: workspace, disabled: disabled)
         }
         .sheet(isPresented: $picking) {
             WorkingFolderPicker(backend: workspace.backend) { picked in

@@ -10,11 +10,13 @@ function agent(file: string): { tools: string[]; actions: string[] } {
   return parse(readFileSync(join(here, file), "utf8"));
 }
 
-// Chats on Rome's accounts are other people's words and can carry a prompt
-// injection. The tool and action lists are what core enforces (it ignores
-// permissionMode), so the agent that reads those chats can only work with
-// memory. The agent that runs code is not given them: no reader for them, and
-// no memory path. With Bash it could still reach them on disk, so that half
+// Chats on Rome's accounts and the guardian's connected services are other
+// people's words and can carry a prompt injection. The tool and action lists
+// are what core enforces (it ignores permissionMode), so the agent that reads
+// them can only work with memory and read the services. Of its readers only
+// connector:connector_proxy can also write to a service, which its prompt
+// alone forbids. The agent that runs code is not given them: no reader for
+// them, and no memory path. With Bash it could still reach them on disk, so that half
 // rests on its inputs and prompt, not on enforcement.
 describe("dream agents", () => {
   it("keeps the agent that reads Rome's account chats to file tools", () => {
@@ -33,6 +35,13 @@ describe("dream agents", () => {
       "dream:read_memory_file",
       "dream:write_memory_file",
       "dream:edit_memory_file",
+      "system:read_connections",
+      "connector:connector_watch_sources",
+      "core:personal_data_catalog",
+      "core:gmail_read",
+      "system:fetch_channel_history",
+      "connector:connector_proxy",
+      "core:personal_data_query",
     ]);
   });
 

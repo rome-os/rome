@@ -12,7 +12,7 @@ import {
   viewRoute,
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay } from "@/lib/connections-api";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { accountOf, kindOf } from "@/test/kinds";
 
 /**
@@ -32,6 +32,7 @@ function conn(
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    status: statusOfState(overrides.id === null ? null : stateOfGrants(overrides.grants ?? {})),
     grants: {},
     display: {},
     capabilities: {

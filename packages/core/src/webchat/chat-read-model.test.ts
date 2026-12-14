@@ -426,6 +426,114 @@ describe("ChatReadModel", () => {
     });
   });
 
+  describe("search by kind", () => {
+    /** A dashboard chat named `name`, a task chat when `task`, with lines said
+     *  at each of `seconds`, each reading `text`. */
+    function chatWith(id: string, name: string, task: boolean, lines: [string, number][]) {
+      const chat = fixture.chat("webchat", id, "dm", name);
+      fixture.speaker({
+        id,
+        chat,
+        accountId: "guardian",
+        name,
+        triggerKind: task ? "concierge" : null,
+        createdAt: new Date(0),
+        activityAt: new Date(Math.max(0, ...lines.map(([, at]) => at)) * 1000),
+      });
+      for (const [index, [said, at]] of lines.entries()) {
+        fixture.say({
+          id: `${id}-${index}`,
+          chat,
+          from: "agent:main",
+          agent: "main",
+          text: said,
+          at: new Date(at * 1000),
+        });
+      }
+      return chat;
+    }
+
+    it("gives task chats and the other chats their own limit, so tasks never crowd chats out", async () => {
+      chatWith("topic", "Trip", false, [["ferry times", 100]]);
+      chatWith("task-1", "Book", true, [["ferry booked", 300]]);
+      chatWith("task-2", "Check", true, [["ferry checked", 200]]);
+      chatWith("task-3", "Old", true, [["ferry old", 150]]);
+
+      const hits = await reads.search("ferry", 2);
+
+      expect(hits.map((hit) => hit.chatId)).toEqual(["task-1", "task-2", "topic"]);
+      expect(hits.every((hit) => hit.matched === "line")).toBe(true);
+    });
+
+    it("finds a chat however many newer lines match in another", async () => {
+      chatWith(
+        "main",
+        "Main chat",
+        false,
+        Array.from(
+          { length: 500 },
+          (_, index) => ["ferry again", 1_000 + index] as [string, number],
+        ),
+      );
+      chatWith("topic", "Trip", false, [["the ferry to the island", 10]]);
+
+      const hits = await reads.search("ferry", 20);
+
+      expect(hits.map((hit) => [hit.chatId, hit.messageId])).toEqual([
+        ["main", "main-499"],
+        ["topic", "topic-0"],
+      ]);
+    });
+
+    it("adds the chats only their names match, each with its latest line from Rome", async () => {
+      const chat = chatWith("named", "Ferry plans", true, [
+        ["first draft", 100],
+        ["Booked the 9am crossing", 200],
+      ]);
+      fixture.say({
+        id: "named-asked",
+        chat,
+        from: "guardian",
+        text: "thanks",
+        at: new Date(300_000),
+      });
+      chatWith("said", "Trip", false, [["ferry times", 100]]);
+      chatWith("both", "Ferry notes", false, [["ferry notes kept", 50]]);
+      chatWith("other", "Weather", false, [["sunny", 100]]);
+
+      expect((await reads.search("ferry", 20)).map((hit) => hit.chatId)).toEqual(["said", "both"]);
+
+      const hits = await reads.search("ferry", 20, undefined, undefined, 10);
+
+      expect(hits.map((hit) => [hit.chatId, hit.messageId, hit.matched, hit.snippet])).toEqual([
+        ["said", "said-0", "line", "ferry times"],
+        ["both", "both-0", "line", "ferry notes kept"],
+        ["named", "named-1", "name", "Booked the 9am crossing"],
+      ]);
+    });
+
+    it("leaves out the chats of an app no longer installed, by line and by name", async () => {
+      chatWith("kept", "Ferry kept", false, [["ferry kept", 100]]);
+      chatWith("gone", "Ferry gone", false, [["ferry gone", 200]]);
+      chatWith("gone-named", "Ferry named", false, [["hello", 300]]);
+      await testDb.db.run(sql`UPDATE rome_sessions SET app_id = 'old-app' WHERE id LIKE 'gone%'`);
+
+      const hits = await reads.search("ferry", 20, undefined, [], 10);
+
+      expect(hits.map((hit) => hit.chatId)).toEqual(["kept"]);
+    });
+
+    it("limits the chats only their names match by kind, latest activity first", async () => {
+      chatWith("task-1", "Ferry one", true, [["one", 100]]);
+      chatWith("task-2", "Ferry two", true, [["two", 300]]);
+      chatWith("topic", "Ferry topic", false, [["topic", 200]]);
+
+      const hits = await reads.search("ferry", 20, undefined, undefined, 1);
+
+      expect(hits.map((hit) => hit.chatId)).toEqual(["task-2", "topic"]);
+    });
+  });
+
   describe("chatsSessionAwaitingGuardian", () => {
     const card = [{ type: "pending_interaction", interaction: { kind: "question" } }];
 
@@ -871,7 +979,9 @@ describe("ChatReadModel", () => {
 
       const [plan] = await plansOf("LIKE", () => reads.search("answer", 10));
 
-      expect(plan?.split("\n")[0]).toBe("SCAN chat_messages");
+      // The ranking reads the lines first; the steps before it only wrap it.
+      const steps = plan?.split("\n").filter((step) => /^(SCAN|SEARCH) /.test(step));
+      expect(steps?.[0]).toBe("SCAN chat_messages");
       expect(plan).not.toContain("idx_chat_messages_page");
     });
   });

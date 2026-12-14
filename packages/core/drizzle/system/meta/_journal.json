@@ -1135,6 +1135,13 @@
       "when": 1796944291607,
       "tag": "0162_chat_list_layout",
       "breakpoints": true
+    },
+    {
+      "idx": 163,
+      "version": "6",
+      "when": 1797194769296,
+      "tag": "0163_task_spoken_name",
+      "breakpoints": true
     }
   ]
 }

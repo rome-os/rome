@@ -1,0 +1,158 @@
+import { describe, expect, it } from "@rstest/core";
+import type { ConnectionStatus } from "../../connections/status.js";
+import { kindEntries } from "./connection-kinds.js";
+import type { ConnectionView } from "./connections.js";
+
+function view(
+  connectionKind: string,
+  overrides: Partial<ConnectionView> & { status?: ConnectionStatus | null } = {},
+): ConnectionView {
+  return {
+    id: null,
+    connectionKind,
+    service: connectionKind,
+    label: connectionKind,
+    kindLabel: connectionKind.toUpperCase(),
+    state: null,
+    grants: {},
+    display: {},
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+    connect: null,
+    setups: {},
+    chatRules: [],
+    chatRuleDefaults: null,
+    channel: null,
+    platform: null,
+    account: null,
+    link: null,
+    severalAccounts: false,
+    status: null,
+    ...overrides,
+  } as ConnectionView;
+}
+
+const working: ConnectionStatus = { state: "working" };
+const broken: ConnectionStatus = { state: "broken", reason: "access-refused" };
+
+const account = (kind: string, id: string, status: ConnectionStatus, extra = {}) =>
+  view(kind, { id, status, state: status.state === "broken" ? "broken" : "working", ...extra });
+
+const noExcludes = { excludesOf: () => [], offers: () => true };
+
+describe("kindEntries", () => {
+  it("offers a kind with no account through its start path", () => {
+    const [telegram] = kindEntries([view("telegram")], noExcludes);
+    expect(telegram).toMatchObject({
+      kind: "telegram",
+      name: "TELEGRAM",
+      origin: "rome",
+      status: null,
+      connect: { start: "/api/connections/telegram/start" },
+      accounts: [],
+    });
+  });
+
+  it("puts every account of a kind in one entry, and shows the one that most needs the guardian", () => {
+    const [telegram] = kindEntries(
+      [
+        account("telegram", "c1", working, { severalAccounts: true }),
+        account("telegram", "c2", broken, {
+          severalAccounts: true,
+          display: {
+            bot: { displayName: "Sales", handle: "@sales_bot", email: null, avatarUrl: null },
+          },
+        }),
+      ],
+      noExcludes,
+    );
+    expect(telegram!.status).toEqual(broken);
+    expect(telegram!.connect).toEqual({ start: "/api/connections/telegram/start" });
+    expect(telegram!.accounts).toEqual([
+      { id: "c1", name: null, handle: null, status: working },
+      {
+        id: "c2",
+        name: "Sales",
+        handle: "@sales_bot",
+        status: broken,
+        reconnect: { start: "/api/connections/c2/start" },
+      },
+    ]);
+  });
+
+  it("offers no new account for a kind of one account that has it", () => {
+    const [gmail] = kindEntries([account("google", "g1", working)], noExcludes);
+    expect(gmail!.connect).toBeNull();
+  });
+
+  it("says why a kind cannot be connected on this Rome", () => {
+    const [gmail] = kindEntries(
+      [
+        view("google", {
+          connect: { url: null, available: false, unavailableReason: "No Rome Cloud." },
+        }),
+      ],
+      noExcludes,
+    );
+    expect(gmail!.connect).toEqual({ unavailable: "No Rome Cloud." });
+  });
+
+  it("lists no account a disconnect kept with no access", () => {
+    const [gmail] = kindEntries([view("google", { id: "g1", status: null })], noExcludes);
+    expect(gmail!.accounts).toEqual([]);
+  });
+
+  describe("GitHub's two kinds, which reach one account", () => {
+    const excludes = {
+      excludesOf: (kind: string) =>
+        kind === "github" ? ["github_app"] : kind === "github_app" ? ["github"] : [],
+      offers: () => true,
+    };
+
+    it("offers the whole-account kind under Rome's GitHub App while neither is connected", () => {
+      const entries = kindEntries([view("github"), view("github_app")], excludes);
+      expect(entries.map((entry) => entry.kind)).toEqual(["github_app"]);
+      expect(entries[0]!.otherWays?.map((entry) => entry.kind)).toEqual(["github"]);
+      expect(entries[0]!.name).toBe("GitHub");
+      expect(entries[0]!.otherWays?.[0]!.name).toBe("GitHub (whole account)");
+    });
+
+    it("lists only the connected one once either is connected", () => {
+      const entries = kindEntries([account("github", "h1", working), view("github_app")], excludes);
+      expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
+      expect(entries[0]!.otherWays).toBeUndefined();
+    });
+  });
+
+  describe("a kind this Rome does not offer, such as a deprecated one", () => {
+    const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
+
+    it("is not listed while it has no account, even with an account kept with no access", () => {
+      const entries = kindEntries([view("discord", { id: "d1", status: null })], notOffered);
+      expect(entries).toEqual([]);
+    });
+
+    it("lists its accounts but offers no new one", () => {
+      const [discord] = kindEntries([account("discord", "d1", working)], notOffered);
+      expect(discord!.connect).toBeNull();
+      expect(discord!.accounts).toHaveLength(1);
+    });
+  });
+
+  it("lists the kinds in display order, then any other kind by name", () => {
+    const entries = kindEntries(
+      [view("zulip"), view("shopify"), view("acme"), view("telegram_user"), view("telegram")],
+      noExcludes,
+    );
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "telegram",
+      "telegram_user",
+      "shopify",
+      "acme",
+      "zulip",
+    ]);
+  });
+});

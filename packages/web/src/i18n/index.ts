@@ -22,8 +22,17 @@ import zhRoutines from "./locales/zh-CN/routines.json";
 import zhFiles from "./locales/zh-CN/files.json";
 import zhOnboard from "./locales/zh-CN/onboard.json";
 import zhSettings from "./locales/zh-CN/settings.json";
+import twActivity from "./locales/zh-TW/activity.json";
+import twApps from "./locales/zh-TW/apps.json";
+import twAuth from "./locales/zh-TW/auth.json";
+import twChat from "./locales/zh-TW/chat.json";
+import twCommon from "./locales/zh-TW/common.json";
+import twRoutines from "./locales/zh-TW/routines.json";
+import twFiles from "./locales/zh-TW/files.json";
+import twOnboard from "./locales/zh-TW/onboard.json";
+import twSettings from "./locales/zh-TW/settings.json";
 
-export const SUPPORTED_LANGUAGES = ["en", "zh-CN"] as const;
+export const SUPPORTED_LANGUAGES = ["en", "zh-CN", "zh-TW"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 const EXPLICIT_LANGUAGE_KEY = "rome.lang.explicit";
 const LANGUAGE_CACHE_KEY = "rome.lang";
@@ -72,18 +81,21 @@ export function selectAppLanguage(language: string): void {
 // Native-script labels for the picker.
 export const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: "English",
-  "zh-CN": "中文",
+  "zh-CN": "简体中文",
+  "zh-TW": "繁體中文",
 };
 
-// Maps a detected BCP-47 code onto the language Rome ships for it: any Chinese
-// variant (zh, zh-TW, zh-Hans-…) → zh-CN, everything else → en. Collapsing
-// every code to a shipped language keeps the guardian's primary system
-// language in charge — i18next's own best-match scan skips codes it can't
-// match, so a secondary zh-CN would otherwise beat an unsupported primary
+// Maps a detected BCP-47 code onto the language Rome ships for it: Traditional
+// Chinese (zh-Hant, zh-TW, zh-HK, zh-MO) → zh-TW, any other Chinese → zh-CN,
+// everything else → en, as the Mac app reads them.
+// Collapsing every code to a shipped language keeps the guardian's primary
+// system language in charge — i18next's own best-match scan skips codes it
+// can't match, so a secondary zh-CN would otherwise beat an unsupported primary
 // (ja-JP) or a fuzzy-matching one (en-US).
-export function normalizeDetectedLanguage(code: string): string {
-  const lower = code.toLowerCase();
-  return lower === "zh" || lower.startsWith("zh-") ? "zh-CN" : "en";
+export function normalizeDetectedLanguage(code: string): SupportedLanguage {
+  const [language, variant] = code.toLowerCase().split("-");
+  if (language !== "zh") return "en";
+  return ["hant", "tw", "hk", "mo"].includes(variant ?? "") ? "zh-TW" : "zh-CN";
 }
 
 export const resources = {
@@ -108,6 +120,17 @@ export const resources = {
     apps: zhApps,
     files: zhFiles,
     onboard: zhOnboard,
+  },
+  "zh-TW": {
+    common: twCommon,
+    settings: twSettings,
+    auth: twAuth,
+    activity: twActivity,
+    routines: twRoutines,
+    chat: twChat,
+    apps: twApps,
+    files: twFiles,
+    onboard: twOnboard,
   },
 } as const;
 

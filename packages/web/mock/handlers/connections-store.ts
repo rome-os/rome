@@ -67,6 +67,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "github_app",
     label: "GitHub · Rome Demo",
     state: "working",
+    status: { state: "working" },
     grants: { user: "authorized" },
     display: {
       user: { displayName: "Rome Demo", handle: "rome-demo", email: null, avatarUrl: null },
@@ -104,6 +105,7 @@ const ledger: LedgerEntry[] = [
       connectionKind: service,
       label: `${label} · Rome Demo`,
       state: "working",
+      status: { state: "working" },
       grants: { [grant]: "authorized" },
       display: {
         [grant]: { displayName: "Rome Demo", handle: null, email, avatarUrl: null },
@@ -128,6 +130,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "discord",
     label: "Discord · Rome",
     state: "working",
+    status: { state: "working" },
     grants: { bot: "authorized" },
     display: {
       bot: { displayName: "Rome", handle: "rome#4417", email: null, avatarUrl: null },
@@ -152,6 +155,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "discord_app",
     label: "Discord · Rome",
     state: "working",
+    status: { state: "working" },
     grants: { bot: "authorized" },
     display: {
       bot: { displayName: "Rome", handle: null, email: null, avatarUrl: null },
@@ -174,6 +178,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "telegram",
     label: "Telegram · Rome",
     state: "working",
+    status: { state: "working" },
     grants: { bot: "authorized" },
     display: {
       bot: { displayName: "Rome", handle: "@rome_guardian_bot", email: null, avatarUrl: null },
@@ -199,6 +204,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "telegram",
     label: "Telegram · Rome Ops",
     state: "broken",
+    status: { state: "broken", reason: "access-refused" },
     grants: { bot: "degraded" },
     display: {
       bot: { displayName: "Rome Ops", handle: "@rome_ops_bot", email: null, avatarUrl: null },
@@ -224,6 +230,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "telegram_user",
     label: "Telegram · Guardian",
     state: "working",
+    status: { state: "working" },
     grants: { session: "authorized" },
     display: {
       session: { displayName: "Guardian", handle: "@guardian", email: null, avatarUrl: null },
@@ -250,6 +257,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "whatsapp",
     label: "WhatsApp · Rome",
     state: "working",
+    status: { state: "working" },
     grants: { session: "authorized" },
     display: {
       session: { displayName: "Rome", handle: "+1 (415) 555-0100", email: null, avatarUrl: null },
@@ -272,6 +280,7 @@ const ledger: LedgerEntry[] = [
     connectionKind: "linkedin",
     label: "LinkedIn · Rome",
     state: "working",
+    status: { state: "working" },
     grants: { session: "authorized" },
     display: {
       session: { displayName: "Rome", handle: "rome-guardian", email: null, avatarUrl: null },
@@ -303,6 +312,7 @@ const ledger: LedgerEntry[] = [
       connectionKind: service,
       label: service,
       state: null,
+      status: null,
       grants: { [grant]: "unauthorized" },
       display: { [grant]: null },
       capabilities: {

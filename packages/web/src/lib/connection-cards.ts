@@ -14,6 +14,7 @@ import type { AccountLink } from "@rome/api-types/account-agents";
 import type {
   Account,
   ApiConnection,
+  ApiConnectionStatus,
   ConnectHint,
   ConnectionState,
   GithubAppInstall,
@@ -37,6 +38,8 @@ export interface ConnectionSlot {
   grant: string | null;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
+  /** How the backing connection stands, as core answers it. */
+  status: ApiConnectionStatus | null;
   display: GrantDisplay | null;
   /** Folded display identity (displayName, else handle, else email). */
   identity: string | null;
@@ -181,6 +184,7 @@ function toSlots(connection: ApiConnection): ConnectionSlot[] {
       connectionId: connection.id,
       grant,
       state: connection.state,
+      status: connection.status,
       display,
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
@@ -265,6 +269,7 @@ export function composioCard(status: ComposioCliStatus | null): ConnectionCard {
         connectionId: null,
         grant: null,
         state: status?.loggedIn ? "working" : null,
+        status: status?.loggedIn ? { state: "working" } : null,
         display: null,
         identity: null,
         activeSetupCid: null,

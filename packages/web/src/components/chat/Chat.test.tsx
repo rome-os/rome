@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { forwardRef, memo, useImperativeHandle, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatSession } from "@/lib/chat-types";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -12,6 +12,7 @@ import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
   rstest: "importActual",
 };
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
+import { searchJumpState } from "@/lib/chat-search-jump";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
 import { ShareMessageButton } from "@/components/chat/ShareMessageButton";
@@ -3956,6 +3957,117 @@ describe("Chat Concierge jump to a message", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("concierge.tasks.sourceMissing"));
     expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  describe("a search result's message", () => {
+    function renderJumped(state: unknown, onSessionLayout?: () => void) {
+      function HistoryState() {
+        return <output data-testid="history-state">{JSON.stringify(useLocation().state)}</output>;
+      }
+      return render(
+        <MemoryRouter initialEntries={[{ pathname: "/chat/concierge", state }]}>
+          {pane(
+            <Chat sessionId="concierge" variant="concierge" onSessionLayout={onSessionLayout} />,
+          )}
+          <HistoryState />
+        </MemoryRouter>,
+        { wrapper: withQueries() },
+      );
+    }
+
+    it("opens the chat on the message it matched, read down to in one page, then forgets it", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(5), message(6)], nextCursor: "c1" })
+        .mockResolvedValueOnce({
+          messages: [message(1), message(2), message(3), message(4)],
+          nextCursor: null,
+        });
+      renderJumped(searchJumpState("concierge", "m-1"));
+
+      await waitFor(() => expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(rs.mocked(listSessionMessagePage).mock.calls.map((call) => call[1])).toEqual([
+        { limit: expect.any(Number) },
+        { limit: expect.any(Number), before: "c1", through: "m-1" },
+      ]);
+      // A reload or Back opens the chat as usual.
+      await waitFor(() => expect(screen.getByTestId("history-state").textContent).toBe("null"));
+    });
+
+    it("reads older history to the message in the workspace, which draws the first page with the layout", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(5), message(6)], nextCursor: "c1" })
+        .mockResolvedValueOnce({
+          messages: [message(1), message(2), message(3), message(4)],
+          nextCursor: null,
+        });
+      renderJumped(searchJumpState("concierge", "m-1"), rs.fn());
+
+      await waitFor(() => expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(true));
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(2);
+    });
+
+    it("says so when the chat no longer has the message", async () => {
+      rs.mocked(listSessionMessagePage)
+        .mockResolvedValueOnce({ messages: [message(3), message(4)], nextCursor: "c1" })
+        .mockResolvedValueOnce({ messages: [message(1), message(2)], nextCursor: null });
+      renderJumped(searchJumpState("concierge", "m-gone"));
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("searchJump.missing"));
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("closes a reply chain in focus before it lands, in the chat already open", async () => {
+      rs.mocked(getThreadPage).mockResolvedValueOnce({
+        messages: [message(1), message(2)],
+        hasOlder: false,
+        hasNewer: false,
+      });
+      rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+        messages: [message(1), message(2), message(3)],
+        nextCursor: null,
+      });
+      function SearchResult() {
+        const navigate = useNavigate();
+        return (
+          <button
+            type="button"
+            onClick={() =>
+              navigate("/chat/concierge", { state: searchJumpState("concierge", "m-3") })
+            }
+          >
+            Open the match
+          </button>
+        );
+      }
+      render(
+        <MemoryRouter initialEntries={["/chat/concierge"]}>
+          <ThemeProvider>{pane(<Chat sessionId="concierge" variant="concierge" />)}</ThemeProvider>
+          <SearchResult />
+        </MemoryRouter>,
+        { wrapper: withQueries() },
+      );
+      await waitFor(() => expect(rows()).toBe(3));
+      fireEvent.click(screen.getByTestId("quote-jump"));
+      await waitFor(() => expect(document.querySelector("[data-chain-layer]")).not.toBeNull());
+
+      fireEvent.click(screen.getByText("Open the match"));
+
+      await waitFor(() => expect(document.querySelector("[data-chain-layer]")).toBeNull());
+      await waitFor(() => expect(anchor("m-3")?.hasAttribute("data-timeline-landed")).toBe(true));
+    });
+
+    it("leaves a jump meant for another chat alone", async () => {
+      rs.mocked(listSessionMessagePage).mockResolvedValueOnce({
+        messages: [message(1), message(2)],
+        nextCursor: "c1",
+      });
+      renderJumped(searchJumpState("other-chat", "m-1"));
+      await waitFor(() => expect(rows()).toBe(2));
+
+      expect(listSessionMessagePage).toHaveBeenCalledTimes(1);
+      expect(anchor("m-1")?.hasAttribute("data-timeline-landed")).toBe(false);
+    });
   });
 
   describe("a click on a quote", () => {

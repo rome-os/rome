@@ -6,7 +6,7 @@ import XCTest
 /// the page beside it. Each check keeps a screenshot.
 final class DrawerSwipeTests: XCTestCase {
     /// A demo topic chat with no unread replies, so its pin shows.
-    private let topic = "读书笔记"
+    private let topic = "Reading notes"
 
     override func setUp() {
         continueAfterFailure = false

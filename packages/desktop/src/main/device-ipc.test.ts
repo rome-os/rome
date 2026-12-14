@@ -41,7 +41,7 @@ rs.mock("./pick-folder", () => ({ pickFolder: rs.fn() }));
 
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import type { DeviceStatus } from "./cloud/device-host";
-import { desktopSettings, readDeviceEnabled, registerIpcHandlers } from "./ipc";
+import { desktopSettings, readDeviceEnabled, readKeepDisplayOn, registerIpcHandlers } from "./ipc";
 import { ONBOARDING_URL } from "./ipc-trust";
 import { createMacOnboarding } from "./mac-onboarding";
 
@@ -72,6 +72,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
     status: () => status,
     start: rs.fn(async () => undefined),
     setEnabled: rs.fn(async () => undefined),
+    setKeepDisplayOn: rs.fn(),
   };
   registerIpcHandlers(
     {
@@ -82,6 +83,7 @@ function register(options: Partial<Parameters<typeof registerIpcHandlers>[1]> = 
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device,
       ...options,
     },
@@ -161,6 +163,75 @@ describe("Computer use confirmation", () => {
     await handlers.get("device:setEnabled")!(from(url), enabled);
     expect(device.setEnabled).toHaveBeenCalledExactlyOnceWith(enabled);
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
+describe("Keep display on", () => {
+  it("applies the choice and answers with the status", async () => {
+    const { device, handlers } = register();
+    expect(handlers.get("device:setKeepDisplayOn")!(from(ORIGIN), true)).toEqual(status);
+    expect(device.setKeepDisplayOn).toHaveBeenCalledExactlyOnceWith(true);
+    expect(() => handlers.get("device:setKeepDisplayOn")!(from(ORIGIN), "on")).toThrow();
+    expect(() =>
+      handlers.get("device:setKeepDisplayOn")!(from("https://other.romeos.cc"), true),
+    ).toThrow("not available");
+    expect(device.setKeepDisplayOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("is off until turned on", () => {
+    store.delete("device.keepDisplayOn");
+    expect(readKeepDisplayOn()).toBe(false);
+    store.set("device.keepDisplayOn", "true");
+    expect(readKeepDisplayOn()).toBe(true);
+    store.delete("device.keepDisplayOn");
+  });
+});
+
+describe("The open Rome's session", () => {
+  function registerAccount(renew: () => Promise<void>, signedInAfter = true) {
+    const signOut = rs.fn(async () => undefined);
+    const confirmSignOut = rs.fn(async () => true);
+    const cloudAccount = {
+      renewSession: rs.fn(renew),
+      isSignedIn: rs.fn(async () => signedInAfter),
+    } as unknown as Parameters<typeof registerIpcHandlers>[1]["cloudAccount"];
+    const { handlers } = register({ cloudAccount, signOut, confirmSignOut });
+    return { handlers, cloudAccount, signOut, confirmSignOut };
+  }
+
+  it("renews the open Rome's session for its own page only", async () => {
+    const { handlers, cloudAccount, signOut } = registerAccount(async () => undefined);
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(true);
+    expect(cloudAccount.renewSession).toHaveBeenCalledExactlyOnceWith("i");
+    expect(signOut).not.toHaveBeenCalled();
+    expect(() => handlers.get("account:renewSession")!(from("https://other.romeos.cc"))).toThrow(
+      "not available",
+    );
+    expect(() =>
+      handlers.get("account:renewSession")!(from("file:///Rome.app/audit.html")),
+    ).toThrow("not available");
+  });
+
+  it("signs out when Rome Cloud refused the app's own sign-in", async () => {
+    const { handlers, signOut } = registerAccount(async () => {
+      throw new Error("cloud_unauthorized");
+    }, false);
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(false);
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays signed in when the Rome could not give a session", async () => {
+    const { handlers, signOut } = registerAccount(async () => {
+      throw new Error("network");
+    });
+    await expect(handlers.get("account:renewSession")!(from(ORIGIN))).resolves.toBe(false);
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("signs out as the Rome menu does", async () => {
+    const { handlers, confirmSignOut } = registerAccount(async () => undefined);
+    await expect(handlers.get("account:signOut")!(from(ORIGIN))).resolves.toBe(true);
+    expect(confirmSignOut).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -274,10 +345,12 @@ describe("who can put an app on the Desktop", () => {
       openAuditWindow: rs.fn(),
       cloudAccount: {} as never,
       signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
       device: {
         status: () => status,
         start: rs.fn(async () => undefined),
         setEnabled: rs.fn(async () => undefined),
+        setKeepDisplayOn: rs.fn(),
       },
       apps: { addToDesktop },
     },
@@ -305,5 +378,48 @@ describe("who can put an app on the Desktop", () => {
     }
     expect(() => handler(from(`${ORIGIN}/apps`), "../x")).toThrow();
     expect(addToDesktop).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Mac app's downloaded update", () => {
+  const install = rs.fn(async () => undefined);
+  (ipcMain.handle as unknown as { mockClear(): void }).mockClear();
+  registerIpcHandlers(
+    {
+      runtime: { isReady: () => true, getDashboardUrl: () => ORIGIN },
+      activeTarget: () => ({ kind: "remote", instance: { id: "i", name: "n", origin: ORIGIN } }),
+    } as never,
+    {
+      openAuditWindow: rs.fn(),
+      cloudAccount: {} as never,
+      signOut: rs.fn(),
+      confirmSignOut: rs.fn(async () => true),
+      device: {
+        status: () => status,
+        start: rs.fn(async () => undefined),
+        setEnabled: rs.fn(async () => undefined),
+        setKeepDisplayOn: rs.fn(),
+      },
+      appUpdate: { version: () => "1.2.5", install },
+    },
+  );
+  const handlers = new Map(
+    (ipcMain.handle as unknown as { mock: { calls: [string, Handler][] } }).mock.calls,
+  );
+
+  it("is told to the open Rome's page, which can install it", async () => {
+    expect(handlers.get("appUpdate:get")!(from(`${ORIGIN}/chat`))).toBe("1.2.5");
+    await handlers.get("appUpdate:install")!(from(`${ORIGIN}/chat`));
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("is no other page's", () => {
+    install.mockClear();
+    for (const channel of ["appUpdate:get", "appUpdate:install"]) {
+      expect(() => handlers.get(channel)!(from("https://evil.example/"))).toThrow(
+        `${channel} is not available to this page`,
+      );
+    }
+    expect(install).not.toHaveBeenCalled();
   });
 });

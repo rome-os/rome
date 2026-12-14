@@ -1419,11 +1419,12 @@ const snippetAround = (body: string, needle: string): string => {
 };
 
 // Mirrors the real route: one match per session — its most recent matching
-// message — newest first.
-const searchMatches = (query: string): ChatSearchMessageMatch[] => {
+// message — newest first. With `names`, the sessions only their names
+// matched follow, each with its latest message.
+const searchMatches = (query: string, names = false): ChatSearchMessageMatch[] => {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return chatSessions
+  const lines = chatSessions
     .flatMap((s): ChatSearchMessageMatch[] => {
       const messages = transcripts[s.id] ?? [];
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -1439,6 +1440,7 @@ const searchMatches = (query: string): ChatSearchMessageMatch[] => {
               role: message.role,
               snippet: snippetAround(body, needle),
               createdAt: message.createdAt,
+              matched: "line",
             },
           },
         ];
@@ -1446,6 +1448,29 @@ const searchMatches = (query: string): ChatSearchMessageMatch[] => {
       return [];
     })
     .sort((a, b) => b.message.createdAt.localeCompare(a.message.createdAt));
+  if (!names) return lines;
+  const found = new Set(lines.map((match) => match.session.id));
+  const named = chatSessions.flatMap((s): ChatSearchMessageMatch[] => {
+    if (found.has(s.id) || !s.name.toLowerCase().includes(needle)) return [];
+    const message = (transcripts[s.id] ?? []).findLast(
+      (line) => (line.role === "user" || line.role === "assistant") && messageText(line),
+    );
+    if (!message || (message.role !== "user" && message.role !== "assistant")) return [];
+    const body = messageText(message);
+    return [
+      {
+        session: s,
+        message: {
+          id: message.id,
+          role: message.role,
+          snippet: body.length > 160 ? `${body.slice(0, 160)}…` : body,
+          createdAt: message.createdAt,
+          matched: "name",
+        },
+      },
+    ];
+  });
+  return [...lines, ...named];
 };
 
 /** `<sessionId>:<turnId>` → the rating the guardian left this session. */
@@ -1893,8 +1918,8 @@ export const handlers = [
     return new HttpResponse(stream, { headers: { "Content-Type": "text/event-stream" } });
   }),
   http.get("/api/chat/sessions/search", ({ request }) => {
-    const query = new URL(request.url).searchParams.get("q") ?? "";
-    return HttpResponse.json(searchMatches(query));
+    const params = new URL(request.url).searchParams;
+    return HttpResponse.json(searchMatches(params.get("q") ?? "", params.get("names") === "1"));
   }),
   http.get("/api/chat/agents", () => HttpResponse.json(chatAgents)),
   http.get("/api/skills", () => HttpResponse.json({ skills })),
@@ -2334,6 +2359,7 @@ export const handlers = [
     }
     connection.grants[grant] = "unauthorized";
     connection.state = null;
+    connection.status = null;
     connection.display[grant] = null;
     // Which capability a grant backs is the registry's to know, and a fixture
     // cannot reproduce that map without inventing it. What it can say without

@@ -15,7 +15,7 @@ import { accountOf, kindOf } from "@/test/kinds";
 import type { ApiConnection, ConnectHint, GrantDisplay, GrantState } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 import { toast } from "sonner";
-import { stateOfGrants } from "@/test/connection-state";
+import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { linkOf } from "@/test/account-links";
 
 rs.mock("sonner", () => ({
@@ -70,6 +70,7 @@ function connection(
     id: `conn-${overrides.connectionKind}`,
     label: overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
+    status: statusOfState(overrides.id === null ? null : stateOfGrants(overrides.grants ?? {})),
     grants: {},
     display: {},
     capabilities: {

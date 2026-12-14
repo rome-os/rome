@@ -186,7 +186,13 @@
       "tasks": "Tasks",
       "outputs": "Outputs",
       "needsYouDot": "A task needs you"
-    }
+    },
+    "chooseApp": "Choose app",
+    "searchApps": "Search apps…",
+    "noApps": "No apps with a page",
+    "noAppMatches": "No apps match “{{query}}”",
+    "removeApp": "Remove {{name}}",
+    "draftApp": "App"
   },
   "reply": {
     "action": "Reply",
@@ -711,6 +717,7 @@
     "headline": "What should we create?",
     "mainHeadline": "What should we get done?",
     "topicHeadline": "What's this topic about?",
+    "appMainHeadline": "What should we do with {{name}}?",
     "pinnedChats": "Pinned chats",
     "romeNews": "Rome News",
     "startWithPrompt": "Start with a prompt"
@@ -944,6 +951,9 @@
     "mainChat": "Main chat",
     "backTo": "Back to {{name}}"
   },
+  "searchJump": {
+    "missing": "Can't find that message in this chat"
+  },
   "pinnedHint": {
     "kept": "On {{provider}}",
     "owner": "You picked {{model}}",
@@ -983,8 +993,5 @@
     "decisionsFull": "This chat keeps {{max}}. Remove one to make room.",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "Remove “{{decision}}”"
-  },
-  "appChat": {
-    "newChat": "New chat with {{name}}"
   }
 }
