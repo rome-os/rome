@@ -35,12 +35,16 @@ export interface ComposioServiceSource {
   toolkit: string;
   name: string;
   glyph: string;
-  /** False for a service Rome connects itself. */
+  /** Whether Rome connects a new account of it through Composio; false for a
+   *  service Rome connects itself. */
   offered: boolean;
 }
 
-/** The services Rome connects itself, so it offers no Composio account of
- *  them; a leftover one is still listed so it can be disconnected. */
+/** Services Rome connects itself, so it never offers them through Composio
+ *  and the guardian sees each service once. An account of one Composio still
+ *  holds, such as Gmail from before Rome connected it, or one the agent made
+ *  through the Connector app, is still listed, so the guardian can
+ *  disconnect it. */
 const CONNECTED_BY_ROME = new Set([
   "github",
   "slack",
