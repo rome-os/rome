@@ -26,6 +26,8 @@ const log = createLogger("line");
 
 /** How often a running connection reads Use webhook again from LINE. */
 export const WEBHOOK_REREAD_MS = 10 * 60_000;
+/** While Use webhook is off, the soonest a status read asks LINE again. */
+export const WEBHOOK_RECHECK_MS = 30_000;
 
 /** A LINE user's id: `U` and 32 hex digits. A group's starts `C`, a room's `R`. */
 const LINE_USER_ID = /^U[0-9a-f]{32}$/;
@@ -243,14 +245,19 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           let webhookOff = false;
           let basicId: string | null = null;
           let rereading: ReturnType<typeof setInterval> | null = null;
+          let lastRead = Number.NEGATIVE_INFINITY;
+          let reading = false;
 
           // The mailbox's address can change, so each start points LINE at it.
           // The guardian can turn Use webhook off in LINE at any time, so it is
           // read again from time to time (docs/design/connections.md).
           const readWebhook = async (point: boolean) => {
-            const depositUrl = await deps.depositUrl();
-            if (!depositUrl) return;
+            if (reading) return;
+            reading = true;
+            lastRead = Date.now();
             try {
+              const depositUrl = await deps.depositUrl();
+              if (!depositUrl) return;
               let current = await api.webhookEndpoint();
               if (point && current?.endpoint !== webhookOf(depositUrl)) {
                 await api.setWebhookEndpoint(webhookOf(depositUrl));
@@ -264,6 +271,8 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 return;
               }
               log.warn("line webhook check failed", { error: describe(error) });
+            } finally {
+              reading = false;
             }
           };
 
@@ -278,7 +287,10 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 const frame = input as { body?: unknown; signature?: unknown };
                 const body = frame.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
                 const signature = typeof frame.signature === "string" ? frame.signature : "";
-                return adapter.ingest(body, signature, deliver);
+                const answer = await adapter.ingest(body, signature, deliver);
+                // LINE delivers only while Use webhook is on.
+                if (answer.status !== 401 && answer.status !== 400) webhookOff = false;
+                return answer;
               });
               void readWebhook(true);
               rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);
@@ -292,19 +304,22 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               releaseMailbox?.();
               releaseMailbox = null;
             },
-            neededSettings: (): NeededSetting[] =>
-              webhookOff
-                ? [
-                    {
-                      id: "line.webhook",
-                      params: {},
-                      text: "Turn on Webhook in LINE's response settings",
-                      url: basicId
-                        ? `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`
-                        : "https://manager.line.biz/",
-                    },
-                  ]
-                : [],
+            neededSettings(): NeededSetting[] {
+              if (!webhookOff) return [];
+              // While it is off, someone may be turning it on: read it again
+              // soon, so the fix shows within about the dashboard's refresh.
+              if (Date.now() - lastRead > WEBHOOK_RECHECK_MS) void readWebhook(false);
+              return [
+                {
+                  id: "line.webhook",
+                  params: {},
+                  text: "Turn on Webhook in LINE's response settings",
+                  url: basicId
+                    ? `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`
+                    : "https://manager.line.biz/",
+                },
+              ];
+            },
             typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
             inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
             directMessaging: { chatFor: async (userId) => directChatOf(userId) },
