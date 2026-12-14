@@ -463,7 +463,7 @@ struct MainShell: View {
     /// (DESIGN.md 12). What the chat opens shows over the sheet, from inside it.
     private func appSheet(_ app: InstalledApp) -> some View {
         NavigationStack(path: $appPath) {
-            AppWebScreen(workspace: workspace, app: app, startURL: openAppStart, onChat: { openAppChat($0) }, chatOpening: appChatOpening == app.id)
+            AppWebScreen(workspace: workspace, app: app, startURL: openAppStart, onChat: { openAppChat($0) }, chatOpening: appChatOpening == app.id, onAskRome: { await askRomeInAppChat($0, comment: $1) })
                 .navigationDestination(for: Route.self) { route in
                     destination(route)
                 }
@@ -783,6 +783,22 @@ struct MainShell: View {
             guard let id, openApp?.id == app.id else { return }
             showAppChat(id)
         }
+    }
+
+    /// Ask Rome on text selected in the app: its app main chat opened as the
+    /// chat button opens it, with `comment` as a chip in its composer. If the
+    /// sheet closed or shows another app meanwhile, the chip waits for the
+    /// chat's next open. Answers false when the chat could not be opened.
+    private func askRomeInAppChat(_ app: InstalledApp, comment: CommentDraft) async -> Bool {
+        var id = workspace.listedAppMainChat(app.id)
+        if id == nil {
+            id = await workspace.openAppMainChat(app.id)
+            if let id { await workspace.topicStore(id).refreshLatest() }
+        }
+        guard let id else { return false }
+        workspace.commentPrefills[id, default: []].append(comment)
+        if openApp?.id == app.id { showAppChat(id) }
+        return true
     }
 
     private func showAppChat(_ id: String) {

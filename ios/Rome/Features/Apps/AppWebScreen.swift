@@ -16,6 +16,10 @@ struct AppWebScreen: View {
     var onChat: ((InstalledApp) -> Void)? = nil
     /// The chat button waits for the app main chat to exist: it turns.
     var chatOpening = false
+    /// Puts a comment on text selected in the app into its app main chat
+    /// (docs/domains/chats.md#comment), answering whether the chat opened;
+    /// nil where Ask Rome is not offered.
+    var onAskRome: (@MainActor (InstalledApp, CommentDraft) async -> Bool)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +29,10 @@ struct AppWebScreen: View {
     @State private var reloads = 0
     /// The page the web view shows now, followed as the app moves within it.
     @State private var shownURL: URL?
+    /// Ask Rome on a selection: the note card is up.
+    @State private var askingRome: AskRomeRequest?
+    /// The comment the card's Add made, handed over once the card is gone.
+    @State private var added: CommentDraft?
 
     /// The instance's origin; nil for demo data, which shows a sample page.
     private var origin: URL? { workspace.backend.origin }
@@ -44,7 +52,8 @@ struct AppWebScreen: View {
                     reloads: reloads,
                     progress: $progress,
                     failed: $failed,
-                    shownURL: $shownURL
+                    shownURL: $shownURL,
+                    onAskRome: askRome
                 )
                 .opacity(failed ? 0 : 1)
                 if !failed && progress < 1 {
@@ -68,12 +77,39 @@ struct AppWebScreen: View {
         }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
+        // The chat opens only once the card is gone, so the two never move at once.
+        .sheet(item: $askingRome, onDismiss: handOver) { request in
+            AskRomeCard(request: request, save: { added = $0 })
+        }
         // Apps keeps the apps last opened from this phone at its top, and
         // the widget fills its spare spots with them.
         .task(id: app.id) {
             guard pageURL == nil else { return }
             RecentApps(host: workspace.host, account: workspace.backend.account).record(app.id)
             WidgetShelf.shared.recordOpen(appId: app.id, instanceId: workspace.instanceID)
+        }
+    }
+
+    /// The card's Add, once the card is gone: the comment goes to the app's
+    /// app main chat. If that chat cannot be opened, the card comes back with
+    /// the note.
+    private func handOver() {
+        guard let comment = added, let onAskRome else { return }
+        added = nil
+        Task {
+            if await !onAskRome(app, comment) {
+                askingRome = AskRomeRequest(comment: comment, editing: false)
+            }
+        }
+    }
+
+    /// Ask Rome on text selected in the app: the note card opens. Only an
+    /// app's own sheet offers it, where its chat button is.
+    private var askRome: ((String, URL?) -> Void)? {
+        guard onAskRome != nil, pageURL == nil else { return nil }
+        let app = app
+        return { text, page in
+            askingRome = AppQuote.comment(text: text, appId: app.id, name: app.name, page: page).map { AskRomeRequest(comment: $0, editing: false) }
         }
     }
 
@@ -253,6 +289,9 @@ struct AppWebView: UIViewRepresentable {
     @Binding var failed: Bool
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
+    /// Ask Rome on text selected in the page, with the page it is on; nil
+    /// where the edit menu is WebKit's alone.
+    var onAskRome: ((String, URL?) -> Void)? = nil
 
     static func themeValue(_ appearance: Appearance) -> String {
         switch appearance {
@@ -274,7 +313,7 @@ struct AppWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> AskRomeWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
@@ -286,7 +325,12 @@ struct AppWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        // Only a sheet that offers Ask Rome reads the selection at all.
+        let selection = onAskRome == nil ? nil : AppSelectionScript.install(in: configuration.userContentController)
+        let view = AskRomeWebView(frame: .zero, configuration: configuration)
+        selection?.view = view
+        view.readsSelection = selection != nil
+        view.onAskRome = onAskRome
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.overrideUserInterfaceStyle = style
@@ -299,13 +343,20 @@ struct AppWebView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
+    func updateUIView(_ view: AskRomeWebView, context: Context) {
         context.coordinator.parent = self
         view.overrideUserInterfaceStyle = style
+        // Without the script nothing is ever selected, so it stays off.
+        view.onAskRome = view.readsSelection ? onAskRome : nil
         if context.coordinator.reloads != reloads {
             context.coordinator.reloads = reloads
             if view.url == nil { load(view) } else { view.reload() }
         }
+    }
+
+    static func dismantleUIView(_ view: AskRomeWebView, coordinator: Coordinator) {
+        view.onAskRome = nil
+        if view.readsSelection { AppSelectionScript.remove(from: view.configuration.userContentController) }
     }
 
     private func load(_ view: WKWebView) {
@@ -365,6 +416,14 @@ struct AppWebView: UIViewRepresentable {
                 }
             }
             return nil
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            // A new page has nothing selected yet, and its script has not told.
+            if let view = webView as? AskRomeWebView {
+                view.selectedText = ""
+                view.scriptTold = false
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

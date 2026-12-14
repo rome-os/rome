@@ -187,6 +187,10 @@ final class Workspace {
     /// main Chat's is `conciergeChatID`); a chat takes its own once its draft
     /// is restored, and clears it.
     var composerPrefills: [String: String] = [:]
+    /// Comments for chats' composers, by chat id, as Ask Rome in an app hands
+    /// them to the app's app main chat; a chat takes its own once its draft
+    /// is restored, and clears them.
+    var commentPrefills: [String: [CommentDraft]] = [:]
     /// Goes up when Chat must show its newest rows: a tapped push.
     private(set) var latestRequest = 0
 

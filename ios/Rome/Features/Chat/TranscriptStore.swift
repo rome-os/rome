@@ -936,7 +936,8 @@ final class TranscriptStore {
         guard takesComments else { return }
         let quote = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !quote.isEmpty else { return }
-        guard comments.count < CommentDraft.maxComments else {
+        // Comments from an app go as text and count toward no limit.
+        guard comments.filter({ $0.app == nil }).count < CommentDraft.maxComments else {
             say(String(localized: "A message takes at most \(CommentDraft.maxComments) comments. Send these first."))
             return
         }
@@ -957,7 +958,7 @@ final class TranscriptStore {
         askingRome = nil
         if let index = comments.firstIndex(where: { $0.id == comment.id }) {
             comments[index] = comment
-        } else if comments.count < CommentDraft.maxComments {
+        } else if comment.app != nil || comments.filter({ $0.app == nil }).count < CommentDraft.maxComments {
             comments.append(comment)
         }
     }
@@ -971,7 +972,7 @@ final class TranscriptStore {
     /// The comments went out with a send, or a restored draft brings them back.
     func setComments(_ next: [CommentDraft]) {
         guard takesComments || next.isEmpty else { return }
-        comments = Array(next.prefix(CommentDraft.maxComments))
+        comments = CommentDraft.fitting(next).taken
     }
 
     /// How many older pages a tap on a quote loads before it gives up.
@@ -1183,7 +1184,9 @@ final class TranscriptStore {
     /// Sends the guardian's text with any photos (JPEG). Photos alone are a
     /// message too. `fromComposer`: the composer's content, cleared as it goes.
     func send(_ text: String, images: [ComposerImage] = [], fromComposer: Bool = false, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) -> Bool {
-        send(text, images: images, files: [], fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: comments) != nil
+        // A comment on text selected in an app goes as part of the text.
+        let folded = AppQuote.fold(text: text, comments: comments)
+        return send(folded.text, images: images, files: [], fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: folded.comments) != nil
     }
 
     /// The send's `inputId`, or nil when there is nothing to send. `files`:
