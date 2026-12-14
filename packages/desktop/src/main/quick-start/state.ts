@@ -6,8 +6,9 @@ export const QUICK_START_KEY = "quickStart.shortcut";
 /** The key until the user picks another, in Electron's accelerator syntax. */
 export const QUICK_START_DEFAULT = "Alt+Space";
 
-/** Keys Rome holds for something else, which quick start can't have. */
-export const RESERVED_ACCELERATORS: readonly string[] = [SHARE_SHORTCUT_ACCELERATOR];
+/** The settings key holding the Point and Chat key, as `QUICK_START_KEY` holds its. */
+export const POINT_CHAT_KEY = "pointChat.shortcut";
+export const POINT_CHAT_DEFAULT = "Alt+Shift+Space";
 
 /** A key the user pressed in Settings to choose the quick start key. */
 export interface KeyPress {
@@ -113,10 +114,44 @@ export function acceleratorLabel(accelerator: string): string {
   return `${glyphs.join("")}${named?.glyph ?? key}`;
 }
 
-/** The saved key: the default until the user picks one, null when they turned it off. */
-export function readQuickStartShortcut(settings: SettingsAccess): string | null {
-  const raw = settings.read(QUICK_START_KEY);
-  if (raw === null) return QUICK_START_DEFAULT;
+/** The accelerator the user saved under `key`, or null when they saved none or turned it off. */
+function saved(settings: SettingsAccess, key: string): string | null {
+  const raw = settings.read(key);
+  return raw && isAccelerator(raw) ? raw : null;
+}
+
+/**
+ * The key saved under `key`: the default until the user picks one, null when
+ * they turned it off or when another of Rome's keys has it.
+ */
+function readShortcut(
+  settings: SettingsAccess,
+  key: string,
+  fallback: string,
+  taken: readonly (string | null)[],
+): string | null {
+  const raw = settings.read(key);
   if (raw === "") return null;
-  return isAccelerator(raw) && !RESERVED_ACCELERATORS.includes(raw) ? raw : QUICK_START_DEFAULT;
+  const chosen = raw !== null && isAccelerator(raw) && !taken.includes(raw) ? raw : fallback;
+  return taken.includes(chosen) ? null : chosen;
+}
+
+/** The quick start key: ⌥Space until the user picks one, null when they turned it off. */
+export function readQuickStartShortcut(settings: SettingsAccess): string | null {
+  return readShortcut(settings, QUICK_START_KEY, QUICK_START_DEFAULT, [
+    SHARE_SHORTCUT_ACCELERATOR,
+    saved(settings, POINT_CHAT_KEY),
+  ]);
+}
+
+/**
+ * The Point and Chat key: ⌥⇧Space until the user picks one, null when they
+ * turned it off. A quick start key set to ⌥⇧Space keeps it, and Point and
+ * Chat then has no key until the user picks another.
+ */
+export function readPointChatShortcut(settings: SettingsAccess): string | null {
+  return readShortcut(settings, POINT_CHAT_KEY, POINT_CHAT_DEFAULT, [
+    SHARE_SHORTCUT_ACCELERATOR,
+    readQuickStartShortcut(settings),
+  ]);
 }

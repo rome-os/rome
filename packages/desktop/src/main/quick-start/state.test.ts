@@ -2,8 +2,11 @@ import { describe, expect, it } from "@rstest/core";
 import {
   acceleratorFor,
   acceleratorLabel,
+  POINT_CHAT_DEFAULT,
+  POINT_CHAT_KEY,
   QUICK_START_DEFAULT,
   QUICK_START_KEY,
+  readPointChatShortcut,
   readQuickStartShortcut,
 } from "./state";
 
@@ -77,5 +80,27 @@ describe("readQuickStartShortcut", () => {
     expect(readQuickStartShortcut(settingsWith("F13"))).toBe("F13");
     // ⌥D is the share shortcut's.
     expect(readQuickStartShortcut(settingsWith("Alt+D"))).toBe(QUICK_START_DEFAULT);
+  });
+});
+
+describe("readPointChatShortcut", () => {
+  const both = (quickStart: string | null, pointChat: string | null) => ({
+    read: (key: string) =>
+      key === QUICK_START_KEY ? quickStart : key === POINT_CHAT_KEY ? pointChat : null,
+    write: () => {},
+  });
+
+  it("is ⌥⇧Space until the user picks a key, and reads an empty one as off", () => {
+    expect(POINT_CHAT_DEFAULT).toBe("Alt+Shift+Space");
+    expect(readPointChatShortcut(both(null, null))).toBe(POINT_CHAT_DEFAULT);
+    expect(readPointChatShortcut(both(null, "Control+Alt+P"))).toBe("Control+Alt+P");
+    expect(readPointChatShortcut(both(null, ""))).toBeNull();
+    expect(readPointChatShortcut(both(null, "Alt+D"))).toBe(POINT_CHAT_DEFAULT);
+  });
+
+  it("has no key while the quick start key is ⌥⇧Space, which quick start keeps", () => {
+    const settings = both("Alt+Shift+Space", null);
+    expect(readQuickStartShortcut(settings)).toBe("Alt+Shift+Space");
+    expect(readPointChatShortcut(settings)).toBeNull();
   });
 });

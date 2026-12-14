@@ -17,7 +17,7 @@ import {
 import type { AppShims } from "./app-shims";
 import type { ShareShortcut } from "./share-shortcut";
 import { SHARE_SHORTCUT_LABEL } from "./share-shortcut/state";
-import type { QuickStart } from "./quick-start";
+import type { QuickStart, ShortcutKey } from "./quick-start";
 import { trayChatsSchema, trayCountSchema, type TrayChat } from "./tray-chats";
 import { requireAppId } from "./app-shims/identity";
 import type { SettingsAccess } from "./app-shims/store";
@@ -50,7 +50,7 @@ interface IpcHandlerOptions {
   apps?: AppShims;
   /** The key that sends the selection to an app; absent off macOS. */
   shareShortcut?: ShareShortcut;
-  /** The quick start box, once it is set up; null off macOS. */
+  /** The quick start box and Point and Chat, once set up; null off macOS. */
   quickStart?: () => QuickStart | null;
   /**
    * The Mac app's own update, once downloaded: its version, and a restart that
@@ -252,10 +252,10 @@ export function registerIpcHandlers(
     }
   };
 
-  // ── Quick start ──
-  // The open Rome's Settings shows and changes the key, under General. Main
-  // records the new key itself, from the keys Settings' page gets, and tells
-  // the page what came of it on quickStart:changed.
+  // ── Quick start and Point and Chat ──
+  // The open Rome's Settings shows and changes their keys, under General.
+  // Main records a new key itself, from the keys Settings' page gets, and
+  // tells the page what came of it on <channel>:changed.
 
   const quickStart = (): QuickStart => {
     const box = options.quickStart?.();
@@ -263,20 +263,23 @@ export function registerIpcHandlers(
     return box;
   };
 
-  handleFromInstance(
-    "quickStart:get",
-    dashboardOrigin,
-    () => options.quickStart?.()?.shortcut() ?? null,
-  );
-
-  handleFromInstance("quickStart:record", dashboardOrigin, (event, value) => {
-    const box = quickStart();
-    if (z.boolean().parse(value)) box.record(event.sender);
-    else box.stopRecording();
-    return box.shortcut();
-  });
-
-  handleFromInstance("quickStart:turnOff", dashboardOrigin, () => quickStart().setShortcut(null));
+  const handleKey = (
+    channel: string,
+    key: () => Pick<ShortcutKey, "record" | "stopRecording" | "shortcut" | "setShortcut">,
+  ) => {
+    handleFromInstance(`${channel}:get`, dashboardOrigin, () =>
+      options.quickStart?.() ? key().shortcut() : null,
+    );
+    handleFromInstance(`${channel}:record`, dashboardOrigin, (event, value) => {
+      const shortcut = key();
+      if (z.boolean().parse(value)) shortcut.record(event.sender);
+      else shortcut.stopRecording();
+      return shortcut.shortcut();
+    });
+    handleFromInstance(`${channel}:turnOff`, dashboardOrigin, () => key().setShortcut(null));
+  };
+  handleKey("quickStart", quickStart);
+  handleKey("pointChat", () => quickStart().pointChat);
 
   const { apps } = options;
   if (apps) {

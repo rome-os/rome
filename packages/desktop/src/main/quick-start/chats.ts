@@ -68,19 +68,25 @@ export async function loadChats(fetch: RomeFetch, origin: string): Promise<Quick
 }
 
 /**
- * Sends one message to a chat, as the chat's own message box sends text. A
- * message sent again after a failure keeps its first `inputId`, so a message
- * the Rome took before the answer was lost is not posted twice.
+ * Sends one message to a chat, as the chat's own message box sends text and
+ * files. A message sent again after a failure keeps its first `inputId`, so a
+ * message the Rome took before the answer was lost is not posted twice.
  */
 export function createSender(fetch: RomeFetch) {
   let failed: { chatId: string; text: string; inputId: string } | null = null;
-  return async (origin: string, chatId: string, text: string): Promise<void> => {
+  return async (
+    origin: string,
+    chatId: string,
+    text: string,
+    files: readonly File[] = [],
+  ): Promise<void> => {
     const inputId =
       failed && failed.chatId === chatId && failed.text === text ? failed.inputId : randomUUID();
     const body = new FormData();
     body.set("text", text);
     body.set("priority", "now");
     body.set("inputId", inputId);
+    for (const file of files) body.append("files", file, file.name);
     try {
       const res = await fetch(`${origin}/api/chat/sessions/${encodeURIComponent(chatId)}/turns`, {
         method: "POST",

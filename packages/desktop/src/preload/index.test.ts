@@ -91,6 +91,7 @@ describe("preload bridge", () => {
       "account",
       "apps",
       "quickStartShortcut",
+      "pointChatShortcut",
       "tray",
       "appUpdate",
     ]);
@@ -141,6 +142,27 @@ describe("preload bridge", () => {
     off();
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith("quickStart:changed", listener);
     expect((await load("https:")).quickStartShortcut).toBeUndefined();
+  });
+
+  it("lets the open Rome's Settings change the Point and Chat key on macOS, as the quick start key", async () => {
+    const remote = await load("https:", "darwin");
+    const shortcut = remote.pointChatShortcut as {
+      get(): Promise<unknown>;
+      record(recording: boolean): Promise<unknown>;
+      turnOff(): Promise<unknown>;
+      onChange(callback: (shortcut: unknown) => void): () => void;
+    };
+    await shortcut.get();
+    await shortcut.record(true);
+    await shortcut.turnOff();
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["pointChat:get"],
+      ["pointChat:record", true],
+      ["pointChat:turnOff"],
+    ]);
+    shortcut.onChange(() => {});
+    expect(rs.mocked(ipcRenderer.on).mock.calls.at(-1)?.[0]).toBe("pointChat:changed");
+    expect((await load("https:")).pointChatShortcut).toBeUndefined();
   });
 
   it("gives the app's own pages the audit log and supports initial and live audit locale", async () => {

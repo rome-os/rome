@@ -1,12 +1,13 @@
 // The quick start box: a native panel the Mac app shows over any app for one
-// message to the Concierge. The app starts this helper, talks to it in JSON
-// lines on stdin and stdout, and does all the networking itself. The helper
-// only draws the box and reports what the user typed.
+// message to the Concierge. Point and Chat opens the same box beside what the
+// user picks on the screen (point-chat/). The app starts this helper, talks to
+// it in JSON lines on stdin and stdout, and does all the networking itself.
+// The helper only draws, picks, and reports what the user typed and picked.
 //
-// From the app:  {"type":"show","chats":[…],"strings":{…},"logo":"/path.png"}  {"type":"chats","chats":[…]}
-//                {"type":"hide"}  {"type":"result","ok":true|false,"message":"…"}
-// To the app:    {"type":"ready"}  {"type":"visible","visible":true|false,"key":true|false}
-//                {"type":"send","chatId":"…","main":true|false,"text":"…"}
+// From the app:  {"type":"show"|"pick","chats":[…],"strings":{…},"logo":"/path.png"}
+//                {"type":"chats","chats":[…]}  {"type":"hide"}  {"type":"result","ok":true|false,"message":"…"}
+// To the app:    {"type":"ready"}  {"type":"visible","visible":true|false,"key":true|false,"pick":true|false}
+//                {"type":"send","chatId":"…","main":true|false,"text":"…","pick":{"context":{…},"png":"<base64>"}}
 
 import AppKit
 
@@ -26,6 +27,9 @@ struct Strings {
   var findTopic = "Find a topic chat"
   var noTopic = "No topic chat matches"
   var send = "Send"
+  var pickPlaceholder = "Ask about this"
+  var cantPick = "Can't pick from {app}"
+  var area = "Area {size}"
 
   init() {}
 
@@ -36,6 +40,9 @@ struct Strings {
     findTopic = json["findTopic"] as? String ?? findTopic
     noTopic = json["noTopic"] as? String ?? noTopic
     send = json["send"] as? String ?? send
+    pickPlaceholder = json["pickPlaceholder"] as? String ?? pickPlaceholder
+    cantPick = json["cantPick"] as? String ?? cantPick
+    area = json["area"] as? String ?? area
   }
 }
 
@@ -173,6 +180,37 @@ final class ChatChip: NSControl {
   }
 }
 
+/// The pick the box's message carries, over the text: the app's icon and its summary.
+final class PickTag: NSStackView {
+  let icon = NSImageView()
+  let name = NSTextField(labelWithString: "")
+
+  init() {
+    super.init(frame: .zero)
+    orientation = .horizontal
+    spacing = 6
+    icon.imageScaling = .scaleProportionallyUpOrDown
+    name.font = .systemFont(ofSize: 12.5, weight: .medium)
+    name.textColor = .secondaryLabelColor
+    name.lineBreakMode = .byTruncatingTail
+    addArrangedSubview(icon)
+    addArrangedSubview(name)
+    NSLayoutConstraint.activate([
+      icon.widthAnchor.constraint(equalToConstant: 16),
+      icon.heightAnchor.constraint(equalToConstant: 16),
+    ])
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func show(_ pick: Pick) {
+    name.stringValue = pick.summary
+    setAccessibilityLabel(pick.summary)
+    icon.image = NSRunningApplication(processIdentifier: pick.pid)?.icon
+      ?? NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
+  }
+}
+
 final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWindowDelegate,
   NSTableViewDataSource, NSTableViewDelegate
 {
@@ -188,6 +226,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
   let logo = NSImageView()
   let messageScroll = NSScrollView()
   let target = ChatChip()
+  let tag = PickTag()
   let sendButton = SendButton()
   let errorLabel = NSTextField(labelWithString: "")
   let picker = NSStackView()
@@ -203,6 +242,14 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
   /// The chat the message goes to; nil is the main chat.
   var chosen: Chat?
   var sending = false
+  let pickMode = PickMode()
+  /// What the user picked, which the message carries; nil in the plain box.
+  var pick: Pick?
+  /// The pick's picture once taken; nil without Screen Recording.
+  var shot: Data?
+  /// Counts picks, so a picture taken for an earlier one is dropped.
+  var pickCount = 0
+  var capturing = false
 
   override init() {
     panel = Panel(
@@ -219,6 +266,8 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     panel.isOpaque = false
     panel.delegate = self
     build()
+    pickMode.onPicked = { [weak self] pick in self?.showPicked(pick) }
+    pickMode.onCancel = { emit(["type": "visible", "visible": false, "key": false, "pick": false]) }
   }
 
   // MARK: Layout
@@ -335,7 +384,8 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     input.alignment = .top
     input.spacing = 14
 
-    let stack = NSStackView(views: [input, target, errorLabel, picker])
+    tag.isHidden = true
+    let stack = NSStackView(views: [tag, input, target, errorLabel, picker])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 12
@@ -345,7 +395,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
     textHeight = messageScroll.heightAnchor.constraint(equalToConstant: 34)
     tableHeight = tableScroll.heightAnchor.constraint(equalToConstant: QuickStart.rowHeight)
-    for view in [input, messageScroll, sendButton, target, picker, line, filter, tableScroll] as [NSView] {
+    for view in [tag, input, messageScroll, sendButton, target, picker, line, filter, tableScroll] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
     NSLayoutConstraint.activate([
@@ -359,6 +409,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
       logo.widthAnchor.constraint(equalToConstant: 24),
       logo.heightAnchor.constraint(equalToConstant: 34),
       picker.widthAnchor.constraint(equalTo: input.widthAnchor),
+      tag.widthAnchor.constraint(lessThanOrEqualTo: input.widthAnchor),
       line.widthAnchor.constraint(equalTo: picker.widthAnchor),
       filter.widthAnchor.constraint(equalTo: picker.widthAnchor),
       tableScroll.widthAnchor.constraint(equalTo: picker.widthAnchor),
@@ -389,17 +440,22 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     let name = chosen?.name ?? strings.mainChat
     target.show(name: name, main: chosen == nil)
     message.placeholder =
-      chosen == nil
-      ? strings.placeholder : strings.placeholderIn.replacingOccurrences(of: "{name}", with: name)
+      pick != nil
+      ? strings.pickPlaceholder
+      : chosen == nil
+        ? strings.placeholder : strings.placeholderIn.replacingOccurrences(of: "{name}", with: name)
     filter.placeholderString = strings.findTopic
     sendButton.toolTip = strings.send
+    // A pick waits for its picture, which takes a moment.
     sendButton.isEnabled =
-      !sending && !message.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      !sending && !capturing && !message.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   // MARK: Showing
 
   func show() {
+    pickMode.end()
+    clearPick()
     // Each opening starts on the main chat; the unsent text stays.
     chosen = nil
     closePicker(focus: false)
@@ -415,17 +471,120 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     }
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(message)
-    emit(["type": "visible", "visible": true, "key": panel.isKeyWindow])
+    emit(["type": "visible", "visible": true, "key": panel.isKeyWindow, "pick": false])
   }
 
   func hide() {
+    // A pick leaves the Mac only when sent: closing the box drops it.
+    if pickMode.active {
+      pickMode.end()
+      emit(["type": "visible", "visible": false, "key": false, "pick": false])
+      return
+    }
     guard panel.isVisible else { return }
     panel.orderOut(nil)
-    emit(["type": "visible", "visible": false, "key": false])
+    clearPick()
+    emit(["type": "visible", "visible": false, "key": false, "pick": false])
+  }
+
+  // MARK: Point and Chat
+
+  /// Starts picking over every display, in place of the box.
+  func startPick() {
+    // The app checks first; a helper that may not read other apps shows nothing.
+    guard AXIsProcessTrusted() else {
+      if panel.isVisible { panel.orderOut(nil) }
+      clearPick()
+      emit(["type": "visible", "visible": false, "key": false, "pick": false])
+      return
+    }
+    if panel.isVisible { panel.orderOut(nil) }
+    clearPick()
+    pickMode.cantPick = strings.cantPick
+    pickMode.areaLabel = strings.area
+    if pickMode.mark == nil, let image = logo.image { pickMode.mark = whiteMark(image) }
+    pickMode.start()
+    emit(["type": "visible", "visible": true, "key": false, "pick": true])
+  }
+
+  /// Opens the box beside `picked`, and takes its picture meanwhile.
+  func showPicked(_ picked: Pick) {
+    pick = picked
+    shot = nil
+    pickCount += 1
+    let count = pickCount
+    capturing = true
+    PickShot.capture(picked) { [weak self] data in
+      guard let self, self.pickCount == count else { return }
+      self.shot = data
+      self.capturing = false
+      self.refreshLabels()
+    }
+    tag.show(picked)
+    tag.isHidden = false
+    chosen = nil
+    closePicker(focus: false)
+    errorLabel.isHidden = true
+    refreshLabels()
+    fit()
+    place(beside: picked.frame)
+    panel.makeKeyAndOrderFront(nil)
+    panel.makeFirstResponder(message)
+    emit(["type": "visible", "visible": true, "key": panel.isKeyWindow, "pick": true])
+  }
+
+  /// The Rome mark, a template image, drawn white at 2x for the badge beside the pointer.
+  func whiteMark(_ image: NSImage) -> CGImage? {
+    guard
+      let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 56, pixelsHigh: 56, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    else { return nil }
+    rep.size = NSSize(width: 28, height: 28)
+    let rect = NSRect(origin: .zero, size: rep.size)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: rect)
+    NSColor.white.set()
+    rect.fill(using: .sourceAtop)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
+  }
+
+  func clearPick() {
+    pick = nil
+    shot = nil
+    pickCount += 1
+    capturing = false
+    tag.isHidden = true
+  }
+
+  /// Puts the box under `rect`, a pick in top-left screen points, or over it
+  /// where there is no room below, kept inside that display.
+  func place(beside rect: CGRect) {
+    let picked = bottomLeft(rect)
+    let middle = NSPoint(x: picked.midX, y: picked.midY)
+    let screen =
+      NSScreen.screens.first { NSMouseInRect(middle, $0.frame, false) }
+      ?? NSScreen.screens.first { $0.frame.intersects(picked) } ?? NSScreen.main
+    guard let area = screen?.visibleFrame else { return }
+    let size = panel.frame.size
+    // The clear margin around the glass, so the glass lines up with the pick.
+    let inset = panel.hasShadow ? 0 : QuickStart.margin
+    let gap: CGFloat = 10
+    var origin = NSPoint(x: picked.minX - inset, y: picked.minY - gap - size.height + inset)
+    if origin.y < area.minY {
+      origin.y = picked.maxY + gap - inset
+      if origin.y + size.height > area.maxY { origin.y = area.minY }
+    }
+    origin.x = min(max(origin.x, area.minX), area.maxX - size.width)
+    panel.setFrameOrigin(origin)
   }
 
   func windowDidResignKey(_ notification: Notification) {
-    // A click into another app is the user moving on.
+    // A click into another app is the user moving on. Picking takes the keys
+    // from the box on purpose.
+    guard !pickMode.active else { return }
     hide()
   }
 
@@ -440,7 +599,15 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     errorLabel.isHidden = true
     refreshLabels()
     // No chat picked is the main chat, which the app resolves.
-    emit(["type": "send", "chatId": chosen?.id ?? "", "main": chosen == nil, "text": text])
+    var outgoing: [String: Any] = [
+      "type": "send", "chatId": chosen?.id ?? "", "main": chosen == nil, "text": text,
+    ]
+    if let pick {
+      var picked: [String: Any] = ["context": pick.fields]
+      if let shot { picked["png"] = shot.base64EncodedString() }
+      outgoing["pick"] = picked
+    }
+    emit(outgoing)
   }
 
   func result(ok: Bool, message failure: String?) {
@@ -610,7 +777,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
   func handle(_ json: [String: Any]) {
     switch json["type"] as? String {
-    case "show":
+    case "show", "pick":
       if let raw = json["strings"] as? [String: Any] { strings = Strings(raw) }
       // The Rome mark, a template image drawn in Rome's orange.
       if logo.image == nil, let path = json["logo"] as? String, let image = NSImage(contentsOfFile: path) {
@@ -618,7 +785,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
         logo.image = image
       }
       setChats(json["chats"])
-      show()
+      if json["type"] as? String == "pick" { startPick() } else { show() }
     case "chats":
       setChats(json["chats"])
       if !picker.isHidden { refilter() }
@@ -645,25 +812,33 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
 
 // MARK: Main
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let quickStart = QuickStart()
-
-var buffer = Data()
-FileHandle.standardInput.readabilityHandler = { handle in
-  let chunk = handle.availableData
-  // The app closed the pipe: it quit, so this helper goes too.
-  if chunk.isEmpty { exit(0) }
-  buffer.append(chunk)
-  while let newline = buffer.firstIndex(of: 0x0A) {
-    let line = buffer.subdata(in: buffer.startIndex..<newline)
-    buffer.removeSubrange(buffer.startIndex...newline)
-    guard let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
-      continue
-    }
-    DispatchQueue.main.async { quickStart.handle(json) }
-  }
+/// Splits what the app writes into lines.
+final class LineReader {
+  var buffer = Data()
 }
 
-emit(["type": "ready"])
-app.run()
+@main
+enum QuickStartMain {
+  static func main() {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let quickStart = QuickStart()
+    let reader = LineReader()
+    FileHandle.standardInput.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      // The app closed the pipe: it quit, so this helper goes too.
+      if chunk.isEmpty { exit(0) }
+      reader.buffer.append(chunk)
+      while let newline = reader.buffer.firstIndex(of: 0x0A) {
+        let line = reader.buffer.subdata(in: reader.buffer.startIndex..<newline)
+        reader.buffer.removeSubrange(reader.buffer.startIndex...newline)
+        guard let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+          continue
+        }
+        DispatchQueue.main.async { quickStart.handle(json) }
+      }
+    }
+    emit(["type": "ready"])
+    app.run()
+  }
+}

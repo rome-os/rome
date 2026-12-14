@@ -58,17 +58,19 @@ function resolveTrayIcon(): Electron.NativeImage {
 
 /**
  * The tray menu: a row for each chat {@link trayChatGroups} lists, with its
- * count, then Quit Rome. With no chats to list, such as before a Rome opens,
- * it offers Open Rome instead, and the main window says why.
+ * count, then Point and Chat, then Quit Rome. With no chats to list, such as
+ * before a Rome opens, it offers Open Rome instead, and the main window says why.
  */
 export function trayMenuTemplate(
   chats: readonly TrayChat[] | null,
-  actions: { openChat(chat: TrayChat): void; openRome(): void },
+  actions: { openChat(chat: TrayChat): void; openRome(): void; pointChat?(): void },
   options: {
     locale?: DesktopLocale;
     quitting?: boolean;
     /** Whether rows can carry a badge. Without, the count goes in the label. */
     badges?: boolean;
+    /** Point and Chat's key, printed beside it; null when off. Point and Chat is left out without it. */
+    pointChatKey?: string | null;
   } = {},
 ): Electron.MenuItemConstructorOptions[] {
   const badges = options.badges ?? true;
@@ -85,9 +87,24 @@ export function trayMenuTemplate(
       };
     }),
   ]);
+  const pointChat: Electron.MenuItemConstructorOptions[] =
+    options.pointChatKey !== undefined && actions.pointChat
+      ? [
+          {
+            label: m.pointChat,
+            // Printed only: the key is global, and the menu must not hold it too.
+            ...(options.pointChatKey
+              ? { accelerator: options.pointChatKey, registerAccelerator: false }
+              : {}),
+            click: () => actions.pointChat?.(),
+          },
+          { type: "separator" },
+        ]
+      : [];
   return [
     ...(rows.length > 0 ? rows : [{ label: m.openRome, click: () => actions.openRome() }]),
     { type: "separator" },
+    ...pointChat,
     {
       // No accelerator: tray menus cannot register shortcuts of their own,
       // so one printed here only advertises a key. The app menu's ⌘Q is the
@@ -116,6 +133,8 @@ export interface SetupTrayOptions {
   /** The open Rome's unread count, as it last said it, or null before it says one. */
   count: () => number | null;
   locale?: DesktopLocaleSource;
+  /** Point and Chat's key and how to start it; null where the app has none. */
+  pointChat?: () => { accelerator: string | null; start(): void } | null;
 }
 
 export interface TrayHandle {
@@ -148,6 +167,7 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
       return;
     }
     const listed = chats();
+    const pointChat = options.pointChat?.() ?? null;
     // The Rome counts; the app only shows its number.
     const total = unreadLabel(count() ?? 0);
     tray.setTitle(total ?? "", { fontType: "monospacedDigit" });
@@ -163,8 +183,14 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
             if (path) void openChat(path).catch(report("open the chat"));
           },
           openRome: () => void showMainWindow().catch(report("open Rome")),
+          pointChat: () => pointChat?.start(),
         },
-        { locale: options.locale?.resolve(), quitting: isQuitting(), badges: menuBadges() },
+        {
+          locale: options.locale?.resolve(),
+          quitting: isQuitting(),
+          badges: menuBadges(),
+          ...(pointChat ? { pointChatKey: pointChat.accelerator } : {}),
+        },
       ),
     );
     currentMenu = menu;

@@ -68,7 +68,8 @@ import { isOnboardingSender } from "./ipc-trust";
 import { appShimsSupported, setupAppShims } from "./app-shims";
 import { APP_SHIM_LAUNCH_ARG } from "./app-shims/bundle";
 import { setupShareShortcut } from "./share-shortcut";
-import { type QuickStart, setupQuickStart } from "./quick-start";
+import { canReadOtherApps } from "./point-chat/access";
+import { type QuickStart, type ShortcutState, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 import { refusedLaunchSwitches } from "./launch-switches";
 
@@ -571,17 +572,23 @@ async function bootstrap() {
             helperPath: quickStartHelperPath(app.isPackaged),
             logoPath: quickStartLogoPath(app.isPackaged),
             pauseOtherKeys: (paused) => shareShortcut?.setPaused(paused),
+            canPick: () => canReadOtherApps(desktopSettings),
           })
         : null;
-    // The open Rome's Settings shows the key as it changes.
-    quickStart?.onChange(() => {
+    // The open Rome's Settings shows the keys as they change, and the tray
+    // prints the Point and Chat key.
+    const broadcastKey = (channel: string, shortcut: ShortcutState | undefined): void => {
       const origin = instanceOrigin();
-      const shortcut = quickStart?.shortcut();
       if (!origin || !shortcut) return;
       for (const window of BrowserWindow.getAllWindows()) {
         if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
-        window.webContents.send("quickStart:changed", shortcut);
+        window.webContents.send(channel, shortcut);
       }
+    };
+    quickStart?.onChange(() => broadcastKey("quickStart:changed", quickStart?.shortcut()));
+    quickStart?.pointChat.onChange(() => {
+      broadcastKey("pointChat:changed", quickStart?.pointChat.shortcut());
+      refreshTray();
     });
 
     refreshTray = setupTray({
@@ -596,6 +603,12 @@ async function bootstrap() {
         return runtime.isReady() && origin && trayCount?.origin === origin ? trayCount.count : null;
       },
       locale,
+      pointChat: () => {
+        const accelerator = quickStart?.pointChat.shortcut().accelerator;
+        return accelerator === undefined
+          ? null
+          : { accelerator, start: () => quickStart?.togglePick() };
+      },
     }).refresh;
     setupUpdater();
     // The Rome keeps running in Rome Cloud; quitting only disconnects this

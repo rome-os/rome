@@ -77,8 +77,14 @@
       "turnOff": "Turn off the shortcut",
       "off": "Off",
       "taken": "{{key}} does not work right now. Another app or macOS may be using it. Choose another shortcut.",
-      "reserved": "{{key}} is Rome's share shortcut. Choose another shortcut.",
+      "reserved": "{{key}} is already one of Rome's shortcuts. Choose another shortcut.",
       "invalid": "Use ⌘, ⌃ or ⌥ with a key."
+    },
+    "pointChat": {
+      "title": "Point and Chat",
+      "description": "Point at anything on the screen and ask {{name}} about it",
+      "change": "Change the Point and Chat shortcut",
+      "turnOff": "Turn off the Point and Chat shortcut"
     },
     "share": {
       "title": "Share selected text",
