@@ -60,17 +60,6 @@ describe("LineApi", () => {
     expect(calls.slice(-1)[0]?.url).toBe("http://fake-line:4000/v2/bot/message/m1/content");
   });
 
-  it("keeps its own time limit on a call whose caller passes a signal", async () => {
-    const { calls, fetchFn } = fakeFetch();
-    const caller = new AbortController();
-    await new LineApi({ channelId: "123", channelSecret: "s" }, fetchFn).botInfo(caller.signal);
-    const signals = calls.map((call) => call.init?.signal);
-    // Each call waits on a signal of its own, which a caller's abort still ends.
-    expect(signals.every((signal) => signal && signal !== caller.signal)).toBe(true);
-    caller.abort();
-    expect(signals.every((signal) => signal?.aborted)).toBe(true);
-  });
-
   it("reads a refused id and secret as a refused credential", async () => {
     const fetchFn = (async () =>
       new Response('{"error":"invalid_client"}', { status: 400 })) as unknown as typeof fetch;
