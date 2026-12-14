@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "@/i18n";
 import { ComposioConnectionSection } from "@/components/connections/composio-connection-section";
-import { buildConnectionCards, type ConnectionCard } from "@/lib/connection-cards";
+import { composioCard as buildComposioCard, type ConnectionCard } from "@/lib/connection-cards";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
 beforeAll(async () => {
@@ -33,9 +33,7 @@ function status(overrides: Partial<ComposioCliStatus> = {}): ComposioCliStatus {
 /** The Composio broker card is synthesized by the presentation adapter (it is
  *  not a registry connection), so build it the same way the list does. */
 function composioCard(cliStatus: ComposioCliStatus): ConnectionCard {
-  const card = buildConnectionCards([], cliStatus).find((entry) => entry.service === "composio");
-  if (!card) throw new Error("no composio card");
-  return card;
+  return buildComposioCard(cliStatus);
 }
 
 function renderSection(

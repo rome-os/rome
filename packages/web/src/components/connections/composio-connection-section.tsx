@@ -14,7 +14,7 @@ import type { ComposioCliStatus } from "@/lib/provider-types";
  * The account login is a browser-leg flow: `runComposioLogin` opens the Composio
  * login URL and polls until signed in, then refreshes the integrations feed.
  * Connected → the frame's `✓` bullets + a Disconnect action in the header. The
- * install gate lives upstream (`buildConnectionCards` only emits this row when
+ * install gate lives upstream (the Connections page offers this account only when
  * the CLI is installed), so here we only ever render connect/disconnect.
  *
  * This surface may be retired soon; the conversion is intentionally minimal —

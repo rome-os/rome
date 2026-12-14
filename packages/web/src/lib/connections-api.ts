@@ -189,18 +189,32 @@ export type {
   KindEntry as Kind,
   NeededSetting as Setting,
 } from "@rome/api-types/connection-kinds";
+import type { KindEntry } from "@rome/api-types/connection-kinds";
 
-export async function fetchConnections(): Promise<ApiConnection[]> {
-  const payload = await fetchJson<{ connections: ApiConnection[] }>("/api/connections", {
+export interface ConnectionsView {
+  kinds: KindEntry[];
+  connections: ApiConnection[];
+}
+
+export async function fetchConnectionsView(): Promise<ConnectionsView> {
+  return fetchJson<ConnectionsView>("/api/connections", {
     fallback: "Failed to load connections.",
   });
-  return payload.connections;
+}
+
+export async function fetchConnections(): Promise<ApiConnection[]> {
+  return (await fetchConnectionsView()).connections;
 }
 
 /** Structured, non-throwing result from a teardown call. */
 /** A disconnect that ended the connection may carry a warning: the service
  *  may still hold Rome's access, because taking it back there failed. */
 export type TeardownResult = { ok: true; warning?: string } | { ok: false; error: string };
+
+/** Disconnect an account, Rome's own or a Composio one. */
+export async function disconnectAccount(accountId: string): Promise<TeardownResult> {
+  return teardown(`/api/connections/${encodeURIComponent(accountId)}`);
+}
 
 /** Revoke the grant — the registry-native disconnect. The transport relocks
  *  and custody artifacts clear off the transition. The connection ends with
@@ -209,10 +223,14 @@ export async function revokeConnectionGrant(
   connectionId: string,
   grant: string,
 ): Promise<TeardownResult> {
-  const response = await fetch(
+  return teardown(
     `/api/connections/${encodeURIComponent(connectionId)}/grants/${encodeURIComponent(grant)}`,
-    { method: "DELETE" },
   );
+}
+
+async function teardown(url: string): Promise<TeardownResult> {
+  const response = await fetch(url, { method: "DELETE" }).catch(() => null);
+  if (!response) return { ok: false, error: "Failed to disconnect." };
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to disconnect." };

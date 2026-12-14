@@ -63,11 +63,13 @@ for (const width of [390, 1440]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-    await page.goto("/settings/connections/github");
+    await page.goto("/settings/connections/github_app");
     const dialog = page.getByRole("dialog", { name: "Settings" });
     // The cold load, as above; the detail also waits for the connections,
     // which took 7 s in all on a shared runner.
-    await expect(dialog.getByRole("heading", { name: "GitHub", exact: true })).toBeVisible({
+    await expect(
+      dialog.getByRole("heading", { name: "GitHub (by repository)", exact: true }),
+    ).toBeVisible({
       timeout: 30_000,
     });
     await dialog.getByRole("button", { name: "Connections", exact: true }).click();
@@ -85,7 +87,7 @@ for (const width of [320, 390]) {
 
     test("connected account actions fit the summary", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
-      await page.goto("/settings/connections/github");
+      await page.goto("/settings/connections/github_app");
       const dialog = page.getByRole("dialog", { name: "Settings" });
       const summary = dialog.locator('[data-slot="card"]').filter({ hasText: "Rome Demo" });
       await expect(summary.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();

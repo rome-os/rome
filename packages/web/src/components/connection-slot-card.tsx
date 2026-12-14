@@ -1,21 +1,11 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AppWindow, Bot, Cpu, Link2, Lock, Mail, Store, User } from "lucide-react";
+import { Link2, Lock } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
-import type { ConnectionAccountType, ConnectionSlot } from "@/lib/connection-cards";
-
-const accountTypeIcons = {
-  personal: User,
-  bot: Bot,
-  officialApp: AppWindow,
-  agentInbox: Mail,
-  store: Store,
-  agent: Cpu,
-} satisfies Record<ConnectionAccountType, typeof User>;
+import type { ConnectionSlot } from "@/lib/connection-cards";
 
 /**
  * The slot-card frame — one card per credential slot in a Connection dialog.
@@ -139,8 +129,6 @@ export function ConnectionSlotCard({
       );
 
   const headingRole = connected ? "connected" : role;
-  const accountType = connected ? slot.accountType : undefined;
-  const AccountIcon = accountType ? accountTypeIcons[accountType] : Link2;
   const avatarUrl = slot.display?.avatarUrl?.trim() || null;
   const header = !headerless && (connected || title || subtitle || action) && (
     <div className={cn("flex items-start gap-3", connected && "flex-wrap")}>
@@ -154,28 +142,16 @@ export function ConnectionSlotCard({
           <Avatar key={avatarUrl ?? "fallback"} className="size-9">
             {avatarUrl && <AvatarImage src={avatarUrl} alt="" />}
             <AvatarFallback className="bg-surface-muted text-surface-muted-foreground">
-              <AccountIcon className="size-4" aria-hidden />
+              <Link2 className="size-4" aria-hidden />
             </AvatarFallback>
           </Avatar>
         ) : (
           !bare && icon && <div className="mt-1 shrink-0">{icon}</div>
         )}
         <div className="min-w-0 flex-1 space-y-1">
-          {connected ? (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {title && <p className="min-w-0 text-ui text-foreground wrap-anywhere">{title}</p>}
-              {accountType && (
-                <Badge
-                  variant="muted"
-                  className="shrink-0 text-surface-muted-foreground whitespace-nowrap"
-                >
-                  {t(`connections.accountTypes.${accountType}`)}
-                </Badge>
-              )}
-            </div>
-          ) : (
-            title && <p className="truncate text-ui text-foreground">{title}</p>
-          )}
+          {connected
+            ? title && <p className="min-w-0 text-ui text-foreground wrap-anywhere">{title}</p>
+            : title && <p className="truncate text-ui text-foreground">{title}</p>}
           {subtitle}
         </div>
       </div>

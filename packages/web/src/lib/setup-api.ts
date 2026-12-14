@@ -92,7 +92,9 @@ export function isTerminalSetup(state: SetupState): boolean {
 // ── Fetchers (non-throwing where the caller drives UI on the result) ────────
 
 export interface SetupStart {
-  cid: string;
+  /** Absent when the start only hands the guardian to a page, with no setup
+   *  behind it to follow (a Composio sign-in, Shopify's install page). */
+  cid?: string;
   state: SetupState;
   reattached: boolean;
 }
@@ -108,23 +110,39 @@ export async function startSetup(
   grant: string,
   opts: { force?: boolean; another?: boolean } = {},
 ): Promise<SetupStartResult> {
-  const res = await fetch(
+  return postSetupStart(
     `/api/connections/${encodeURIComponent(idOrKind)}/grants/${encodeURIComponent(grant)}/setup`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        force: opts.force ?? false,
-        ...(opts.another ? { another: true } : {}),
-        // Where an OAuth return that lands on another origin (the instance's
-        // public one) brings the guardian back. The Mac app hands sign-in to
-        // the system browser, which has no session here, so it names none.
-        ...(isElectronShell() || !globalThis.location
-          ? {}
-          : { returnOrigin: globalThis.location.origin }),
-      }),
-    },
+    { force: opts.force ?? false, ...(opts.another ? { another: true } : {}) },
   );
+}
+
+/** Start connecting at a kind's `connect.start`, or an account's
+ *  `reconnect.start`, as core names it. It answers as `startSetup` does. */
+export async function startSetupAt(
+  start: string,
+  opts: { force?: boolean } = {},
+): Promise<SetupStartResult> {
+  return postSetupStart(start, opts.force ? { force: true } : {});
+}
+
+async function postSetupStart(
+  url: string,
+  body: Record<string, unknown>,
+): Promise<SetupStartResult> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...body,
+      // Where an OAuth return that lands on another origin (the instance's
+      // public one) brings the guardian back. The Mac app hands sign-in to
+      // the system browser, which has no session here, so it names none.
+      ...(isElectronShell() || !globalThis.location
+        ? {}
+        : { returnOrigin: globalThis.location.origin }),
+    }),
+  }).catch(() => null);
+  if (!res) return { ok: false, error: "Failed to start the setup." };
   if (!res.ok) {
     const payload = (await res.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to start the setup." };

@@ -4,7 +4,7 @@
 
 /** Each kind's name, as core's descriptor `label` gives it. */
 export const KIND_LABELS: Record<string, string> = {
-  telegram: "Telegram",
+  telegram: "Telegram bot",
   telegram_user: "Telegram account",
   line: "LINE",
   whatsapp: "WhatsApp",

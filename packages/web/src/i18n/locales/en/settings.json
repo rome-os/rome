@@ -191,7 +191,17 @@
       "agentSpeaksAs": "Speaks as this account",
       "agentAnswersForYou": "Answers for you from this account",
       "noAgentTitle": "No agent",
-      "agentNone": "Rome does not listen to this account"
+      "agentNone": "Rome does not listen to this account",
+      "open": "Open {{name}}",
+      "finishSetup": "Finish setup",
+      "finishSetupOf": "Finish setting up {{name}}",
+      "openShort": "Open",
+      "disconnectConfirm": "Disconnect {{name}}",
+      "disconnected": "Disconnected {{name}}."
+    },
+    "tile": {
+      "fix": "Resolve",
+      "fixOf": "Resolve {{name}}"
     },
     "advanced": {
       "github_app": "Advanced"
@@ -266,6 +276,17 @@
         "session": {
           "title": "Your account",
           "subtitle": "Sign in with your phone number.",
+          "bullets": {
+            "send": "Send messages from your account — reach suppliers and customers as you",
+            "read": "Read and summarize your chats and groups",
+            "notice": "Notice when something needs your attention in a group"
+          },
+          "privacyNote": "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime."
+        }
+      },
+      "telegram_user": {
+        "bot": {
+          "title": "Your account",
           "bullets": {
             "send": "Send messages from your account — reach suppliers and customers as you",
             "read": "Read and summarize your chats and groups",

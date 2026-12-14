@@ -191,7 +191,17 @@
       "agentSpeaksAs": "以此账号的身份发言",
       "agentAnswersForYou": "代你在此账号上回复",
       "noAgentTitle": "无智能体",
-      "agentNone": "Rome 不监听此账号"
+      "agentNone": "Rome 不监听此账号",
+      "open": "打开 {{name}}",
+      "finishSetup": "完成设置",
+      "finishSetupOf": "完成设置 {{name}}",
+      "openShort": "打开",
+      "disconnectConfirm": "断开 {{name}}",
+      "disconnected": "已断开 {{name}}。"
+    },
+    "tile": {
+      "fix": "处理",
+      "fixOf": "处理 {{name}}"
     },
     "advanced": {
       "github_app": "高级"
@@ -266,6 +276,17 @@
         "session": {
           "title": "你的账号",
           "subtitle": "用手机号登录。",
+          "bullets": {
+            "send": "以你的身份从你的账号发消息——像你本人一样联系供应商和客户",
+            "read": "阅读并总结你的聊天和群组",
+            "notice": "群里有需要你关注的事情时及时提醒你"
+          },
+          "privacyNote": "已加密，只存储在你的实例上，可在 Telegram 的活动会话中看到。随时可断开。"
+        }
+      },
+      "telegram_user": {
+        "bot": {
+          "title": "你的账号",
           "bullets": {
             "send": "以你的身份从你的账号发消息——像你本人一样联系供应商和客户",
             "read": "阅读并总结你的聊天和群组",

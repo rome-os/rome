@@ -111,8 +111,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       });
     }
     const body = await c.req
-      .json<{ returnOrigin?: unknown }>()
-      .catch(() => ({}) as { returnOrigin?: unknown });
+      .json<{ force?: unknown; returnOrigin?: unknown }>()
+      .catch(() => ({}) as { force?: unknown; returnOrigin?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
@@ -120,6 +120,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
       {
         idOrKind,
         grant: descriptor.grant,
+        // Cancels the live setup and starts over, as the grant's setup route does.
+        force: body.force === true,
         another: !account && registry.find(kind).some((conn) => conn.state() !== null),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),

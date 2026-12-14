@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
+import type { ApiConnection } from "@/lib/connections-api";
+import { kindsOf } from "@/test/kinds";
 import SettingsPage from "./SettingsTabPage";
 
 beforeAll(async () => {
@@ -89,7 +91,7 @@ describe("Settings connections request states", () => {
     mockConnectionsFetch(() => {
       connectionLoads += 1;
       if (connectionLoads === 1) return failed(503, "Connections service unavailable");
-      return ok({ connections: [EMAIL] });
+      return ok({ kinds: kindsOf([EMAIL as ApiConnection]), connections: [EMAIL] });
     });
 
     renderConnectionsSettings();
@@ -104,7 +106,7 @@ describe("Settings connections request states", () => {
   });
 
   it("shows a real empty state when the registry request succeeds without connections", async () => {
-    mockConnectionsFetch(() => ok({ connections: [] }));
+    mockConnectionsFetch(() => ok({ kinds: [], connections: [] }));
 
     renderConnectionsSettings();
 
@@ -117,7 +119,9 @@ describe("Settings connections request states", () => {
     mockConnectionsFetch(() => {
       connectionLoads += 1;
       // The second read never answers, so only the cached list can show.
-      return connectionLoads === 1 ? ok({ connections: [EMAIL] }) : new Promise<Response>(() => {});
+      return connectionLoads === 1
+        ? ok({ kinds: kindsOf([EMAIL as ApiConnection]), connections: [EMAIL] })
+        : new Promise<Response>(() => {});
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const first = renderConnectionsSettings(queryClient);

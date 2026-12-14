@@ -191,7 +191,17 @@
       "agentSpeaksAs": "以此帳號的身分發言",
       "agentAnswersForYou": "代你在此帳號上回覆",
       "noAgentTitle": "無代理",
-      "agentNone": "Rome 不監聽此帳號"
+      "agentNone": "Rome 不監聽此帳號",
+      "open": "開啟 {{name}}",
+      "finishSetup": "完成設定",
+      "finishSetupOf": "完成設定 {{name}}",
+      "openShort": "開啟",
+      "disconnectConfirm": "斷開 {{name}}",
+      "disconnected": "已斷開 {{name}}。"
+    },
+    "tile": {
+      "fix": "處理",
+      "fixOf": "處理 {{name}}"
     },
     "advanced": {
       "github_app": "進階"
@@ -272,6 +282,17 @@
             "notice": "群裡有需要你關注的事情時及時提醒你"
           },
           "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
+        }
+      },
+      "telegram_user": {
+        "bot": {
+          "title": "你的帳號",
+          "bullets": {
+            "send": "以你的身分從你的帳號發訊息——像你本人一樣聯絡供應商和客戶",
+            "read": "閱讀並總結你的聊天和群組",
+            "notice": "群裡有需要你關注的事情時及時提醒你"
+          },
+          "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的活動會話中看到。隨時可斷開。"
         }
       },
       "line": {
