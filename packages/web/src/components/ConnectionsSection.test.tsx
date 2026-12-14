@@ -173,7 +173,7 @@ async function openMoreServices() {
 }
 
 describe("ConnectionsSection — tiles", () => {
-  it("draws one tile per kind core lists, in display order, each with its mark", () => {
+  it("draws one tile per kind core lists, in its order, each with its mark", () => {
     renderSection([], {
       kinds: [
         kindOf("google"),
@@ -181,7 +181,7 @@ describe("ConnectionsSection — tiles", () => {
         kindOf("telegram", { icon: { url: "/service-icons/brand-telegram.png" } }),
       ],
     });
-    expect(kindsIn(addList())).toEqual(["telegram", "telegram_user", "google"]);
+    expect(kindsIn(addList())).toEqual(["google", "telegram_user", "telegram"]);
     expect(tile("telegram").querySelector("img")?.getAttribute("src")).toBe(
       "/service-icons/brand-telegram.png",
     );

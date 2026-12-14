@@ -83,37 +83,8 @@ export interface ConnectionCard {
   advanced?: ConnectionCard[];
 }
 
-/** Display order: Rome's own kinds that take messages, then those that act,
- *  then any other alphabetically. Composio's follow in More services. */
-const SERVICE_ORDER = [
-  "telegram",
-  "telegram_user",
-  "whatsapp",
-  "linkedin",
-  "discord_app",
-  "discord",
-  "email",
-  "feishu",
-  "slack_app",
-  "agents",
-  "github_app",
-  "github",
-  "google",
-  "microsoft",
-  "shopify",
-];
-
 /** The kinds whose detail is the OAuth ceremony. */
 const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
-
-/** Kinds in display order. */
-export function sortKinds(kinds: readonly Kind[]): Kind[] {
-  const rank = (kind: Kind) => {
-    const index = SERVICE_ORDER.indexOf(kind.kind);
-    return index === -1 ? SERVICE_ORDER.length : index;
-  };
-  return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-}
 
 /** Whether a kind's detail lists its accounts, each with its own fix and
  *  Disconnect, rather than showing the one account's own detail. */

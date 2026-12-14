@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
-import { kindsOf } from "@/test/kinds";
+import { inCoreOrder, kindsOf } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -392,7 +392,7 @@ function composioKind(slug: string): Kind {
 
 /** The `kinds` of `GET /api/connections`, from the fixtures above. */
 export function connectionKinds(): Kind[] {
-  return [
+  return inCoreOrder([
     // Rome's own Discord bot replaced the guardian's own, which takes no new
     // account.
     ...kindsOf(connections.connections, {
@@ -400,7 +400,7 @@ export function connectionKinds(): Kind[] {
       icon: (kind) => icon(`brand:${kind}`),
     }),
     ...composioCatalog.map((entry) => composioKind(entry.slug)),
-  ];
+  ]);
 }
 
 let mockSetups = 0;

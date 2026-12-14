@@ -18,13 +18,7 @@ import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/emp
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { slotCardCopy } from "@/lib/connection-capability-copy";
-import {
-  composioCard,
-  resolveRoute,
-  slotKeyOf,
-  sortKinds,
-  viewRoute,
-} from "@/lib/connection-cards";
+import { composioCard, resolveRoute, slotKeyOf, viewRoute } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import type { ApiConnection, ConnectionsView, Kind } from "@/lib/connections-api";
@@ -82,7 +76,6 @@ export function ConnectionsSection({
   onFlash: (message: string) => void;
 }) {
   const { t } = useTranslation("settings");
-  const sorted = sortKinds(kinds);
 
   // Which detail is open (null = closed): a kind, one account of a kind of
   // several, or the Composio account. Track the route, not the kind, so a
@@ -130,17 +123,17 @@ export function ConnectionsSection({
     () => void onRefresh(true),
   );
 
-  const connectedKinds = sorted.filter((kind) => kind.accounts.length > 0);
+  const connectedKinds = kinds.filter((kind) => kind.accounts.length > 0);
   const needsAttention = (kind: Kind) => kind.status !== null && kind.status.state !== "working";
   const workingKinds = connectedKinds.filter((kind) => !needsAttention(kind));
   const shownAttention = connectedKinds.filter(
     (kind) => needsAttention(kind) && matches(kind, false),
   );
   const shownConnected = workingKinds.filter((kind) => matches(kind, false));
-  const shownAvailable = sorted.filter(
+  const shownAvailable = kinds.filter(
     (kind) => kind.accounts.length === 0 && kind.origin === "rome" && matches(kind, true),
   );
-  const moreKinds = sorted.filter(
+  const moreKinds = kinds.filter(
     (kind) => kind.accounts.length === 0 && kind.origin === "composio",
   );
   const shownMore = moreKinds.filter((kind) => matches(kind, true));

@@ -8,7 +8,6 @@ import {
   listedAccountCard,
   listsAccounts,
   resolveRoute,
-  sortKinds,
   viewRoute,
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay } from "@/lib/connections-api";
@@ -193,25 +192,6 @@ describe("listsAccounts", () => {
       true,
     );
     expect(listsAccounts(kindOf("composio:gmail", { accounts: [accountOf("a")] }))).toBe(true);
-  });
-});
-
-describe("sortKinds", () => {
-  it("puts Rome's kinds in display order, then the rest by name", () => {
-    const sorted = sortKinds([
-      kindOf("composio:notion", { name: "Notion" }),
-      kindOf("github_app"),
-      kindOf("telegram_user"),
-      kindOf("composio:dropbox", { name: "Dropbox" }),
-      kindOf("telegram"),
-    ]);
-    expect(sorted.map((kind) => kind.kind)).toEqual([
-      "telegram",
-      "telegram_user",
-      "github_app",
-      "composio:dropbox",
-      "composio:notion",
-    ]);
   });
 });
 

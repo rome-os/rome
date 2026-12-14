@@ -24,6 +24,34 @@ export function accountOf(id: string, overrides: Partial<Account> = {}): Account
   return { id, name: null, handle: null, status: { state: "working" }, ...overrides };
 }
 
+/** The order core lists the kinds in; any other follows, by name. */
+const ORDER = [
+  "telegram",
+  "telegram_user",
+  "whatsapp",
+  "linkedin",
+  "discord_app",
+  "discord",
+  "email",
+  "feishu",
+  "slack_app",
+  "agents",
+  "github",
+  "github_app",
+  "google",
+  "microsoft",
+  "shopify",
+];
+
+/** Kinds in the order core lists them. */
+export function inCoreOrder(kinds: readonly Kind[]): Kind[] {
+  const rank = (kind: Kind) => {
+    const index = ORDER.indexOf(kind.kind);
+    return index === -1 ? ORDER.length : index;
+  };
+  return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
 /** Kinds shown under another as one of its other ways. */
 const OTHER_WAYS: Record<string, string[]> = { github_app: ["github"] };
 
@@ -110,5 +138,5 @@ export function kindsOf(
       .filter(([kind]) => names.includes(kind))
       .flatMap(([, ways]) => ways),
   );
-  return names.filter((kind) => !shownUnder.has(kind)).map(build);
+  return inCoreOrder(names.filter((kind) => !shownUnder.has(kind)).map(build));
 }
