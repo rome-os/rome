@@ -33,6 +33,27 @@ import Testing
         #expect(workspace.newTopicApp == nil)
     }
 
+    /// The header and the Agent page it opens show the same app, or none.
+    @Test func anAppChatGoesByItsAppElsewhereTheAgent() async throws {
+        let backend = FakeBackend()
+        let workspace = workspace(backend)
+        #expect(workspace.chatApp(conciergeChatID) == nil)
+        #expect(workspace.chatApp(nil) == nil)
+
+        let main = try #require(await workspace.openAppMainChat("weather"))
+        #expect(workspace.chatApp(main)?.id == "weather")
+        #expect(workspace.chatApp(main)?.name == workspace.topicChat(main)?.name)
+
+        workspace.newTopicApp = InstalledApp(id: "notes", displayName: "Notes")
+        #expect(workspace.chatApp(nil)?.name == "Notes")
+        let withApp = try #require(await workspace.startTopicChat(firstMessage: "Today's list"))
+        #expect(workspace.chatApp(withApp)?.id == "notes")
+
+        let plain = try #require(await workspace.startTopicChat(firstMessage: "Hi"))
+        #expect(workspace.chatApp(plain) == nil)
+        #expect(workspace.chatApp("unknown") == nil)
+    }
+
     @Test func chooseAppOffersRunningAppsWithAPageTheOnesOpenedLastFirst() {
         let apps = [
             InstalledApp(id: "notes", displayName: "Notes", fullHref: "/full/apps/notes"),
