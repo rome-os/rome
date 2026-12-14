@@ -486,7 +486,7 @@ export function RomeShellLayout() {
         </RailLabelsContext.Provider>
       </ScrollArea>
       <div className={`shrink-0 ${railNames ? "px-3" : "px-5"}`}>
-        <Separator className="bg-border" />
+        <Separator />
       </div>
       <div
         className={`flex shrink-0 py-3 ${railNames ? "items-center justify-between px-2" : "flex-col items-center gap-2"}`}

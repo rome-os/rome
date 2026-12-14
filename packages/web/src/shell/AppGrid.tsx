@@ -557,7 +557,7 @@ export function AppGrid({ onSearch, chatPeek }: AppGridProps = {}) {
           <Fragment key={section.id}>
             {index > 0 ? (
               <Separator
-                className={`my-1 bg-border ${labelled ? "" : "data-[orientation=horizontal]:w-6"}`}
+                className={`my-1 ${labelled ? "" : "data-[orientation=horizontal]:w-6"}`}
               />
             ) : null}
             {section.content}
