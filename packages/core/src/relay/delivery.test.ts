@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { MailboxRequestsRepository } from "../db/repositories/mailbox-requests.js";
 import { createTestDb, type TestDb } from "../test/db.js";
 import {
   type FetchedRequest,
+  HOLD_LIMIT_MS,
   MailboxDelivery,
   MAX_FAILURES,
   MAX_WAIT_MS,
@@ -51,13 +52,17 @@ describe("MailboxDelivery", () => {
   let receivers: Map<string, ScriptedReceiver>;
   let unnamed: Owner | null;
 
+  let created: MailboxDelivery[];
+
   function delivery(): MailboxDelivery {
-    return new MailboxDelivery({
+    const made = new MailboxDelivery({
       store,
       now: () => now,
       receiverOf: (owner) => receivers.get(ownerKey(owner)) ?? null,
       ownerOfUnnamed: () => unnamed,
     });
+    created.push(made);
+    return made;
   }
 
   function receiver(owner: Owner): ScriptedReceiver {
@@ -72,9 +77,11 @@ describe("MailboxDelivery", () => {
     now = 10_000_000;
     receivers = new Map();
     unnamed = null;
+    created = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await Promise.all(created.map((made) => made.stop()));
     testDb.close();
   });
 
@@ -169,15 +176,55 @@ describe("MailboxDelivery", () => {
     expect(mailbox.status()[0]?.lastDrop?.reason).toBe("expired");
   });
 
-  it("drops a request no part of Rome owns", async () => {
+  it("drops a request no part of Rome owns, without a status row for the name", async () => {
     const mailbox = delivery();
     mailbox.keep(MAILBOX, fetched(1, "/whatsapp/c1"));
     await mailbox.deliverDue();
 
-    expect(mailbox.status()[0]).toMatchObject({
-      owner: { kind: "whatsapp" },
-      lastDrop: { reason: "no_receiver" },
-    });
+    expect(store.count()).toBe(0);
+    expect(mailbox.status()).toEqual([]);
+  });
+
+  it("routes to a Store app by its scoped id", async () => {
+    const notes = receiver({ app: "@alice/notes" });
+    const mailbox = delivery();
+
+    mailbox.keep(MAILBOX, fetched(1, "/apps/%40alice%2Fnotes/hook"));
+    await mailbox.deliverDue();
+
+    expect(notes.paths()).toEqual(["hook"]);
+  });
+
+  it("starts no attempt once stopped", async () => {
+    const line = receiver({ kind: "line" });
+    const mailbox = delivery();
+    await mailbox.stop();
+
+    mailbox.keep(MAILBOX, fetched(1, "/line/c1"));
+    await mailbox.deliverDue();
+
+    expect(line.got).toEqual([]);
+    expect(store.count()).toBe(1);
+  });
+
+  it("moves on from a receiver that never answers", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const line = receiver({ kind: "line" });
+      line.answer = (r) => (r.id === `${MAILBOX}:1` ? new Promise<Answer>(() => {}) : "taken");
+      const mailbox = delivery();
+      mailbox.keep(MAILBOX, fetched(1, "/line/c1"));
+      mailbox.keep(MAILBOX, fetched(2, "/line/c1"));
+      const pass = mailbox.deliverDue();
+
+      await rs.advanceTimersByTimeAsync(HOLD_LIMIT_MS);
+      await pass;
+
+      expect(mailbox.status()[0]?.lastFailure?.error).toBe(`no answer within ${HOLD_LIMIT_MS} ms`);
+      expect(store.head(JSON.stringify(["kind:line", "c1"]))?.failures).toBe(1);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("skips a request it kept before, as after a lost acknowledgement", async () => {
@@ -210,6 +257,8 @@ describe("MailboxDelivery", () => {
 
   it.each([
     ["an encoded slash", "/apps%2Fconnector/x"],
+    ["an encoded slash below the endpoint", "/line/a%2Fb"],
+    ["an app id that is no app id", "/apps/Connector"],
     ["a dot segment", "/line/../slack_app"],
     ["an empty segment", "/line//c1"],
     ["a bad escape", "/line/%E0%A4%A"],
@@ -262,6 +311,25 @@ describe("MailboxDelivery", () => {
       requestId: `${MAILBOX}:${MAX_WAITING_PER_PATH + 1}`,
       reason: "overflow",
     });
+  });
+
+  it("keeps answering full after a full until that request is kept, so the cursor never passes it", async () => {
+    receiver({ kind: "line" }).answer = () => "not_yet";
+    const mailbox = delivery();
+    let seq = 0;
+    for (let path = 0; seq < MAX_WAITING; path++) {
+      for (let i = 0; i < MAX_WAITING_PER_PATH && seq < MAX_WAITING; i++) {
+        seq += 1;
+        mailbox.keep(MAILBOX, fetched(seq, `/line/c${path}`));
+      }
+    }
+    expect(mailbox.keep(MAILBOX, fetched(seq + 1, "/line/other"))).toBe("full");
+    store.remove(`${MAILBOX}:1`);
+
+    expect(mailbox.keep(MAILBOX, fetched(seq + 2, "/whatsapp/x"))).toBe("full");
+    expect(mailbox.cursor(MAILBOX)).toBe(seq);
+    expect(mailbox.keep(MAILBOX, fetched(seq + 1, "/line/other"))).toBe("kept");
+    expect(mailbox.cursor(MAILBOX)).toBe(seq + 1);
   });
 
   it("stops keeping once it holds all it may, and leaves the cursor for the relay to hold the rest", async () => {

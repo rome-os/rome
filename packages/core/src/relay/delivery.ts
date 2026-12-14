@@ -9,7 +9,8 @@ import type {
   StoredMailboxRequest,
 } from "../db/repositories/mailbox-requests.js";
 import { createLogger } from "../logger.js";
-import { RELAY_INTERNAL_HEADER_PREFIX } from "./protocol.js";
+import { isValidAppId } from "../apps/packaging/app-id.js";
+import { stripInternalHeaders } from "./protocol.js";
 import {
   type Answer,
   type DropReason,
@@ -26,6 +27,9 @@ export const MAX_WAIT_MS = 24 * 60 * 60_000;
 export const MAX_WAITING_PER_PATH = 1_000;
 export const MAX_WAITING = 10_000;
 export const ATTEMPT_TIMEOUT_MS = 30_000;
+/** How long a path waits for a receiver that ignores its signal before the
+ *  attempt counts as failed and the path moves on. */
+export const HOLD_LIMIT_MS = 5 * 60_000;
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 30_000;
 const TICK_MS = 1_000;
@@ -70,6 +74,10 @@ export class MailboxDelivery {
   private readonly failures = new Map<string, OwnerStatus["lastFailure"]>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private passQueued = false;
+  private stopped = false;
+  /** Per mailbox, the seq `keep` last answered `full` for. Until that request
+   *  is kept, every later one is `full` too, so the cursor never passes it. */
+  private readonly fullAt = new Map<string, number>();
 
   constructor(deps: MailboxDeliveryDeps) {
     this.deps = deps;
@@ -91,15 +99,15 @@ export class MailboxDelivery {
   keep(mailboxId: string, fetched: FetchedRequest): "kept" | "full" {
     const store = this.deps.store;
     if (fetched.seq <= store.cursor(mailboxId)) return "kept";
+    const fullAt = this.fullAt.get(mailboxId);
+    if (fullAt !== undefined && fetched.seq > fullAt) return "full";
     const id = `${mailboxId}:${fetched.seq}`;
     // Split by hand: URL parsing would resolve `..` and hide it from route().
     const queryAt = fetched.path.indexOf("?");
     const pathname = queryAt < 0 ? fetched.path : fetched.path.slice(0, queryAt);
     const query = queryAt < 0 ? "" : fetched.path.slice(queryAt);
-    const headers: Record<string, string> = {};
-    for (const [name, value] of Object.entries(fetched.headers)) {
-      if (!name.toLowerCase().startsWith(RELAY_INTERNAL_HEADER_PREFIX)) headers[name] = value;
-    }
+    const headers = { ...fetched.headers };
+    stripInternalHeaders(headers);
     // `/h/<mailbox>/<name>/…`: what follows the mailbox names the owner.
     const routed = this.route(pathname.split("/").slice(3), new Headers(headers));
     if (!routed) {
@@ -110,7 +118,11 @@ export class MailboxDelivery {
       });
       return "kept";
     }
-    if (store.count() >= MAX_WAITING) return "full";
+    if (store.count() >= MAX_WAITING) {
+      this.fullAt.set(mailboxId, fetched.seq);
+      return "full";
+    }
+    this.fullAt.delete(mailboxId);
     const key = ownerKey(routed.owner);
     const orderKey = JSON.stringify([key, ...routed.path]);
     if (store.countOn(orderKey) >= MAX_WAITING_PER_PATH) {
@@ -143,6 +155,7 @@ export class MailboxDelivery {
   /** Starts every path that has a due request and no attempt in flight, and
    *  settles when every attempt in flight has. */
   async deliverDue(): Promise<void> {
+    if (this.stopped) return;
     for (const key of this.deps.store.orderKeys()) {
       if (this.held.has(key)) continue;
       this.held.set(
@@ -160,7 +173,7 @@ export class MailboxDelivery {
   /** Delivers once the caller's synchronous work is done, so a batch of
    *  keeps starts one pass. */
   private soon(): void {
-    if (this.passQueued) return;
+    if (this.passQueued || this.stopped) return;
     this.passQueued = true;
     queueMicrotask(() => {
       this.passQueued = false;
@@ -170,15 +183,25 @@ export class MailboxDelivery {
 
   start(): void {
     if (this.timer) return;
+    this.stopped = false;
     this.timer = setInterval(() => void this.deliverDue(), TICK_MS);
     void this.deliverDue();
   }
 
-  /** Stops starting attempts and waits for those in flight. */
+  /** Stops starting attempts, and waits for those in flight up to their
+   *  timeout. */
   async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    await Promise.allSettled([...this.held.values()]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled([...this.held.values()]),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, ATTEMPT_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   status(): OwnerStatus[] {
@@ -199,29 +222,36 @@ export class MailboxDelivery {
   }
 
   /** The owner and the path below its endpoint, or null when the URL names
-   *  none. Each segment is decoded once and must be a plain name. */
+   *  none. Each segment is decoded once and must be a plain name; an app's
+   *  segment is its id as `appIdToPathSegment` writes it. */
   private route(raw: string[], headers: Headers): { owner: Owner; path: string[] } | null {
+    if (raw.at(-1) === "") raw = raw.slice(0, -1);
+    let owner: Owner;
     let below: string[];
-    try {
-      below = raw.map(decodeURIComponent);
-    } catch {
+    if (raw.length === 0) {
+      const unnamed = this.deps.ownerOfUnnamed(headers);
+      return unnamed ? { owner: unnamed, path: [] } : null;
+    }
+    if (raw[0] === "apps") {
+      const app = decoded(raw[1] ?? "");
+      if (app === null || !isValidAppId(app)) return null;
+      owner = { app };
+      below = raw.slice(2);
+    } else {
+      const kind = decoded(raw[0] ?? "");
+      if (kind === null || !NAME.test(kind)) return null;
+      owner = { kind };
+      below = raw.slice(1);
+    }
+    const path = below.map(decoded);
+    if (path.some((s) => s === null || s === "" || s === "." || s === ".." || s.includes("/"))) {
       return null;
     }
-    if (below.at(-1) === "") below = below.slice(0, -1);
-    if (below.some((s) => s === "" || s === "." || s === ".." || s.includes("/"))) return null;
-    if (below.length === 0) {
-      const owner = this.deps.ownerOfUnnamed(headers);
-      return owner ? { owner, path: [] } : null;
-    }
-    const [first, second] = below;
-    if (first === "apps") {
-      return second && NAME.test(second) ? { owner: { app: second }, path: below.slice(2) } : null;
-    }
-    return first && NAME.test(first) ? { owner: { kind: first }, path: below.slice(1) } : null;
+    return { owner, path: path as string[] };
   }
 
   private async runPath(orderKey: string): Promise<void> {
-    for (;;) {
+    while (!this.stopped) {
       const head = this.deps.store.head(orderKey);
       if (!head || head.nextAttemptAt.getTime() > this.now()) return;
       await this.attempt(head);
@@ -257,22 +287,40 @@ export class MailboxDelivery {
   }
 
   private recordDrop(owner: string, requestId: string, reason: DropReason): void {
-    this.drops.set(owner, { requestId, reason, at: this.now() });
+    // Anyone can post to any name, so only owners that exist get a status row.
+    if (reason !== "no_receiver") this.drops.set(owner, { requestId, reason, at: this.now() });
     const level = reason === "rejected" ? "info" : "warn";
     log[level]("mailbox request dropped", { requestId, owner, reason });
   }
 }
 
+function decoded(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 /** The receiver's answer. Its signal aborts after ATTEMPT_TIMEOUT_MS, and the
- *  answer is awaited anyway, so its path stays held until it settles. */
+ *  answer is awaited for up to HOLD_LIMIT_MS, so no later request of its path
+ *  overtakes a receiver that is still finishing. */
 async function answerOf(receiver: Receiver, row: StoredMailboxRequest): Promise<Answer> {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort(new Error(`no answer within ${ATTEMPT_TIMEOUT_MS} ms`));
     log.warn("mailbox receiver passed its time and still holds its path", { requestId: row.id });
   }, ATTEMPT_TIMEOUT_MS);
-  try {
-    return await receiver.receive(
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  const held = new Promise<never>((_, reject) => {
+    holdTimer = setTimeout(
+      () => reject(new Error(`no answer within ${HOLD_LIMIT_MS} ms`)),
+      HOLD_LIMIT_MS,
+    );
+  });
+  // Started inside a promise so a receiver that throws at once fails as well.
+  const answer = Promise.resolve().then(() =>
+    receiver.receive(
       {
         id: row.id,
         path: row.path,
@@ -283,8 +331,12 @@ async function answerOf(receiver: Receiver, row: StoredMailboxRequest): Promise<
         receivedAt: row.receivedAt,
       },
       controller.signal,
-    );
+    ),
+  );
+  try {
+    return await Promise.race([answer, held]);
   } finally {
     clearTimeout(timer);
+    clearTimeout(holdTimer);
   }
 }
