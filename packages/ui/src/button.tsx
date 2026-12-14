@@ -39,7 +39,7 @@ const buttonVariants = cva(
       variant: {
         // The label competes with its own fill rather than with the page, so
         // it carries 500 on top of the UI role.
-        default: "bg-primary text-primary-foreground font-medium hover:bg-primary/80",
+        default: "bg-primary text-primary-foreground font-medium hover:bg-primary-hover",
         // Paints its border, so the focus edge sits on that border. The filled
         // and ghost variants keep the edge outside, where it separates from
         // the canvas rather than vanishing into the fill.
