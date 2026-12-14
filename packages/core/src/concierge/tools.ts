@@ -189,6 +189,11 @@ function requireChatName(args: Record<string, unknown>, field: string): string {
   return name;
 }
 
+/** Like {@link requireChatName}, but undefined when left out. */
+function optionalChatName(args: Record<string, unknown>, field: string): string | undefined {
+  return optionalString(args, field) === undefined ? undefined : requireChatName(args, field);
+}
+
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
   const value = args[field];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -1407,6 +1412,10 @@ export async function buildConciergeTools(
             type: "string",
             description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is refused before anything starts.`,
           },
+          spokenName: {
+            type: "string",
+            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters.`,
+          },
           brief: {
             type: "string",
             description:
@@ -1479,6 +1488,7 @@ export async function buildConciergeTools(
           try {
             // Checked before anything starts, so a refusal leaves nothing behind.
             const title = requireChatName(args, "title");
+            const spokenName = optionalChatName(args, "spokenName");
             const brief = requireString(args, "brief");
             const requestedSkill = optionalString(args, "skill");
             const skill = requestedSkill
@@ -1583,7 +1593,11 @@ export async function buildConciergeTools(
               // is the task's.
               await nameChat();
               // Its row exists before the first turn, so that turn's events find it.
-              await tasks.repo.create(chatId, { chatId: conciergeChatId, sourceMessageId });
+              await tasks.repo.create(chatId, {
+                chatId: conciergeChatId,
+                sourceMessageId,
+                ...(spokenName ? { spokenName } : {}),
+              });
               made = true;
               if (schedule) {
                 await service.deps.schedules?.set(

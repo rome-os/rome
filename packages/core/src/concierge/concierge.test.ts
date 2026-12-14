@@ -1829,6 +1829,35 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.listForAgent(false)).toEqual([]);
   });
 
+  it("chat_start keeps how the task is said aloud, and refuses one too long before starting anything", async () => {
+    const s = setup();
+    const started = await s.tool("chat_start", {
+      title: "Voice bug",
+      spokenName: "查语音第二句不念的事",
+      brief: "查一下语音第二句为什么不念",
+    });
+    expect(started.isError).not.toBe(true);
+    expect(await s.tasks.repo.get("task-1")).toMatchObject({
+      title: "Voice bug",
+      spokenName: "查语音第二句不念的事",
+    });
+
+    const refused = await s.tool("chat_start", {
+      title: "Hotels",
+      spokenName: "a".repeat(51),
+      brief: "Find a hotel",
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("spokenName is too long: 51 characters, at most 50");
+    expect(s.chats.startChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("chat_start leaves a task it gave no spoken name without one", async () => {
+    const s = setup();
+    await s.tool("chat_start", { title: "Build", brief: "Build it", spokenName: " " });
+    expect((await s.tasks.repo.get("task-1"))?.spokenName).toBeNull();
+  });
+
   it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
     const s = setup();
     // 49 letters and one emoji of several code points: 50 characters as a person counts them.
