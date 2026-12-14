@@ -110,8 +110,9 @@ export function checkNotionCall(input: NotionCallInput): NotionCallCheck {
 // Notion caps one text object at 2000 characters.
 const commentText = z.string().min(1).max(2000);
 // What the guardian approves as the page title or block text: compared with
-// Notion's current content before anything changes.
-const shownText = z.string().max(2000);
+// Notion's current content before anything changes. The 2000-character cap is
+// per text object, and a block joins up to 100 of them.
+const shownText = z.string().max(200_000);
 
 export const notionWriteSchema = z.discriminatedUnion("operation", [
   z

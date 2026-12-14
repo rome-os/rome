@@ -702,7 +702,7 @@ describe("Rome-managed Outlook routing", () => {
 
 describe("Rome-managed Notion routing", () => {
   const PAGE = "0123456789abcdef0123456789abcdef";
-  it("uses core without Composio and keeps only the version header's name", async () => {
+  it("uses core without Composio, keeps the version header's name and drops Content-Type", async () => {
     const managed = { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } };
     runAction.mockResolvedValueOnce(managed);
     expect(
@@ -711,7 +711,7 @@ describe("Rome-managed Notion routing", () => {
         path: `/v1/blocks/${PAGE}/children?page_size=50`,
         method: "GET",
         query: { start_cursor: "c1" },
-        headers: { "notion-version": "2022-06-28" },
+        headers: { "notion-version": "2022-06-28", "Content-Type": "application/json" },
       }),
     ).toEqual(managed);
     expect(runAction).toHaveBeenCalledWith("core:notion_call", {
@@ -722,6 +722,18 @@ describe("Rome-managed Notion routing", () => {
       headers: { "Notion-Version": "2022-06-28" },
     });
     expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+
+  it("sends no headers when Content-Type was the only one", async () => {
+    runAction.mockResolvedValueOnce({ status: "ok", data: { status: 200, data: {} } });
+    await run({
+      toolkit: "notion",
+      path: "/v1/search",
+      method: "POST",
+      body: {},
+      headers: { "content-type": "application/json" },
+    });
+    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("headers");
   });
 
   it("does not switch to Composio on a broken grant or an approval-gated call", async () => {

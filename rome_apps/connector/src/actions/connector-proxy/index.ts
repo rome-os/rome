@@ -42,15 +42,17 @@ const GMAIL_TOOLKIT = "gmail";
 const NOTION_TOOLKIT = "notion";
 
 // The headers a Rome-managed Notion call may carry: only the API version, under
-// the name core expects whatever its case. Core refuses any other header.
+// the name core expects whatever its case. Content-Type is dropped, since core
+// always sends JSON; core refuses any other header.
 function notionHeaders(headers: Record<string, string> | undefined) {
   if (!headers) return undefined;
-  return Object.fromEntries(
-    Object.entries(headers).map(([name, value]) => [
+  const kept = Object.entries(headers)
+    .filter(([name]) => name.toLowerCase() !== "content-type")
+    .map(([name, value]) => [
       name.toLowerCase() === "notion-version" ? "Notion-Version" : name,
       value,
-    ]),
-  );
+    ]);
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }
 // Whether an Outlook call touches mail, the only part of Microsoft Graph Rome's
 // Outlook connection answers. It reads the built endpoint's decoded path, so spacing, a
@@ -268,13 +270,14 @@ export function createAction(
       if (toolkit.toLowerCase() === NOTION_TOOLKIT) {
         const url = new URL(endpoint);
         const merged = { ...Object.fromEntries(url.searchParams), ...query };
+        const notionCallHeaders = notionHeaders(headers);
         const managed = await deps.appContext.runAction("core:notion_call", {
           path: url.pathname,
           method,
           host: url.host,
           ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
           ...(body !== undefined ? { body } : {}),
-          ...(headers !== undefined ? { headers: notionHeaders(headers) } : {}),
+          ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),
         });
         if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
           return managed;

@@ -167,6 +167,35 @@ describe("Notion Actor", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("trashes a block whose text runs past one 2000-character text object", async () => {
+    const long = ["a".repeat(1500), "b".repeat(1500)];
+    const block = {
+      object: "block",
+      type: "paragraph",
+      paragraph: { rich_text: long.map((plain_text) => ({ plain_text })) },
+    };
+    const fetch = rs
+      .fn()
+      .mockResolvedValueOnce(Response.json(block))
+      .mockResolvedValueOnce(Response.json({ ...block, in_trash: true }));
+    rs.stubGlobal("fetch", fetch);
+    const trash = {
+      operation: "trash",
+      connectionId: "notion-1",
+      blockId: ID,
+      text: long.join(""),
+    };
+    await actor().invoke({ operation: "write", input: trash });
+    expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "DELETE"]);
+
+    // Past the most a block can hold, the change is refused before Notion is asked.
+    fetch.mockClear();
+    await expect(
+      actor().invoke({ operation: "write", input: { ...trash, text: "a".repeat(200_001) } }),
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("comments only on the page whose title matches, as plain text", async () => {
     const page = {
       object: "page",
