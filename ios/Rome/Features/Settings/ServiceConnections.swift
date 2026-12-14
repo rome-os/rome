@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The open Rome's connections, as `GET /api/connections` lists them: one
-/// entry per kind, its accounts inside (docs/design/connections-api.md). This
+/// entry per kind, its accounts inside (`packages/api-types/src/connection-kinds.ts`). This
 /// phone connects, reconnects and disconnects through the setups the
 /// instance answers. A setup that asks for a form, such as a bot token,
 /// is finished on the web.
@@ -22,6 +22,10 @@ final class ServiceConnectionsStore {
     /// What a disconnect left to say, by account id: why it failed, or that
     /// the platform may still hold the access.
     private(set) var notes: [String: String] = [:]
+    /// What a finished disconnect left to say, such as that the platform may
+    /// still hold the access, by the page key it was started from: the
+    /// account is gone from the list, so its page shows it apart.
+    private(set) var afterDisconnect: [String: String] = [:]
 
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
@@ -197,16 +201,17 @@ final class ServiceConnectionsStore {
     }
 
     /// Ends the account's connection, a Composio service's too.
-    func disconnect(_ account: ConnectionAccount) async {
+    func disconnect(_ account: ConnectionAccount, from pageKey: String) async {
         disconnecting.insert(account.id)
         notes[account.id] = nil
+        afterDisconnect[pageKey] = nil
         defer { disconnecting.remove(account.id) }
         do {
             let reply = try await backend.connectCall(method: "DELETE", apiPath: "/api/connections/\(Self.segment(account.id))", body: nil)
             if !reply.ok {
                 notes[account.id] = reply.body["message"]?.string ?? reply.body["error"]?.string ?? String(localized: "Could not disconnect")
             } else if let warning = reply.body["warning"]?.string, !warning.isEmpty {
-                notes[account.id] = warning
+                afterDisconnect[pageKey] = warning
             }
         } catch {
             notes[account.id] = String(localized: "Could not disconnect")
@@ -469,6 +474,7 @@ struct ServiceConnectionScreen: View {
                 let account = account(of: kind)
                 VStack(alignment: .leading, spacing: 26) {
                     header(kind, account)
+                    afterDisconnectNote
                     if let account {
                         accountActions(account)
                     } else if kind.accounts.count > 1 {
@@ -489,6 +495,11 @@ struct ServiceConnectionScreen: View {
                 .padding(.bottom, 32)
             } else if store.kinds == nil {
                 Spinner(size: 20, color: Palette.sub).frame(maxWidth: .infinity).padding(.top, 80)
+            } else {
+                // A retired kind leaves the list once its last account goes.
+                afterDisconnectNote
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
             }
         }
         .softTopScrollEdge()
@@ -507,10 +518,21 @@ struct ServiceConnectionScreen: View {
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             presenting: confirming
         ) { account in
-            Button("Disconnect", role: .destructive) { Task { await store.disconnect(account) } }
+            Button("Disconnect", role: .destructive) { Task { await store.disconnect(account, from: key) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Your Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.")
+        }
+    }
+
+    @ViewBuilder
+    private var afterDisconnectNote: some View {
+        if let note = store.afterDisconnect[key] {
+            Text(verbatim: note)
+                .romeFont(15)
+                .foregroundStyle(Palette.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
         }
     }
 

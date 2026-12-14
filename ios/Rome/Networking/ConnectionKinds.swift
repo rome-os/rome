@@ -2,7 +2,7 @@ import Foundation
 
 // `GET /api/connections` as the Connections screen reads it: one entry per
 // kind, with its accounts inside, and every rule already answered by the
-// instance (docs/design/connections-api.md). The app draws what it reads and
+// instance (`packages/api-types/src/connection-kinds.ts`). The app draws what it reads and
 // works out no state, name or offer of its own.
 
 /// One kind of connection, drawn as one row: "Telegram", "Gmail".
