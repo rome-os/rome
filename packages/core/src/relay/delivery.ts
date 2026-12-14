@@ -75,6 +75,8 @@ export class MailboxDelivery {
   private timer: ReturnType<typeof setInterval> | null = null;
   private passQueued = false;
   private stopped = false;
+  /** Aborted by stop(), which ends every attempt still waiting. */
+  private shutdown = new AbortController();
   /** Per mailbox, the seq `keep` last answered `full` for. Until that request
    *  is kept, every later one is `full` too, so the cursor never passes it. */
   private readonly fullAt = new Map<string, number>();
@@ -184,24 +186,20 @@ export class MailboxDelivery {
   start(): void {
     if (this.timer) return;
     this.stopped = false;
+    if (this.shutdown.signal.aborted) this.shutdown = new AbortController();
     this.timer = setInterval(() => void this.deliverDue(), TICK_MS);
     void this.deliverDue();
   }
 
-  /** Stops starting attempts, and waits for those in flight up to their
-   *  timeout. */
+  /** Starts no more attempts and ends those in flight: their receivers'
+   *  signals abort, and a request whose answer has not come stays stored as
+   *  it was, to be handed over again after the next start. */
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.allSettled([...this.held.values()]),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, ATTEMPT_TIMEOUT_MS);
-      }),
-    ]);
-    clearTimeout(timer);
+    this.shutdown.abort(new Error("the mailbox stopped"));
+    await Promise.allSettled([...this.held.values()]);
   }
 
   status(): OwnerStatus[] {
@@ -265,13 +263,16 @@ export class MailboxDelivery {
     if (!receiver) return this.drop(row, "no_receiver");
     let answer: Answer | "failed";
     try {
-      answer = await answerOf(receiver, row);
+      answer = await answerOf(receiver, row, this.shutdown.signal);
     } catch (error) {
+      if (this.stopped) return;
       answer = "failed";
       const message = error instanceof Error ? error.message : String(error);
       this.failures.set(row.owner, { requestId: row.id, error: message, at: this.now() });
       log.warn("mailbox receiver failed", { requestId: row.id, owner: row.owner, error: message });
     }
+    // An answer that comes after stop() is not acted on: the store may be gone.
+    if (this.stopped) return;
     if (answer === "taken") return store.remove(row.id);
     if (answer === "rejected") return this.drop(row, "rejected");
     const failures = row.failures + (answer === "failed" ? 1 : 0);
@@ -305,18 +306,29 @@ function decoded(segment: string): string | null {
 /** The receiver's answer. Its signal aborts after ATTEMPT_TIMEOUT_MS, and the
  *  answer is awaited for up to HOLD_LIMIT_MS, so no later request of its path
  *  overtakes a receiver that is still finishing. */
-async function answerOf(receiver: Receiver, row: StoredMailboxRequest): Promise<Answer> {
+async function answerOf(
+  receiver: Receiver,
+  row: StoredMailboxRequest,
+  shutdown: AbortSignal,
+): Promise<Answer> {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort(new Error(`no answer within ${ATTEMPT_TIMEOUT_MS} ms`));
     log.warn("mailbox receiver passed its time and still holds its path", { requestId: row.id });
   }, ATTEMPT_TIMEOUT_MS);
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let onShutdown: (() => void) | undefined;
   const held = new Promise<never>((_, reject) => {
     holdTimer = setTimeout(
       () => reject(new Error(`no answer within ${HOLD_LIMIT_MS} ms`)),
       HOLD_LIMIT_MS,
     );
+    onShutdown = () => {
+      controller.abort(shutdown.reason);
+      reject(shutdown.reason);
+    };
+    if (shutdown.aborted) onShutdown();
+    else shutdown.addEventListener("abort", onShutdown, { once: true });
   });
   // Started inside a promise so a receiver that throws at once fails as well.
   const answer = Promise.resolve().then(() =>
@@ -338,5 +350,6 @@ async function answerOf(receiver: Receiver, row: StoredMailboxRequest): Promise<
   } finally {
     clearTimeout(timer);
     clearTimeout(holdTimer);
+    if (onShutdown) shutdown.removeEventListener("abort", onShutdown);
   }
 }
