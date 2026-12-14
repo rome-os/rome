@@ -180,57 +180,19 @@ export function connectionsRefreshInterval(
   };
 }
 
-/** One kind of connection, and the accounts Rome holds of it, as core
- *  answers it. The Connections list draws one tile per kind. */
-export interface Kind {
-  /** Such as `telegram`, `github_app`, `composio:gmail`. */
-  kind: string;
-  /** Such as "Telegram", "Discord (legacy)", "Gmail". */
-  name: string;
-  icon: { url: string | null; darkUrl?: string };
-  origin: "rome" | "composio";
-  /** The status of the account that most needs the guardian; null when the
-   *  kind has no account. */
-  status: Status | null;
-  /** How to connect a new account; null when none can be added. */
-  connect: Connect | null;
-  /** Other ways to the same accounts, shown under "Advanced": GitHub's
-   *  whole-account way under Rome's GitHub App. */
-  otherWays?: Kind[];
-  accounts: Account[];
-}
-
-export interface Account {
-  /** Such as `conn_…`, or `composio:gmail`. */
-  id: string;
-  name: string | null;
-  /** Such as "@rome_guardian_bot", or an email. */
-  handle: string | null;
-  status: Status;
-  /** How to give access again; only on a broken account. */
-  reconnect?: Connect;
-}
-
-/** One thing the guardian sets up for an account to work, such as
- *  installing Rome's GitHub App on a repository. */
-export interface Setting {
-  id: string;
-  params: Record<string, string>;
-  text: string;
-  url: string | null;
-}
-
-export type Status =
-  | { state: "working" }
-  | { state: "needs-setup"; settings: Setting[] }
-  | { state: "broken"; reason: "access-refused" | "account-unknown" };
-
-/** `start` is the URL to POST to start connecting; `unavailable` says why
- *  this host cannot. */
-export type Connect = { start: string } | { unavailable: string };
+/** `GET /api/connections` by kind, as core answers it; the Connections list
+ *  draws one tile per kind. */
+export type {
+  AccountEntry as Account,
+  ConnectStart as Connect,
+  ConnectionStatus as Status,
+  KindEntry as Kind,
+  NeededSetting as Setting,
+} from "@rome/api-types/connection-kinds";
+import type { KindEntry } from "@rome/api-types/connection-kinds";
 
 export interface ConnectionsView {
-  kinds: Kind[];
+  kinds: KindEntry[];
   connections: ApiConnection[];
 }
 

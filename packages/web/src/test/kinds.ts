@@ -4,6 +4,10 @@
 import type { Account, ApiConnection, Kind, Status } from "@/lib/connections-api";
 import { KIND_LABELS } from "@/test/kind-labels";
 
+/** Where core starts connecting a kind, or gives an account its access again. */
+export const startPath = (idOrKind: string) =>
+  `/api/connections/${encodeURIComponent(idOrKind)}/start`;
+
 /** A kind of Rome's own, connectable, with no account unless given. */
 export function kindOf(kind: string, overrides: Partial<Kind> = {}): Kind {
   const accounts = overrides.accounts ?? [];
@@ -13,7 +17,7 @@ export function kindOf(kind: string, overrides: Partial<Kind> = {}): Kind {
     icon: { url: null },
     origin: kind.startsWith("composio:") ? "composio" : "rome",
     status: accounts[0]?.status ?? null,
-    connect: { start: `/api/connections/kinds/${kind}/connect` },
+    connect: { start: startPath(kind) },
     ...overrides,
     accounts,
   };
@@ -109,9 +113,7 @@ export function kindsOf(
           name: display?.displayName ?? null,
           handle: display?.handle ?? display?.email ?? null,
           status,
-          ...(status.state === "broken"
-            ? { reconnect: { start: `/api/connections/${entry.id}/reconnect` } }
-            : {}),
+          ...(status.state === "broken" ? { reconnect: { start: startPath(entry.id!) } } : {}),
         };
       });
     const hint = ofKind.find((entry) => entry.connect)?.connect;
@@ -129,7 +131,7 @@ export function kindsOf(
         ? null
         : hint && !hint.available
           ? { unavailable: hint.unavailableReason ?? "Not available on this host." }
-          : { start: `/api/connections/kinds/${kind}/connect` },
+          : { start: startPath(kind) },
       ...(otherWays.length > 0 ? { otherWays } : {}),
       accounts,
     };

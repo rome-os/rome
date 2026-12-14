@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
 import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
-import { inCoreOrder, kindsOf } from "@/test/kinds";
+import { inCoreOrder, kindsOf, startPath } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -376,7 +376,7 @@ function composioKind(slug: string): Kind {
                 name,
                 handle: null,
                 status: { state: "broken", reason: "access-refused" },
-                reconnect: { start: `/api/connections/composio:${slug}/reconnect` },
+                reconnect: { start: startPath(`composio:${slug}`) },
               },
         ];
   return {
@@ -385,7 +385,7 @@ function composioKind(slug: string): Kind {
     icon: icon(`glyph:${entry?.glyph ?? slug}`),
     origin: "composio",
     status: accounts[0]?.status ?? null,
-    connect: { start: `/api/connections/kinds/composio:${slug}/connect` },
+    connect: { start: startPath(`composio:${slug}`) },
     accounts,
   };
 }
@@ -415,57 +415,66 @@ function connectedSetup(connectionId: string) {
   });
 }
 
+function connect(kind: string) {
+  if (kind.startsWith("composio:")) {
+    const slug = kind.slice("composio:".length);
+    composioAccounts.push({ id: `ca_${slug}`, toolkitSlug: slug, status: "ACTIVE" });
+    return connectedSetup(kind);
+  }
+  const template = connections.connections.find((entry) => entry.connectionKind === kind);
+  if (!template) return HttpResponse.json({ error: "Unknown kind." }, { status: 404 });
+  const grant = Object.keys(template.grants)[0] ?? "bot";
+  mockSetups += 1;
+  const account: ApiConnection = {
+    ...template,
+    id: `${kind}-new-${mockSetups}`,
+    state: "working",
+    grants: { [grant]: "authorized" },
+    display: {
+      [grant]: { displayName: "New account", handle: null, email: null, avatarUrl: null },
+    },
+    setups: {},
+    connect: null,
+    channel: `${kind}-new-${mockSetups}`,
+  };
+  // A kind's placeholder becomes its first account.
+  if (template.id === null) {
+    connections.connections.splice(connections.connections.indexOf(template), 1, account);
+  } else {
+    connections.connections.push(account);
+  }
+  return connectedSetup(account.id!);
+}
+
+function reconnect(id: string) {
+  if (id.startsWith("composio:")) {
+    const slug = id.slice("composio:".length);
+    for (const account of composioAccounts) {
+      if (account.toolkitSlug === slug) account.status = "ACTIVE";
+    }
+    return connectedSetup(id);
+  }
+  const connection = connections.connections.find((entry) => entry.id === id);
+  if (!connection) return HttpResponse.json({ error: "Unknown connection." }, { status: 404 });
+  connection.state = "working";
+  for (const grant of Object.keys(connection.grants)) connection.grants[grant] = "authorized";
+  return connectedSetup(id);
+}
+
 /** Connect, reconnect and disconnect, enough for the Connections page to
  *  move a tile between its lists. */
 export const connectionKindHandlers = [
   http.get("/api/connections", () =>
     HttpResponse.json({ kinds: connectionKinds(), connections: connections.connections }),
   ),
-  http.post("/api/connections/kinds/:kind/connect", ({ params }) => {
-    const kind = String(params.kind);
-    if (kind.startsWith("composio:")) {
-      const slug = kind.slice("composio:".length);
-      composioAccounts.push({ id: `ca_${slug}`, toolkitSlug: slug, status: "ACTIVE" });
-      return connectedSetup(kind);
-    }
-    const template = connections.connections.find((entry) => entry.connectionKind === kind);
-    if (!template) return HttpResponse.json({ error: "Unknown kind." }, { status: 404 });
-    const grant = Object.keys(template.grants)[0] ?? "bot";
-    mockSetups += 1;
-    const account: ApiConnection = {
-      ...template,
-      id: `${kind}-new-${mockSetups}`,
-      state: "working",
-      grants: { [grant]: "authorized" },
-      display: {
-        [grant]: { displayName: "New account", handle: null, email: null, avatarUrl: null },
-      },
-      setups: {},
-      connect: null,
-      channel: `${kind}-new-${mockSetups}`,
-    };
-    // A kind's placeholder becomes its first account.
-    if (template.id === null) {
-      connections.connections.splice(connections.connections.indexOf(template), 1, account);
-    } else {
-      connections.connections.push(account);
-    }
-    return connectedSetup(account.id!);
-  }),
-  http.post("/api/connections/:id/reconnect", ({ params }) => {
-    const id = String(params.id);
-    if (id.startsWith("composio:")) {
-      const slug = id.slice("composio:".length);
-      for (const account of composioAccounts) {
-        if (account.toolkitSlug === slug) account.status = "ACTIVE";
-      }
-      return connectedSetup(id);
-    }
-    const connection = connections.connections.find((entry) => entry.id === id);
-    if (!connection) return HttpResponse.json({ error: "Unknown connection." }, { status: 404 });
-    connection.state = "working";
-    for (const grant of Object.keys(connection.grants)) connection.grants[grant] = "authorized";
-    return connectedSetup(id);
+  // Core's one start route: an account's id gives its access again, a kind's
+  // name adds an account of it.
+  http.post("/api/connections/:idOrKind/start", ({ params }) => {
+    const idOrKind = String(params.idOrKind);
+    const isAccount = idOrKind.startsWith("composio:")
+      ? composioAccounts.some((account) => `composio:${account.toolkitSlug}` === idOrKind)
+      : connections.connections.some((entry) => entry.id === idOrKind);
+    return isAccount ? reconnect(idOrKind) : connect(idOrKind);
   }),
   http.delete("/api/connections/:id", ({ params }) => {
     const id = String(params.id);
