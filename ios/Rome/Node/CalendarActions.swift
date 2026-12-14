@@ -1,8 +1,8 @@
 import Foundation
 
 // The live operations of Calendar: reads of a window, free and busy, and the
-// writes the guardian asks for (create and edit an event). No delete. Times on the wire are ISO
-// 8601 with the phone's offset, as Health's are (`HealthDates`).
+// writes the guardian asks for (create, edit and delete an event). Times on
+// the wire are ISO 8601 with the phone's offset, as Health's are (`HealthDates`).
 
 struct CalendarActions: Sendable {
     let reader: CalendarReading
@@ -11,7 +11,7 @@ struct CalendarActions: Sendable {
     var calendar: @Sendable () -> Calendar = { Calendar.current }
 
     static let reads = ["calendar.events", "calendar.free_busy", "calendar.calendars"]
-    static let writes = ["calendar.create_event", "calendar.update_event"]
+    static let writes = ["calendar.create_event", "calendar.update_event", "calendar.delete_event"]
 
     /// The longest window a read takes.
     static let maxDays = 366
@@ -29,6 +29,7 @@ struct CalendarActions: Sendable {
             "calendar.calendars": "The \(name)'s calendars: id, title, account, writable, isDefault. No arguments.",
             "calendar.create_event": "Adds an event. \(writeRule) Args: title (required), start (required), end (default an hour after start), allDay, location, notes, url, calendar (a title or id from calendar.calendars; default the \(name)'s default calendar). Returns the event. Example: {\"title\":\"Dentist\",\"start\":\"2026-11-20T15:00\",\"end\":\"2026-11-20T16:00\"}",
             "calendar.update_event": "Changes an event. \(writeRule) Args: id (required, from calendar.events or the synced events), occurrence (required for a repeating event: the one to change), and what changes: title, start, end (a new start alone keeps the length), allDay, location, notes (an empty string clears it), future (true: this and later occurrences). Example: {\"id\":\"…\",\"start\":\"2026-11-20T16:00\"}",
+            "calendar.delete_event": "Deletes an event. \(writeRule) Args: id (required, from calendar.events or the synced events), occurrence (required for a repeating event: the one to delete), future (true: this and later occurrences; from the first occurrence, the whole series). Returns the event it deleted. Example: {\"id\":\"…\"}",
         ]
     }
 
@@ -47,6 +48,7 @@ struct CalendarActions: Sendable {
             case "calendar.calendars": return try await lists(args)
             case "calendar.create_event": return try await createEvent(args)
             case "calendar.update_event": return try await updateEvent(args)
+            case "calendar.delete_event": return try await deleteEvent(args)
             default: return .failed(code: "unsupported_action", message: "This \(device.name) does not support this action.")
             }
         } catch let failure as ActionFailure {
@@ -69,7 +71,7 @@ struct CalendarActions: Sendable {
         case .unknownList(let name):
             return .failed(code: "invalid_args", message: name == "default" ? "The \(device.name) has no default calendar. Name one from calendar.calendars." : "No calendar is named \"\(name)\". Use a title or id from calendar.calendars.")
         case .needsOccurrence(let id):
-            return .failed(code: "invalid_args", message: "\"\(id)\" repeats. Pass the occurrence you mean, from calendar.events, and future: true to change the series from it on.")
+            return .failed(code: "invalid_args", message: "\"\(id)\" repeats. Pass the occurrence you mean, from calendar.events, and future: true for the series from it on.")
         case .failed(let reason):
             return .failed(code: "calendar_failed", message: "The calendar refused the change: \(reason)")
         }
@@ -166,6 +168,16 @@ struct CalendarActions: Sendable {
         if let start = changes.start, let end = changes.end, start >= end { throw ActionFailure.invalid("start must be before end.") }
         guard changes != EventChanges(future: changes.future) else { throw ActionFailure.invalid("Send at least one field to change.") }
         let event = try await reader.updateEvent(id: id, occurrence: occurrence, changes: changes)
+        return .ok(.object(["event": Self.json(event, calendar)]), count: 1)
+    }
+
+    private func deleteEvent(_ args: JSONValue?) async throws -> NodeActionResult {
+        let fields = try object(args, allowed: ["id", "occurrence", "future"])
+        let calendar = HealthDates.wire(self.calendar())
+        guard let id = try string(fields["id"], "id") else { throw ActionFailure.invalid("id is required.") }
+        let occurrence = try string(fields["occurrence"], "occurrence").map { try date($0, "occurrence", endOfDay: false, calendar: calendar) }
+        let future = try flag(fields["future"], "future") ?? false
+        let event = try await reader.deleteEvent(id: id, occurrence: occurrence, future: future)
         return .ok(.object(["event": Self.json(event, calendar)]), count: 1)
     }
 

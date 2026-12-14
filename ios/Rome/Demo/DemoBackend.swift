@@ -2236,7 +2236,7 @@ final class DemoBackend: RomeBackend {
             parts([.object(["type": .string("interaction_result"), "toolUseId": .string("dc-health"), "output": .object(["kind": .string("apple_health"), "status": .string("connected")])])], at: at(9, 3), session: "topic-health", role: "user"),
             agent(demoText("这周平均每晚睡 6 小时 48 分，周三最少，只有 5 小时 10 分。", "You averaged 6 hr 48 min a night this week. Wednesday was the shortest, at only 5 hr 10 min."), at: at(9, 4), session: "topic-health"),
             user("h2", demoText("明天下午有空吗？", "Am I free tomorrow afternoon?"), at: at(9, 20), session: "topic-health"),
-            parts([deviceCard("dc-calendar", kind: "apple_calendar", label: "Calendar", title: String(localized: "Calendar"), summary: String(localized: "Your Rome reads your calendars, and adds or changes events when you ask."), icon: "calendar")], at: at(9, 21), session: "topic-health"),
+            parts([deviceCard("dc-calendar", kind: "apple_calendar", label: "Calendar", title: String(localized: "Calendar"), summary: String(localized: "Your Rome reads your calendars, and adds, changes or deletes events when you ask."), icon: "calendar")], at: at(9, 21), session: "topic-health"),
         ]
         messages["topic-mail-setup"] = [
             user("ms1", demoText("摘要按什么来整理？", "How should the digest be put together?"), at: at(10, 1), session: "topic-mail-setup"),

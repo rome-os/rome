@@ -1815,6 +1815,16 @@
         }
       }
     },
+    "Deleted an event" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除了事件"
+          }
+        }
+      }
+    },
     "Channel" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8611,12 +8621,12 @@
         }
       }
     },
-    "Your Rome reads your calendars, and adds or changes events when you ask." : {
+    "Your Rome reads your calendars, and adds, changes or deletes events when you ask." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Rome 会读取你的日历，并在你要求时添加或修改事件。"
+            "value" : "你的 Rome 会读取你的日历，并在你要求时添加、修改或删除事件。"
           }
         }
       }
