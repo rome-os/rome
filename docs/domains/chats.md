@@ -199,7 +199,7 @@ The one Concierge chat each owner always has.
 
 A Concierge chat its owner starts for one topic, such as the calendar or a project. It stands beside the main chat, not under it.
 
-- A topic chat starts when its owner **starts** one, from the dashboard or by asking the Concierge. The Concierge never starts one on its own. It starts on the model the main chat uses.
+- A topic chat starts when its owner **starts** one, from the dashboard or by asking the Concierge. The Concierge never starts one on its own. It starts on the default provider's strong model, as Rome's choice, whatever the main chat runs.
 - One started from the dashboard opens blank, like a new chat, and exists from its first message, which names it. One the Concierge starts with a name keeps it, and the main chat's name never changes on its own.
 - Its owner can change its **settings**, its name, its [working folders](#working-folder) and its [instructions](#chat-instructions), and **pin**, **unpin**, **archive**, **unarchive** and **delete** it. Archiving or deleting it moves its follows to its owner's main chat, and its tasks report there while it is archived or gone. The Concierge says so there. When it has follows or open tasks, the archive and delete dialogs list them and ask what happens to them: they move to the main chat, which is the default, or the follows end and the tasks stop with the chat. Stopped this way, nothing moves and the main chat gets no notice. With none, it is archived without a dialog.
 - An archived topic chat's settings cannot be changed, its name included. Its owner changes them once it is unarchived.
