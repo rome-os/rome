@@ -10,6 +10,7 @@ import { agentToolsOf, toolError } from "../apps/actions/agent-tool.js";
 import { disconnectConnection } from "./disconnect.js";
 import type { GithubAppInstall } from "./github-app/install.js";
 import type { ConnectionRegistry } from "./registry.js";
+import type { SetupManager } from "./setup/manager.js";
 import type { CapabilityStatus, ConnectionState } from "./types.js";
 
 /** A connection as `GET /api/connections` lists it, in the fields the agent
@@ -36,6 +37,8 @@ export interface ConnectionToolDeps {
   /** The connections, as `GET /api/connections` lists them. */
   connections: () => Promise<ListedConnection[]>;
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect">;
+  /** The setups, so a disconnect cancels one still running on the connection. */
+  setups?: Pick<SetupManager, "cancelActive">;
 }
 
 const agentTool = agentToolsOf<ConnectionToolDeps>();
@@ -79,7 +82,7 @@ export const disconnectService = agentTool({
   run: async (input, { deps }) => {
     const id = input.connectionId.trim();
     if (!id) return toolError(notFound(id));
-    const outcome = await disconnectConnection(deps.registry, id);
+    const outcome = await disconnectConnection(deps.registry, deps.setups, id);
     if (outcome.status === "not-found") return toolError(notFound(id));
     const { connection, warning } = outcome;
     return {

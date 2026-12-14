@@ -527,7 +527,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (!isSameOriginMutationRequest(c.req.raw)) {
       return c.json({ error: "Cross-site requests are not allowed." }, 403);
     }
-    const outcome = await disconnectConnection(requireConnectionRegistry(deps), c.req.param("id"));
+    const outcome = await disconnectConnection(
+      requireConnectionRegistry(deps),
+      deps.setupManager,
+      c.req.param("id"),
+    );
     if (outcome.status === "not-found") return c.json({ error: "Unknown connection." }, 404);
     return c.json({ ok: true, ...(outcome.warning ? { warning: outcome.warning } : {}) });
   });

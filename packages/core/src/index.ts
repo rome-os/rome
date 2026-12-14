@@ -2026,6 +2026,7 @@ async function main() {
           githubAppInstall: readGithubAppInstall,
         }),
       registry: connectionRegistry,
+      setups: setupManager,
     },
     // The copy of this instance's telemetry that every Rome process writes.
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
