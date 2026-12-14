@@ -1122,6 +1122,18 @@ describe("plainSnippet", () => {
     expect(plainSnippet("the plan is **almost…")).toBe("the plan is almost…");
   });
 
+  it("takes out bold set right against Chinese, Japanese or Korean text", () => {
+    expect(plainSnippet("中文**粗体**中文")).toBe("中文粗体中文");
+    expect(plainSnippet("这是**重要**的。")).toBe("这是重要的。");
+    expect(plainSnippet("日本語の**太字**です")).toBe("日本語の太字です");
+    expect(plainSnippet("한국어**굵게**입니다")).toBe("한국어굵게입니다");
+    expect(plainSnippet("中文*斜体*中文")).toBe("中文斜体中文");
+  });
+
+  it("takes out a pair of marks whole or leaves it whole", () => {
+    expect(plainSnippet("word**bold**")).toBe("word**bold**");
+  });
+
   it("keeps marks that are not formatting, and inline code as written", () => {
     expect(plainSnippet("call read_chat_messages now")).toBe("call read_chat_messages now");
     expect(plainSnippet("2 * 3 = 6")).toBe("2 * 3 = 6");
