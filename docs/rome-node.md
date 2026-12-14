@@ -1176,28 +1176,32 @@ browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
-3. List the windows and bind the one you need. Use the window ID from the list and the session ID from the bind reply.
-4. Observe the window. Use the latest tree's integer element numbers in the next act.
-5. Unbind the session when done. A session also ends after three minutes idle.
+3. Choose an eligible window by ID. If `sessionScopes` includes `app`, pass `scope: "app"` to reserve that running instance.
+4. Use the returned session ID and name the target window on each read and act. Use element numbers from the latest tree. Read again when you switch windows or the numbers expire after 15 seconds.
+5. Unbind when done. The session also ends after three minutes idle, app exit or helper shutdown.
 
-For example, if the chosen window is 9, bind returns session `s1`, and the tree lists button 3:
+For example, a click in window 9 reports a new document in window 12. Read the document, then return to window 9 with the same session.
 
 ```sh
 rome-node device run <id> computer.windows
-rome-node device run <id> computer.bind --args '{"window":9}'
-rome-node device run <id> computer.observe --args '{"session":"s1"}'
-rome-node device run <id> computer.act --args '{"session":"s1","steps":[{"type":"click","element":3},{"type":"key_press","key":"cmd+s"}],"observe":true}'
-rome-node device run <id> computer.observe --args '{"session":"s1","screenshot":true}' --output window.png
+rome-node device run <id> computer.bind --args '{"window":9,"scope":"app"}'
+rome-node device run <id> computer.act --args '{"session":"s1","window":9,"steps":[{"type":"click","element":3}]}'
+rome-node device run <id> computer.observe --args '{"session":"s1","window":12,"screenshot":true}' --output window.png
+rome-node device run <id> computer.observe --args '{"session":"s1","window":9}'
 rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 ```
 
 | Operation | Arguments and reply |
 | --- | --- |
 | `computer.windows` | An optional `application` filters the list. |
-| `computer.bind` | `{window}` returns the session ID and window. Binding a window that has a session returns that session, even at the [host or Mac session limit](design/computer-use.md#constraints). |
-| `computer.observe` | `{session, element?, screenshot?}` returns one line of text per element. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
-| `computer.act` | `{session, steps, observe?}` runs 1–32 steps in order. Set `observe` to `true` or `{element?, screenshot?}` for a final observation. Its `settled` flag tells whether the window settled before the settle limit (up to five seconds, shortened to leave time for the observation). |
-| `computer.unbind` | `{session}` releases the window and returns `released: true`. |
+| `computer.bind` | `{window, scope: "app"}` returns the session, window and initial state. A second bind through any window of that instance gives `app_in_use`. |
+| `computer.observe` | `{session, window, element?, screenshot?}` refreshes state. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
+| `computer.act` | `{session, window, steps, observe?}` runs 1–32 steps and returns state. Pass `observe: {element?, screenshot?}` to customize the read. The `settled` flag tells whether the window settled within the wait limit of up to five seconds. |
+| `computer.unbind` | `{session}` releases the reservation and returns `released: true`. |
+
+App state includes the target tree and a bounded `windows` list with IDs, titles and focus when known. To find late arrivals, read the same window again. When it closes, choose another window from the list or run `computer.windows` to find a reopened document.
+
+For the legacy window contract, omit `scope` at bind and omit `window` on observe and act. Bind returns only the session and window. Repeating a legacy bind returns the same session. Act reads state only when you pass `observe`.
 
 Each step has a `type` and the fields for that type.
 

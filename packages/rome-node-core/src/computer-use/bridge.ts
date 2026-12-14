@@ -29,7 +29,7 @@ export interface RequestOptions {
   budgetMs?: number;
 }
 
-type ObserveOptions = RequestOptions & Observation;
+type ObserveOptions = RequestOptions & Observation & { window?: number };
 
 type ObserveResult = Omit<Results["observe"], "screenshot"> & {
   screenshot?: ScreenshotDescriptor & { png: Buffer };
@@ -211,10 +211,22 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async bind(window: number, options?: RequestOptions): Promise<Results["bind"]> {
-    const { result } = await this.#request("bind", { window }, options, (bound) => {
-      if (bound.window.window !== window) throw new ComputerUseError("invalid_frame");
-    });
+  async bind(
+    window: number,
+    options?: RequestOptions & { scope?: "app" },
+  ): Promise<Results["bind"]> {
+    const { result } = await this.#request(
+      "bind",
+      { window, scope: options?.scope },
+      options,
+      (bound) => {
+        if (
+          bound.window.window !== window ||
+          (bound.windows !== undefined) !== (options?.scope === "app")
+        )
+          throw new ComputerUseError("invalid_frame");
+      },
+    );
     return result;
   }
 
@@ -226,14 +238,15 @@ export class ComputerUseBridge {
   }
 
   async observe(binding: string, options?: ObserveOptions): Promise<ObserveResult> {
-    const { element, screenshot } = options ?? {};
+    const { window, element, screenshot } = options ?? {};
     const { result, binary } = await this.#request(
       "observe",
-      { binding, element, screenshot },
+      { binding, window, element, screenshot },
       options,
       (observed) => {
         if (
           observed.binding !== binding ||
+          (observed.windows !== undefined) !== (window !== undefined) ||
           (element !== undefined && !observed.tree.startsWith(`${element} `)) ||
           Boolean(observed.screenshot) !== (screenshot === true)
         ) {
@@ -257,6 +270,7 @@ export class ComputerUseBridge {
       const observe = params.observe;
       if (
         acted.binding !== params.binding ||
+        (acted.windows !== undefined) !== (params.window !== undefined) ||
         acted.completedSteps !== params.steps.length ||
         Boolean(acted.tree) !== Boolean(observe) ||
         Boolean(acted.screenshot) !==

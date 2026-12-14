@@ -32,6 +32,7 @@ const wireErrorCodes = [
   "window_unavailable",
   "window_already_bound",
   "window_in_use",
+  "app_in_use",
   "window_coordinate_out_of_bounds",
   "window_focus_unavailable",
   "window_occluded",
@@ -113,7 +114,12 @@ export type Step =
       | { element: number }
     ));
 export type Observation = { element?: number; screenshot?: boolean };
-export type ActParams = { binding: string; steps: Step[]; observe?: true | Observation };
+export type ActParams = {
+  binding: string;
+  window?: number;
+  steps: Step[];
+  observe?: true | Observation;
+};
 
 type Locale = "en" | "ja" | "zh-Hans" | "zh-Hant";
 
@@ -161,10 +167,15 @@ export interface RequestParams {
   access_status: { afterRevision: number } | undefined;
   recheck_access: undefined;
   windows: { application?: string } | undefined;
-  bind: { window: number };
+  bind: { window: number; scope?: "app" };
   unbind: { binding: string };
-  observe: { binding: string; element?: number; screenshot?: boolean };
+  observe: { binding: string; window?: number; element?: number; screenshot?: boolean };
   act: ActParams;
+}
+
+type AppWindow = Pick<WindowRecord, "window" | "title" | "focused">;
+interface AppState {
+  windows?: AppWindow[];
 }
 
 export interface Results {
@@ -172,17 +183,18 @@ export interface Results {
   access_status: HelperAccess;
   recheck_access: HelperAccess;
   windows: {
+    appBindings?: string[];
     windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
   };
-  bind: { binding: string; window: WindowRecord };
+  bind: AppState & { binding: string; window: WindowRecord; tree?: string; truncated?: boolean };
   unbind: { binding: string; released: true };
-  observe: {
+  observe: AppState & {
     binding: string;
     tree: string;
     truncated: boolean;
     screenshot?: ScreenshotDescriptor;
   };
-  act: {
+  act: AppState & {
     binding: string;
     dispatched: true;
     completedSteps: number;
@@ -359,7 +371,8 @@ function isObservation(value: unknown): boolean {
 function isAct(value: unknown): boolean {
   return (
     isObject(value) &&
-    hasOnlyKeys(value, "binding", "steps", "observe") &&
+    hasOnlyKeys(value, "binding", "window", "steps", "observe") &&
+    (value.window === undefined || isWindowId(value.window)) &&
     Array.isArray(value.steps) &&
     value.steps.length > 0 &&
     value.steps.length <= 32 &&
@@ -428,6 +441,21 @@ function isHelperAccess(result: unknown): result is HelperAccess {
   );
 }
 
+function isAppWindows(windows: unknown): boolean {
+  return (
+    Array.isArray(windows) &&
+    windows.length <= 64 &&
+    windows.every(
+      (w) =>
+        isObject(w) &&
+        hasOnlyKeys(w, "window", "title", "focused") &&
+        isWindowId(w.window) &&
+        isString(w.title) &&
+        (w.focused === undefined || w.focused === true),
+    )
+  );
+}
+
 const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
   hello: (result) =>
     hasOnlyKeys(result, "instance", "helperPid", "locale", "access", "sessionApi") &&
@@ -438,7 +466,8 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
     (result.access === undefined || isHelperAccess(result.access)),
   access_status: isHelperAccess,
   recheck_access: isHelperAccess,
-  windows: ({ windows }) =>
+  windows: ({ windows, appBindings }) =>
+    (appBindings === undefined || (Array.isArray(appBindings) && appBindings.every(isUuid))) &&
     Array.isArray(windows) &&
     windows.every(
       (w) =>
@@ -449,14 +478,21 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
           : (w.ownership === undefined || w.ownership === "free" || w.ownership === "other") &&
             w.binding === undefined),
     ),
-  bind: ({ binding, window }) => isUuid(binding) && isWindow(window),
+  bind: ({ binding, window, windows, tree, truncated }) =>
+    isUuid(binding) &&
+    isWindow(window) &&
+    (windows === undefined
+      ? tree === undefined && truncated === undefined
+      : isAppWindows(windows) && isTree(tree) && typeof truncated === "boolean"),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
-  observe: ({ binding, tree, truncated, screenshot }) =>
+  observe: ({ binding, tree, truncated, screenshot, windows }) =>
+    (windows === undefined || isAppWindows(windows)) &&
     isUuid(binding) &&
     isTree(tree) &&
     typeof truncated === "boolean" &&
     (screenshot === undefined || isScreenshot(screenshot)),
-  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot }) =>
+  act: ({ binding, dispatched, completedSteps, tree, truncated, settled, screenshot, windows }) =>
+    (windows === undefined || isAppWindows(windows)) &&
     isUuid(binding) &&
     dispatched === true &&
     isPositiveInteger(completedSteps, 32) &&
@@ -473,7 +509,8 @@ const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
   unbind: (params) => isObject(params) && hasOnlyKeys(params, "binding"),
   observe: (params) =>
     isObject(params) &&
-    hasOnlyKeys(params, "binding", "element", "screenshot") &&
+    hasOnlyKeys(params, "binding", "window", "element", "screenshot") &&
+    (params.window === undefined || isWindowId(params.window)) &&
     (params.element === undefined || isPositiveInteger(params.element)) &&
     (params.screenshot === undefined || typeof params.screenshot === "boolean"),
   act: isAct,
@@ -507,7 +544,11 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     (isObject(params) &&
       hasOnlyKeys(params, "application") &&
       (params.application === undefined || isString(params.application))),
-  bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
+  bind: (params) =>
+    isObject(params) &&
+    hasOnlyKeys(params, "window", "scope") &&
+    (params.scope === undefined || params.scope === "app") &&
+    isWindowId(params.window),
   unbind: (p) => isObject(p) && isUuid(p.binding) && windowShapes.unbind(p),
   observe: (p) => isObject(p) && isUuid(p.binding) && windowShapes.observe(p),
   act: (p) => isObject(p) && isUuid(p.binding) && windowShapes.act(p),
