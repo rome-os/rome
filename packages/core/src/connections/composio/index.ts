@@ -98,26 +98,53 @@ export class ComposioSignedOutError extends Error {
   }
 }
 
+/** The Composio project a personal key (`uak_`) addresses. */
+export interface ComposioProject {
+  orgId: string;
+  projectId: string;
+}
+
+/** The Rome setting that holds the project the Connector app pinned. */
+export const COMPOSIO_PROJECT_SETTING = "composioProject";
+
+/** The pinned project in Rome's settings, or null when none is pinned. */
+export async function readComposioProject(settings: {
+  get(key: string): Promise<unknown>;
+}): Promise<ComposioProject | null> {
+  const value = (await settings.get(COMPOSIO_PROJECT_SETTING)) as Partial<ComposioProject> | null;
+  return value && typeof value.orgId === "string" && typeof value.projectId === "string"
+    ? { orgId: value.orgId, projectId: value.projectId }
+    : null;
+}
+
 export class ComposioConnections {
   constructor(
     private readonly deps: {
       /** The key the Composio CLI saved, or null when signed out. */
       apiKey(): Promise<string | null>;
-      api(apiKey: string): ComposioApi;
+      /** The project the Connector app pinned, so both list the same
+       *  services. Null until it pins one; a personal key then addresses
+       *  Composio's default project, as the Connector does at its first pin. */
+      project(): Promise<ComposioProject | null>;
+      api(apiKey: string, project: ComposioProject | null): ComposioApi;
     },
   ) {}
+
+  private async apiFor(key: string): Promise<ComposioApi> {
+    return this.deps.api(key, await this.deps.project());
+  }
 
   private async api(): Promise<ComposioApi> {
     const key = await this.deps.apiKey();
     if (!key) throw new ComposioSignedOutError();
-    return this.deps.api(key);
+    return this.apiFor(key);
   }
 
   /** Rome's accounts of the offered services. */
   async accounts(): Promise<ComposioAccounts> {
     const key = await this.deps.apiKey();
     if (!key) return { signedIn: false };
-    const rows = await this.deps.api(key).listAccounts(ROME_USER_ID);
+    const rows = await (await this.apiFor(key)).listAccounts(ROME_USER_ID);
     const offered = new Set(COMPOSIO_SERVICES.map((service) => service.toolkit));
     return {
       signedIn: true,

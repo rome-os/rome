@@ -2,7 +2,7 @@
 // from the Connector app's `ComposioClient`, which keeps its own copy.
 
 import { Composio } from "@composio/client";
-import type { ComposioApi } from "./index.js";
+import type { ComposioApi, ComposioProject } from "./index.js";
 import {
   AliasConflictError,
   isAliasConflict,
@@ -17,20 +17,23 @@ const BASE_URL = "https://backend.composio.dev";
  * A key the CLI saves for a person (`uak_`) goes on its own header; a
  * project's key (`ak_`) on `x-api-key`. Each is refused on the other's.
  *
- * A person's key reaches every project of their Composio account, and with no
- * project named, Composio's default one. The Connector app may have pinned
- * another project in its own settings, which core cannot read, so this
- * addresses the default project.
+ * A person's key reaches every project of their Composio account, so it names
+ * the project the Connector app pinned; with none named, Composio uses its
+ * default one. A project's key reaches only its own project.
  */
-function authHeaderFor(apiKey: string): Record<string, string> {
-  return apiKey.startsWith("uak_") ? { "x-user-api-key": apiKey } : { "x-api-key": apiKey };
+function headersFor(apiKey: string, project: ComposioProject | null): Record<string, string> {
+  if (!apiKey.startsWith("uak_")) return { "x-api-key": apiKey };
+  return {
+    "x-user-api-key": apiKey,
+    ...(project ? { "x-org-id": project.orgId, "x-project-id": project.projectId } : {}),
+  };
 }
 
-export function composioRestApi(apiKey: string): ComposioApi {
+export function composioRestApi(apiKey: string, project: ComposioProject | null): ComposioApi {
   const rest = new Composio({
     apiKey: null,
     baseURL: BASE_URL,
-    defaultHeaders: authHeaderFor(apiKey),
+    defaultHeaders: headersFor(apiKey, project),
   });
   /** Two connects of one service at once share one lookup, so they make one
    *  sign-in setup. Kept per key, so a lookup never answers for another key. */

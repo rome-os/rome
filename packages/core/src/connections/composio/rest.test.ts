@@ -21,9 +21,27 @@ describe("composioRestApi", () => {
       });
     });
 
-    const api = composioRestApi("ak_test");
+    const api = composioRestApi("ak_test", null);
     const found = await api.listByToolkit("rome-guardian", "notion");
 
     expect(found.map((entry) => entry.id)).toEqual(["ca_1", "ca_2"]);
+  });
+
+  it("names the pinned project for a personal key", async () => {
+    const headers: Headers[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      headers.push(new Headers(input instanceof Request ? input.headers : init?.headers));
+      return new Response(JSON.stringify({ items: [], next_cursor: null }), {
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    await composioRestApi("uak_test", { orgId: "ok_org", projectId: "pr_pinned" }).listAccounts(
+      "rome-guardian",
+    );
+
+    expect(headers[0]?.get("x-user-api-key")).toBe("uak_test");
+    expect(headers[0]?.get("x-project-id")).toBe("pr_pinned");
+    expect(headers[0]?.get("x-org-id")).toBe("ok_org");
   });
 });

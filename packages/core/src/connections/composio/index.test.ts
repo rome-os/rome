@@ -3,8 +3,10 @@ import {
   COMPOSIO_SERVICES,
   type ComposioApi,
   ComposioConnections,
+  type ComposioProject,
   ComposioSignedOutError,
   composioServiceOf,
+  readComposioProject,
 } from "./index.js";
 import { type AccountRow, ROME_MANAGED_ALIAS, ROME_USER_ID } from "./managed-accounts.js";
 
@@ -31,15 +33,18 @@ function fakeComposio(accounts: (AccountRow & { userId?: string })[] = []) {
     },
     ensureAuthConfig: async () => "ac_1",
   };
-  const connections = (key: string | null = "uak_test") =>
+  const projects: (ComposioProject | null)[] = [];
+  const connections = (key: string | null = "uak_test", project: ComposioProject | null = null) =>
     new ComposioConnections({
       apiKey: async () => key,
-      api: (apiKey) => {
+      project: async () => project,
+      api: (apiKey, addressed) => {
         keys.push(apiKey);
+        projects.push(addressed);
         return api;
       },
     });
-  return { connections, rows, links, keys };
+  return { connections, rows, links, keys, projects };
 }
 
 const managed = (id: string, toolkit: string, status = "ACTIVE") => ({
@@ -114,5 +119,23 @@ describe("ComposioConnections", () => {
     expect(await connections().disconnect(notion)).toEqual({ deleted: 1 });
     expect(rows).toEqual([]);
     await expect(connections(null).disconnect(notion)).rejects.toThrow(ComposioSignedOutError);
+  });
+});
+
+describe("the Composio project", () => {
+  it("addresses the project the Connector pinned", async () => {
+    const { connections, projects } = fakeComposio();
+    const pinned = { orgId: "ok_org", projectId: "pr_pinned" };
+    await connections("uak_test", pinned).accounts();
+    expect(projects).toEqual([pinned]);
+  });
+
+  it("reads the pin from Rome's settings, and none from a value that is not one", async () => {
+    const settings = (value: unknown) => ({ get: async () => value });
+    await expect(
+      readComposioProject(settings({ orgId: "ok_org", projectId: "pr_1", projectName: "One" })),
+    ).resolves.toEqual({ orgId: "ok_org", projectId: "pr_1" });
+    await expect(readComposioProject(settings(null))).resolves.toBeNull();
+    await expect(readComposioProject(settings({ projectId: "pr_1" }))).resolves.toBeNull();
   });
 });
