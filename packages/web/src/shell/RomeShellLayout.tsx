@@ -486,7 +486,7 @@ export function RomeShellLayout() {
         </RailLabelsContext.Provider>
       </ScrollArea>
       <div className={`shrink-0 ${railNames ? "px-3" : "px-5"}`}>
-        <Separator className="bg-border-strong dark:bg-border/50" />
+        <Separator className="bg-border" />
       </div>
       <div
         className={`flex shrink-0 py-3 ${railNames ? "items-center justify-between px-2" : "flex-col items-center gap-2"}`}
@@ -592,11 +592,9 @@ export function RomeShellLayout() {
     // page (C) scrolls inside B, so that edge never scrolls away. The corner is
     // rounded, and B clips what it holds to it.
     //
-    // The shell's lines take `border-strong` in light mode and `border` at
-    // half strength in dark mode. On the near-black dark canvas
-    // `border-strong` stands out at about 2.2:1; the half-strength line sits
-    // at about 1.2:1, as faint as Discord's dividers and as light mode's
-    // `border-strong` already is.
+    // The shell's lines take `border`, not `border-strong`, so they read as
+    // faint seams the way Discord's dividers do. On the dark canvas that is
+    // about 1.6:1 instead of 2.2:1.
     const contentLeft = hideSidebar ? "0px" : `calc(${sidebarWidth} + 1px)`;
     return (
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
@@ -622,10 +620,10 @@ export function RomeShellLayout() {
         <div className="flex min-h-0 flex-1">
           {hideSidebar ? null : <aside className="flex min-h-0 shrink-0">{rail}</aside>}
           <div
-            className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border-strong dark:border-border/50 ${hideSidebar ? "" : "rounded-tl-12 border-l"}`}
+            className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border ${hideSidebar ? "" : "rounded-tl-12 border-l"}`}
           >
             {showChats ? (
-              <div className="flex w-64 min-w-0 shrink-0 flex-col border-r border-border-strong dark:border-border/50">
+              <div className="flex w-64 min-w-0 shrink-0 flex-col border-r border-border">
                 {chatList}
               </div>
             ) : null}
@@ -635,7 +633,7 @@ export function RomeShellLayout() {
               <div
                 ref={peekRef}
                 data-chat-peek
-                className="absolute inset-y-0 left-0 z-30 flex w-64 min-w-0 flex-col border-r border-border-strong bg-background shadow-10 dark:border-border/50"
+                className="absolute inset-y-0 left-0 z-30 flex w-64 min-w-0 flex-col border-r border-border bg-background shadow-10"
               >
                 {peekList}
               </div>
@@ -680,7 +678,7 @@ export function RomeShellLayout() {
         {!hideSidebar ? (
           <aside
             ref={sidebarRef}
-            className={`fixed inset-y-0 left-0 z-40 flex shrink-0 bg-background after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border-strong dark:after:bg-border/50 pb-safe pt-safe transition-[translate] duration-200 ease-out motion-reduce:transition-none md:sticky md:top-0 md:h-[var(--rome-viewport-height)] md:translate-x-0 md:pb-0 md:pt-0 ${
+            className={`fixed inset-y-0 left-0 z-40 flex shrink-0 bg-background after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-border pb-safe pt-safe transition-[translate] duration-200 ease-out motion-reduce:transition-none md:sticky md:top-0 md:h-[var(--rome-viewport-height)] md:translate-x-0 md:pb-0 md:pt-0 ${
               sidebarOpen ? "translate-x-0" : "-translate-x-full"
             }`}
           >
@@ -692,9 +690,7 @@ export function RomeShellLayout() {
                 centered tile by half of it as the list opens and closes. */}
             {rail}
             {showChats ? (
-              <div className="flex w-64 min-w-0 flex-col border-l border-border-strong dark:border-border/50">
-                {chatList}
-              </div>
+              <div className="flex w-64 min-w-0 flex-col border-l border-border">{chatList}</div>
             ) : null}
             {/* The collapsed chat list, shown over the page rather than beside
                 it, so a glance does not reflow the chat. */}
@@ -702,7 +698,7 @@ export function RomeShellLayout() {
               <div
                 ref={peekRef}
                 data-chat-peek
-                className="absolute inset-y-0 flex w-64 min-w-0 flex-col border-x border-border-strong bg-background shadow-10 dark:border-border/50"
+                className="absolute inset-y-0 flex w-64 min-w-0 flex-col border-x border-border bg-background shadow-10"
                 style={{ left: `${railRem}rem` }}
               >
                 {peekList}
@@ -753,7 +749,7 @@ export function RomeShellLayout() {
           ) : !hideSidebar ? (
             <header
               data-mobile-header
-              className="sticky top-0 z-10 flex h-[var(--rome-mobile-header-height)] shrink-0 flex-col border-b border-border-strong bg-background px-2 pt-safe dark:border-border/50 md:hidden"
+              className="sticky top-0 z-10 flex h-[var(--rome-mobile-header-height)] shrink-0 flex-col border-b border-border bg-background px-2 pt-safe md:hidden"
             >
               <div className="flex h-12 shrink-0 items-center gap-2">
                 <div className="flex shrink-0 items-center">{leadingButtons()}</div>
