@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
+import { AppAskRome } from "@/components/app-ask-rome";
 import { AppChatButton } from "@/components/app-chat-button";
 import { RomeAppHost } from "@/components/rome-app-host";
 import { VisitorChatPage } from "@/components/visitor-chat/VisitorChat";
@@ -201,6 +202,8 @@ export default function AppFullPage() {
       {member ? (
         <AppChatButton appId={manifest.appId} appName={manifest.appName} besideActions={false} />
       ) : null}
+      {/* In a chat's side panel, text selected in the app can be asked about in the chat. */}
+      {isTopLevel ? null : <AppAskRome appId={manifest.appId} />}
     </main>
   );
 }
