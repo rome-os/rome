@@ -329,6 +329,12 @@ export interface AgentSession {
   submit(input: AgentTurnInput, options?: SubmitOptions): AgentInputReceipt;
   selectModel(selectionId: ModelSelectionId | null): void;
   /**
+   * Clears the selection and forgets the session model pin, saved, so the
+   * next turn, live or after a cold resume, resolves its model as a new
+   * session's first turn would. A turn running now does not pin its model.
+   */
+  forgetModel?(): Promise<void>;
+  /**
    * The next turn runs `selectionId`, and the turn after it resolves as
    * before: a model overload swap lasts one turn.
    */
@@ -2545,6 +2551,8 @@ class AgentSessionImpl implements AgentSession {
    * this model (never a tier re-map) once a pin exists.
    */
   private sessionPin?: { providerId: ProviderId; model: string };
+  /** The pin was forgotten while a turn ran: that turn's model does not pin the session. */
+  private pinForgotten = false;
   private openModelSession: ImplArgs["openModelSession"];
   private modelEventsLoop: Promise<void> | null = null;
   private modelSessionAvailable = true;
@@ -2837,6 +2845,14 @@ class AgentSessionImpl implements AgentSession {
    */
   selectModel(selectionId: ModelSelectionId | null): void {
     this.selectionId = selectionId ?? undefined;
+  }
+
+  async forgetModel(): Promise<void> {
+    this.selectionId = undefined;
+    this.sessionPin = undefined;
+    if (this.runningTurn) this.pinForgotten = true;
+    this.session.forgetModel();
+    await this.deps.sessionRepository.save(this.session);
   }
 
   selectModelForOneTurn(selectionId: ModelSelectionId): void {
@@ -3485,11 +3501,15 @@ class AgentSessionImpl implements AgentSession {
       // provider's thread), and the pin stays as it was, so the next turn and
       // a cold resume resolve what they would have without the swap.
       const swapped = this.runsOneTurnSelection;
-      const model = !swapped
-        ? session.model
-        : this.session.provider === session.providerId
-          ? (this.session.model ?? undefined)
-          : undefined;
+      const forgotten = this.pinForgotten;
+      this.pinForgotten = false;
+      const model = forgotten
+        ? undefined
+        : !swapped
+          ? session.model
+          : this.session.provider === session.providerId
+            ? (this.session.model ?? undefined)
+            : undefined;
       this.session.recordTurn({
         provider: session.providerId,
         modelThreadId: session.modelThreadId,
@@ -3502,7 +3522,9 @@ class AgentSessionImpl implements AgentSession {
       // The pin becomes readable only once recorded: later turns of this live
       // session now resolve exactly this model, matching what a cold resume
       // of the row would do.
-      if (!swapped) this.sessionPin = { providerId: session.providerId, model: session.model };
+      if (!swapped && !forgotten) {
+        this.sessionPin = { providerId: session.providerId, model: session.model };
+      }
     } catch (err) {
       this.log.warn("failed to persist session turn", {
         sessionId: this.sessionId,

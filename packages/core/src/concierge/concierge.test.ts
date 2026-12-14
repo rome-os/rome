@@ -3511,7 +3511,6 @@ describe("Concierge tools", () => {
       "Trips",
       undefined,
       undefined,
-      // The main chat has no stored model, so the default provider's strong model.
       "anthropic/claude-opus-5-5[1m]",
       undefined,
       CONCIERGE_AGENT_ID,
@@ -3523,6 +3522,26 @@ describe("Concierge tools", () => {
       // Not an app chat.
       null,
     );
+  });
+
+  it("starts topic and app chats on the default's strong model, never on a model the main chat is pinned to", async () => {
+    for (const by of ["owner", null]) {
+      const s = setup();
+      s.service.deps.defaults = { current: () => "anthropic" };
+      // The owner's pick, or a model kept from before chats recorded who chose.
+      s.sessions.set(CONCIERGE_CHAT, {
+        ...s.sessions.get(CONCIERGE_CHAT),
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        largeModelSelectionBy: by,
+      });
+      const topic = await s.service.startTopicChat("guardian");
+      await s.service.openAppMainChat("guardian", "weather", "Weather");
+      const made = rs.mocked(s.deps.webchatRepo.createSession).mock.calls;
+      expect(made.map((call) => [call[0], call[4], call[11]])).toEqual([
+        [topic.id, "anthropic/claude-opus-5-5[1m]", "auto"],
+        [appMainChatIdOf("guardian", "weather"), "anthropic/claude-opus-5-5[1m]", "auto"],
+      ]);
+    }
   });
 
   it("starts a topic chat with the working folders its blank page picked", async () => {
@@ -5836,6 +5855,29 @@ describe("Concierge chat", () => {
       expect(update.mock.calls).toEqual([["task", "openai/gpt-6-luna", "auto"]]);
       expect(find).toHaveBeenCalledWith({ agentName: "main", channelThreadKey: "webchat:task" });
       expect(selectModel).toHaveBeenCalledWith("openai/gpt-6-luna");
+    });
+
+    it("moves a Concierge chat Rome put on Sonnet to the strong model of the same provider, and a task chat's stays fast", async () => {
+      const { service, update, selectModel } = withChats(
+        {
+          concierge: {
+            agentName: CONCIERGE_AGENT_ID,
+            largeModelSelection: "anthropic/claude-sonnet-5-5",
+            largeModelSelectionBy: "auto",
+          },
+          task: {
+            agentName: "main",
+            largeModelSelection: "anthropic/claude-sonnet-5-5",
+            largeModelSelectionBy: "auto",
+          },
+        },
+        "anthropic",
+      );
+      // Same provider, so no "Switched to" note.
+      expect(await service.followDefault("concierge")).toBeNull();
+      expect(await service.followDefault("task")).toBeNull();
+      expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-5[1m]", "auto"]]);
+      expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-5[1m]");
     });
 
     it("moves nothing while no default is set", async () => {
