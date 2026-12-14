@@ -162,7 +162,6 @@ describe("the dashboard's entry step", () => {
       "GET /api/visitor-chat/some-appid/events",
       "GET /api/visitor-chat/some-appid/messages",
       "GET /api/visitor-chat/some-appid/rest",
-      "GET /api/visitor-chat/some-appid/turns/some-turnid/stream",
       "POST /api/auth/cloud/native/complete",
       "POST /api/auth/cloud/native/start",
       "POST /api/auth/cloud/start",

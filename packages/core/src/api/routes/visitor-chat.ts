@@ -97,8 +97,6 @@ export interface VisitorChatRuntime {
   ): Promise<VisitorRouteAnswer>;
   /** Whether turn `turnId` runs in chat `chatId`. */
   turnIn(chatId: string, turnId: string): Promise<boolean>;
-  /** The turn's stream, with the agent's reply text only. */
-  stream(c: Context, turnId: string): Response | Promise<Response>;
   /** Stops the turn. */
   stop(turnId: string): Promise<VisitorRouteAnswer>;
 }
@@ -138,8 +136,9 @@ export function admitVisitorAt(
 
 /**
  * `/visitor-chat/:appId/...`: open the chat, read its messages and running
- * turns, follow its live events, send text or a card's answer, follow a
- * reply, and stop it. Every other chat route stays closed to a visitor.
+ * turns, follow its live events, send text or a card's answer, and stop a
+ * reply. Every other chat route stays closed to a visitor. A turn's own
+ * stream is not among them: it carries the agent's private text.
  */
 export function visitorChatRoutes(
   deps: Pick<ApiDeps, "db" | "dashboardAccessState" | "appCatalog">,
@@ -193,13 +192,6 @@ export function visitorChatRoutes(
     });
     if (sent.status >= 500) log.warn("visitor message failed", { appId: admitted.appId });
     return c.json(sent.body, sent.status);
-  });
-
-  app.get("/visitor-chat/:appId/turns/:turnId/stream", async (c) => {
-    const { chatId } = c.get("visitorChat");
-    const turnId = c.req.param("turnId");
-    if (!(await runtime.turnIn(chatId, turnId))) return c.json({ error: "Not found" }, 404);
-    return runtime.stream(c, turnId);
   });
 
   app.post("/visitor-chat/:appId/turns/:turnId/interrupt", async (c) => {

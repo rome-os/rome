@@ -66,6 +66,16 @@ describe("a visitor chat, the Concierge chat of a visitor of a shared app", () =
     ).rejects.toThrow("takes only its visitor's messages");
   });
 
+  it("is no member's own chat: no settings, badge, tasks or pushes go by it", async () => {
+    const s = service();
+    expect(await s.ownerOfConciergeChat(VISITOR_CHAT.id)).toBeNull();
+    expect(await s.ownerOfTopicChat(VISITOR_CHAT.id)).toBeNull();
+    expect(await s.ownerOfLiveChat(VISITOR_CHAT.id)).toBeNull();
+    expect(await s.ownerOfConciergeChat(TOPIC.id)).toBe(OWNER);
+    // Its turns still name their visitor, whose header they open with.
+    expect(await s.ownerOfChat(VISITOR_CHAT.id)).toBe(OWNER);
+  });
+
   it("stays out of the chat list of a member who was a visitor once", async () => {
     const ids = (await service().listChatRows(OWNER)).map((row) => row.id);
     expect(ids).toEqual([MAIN.id, TOPIC.id]);

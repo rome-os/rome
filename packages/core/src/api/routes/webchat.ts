@@ -1003,8 +1003,6 @@ interface WebchatSseEvent {
 interface StreamSubscriber {
   sse: SSEStreamingApi;
   queue: Promise<void>;
-  /** The only events it is sent, when not all: a visitor follows the reply text alone. */
-  only?: ReadonlySet<string>;
 }
 
 /**
@@ -2612,7 +2610,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     entry: StreamSubscriber,
     evt: WebchatSseEvent,
   ): void => {
-    if (entry.only && !entry.only.has(evt.event)) return;
     entry.queue = entry.queue.then(async () => {
       if (!stream.subscribers.has(subscriberId)) return;
       try {
@@ -2871,11 +2868,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const attachSubscriber = (
     stream: ActiveWebchatStream,
     sse: SSEStreamingApi,
-    only?: ReadonlySet<string>,
   ): { subscriberId: string; entry: StreamSubscriber } => {
     const subscriberId = randomUUID();
     const replay = [...stream.events.values()];
-    const entry: StreamSubscriber = { sse, queue: Promise.resolve(), ...(only ? { only } : {}) };
+    const entry: StreamSubscriber = { sse, queue: Promise.resolve() };
     stream.subscribers.set(subscriberId, entry);
     for (const evt of replay) {
       enqueueSubscriberWrite(stream, subscriberId, entry, evt);
@@ -4131,9 +4127,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   app.get("/chat/sessions/:id/turns", (c) => c.json(sessionTurns(c.req.param("id"))));
 
   /** Sends `c` a turn's stream: what it already said, then what it says until it ends. */
-  const followStream = (c: Context, stream: ActiveWebchatStream, only?: ReadonlySet<string>) =>
+  const followStream = (c: Context, stream: ActiveWebchatStream) =>
     streamSSE(c, async (sse) => {
-      const { subscriberId, entry } = attachSubscriber(stream, sse, only);
+      const { subscriberId, entry } = attachSubscriber(stream, sse);
       // Keepalive rides each subscriber's own write chain (not emitToStream:
       // it must never enter the replay buffer). A write to a dead connection
       // rejects and drops the subscriber via enqueueSubscriberWrite's guard.
@@ -6183,13 +6179,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   // The one chat a visitor of a shared app has about it
   // (docs/domains/chats.md#visitor-chat). It shows messages only: the work
   // behind a reply, its trace and tool calls, stays out of it.
-  const VISITOR_STREAM_EVENTS: ReadonlySet<WebchatEventName> = new Set([
-    "assistant_text",
-    "turn_id",
-    "done",
-    "stream_error",
-    "keepalive",
-  ]);
   // What a visitor sees of a message: its words, cards and marks, never the
   // trace or the sender records behind it. Only people's and the agent's.
   const visitorMessage = (message: Record<string, unknown>) => {
@@ -6278,11 +6267,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           deps.agentTurnStreamRegistry.get(turnId)?.chatId ??
           (await deps.webchatRepo.sessionIdOfTurn(turnId));
         return chatOfTurn === chatId;
-      },
-      stream(c, turnId) {
-        const stream = streamsByTurnId.get(turnId);
-        if (!stream) return c.json({ error: "No stream for turn" }, 404);
-        return followStream(c, stream, VISITOR_STREAM_EVENTS);
       },
       stop: (turnId) => interruptTurn(turnId),
     }),

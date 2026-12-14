@@ -231,6 +231,16 @@ export function conciergeChatLine(chat: ConciergeChatRef): string {
 }
 
 /** The line naming the person whose a Concierge chat is. */
+/**
+ * Whether a chat is a Concierge chat of the guardian's or a member's own, as
+ * their settings, badge and task routes ask: a visitor chat is none of them.
+ */
+function ownChat<T extends { id: string; agentName?: string | null }>(
+  chat: T | null | undefined,
+): chat is T {
+  return isConciergeChat(chat) && !isVisitorChat(chat);
+}
+
 export function conciergeOwnerLine(owner: OwnerProfile): string {
   const fields = [
     `role="${owner.role}"`,
@@ -576,7 +586,11 @@ export class ConciergeService {
       ? new ConciergePush({
           notify: deps.notify,
           ...(this.badge ? { badge: this.badge } : {}),
-          ownerOf: (chatId) => this.ownerOfChat(chatId),
+          // A visitor chat pushes to no one: the visitor has no app here.
+          ownerOf: async (chatId) =>
+            isVisitorChat(await this.deps.webchatRepo.getSession(chatId))
+              ? null
+              : this.ownerOfChat(chatId),
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
           watchersOf: (chatId) => deps.phoneWatching?.watchersOf(chatId) ?? new Set(),
@@ -1176,7 +1190,7 @@ export class ConciergeService {
    */
   async ownerOfTopicChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
+    return ownChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
   }
 
   /**
@@ -1185,13 +1199,13 @@ export class ConciergeService {
    */
   async ownerOfConciergeChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) ? ownerOf(chat) : null;
+    return ownChat(chat) ? ownerOf(chat) : null;
   }
 
   /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
   async ownerOfLiveChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
+    return ownChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
   }
 
   /** A Concierge chat that is not archived, as a list shows it, or null. */
