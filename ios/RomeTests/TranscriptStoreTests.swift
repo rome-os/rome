@@ -690,6 +690,56 @@ final class FakeBackend: RomeBackend {
         guard let version else { throw APIError.network }
         return BuildInfo(version: version)
     }
+
+    // MARK: Apps' menu
+
+    /// What `GET /apps` answers.
+    var appList: [InstalledApp] = []
+    /// What `GET /apps/updates` answers, and how many times it was read.
+    var upgradeList: [AppUpgrade] = []
+    var upgradeReads = 0
+    /// The sidebar's pins as stored; every save, in order.
+    var storedPins: [JSONValue]?
+    var savedPins: [[JSONValue]] = []
+    /// Each app write, as "upgrade <id>", "enable <id>", "disable <id>",
+    /// "uninstall <id>" or "erase <id>".
+    var appWrites: [String] = []
+    /// Set, every app write fails with it, after it was recorded.
+    var appWriteError: APIError?
+
+    func apps() async throws -> [InstalledApp] { appList }
+
+    func appUpgrades() async throws -> [AppUpgrade] {
+        upgradeReads += 1
+        return upgradeList
+    }
+
+    func upgradeApp(id: String, source: JSONValue) async throws {
+        appWrites.append("upgrade \(id)")
+        if let appWriteError { throw appWriteError }
+        if let upgrade = upgradeList.first(where: { $0.appId == id }), let index = appList.firstIndex(where: { $0.id == id }) {
+            appList[index].version = upgrade.availableVersion
+        }
+    }
+
+    func setAppEnabled(id: String, enabled: Bool) async throws {
+        appWrites.append("\(enabled ? "enable" : "disable") \(id)")
+        if let appWriteError { throw appWriteError }
+        if let index = appList.firstIndex(where: { $0.id == id }) { appList[index].isEnabled = enabled }
+    }
+
+    func uninstallApp(id: String, purge: Bool) async throws {
+        appWrites.append("\(purge ? "erase" : "uninstall") \(id)")
+        if let appWriteError { throw appWriteError }
+        appList.removeAll { $0.id == id }
+    }
+
+    func sidebarPins() async throws -> [JSONValue]? { storedPins }
+
+    func saveSidebarPins(_ pins: [JSONValue]) async throws {
+        savedPins.append(pins)
+        storedPins = pins
+    }
 }
 
 private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessage {

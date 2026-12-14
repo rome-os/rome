@@ -123,6 +123,8 @@ final class Workspace {
     let sharedLinks: SharedLinksStore
     /// The Rome's accounts and services, as Settings → Connections lists them.
     let services: ServiceConnectionsStore
+    /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
+    let appActions: AppActionsStore
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -253,7 +255,14 @@ final class Workspace {
         archivedTopics = ArchivedTopicsStore(backend: backend)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
+        appActions = AppActionsStore(backend: backend)
         taskChats.list.isMain = { [weak self] id in self?.isMainChat(id) ?? (id == conciergeChatID) }
+        // After a write from an app's menu, every screen shows the list as it now is.
+        appActions.reloadApps = { [weak self] in
+            guard let self, let apps = try? await self.backend.apps() else { return nil }
+            await self.shelve(AppLinks.mine(apps))
+            return apps
+        }
     }
 
     /// A chat's share sheet is up: it covers the chat.
