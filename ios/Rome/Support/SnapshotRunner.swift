@@ -705,6 +705,13 @@ enum SnapshotRunner {
             await capture("67-provider-failures", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-provider")) }
             // Share-location cards: shared, not shared, and one still open.
             await capture("57-location-cards", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-location")) }
+            // Elements picked with Point and Chat, as chips, closed and then open.
+            await capture("70-element-picks", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-picks")) }
+            ElementPickChip.startsOpen = true
+            model.debugCommand = .section(.chat)
+            try? await Task.sleep(for: .seconds(0.6))
+            await capture("70b-element-picks-open", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic("topic-picks")) }
+            ElementPickChip.startsOpen = false
             // The drawer over a topic chat: its row selected.
             await capture("05b-drawer-topic", style: styleName, in: directory) { model.debugCommand = .drawer(true) }
             // Folded over a topic chat: its row stays under the header.

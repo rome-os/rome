@@ -193,7 +193,7 @@ struct UserBubble: View {
                             .padding(.vertical, 10)
                             .background(Palette.primary, in: RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
                             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
-                            .bubbleMenu(text: text, menu: bubbleMenu, selects: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .bubbleMenu(text: text, menu: bubbleMenu, selects: selects)
                             .markBadge(mark)
                     }
                 }
@@ -209,9 +209,40 @@ struct UserBubble: View {
         .animation(.easeOut(duration: 0.15), value: mark)
     }
 
-    /// The message's text, white on the bubble.
+    /// The message's words and the elements it picked (Point and Chat).
+    private var pieces: [ElementPick.Piece] { ElementPick.pieces(of: text) }
+
+    /// The message has words to select, not only a picked element.
+    private var selects: Bool {
+        pieces.contains { piece in
+            if case .text(let words) = piece { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
+        }
+    }
+
+    /// The message's text, white on the bubble, with a chip for each element
+    /// it picked.
+    @ViewBuilder
     private var textBody: some View {
-        Text(text)
+        let pieces = pieces
+        if pieces.count == 1, case .text(let words) = pieces[0] {
+            wordsView(words, first: true, last: true)
+        } else {
+            let texts = pieces.indices.filter { if case .text = pieces[$0] { true } else { false } }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(pieces.enumerated()), id: \.offset) { index, piece in
+                    switch piece {
+                    case .text(let text):
+                        wordsView(text, first: index == texts.first, last: index == texts.last)
+                    case .pick(let pick):
+                        ElementPickChip(pick: pick, tone: .sent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func wordsView(_ words: String, first: Bool, last: Bool) -> some View {
+        Text(words)
             .romeFont(16)
             .lineSpacing(5)
             .foregroundStyle(.white)
@@ -221,8 +252,8 @@ struct UserBubble: View {
             .overlay(alignment: .topLeading) {
                 if selection?.isSelecting(row: rowID, text: text) == true {
                     SelectableTextView(
-                        text: SelectableText.invisible(SelectableText.plain(text, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
-                        start: SelectionStart(point: selection?.target?.point, first: true), tint: .white)
+                        text: SelectableText.invisible(SelectableText.plain(words, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
+                        start: SelectionStart(point: selection?.target?.point, first: first, last: last), tint: .white)
                 }
             }
             .fillsWidthWhenWrapped()
