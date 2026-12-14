@@ -146,7 +146,9 @@ enum SetupStep: Equatable, Sendable {
     case wait
     /// It asks for a form or shows a view that only the web draws.
     case onTheWeb
-    case done
+    /// The account is connected; a reconnect that wrote a new account says
+    /// which one it ended.
+    case done(connectionId: String?, ended: String?)
     case failed(String?)
     case cancelled
 
@@ -162,7 +164,7 @@ enum SetupStep: Equatable, Sendable {
             let asks = ["links", "steps"].contains { !(view?[$0]?.array ?? []).isEmpty } || view?["qr"]?.string != nil
             self = view?["progress"]?.bool == true && !asks ? .wait : .onTheWeb
         case "awaiting-input": self = .onTheWeb
-        case "done": self = .done
+        case "done": self = .done(connectionId: value?["grant"]?["connectionId"]?.string, ended: value?["grant"]?["ended"]?.string)
         case "failed": self = .failed(value?["reason"]?.string)
         case "cancelled": self = .cancelled
         default: self = .failed(nil)

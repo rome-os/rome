@@ -26,6 +26,17 @@ final class ServiceConnectionsStore {
     /// still hold the access, by the page key it was started from: the
     /// account is gone from the list, so its page shows it apart.
     private(set) var afterDisconnect: [String: String] = [:]
+    /// Accounts a reconnect replaced with a new one, old id to new: a page
+    /// opened on the old account follows to the new.
+    private(set) var replaced: [String: String] = [:]
+
+    /// The account id now standing for `id`, after any reconnects.
+    func current(_ id: String) -> String {
+        var id = id
+        var seen: Set<String> = []
+        while let next = replaced[id], seen.insert(id).inserted { id = next }
+        return id
+    }
 
     @ObservationIgnored private let backend: RomeBackend
     @ObservationIgnored private let browser: ConnectBrowser
@@ -139,7 +150,9 @@ final class ServiceConnectionsStore {
         var opened: String?
         for _ in 0..<ConnectTiming.attempts {
             switch step {
-            case .done: return .ended(.connected(account: nil))
+            case .done(let id, let ended):
+                if let id, let ended, id != ended { replaced[ended] = id }
+                return .ended(.connected(account: nil))
             case .failed(let reason): return .ended(.failed(reason))
             case .cancelled: return .ended(.idle)
             case .onTheWeb: return .onTheWeb
@@ -166,7 +179,9 @@ final class ServiceConnectionsStore {
     private func followWithoutSetup(_ body: JSONValue) async -> Outcome {
         let kindId = body["connectionKind"]?.string
         switch SetupStep(state: body["state"]) {
-        case .done: return .ended(.connected(account: nil))
+        case .done(let id, let ended):
+            if let id, let ended, id != ended { replaced[ended] = id }
+            return .ended(.connected(account: nil))
         case .openPage(let page):
             guard let kindId, let url = ConnectRunner.webURL(page, origin: backend.origin) else {
                 return .ended(.failed(String(localized: "Connection did not start")))
@@ -462,7 +477,7 @@ struct ServiceConnectionScreen: View {
     /// one. Nil on a kind's page with none or with several.
     private func account(of kind: ConnectionKind) -> ConnectionAccount? {
         if let hash = key.firstIndex(of: "#") {
-            let id = String(key[key.index(after: hash)...])
+            let id = store.current(String(key[key.index(after: hash)...]))
             return kind.accounts.first { $0.id == id }
         }
         return kind.accounts.count == 1 ? kind.accounts[0] : nil

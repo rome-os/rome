@@ -248,6 +248,29 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.kind("google")?.status == .working)
     }
 
+    /// A reconnect that writes a new account says which it ended, and a
+    /// page on the old account follows to the new one.
+    @Test func reconnectToAnotherAccountFollowsTheNewOne() async {
+        let backend = FakeBackend()
+        let reconnect = "/api/connections/c-old/start"
+        backend.replies = [
+            "/api/connections": [
+                list(kind("google", "Google", status: broken, accounts: [account("c-old", "old@example.com", broken, reconnect: reconnect)])),
+                list(kind("google", "Google", status: working, accounts: [account("c-new", "new@example.com")])),
+            ],
+            reconnect: [ConnectReply(ok: true, body: .object([
+                "cid": .string("setup-4"),
+                "state": .object(["status": .string("done"), "grant": .object(["connectionId": .string("c-new"), "ended": .string("c-old")])]),
+            ]))],
+        ]
+        let store = store(backend)
+        await store.load()
+        store.start(store.kind("google")?.accounts.first?.reconnect, for: "google#c-old")
+        for _ in 0..<200 where store.phases["google#c-old"] != nil { await Task.yield() }
+        #expect(store.current("c-old") == "c-new")
+        #expect(store.kind("google")?.accounts.first { $0.id == store.current("c-old") }?.label == "new@example.com")
+    }
+
     /// Disconnect ends the account by its id, a Composio service's too, and
     /// a warning from the instance stays on the page.
     @Test func disconnectsByAccountId() async {
