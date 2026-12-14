@@ -46,7 +46,3 @@ Why: a disabled app may stay disabled for long, and nothing can check a signatur
 
 - Entry: the app host's receiver for the app answers rejected while the app is disabled, and not yet while it loads.
 - Check: No check yet.
-
-## Undecided
-
-- Whether the guardian is told when the mailbox drops a request, beyond `mailbox.status`.
