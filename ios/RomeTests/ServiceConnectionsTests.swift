@@ -317,7 +317,8 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
             Issue.record("expected an account")
             return
         }
-        await store.disconnect(notion, from: "composio:notion")
+        let ended = await store.disconnect(notion, from: "composio:notion")
+        #expect(ended)
         #expect(backend.connectCalls.filter { $0.method == "DELETE" }.map(\.path) == ["/api/connections/composio:notion"])
         // The account left the list; its page still says what the platform keeps.
         #expect(store.kind("notion")?.accounts.isEmpty == true)
@@ -335,7 +336,8 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         ]
         let store = store(backend)
         await store.load()
-        await store.disconnect(store.kind("github")!.accounts[0], from: "github")
+        let ended = await store.disconnect(store.kind("github")!.accounts[0], from: "github")
+        #expect(!ended)
         #expect(store.notes["c-1"] == "Only the guardian can disconnect")
     }
 

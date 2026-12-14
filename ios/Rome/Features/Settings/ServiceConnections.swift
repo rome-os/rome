@@ -233,7 +233,10 @@ final class ServiceConnectionsStore {
     }
 
     /// Ends the account's connection, a Composio service's too.
-    func disconnect(_ account: ConnectionAccount, from pageKey: String) async {
+    /// Whether the instance ended it.
+    @discardableResult
+    func disconnect(_ account: ConnectionAccount, from pageKey: String) async -> Bool {
+        var ended = false
         disconnecting.insert(account.id)
         notes[account.id] = nil
         afterDisconnect[pageKey] = nil
@@ -242,13 +245,15 @@ final class ServiceConnectionsStore {
             let reply = try await backend.connectCall(method: "DELETE", apiPath: "/api/connections/\(Self.segment(account.id))", body: nil)
             if !reply.ok {
                 notes[account.id] = reply.body["message"]?.string ?? reply.body["error"]?.string ?? String(localized: "Could not disconnect")
-            } else if let warning = reply.body["warning"]?.string, !warning.isEmpty {
-                afterDisconnect[pageKey] = warning
+            } else {
+                ended = true
+                if let warning = reply.body["warning"]?.string, !warning.isEmpty { afterDisconnect[pageKey] = warning }
             }
         } catch {
             notes[account.id] = String(localized: "Could not disconnect")
         }
         await load()
+        return ended
     }
 
     private static func segment(_ value: String) -> String {
@@ -487,6 +492,7 @@ struct ServiceConnectionScreen: View {
     let key: String
     let onOpen: (String) -> Void
     @State private var confirming: ConnectionAccount?
+    @Environment(\.dismiss) private var dismiss
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
 
@@ -509,7 +515,7 @@ struct ServiceConnectionScreen: View {
                     afterDisconnectNote
                     if let account {
                         accountActions(account)
-                    } else if kind.accounts.count > 1 {
+                    } else if kind.accounts.count > 1 || (key.contains("#") && !kind.accounts.isEmpty) {
                         accountList(kind)
                     }
                     connectNew(kind)
@@ -529,7 +535,15 @@ struct ServiceConnectionScreen: View {
                 Spinner(size: 20, color: Palette.sub).frame(maxWidth: .infinity).padding(.top, 80)
             } else {
                 // A retired kind leaves the list once its last account goes.
-                afterDisconnectNote
+                VStack(alignment: .leading, spacing: 12) {
+                    if store.afterDisconnect[key] != nil {
+                        Text("Disconnected")
+                            .romeFont(28, .bold)
+                            .foregroundStyle(Palette.fg)
+                            .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
+                    }
+                    afterDisconnectNote
+                }
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
             }
@@ -550,7 +564,13 @@ struct ServiceConnectionScreen: View {
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
             presenting: confirming
         ) { account in
-            Button("Disconnect", role: .destructive) { Task { await store.disconnect(account, from: key) } }
+            Button("Disconnect", role: .destructive) {
+                Task {
+                    // The account's page has nothing left to show: go back,
+                    // unless the instance has something to say about it.
+                    if await store.disconnect(account, from: key), store.afterDisconnect[key] == nil { dismiss() }
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Your Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.")
@@ -587,6 +607,8 @@ struct ServiceConnectionScreen: View {
                     }
                 } else if kind.accounts.isEmpty {
                     Text("Not connected")
+                } else if key.contains("#") {
+                    Text("Disconnected")
                 }
             }
             .romeFont(15)
