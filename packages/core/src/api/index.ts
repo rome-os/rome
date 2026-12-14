@@ -30,6 +30,7 @@ import { defaultApiCacheControl } from "./middleware/cache-control.js";
 import { requireEntry } from "../access/require-entry.js";
 import { sessionActorMiddleware } from "../access/session-actor.js";
 import { needsNoEntry } from "./ways-in.js";
+import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
 import { aiToolsRoutes } from "./routes/ai-tools.js";
 import { actionsRoutes } from "./routes/actions.js";
@@ -258,6 +259,12 @@ export function buildApp(
     widgetEventRoutes({
       webchatRepo: deps.webchatRepo,
       forward: (request, env) => app.fetch(request, env),
+      admitVisitor: async (appId) => {
+        const admitted = await admitVisitorAt(deps, appId);
+        return admitted.ok
+          ? { chatId: admitted.chatId }
+          : Response.json({ error: admitted.error }, { status: admitted.status });
+      },
       // The setup `POST /connections/:id/grants/:name/setup` starts, so the
       // connect card's Connect is the Connections page's.
       startSetup: async (request) => {

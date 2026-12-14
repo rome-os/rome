@@ -94,6 +94,7 @@ import {
   CONCIERGE_AGENT_ID,
   isConciergeAgent,
   isConciergeChat,
+  isVisitorChat,
   privateOwnerOf,
   TASK_CHAT_TRIGGER_KIND,
 } from "../webchat/privacy.js";
@@ -230,6 +231,16 @@ export function conciergeChatLine(chat: ConciergeChatRef): string {
 }
 
 /** The line naming the person whose a Concierge chat is. */
+/**
+ * Whether a chat is a Concierge chat of the guardian's or a member's own, as
+ * their settings, badge and task routes ask: a visitor chat is none of them.
+ */
+function ownChat<T extends { id: string; agentName?: string | null }>(
+  chat: T | null | undefined,
+): chat is T {
+  return isConciergeChat(chat) && !isVisitorChat(chat);
+}
+
 export function conciergeOwnerLine(owner: OwnerProfile): string {
   const fields = [
     `role="${owner.role}"`,
@@ -577,7 +588,11 @@ export class ConciergeService {
       ? new ConciergePush({
           notify: deps.notify,
           ...(this.badge ? { badge: this.badge } : {}),
-          ownerOf: (chatId) => this.ownerOfChat(chatId),
+          // A visitor chat pushes to no one: the visitor has no app here.
+          ownerOf: async (chatId) =>
+            isVisitorChat(await this.deps.webchatRepo.getSession(chatId))
+              ? null
+              : this.ownerOfChat(chatId),
           quietUntil: async (at, owner) =>
             (await this.attachedFollowing?.quietUntil(at, owner)) ?? null,
           watchersOf: (chatId) => deps.phoneWatching?.watchersOf(chatId) ?? new Set(),
@@ -781,14 +796,17 @@ export class ConciergeService {
     // A chat whose owner cannot be found serves no one: never the guardian by default.
     const ownerKey = await this.ownerOfChat(chat.id);
     if (ownerKey === null) throw new Error(`No Concierge chat ${chat.id}`);
-    const owner = await this.owners.profileOf(ownerKey);
+    const stored = await this.deps.webchatRepo.getSession(chat.id);
+    // A visitor chat's owner is a visitor of its app, whom no member is.
+    const visitor = isVisitorChat(stored);
+    const profile = await this.owners.profileOf(ownerKey);
+    const owner: OwnerProfile = visitor ? { ...profile, role: "app-visitor" } : profile;
     const lines = [conciergeChatLine(chat), conciergeOwnerLine(owner)];
     // The chat's working folders, where its tasks can work.
-    const stored = await this.deps.webchatRepo.getSession(chat.id);
     lines.push(workingFoldersBlock(chat.id, stored?.workingFolders ?? []));
     // The chat's instructions, which the work started here follows.
     lines.push(chatInstructionsBlock(chat.id, instructionsOf(stored?.chatInstructions)));
-    if (chat.appId) lines.push(await this.appContext(chat.id, chat.appId, appPage));
+    if (chat.appId) lines.push(await this.appContext(chat.id, chat.appId, appPage, { visitor }));
     const due = await this.followUpDue(chat.id, ownerKey).catch((error: unknown) => {
       log.warn("follow-up check failed", {
         chatId: chat.id,
@@ -1174,7 +1192,7 @@ export class ConciergeService {
    */
   async ownerOfTopicChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
+    return ownChat(chat) && !this.isMainChat(chat) ? ownerOf(chat) : null;
   }
 
   /**
@@ -1183,13 +1201,13 @@ export class ConciergeService {
    */
   async ownerOfConciergeChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) ? ownerOf(chat) : null;
+    return ownChat(chat) ? ownerOf(chat) : null;
   }
 
   /** Whose Concierge chat `chatId` is, or null when it is none or archived. */
   async ownerOfLiveChat(chatId: string): Promise<ConciergeOwner | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
-    return chat && isConciergeChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
+    return ownChat(chat) && !chat.archivedAt ? ownerOf(chat) : null;
   }
 
   /** A Concierge chat that is not archived, as a list shows it, or null. */
@@ -1273,8 +1291,9 @@ export class ConciergeService {
       mainChat && isConciergeChat(mainChat) && !mainChat.archivedAt
         ? [chatRow(mainChat, this.isMainChat(mainChat))]
         : [];
+    // A member who was a visitor once keeps that visitor chat out of their list.
     const topics = (await this.deps.webchatRepo.listSessions("active", owner))
-      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat))
+      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((chat) => chatRow(chat, false));
     return [...main, ...topics];
@@ -1636,7 +1655,10 @@ export class ConciergeService {
     if (ownerPicked) return null;
     const key = {
       agentName:
-        agentName ?? (isConciergeChat(chat) ? CONCIERGE_AGENT_ID : (chat.agentName ?? "main")),
+        agentName ??
+        (isConciergeChat(chat)
+          ? (chat.agentName ?? CONCIERGE_AGENT_ID)
+          : (chat.agentName ?? "main")),
       channelThreadKey: webchatSessionKey(chatId),
     };
     const session = this.deps.agentSessionManager.find(key);
@@ -1717,6 +1739,15 @@ export class ConciergeService {
    */
   async resolveTurn(params: TurnParams): Promise<ResolvedTurn> {
     if (params.channel !== "webchat" || !isConciergeAgent(params.agentName)) return params;
+    // A visitor chat takes its visitor's messages alone: it has no tasks,
+    // follows or checks, and nothing else of this Rome may wake its
+    // Concierge, nor move the turn into a chat of the visitor's own.
+    if (isVisitorChat(await this.deps.webchatRepo.getSession(params.threadId))) {
+      log.warn("Concierge turn dropped: a visitor chat takes only its visitor's messages", {
+        chatId: params.threadId,
+      });
+      throw new Error(`Chat ${params.threadId} takes only its visitor's messages`);
+    }
     // The owner a wake-up recorded when it was scheduled, else its chat's.
     // With neither, its chat is gone and nothing says whose it was: it is
     // dropped, never sent to another person's chat.

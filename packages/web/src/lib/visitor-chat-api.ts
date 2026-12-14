@@ -26,24 +26,22 @@ export function readVisitorChat(appId: string): Promise<VisitorChatTranscript> {
   return fetchJson(`${base(appId)}/messages`, { fallback: "" });
 }
 
-/** Sends the visitor's text, and answers the turn it starts or joins. */
+/** Sends the visitor's text, or their answer to a card, and answers the turn it starts or joins. */
 export function sendVisitorMessage(
   appId: string,
-  body: { text: string; inputId: string; workspace?: unknown },
+  body: { text?: string; parts?: unknown[]; inputId: string; workspace?: unknown },
 ): Promise<{ turnId?: string }> {
   return fetchJson(`${base(appId)}/turns`, { method: "POST", json: body, fallback: "" });
 }
 
-/** The turn's reply text as it is written, as server-sent events. */
-export function openVisitorTurnStream(
-  appId: string,
-  turnId: string,
-  signal: AbortSignal,
-): Promise<Response> {
-  return fetch(`${base(appId)}/turns/${encodeURIComponent(turnId)}/stream`, {
-    credentials: "include",
-    signal,
-  });
+/** Where a card of the visitor's chat sends its events: the agent's question cards. */
+export function visitorWidgetEventPath(appId: string): (widgetId: string) => string {
+  return (widgetId) => `${base(appId)}/widgets/${encodeURIComponent(widgetId)}/events`;
+}
+
+/** The chat's live events: its messages as they are said, typing, reactions. */
+export function openVisitorChatEvents(appId: string): EventSource {
+  return new EventSource(`${base(appId)}/events`, { withCredentials: true });
 }
 
 export async function stopVisitorTurn(appId: string, turnId: string): Promise<void> {

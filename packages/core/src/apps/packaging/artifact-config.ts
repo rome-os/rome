@@ -104,6 +104,9 @@ export const AgentConfigSchema = z
     reasoningEffort: z.enum(REASONING_EFFORT_VALUES).default(DEFAULT_REASONING_EFFORT),
     provider: z.enum(PROVIDER_VALUES).optional(),
     systemPromptPrefix: z.string().min(1),
+    // A core agent that starts its prompt with another core agent's: the named
+    // agent's systemPromptPrefix, then this file's. Nothing else is inherited.
+    promptOf: z.string().min(1).optional(),
     tools: z.array(z.string().min(1)),
     actions: z.array(z.string().min(1)).optional(),
     permissionMode: z.enum(["acceptEdits", "bypassPermissions", "default"]),

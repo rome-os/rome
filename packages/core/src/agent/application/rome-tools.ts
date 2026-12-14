@@ -27,6 +27,8 @@ export interface RomeToolsOptions {
   skills: Pick<SkillCatalog, "list" | "find">;
   subagents: Subagents;
   widgetsShow: boolean;
+  /** Whether an action's card shows; `widgetsShow` when not given. */
+  actionWidgetsShow?: boolean;
   log: AgentLog;
   /** Absent for a session with no live thread to wake. */
   defer?: DeferTool;
@@ -55,9 +57,10 @@ function toDefinition({
 export function createRomeTools(options: RomeToolsOptions): RomeTools {
   const { turn, actions, skills, subagents, widgetsShow, log, defer, sessionTools, repliesTo } =
     options;
+  const actionWidgetsShow = options.actionWidgetsShow ?? widgetsShow;
   const run = romeToolRunner(log);
   const groups: Record<RomeToolGroup, RomeTool[]> = {
-    actions: actionTools(actions, turn, widgetsShow, run, log),
+    actions: actionTools(actions, turn, actionWidgetsShow, run, log),
     subagents: subagentTools(subagents, run),
     skills: skillTools(skills, run),
     ask_user: askUserTools({ turn, widgetsShow, defer, sessionTools, repliesTo, run }),

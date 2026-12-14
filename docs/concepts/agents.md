@@ -11,6 +11,7 @@ An agent is an LLM-backed runtime entity: a named configuration that sets a mode
 - An agent that needs a specific model may declare `provider` with `modelId` instead of a tier. Rome requests that exact ID without tier mapping or automatic substitution. The provider and connected account must support the requested model.
 - Every agent's chat happens within a [session](sessions.md). There is no session-less agent turn. Explicit guardian selections and saved session pins take precedence over the agent's configured model.
 - Each subagent has a restricted capability set appropriate to its role. Delegation never widens capabilities.
+- A core agent may declare `promptOf: core:<agent>` to start its prompt with another core agent's `systemPromptPrefix`. Its own `systemPromptPrefix` follows that one, and it inherits nothing else. The named agent must be a core agent with a prompt of its own, else the agent does not load. An app's agent cannot use it.
 
 ## Model selection
 
@@ -51,7 +52,7 @@ A core or app agent may declare how a chat treats its turns in an optional `poli
 | `freshSessionOnSetupChange` | Whether a session opened by continuity key is replaced by a fresh one when the agent's [setup](sessions.md#setup) changed since it opened. | `false` |
 | `handoffOnRenewal` | Whether a renewed session starts from a [handoff](sessions.md#handoff). | `false` |
 | `delegatesWork` | Whether the agent hands its work to other chats rather than doing it. Its system prompt then leaves out the command line tools and the runtime context beyond where memory and the docs are, and its sessions carry no `propose_routine`. | `false` |
-| `appOnly` | Whether the agent serves the visitors of one app, in their [visitor chat](../domains/chats.md#visitor-chat). In a chat with an app it calls that app's actions, except those that need an approval, and reads that app's skills, in place of its `actions`. It gets no `defer`, no session tools and no cards, and its system prompt leaves out the opener's context, the command line tools and the installed apps. In a chat with no app it calls no action and reads no skill. | `false` |
+| `appOnly` | Whether the agent serves the visitors of one app, in their [visitor chat](../domains/chats.md#visitor-chat). In a chat with an app it calls that app's actions, except those that need an approval, and reads that app's skills, in place of its `actions`. Of the session tools it gets `say`, `react` and `show_card`, and it gets no `defer`. An action's own card shows as its text. Its system prompt leaves out the opener's context, the command line tools and the installed apps. In a chat with no app it calls no action and reads no skill. | `false` |
 
 ## Own turns
 

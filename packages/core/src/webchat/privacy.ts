@@ -29,8 +29,17 @@ export const privateChildren: ChildSessionInheritance = {
     privateOwnerOf(parent) !== null ? PRIVATE_CHILD_TRIGGER_KIND : null,
 };
 
+/**
+ * Whether an agent is a Concierge: the Concierge, or the Concierge a visitor
+ * of a shared app talks with (`core:app-visitor`), whose chats are Concierge
+ * chats too, with the limits its `appOnly` policy sets.
+ */
 export function isConciergeAgent(agentName: string | null | undefined): boolean {
-  return agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
+  return (
+    agentName === CONCIERGE_AGENT_ID ||
+    agentName === "concierge" ||
+    agentName === APP_VISITOR_AGENT_ID
+  );
 }
 
 /** Whether a dashboard chat is a task chat the Concierge started. */
@@ -38,14 +47,14 @@ export function isTaskChat(chat: { triggerKind?: string | null } | null | undefi
   return chat?.triggerKind === TASK_CHAT_TRIGGER_KIND;
 }
 
-/** Whether a dashboard chat is a Concierge chat: the main chat, or a topic chat. */
+/** Whether a dashboard chat is a Concierge chat: the main chat, a topic chat, or a visitor chat. */
 export function isConciergeChat(
   chat: { id: string; agentName?: string | null } | null | undefined,
 ): boolean {
   return !!chat && (chat.id === CONCIERGE_CHAT_ID || isConciergeAgent(chat.agentName));
 }
 
-/** Whether a dashboard chat is a visitor chat. */
+/** Whether a dashboard chat is a visitor chat, the Concierge chat of a visitor of a shared app. */
 export function isVisitorChat(chat: { agentName?: string | null } | null | undefined): boolean {
   return chat?.agentName === APP_VISITOR_AGENT_ID;
 }
