@@ -361,6 +361,13 @@ function placeholderView(
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
+/** Whether this Rome offers a kind for a new account: not deprecated, and not
+ *  a provider turned off here. */
+function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
+  if (registry.getDescriptor(connectionKind)?.deprecated) return false;
+  return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
+}
+
 function placeholderViews(
   registry: ConnectionRegistry,
   setupOf: SetupLookup,
@@ -368,11 +375,7 @@ function placeholderViews(
   return registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
-    .filter((connectionKind) => !registry.getDescriptor(connectionKind)?.deprecated)
-    .filter(
-      (connectionKind) =>
-        !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind),
-    )
+    .filter((connectionKind) => offersKind(registry, connectionKind))
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
       return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
@@ -455,7 +458,10 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     c.header("Cache-Control", "no-store");
     if (platform !== undefined) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
-    const kinds = kindEntries(connections, (kind) => registry.getDescriptor(kind)?.excludes ?? []);
+    const kinds = kindEntries(connections, {
+      excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+      offers: (kind) => offersKind(registry, kind),
+    });
     return c.json({ kinds, connections });
   });
 

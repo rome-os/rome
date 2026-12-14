@@ -21,6 +21,8 @@ import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
+import { isOAuthProvider } from "../../connections/oauth/oauth-providers.js";
+import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
@@ -87,6 +89,21 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const kind = account?.connectionKind ?? idOrKind;
     const descriptor = registry.getDescriptor(kind);
     if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
+    // A provider Rome Cloud brokers starts at the link it has always used,
+    // such as Shopify's install page, which asks for the store itself.
+    if (isOAuthProvider(kind)) {
+      const link = createRomeCloudOAuthStartUrl(kind, {
+        reconnect: account?.state() === "broken",
+      });
+      if (!link.available || !link.connectUrl) {
+        return c.json({ error: link.unavailableReason ?? "This Rome cannot connect it." }, 409);
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        connectionKind: kind,
+        state: { status: "awaiting-redirect", url: link.connectUrl },
+      });
+    }
     const body = await c.req
       .json<{ returnOrigin?: unknown }>()
       .catch(() => ({}) as { returnOrigin?: unknown });
