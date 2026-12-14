@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { serviceIconUrls } from "@rome/api-types/service-icons";
-import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
-import { inCoreOrder, kindsOf, startPath } from "@/test/kinds";
+import type { Account, ApiConnection, Capability, Kind } from "@/lib/connections-api";
+import { kindsOf, startPath } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -67,7 +67,17 @@ const ledger: LedgerEntry[] = [
     connectionKind: "github_app",
     label: "GitHub · Rome Demo",
     state: "working",
-    status: { state: "working" },
+    status: {
+      state: "needs-setup",
+      settings: [
+        {
+          id: "github-app.install",
+          params: {},
+          text: "Install Rome's GitHub App on a repository",
+          url: "https://github.com/apps/rome-os/installations/new",
+        },
+      ],
+    },
     grants: { user: "authorized" },
     display: {
       user: { displayName: "Rome Demo", handle: "rome-demo", email: null, avatarUrl: null },
@@ -385,14 +395,16 @@ function composioKind(slug: string): Kind {
     icon: icon(`glyph:${entry?.glyph ?? slug}`),
     origin: "composio",
     status: accounts[0]?.status ?? null,
-    connect: { start: startPath(`composio:${slug}`) },
+    // Rome keeps one account per Composio service.
+    connect: accounts.length === 0 ? { start: startPath(`composio:${slug}`) } : null,
     accounts,
   };
 }
 
 /** The `kinds` of `GET /api/connections`, from the fixtures above. */
 export function connectionKinds(): Kind[] {
-  return inCoreOrder([
+  // Core lists the services Composio connects after its own kinds.
+  return [
     // Rome's own Discord bot replaced the guardian's own, which takes no new
     // account.
     ...kindsOf(connections.connections, {
@@ -400,7 +412,7 @@ export function connectionKinds(): Kind[] {
       icon: (kind) => icon(`brand:${kind}`),
     }),
     ...composioCatalog.map((entry) => composioKind(entry.slug)),
-  ]);
+  ];
 }
 
 let mockSetups = 0;
@@ -413,6 +425,30 @@ function connectedSetup(connectionId: string) {
     state: { status: "done", grant: { connectionId } },
     reattached: false,
   });
+}
+
+/** A connection that lost its one grant locks whatever it had unlocked. Which
+ *  capability a grant backs is the registry's to know; every connection here
+ *  holds exactly one grant, so losing it locks them all. Capabilities the
+ *  service never offered stay `unsupported`. */
+export function lockCapabilities(connection: ApiConnection, grant: string) {
+  for (const [capability, status] of Object.entries(connection.capabilities)) {
+    if (status.state !== "unlocked") continue;
+    connection.capabilities[capability as Capability] = {
+      state: "needs-auth",
+      missingGrants: [grant],
+    };
+  }
+}
+
+/** A connection that holds its grant again unlocks what it offers. */
+function unlockCapabilities(connection: ApiConnection) {
+  connection.capabilities = Object.fromEntries(
+    Object.entries(connection.capabilities).map(([capability, status]) => [
+      capability,
+      status.state === "unsupported" ? status : { state: "unlocked" },
+    ]),
+  ) as ApiConnection["capabilities"];
 }
 
 function connect(kind: string) {
@@ -429,6 +465,7 @@ function connect(kind: string) {
     ...template,
     id: `${kind}-new-${mockSetups}`,
     state: "working",
+    status: { state: "working" },
     grants: { [grant]: "authorized" },
     display: {
       [grant]: { displayName: "New account", handle: null, email: null, avatarUrl: null },
@@ -437,6 +474,7 @@ function connect(kind: string) {
     connect: null,
     channel: `${kind}-new-${mockSetups}`,
   };
+  unlockCapabilities(account);
   // A kind's placeholder becomes its first account.
   if (template.id === null) {
     connections.connections.splice(connections.connections.indexOf(template), 1, account);
@@ -457,7 +495,9 @@ function reconnect(id: string) {
   const connection = connections.connections.find((entry) => entry.id === id);
   if (!connection) return HttpResponse.json({ error: "Unknown connection." }, { status: 404 });
   connection.state = "working";
+  connection.status = { state: "working" };
   for (const grant of Object.keys(connection.grants)) connection.grants[grant] = "authorized";
+  unlockCapabilities(connection);
   return connectedSetup(id);
 }
 
@@ -495,9 +535,11 @@ export const connectionKindHandlers = [
     } else {
       // The kind's last account leaves its placeholder behind.
       const grant = Object.keys(connection.grants)[0] ?? "bot";
+      lockCapabilities(connection, grant);
       Object.assign(connection, {
         id: null,
         state: null,
+        status: null,
         grants: { [grant]: "unauthorized" },
         display: { [grant]: null },
         account: null,

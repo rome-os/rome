@@ -57,36 +57,37 @@ export function inCoreOrder(kinds: readonly Kind[]): Kind[] {
   return [...kinds].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** Kinds shown under another as one of its other ways. */
-const OTHER_WAYS: Record<string, string[]> = { github_app: ["github"] };
+/** A kind offered under another kind's tile while neither is connected. */
+const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
+  github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
+};
 
-const STATUS_RANK: Record<Status["state"], number> = { broken: 0, "needs-setup": 1, working: 2 };
+const URGENCY: Record<Status["state"], number> = { broken: 2, "needs-setup": 1, working: 0 };
 
-/** An account's status, as core works it out from its connection. */
-function statusOf(connection: ApiConnection): Status {
-  if (connection.state === "broken") return { state: "broken", reason: "access-refused" };
-  if (connection.accountUnknown) return { state: "broken", reason: "account-unknown" };
-  if (connection.install?.installations === 0) {
+function mostUrgent(accounts: readonly Account[]): Status | null {
+  let worst: Status | null = null;
+  for (const { status } of accounts) {
+    if (!worst || URGENCY[status.state] > URGENCY[worst.state]) worst = status;
+  }
+  return worst;
+}
+
+/** Where a kind or account starts connecting, or why it cannot here. */
+function startOf(connection: ApiConnection, target: string): Kind["connect"] & object {
+  if (connection.connect && !connection.connect.available) {
     return {
-      state: "needs-setup",
-      settings: [
-        {
-          id: "install-github-app",
-          params: {},
-          text: "Install Rome's GitHub App on a repository.",
-          url: connection.install.url,
-        },
-      ],
+      unavailable: connection.connect.unavailableReason ?? "This Rome cannot connect it.",
     };
   }
-  return { state: "working" };
+  return { start: startPath(target) };
 }
 
 /**
- * The `kinds` core answers for `connections`: one per kind of connection,
- * each with its accounts (the connections that give Rome access) and the
- * status of the one that most needs the guardian. GitHub's whole-account way
- * goes under Rome's GitHub App when both are listed.
+ * The `kinds` core answers for `connections`, by the rules of core's
+ * `kindEntries`: one per kind, each with the accounts that give Rome access
+ * and the status of the one that most needs the guardian. A kind offers a new
+ * account while it has none or takes several; GitHub's whole-account way goes
+ * under Rome's GitHub App while neither has an account.
  */
 export function kindsOf(
   connections: readonly ApiConnection[],
@@ -94,52 +95,54 @@ export function kindsOf(
     closed = [],
     icon = () => ({ url: null }),
   }: {
-    /** Kinds no new account can be added to. */
+    /** Kinds this Rome no longer offers. */
     closed?: string[];
     icon?: (kind: string) => Kind["icon"];
   } = {},
 ): Kind[] {
-  const names = [...new Set(connections.map((entry) => entry.connectionKind))];
-  const build = (kind: string): Kind => {
-    const ofKind = connections.filter((entry) => entry.connectionKind === kind);
+  const byKind = new Map<string, ApiConnection[]>();
+  for (const entry of connections) {
+    byKind.set(entry.connectionKind, [...(byKind.get(entry.connectionKind) ?? []), entry]);
+  }
+  const entries = new Map<string, Kind>();
+  for (const [kind, ofKind] of byKind) {
     const accounts = ofKind
-      .filter((entry) => entry.id !== null && entry.state !== null)
+      .filter((entry) => entry.id !== null && entry.status !== null)
       .map((entry): Account => {
-        const grant = Object.keys(entry.grants)[0] ?? "";
-        const display = entry.display[grant];
-        const status = statusOf(entry);
+        const display = Object.values(entry.display).find((value) => value !== null) ?? null;
+        const status = entry.status!;
         return {
           id: entry.id!,
           name: display?.displayName ?? null,
           handle: display?.handle ?? display?.email ?? null,
           status,
-          ...(status.state === "broken" ? { reconnect: { start: startPath(entry.id!) } } : {}),
+          ...(status.state === "broken" ? { reconnect: startOf(entry, entry.id!) } : {}),
         };
       });
-    const hint = ofKind.find((entry) => entry.connect)?.connect;
-    const otherWays = (OTHER_WAYS[kind] ?? []).filter((way) => names.includes(way)).map(build);
-    const worst = [...accounts].sort(
-      (a, b) => STATUS_RANK[a.status.state] - STATUS_RANK[b.status.state],
-    )[0];
-    return {
+    const offered = !closed.includes(kind);
+    if (!offered && accounts.length === 0) continue;
+    const first = ofKind[0]!;
+    const addable = accounts.length === 0 || first.severalAccounts === true;
+    entries.set(kind, {
       kind,
-      name: ofKind[0]?.kindLabel ?? KIND_LABELS[kind] ?? kind,
+      name: first.kindLabel ?? KIND_LABELS[kind] ?? kind,
       icon: icon(kind),
       origin: "rome",
-      status: worst?.status ?? null,
-      connect: closed.includes(kind)
-        ? null
-        : hint && !hint.available
-          ? { unavailable: hint.unavailableReason ?? "Not available on this host." }
-          : { start: startPath(kind) },
-      ...(otherWays.length > 0 ? { otherWays } : {}),
+      status: mostUrgent(accounts),
+      connect: offered && addable ? startOf(first, kind) : null,
       accounts,
-    };
-  };
-  const shownUnder = new Set(
-    Object.entries(OTHER_WAYS)
-      .filter(([kind]) => names.includes(kind))
-      .flatMap(([, ways]) => ways),
-  );
-  return inCoreOrder(names.filter((kind) => !shownUnder.has(kind)).map(build));
+    });
+  }
+  for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {
+    const entry = entries.get(kind);
+    const host = entries.get(under);
+    if (!entry || !host || entry.accounts.length > 0 || host.accounts.length > 0) continue;
+    entries.delete(kind);
+    entries.set(under, {
+      ...host,
+      name: tile,
+      otherWays: [...(host.otherWays ?? []), { ...entry, name: way }],
+    });
+  }
+  return inCoreOrder([...entries.values()]);
 }
