@@ -67,6 +67,7 @@ function githubCard(
   const connection: ApiConnection = {
     id: "conn-github",
     connectionKind: "github",
+    connectsThrough: "sign-in",
     label: "GitHub",
     state: stateOfGrants({ user: state }),
     status: statusOfState(stateOfGrants({ user: state })),
@@ -97,6 +98,7 @@ function githubAppCard(
   const connection: ApiConnection = {
     id: state === "unauthorized" ? null : "conn-github-app",
     connectionKind: "github_app",
+    connectsThrough: "sign-in",
     label: "GitHub",
     state: stateOfGrants({ user: state }),
     status: statusOfState(stateOfGrants({ user: state })),
@@ -129,6 +131,7 @@ function shopifyCard(
   const connection: ApiConnection = {
     id: "conn-shopify",
     connectionKind: "shopify",
+    connectsThrough: "sign-in",
     label: "Shopify",
     state: stateOfGrants({ store: state }),
     status: statusOfState(stateOfGrants({ store: state })),

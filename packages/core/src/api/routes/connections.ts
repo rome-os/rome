@@ -118,6 +118,12 @@ export interface ConnectHint {
   unavailableReason: string | null;
 }
 
+/** How a kind is connected: a sign-in on the platform, or Rome's setup. */
+export type ConnectsThrough = "sign-in" | "setup";
+
+const connectsThrough = (connectionKind: string): ConnectsThrough =>
+  isOAuthProvider(connectionKind) ? "sign-in" : "setup";
+
 export interface ConnectionView
   extends Required<
       Pick<ConnectionAccountFields, "channel" | "platform" | "account" | "link" | "severalAccounts">
@@ -146,6 +152,9 @@ export interface ConnectionView
   display: Record<GrantName, GrantDisplayView | null>;
   capabilities: WireCapabilities;
   connect: ConnectHint | null;
+  /** How the guardian connects the kind: signing in on the platform's own
+   *  page, or answering Rome's setup. */
+  connectsThrough: ConnectsThrough;
   /** Active-setup discovery: per grant, the id of the live grant
    *  setup (if any), so a reopened dashboard re-attaches to it instead of
    *  starting a fresh one. Empty when no setup is in progress. */
@@ -260,6 +269,7 @@ function buildConnectionView(
       grants,
     ),
     connect: connectHint(conn.connectionKind, conn.state()),
+    connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
@@ -352,6 +362,7 @@ function placeholderView(
       grants,
     ),
     connect: connectHint(connectionKind, null),
+    connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
     platform: null,
