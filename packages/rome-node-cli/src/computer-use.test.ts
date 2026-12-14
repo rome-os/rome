@@ -53,7 +53,10 @@ it.each([
   for (const term of [
     "when done",
     "3 minutes idle",
-    "Binding a window again returns its session",
+    "sessionScopes",
+    '"window":9,"scope":"app"',
+    '"session":"s1","window":12',
+    "legacy mode",
     "interrupted  The helper exited or timed out during this call, and the turn goes on",
     "decide whether to continue in chat or bind again",
     "Stopping a turn does not end its sessions, so a later turn can reuse a session ID",

@@ -15,6 +15,7 @@ const unavailable: Record<string, string> = {
   unsupported_action:
     "Check the available actions and update the device host if window sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
+  app_in_use: "This running app already has a session. Wait for its release or choose another app.",
   window_in_use: "Choose another window or wait for its current session to end.",
   window_already_bound: "Choose a free window or wait for its current session to end.",
   window_focus_unavailable:
@@ -89,7 +90,7 @@ function guidance(
     case "window_unavailable":
       return [
         "stale",
-        "Observe the window again if you have a session. If the window closed, list the available windows and bind the target.",
+        "Observe the window again if you have a session. If it closed, choose another window in the app session or bind a new window for a legacy session.",
       ];
     case "security_prompt_active":
       return [

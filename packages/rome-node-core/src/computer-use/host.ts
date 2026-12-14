@@ -128,13 +128,13 @@ interface Helper {
   timer?: NodeJS.Timeout;
 }
 
-/** One bound window. */
+/** Only legacy sessions reserve a single window. */
 interface Session {
   deadline?: number;
   expired?: boolean;
   idleRelease?: Promise<void>;
   binding: string;
-  window: Results["bind"]["window"];
+  window?: number;
   timer?: NodeJS.Timeout;
 }
 
@@ -203,16 +203,33 @@ export class ComputerUseHost {
     return path && this.deps.available(path) ? path : undefined;
   }
 
+  private async listWindows(
+    helper: Helper,
+    application: string | undefined,
+    deadline: number,
+    onTimeout: (error: ComputerUseError) => void,
+  ) {
+    const { windows, appBindings } = await helper.bridge.windows(application, {
+      onTimeout,
+      timeoutMs: this.remaining(deadline),
+    });
+    this.check(helper);
+    // A process may exit between calls. Its reservation ends even when it had no visible windows.
+    if (appBindings) {
+      for (const [id, session] of this.sessions) {
+        if (session.window === undefined && !appBindings.includes(session.binding))
+          this.forget(id, session);
+      }
+    }
+    return windows;
+  }
+
   private readonly operations = {
     "computer.windows": {
       run: async (input, _binary, deadline, onTimeout) => {
         const args = requestParams("windows", input);
         return this.call(true, deadline, async (helper) => {
-          const { windows } = await helper.bridge.windows(args?.application, {
-            onTimeout,
-            timeoutMs: this.remaining(deadline),
-          });
-          this.check(helper);
+          const windows = await this.listWindows(helper, args?.application, deadline, onTimeout);
           return success({
             windows: windows.map(({ binding: _, ownership: __, ...window }) => window),
           });
@@ -221,7 +238,7 @@ export class ComputerUseHost {
     },
     "computer.bind": {
       run: async (input, _binary, deadline, onTimeout, deliver) => {
-        const { window } = requestParams("bind", input);
+        const { window, scope } = requestParams("bind", input);
         // A failed unbind leaves the slot occupied. Recheck it before sending the bind.
         const release = this.pendingReleaseForBind(window)?.catch(() => {});
         if (release) {
@@ -232,12 +249,15 @@ export class ComputerUseHost {
         return this.call(true, deadline, async (helper) => {
           const previousId = this.windowSessions.get(window);
           const previous = previousId ? this.sessions.get(previousId) : undefined;
-          if (!previous && this.sessions.size >= MAX_SESSIONS)
-            throw new ComputerUseError("too_many_sessions");
+          if (!previous && this.sessions.size >= MAX_SESSIONS) {
+            if (this.windowSessions.size < this.sessions.size)
+              await this.listWindows(helper, undefined, deadline, onTimeout);
+            if (this.sessions.size >= MAX_SESSIONS) throw new ComputerUseError("too_many_sessions");
+          }
           const revision = helper.access.revision;
           // The helper revalidates the process and AX root even when the window number is known.
           const bound = await helper.bridge
-            .bind(window, { onTimeout, timeoutMs: this.remaining(deadline) })
+            .bind(window, { scope, onTimeout, timeoutMs: this.remaining(deadline) })
             .catch((cause: unknown) => {
               if (errorCode(cause) === "busy")
                 throw new ComputerUseError("device_sessions_full", { cause });
@@ -265,13 +285,24 @@ export class ComputerUseHost {
             this.forget(previousId, previous);
           }
           const id = "s" + randomBytes(12).toString("base64url");
-          const session: Session = { binding: bound.binding, window: bound.window };
+          const session: Session = { binding: bound.binding, window: scope ? undefined : window };
           this.sessions.set(id, session);
-          this.windowSessions.set(window, id);
+          if (!scope) this.windowSessions.set(window, id);
           this.touch(id, session);
           // Only this answer names the new session. Without it the window would stay held.
           deliver();
-          return success({ session: id, window: bound.window });
+          return success(
+            scope
+              ? {
+                  session: id,
+                  scope,
+                  window: bound.window,
+                  tree: bound.tree,
+                  truncated: bound.truncated,
+                  windows: bound.windows,
+                }
+              : { session: id, window: bound.window },
+          );
         });
       },
     },
@@ -289,12 +320,13 @@ export class ComputerUseHost {
     },
     "computer.observe": {
       run: async (input, binary, deadline, onTimeout) => {
-        const { binding: id, element, screenshot } = sessionParams("observe", input);
-        this.session(id);
+        const { binding: id, window, element, screenshot } = sessionParams("observe", input);
+        this.checkTarget(id, window);
         if (screenshot && !binary) return failure("screenshot_requires_binary");
         return this.call(false, deadline, async (helper) =>
           this.withSession(id, async (session) => {
             const result = await helper.bridge.observe(session.binding, {
+              window,
               timeoutMs: this.remaining(deadline),
               element,
               screenshot,
@@ -309,7 +341,8 @@ export class ComputerUseHost {
     "computer.act": {
       run: async (input, binary, deadline, onTimeout) => {
         const { binding: id, ...action } = sessionParams("act", input);
-        this.session(id);
+        this.checkTarget(id, action.window);
+        if (action.window !== undefined) action.observe ??= true;
         if (typeof action.observe === "object" && action.observe.screenshot && !binary)
           return failure("screenshot_requires_binary");
         return this.call(false, deadline, async (helper) =>
@@ -368,6 +401,7 @@ export class ComputerUseHost {
       capability: {
         id: "computer_use",
         sessionApi: 5,
+        sessionScopes: ["window", "app"],
         prefix: "computer",
         title: "Window Control",
         state,
@@ -684,7 +718,12 @@ export class ComputerUseHost {
     return session;
   }
 
-  /** Runs a call on an open session. A helper that lost the window ends the session. */
+  private checkTarget(id: string, window: number | undefined): void {
+    if ((this.session(id).window === undefined) !== (window !== undefined))
+      throw new ComputerUseError("invalid_request");
+  }
+
+  /** Runs a call on an open session. Only loss of its binding ends the session. */
   private async withSession<T>(id: string, run: (session: Session) => Promise<T>): Promise<T> {
     const session = this.session(id);
     clearTimeout(session.timer);
@@ -776,7 +815,7 @@ export class ComputerUseHost {
     clearTimeout(session.timer);
     if (this.sessions.get(id) === session) {
       this.sessions.delete(id);
-      this.windowSessions.delete(session.window.window);
+      if (session.window !== undefined) this.windowSessions.delete(session.window);
     }
   }
 

@@ -211,6 +211,134 @@ function input(session: string) {
   return { session, steps: [{ type: "type_text", text }] };
 }
 
+it("keeps app binds exclusive across windows without naming or renewing the held session", async () => {
+  rs.useFakeTimers();
+  const host = makeHost({ idleMs: 1000 });
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const bind = (window: number) => runHost(host, "computer.bind", { window, scope: "app" });
+  try {
+    const first = await bind(1);
+    if (!first.ok) throw new Error(first.error.code);
+    const { session } = first.result as { session: string };
+    await rs.advanceTimersByTimeAsync(600);
+    helper.bind.mockRejectedValueOnce(new ComputerUseError("app_in_use"));
+    const duplicate = await bind(2);
+    expect(duplicate).toMatchObject(error("app_in_use"));
+    expect(JSON.stringify(duplicate)).not.toContain(session);
+    helper.bind.mockResolvedValueOnce({
+      binding: randomUUID(),
+      window: { ...window, window: 3, bounds: [...window.bounds] },
+    });
+    expect(await bind(3)).toMatchObject({ ok: true });
+    await rs.advanceTimersByTimeAsync(401);
+    expect(helper.unbind).toHaveBeenCalledWith(nativeId, expect.anything());
+    expect(await runHost(host, "computer.observe", { session, window: 1 })).toMatchObject(
+      error("session_expired"),
+    );
+  } finally {
+    host.disconnect();
+    rs.useRealTimers();
+  }
+});
+
+it("returns immediate and late sibling windows without following focus or rebinding", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const a = { window: 1, title: "A" };
+  const b = { window: 2, title: "B" };
+  const c = { window: 3, title: "Personal", focused: true as const };
+  const state = { binding: nativeId, tree, truncated: false };
+  helper.bind.mockImplementationOnce(async () => ({
+    ...state,
+    window: { ...window, bounds: [...window.bounds] },
+    windows: [a],
+  }));
+  const bound = await f.json("computer.bind", { window: 1, scope: "app" });
+  expect(bound).toMatchObject({ result: { tree, windows: [a], scope: "app" } });
+  const session = bound!.result.session;
+  expect(helper.bind).toHaveBeenCalledWith(1, expect.objectContaining({ scope: "app" }));
+  expect(await f.json("computer.act", input(session))).toMatchObject(error("invalid_request"));
+  expect(await f.json("computer.observe", { session })).toMatchObject(error("invalid_request"));
+  helper.act.mockResolvedValueOnce({
+    ...state,
+    dispatched: true,
+    completedSteps: 1,
+    settled: true,
+    windows: [a, b],
+  });
+  expect(await f.json("computer.act", { ...input(session), window: 1 })).toMatchObject({
+    result: { session, tree, windows: [a, b] },
+  });
+  expect(helper.act).toHaveBeenCalledWith(
+    expect.objectContaining({ window: 1, observe: true }),
+    expect.anything(),
+  );
+  helper.observe.mockImplementationOnce(async () => ({ ...state, windows: [a, b, c] }));
+  const refresh = await f.json("computer.observe", { session, window: 1 });
+  expect(refresh?.result).toEqual({ session, tree, truncated: false, windows: [a, b, c] });
+  expect(helper.observe).toHaveBeenCalledWith(nativeId, expect.objectContaining({ window: 1 }));
+  expect(helper.windows).not.toHaveBeenCalled();
+  expect(helper.bind).toHaveBeenCalledTimes(1);
+  helper.observe.mockRejectedValueOnce(new ComputerUseError("window_unavailable"));
+  expect(await f.json("computer.observe", { session, window: 1 })).toMatchObject(
+    error("window_unavailable"),
+  );
+  expect(await f.json("computer.observe", { session, window: 4 })).toMatchObject({
+    result: { session, tree },
+  });
+  expect(await f.json("computer.unbind", { session })).toMatchObject({
+    result: { released: true },
+  });
+  expect(helper.unbind).toHaveBeenCalledTimes(1);
+});
+
+it("reclaims a full host slot after app exit without exposing native binding IDs", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const bindings = Array.from({ length: 9 }, () => randomUUID());
+  helper.bind.mockImplementation(async (id) => ({
+    binding: bindings[id - 1],
+    window: { ...window, window: id, bounds: [...window.bounds] },
+  }));
+  helper.windows.mockImplementation(async () => ({ windows: [], appBindings: bindings.slice(1) }));
+  const open = (window: number) => f.json("computer.bind", { window, scope: "app" });
+  const first = await open(1);
+  for (let i = 2; i <= 9; i++) expect(await open(i)).toMatchObject({ ok: true });
+  expect(await f.json("computer.windows")).toMatchObject({ result: { windows: [] } });
+  expect(
+    await f.json("computer.observe", { session: first!.result.session, window: 1 }),
+  ).toMatchObject(error("session_expired"));
+});
+
+it("ends an app session on process exit or helper shutdown and never widens a legacy bind", async () => {
+  const helper = fakeHelper();
+  mock.launch.mockResolvedValue(helper);
+  const f = executor();
+  const legacy = await f.bind();
+  expect(await f.json("computer.observe", { session: legacy, window: 2 })).toMatchObject(
+    error("invalid_request"),
+  );
+  expect(await f.json("computer.act", { ...input(legacy), window: 2 })).toMatchObject(
+    error("invalid_request"),
+  );
+  const open = async (window: number) =>
+    (await f.json("computer.bind", { window, scope: "app" }))!.result.session;
+  const session = await open(2);
+  helper.observe.mockRejectedValueOnce(new ComputerUseError("binding_unavailable"));
+  const read = () => f.json("computer.observe", { session, window: 2 });
+  expect(await read()).toMatchObject(error("session_expired"));
+  const fresh = await open(2);
+  expect(fresh).not.toBe(session);
+  expect(await read()).toMatchObject(error("session_expired"));
+  helper.close();
+  expect(await f.json("computer.observe", { session: fresh, window: 2 })).toMatchObject(
+    error("session_expired"),
+  );
+});
+
 it("starts the helper on the first window call once the person set Computer Use up", async () => {
   const helper = fakeHelper();
   mock.launch.mockResolvedValue(helper);
@@ -472,6 +600,7 @@ it("advertises only the window operations, with their usage and the guide", asyn
   );
   expect(Object.keys(info.usage).sort()).toEqual(info.actions);
   expect(info.capability.guide).toBe(COMPUTER_USE_GUIDE);
+  expect(info.capability.sessionScopes).toEqual(["window", "app"]);
 });
 
 it("publishes no usage or guide while the helper is missing or this Mac cannot run it", async () => {
