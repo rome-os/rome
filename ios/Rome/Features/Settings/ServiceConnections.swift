@@ -566,9 +566,11 @@ struct ServiceConnectionScreen: View {
         ) { account in
             Button("Disconnect", role: .destructive) {
                 Task {
-                    // The account's page has nothing left to show: go back,
-                    // unless the instance has something to say about it.
-                    if await store.disconnect(account, from: key), store.afterDisconnect[key] == nil { dismiss() }
+                    // An account's page has nothing left to show: go back,
+                    // unless the instance has something to say about it. A
+                    // kind's own page stays, to offer Connect again.
+                    if await store.disconnect(account, from: key), key.contains("#"),
+                       store.afterDisconnect[key] == nil { dismiss() }
                 }
             }
             Button("Cancel", role: .cancel) {}
