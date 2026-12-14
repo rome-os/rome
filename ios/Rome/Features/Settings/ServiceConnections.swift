@@ -125,8 +125,11 @@ final class ServiceConnectionsStore {
         guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(["returnOrigin": returnOrigin])) else {
             return .ended(.failed(String(localized: "Connection did not start")))
         }
-        guard started.ok, let cid = started.body["cid"]?.string else {
+        guard started.ok else {
             return .ended(.failed(started.body["error"]?.string ?? String(localized: "Connection did not start")))
+        }
+        guard let cid = started.body["cid"]?.string else {
+            return await followWithoutSetup(started.body)
         }
         var step = SetupStep(state: started.body["state"])
         var opened: String?
@@ -151,6 +154,35 @@ final class ServiceConnectionsStore {
             }
         }
         return .ended(.failed(nil))
+    }
+
+    /// A start that answers a page but no setup to read, as Shopify's and
+    /// Composio's do: open the page, and read the list until the kind gains
+    /// an account or its broken one works again.
+    private func followWithoutSetup(_ body: JSONValue) async -> Outcome {
+        let kindId = body["connectionKind"]?.string
+        switch SetupStep(state: body["state"]) {
+        case .done: return .ended(.connected(account: nil))
+        case .openPage(let page):
+            guard let kindId, let url = ConnectRunner.webURL(page, origin: backend.origin) else {
+                return .ended(.failed(String(localized: "Connection did not start")))
+            }
+            let before = kind(kindId)
+            browser.open(url)
+            for _ in 0..<ConnectTiming.attempts {
+                await sleep(ConnectTiming.interval)
+                if Task.isCancelled { return .ended(.idle) }
+                await load()
+                let now = kind(kindId)
+                if (now?.accounts.count ?? 0) > (before?.accounts.count ?? 0)
+                    || (before?.status != .working && now?.status == .working) {
+                    return .ended(.connected(account: nil))
+                }
+            }
+            return .ended(.failed(nil))
+        case .failed(let reason): return .ended(.failed(reason))
+        default: return .ended(.failed(String(localized: "Connection did not start")))
+        }
     }
 
     /// The guardian closed the sign-in sheet: stop waiting, and read the list

@@ -150,6 +150,33 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(backend.connectCalls.filter { $0.method == "POST" }.map(\.path) == [start])
     }
 
+    /// A start that answers a page but no setup, as Shopify's does, opens
+    /// the page and reads the list until the kind has an account.
+    @Test func aStartWithoutASetupWaitsForTheAccount() async {
+        let backend = FakeBackend()
+        let start = "/api/connections/shopify/start"
+        backend.replies = [
+            "/api/connections": [
+                list(kind("shopify", "Shopify", connect: .object(["start": .string(start)]))),
+                list(kind("shopify", "Shopify", connect: .object(["start": .string(start)]))),
+                list(kind("shopify", "Shopify", status: working, accounts: [account("s-1", "rome-store")])),
+            ],
+            start: [ConnectReply(ok: true, body: .object([
+                "connectionKind": .string("shopify"),
+                "state": .object(["status": .string("awaiting-redirect"), "url": .string("https://shopify.example.com/install")]),
+            ]))],
+        ]
+        let browser = SilentBrowser()
+        let store = store(backend, browser)
+        await store.load()
+        store.start(store.kind("shopify")?.connect, for: "shopify")
+        for _ in 0..<200 where store.phases["shopify"] != nil { await Task.yield() }
+        #expect(store.phases["shopify"] == nil)
+        #expect(browser.opened.map(\.absoluteString) == ["https://shopify.example.com/install"])
+        #expect(store.connected.map(\.kind) == ["shopify"])
+        #expect(!backend.connectCalls.contains { $0.path.hasPrefix("/api/setups/") })
+    }
+
     /// A setup that asks for a form, such as a bot token, is finished on the
     /// web, and nothing opens here.
     @Test func aFormSendsTheGuardianToTheWeb() async {
