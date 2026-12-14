@@ -197,6 +197,21 @@ protocol RomeBackend: AnyObject, Sendable {
     func isGuardian() async -> Bool
     /// The instance's apps, every origin; `AppLinks.mine` picks the guardian's.
     func apps() async throws -> [InstalledApp]
+    /// `GET /apps/updates`: the apps with a newer release. Rome Cloud is
+    /// asked once per app, so it is read sparingly (`AppActionsStore`).
+    func appUpgrades() async throws -> [AppUpgrade]
+    /// `POST /apps` with the upgrade's source: the app is installed again at
+    /// the newer release.
+    func upgradeApp(id: String, source: JSONValue) async throws
+    /// `PATCH /apps/<id>`: turns the app on or off.
+    func setAppEnabled(id: String, enabled: Bool) async throws
+    /// `DELETE /apps/<id>`; `purge` erases its data too.
+    func uninstallApp(id: String, purge: Bool) async throws
+    /// The dashboard sidebar's pins, `sidebarPins` in `GET /settings`, as
+    /// stored; nil when none were ever saved.
+    func sidebarPins() async throws -> [JSONValue]?
+    /// Saves the dashboard sidebar's pins, in full.
+    func saveSidebarPins(_ pins: [JSONValue]) async throws
     /// The session cookie for a web view on the instance; nil without one.
     func webSessionCookie() -> HTTPCookie?
     /// The language the server writes in for the guardian: "en" or "zh-CN".
@@ -745,6 +760,42 @@ final class LiveBackend: RomeBackend {
         return list.apps
     }
 
+    func appUpgrades() async throws -> [AppUpgrade] {
+        let list: AppUpgrades = try await client.get("/apps/updates")
+        return list.upgradable
+    }
+
+    func upgradeApp(id: String, source: JSONValue) async throws {
+        try await appWrite(method: "POST", apiPath: "/api/apps", body: .object(["source": source]))
+    }
+
+    func setAppEnabled(id: String, enabled: Bool) async throws {
+        try await appWrite(method: "PATCH", apiPath: "/api/apps/\(escape(id))", body: .object(["enabled": .bool(enabled)]))
+    }
+
+    func uninstallApp(id: String, purge: Bool) async throws {
+        try await appWrite(method: "DELETE", apiPath: "/api/apps/\(escape(id))", body: .object(["purge": .bool(purge)]))
+    }
+
+    /// An app's lifecycle write, as the web sends it. Through `exchange`,
+    /// which keeps the path as built: a Store app's id is one encoded
+    /// segment (`@alice%2Fmeals`), and a path would encode it twice. The
+    /// server answers once the install or removal is done, which can take
+    /// minutes, so the request waits as long. A refusal throws.
+    private func appWrite(method: String, apiPath: String, body: JSONValue) async throws {
+        let reply = try await client.exchange(method: method, apiPath: apiPath, json: body, timeout: 300)
+        guard reply.ok else { throw APIError.server(status: 0, message: reply.body["error"]?.string) }
+    }
+
+    func sidebarPins() async throws -> [JSONValue]? {
+        let settings: JSONValue = try await client.get("/settings")
+        return settings["sidebarPins"]?.array
+    }
+
+    func saveSidebarPins(_ pins: [JSONValue]) async throws {
+        try await client.put("/settings", json: .object(["sidebarPins": .array(pins)]))
+    }
+
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
 
     func sendFeedback(_ text: String) async throws {
@@ -951,6 +1002,13 @@ extension RomeBackend {
     func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking { speaking }
     func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data { throw APIError.notFound }
     func apps() async throws -> [InstalledApp] { [] }
+    /// Stand-ins offer no upgrades and change no app.
+    func appUpgrades() async throws -> [AppUpgrade] { [] }
+    func upgradeApp(id: String, source: JSONValue) async throws { throw APIError.notFound }
+    func setAppEnabled(id: String, enabled: Bool) async throws { throw APIError.notFound }
+    func uninstallApp(id: String, purge: Bool) async throws { throw APIError.notFound }
+    func sidebarPins() async throws -> [JSONValue]? { nil }
+    func saveSidebarPins(_ pins: [JSONValue]) async throws { throw APIError.notFound }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
     func startChatGPTDeviceLogin() async throws -> DeviceLoginCode { throw APIError.notFound }

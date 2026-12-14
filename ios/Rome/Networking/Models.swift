@@ -965,8 +965,38 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var origin: String?
     var hideInLauncher: Bool?
     var status: String?
+    /// The rest is what the app's menu reads (`AppAction.menu`), as the web's
+    /// app menu does. An older server may leave any of it out: the entry it
+    /// gates stays hidden.
+    /// `installed`, `installing`, `failed` and the like.
+    var phase: String?
+    var isEnabled: Bool?
+    var canToggle: Bool?
+    var canUninstall: Bool?
+    var canPublish: Bool?
+    var canManagePublicAccess: Bool?
+    /// The app ships its source, so it can be remixed.
+    var includeSource: Bool?
+    var hasFrontend: Bool?
+    /// `/apps/<id>`, the app's page inside the dashboard.
+    var href: String?
 
     var name: String { displayName ?? id }
+}
+
+/// One app of `GET /apps/updates`: a newer release it can be upgraded to.
+struct AppUpgrade: Codable, Hashable, Sendable {
+    var appId: String
+    /// The installed version this was worked out against: once the app's
+    /// version differs, the upgrade is stale and never offered.
+    var currentVersion: String
+    var availableVersion: String
+    /// What `POST /apps` takes back to upgrade, as the server wrote it.
+    var targetSource: JSONValue
+}
+
+struct AppUpgrades: Codable, Sendable {
+    var upgradable: [AppUpgrade]
 }
 
 struct AppList: Codable, Sendable {

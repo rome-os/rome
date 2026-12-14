@@ -33,6 +33,17 @@ struct AppWebScreen: View {
     @State private var askingRome: AskRomeRequest?
     /// The comment the card's Add made, handed over once the card is gone.
     @State private var added: CommentDraft?
+    /// The uninstall the menu asks about.
+    @State private var confirming: AppUninstallConfirm?
+    /// The app's details page, over the app, from its menu.
+    @State private var detailsPage: InstancePageLink?
+
+    /// The app's own menu, as the web's: for an app, not a page of the
+    /// instance, and never for a visitor.
+    private var manages: Bool { pageURL == nil && !workspace.isVisitor }
+    /// The app as the list last read it, for its menu; the one opened when
+    /// the list does not hold it.
+    private var current: InstalledApp { workspace.apps.first { $0.id == app.id } ?? app }
 
     /// The instance's origin; nil for demo data, which shows a sample page.
     private var origin: URL? { workspace.backend.origin }
@@ -74,6 +85,10 @@ struct AppWebScreen: View {
                     .frame(maxHeight: .infinity)
                 }
             }
+            .appActionsHost(store: workspace.appActions, confirming: $confirming) { action in
+                // The app is gone: nothing is left to show.
+                if action.confirms { dismiss() }
+            }
         }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
@@ -87,6 +102,36 @@ struct AppWebScreen: View {
             guard pageURL == nil else { return }
             RecentApps(host: workspace.host, account: workspace.backend.account).record(app.id)
             WidgetShelf.shared.recordOpen(appId: app.id, instanceId: workspace.instanceID)
+            // The menu goes by the app as the server now says it is.
+            if manages { await workspace.appActions.refresh(apps: true) }
+        }
+        .sheet(item: $detailsPage, onDismiss: {
+            // Access, publish and remix change the app there.
+            Task { await workspace.appActions.refresh(apps: true) }
+        }) { page in
+            InstancePageScreen(workspace: workspace, url: page.url)
+                .modifier(WebSheetPresentation())
+        }
+    }
+
+    /// An entry of the app's menu: a write here, or the details page, where
+    /// the web's dialog for it is.
+    private func run(_ action: AppAction) {
+        let app = current
+        if action.opensDetails {
+            guard let origin, let url = AppLinks.detailsURL(origin: origin, appId: app.id) else { return }
+            detailsPage = InstancePageLink(url: url)
+        } else if action.confirms {
+            confirming = AppUninstallConfirm(app: app, erase: action == .uninstallAndErase)
+        } else {
+            Task {
+                let done = await workspace.appActions.perform(action, on: app)
+                // A new release, or the app turned on or off: the page shows it.
+                if done, action.changesApp {
+                    failed = false
+                    reloads += 1
+                }
+            }
         }
     }
 
@@ -136,20 +181,34 @@ struct AppWebScreen: View {
                 .accessibilityIdentifier("app-chat")
             }
             Menu {
-                Button { failed = false; reloads += 1 } label: {
-                    Label("Reload", systemImage: "arrow.clockwise")
+                // The app's own entries, as the web's app menu has them; the
+                // page's below, after a divider.
+                if manages {
+                    AppActionsMenu(app: current, store: workspace.appActions, onAction: run)
                 }
-                if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
-                    Button { openURL(url) } label: {
-                        Label("Open in Safari", systemImage: "safari")
+                Section {
+                    Button { failed = false; reloads += 1 } label: {
+                        Label("Reload", systemImage: "arrow.clockwise")
+                    }
+                    if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
+                        Button { openURL(url) } label: {
+                            Label("Open in Safari", systemImage: "safari")
+                        }
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis")
-                    .romeFont(17, .semibold)
-                    .foregroundStyle(Palette.fg)
-                    .frame(width: 44, height: 44)
-                    .glassSurface(Circle(), interactive: true)
+                Group {
+                    // A write from the menu runs on this app.
+                    if workspace.appActions.acting?.appId == app.id {
+                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .romeFont(17, .semibold)
+                            .foregroundStyle(Palette.fg)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .glassSurface(Circle(), interactive: true)
             }
             .accessibilityLabel("More")
         }

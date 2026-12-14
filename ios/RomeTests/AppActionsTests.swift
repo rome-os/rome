@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+@testable import Rome
+
+/// An app's menu, in the app's header and on a long press in Apps: the web's
+/// app menu entries under the web's rules, and the writes behind them.
+@MainActor
+@Suite struct AppActionsTests {
+    private func app(
+        id: String = "habits",
+        version: String = "1.0.0",
+        origin: String = "local",
+        manages: Bool = true,
+        enabled: Bool = true
+    ) -> InstalledApp {
+        var app = InstalledApp(id: id, displayName: "Habits", version: version, fullHref: "/full/apps/\(id)", origin: origin)
+        app.phase = "installed"
+        app.hasFrontend = true
+        app.href = "/apps/\(id)"
+        app.isEnabled = enabled
+        app.canToggle = manages
+        app.canUninstall = manages
+        app.canPublish = manages
+        app.canManagePublicAccess = manages
+        return app
+    }
+
+    private func upgrade(_ id: String = "habits", from current: String = "1.0.0", to available: String = "1.1.0") -> AppUpgrade {
+        AppUpgrade(appId: id, currentVersion: current, availableVersion: available, targetSource: .object(["mode": .string("appstore"), "version": .string(available)]))
+    }
+
+    private func store(_ backend: FakeBackend) -> AppActionsStore {
+        let store = AppActionsStore(backend: backend)
+        store.reloadApps = { try? await backend.apps() }
+        return store
+    }
+
+    @Test func aManagedAppHasTheWebsGroupsInItsOrder() {
+        let menu = AppAction.menu(for: app(), upgrade: upgrade(), pinned: false)
+        #expect(menu == [
+            [.upgrade(version: "1.1.0")],
+            [.details, .pin],
+            [.access, .publish],
+            [.disable, .uninstall, .uninstallAndErase],
+        ])
+    }
+
+    @Test func eachEntryFollowsItsOwnField() {
+        var plain = app(manages: false, enabled: false)
+        plain.canToggle = true
+        let menu = AppAction.menu(for: plain, upgrade: nil, pinned: true)
+        #expect(menu == [[.details, .unpin], [.enable]])
+    }
+
+    /// An older server sends none of the fields: only the details page shows.
+    @Test func anAppWithoutTheFieldsOffersItsDetailsOnly() throws {
+        let json = #"{"id":"habits","displayName":"Habits","version":"1.0.0","fullHref":"/full/apps/habits","origin":"local"}"#
+        let old = try JSONDecoder().decode(InstalledApp.self, from: Data(json.utf8))
+        #expect(AppAction.menu(for: old, upgrade: nil, pinned: false) == [[.details]])
+    }
+
+    @Test func theFieldsDecodeFromTheList() throws {
+        let json = #"{"id":"habits","phase":"installed","isEnabled":false,"canToggle":true,"canUninstall":true,"canPublish":false,"canManagePublicAccess":true,"includeSource":true,"hasFrontend":true,"href":"/apps/habits"}"#
+        let app = try JSONDecoder().decode(InstalledApp.self, from: Data(json.utf8))
+        #expect(app.phase == "installed" && app.isEnabled == false && app.canToggle == true)
+        #expect(app.canPublish == false && app.canManagePublicAccess == true && app.includeSource == true)
+        #expect(app.hasFrontend == true && app.href == "/apps/habits")
+    }
+
+    /// Worked out against another version, an upgrade could install an older release.
+    @Test func aStaleUpgradeIsNotOffered() {
+        let menu = AppAction.menu(for: app(version: "1.1.0"), upgrade: upgrade(from: "1.0.0", to: "1.1.0"), pinned: false)
+        #expect(!menu.joined().contains(.upgrade(version: "1.1.0")))
+    }
+
+    @Test func onlyAnInstalledStoreAppWithItsSourceIsRemixed() {
+        var store = app(origin: "appstore")
+        #expect(!AppAction.canRemix(store))
+        store.includeSource = true
+        #expect(AppAction.canRemix(store))
+        #expect(AppAction.menu(for: store, upgrade: nil, pinned: false).first == [.remix])
+        store.phase = "installing"
+        #expect(!AppAction.canRemix(store))
+        var local = app()
+        local.includeSource = true
+        #expect(!AppAction.canRemix(local))
+    }
+
+    @Test func theDialogEntriesOpenTheDetailsPage() {
+        #expect([AppAction.remix, .details, .access, .publish].allSatisfy(\.opensDetails))
+        #expect(![AppAction.upgrade(version: "1"), .pin, .disable, .uninstall].contains { $0.opensDetails })
+        #expect(AppAction.uninstall.confirms && AppAction.uninstallAndErase.confirms && !AppAction.disable.confirms)
+    }
+
+    @Test func theDetailsPageNamesAStoreAppAsOneSegment() throws {
+        let origin = try #require(URL(string: "https://jessie.romeos.cc"))
+        #expect(AppLinks.detailsURL(origin: origin, appId: "habits")?.absoluteString == "https://jessie.romeos.cc/app-details/habits")
+        #expect(AppLinks.detailsURL(origin: origin, appId: "@alice/meals")?.absoluteString == "https://jessie.romeos.cc/app-details/%40alice%2Fmeals")
+    }
+
+    /// No pins saved yet: the first starts from the dashboard's own three.
+    @Test func aFirstPinKeepsTheDashboardsRequiredEntries() async {
+        let backend = FakeBackend()
+        let store = store(backend)
+        #expect(await store.perform(.pin, on: app()))
+        #expect(backend.savedPins == [AppActionsStore.requiredPins + [.object(["type": .string("app"), "id": .string("habits")])]])
+        #expect(store.isPinned("habits"))
+        #expect(await store.perform(.unpin, on: app()))
+        #expect(backend.storedPins == AppActionsStore.requiredPins)
+        #expect(!store.isPinned("habits"))
+    }
+
+    /// A pin made elsewhere since the menu read the list stays.
+    @Test func aPinReadsTheListAgainFirst() async {
+        let backend = FakeBackend()
+        let store = store(backend)
+        await store.refresh()
+        let other: JSONValue = .object(["type": .string("app"), "id": .string("notes")])
+        backend.storedPins = AppActionsStore.requiredPins + [other]
+        await store.perform(.pin, on: app())
+        #expect(backend.storedPins == AppActionsStore.requiredPins + [other, .object(["type": .string("app"), "id": .string("habits")])])
+    }
+
+    /// Each read of the upgrades asks Rome Cloud once per app: it holds a while.
+    @Test func theUpgradesAreReadOnceInAWhile() async {
+        let backend = FakeBackend()
+        backend.upgradeList = [upgrade()]
+        let store = store(backend)
+        await store.refresh()
+        await store.refresh()
+        #expect(backend.upgradeReads == 1)
+        #expect(store.menu(for: app()).first == [.upgrade(version: "1.1.0")])
+    }
+
+    @Test func anUpgradeSendsItsSourceAndIsNoLongerOffered() async {
+        let backend = FakeBackend()
+        backend.appList = [app()]
+        backend.upgradeList = [upgrade()]
+        let store = store(backend)
+        await store.refresh()
+        #expect(await store.perform(.upgrade(version: "1.1.0"), on: app()))
+        #expect(backend.appWrites == ["upgrade habits"])
+        #expect(store.upgrades["habits"] == nil)
+        #expect(store.acting == nil && store.failure == nil)
+    }
+
+    /// The request can end before the install does; the list tells.
+    @Test func anUpgradeTheListShowsDoneIsNoFailure() async {
+        let backend = FakeBackend()
+        var upgraded = app()
+        upgraded.version = "1.1.0"
+        backend.appList = [upgraded]
+        backend.upgradeList = [upgrade()]
+        backend.appWriteError = .network
+        let store = store(backend)
+        await store.refresh()
+        #expect(await store.perform(.upgrade(version: "1.1.0"), on: app()))
+        #expect(store.failure == nil)
+    }
+
+    @Test func aFailedWriteSaysSoAndKeepsTheUpgrade() async {
+        let backend = FakeBackend()
+        backend.appList = [app()]
+        backend.upgradeList = [upgrade()]
+        backend.appWriteError = .server(status: 500, message: nil)
+        let store = store(backend)
+        await store.refresh()
+        #expect(!(await store.perform(.upgrade(version: "1.1.0"), on: app())))
+        #expect(store.failure == AppActionsStore.failure(.upgrade(version: "1.1.0"), name: "Habits"))
+        #expect(store.upgrades["habits"] != nil)
+    }
+
+    @Test func theWritesGoToTheirRoutes() async {
+        let backend = FakeBackend()
+        backend.appList = [app()]
+        let store = store(backend)
+        #expect(await store.perform(.disable, on: app()))
+        #expect(await store.perform(.enable, on: app(enabled: false)))
+        #expect(await store.perform(.uninstallAndErase, on: app()))
+        #expect(backend.appWrites == ["disable habits", "enable habits", "erase habits"])
+        // A page entry is the screen's to open: nothing is written.
+        #expect(!(await store.perform(.details, on: app())))
+        #expect(backend.appWrites.count == 3)
+    }
+}
