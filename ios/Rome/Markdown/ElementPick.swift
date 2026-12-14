@@ -14,18 +14,18 @@ struct ElementPick: Hashable {
         case area
 
         /// The field's name in the opened chip.
-        var title: Text {
+        var title: String {
             switch self {
-            case .app: Text("App")
-            case .window: Text("Window")
-            case .page: Text("Page")
-            case .url: Text("Address")
-            case .element: Text("Element")
-            case .label: Text("Name")
-            case .value: Text("Value")
-            case .text: Text("Text")
-            case .selectedText: Text("Selected text")
-            case .area: Text("Area")
+            case .app: String(localized: "App")
+            case .window: String(localized: "Window")
+            case .page: String(localized: "Page")
+            case .url: String(localized: "Address")
+            case .element: String(localized: "Element")
+            case .label: String(localized: "Name")
+            case .value: String(localized: "Value")
+            case .text: String(localized: "Text")
+            case .selectedText: String(localized: "Selected text")
+            case .area: String(localized: "Area")
             }
         }
     }
@@ -165,6 +165,7 @@ struct ElementPickChip: View {
     @State private var open = ElementPickChip.startsOpen
     @Environment(\.rowTopHold) private var rowTopHold
     @Environment(\.transcriptRowID) private var rowID
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var ink: Color { tone == .sent ? .white : Palette.fg }
     private var muted: Color { tone == .sent ? Color.white.opacity(0.75) : Palette.sub }
@@ -199,16 +200,19 @@ struct ElementPickChip: View {
             .buttonStyle(.plain)
             .accessibilityHint(open ? Text("Show less") : Text("Show more"))
             if open {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
+                let column = titleWidth
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(pick.entries, id: \.field) { entry in
-                        GridRow {
-                            entry.field.title
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(verbatim: entry.field.title)
                                 .romeFont(15)
                                 .foregroundStyle(muted)
+                                .frame(width: column, alignment: .leading)
                             Text(verbatim: entry.value)
                                 .romeFont(15)
                                 .foregroundStyle(ink)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -218,6 +222,15 @@ struct ElementPickChip: View {
         // Open, it takes the bubble's whole width, so the values wrap there
         // and the row is measured as tall as it is drawn.
         .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
+    }
+
+    /// The widest name of the fields shown, as drawn: the names' column. A
+    /// SwiftUI `Grid` here left the values a narrow column and the row a line
+    /// shorter than drawn.
+    private var titleWidth: CGFloat {
+        let font = UIFont.systemFont(ofSize: ScaledFont.scaled(15, for: dynamicTypeSize))
+        let widest = pick.entries.map { ($0.field.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return widest.rounded(.up) + 1
     }
 
     private func toggle() {
