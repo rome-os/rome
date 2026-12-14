@@ -560,6 +560,16 @@ describe("TileConnect", () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalled(), POLL);
   });
 
+  it("says a start failed and offers Connect again when the request never reaches Rome", async () => {
+    rs.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+    const { onFlash } = renderTile("composio:notion");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect composio:notion" }));
+
+    await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to start the setup."));
+    expect(screen.getByRole("button", { name: "Connect composio:notion" })).toBeTruthy();
+  });
+
   describe("a start with no setup behind it, as Composio's sign-in", () => {
     function handOff() {
       rs.spyOn(globalThis, "fetch").mockImplementation(

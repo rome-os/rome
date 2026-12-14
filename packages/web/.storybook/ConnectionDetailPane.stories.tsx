@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from "storybook-react-rsbuild";
 import { MemoryRouter } from "react-router-dom";
 import "../src/i18n";
+import { ConnectionBrandBadge } from "../src/components/brand-icons/connection-badges";
 import { ConnectionDetailBody } from "../src/components/ConnectionDetail";
+import { ConnectionHeaderStatus } from "../src/components/connections/connection-header-status";
+import { DetailPane } from "../src/components/connections/detail-pane";
 import type { ConnectionCard } from "../src/lib/connection-cards";
 
 const notConnected: ConnectionCard = {
@@ -57,6 +60,18 @@ const meta = {
     onRefresh: { control: false },
     onFlash: { control: false },
   },
+  // The pane the detail opens in, with the status the kind reports.
+  render: (args) => (
+    <DetailPane
+      label={args.card.label}
+      backLabel="Connections"
+      onClose={() => undefined}
+      mark={<ConnectionBrandBadge connection={args.card.service} />}
+      status={<ConnectionHeaderStatus status={args.card.slots[0]?.status ?? null} />}
+    >
+      <ConnectionDetailBody {...args} />
+    </DetailPane>
+  ),
   decorators: [
     (Story) => (
       <MemoryRouter>

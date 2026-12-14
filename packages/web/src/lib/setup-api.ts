@@ -141,7 +141,8 @@ async function postSetupStart(
         ? {}
         : { returnOrigin: globalThis.location.origin }),
     }),
-  });
+  }).catch(() => null);
+  if (!res) return { ok: false, error: "Failed to start the setup." };
   if (!res.ok) {
     const payload = (await res.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to start the setup." };
