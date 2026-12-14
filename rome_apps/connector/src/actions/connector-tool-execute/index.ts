@@ -55,7 +55,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
               : romeManagedToolExecuteHint(toolkit),
         };
       }
-      const client = await loadConnectorClient(deps.appContext.db);
+      const client = await loadConnectorClient(deps.appContext);
       if (!client) {
         return {
           status: "error",
