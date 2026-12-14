@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A block of Markdown. The parser covers what agents write in chat: paragraphs,
 /// headings, bullet and numbered lists, quotes, fenced code, rules,
-/// GitHub-flavoured tables, picture sets and Mermaid diagrams.
+/// GitHub-flavoured tables, picture sets, Mermaid diagrams and picked elements.
 enum MarkdownBlock: Hashable {
     case paragraph(String)
     case heading(level: Int, text: String)
@@ -21,6 +21,8 @@ enum MarkdownBlock: Hashable {
     case pictures(layout: PictureLayout, items: [PictureItem])
     /// A closed ```` ```mermaid ```` fence whose source parses as a diagram.
     case diagram(String)
+    /// An ```` ```element_pick ```` fence that reads as a picked element.
+    case elementPick(ElementPick)
 }
 
 /// One item of a list: its text, and the lists indented under it.
@@ -229,11 +231,13 @@ enum MarkdownParser {
 
     /// A fenced block: a picture set when it is a `pictures` fence with a safe
     /// picture on at least one line, a diagram when it is a `mermaid` fence
-    /// that parses, else code. `language` is the whole info string. `closed`
+    /// that parses, a picked element when it is an `element_pick` fence that
+    /// reads as one, else code. `language` is the whole info string. `closed`
     /// is false for a fence the text ends inside.
     static func fenced(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock] {
         pictureSet(language: language, lines: lines, closed: closed)
             ?? diagram(language: language, lines: lines, closed: closed)
+            ?? elementPick(language: language, lines: lines, closed: closed)
             ?? [.code(language: language, text: lines.joined(separator: "\n"))]
     }
 
@@ -246,6 +250,15 @@ enum MarkdownParser {
         let source = lines.joined(separator: "\n")
         guard MermaidParser.parse(source) != nil else { return nil }
         return [.diagram(source)]
+    }
+
+    /// The element an `element_pick` fence holds, or nil when the fence is
+    /// another kind or does not read as one.
+    static func elementPick(language: String?, lines: [String], closed: Bool) -> [MarkdownBlock]? {
+        guard ElementPick.isFence(language: language),
+              let pick = ElementPick.parse(lines: lines, closed: closed)
+        else { return nil }
+        return [.elementPick(pick)]
     }
 
     /// The picture set a `pictures` fence holds, or nil when the fence is
@@ -857,7 +870,7 @@ struct MarkdownText: View {
     static func isText(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .paragraph, .heading, .list, .quote: true
-        case .code, .rule, .image, .table, .pictures, .diagram: false
+        case .code, .rule, .image, .table, .pictures, .diagram, .elementPick: false
         }
     }
 
@@ -867,7 +880,7 @@ struct MarkdownText: View {
         switch block {
         case .paragraph(let text), .heading(_, let text), .quote(let text), .code(_, let text): return words(text)
         case .list(_, _, let items): return items.contains { words($0.text) || $0.children.contains(where: selects) }
-        case .rule, .image, .table, .pictures, .diagram: return false
+        case .rule, .image, .table, .pictures, .diagram, .elementPick: return false
         }
     }
 
@@ -1033,6 +1046,8 @@ struct MarkdownText: View {
             code(text, at: position)
         case .diagram(let source):
             MarkdownDiagram(source: source) { code(source, at: position) }
+        case .elementPick(let pick):
+            ElementPickChip(pick: pick)
         case .rule:
             Rectangle().fill(Palette.hair).frame(height: 1).padding(.vertical, 4)
         case .image(let alt, let src):
