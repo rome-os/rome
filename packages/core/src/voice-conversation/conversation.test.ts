@@ -1166,7 +1166,7 @@ describe("words said over the reply, with a judge", () => {
     expect(t.sent).toEqual(["讲个故事"]);
   });
 
-  it("sends an answer said after Rome's audio, while the agent's turn is still ending, without judging it", async () => {
+  it("judges an answer said after Rome's audio, while the agent's turn is still ending, and sends it when it takes the turn", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });
     await speaking(t);
@@ -1177,8 +1177,126 @@ describe("words said over the reply, with a judge", () => {
     t.conversation.heard("好的", "");
     t.conversation.endpoint();
     await settled();
-    expect(j.asked).toEqual([]);
+    expect(j.asked).toEqual([
+      { heard: "好的", saying: ["从前有座山。", "山里有座庙。"], finished: false },
+    ]);
+    expect(t.sent).toEqual(["讲个故事"]);
+    j.answer(0, "interrupt");
+    await settled();
     expect(t.sent).toEqual(["讲个故事", "好的"]);
+    expect(t.signals[0]?.aborted).toBe(true);
+  });
+
+  /** Rome says one sentence, then the agent looks something up, its turn still going. */
+  async function working(t: ReturnType<typeof setup>) {
+    t.conversation.heard("帮我查一下明天的天气", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "好，我查一下。\n" });
+    await settled();
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    await settled();
+    t.speak(0, 800);
+  }
+
+  it("holds an 嗯 said while the agent works after its first sentence, and says the rest of the answer", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await working(t);
+    // The first sentence has played and its echo time has passed: the agent still works.
+    t.clock.advance(800 + 3000);
+    expect(t.states().at(-1)).toBe("thinking");
+    t.conversation.heard("嗯", "");
+    expect(j.asked).toEqual([{ heard: "嗯", saying: ["好，我查一下。"], finished: false }]);
+    j.answer(0, "backchannel");
+    await settled();
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气"]);
+    expect(t.signals[0]?.aborted).toBe(false);
+    expect(t.stops()).toBe(0);
+
+    // The agent's work ends, and the rest of the answer is said.
+    t.turns[0]?.push({ type: "text_delta", content: "明天晴，最高二十度。" });
+    t.turns[0]?.end();
+    await settled();
+    expect(t.said.map((s) => s.text)).toEqual(["好，我查一下。", "明天晴，最高二十度。"]);
+    t.speak(1, 1000);
+    t.clock.advance(5000);
+    // The words go to the chat with the guardian's next turn.
+    t.conversation.heard("那后天呢", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气", "嗯 那后天呢"]);
+  });
+
+  it("asks about a word of Rome's coming back while the agent works once the turn ends, and goes on when it is not the guardian's", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await working(t);
+    // Recognition runs behind: part of Rome's line comes back after its audio.
+    t.clock.advance(800 + 300);
+    t.conversation.heard("一下", "");
+    // Rome's own words are not asked about as they come in.
+    expect(j.asked).toEqual([]);
+    t.conversation.endpoint();
+    expect(j.asked).toEqual([{ heard: "一下", saying: ["好，我查一下。"], finished: true }]);
+    j.answer(0, "backchannel");
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气"]);
+    expect(t.signals[0]?.aborted).toBe(false);
+  });
+
+  it("judges words said while the agent works after only a line that names its work", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("帮我查一下明天的天气", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "tool_use", id: "c1", tool: "WebSearch", input: {} });
+    await settled();
+    expect(t.said).toHaveLength(1);
+    t.speak(0, 800);
+    t.clock.advance(4000);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    expect(j.asked.map((a) => a.heard)).toEqual(["嗯"]);
+    j.answer(0, "backchannel");
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气"]);
+    expect(t.signals[0]?.aborted).toBe(false);
+  });
+
+  it("judges words said before Rome has said anything, and sends them when they take the turn", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    t.conversation.heard("帮我查一下明天的天气", "");
+    t.conversation.endpoint();
+    await settled();
+    // Recognition ends the turn early, and the guardian goes on.
+    t.conversation.heard("还有后天的", "");
+    expect(j.asked).toEqual([{ heard: "还有后天的", saying: [], finished: false }]);
+    j.answer(0, "interrupt");
+    await settled();
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气", "还有后天的"]);
+    expect(t.signals[0]?.aborted).toBe(true);
+  });
+
+  it("sends words said while the agent works when no verdict comes in time", async () => {
+    const j = standInJudge();
+    const t = setup({ judge: j.judge });
+    await working(t);
+    t.clock.advance(800 + 3000);
+    t.conversation.heard("嗯", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气"]);
+    t.clock.advance(OVER_SPEECH_WAIT_MS);
+    await settled();
+    expect(t.sent).toEqual(["帮我查一下明天的天气", "嗯"]);
+    expect(t.signals[0]?.aborted).toBe(true);
   });
 
   it("holds a backchannel judged while Rome spoke, though the turn ends after its audio", async () => {
