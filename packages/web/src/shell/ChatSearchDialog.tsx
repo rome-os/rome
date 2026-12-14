@@ -1,13 +1,17 @@
 import {
   AlertCircle,
+  AppWindow,
   Archive,
   Check,
   ChevronRight,
   Folder,
+  Hash,
+  ListTodo,
   MessageSquare,
   Plus,
   SearchX,
   SendHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
@@ -20,6 +24,9 @@ import type { InstalledAppCard } from "@rome/api-types/apps";
 import { getBuiltinAppIcon } from "@/lib/builtin-app-icons";
 import { TileIcon } from "@/components/app-tile-icon";
 import { AgentMentionChip } from "@/components/chat/composer/AgentMentionChip";
+import { taskStatusKey } from "@/components/chat/task-link/TaskLink";
+import { TaskLinksScope, useTaskLink } from "@/components/chat/task-link/task-links";
+import { TaskGlyph } from "@/components/concierge/TaskGlyph";
 import { RomeLogo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,9 +54,17 @@ import {
   postSessionTurn,
   searchChatMessages,
 } from "@/lib/chat-api";
+import { appDisplayName } from "@/lib/app-display-name";
 import { DEFAULT_PROJECT_NAME } from "@/lib/chat-constants";
+import { searchJumpState } from "@/lib/chat-search-jump";
 import { isChatSearchShortcut, chatSearchShortcutForPlatform } from "@/lib/chat-search-shortcut";
-import { activeSessionFromPath, chatKind, chatPath, sessionActivityTime } from "@/lib/chat-session";
+import {
+  activeSessionFromPath,
+  type ChatKind,
+  chatKind,
+  chatPath,
+  sessionActivityTime,
+} from "@/lib/chat-session";
 import { loadedConciergeChatId } from "@/hooks/use-concierge";
 import type {
   AgentCatalogGroup,
@@ -243,6 +258,64 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
   return <>{parts}</>;
 }
 
+/**
+ * Chinese, Japanese and Korean set no spaces between words, so a mark there
+ * may sit right against a character, as CommonMark reads `中文**粗体**中文`.
+ */
+const CJK = String.raw`\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
+/** What may sit just before an emphasis mark that opens, and just after one that closes. */
+const BEFORE_OPEN = String.raw`(^|[\s(\["'…“‘*_~${CJK}])`;
+const AFTER_CLOSE = String.raw`(?=$|[\s)\].,;:!?…，。、；：！？）"'”’*_~${CJK}])`;
+/** Inline code stands in prose as U+E000, its index, U+E001 while its marks are read. */
+const CODE_START = "\uE000";
+const CODE_END = "\uE001";
+const OPENS_ON = String.raw`(?=[\p{L}\p{N}${CODE_START}])`;
+/**
+ * A pair of marks around text. A lone `*` or `_` is never half of a `**` or
+ * `__`, so a pair goes whole or stays whole.
+ */
+const EMPHASIS = new RegExp(
+  `${BEFORE_OPEN}(\\*\\*\\*|___|\\*\\*|__|~~|(?<!\\*)\\*(?!\\*)|(?<!_)_(?!_))${OPENS_ON}(.+?)(?<=[^\\s*_~])\\2(?!\\2)${AFTER_CLOSE}`,
+  "gu",
+);
+/** A closing mark whose opening one the cut at the snippet's start took. */
+const CUT_CLOSE = new RegExp(`^(…[^*_~]*?[^\\s*_~])(\\*\\*|__|~~)${AFTER_CLOSE}`, "u");
+/** An opening mark whose closing one the cut at the snippet's end took. */
+const CUT_OPEN = new RegExp(`${BEFORE_OPEN}(\\*\\*|__|~~)${OPENS_ON}([^*_~]*…)$`, "u");
+
+/**
+ * A message snippet as plain text, as its bubble reads: links become their
+ * text, and the marks of headings, quotes, bullets, bold, italics and
+ * strikethrough go, while a mark that is not formatting stays, such as
+ * `2**10`, `src/**` or snake_case. Inline code keeps its text as written and
+ * loses its backticks. A snippet is cut from the middle of a message, so a
+ * bold mark whose pair the cut took goes too.
+ */
+export function plainSnippet(snippet: string): string {
+  const code: string[] = [];
+  let plain = snippet
+    .replace(/(`+)([^`]+?)\1/g, (_span, _ticks, text: string) => {
+      code.push(text);
+      return `${CODE_START}${code.length - 1}${CODE_END}`;
+    })
+    // A link or an image reads as its text.
+    .replace(/!?\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
+    // A heading, quote, bullet or number at the start of a line.
+    .replace(/(^…?|\n)[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+|\d{1,3}[.)][ \t]+)/g, "$1")
+    // A backtick a cut left without its pair.
+    .replace(/`+/g, "");
+  // Emphasis inside emphasis, such as **bold _italic_**, takes a second pass.
+  for (let pass = 0; pass < 2; pass++) plain = plain.replace(EMPHASIS, "$1$3");
+  plain = plain.replace(CUT_CLOSE, "$1").replace(CUT_OPEN, "$1$3");
+  return plain
+    .replace(
+      new RegExp(`${CODE_START}(\\d+)${CODE_END}`, "g"),
+      (_mark, index: string) => code[Number(index)],
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function rankSession(session: ChatSession, normalizedQuery: string): number | null {
   if (!normalizedQuery) return 0;
 
@@ -260,6 +333,19 @@ function rankSession(session: ChatSession, normalizedQuery: string): number | nu
   return 0;
 }
 
+/** A task row's status, once its task link is read: its mark and its word. */
+function TaskRowStatus({ id }: { id: string }) {
+  const { t } = useTranslation("chat");
+  const link = useTaskLink(id);
+  if (link.state !== "found") return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1" data-task-status>
+      <TaskGlyph status={link.task} className="size-3" />
+      {t(`taskLink.status.${taskStatusKey(link.task)}`)}
+    </span>
+  );
+}
+
 /**
  * One chat in the result list. Memoized with its inputs only, so a keystroke
  * redraws the rows whose highlighting changes and an unrelated update (a
@@ -270,22 +356,61 @@ const ChatResultRow = memo(function ChatResultRow({
   match,
   terms,
   current,
+  kind,
+  appName,
+  appIconUrl,
+  showProject,
   onOpen,
 }: {
   session: ChatSession;
   match: SearchEntry["match"];
   terms: string[];
   current: boolean;
-  onOpen: (sessionId: string) => void;
+  kind: ChatKind;
+  /** The app an app chat is with, and its icon, else null. */
+  appName: string | null;
+  appIconUrl: string | null;
+  /** Whether chats are in more than one project, so the project tells them apart. */
+  showProject: boolean;
+  onOpen: (sessionId: string, messageId?: string) => void;
 }) {
   const { t } = useTranslation("common");
   const archived = Boolean(session.archivedAt);
   const project = session.projectPath || session.projectName;
   const timestamp = useMemo(() => formatMessageTimestamp(session.activityAt), [session.activityAt]);
+  const snippet = useMemo(() => (match ? plainSnippet(match.snippet) : ""), [match]);
+  const kindLabel =
+    kind === "main"
+      ? t("recentChats.mainChat")
+      : kind === "task"
+        ? t("recentChats.searchKindTask")
+        : kind === "topic"
+          ? appName
+            ? t("recentChats.searchKindApp", { name: appName })
+            : t("recentChats.searchKindTopic")
+          : null;
+  const KindIcon =
+    kind === "main"
+      ? Sparkles
+      : kind === "task"
+        ? ListTodo
+        : kind === "topic"
+          ? appName
+            ? AppWindow
+            : Hash
+          : MessageSquare;
   return (
     <CommandItem
       value={`chat:${session.id}`}
-      onSelect={() => onOpen(session.id)}
+      // Only a matched message is a place to land on: a chat only its name
+      // matched, or a notification line, which has no place in the
+      // transcript, opens as usual.
+      onSelect={() =>
+        onOpen(
+          session.id,
+          match && match.matched !== "name" && match.role !== "notification" ? match.id : undefined,
+        )
+      }
       className="group min-h-14 gap-3 rounded-8 px-2 py-2 text-left data-[selected=true]:bg-surface-hover data-[selected=true]:text-inherit"
     >
       <span
@@ -295,7 +420,11 @@ const ChatResultRow = memo(function ChatResultRow({
           "group-data-[selected=true]:bg-background group-data-[selected=true]:text-foreground",
         )}
       >
-        <MessageSquare className="size-4" aria-hidden />
+        {appIconUrl ? (
+          <img src={appIconUrl} alt="" aria-hidden className="size-5 rounded-4 object-cover" />
+        ) : (
+          <KindIcon className="size-4" aria-hidden />
+        )}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-ui text-foreground">
@@ -309,15 +438,27 @@ const ChatResultRow = memo(function ChatResultRow({
                 : t("recentChats.searchMatchAssistant")}
               {": "}
             </span>
-            <HighlightedText text={match.snippet} terms={terms} />
+            <HighlightedText text={snippet} terms={terms} />
           </span>
         ) : null}
-        <span className="mt-1 flex min-w-0 items-center gap-1 text-aux text-muted-foreground">
-          <Folder className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">
-            <HighlightedText text={project} terms={terms} />
+        {kindLabel || showProject ? (
+          <span
+            className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-aux text-muted-foreground"
+            data-chat-kind={kind}
+          >
+            {kindLabel ? <span className="shrink-0">{kindLabel}</span> : null}
+            {kind === "task" ? <TaskRowStatus id={session.id} /> : null}
+            {showProject ? (
+              // On a narrow row the project moves to a line of its own.
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                <Folder className="size-3 shrink-0" aria-hidden />
+                <span className="truncate">
+                  <HighlightedText text={project} terms={terms} />
+                </span>
+              </span>
+            ) : null}
           </span>
-        </span>
+        ) : null}
       </span>
       <span className="flex shrink-0 items-center gap-2">
         {archived ? (
@@ -581,12 +722,22 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     [normalizedQuery],
   );
 
+  // The project tells chats apart only when they are in more than one.
+  const showProject = useMemo(
+    () =>
+      new Set((sessions ?? []).map((session) => session.projectPath || session.projectName)).size >
+      1,
+    [sessions],
+  );
+
   const openSessionById = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, messageId?: string) => {
       onOpenChange(false);
       const preserveHiddenSidebar = new URLSearchParams(location.search).get("hideSidebar") === "1";
+      // A message match opens the chat on that message.
       navigate(
         `${chatPath(sessionId, mainChatId)}${preserveHiddenSidebar ? "?hideSidebar=1" : ""}`,
+        messageId ? { state: searchJumpState(sessionId, messageId) } : undefined,
       );
     },
     [location.search, mainChatId, navigate, onOpenChange],
@@ -908,16 +1059,25 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
     );
   });
 
-  const chatRow = (entry: SearchEntry) => (
-    <ChatResultRow
-      key={`chat:${entry.session.id}`}
-      session={entry.session}
-      match={entry.match}
-      terms={queryTerms}
-      current={entry.session.id === currentSessionId}
-      onOpen={openSessionById}
-    />
-  );
+  const chatRow = (entry: SearchEntry) => {
+    const kind = chatKind(entry.session, mainChatId);
+    const appId = kind === "topic" ? entry.session.appId : null;
+    const app = appId ? apps?.find((candidate) => candidate.id === appId) : undefined;
+    return (
+      <ChatResultRow
+        key={`chat:${entry.session.id}`}
+        session={entry.session}
+        match={entry.match}
+        terms={queryTerms}
+        current={entry.session.id === currentSessionId}
+        kind={kind}
+        appName={appId ? appDisplayName(appId, apps ?? null, appId) : null}
+        appIconUrl={app?.iconUrl ?? null}
+        showProject={showProject}
+        onOpen={openSessionById}
+      />
+    );
+  };
   const chatItems = visibleEntries.map(chatRow);
   const taskItems = (tab === "all" ? taskEntries.slice(0, ALL_TAB_TASK_LIMIT) : taskEntries).map(
     chatRow,
@@ -1255,7 +1415,9 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
             {pickingAgent ? agentGroups : null}
             {messagingAgent ? sendItem : null}
             {!pickingAgent && !messagingAgent ? (
-              <>
+              // A task row's status comes from the task links read, through
+              // the main chat, whose links answer for any of its owner's tasks.
+              <TaskLinksScope chatId={open ? mainChatId : null}>
                 {hasResults &&
                 isSearching &&
                 tab === "all" &&
@@ -1280,7 +1442,7 @@ export function ChatSearchDialog({ open, onOpenChange }: ChatSearchDialogProps) 
                   </CommandGroup>
                 ) : null}
                 {hasResults && !isSearching ? chatItems : null}
-              </>
+              </TaskLinksScope>
             ) : null}
           </CommandList>
         </div>

@@ -951,6 +951,9 @@
     "mainChat": "Main chat",
     "backTo": "Back to {{name}}"
   },
+  "searchJump": {
+    "missing": "Can't find that message in this chat"
+  },
   "pinnedHint": {
     "kept": "On {{provider}}",
     "owner": "You picked {{model}}",

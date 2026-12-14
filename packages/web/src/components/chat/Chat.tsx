@@ -23,7 +23,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   AppWindow,
   Archive,
@@ -114,6 +114,7 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
 import { PinnedMessageTab } from "@/components/chat/pin/PinnedMessageTab";
 import {
   PinnedMessagesProvider,
@@ -1119,6 +1120,45 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
+
+  // A search result opens its chat on the message it matched: once the first
+  // page is drawn, history reads down through it in one page and it lands
+  // tinted, as a quote's jump does, out of a reply chain in focus. The jump
+  // leaves the history state at once, so a reload or Back opens the chat as
+  // usual.
+  const location = useLocation();
+  const searchJump = searchJumpOf(location.state, mainSessionId);
+  const firstPageShown = displayMessages.length > 0;
+  useEffect(() => {
+    const scroller = scrollerEl;
+    if (!searchJump || !scroller || !firstPageShown) return;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: withoutSearchJump(location.state),
+    });
+    void closeChain().then(() =>
+      revealWhenLoaded(
+        () => findMessageAnchor(scroller, searchJump),
+        () => jumpToMessage(searchJump),
+        t("searchJump.missing"),
+        { through: searchJump },
+      ),
+    );
+  }, [
+    searchJump,
+    scrollerEl,
+    firstPageShown,
+    navigate,
+    location.pathname,
+    location.search,
+    location.hash,
+    location.state,
+    closeChain,
+    revealWhenLoaded,
+    jumpToMessage,
+    t,
+  ]);
+
   // Messages pinned above the message box. The tab hides while a reply chain
   // is in focus, so Go to message reads history down to the message as
   // Respond in the Tasks panel does.
@@ -1479,21 +1519,27 @@ export function Chat({
             );
             return next;
           });
+        // A refetch of the newest page leaves older loaded pages, and the
+        // cursor that reaches past them, as they are. The cursor lands in the
+        // same commit as the messages, so what runs when they draw, such as a
+        // search result's jump, knows whether older history remains.
+        const setsCursor = !loadedSessionsRef.current.has(id) || restart;
+        const commitPage = () => {
+          commitMessages();
+          if (setsCursor) setOlderCursor(id, page.nextCursor);
+        };
         const handLayoutToHost = onSessionLayoutRef.current;
         if (handLayoutToHost && !loadedSessionsRef.current.has(id)) {
           // The host's layout store re-renders synchronously while this state
           // update is not, so flush both together: the tool panel and the
           // messages then appear in one frame instead of reflowing the chat.
           flushSync(() => {
-            commitMessages();
+            commitPage();
             handLayoutToHost(id, page.layout ?? null);
           });
         } else {
-          commitMessages();
+          commitPage();
         }
-        // A refetch of the newest page leaves older loaded pages, and the
-        // cursor that reaches past them, as they are.
-        if (!loadedSessionsRef.current.has(id) || restart) setOlderCursor(id, page.nextCursor);
         if (localBeforeFetch) {
           const local = localOptimisticMessageIdsRef.current.get(id);
           for (const messageId of localBeforeFetch) local?.delete(messageId);
