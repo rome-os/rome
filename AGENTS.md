@@ -13,6 +13,7 @@ A pnpm monorepo. All TypeScript code lives under `packages/*` and `rome_apps/*`;
 
 ## Playbook
 
+- Before starting work that takes more than one PR, file a tracking issue as [`docs/authoring/prs.md`](docs/authoring/prs.md#tracking) says.
 - Before opening a PR, read [`docs/authoring/prs.md`](docs/authoring/prs.md).
 - Before changing code, follow the [established patterns](DEVELOPMENT.md#established-patterns).
 - Before explaining a concept or asserting how a surface behaves, check [`docs/`](docs/README.md) and link instead of re-deriving.
