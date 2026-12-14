@@ -298,7 +298,8 @@ private struct AppCell: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityValue(acting ? Text("Loading") : Text(verbatim: ""))
+        // Still a button for its menu, so it says it does not open.
+        .accessibilityValue(acting ? Text("Loading") : opens ? Text(verbatim: "") : Text("Not running"))
     }
 }
 

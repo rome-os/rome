@@ -226,12 +226,16 @@ final class AppActionsStore {
                 upgradesRead = nil
             }
         case .disable, .enable:
-            do { try await backend.setAppEnabled(id: app.id, enabled: action == .enable) } catch { wrote = false }
-            _ = await reloadApps()
+            let enabled = action == .enable
+            do { try await backend.setAppEnabled(id: app.id, enabled: enabled) } catch { wrote = false }
+            let apps = await reloadApps()
+            // As for an upgrade: the list says whether it went through.
+            if !wrote, let apps, apps.first(where: { $0.id == app.id })?.isEnabled == enabled { wrote = true }
         case .uninstall, .uninstallAndErase:
             do { try await backend.uninstallApp(id: app.id, purge: action == .uninstallAndErase) } catch { wrote = false }
+            let apps = await reloadApps()
+            if !wrote, let apps, !apps.contains(where: { $0.id == app.id }) { wrote = true }
             if wrote { upgrades[app.id] = nil }
-            _ = await reloadApps()
         default:
             return false
         }

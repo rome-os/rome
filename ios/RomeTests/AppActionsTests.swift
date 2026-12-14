@@ -160,6 +160,19 @@ import Testing
         #expect(store.failure == nil)
     }
 
+    /// An uninstall or a switch whose request dropped while the server
+    /// finished it: the list shows it done, so it is no failure.
+    @Test func aWriteTheListShowsDoneIsNoFailure() async {
+        let backend = FakeBackend()
+        backend.appList = [app(enabled: false)]
+        backend.appWriteError = .network
+        let store = store(backend)
+        #expect(await store.perform(.disable, on: app()))
+        backend.appList = []
+        #expect(await store.perform(.uninstall, on: app()))
+        #expect(store.failure == nil)
+    }
+
     @Test func aFailedWriteSaysSoAndKeepsTheUpgrade() async {
         let backend = FakeBackend()
         backend.appList = [app()]

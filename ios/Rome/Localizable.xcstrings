@@ -10072,6 +10072,16 @@
           }
         }
       }
+    },
+    "Not running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未运行"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
