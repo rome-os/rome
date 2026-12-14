@@ -36,13 +36,17 @@ function fetched(seq: number, name: string, extra: Partial<FetchedRequest> = {})
 class ScriptedReceiver implements Receiver {
   readonly got: MailboxRequest[] = [];
   answer: (request: MailboxRequest) => Promise<Answer> | Answer = () => "taken";
-  async receive(request: MailboxRequest): Promise<Answer> {
+  async receive(request: MailboxRequest, _signal: AbortSignal): Promise<Answer> {
     this.got.push(request);
     return this.answer(request);
   }
   paths(): string[] {
     return this.got.map((r) => r.path.join("/"));
   }
+}
+
+async function waitUntil(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
 }
 
 describe("MailboxDelivery", () => {
@@ -205,6 +209,34 @@ describe("MailboxDelivery", () => {
 
     expect(line.got).toEqual([]);
     expect(store.count()).toBe(1);
+  });
+
+  it("ends an attempt in flight on stop, and leaves its request stored untouched", async () => {
+    const line = receiver({ kind: "line" });
+    let signal: AbortSignal | undefined;
+    let answer: (a: Answer) => void = () => {};
+    line.receive = async (request: MailboxRequest, s: AbortSignal) => {
+      line.got.push(request);
+      signal = s;
+      return new Promise<Answer>((resolve) => {
+        answer = resolve;
+      });
+    };
+    const mailbox = delivery();
+    mailbox.keep(MAILBOX, fetched(1, "/line/c1"));
+    const pass = mailbox.deliverDue();
+    await waitUntil(() => line.got.length === 1);
+
+    await mailbox.stop();
+    await pass;
+    answer("taken");
+    await Promise.resolve();
+
+    expect(signal?.aborted).toBe(true);
+    expect(store.head(JSON.stringify(["kind:line", "c1"]))).toMatchObject({
+      failures: 0,
+      waits: 0,
+    });
   });
 
   it("moves on from a receiver that never answers", async () => {
