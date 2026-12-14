@@ -63,7 +63,8 @@ import {
   webchatProjects,
 } from "../../db/schema.js";
 import { ConciergeTasks } from "../../concierge/tasks.js";
-import { TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
+import { CONCIERGE_AGENT_ID, TASK_CHAT_TRIGGER_KIND } from "../../concierge/service.js";
+import { appMainChatIdOf } from "../../concierge/main-chat.js";
 import { ConciergeTasksRepository } from "../../db/repositories/concierge-tasks.js";
 import { VisitorProfilesRepository } from "../../access/visitor-profiles.js";
 import { guardianSeatCreated, memberContext } from "../../access/application/members.js";
@@ -292,6 +293,11 @@ describe("Webchat API", () => {
 
     // Reading another person's Concierge chat leaves what its owner has not read.
     const marked = rs.spyOn(deps.webchatRepo, "markSessionRead");
+    // A read its owner made changes the count their app icons show.
+    const changed: string[] = [];
+    deps.concierge = {
+      unreadChanged: (id: string) => changed.push(id),
+    } as never;
     for (const [actor, id] of [
       [visitor, "concierge"],
       [guardian, "concierge"],
@@ -300,6 +306,7 @@ describe("Webchat API", () => {
       expect(await status(actor, `/chat/sessions/${id}/read`, { method: "POST" })).toBe(200);
     }
     expect(marked.mock.calls.flat()).toEqual(["concierge", "shared"]);
+    expect(changed).toEqual(["concierge", "shared"]);
 
     const listed = async (actor: typeof guardian | typeof visitor) =>
       (
@@ -466,6 +473,45 @@ describe("Webchat API", () => {
       "shared-0",
       "shared-1",
       "shared-2",
+    ]);
+  });
+
+  it("finds chats by name when asked, the caller's own only, and says what matched", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    const visitor = { kind: "visitor" as const, accountId: "a", email: "a@example.com" };
+    const chat = async (id: string, name: string, agentName: string | null, said: string) => {
+      await deps.webchatRepo.createSession(
+        id,
+        name,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        agentName,
+        "webchat",
+        null,
+        { ownerKey: "guardian" },
+      );
+      await deps.webchatRepo.addBackendMessage(id, `turn-${id}`, [{ type: "text", content: said }]);
+    };
+    await chat("said", "Plans", null, "the launch plan");
+    await chat("named", "Launch day", null, "All set for Friday");
+    await chat("private", "Launch notes", "core:concierge", "Draft ready");
+    const search = async (query: string) =>
+      (await (
+        await runWithSessionActor(visitor, () => app.request(`/chat/sessions/search?q=${query}`))
+      ).json()) as { session: { id: string }; message: { snippet: string; matched: string } }[];
+
+    expect((await search("launch")).map((match) => match.session.id)).toEqual(["said"]);
+    expect(
+      (await search("launch&names=1")).map((match) => [
+        match.session.id,
+        match.message.matched,
+        match.message.snippet,
+      ]),
+    ).toEqual([
+      ["said", "line", "the launch plan"],
+      ["named", "name", "All set for Friday"],
     ]);
   });
 
@@ -2667,6 +2713,41 @@ describe("Webchat API", () => {
       expect(res.status).toBe(400);
     });
 
+    it("refuses to archive or delete an app main chat, as the main chat", async () => {
+      const app = createWebchatRuntime(deps).routes;
+      const id = appMainChatIdOf("guardian", "weather");
+      const appChat = (chatId: string) =>
+        deps.webchatRepo.createSession(
+          chatId,
+          "Weather",
+          undefined,
+          undefined,
+          null,
+          undefined,
+          CONCIERGE_AGENT_ID,
+          "webchat",
+          null,
+          { ownerKey: "guardian" },
+          null,
+          "auto",
+          "weather",
+        );
+      await appChat(id);
+      const archive = await app.request(`/chat/sessions/${id}/archive`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      });
+      expect(archive.status).toBe(409);
+      expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE" })).status).toBe(409);
+      await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({ archivedAt: null });
+      // Another chat with the app is an app chat, which goes.
+      await appChat("weather-topic");
+      expect((await app.request("/chat/sessions/weather-topic", { method: "DELETE" })).status).toBe(
+        200,
+      );
+    });
+
     it("returns 404 archiving an unknown session", async () => {
       const app = createWebchatRuntime(deps).routes;
       const res = await app.request("/chat/sessions/does-not-exist/archive", {
@@ -3266,6 +3347,23 @@ describe("Webchat API", () => {
       expect(listFiles).not.toHaveBeenCalled();
     });
 
+    it("starts a task chat on Rome's model or on the one its owner named", async () => {
+      const { runtime } = createWebchatRuntime(deps);
+      const auto = await runtime.startChat({ model: "anthropic/claude-sonnet-5-5" }, "guardian");
+      expect(await deps.webchatRepo.getSession(auto)).toMatchObject({
+        largeModelSelection: "anthropic/claude-sonnet-5-5",
+        largeModelSelectionBy: "auto",
+      });
+      const named = await runtime.startChat(
+        { model: "anthropic/claude-haiku-5-5", modelBy: "owner" },
+        "guardian",
+      );
+      expect(await deps.webchatRepo.getSession(named)).toMatchObject({
+        largeModelSelection: "anthropic/claude-haiku-5-5",
+        largeModelSelectionBy: "owner",
+      });
+    });
+
     it("starts a task chat in a device folder, and says why a folder cannot be used", async () => {
       mockDevices(async (_deviceId, path) =>
         path === "/gone" ? { ok: false, code: "offline" } : { ok: true, folder },
@@ -3452,6 +3550,47 @@ describe("Webchat API", () => {
       expect(event).toEqual({ type: "said", text: "已订好。" });
       break;
     }
+  });
+
+  it("puts the voice conversation's note after the spoken note, for that turn only, and stores only the words", async () => {
+    const prompts: string[] = [];
+    deps.agentSessionManager = fakeSessionManager(async () => ({
+      key: { agentName: "main", channelThreadKey: "webchat:test" },
+      sessionId: "agent-session",
+      status: "idle",
+      startTurn(input: AgentTurnInput) {
+        prompts.push(input.prompt);
+        return testTurnHandle({
+          turnId: `spoken-${prompts.length}`,
+          events: (async function* () {
+            yield { type: "result" as const, content: "" };
+          })(),
+          turnContext: otelContext.active(),
+        });
+      },
+      onStatusChange: () => () => undefined,
+      stop: async () => undefined,
+      close: async () => undefined,
+    }));
+    rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+    const { runtime } = createWebchatRuntime(deps);
+    const id = await conciergeTopic();
+    await runtime.sendSpoken(
+      id,
+      "念一下",
+      undefined,
+      undefined,
+      "<voice_offer>asked</voice_offer>",
+    );
+    expect(prompts[0]).toMatch(
+      typedByGuardian("念一下", `${SPOKEN_TURN_NOTE}\n<voice_offer>asked</voice_offer>\n\n`),
+    );
+    const words = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
+    expect(JSON.parse(words.at(-1)?.content ?? "[]")).toEqual([
+      { type: "text", content: "念一下" },
+    ]);
+    await runtime.sendSpoken(id, "明天呢");
+    expect(prompts[1]).toMatch(typedByGuardian("明天呢", `${SPOKEN_TURN_NOTE}\n\n`));
   });
 
   it("rejects a spoken input whose agent cannot be opened, rather than waiting for a turn", async () => {

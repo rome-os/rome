@@ -264,7 +264,9 @@ docker run "${docker_run_args[@]}" >/dev/null
 # line lands in `docker logs` — the same readiness signal the dev loop uses.
 echo "quickstart-docker: waiting for Rome to start (first boot can take a few minutes) ..."
 deadline=$((SECONDS + wait_seconds))
-while ! docker logs "$container_name" 2>&1 | grep -qF "Rome started"; do
+# Without -q, grep reads to the end. With -q it exits at the first match, and
+# under pipefail docker logs then dies of SIGPIPE, so the check never passes.
+while ! docker logs "$container_name" 2>&1 | grep -F "Rome started" >/dev/null; do
   if [[ "$(docker inspect -f '{{.State.Running}}' "$container_name" 2>/dev/null)" != "true" ]]; then
     echo "" >&2
     echo "quickstart-docker: container ${container_name} exited during startup. Last log lines:" >&2

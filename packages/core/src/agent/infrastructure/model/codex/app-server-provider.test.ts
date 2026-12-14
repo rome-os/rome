@@ -2009,6 +2009,50 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
+  it("keeps a send_message_to_user_async message as commentary, not the answer", async () => {
+    const provider = new CodexAppServerProvider();
+
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") {
+        captured.onNotification?.("thread/started", { thread: { id: "thr-1" } });
+      }
+      if (method === "turn/start") {
+        const n = captured.onNotification!;
+        n("turn/started", { threadId: "thr-1", turn: { id: "turn-1" } });
+        n("item/completed", {
+          item: {
+            type: "agentMessage",
+            id: "call-async",
+            text: "Found the cause; fixing it now.",
+            phase: "final_answer",
+            delivery: "async",
+          },
+          threadId: "thr-1",
+          turnId: "turn-1",
+          completedAtMs: 0,
+        });
+        n("turn/completed", { threadId: "thr-1", turn: { id: "turn-1", status: "completed" } });
+      }
+      return {};
+    });
+
+    const session = await provider.openSession(buildParams());
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "fix it" });
+    const msgs = await collected;
+
+    expect(msgs.filter((m) => m.type === "text")).toEqual([
+      {
+        type: "text",
+        content: "Found the cause; fixing it now.",
+        turnPhase: "commentary",
+        blockId: "call-async",
+      },
+    ]);
+    expect(msgs.find((m) => m.type === "result")).toMatchObject({ type: "result", content: "" });
+    await session.close();
+  });
+
   it("maps agentMessage phase → turnPhase and emits the final answer as the result", async () => {
     const provider = new CodexAppServerProvider();
 

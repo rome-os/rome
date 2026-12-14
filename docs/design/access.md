@@ -10,7 +10,7 @@ A Rome has one **guardian**, the person it serves. To let another person use thi
 
 To apply a role, Rome must first know which person is asking. At the dashboard, the person **signs in**, which proves their email address, and Rome finds the person that the address belongs to. A message from a platform such as Slack arrives without a sign-in to Rome, so Rome finds the person that the sending account belongs to. For example, a member writes to Rome from their Slack account, and Rome acts on the message because that Slack account belongs to the member.
 
-An app can also be shared with people outside this Rome. The guardian **shares** the app with anyone who has the link, or with the people on a list of email addresses. A **visitor** is someone without a role who opens a shared app.
+An app can also be shared with people outside this Rome. The guardian **shares** the app with anyone who has the link, or with the people on a list of email addresses. A **visitor** is someone without a role who opens a shared app. The guardian can also let the visitors of a shared app chat about it, each in their own [visitor chat](../domains/chats.md#visitor-chat), after they sign in.
 
 | Word | What it is |
 | --- | --- |
@@ -21,7 +21,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 | Invite link | A link that makes the first person who signs in through it a member. It works once and for 7 days, and the team can end it sooner. |
 | Access | What someone can see and do in this Rome: in the dashboard, in an app, and by a message, a command or a button press from one of their accounts. |
 | Sign in | To prove at the dashboard which email address someone has. Rome Cloud verifies the address. |
-| Share | The setting on one app that says who may open it without a role: nobody, the people on a list of email addresses, or anyone with the link. |
+| Share | The setting on one app that says who may open it without a role: nobody, the people on a list of email addresses, or anyone with the link. It also says whether those visitors may chat about the app. |
 | Visitor | Someone without a role who opens a shared app. Rome keeps no person for a visitor. |
 
 ## Constraints
@@ -44,7 +44,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 5. **Inviting an email address makes the person it belongs to a member.** When the address belongs to nobody, a new person is made for it. Someone who already has a role keeps that role.
 6. **Removing a member deletes the person.** The accounts of that person then belong to nobody.
 7. **It signs in the guardian, members and visitors.** A verified email address alone lets nobody in: after Rome Cloud has verified the address, Access checks the role or the share again.
-8. **On a hosted Rome, only the account that Rome Cloud names as the owner becomes the guardian.** Rome Cloud can vouch for any account that signs in, so a sign-in arriving proves nothing about who owns the Rome. Access makes the guardian, or gives a guardian without an account its account, only when Rome Cloud says that the account owns this Rome. Case: a member opens a Rome that has no guardian yet, and is refused.
+8. **On a hosted Rome, only the account that Rome Cloud names as the owner becomes the guardian.** Rome Cloud can vouch for any account that signs in, so a sign-in arriving proves nothing about who owns the Rome. Access makes the guardian, or gives a guardian without an account its account, only when Rome Cloud says that the account owns this Rome. Case: a member opens a Rome that has no guardian yet, and is refused. Why: threat T2 in [threats/sign-in.md](../threats/sign-in.md).
 9. **A sign-in replaces the one the browser had.** Someone who is signed in can switch to another of their accounts: Rome Cloud asks which account, and Access signs that account in and ends the earlier sign-in. Until the new sign-in succeeds, the earlier one stays. Case: the guardian switches to an account that is a member, and the dashboard then shows what a member sees.
 10. **A sign-in through a working invite link invites the email that signed in, and ends the link.** Both happen in one write, so a link cannot be used twice. The guardian is told who joined. A used, ended or expired link answers that it is gone, before any sign-in starts.
 

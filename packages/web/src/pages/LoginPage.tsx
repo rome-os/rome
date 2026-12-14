@@ -10,6 +10,8 @@ import { CloudLoginButton, cloudErrorReasonKey } from "@/components/cloud-login-
 import { Field, FieldError, FieldGroup, FieldLabel, FormError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AUTH_QUERY_KEY, useAuthStateSnapshot } from "@/lib/auth-state";
+import { type DesktopAccountBridge, desktopAccount } from "@/lib/electron-shell";
+import { claimAutoStart, clearSignedOut, markAutoStarted } from "@/lib/login-autostart";
 import { takeLoginReturn } from "@/lib/login-return";
 import { beginDashboardVisitorLogin, visitorErrorReasonKey } from "@/lib/visitor-login";
 
@@ -23,7 +25,63 @@ function envFlagEnabled(value: unknown): boolean {
 
 const showGoogleOAuth = envFlagEnabled(import.meta.env.SHOW_GOOGLE_OAUTH);
 
+// How long an automatic start may show nothing but "Signing in…".
+const QUIET_START_MS = 8_000;
+
 export default function LoginPage() {
+  const [account] = useState(desktopAccount);
+  return account ? <MacAppLogin account={account} /> : <WebLogin />;
+}
+
+/**
+ * Sign-in inside the Mac app, which holds this Rome's session. The app renews
+ * it; Rome Cloud's own sign-in never opens in its window.
+ */
+function MacAppLogin({ account }: { account: DesktopAccountBridge }) {
+  const { t } = useTranslation("auth");
+  const [renewing, setRenewing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const started = useRef(false);
+
+  const renew = async () => {
+    setRenewing(true);
+    setFailed(false);
+    const renewed = await account.renewSession().catch(() => false);
+    // A full load, so every request starts on the new session.
+    if (renewed) window.location.replace(takeLoginReturn());
+    else {
+      setRenewing(false);
+      setFailed(true);
+    }
+  };
+
+  // The ref survives StrictMode's double effect run. A renewal that came back
+  // here a moment ago waits for the click, so a session the Rome keeps
+  // refusing never loops.
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    clearSignedOut();
+    if (claimAutoStart()) void renew();
+    else setFailed(true);
+  });
+
+  if (!failed) return <AuthScreen title={t("login.signingIn")}>{null}</AuthScreen>;
+  return (
+    <AuthScreen title={t("login.title")}>
+      <AuthActionButton
+        busy={renewing}
+        busyLabel={t("login.signingIn")}
+        onClick={() => void renew()}
+      >
+        {t("macApp.retry")}
+      </AuthActionButton>
+      <AuthError>{t("macApp.renewFailed")}</AuthError>
+    </AuthScreen>
+  );
+}
+
+function WebLogin() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -48,10 +106,10 @@ export default function LoginPage() {
   const dashboardVisitorAccess = signin?.dashboardVisitorAccess === true;
   const [showLocalForm, setShowLocalForm] = useState(!cloudPrimary);
 
-  // Both callbacks bounce failures back here — the cloud-login callback as
-  // ?cloud=error&reason=… and the visitor callback (which the cloud flow
-  // dispatches a non-owner into) as ?visitor=error&reason=…. One button, one
-  // error slot: surface whichever arrived until the next attempt clears it.
+  // The sign-in callback sends failures back here: the guardian's attempt as
+  // ?cloud=error&reason=… and a member's as ?visitor=error&reason=…. One
+  // button, one error slot: surface whichever arrived until the next attempt
+  // clears it.
   const cloudCallbackError =
     searchParams.get("cloud") === "error" ? t(cloudErrorReasonKey(searchParams.get("reason"))) : "";
   const rejectedEmail = new URLSearchParams(hash.slice(1)).get("email")?.trim();
@@ -73,10 +131,26 @@ export default function LoginPage() {
   // Its "Open" link for a Rome shared with you lands here with `?via=visitor`:
   // the visitor sign-in starts the same way, and goes straight to the visitor
   // flow instead of first trying the owner sign-in and being refused.
+  //
+  // Without a hint the page still goes straight to Rome Cloud, which signs in
+  // the account the browser already holds there. It waits for the click after
+  // a failed attempt, after a sign-out here, and when an automatic start just
+  // came back to this page, so a sign-in that cannot finish never loops.
   const [hint] = useState(() => searchParams.get("via"));
   const callbackFailed = Boolean(cloudCallbackError || visitorCallbackError);
-  const autoStartCloud = hint === "cloud" && !cloudError && !callbackFailed;
   const autoStartVisitor = hint === "visitor" && dashboardVisitorAccess && !callbackFailed;
+  const [unprompted] = useState(
+    () => cloudPrimary && !callbackFailed && !autoStartVisitor && claimAutoStart(),
+  );
+  const autoStartCloud = (hint === "cloud" || unprompted) && !cloudError && !callbackFailed;
+  // Rome Cloud's link is the person asking to sign in, the same as a click.
+  // A start from either of its links counts as the automatic one, so Back from
+  // it waits for the click. A Rome with a local password has no cloud start.
+  const startsFromLink = (hint === "cloud" && autoStartCloud && cloudPrimary) || autoStartVisitor;
+  useEffect(() => {
+    if (hint === "cloud") clearSignedOut();
+    if (startsFromLink) markAutoStarted();
+  }, [hint, startsFromLink]);
   useEffect(() => {
     if (!searchParams.has("via")) return;
     const next = new URLSearchParams(searchParams);
@@ -85,6 +159,28 @@ export default function LoginPage() {
   }, [searchParams, setSearchParams]);
   const visitorErrorMessage = visitorError || visitorCallbackError;
   const visitorAutoStarted = useRef(false);
+
+  // An automatic start leaves for Rome Cloud within a moment, so the page
+  // shows only that it is signing in: buttons nobody is asked to press would
+  // flash by. They come back when the start fails, when Back restores the
+  // page, and when the trip has not begun after a few seconds.
+  const [waitingQuietly, setWaitingQuietly] = useState(
+    (autoStartCloud && cloudPrimary) || autoStartVisitor,
+  );
+  useEffect(() => {
+    if (!waitingQuietly) return;
+    const show = () => setWaitingQuietly(false);
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) show();
+    };
+    const timer = window.setTimeout(show, QUIET_START_MS);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [waitingQuietly]);
+  const quiet = waitingQuietly && !cloudErrorMessage;
 
   const schema = z.object({
     userId: z.string().min(1, t("login.errorUsernameRequired")),
@@ -110,6 +206,7 @@ export default function LoginPage() {
           return;
         }
 
+        clearSignedOut();
         await queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
         navigate(takeLoginReturn());
       } catch {
@@ -121,6 +218,7 @@ export default function LoginPage() {
   async function startDashboardVisitorLogin() {
     if (visitorInFlight.current) return;
     visitorInFlight.current = true;
+    clearSignedOut();
     setVisitorStarting(true);
     setVisitorError("");
     const result = await beginDashboardVisitorLogin();
@@ -244,6 +342,7 @@ export default function LoginPage() {
               setVisitorError("");
             }}
             autoStart={autoStartCloud}
+            onClickStart={clearSignedOut}
             busy={visitorStarting}
             chooseAccount
           />
@@ -284,13 +383,16 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthScreen title={t("login.title")}>
-      {body}
-      {showGoogleOAuth && (
-        <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
-          <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
-        </Button>
-      )}
+    <AuthScreen title={quiet ? t("login.signingIn") : t("login.title")}>
+      {/* Hidden, not unmounted: the cloud button inside owns the start. */}
+      <div hidden={quiet} className="flex w-full flex-col items-center">
+        {body}
+        {showGoogleOAuth && (
+          <Button asChild variant="outline" size="md" className="mt-3 w-full touch-target">
+            <a href="/api/oauth/google/start?intent=sign-in">{t("login.google")}</a>
+          </Button>
+        )}
+      </div>
     </AuthScreen>
   );
 }

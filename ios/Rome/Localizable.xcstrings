@@ -9553,6 +9553,56 @@
         }
       }
     },
+    "Choose app" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择应用"
+          }
+        }
+      }
+    },
+    "Search apps" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索应用"
+          }
+        }
+      }
+    },
+    "No apps with a page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有带页面的应用"
+          }
+        }
+      }
+    },
+    "What should we do with %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "和 %@ 一起做点什么？"
+          }
+        }
+      }
+    },
+    "Chat with %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "和 %@ 聊天"
+          }
+        }
+      }
+    },
     "These connect through your Composio account." : {
       "localizations" : {
         "zh-Hans" : {

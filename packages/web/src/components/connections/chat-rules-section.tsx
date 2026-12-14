@@ -53,7 +53,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { artifactLocalName, artifactOwnerId } from "@/lib/artifact-name";
-import { serviceLabel } from "@/lib/connection-cards";
 import { fetchConnections, type ApiConnection } from "@/lib/connections-api";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 
@@ -326,6 +325,7 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
                     agentNames={agentNames}
                     silent={silent}
                     accountAgent={accountAgent}
+                    kindName={connection?.kindLabel ?? ""}
                     onSaved={handleSaved}
                     onReset={handleReset}
                   />
@@ -537,6 +537,7 @@ function ChatRow({
   agentNames,
   silent,
   accountAgent,
+  kindName,
   onSaved,
   onReset,
 }: {
@@ -549,6 +550,8 @@ function ChatRow({
   /** The agent linked to the connection's account, which answers while the
    *  chat has no agent of its own. */
   accountAgent: string | undefined;
+  /** The connection's kind, as core names it. */
+  kindName: string;
   onSaved: (snapshot: ChatSettingsSnapshot) => void;
   onReset: (key: string) => void;
 }) {
@@ -816,7 +819,7 @@ function ChatRow({
                 {/* The icon is decorative, so the kind and the service reach
                     assistive tech here. */}
                 <span className="sr-only">
-                  {` · ${t(`channels.conversationSettings.kinds.${conversation.kind}`)} · ${serviceLabel(conversation.connectionKind)}`}
+                  {` · ${t(`channels.conversationSettings.kinds.${conversation.kind}`)} · ${kindName}`}
                 </span>
               </ListRowTitle>
               <ListRowDescription id={summaryId} className="truncate">

@@ -48,6 +48,7 @@ function connected(grant: string, identity: string | null): ConnectionSlot {
     connectionId: "conn-1",
     grant,
     state: "working",
+    status: { state: "working" },
     display: identity
       ? { displayName: null, handle: identity, email: null, avatarUrl: null }
       : null,
@@ -123,7 +124,11 @@ it("renews a degraded account in place instead of only offering Disconnect", asy
   renderCard(
     <ChannelConnectCard
       config={CHANNEL_CONFIGS.discord}
-      slot={{ ...connected("bot", "@rome_helper"), state: "broken" }}
+      slot={{
+        ...connected("bot", "@rome_helper"),
+        state: "broken",
+        status: { state: "broken" as const, reason: "access-refused" as const },
+      }}
       role="primary"
       onRefresh={() => {}}
     />,
@@ -142,7 +147,11 @@ it("renews a degraded account in place instead of only offering Disconnect", asy
 
 it("offers Reconnect again when a renewed account degrades a second time", async () => {
   stubFetch();
-  const degraded = { ...connected("bot", "@rome_helper"), state: "broken" as const };
+  const degraded = {
+    ...connected("bot", "@rome_helper"),
+    state: "broken" as const,
+    status: { state: "broken" as const, reason: "access-refused" as const },
+  };
   const card = (slot: ConnectionSlot) => (
     <MemoryRouter>
       <ChannelConnectCard
@@ -408,7 +417,12 @@ describe("ChannelConnectCard — config variations", () => {
     renderCard(
       <ChannelConnectCard
         config={CHANNEL_CONFIGS.discord_app}
-        slot={{ ...connected("bot", null), state: "broken", link: "own_account" }}
+        slot={{
+          ...connected("bot", null),
+          state: "broken",
+          status: { state: "broken" as const, reason: "access-refused" as const },
+          link: "own_account",
+        }}
         role="primary"
         onRefresh={() => {}}
       />,
@@ -570,7 +584,11 @@ describe("ChannelConnectCard — custom components", () => {
     renderCard(
       <ChannelConnectCard
         config={CHANNEL_CONFIGS.feishu}
-        slot={{ ...connected("app", "Rome Bot"), state: "broken" }}
+        slot={{
+          ...connected("app", "Rome Bot"),
+          state: "broken",
+          status: { state: "broken" as const, reason: "access-refused" as const },
+        }}
         role="primary"
         onRefresh={() => {}}
       />,

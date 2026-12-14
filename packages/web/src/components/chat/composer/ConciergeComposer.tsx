@@ -109,6 +109,11 @@ export interface ConciergeComposerProps {
   voiceControlsHidden?: boolean;
   /** The chat's own model pick. Unset hides the model row. */
   modelSelection?: { value: string; onChange: (next: string) => void };
+  /**
+   * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
+   * skills or voice conversation. Dictation stays, where the person may use it.
+   */
+  textOnly?: boolean;
   onSend: (
     snapshot: ChatComposerSnapshot,
     controls: ChatComposerSendControls,
@@ -140,6 +145,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       startChat,
       voiceControlsHidden = false,
       modelSelection,
+      textOnly = false,
       onSend,
     },
     ref,
@@ -377,19 +383,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           if (uploadInFlightRef.current || (!trimmed && pendingUploads.length === 0 && !skillName))
             return;
           const uploads = pendingUploads;
-          void invokeOnSend({
-            ...snapshotOf(trimmed, uploads, undefined, undefined, skillName),
-            ...(options?.appPage ? { appPage: options.appPage } : {}),
-          })
+          void invokeOnSend(snapshotOf(trimmed, uploads, undefined, undefined, skillName))
             .then(() => removeSentUploads(uploads))
             .catch(() => {
-              // The chat shows the error; the inputs stay for a retry. Text
-              // that was never in the field goes there, so it is not lost.
-              if (options?.keepOnFailure) {
-                setInputText((current) =>
-                  current === "" && !voiceActiveRef.current ? trimmed : current,
-                );
-              }
+              // The chat shows the error; the inputs stay for a retry.
             });
         },
         getMetadataSnapshot: () => ({ reasoningEffort }),
@@ -420,7 +417,8 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     // conversation too; otherwise the conversation's end while one runs, Stop
     // while a turn runs, or else the voice conversation. The field is wider
     // for having no Send while empty.
-    const offersConversation = conversation.available && !voice.active && !(isStreaming && onStop);
+    const offersConversation =
+      !textOnly && conversation.available && !voice.active && !(isStreaming && onStop);
     // Typed words or files sent during a conversation go as a message, as in
     // ChatGPT (see `snapshotOf`); its End moves beside Mute meanwhile.
     const endInSlot = conversation.active && empty && !uploadInFlight;
@@ -519,76 +517,78 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               voice.active && "flex-wrap",
             )}
           >
-            <div className="flex">
-              <DropdownMenu
-                onOpenChange={(open) => {
-                  // Each open starts on the short model list.
-                  if (!open) setShowAllModels(false);
-                }}
-              >
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={uploadInFlight}
-                    aria-label={t("concierge.composerMenu")}
-                    title={t("concierge.composerMenu")}
-                    className="touch-target"
-                  >
-                    <Plus aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
-                  <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                    <Paperclip aria-hidden />
-                    {t("composer.uploadFiles")}
-                  </DropdownMenuItem>
-                  {showModel && modelSelection ? (
-                    <DropdownMenuSub>
-                      {/* The trigger's own chevron is its last svg; `ml-0` lets the
-                        current model, not a split gap, take the free space. */}
-                      <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
-                        <Cpu aria-hidden />
-                        {t("modelSelector.label")}
-                        <span className="ml-auto truncate text-muted-foreground">
-                          {modelLabel(modelSelection.value)}
-                        </span>
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="max-h-80 w-48 overflow-y-auto">
-                        <DropdownMenuRadioGroup
-                          value={modelSelection.value}
-                          onValueChange={modelSelection.onChange}
-                        >
-                          {modelRows(modelSelection.value).map((option) => (
-                            <DropdownMenuRadioItem key={option.id} value={option.id}>
-                              {option.id === DEFAULT_LARGE_MODEL_SELECTION
-                                ? t("modelSelector.options.autoFollowsDefault")
-                                : modelOptionLabel(option, t("modelSelector.options.auto"))}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                        {showAllModels ? null : (
-                          <DropdownMenuItem
-                            className="text-muted-foreground"
-                            // Expands the list in place instead of closing the menu.
-                            onSelect={(event) => {
-                              event.preventDefault();
-                              setShowAllModels(true);
-                            }}
+            {textOnly ? null : (
+              <div className="flex">
+                <DropdownMenu
+                  onOpenChange={(open) => {
+                    // Each open starts on the short model list.
+                    if (!open) setShowAllModels(false);
+                  }}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={uploadInFlight}
+                      aria-label={t("concierge.composerMenu")}
+                      title={t("concierge.composerMenu")}
+                      className="touch-target"
+                    >
+                      <Plus aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-44">
+                    <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
+                      <Paperclip aria-hidden />
+                      {t("composer.uploadFiles")}
+                    </DropdownMenuItem>
+                    {showModel && modelSelection ? (
+                      <DropdownMenuSub>
+                        {/* The trigger's own chevron is its last svg; `ml-0` lets the
+                          current model, not a split gap, take the free space. */}
+                        <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
+                          <Cpu aria-hidden />
+                          {t("modelSelector.label")}
+                          <span className="ml-auto truncate text-muted-foreground">
+                            {modelLabel(modelSelection.value)}
+                          </span>
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="max-h-80 w-48 overflow-y-auto">
+                          <DropdownMenuRadioGroup
+                            value={modelSelection.value}
+                            onValueChange={modelSelection.onChange}
                           >
-                            <MoreHorizontal aria-hidden />
-                            {t("modelSelector.showAll", {
-                              count: modelOptions(modelSelection.value).length,
-                            })}
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ) : null}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                            {modelRows(modelSelection.value).map((option) => (
+                              <DropdownMenuRadioItem key={option.id} value={option.id}>
+                                {option.id === DEFAULT_LARGE_MODEL_SELECTION
+                                  ? t("modelSelector.options.autoFollowsDefault")
+                                  : modelOptionLabel(option, t("modelSelector.options.auto"))}
+                              </DropdownMenuRadioItem>
+                            ))}
+                          </DropdownMenuRadioGroup>
+                          {showAllModels ? null : (
+                            <DropdownMenuItem
+                              className="text-muted-foreground"
+                              // Expands the list in place instead of closing the menu.
+                              onSelect={(event) => {
+                                event.preventDefault();
+                                setShowAllModels(true);
+                              }}
+                            >
+                              <MoreHorizontal aria-hidden />
+                              {t("modelSelector.showAll", {
+                                count: modelOptions(modelSelection.value).length,
+                              })}
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.
                 `--row-h` follows the buttons: `icon-sm`, raised to the touch
@@ -620,9 +620,12 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       if (uploadInFlightRef.current) return;
                       voice.noticeEdited();
                       setInputText(event.target.value);
-                      skillPicker.update(event.target.value, event.target.selectionEnd);
+                      if (!textOnly) {
+                        skillPicker.update(event.target.value, event.target.selectionEnd);
+                      }
                     }}
                     onSelect={(event) => {
+                      if (textOnly) return;
                       const el = event.currentTarget;
                       skillPicker.update(el.value, el.selectionEnd);
                     }}
@@ -643,6 +646,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       }
                     }}
                     onPaste={(event) => {
+                      if (textOnly) return;
                       const files = extractFilesFromClipboard(event.clipboardData);
                       if (files.length === 0) return;
                       event.preventDefault();

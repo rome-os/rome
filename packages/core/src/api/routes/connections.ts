@@ -10,6 +10,7 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
+import { kindEntries } from "./connection-kinds.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -41,6 +42,7 @@ import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
+import { kindOffered } from "../kinds-on-trial.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -355,23 +357,29 @@ function placeholderView(
   };
 }
 
+/** Whether this Rome offers a kind for a new account: not deprecated, and not
+ *  a provider turned off here. */
+function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
+  if (registry.getDescriptor(connectionKind)?.deprecated) return false;
+  return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
+}
+
 /** The offerable catalog: every registered connection kind with no connection row.
  *  OAuth-brokered connection kinds only appear when the host actually offers them
  *  (env-enabled) — their descriptors register unconditionally so an existing
  *  account's state imports regardless, but a placeholder is a connect
  *  invitation. */
-function placeholderViews(
+async function placeholderViews(
   registry: ConnectionRegistry,
   setupOf: SetupLookup,
-): ConnectionViewBase[] {
-  return registry
+): Promise<ConnectionViewBase[]> {
+  const kinds = registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
-    .filter((connectionKind) => !registry.getDescriptor(connectionKind)?.deprecated)
-    .filter(
-      (connectionKind) =>
-        !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind),
-    )
+    .filter((connectionKind) => offersKind(registry, connectionKind));
+  const offered = await Promise.all(kinds.map(kindOffered));
+  return kinds
+    .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
       return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
@@ -403,7 +411,7 @@ export async function listConnectionViews(
       (platform === undefined || view.account?.platform === platform) &&
       (accountId === undefined || view.account?.id === accountId),
   );
-  const placeholders = platform === undefined ? placeholderViews(registry, setupOf) : [];
+  const placeholders = platform === undefined ? await placeholderViews(registry, setupOf) : [];
   // Stable ordering for the UI: by connection kind, then label, then id — the
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
@@ -452,7 +460,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     }
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    return c.json({ connections });
+    if (platform !== undefined) return c.json({ connections });
+    const registry = requireConnectionRegistry(deps);
+    const kinds = kindEntries(connections, {
+      excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+      offers: (kind) => offersKind(registry, kind),
+    });
+    return c.json({ kinds, connections });
   });
 
   app.get("/connections/:id", async (c) => {

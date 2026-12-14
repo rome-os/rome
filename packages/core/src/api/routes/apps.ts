@@ -33,6 +33,7 @@ import {
   appAccessMode,
   appPermissions,
   loadAppPermissionsSetting,
+  visitorChatOpen,
 } from "../../apps/app-permissions.js";
 import { GUARDIAN_ONLY, type Permission } from "../../access/permissions.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
@@ -94,6 +95,7 @@ function toInstalledAppCard(
   view: ReturnType<AppCatalog["list"]>[number],
   permission: Permission,
   capabilityDetails: AppArtifactDetails,
+  visitorChat: boolean,
 ): InstalledAppCard {
   const resolved = isResolvedApp(view) ? view : null;
   const hasFrontend = !!resolved?.web;
@@ -145,6 +147,7 @@ function toInstalledAppCard(
     accessMode,
     isPublic,
     cloudAllowedEmails,
+    visitorChat,
     canManagePublicAccess: hasFrontend,
     iconUrl: view.iconAbsolutePath ? `/api/apps/${appIdToPathSegment(view.appId)}/icon` : null,
     source: view.source,
@@ -347,12 +350,6 @@ async function loadArtifactDetailsByApp(
   return byApp;
 }
 
-// Read from the stored setting, not `deps.permissions`, so the app page shows
-// what is saved even when loading it at startup failed.
-async function loadAppPermissions(deps: ApiDeps): Promise<Map<string, Permission>> {
-  return appPermissions(await loadAppPermissionsSetting(deps.db));
-}
-
 const ICON_MIME_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -496,7 +493,10 @@ export function appsRoutes(deps: ApiDeps): Hono {
   app.get("/apps", async (c) => {
     const catalog = deps.appCatalog;
     const views = catalog.list();
-    const permissions = await loadAppPermissions(deps);
+    // Read from the stored setting, not `deps.permissions`, so the app page
+    // shows what is saved even when loading it at startup failed.
+    const setting = await loadAppPermissionsSetting(deps.db);
+    const permissions = appPermissions(setting);
     const artifactDetailsByApp = await loadArtifactDetailsByApp(catalog, [
       ...deps.agentLoader.getRegistryLoadFailures(),
       ...deps.actionLoader.getRegistryLoadFailures(),
@@ -507,6 +507,7 @@ export function appsRoutes(deps: ApiDeps): Hono {
         view,
         permissions.get(view.appId) ?? GUARDIAN_ONLY,
         artifactDetailsByApp.get(view.appId) ?? emptyArtifactDetails(),
+        setting.chatApps.includes(view.appId),
       ),
     );
 
@@ -527,10 +528,11 @@ export function appsRoutes(deps: ApiDeps): Hono {
     const appIdSegment = appIdToPathSegment(appId);
     const routeBase = mode === "full" ? getFullAppHref(appId) : getEmbeddedAppHref(appId);
     const assetBase = `/app-assets/${appIdSegment}/${view.web.assetVersion}`;
-    const [permissions, guardianSession] = await Promise.all([
-      loadAppPermissions(deps),
+    const [setting, guardianSession] = await Promise.all([
+      loadAppPermissionsSetting(deps.db),
       resolveGuardianSession(c, deps.db),
     ]);
+    const permissions = appPermissions(setting);
     const permission = permissions.get(appId) ?? GUARDIAN_ONLY;
     const accessMode = appAccessMode(permission);
     const viewer = resolveVisitorSession(c);
@@ -564,6 +566,9 @@ export function appsRoutes(deps: ApiDeps): Hono {
       guardianAccessAllowed,
       dashboardAccessAllowed,
       callerAccessAllowed,
+      // Visitors may chat about the app (docs/domains/chats.md#visitor-chat).
+      visitorChat: visitorChatOpen(setting, appId),
+      iconUrl: view.iconAbsolutePath ? `/api/apps/${appIdSegment}/icon` : null,
       entryUrl: `${assetBase}/${view.web.entry}`,
       styleUrls: view.web.styles.map((stylePath) => `${assetBase}/${stylePath}`),
       bootstrap: {

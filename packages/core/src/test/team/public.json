@@ -94,10 +94,6 @@
       "reason": "Signing in through Rome Cloud, as the guardian or as a visitor."
     },
     {
-      "route": "GET /api/auth/visitor/callback",
-      "reason": "Signing in through Rome Cloud, as the guardian or as a visitor."
-    },
-    {
       "route": "POST /api/auth/visitor/native/start",
       "reason": "Signing in through Rome Cloud, as the guardian or as a visitor."
     },

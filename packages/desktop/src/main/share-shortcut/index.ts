@@ -1,5 +1,5 @@
 import { app, BrowserWindow, globalShortcut, net, screen, shell } from "electron";
-import { type AppIdentity, fetchAppIdentity } from "../app-shims/identity";
+import { type AppIdentity, AppManifestError, fetchAppIdentity } from "../app-shims/identity";
 import type { SettingsAccess } from "../app-shims/store";
 import { isQuitting } from "../lifecycle";
 import { createLogger } from "../logger";
@@ -28,8 +28,6 @@ export interface ShareShortcut {
   open(): void;
   /** Turns the shortcut off. */
   clear(): void;
-  /** One consumer (the tray); a second call replaces the first. */
-  onChange(callback: () => void): void;
   /** Lets the key through while Settings records another, and holds it again after. */
   setPaused(paused: boolean): void;
 }
@@ -67,7 +65,6 @@ export function setupShareShortcut(
 ): ShareShortcut {
   let panel: BrowserWindow | null = null;
   let loadedUrl: string | null = null;
-  let changed: (() => void) | null = null;
   let pressing = false;
 
   const current = (): ShareShortcutApp | null => readShareShortcutApp(settings);
@@ -88,13 +85,12 @@ export function setupShareShortcut(
     unregister();
     settings.write(SHARE_SHORTCUT_KEY, "");
     if (panel && !panel.isDestroyed()) panel.destroy();
-    changed?.();
   };
 
   // The saved app is a copy of its share target when it was chosen. An update
   // can move or resize the page, or drop it, so the copy is read again once
-  // the Rome is reachable and whenever a new panel is made. A failed read keeps
-  // the copy.
+  // the Rome is reachable and whenever a new panel is made. A Rome that no
+  // longer has the app turns the key off. Any other failed read keeps the copy.
   const refresh = async (): Promise<void> => {
     const saved = current();
     if (!saved) return;
@@ -115,7 +111,6 @@ export function setupShareShortcut(
       }
       if (JSON.stringify(record) === JSON.stringify(saved)) return;
       settings.write(SHARE_SHORTCUT_KEY, JSON.stringify(record));
-      changed?.();
       // A panel made from the old copy is kept between presses, so it takes
       // the new size now, and the new page with the text it was showing.
       if (panel && !panel.isDestroyed()) {
@@ -128,6 +123,16 @@ export function setupShareShortcut(
         }
       }
     } catch (err) {
+      // The Rome no longer has the app, so the key would open nothing.
+      if (
+        err instanceof AppManifestError &&
+        err.status === 404 &&
+        current()?.appId === saved.appId
+      ) {
+        log.info(`${saved.name} is gone, so ${SHARE_SHORTCUT_LABEL} is off`);
+        clear();
+        return;
+      }
       log.warn(`Could not refresh ${saved.name}'s share target (${String(err)})`);
     }
   };
@@ -296,7 +301,6 @@ export function setupShareShortcut(
       settings.write(SHARE_SHORTCUT_KEY, JSON.stringify(record));
       // A panel still showing the previous app would answer the next press.
       if (panel && !panel.isDestroyed()) panel.destroy();
-      changed?.();
       log.info(`${SHARE_SHORTCUT_ACCELERATOR} now opens ${identity.name}`);
       return record;
     },
@@ -305,8 +309,5 @@ export function setupShareShortcut(
       if (target) show(target, null);
     },
     clear,
-    onChange: (callback) => {
-      changed = callback;
-    },
   };
 }

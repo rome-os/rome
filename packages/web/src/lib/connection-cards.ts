@@ -22,7 +22,7 @@
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type {
   ApiConnection,
-  CapabilityDegradation,
+  ApiConnectionStatus,
   ConnectHint,
   ConnectionState,
   GithubAppInstall,
@@ -54,6 +54,8 @@ export interface ConnectionSlot {
   accountType?: ConnectionAccountType;
   /** The backing connection's state: null while it gives Rome no access. */
   state: ConnectionState | null;
+  /** How the backing connection stands, as core answers it. */
+  status: ApiConnectionStatus | null;
   display: GrantDisplay | null;
   /** Folded display identity (displayName, else handle, else email). */
   identity: string | null;
@@ -69,6 +71,8 @@ export interface ConnectionSlot {
 }
 
 export interface ConnectionCard {
+  /** The kind's name, as core gives it. */
+  kindLabel: string;
   /** The card's route id (`/settings/connections/:route`): the account's
    *  channel id when it has one, else the service. The first account of a
    *  service routes as the service (`feishu`), and later ones by their opaque
@@ -78,9 +82,6 @@ export interface ConnectionCard {
   service: string;
   label: string;
   kind: "channel" | "oauth" | "composio";
-  /** Transient runtime impairment. The underlying grant can remain authorized
-   *  and recover automatically while this warning is present. */
-  degradation: CapabilityDegradation | null;
   slots: ConnectionSlot[];
   connect: ConnectHint | null;
   /** Canonical id of the account's agent, or null when it has none and Rome
@@ -95,9 +96,6 @@ export interface ConnectionCard {
   link: AccountLink | null;
   /** Whether the service offers "add another account". */
   severalAccounts: boolean;
-  /** Rome holds access, but its channel does not know which account it is,
-   *  so it hears and sends nothing. */
-  accountUnknown?: boolean;
   /** Rome's GitHub App only: where to install it, and how many installations
    *  the connection reaches. */
   install?: GithubAppInstall;
@@ -129,27 +127,6 @@ const SERVICE_ORDER = [
   "microsoft",
   "shopify",
 ];
-
-const LABELS: Record<string, string> = {
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  linkedin: "LinkedIn",
-  discord: "Discord (legacy)",
-  discord_app: "Discord",
-  email: "Email",
-  feishu: "Feishu",
-  lark: "Lark",
-  agents: "Agents",
-  webchat: "Webchat",
-  github: "GitHub",
-  github_app: "GitHub (by repository)",
-  google: "Gmail",
-  microsoft: "Outlook",
-  slack: "Slack",
-  slack_app: "Slack",
-  shopify: "Shopify",
-  composio: "Composio",
-};
 
 const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
 
@@ -218,6 +195,7 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       grant,
       accountType: connectionAccountType(connection.connectionKind, grant),
       state: connection.state,
+      status: connection.status,
       display,
       identity: foldIdentity(display),
       activeSetupCid: connection.setups[grant] ?? null,
@@ -225,22 +203,6 @@ function toSlots(connection: ApiConnection, key?: SlotKey): ConnectionSlot[] {
       ...(connection.chatRules ? { chatRules: connection.chatRules } : {}),
     };
   });
-}
-
-/**
- * Human-readable name for a service id. Exported because brand badges are
- * `aria-hidden`, so surfaces that show a provider only as an icon still need
- * its name in accessible text.
- */
-export function serviceLabel(service: string): string {
-  return LABELS[service] ?? service.charAt(0).toUpperCase() + service.slice(1);
-}
-
-function runtimeDegradation(connection: ApiConnection): CapabilityDegradation | null {
-  for (const status of Object.values(connection.capabilities)) {
-    if (status.state === "unlocked" && status.degradation) return status.degradation;
-  }
-  return null;
 }
 
 /** The card route an account opens at: its channel id, else its service for a
@@ -266,11 +228,11 @@ function toCard(connection: ApiConnection): ConnectionCard {
   return {
     route: connectionRoute(connection),
     service: connection.connectionKind,
+    kindLabel: connection.kindLabel,
     // Several accounts of one service are told apart by name once the whole
     // list is known (`labelAccounts`).
-    label: serviceLabel(connection.connectionKind),
+    label: connection.kindLabel,
     kind: OAUTH_SERVICES.has(connection.connectionKind) ? "oauth" : "channel",
-    degradation: runtimeDegradation(connection),
     slots,
     connect: connection.connect,
     // The bot's link only. A folded personal account (`telegram_user`) keeps
@@ -279,15 +241,8 @@ function toCard(connection: ApiConnection): ConnectionCard {
     linkReported: connection.agent !== undefined,
     link: connection.link ?? null,
     severalAccounts: connection.severalAccounts === true,
-    ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
     ...(connection.install ? { install: connection.install } : {}),
   };
-}
-
-/** A working connection whose channel does not know its account hears and
- *  sends nothing. */
-function accountUnknown(connection: ApiConnection): boolean {
-  return connection.accountUnknown === true && connection.state === "working";
 }
 
 /** The Composio ACCOUNT broker as a card. Not a registry connection — its Auth
@@ -298,15 +253,16 @@ function composioCard(status: ComposioCliStatus): ConnectionCard {
   return {
     route: "composio",
     service: "composio",
-    label: serviceLabel("composio"),
+    kindLabel: "Composio",
+    label: "Composio",
     kind: "composio",
-    degradation: null,
     slots: [
       {
         key: "user",
         connectionId: null,
         grant: null,
         state: status.loggedIn ? "working" : null,
+        status: status.loggedIn ? { state: "working" } : null,
         display: null,
         identity: null,
         activeSetupCid: null,
@@ -363,22 +319,20 @@ export function buildConnectionCards(
       cards.get(brand) ?? [...cards.values()].find((candidate) => candidate.service === brand);
     if (card) {
       card.slots.push(...sessionSlots);
-      card.degradation ??= runtimeDegradation(connection);
-      if (accountUnknown(connection)) card.accountUnknown = true;
     } else {
       cards.set(brand, {
         route: brand,
         service: brand,
-        label: serviceLabel(brand),
+        // Only Telegram folds, until its two accounts get two tiles (#3259 W8).
+        kindLabel: "Telegram",
+        label: "Telegram",
         kind: "channel",
-        degradation: runtimeDegradation(connection),
         slots: sessionSlots,
         connect: null,
         agent: null,
         linkReported: false,
         link: null,
         severalAccounts: false,
-        ...(accountUnknown(connection) ? { accountUnknown: true } : {}),
       });
     }
   }
@@ -425,7 +379,7 @@ function foldGithub(cards: Map<string, ConnectionCard>): void {
   cards.set("github", {
     ...app,
     route: "github",
-    label: serviceLabel("github"),
+    label: oauth.kindLabel,
     githubMethod: "app",
     ...(isConnectedCard(app) ? {} : { advanced: [oauth] }),
   });
@@ -460,20 +414,8 @@ function labelAccounts(cards: ConnectionCard[]): void {
   for (const card of cards) {
     if ((perService.get(card.service) ?? 0) < 2) continue;
     const identity = card.slots.find((slot) => slot.key !== "session")?.identity;
-    if (identity) card.label = `${serviceLabel(card.service)} · ${identity}`;
+    if (identity) card.label = `${card.kindLabel} · ${identity}`;
   }
-}
-
-/** Kinds of connection Rome no longer offers to add. Rome's Discord app
- *  replaced a Discord bot of the guardian's own. */
-const RETIRED_SERVICES = new Set(["discord"]);
-
-/** Whether the Add list offers a card. A retired kind lists only on a Rome
- *  that already has its connection, so it can still be fixed or removed. */
-export function isOffered(card: ConnectionCard): boolean {
-  return (
-    !RETIRED_SERVICES.has(card.service) || card.slots.some((slot) => slot.connectionId !== null)
-  );
 }
 
 /** A card is connected while any of its accounts gives Rome access, working or

@@ -23,6 +23,7 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "rsbuild.config.ts",
+    "scripts/**/*.ts",
     "mock/**/*.ts",
     "mock/**/*.tsx",
     ".storybook/**/*.ts",

@@ -870,6 +870,33 @@ export class WebChatRepository {
     protected readonly records: SessionRecords = new SessionRecords(db, privateChildren),
   ) {}
 
+  /** The ids of the apps installed now, once Rome's app catalog is wired in. */
+  private installedApps: (() => readonly string[]) | null = null;
+
+  /**
+   * From now on, every list of chats leaves out a chat with an app that is not
+   * installed (docs/domains/chats.md#app-chat): the app's main chat and its
+   * app chats. They come back when the app does. A chat read by its id is
+   * still found, so what reports to it still lands there.
+   */
+  hideChatsOfUninstalledApps(installed: () => readonly string[]): void {
+    this.installedApps = installed;
+  }
+
+  /** The apps {@link hideChatsOfUninstalledApps} keeps chats of, or undefined for every chat. */
+  protected installedAppIds(): readonly string[] | undefined {
+    return this.installedApps ? [...this.installedApps()] : undefined;
+  }
+
+  /** The condition {@link hideChatsOfUninstalledApps} puts on a list of chats. */
+  protected appInstalledSql(): SQL | undefined {
+    const installed = this.installedAppIds();
+    if (!installed) return undefined;
+    return installed.length === 0
+      ? isNull(romeSessions.appId)
+      : or(isNull(romeSessions.appId), inArray(romeSessions.appId, installed));
+  }
+
   /**
    * @deprecated Renames the agent of every chat saved under an agent's old
    * bare name, such as `coding`, to its app-prefixed name, such as
@@ -1582,6 +1609,7 @@ export class WebChatRepository {
         and(
           visibleTo(visibleToOwner),
           isWebchatChat,
+          this.appInstalledSql(),
           archivePredicate,
           ownerKey === undefined
             ? undefined
@@ -1602,10 +1630,11 @@ export class WebChatRepository {
    * text. Returns at most one match per session — its most recent matching
    * message — ordered by message recency, capped at `sessionLimit` sessions.
    */
-  /** `visibleTo` keeps only the chats a list shows that owner, before the limit. */
+  /** `visibleTo` keeps only the chats a list shows that owner, before the limit.
+   *  These tables find lines only, so `nameLimit` adds no chat here. */
   async searchSessionMessages(
     query: string,
-    options: { sessionLimit?: number; visibleTo?: string | null } = {},
+    options: { sessionLimit?: number; nameLimit?: number; visibleTo?: string | null } = {},
   ) {
     return this.searchSessionRows(query, options, ["user", "assistant", "notification"]);
   }
@@ -1634,6 +1663,7 @@ export class WebChatRepository {
         and(
           isWebchatChat,
           visibleTo(options.visibleTo),
+          this.appInstalledSql(),
           inArray(romeAgentMessages.role, [...roles]),
           ...likePredicates,
         ),
@@ -1648,6 +1678,7 @@ export class WebChatRepository {
         role: "user" | "assistant" | "notification";
         createdAt: Date;
         snippet: string;
+        matched: "line" | "name";
       };
     }[] = [];
     const seenSessions = new Set<string>();
@@ -1665,6 +1696,7 @@ export class WebChatRepository {
           role: row.message.role as "user" | "assistant" | "notification",
           createdAt: row.message.createdAt,
           snippet,
+          matched: "line",
         },
       });
       if (matches.length >= sessionLimit) break;
@@ -1734,7 +1766,7 @@ export class WebChatRepository {
           )
         )`
       : undefined;
-    const visible = visibleTo(options.visibleTo);
+    const visible = and(visibleTo(options.visibleTo), this.appInstalledSql());
     const predicates = [
       eq(romeSessions.projectPath, projectPath),
       isWebchatChat,
@@ -1786,7 +1818,7 @@ export class WebChatRepository {
           )
         )`
       : undefined;
-    const visible = visibleTo(options.visibleTo);
+    const visible = and(visibleTo(options.visibleTo), this.appInstalledSql());
     const predicates = [isWebchatChat, visible, cursorPredicate];
 
     const rows = await this.db

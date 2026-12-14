@@ -1,4 +1,5 @@
 // @rstest-environment jsdom
+import { KIND_LABELS } from "@/test/kind-labels";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -52,6 +53,7 @@ function connection(kind: string, grant: string): ApiConnection {
   return {
     id: `conn-${kind}`,
     label: kind,
+    kindLabel: KIND_LABELS[kind] ?? kind,
     connectionKind: kind,
     state: null,
     grants: { [grant]: "unauthorized" },

@@ -35,6 +35,7 @@ function renderStatus(accounts: GithubAppInstallAccount[] | null | undefined) {
     connectionKind: "github_app",
     label: "GitHub",
     state: "working",
+    status: { state: "working" },
     grants: { user: "authorized" },
     display: { user: null },
     capabilities: {

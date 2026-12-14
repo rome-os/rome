@@ -15,11 +15,14 @@ import { beginCloudLogin } from "@/lib/cloud-login";
 export function CloudLoginButton({
   onStartError,
   autoStart = false,
+  onClickStart,
   busy = false,
   chooseAccount = false,
 }: {
   onStartError: (message: string) => void;
   autoStart?: boolean;
+  /** The person started the sign-in themselves, by either control. */
+  onClickStart?: () => void;
   /** Another sign-in the page started is under way, so this one must not start too. */
   busy?: boolean;
   chooseAccount?: boolean;
@@ -47,6 +50,18 @@ export function CloudLoginButton({
     [onStartError, t],
   );
 
+  // Back from Rome Cloud can restore this page as it was left, mid-start. The
+  // attempt it was waiting on is gone, so the controls take a click again.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      inFlight.current = false;
+      setStarting(false);
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, []);
+
   useEffect(() => {
     if (!autoStart || autoStarted.current) return;
     autoStarted.current = true;
@@ -58,7 +73,10 @@ export function CloudLoginButton({
       <AuthActionButton
         busy={starting || busy}
         busyLabel={t("cloud.connecting")}
-        onClick={() => void start()}
+        onClick={() => {
+          onClickStart?.();
+          void start();
+        }}
       >
         {t("cloud.signIn")}
       </AuthActionButton>
@@ -66,7 +84,10 @@ export function CloudLoginButton({
         <button
           type="button"
           disabled={starting || busy}
-          onClick={() => void start({ chooseAccount: true })}
+          onClick={() => {
+            onClickStart?.();
+            void start({ chooseAccount: true });
+          }}
           className="mx-auto mt-4 block text-ui text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline disabled:opacity-50"
         >
           {t("login.useAnotherAccount")}

@@ -9,6 +9,7 @@ Durable design documentation for Rome. [README.md](README.md) maps what lives wh
 - Before writing a rulebook for a content type, read [authoring/authoring.md](authoring/authoring.md) — the format, admission, eviction, and intake it must carry.
 - When writing an entry in `domains/`, `concepts/`, `principles/`, or `architecture/`, read that family's rulebook: [authoring/domains.md](authoring/domains.md), [authoring/concepts.md](authoring/concepts.md), [authoring/principles.md](authoring/principles.md), [authoring/architecture.md](authoring/architecture.md).
 - When writing or changing a doc in `design/`, read [design/template.md](design/template.md), and start from its six headings alone.
+- When a change touches sign-in, accounts, permissions, sharing, tokens or calls from outside systems, read the threat models in [`threats/`](threats/writing-guide.md) and keep each defense they name.
 - When recording a standing decision — the choice, the rejected alternatives, and the forces between them — write an ADR in [`adrs/`](authoring/adrs.md), one file per decision keyed by filename.
 - When filing a GitHub issue, read [authoring/github-issues.md](authoring/github-issues.md).
 - When writing an `AGENTS.md`, read [authoring/agents-md.md](authoring/agents-md.md).

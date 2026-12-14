@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useLocation, MemoryRouter } from "react-router-dom";
 import type { InstalledAppCard } from "@rome/api-types/apps";
 import type { ChatListLayout } from "@rome/api-types/chat-list-layout";
+import type { TaskLinkDto } from "@rome/api-types/task-list";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { toast } from "sonner";
 import i18n from "@/i18n";
@@ -15,7 +16,7 @@ import { formatMessageTimestamp } from "@/lib/message-timestamp";
 import { isReloadHeld } from "@/lib/reload-holds";
 import { chatSearchShortcutForPlatform, isChatSearchShortcut } from "@/lib/chat-search-shortcut";
 import { withChatListLayout } from "@/test/chat-list-mode";
-import { agentMentionQuery, ChatSearchDialog, matchRanges } from "./ChatSearchDialog";
+import { agentMentionQuery, ChatSearchDialog, matchRanges, plainSnippet } from "./ChatSearchDialog";
 
 // Counts timestamp formatting, which every drawn chat row does.
 const formatted = rs.hoisted(() => ({ count: 0 }));
@@ -93,6 +94,7 @@ function mockSessionSearch(
   sessions: ChatSession[],
   contentMatches: ChatSearchMessageMatch[] = [],
   apps: InstalledAppCard[] = [],
+  taskLinks: TaskLinkDto[] = [],
 ) {
   return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -101,6 +103,10 @@ function mockSessionSearch(
     }
     if (url.startsWith("/api/chat/sessions/search?q=")) {
       return Response.json(contentMatches);
+    }
+    if (url.startsWith("/api/chats/main/task-links?ids=")) {
+      const ids = decodeURIComponent(url.split("ids=")[1]).split(",");
+      return Response.json({ tasks: taskLinks.filter((task) => ids.includes(task.id)) });
     }
     if (url === "/api/apps") return Response.json({ apps });
     return Response.json({}, { status: 404 });
@@ -117,6 +123,7 @@ function SearchHarness({ initialOpen = false }: { initialOpen?: boolean }) {
       </button>
       <ChatSearchDialog open={open} onOpenChange={setOpen} />
       <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+      <output data-testid="location-state">{JSON.stringify(location.state)}</output>
     </>
   );
 }
@@ -125,11 +132,17 @@ function renderSearch(
   initialEntry = "/chat",
   initialOpen = false,
   layout: ChatListLayout = "chat_and_agent",
+  { mainChatId }: { mainChatId?: string } = {},
 ) {
   const queryClient = withChatListLayout(
     layout,
     new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }),
   );
+  // The sidebar loads the main chat; the dialog reads what it loaded.
+  if (mainChatId) {
+    queryClient.setQueryDefaults(["concierge-session"], { gcTime: Number.POSITIVE_INFINITY });
+    queryClient.setQueryData(["concierge-session"], { id: mainChatId, unread: 0 });
+  }
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -276,6 +289,9 @@ describe("ChatSearchDialog", () => {
       chatSession("archived", "Launch résumé", "clients/acme", {
         activityAt: "2026-07-15T09:00:00.000Z",
       }),
+      chatSession("other", "Other chat", "work/rome", {
+        activityAt: "2026-07-14T09:00:00.000Z",
+      }),
     ]);
     const user = userEvent.setup();
     renderSearch("/chat", true);
@@ -382,6 +398,153 @@ describe("ChatSearchDialog", () => {
     expect(snippetMarks).toContain("roadmap");
   });
 
+  it("says what kind of chat each row is, and whether a task is done", async () => {
+    mockSessionSearch(
+      [
+        chatSession("main", "Rome", "default", { agentName: "core:concierge" }),
+        chatSession("topic", "Trip planning", "default", { agentName: "core:concierge" }),
+        chatSession("app-chat", "Plan the week", "default", {
+          agentName: "core:concierge",
+          appId: "calendar",
+        }),
+        chatSession("task-done", "Book flights", "default", { triggerKind: "concierge" }),
+        chatSession("task-active", "Find a hotel", "default", { triggerKind: "concierge" }),
+        chatSession("common", "Notes", "default"),
+      ],
+      [],
+      [installedApp("calendar", "Calendar")],
+      [
+        { id: "task-done", name: "Book flights", status: "ended", endReason: "done" },
+        { id: "task-active", name: "Find a hotel", status: "active", endReason: null },
+      ],
+    );
+    renderSearch("/chat", true, "chat_and_agent", { mainChatId: "main" });
+
+    const row = async (name: string) =>
+      (await screen.findAllByRole("option")).find((option) =>
+        option.textContent?.includes(name),
+      ) as HTMLElement;
+    expect((await row("Rome")).textContent).toContain("Main chat");
+    expect((await row("Trip planning")).textContent).toContain("Topic");
+    await waitFor(async () =>
+      expect((await row("Plan the week")).textContent).toContain("Calendar chat"),
+    );
+    await waitFor(async () => {
+      expect((await row("Book flights")).textContent).toContain("TaskDone");
+      expect((await row("Find a hotel")).textContent).toContain("TaskActive");
+    });
+    // A common chat has no kind to name, and one project is not worth a line.
+    const notes = await row("Notes");
+    expect(notes.querySelector("[data-chat-kind]")).toBeNull();
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.textContent).not.toContain("default");
+    }
+  });
+
+  it("shows each chat's project when chats are in more than one", async () => {
+    mockSessionSearch([
+      chatSession("first", "First chat", "alpha"),
+      chatSession("second", "Second chat", "beta"),
+    ]);
+    renderSearch("/chat", true);
+
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringContaining("alpha"),
+      expect.stringContaining("beta"),
+    ]);
+  });
+
+  it("opens a message match on the message it matched", async () => {
+    const titled = chatSession("titled", "Roadmap review", "work/rome");
+    const contentOnly = chatSession("content-only", "Random notes", "work/rome");
+    mockSessionSearch(
+      [titled, contentOnly],
+      [
+        {
+          session: contentOnly,
+          message: {
+            id: "m1",
+            role: "user",
+            snippet: "the **roadmap** is set",
+            createdAt: "2026-07-14T10:00:00.000Z",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "roadmap");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+    const match = screen.getAllByRole("option")[1];
+    expect(match.textContent).toContain("You: the roadmap is set");
+
+    await user.click(match);
+    expect(screen.getByTestId("location").textContent).toBe("/chat/content-only");
+    expect(JSON.parse(screen.getByTestId("location-state").textContent ?? "null")).toEqual({
+      searchJump: { sessionId: "content-only", messageId: "m1" },
+    });
+  });
+
+  it("opens a chat only its name matched as the chat, not on its latest message", async () => {
+    const chat = chatSession("named", "Roadmap review", "work/rome");
+    mockSessionSearch(
+      [chat],
+      [
+        {
+          session: chat,
+          message: {
+            id: "latest",
+            role: "assistant",
+            snippet: "the dates are set",
+            createdAt: "2026-07-14T10:00:00.000Z",
+            matched: "name",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "roadmap");
+    await waitFor(() => expect(screen.getAllByRole("option")[0].textContent).toContain("dates"));
+    await user.click(screen.getAllByRole("option")[0]);
+
+    expect(screen.getByTestId("location").textContent).toBe("/chat/named");
+    expect(screen.getByTestId("location-state").textContent).toBe("null");
+  });
+
+  it("opens a notification match as the chat, which has no place in the transcript to land on", async () => {
+    const chat = chatSession("noticed", "Random notes", "work/rome");
+    mockSessionSearch(
+      [chat],
+      [
+        {
+          session: chat,
+          message: {
+            id: "n1",
+            role: "notification",
+            snippet: "the roadmap moved",
+            createdAt: "2026-07-14T10:00:00.000Z",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "roadmap");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    await user.click(screen.getAllByRole("option")[0]);
+
+    expect(screen.getByTestId("location").textContent).toBe("/chat/noticed");
+    expect(screen.getByTestId("location-state").textContent).toBe("null");
+  });
+
   it("keeps apps out of the blank state, then groups them before matching chats", async () => {
     mockSessionSearch(
       [chatSession("road-chat", "Roadmap review", "work/rome")],
@@ -402,8 +565,8 @@ describe("ChatSearchDialog", () => {
     expect(options).toHaveLength(2);
     expect(options[0].getAttribute("aria-label")).toBe("Roadmap");
     expect(options[1].textContent).toContain("Roadmap review");
-    expect(screen.getByText("Apps")).toBeTruthy();
-    expect(screen.getByText("Chats")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Apps" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Chats" })).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/apps/road-app"));
@@ -542,7 +705,7 @@ describe("ChatSearchDialog", () => {
     const options = await screen.findAllByRole("option");
     expect(options[0].getAttribute("aria-label")).toBe("Browser");
     expect(screen.getByText("Pages")).toBeTruthy();
-    expect(screen.getByText("Chats")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Chats" })).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/desktop"));
@@ -702,6 +865,123 @@ describe("ChatSearchDialog", () => {
     expect(appCalls).toBe(2);
   });
 
+  it("lists task chats apart from the chats, and a tab shows one kind", async () => {
+    const task = (index: number) =>
+      chatSession(`task-${index}`, `Concierge task ${index}`, "default", {
+        triggerKind: "concierge",
+        activityAt: `2026-07-14T1${index}:00:00.000Z`,
+      });
+    mockSessionSearch(
+      [task(1), task(2), task(3), task(4), task(5)],
+      [
+        {
+          // Only its words match, so it is listed after the title matches.
+          session: chatSession("topic", "Speed", "default", { agentName: "core:concierge" }),
+          message: {
+            id: "m-1",
+            role: "assistant",
+            snippet: "The concierge reads the whole history",
+            createdAt: "2026-07-14T09:00:00.000Z",
+            matched: "line",
+          },
+        },
+      ],
+      [installedApp("concierge-notes", "Concierge Notes")],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "concierge");
+
+    const tabs = await screen.findByRole("radiogroup", { name: "Show results of one kind" });
+    await waitFor(() =>
+      expect(within(tabs).getByRole("radio", { name: "All 7" }).getAttribute("aria-checked")).toBe(
+        "true",
+      ),
+    );
+    const chats = screen.getByRole("group", { name: "Chats" });
+    expect(within(chats).getByRole("option").textContent).toContain("Speed");
+    // All shows the latest few tasks, after the chats, and a way to the rest.
+    const tasks = screen.getByRole("group", { name: "Tasks" });
+    expect(
+      within(tasks)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      expect.stringContaining("Concierge task 5"),
+      expect.stringContaining("Concierge task 4"),
+      expect.stringContaining("Concierge task 3"),
+      "See all 5 tasks",
+    ]);
+
+    await user.click(within(tasks).getByRole("option", { name: "See all 5 tasks" }));
+    expect(within(tabs).getByRole("radio", { name: "Tasks 5" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(
+      within(screen.getByRole("group", { name: "Tasks" })).getAllByRole("option"),
+    ).toHaveLength(5);
+    expect(screen.queryByRole("group", { name: "Chats" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Apps" })).toBeNull();
+
+    await user.click(within(tabs).getByRole("radio", { name: "Apps 1" }));
+    expect(screen.getByRole("option", { name: "Concierge Notes" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Tasks" })).toBeNull();
+    // A mouse pick hands the keys back to the field.
+    expect(document.activeElement).toBe(input);
+
+    // The tab stays as the query changes, and says when only others have results.
+    await user.clear(input);
+    await user.type(input, "concierge task");
+    expect(await screen.findByText("Nothing of this kind found")).toBeTruthy();
+
+    // A new opening starts on All.
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Open search" }));
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "concierge",
+    );
+    const reopened = await screen.findByRole("radiogroup", { name: "Show results of one kind" });
+    expect(within(reopened).getByRole("radio", { name: /^All/ }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  it("shows the latest message the server gives a chat only its title matched", async () => {
+    const ferry = chatSession("ferry", "Ferry plans", "default");
+    mockSessionSearch(
+      [ferry],
+      [
+        {
+          session: ferry,
+          message: {
+            id: "m-9",
+            role: "assistant",
+            snippet: "Booked the 9am crossing",
+            createdAt: "2026-07-14T09:00:00.000Z",
+            matched: "name",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "ferry",
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /Ferry plans/ }).textContent).toContain(
+        "Booked the 9am crossing",
+      ),
+    );
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+  });
+
   it("retries a failed request without clearing the query", async () => {
     let sessionListCalls = 0;
     const fetchSpy = rs.spyOn(globalThis, "fetch").mockImplementation((async (
@@ -823,6 +1103,48 @@ function mockAgentMessaging({ turnResponses = [], agentResponses = [] }: AgentFe
   }) as typeof fetch);
   return { spy, requests };
 }
+
+describe("plainSnippet", () => {
+  it("takes out the Markdown marks a bubble draws as formatting", () => {
+    expect(plainSnippet("the **roadmap** is `locked` and ~~late~~")).toBe(
+      "the roadmap is locked and late",
+    );
+    expect(plainSnippet("see [the plan](https://example.com/plan) and *this*")).toBe(
+      "see the plan and this",
+    );
+    expect(plainSnippet("…## Next steps\n- ship it\n> quoted\n2. then rest")).toBe(
+      "…Next steps ship it quoted then rest",
+    );
+  });
+
+  it("drops a bold mark whose pair the snippet cut off", () => {
+    expect(plainSnippet("…roadmap** is set")).toBe("…roadmap is set");
+    expect(plainSnippet("the plan is **almost…")).toBe("the plan is almost…");
+  });
+
+  it("takes out bold set right against Chinese, Japanese or Korean text", () => {
+    expect(plainSnippet("中文**粗体**中文")).toBe("中文粗体中文");
+    expect(plainSnippet("这是**重要**的。")).toBe("这是重要的。");
+    expect(plainSnippet("日本語の**太字**です")).toBe("日本語の太字です");
+    expect(plainSnippet("한국어**굵게**입니다")).toBe("한국어굵게입니다");
+    expect(plainSnippet("中文*斜体*中文")).toBe("中文斜体中文");
+  });
+
+  it("takes out a pair of marks whole or leaves it whole", () => {
+    expect(plainSnippet("word**bold**")).toBe("word**bold**");
+  });
+
+  it("keeps marks that are not formatting, and inline code as written", () => {
+    expect(plainSnippet("call read_chat_messages now")).toBe("call read_chat_messages now");
+    expect(plainSnippet("2 * 3 = 6")).toBe("2 * 3 = 6");
+    expect(plainSnippet("x = 2**10")).toBe("x = 2**10");
+    expect(plainSnippet("match src/**/*.ts")).toBe("match src/**/*.ts");
+    expect(plainSnippet("edit `__init__.py` and **`pr#12`**")).toBe("edit __init__.py and pr#12");
+    expect(plainSnippet("**粗体**，然后 ***both*** and **bold _italic_**")).toBe(
+      "粗体，然后 both and bold italic",
+    );
+  });
+});
 
 describe("agentMentionQuery", () => {
   it("reads a lone leading @ token as an agent filter", () => {

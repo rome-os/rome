@@ -139,6 +139,14 @@ const configSchema = z.object({
     .default("https://slack.romeos.io")
     .transform((value) => new URL(value).origin),
 
+  // LINE's Messaging API, which a LINE connection calls. A test environment
+  // points it at a fake LINE.
+  lineApiUrl: z
+    .string()
+    .url()
+    .default("https://api.line.me")
+    .transform((value) => new URL(value).origin),
+
   // The GitHub gateway Worker for Rome's GitHub App (`github_app`): it receives
   // the app's webhook and forwards the events of the repositories this instance
   // follows. A test environment points it at its own Worker.
@@ -276,6 +284,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   raw.localTelemetry = localTelemetryRawConfig(env);
 
   if (env.SLACK_GATEWAY_URL) raw.slackGatewayUrl = env.SLACK_GATEWAY_URL;
+  if (env.LINE_API_URL) raw.lineApiUrl = env.LINE_API_URL;
   if (env.GITHUB_GATEWAY_URL) raw.githubGatewayUrl = env.GITHUB_GATEWAY_URL;
   if (env.GOOGLE_GATEWAY_URL) raw.googleGatewayUrl = env.GOOGLE_GATEWAY_URL;
 

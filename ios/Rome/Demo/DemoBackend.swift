@@ -308,6 +308,25 @@ final class DemoBackend: RomeBackend {
         return chat
     }
 
+    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
+        try await pause(0.3)
+        let chat = ConciergeChat(id: "topic-\(nextID())", name: "", main: false, unread: 0, appId: appId)
+        topicChats.append(chat)
+        messages[chat.id] = []
+        return chat
+    }
+
+    /// An app's main chat: the one the demo has, else a new empty one named after the app.
+    func openAppMainChat(appId: String) async throws -> ConciergeChat {
+        try await pause(0.2)
+        if let chat = topicChats.first(where: { $0.appMain == true && $0.appId == appId }) { return chat }
+        let name = try await apps().first { $0.id == appId }?.name ?? appId
+        let chat = ConciergeChat(id: "app-main-\(appId)", name: name, main: false, unread: 0, appId: appId, appMain: true)
+        topicChats.append(chat)
+        messages[chat.id] = []
+        return chat
+    }
+
     /// A project and a computer to pick working folders from.
     func chatLocations() async throws -> ChatLocations {
         try JSONDecoder().decode(ChatLocations.self, from: Data(#"{"projects":{"projects":[{"name":"default"},{"name":"website","displayName":"website"},{"name":"trip-notes","displayName":"trip-notes"}]},"devices":[{"id":"demo-mac","name":"MacBook Pro","platform":"macos"}]}"#.utf8))
