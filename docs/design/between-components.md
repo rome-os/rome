@@ -12,10 +12,10 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 
 | Owner | Its receiver | Path it gives out | Posted to by |
 | --- | --- | --- | --- |
-| LINE kind of connection | Set in the kind's mount | The connection | LINE |
-| Kind of connection of Rome's Slack app | Set in the kind's mount | The workspace, added by Rome Cloud's Slack gateway | Rome Cloud's Slack gateway |
-| Kind of connection of Rome's Discord bot | Set in the kind's mount | The server, added by Rome Cloud's Discord gateway | Rome Cloud's Discord gateway |
-| Email kind of connection | Set in the kind's mount | None | Rome Cloud's mail service |
+| LINE kind of connection | Connections' receiver | The connection | LINE |
+| Kind of connection of Rome's Slack app | Connections' receiver | The workspace, added by Rome Cloud's Slack gateway | Rome Cloud's Slack gateway |
+| Kind of connection of Rome's Discord bot | Connections' receiver | The server, added by Rome Cloud's Discord gateway | Rome Cloud's Discord gateway |
+| Email kind of connection | Connections' receiver | None | Rome Cloud's mail service |
 | Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
 
 Not yet true: Slack and Discord requests carry no path, and Rome's own email reaches its connection through the Connector app.
@@ -23,7 +23,7 @@ Not yet true: Slack and Discord requests carry no path, and Rome's own email rea
 1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook. Not yet true: Rome Cloud's gateways accept only the mailbox's URL with no name.
 2. The outside service posts a request to that URL `mailbox.post`.
 3. The mailbox hands the request to the owner's receiver `mailbox.request`.
-4. The receiver checks the outside service's signature, finds the connection from the path, and answers. A kind's connection gives the message to Chats as it does today. An app answers in HTTP, and the app host turns 2xx into taken, 408, 409, 425, 429 and 503 into not yet, 404, 405, 3xx and 5xx into a failure, and any other 4xx into rejected. Not in those parts' docs yet.
+4. The receiver checks the outside service's signature, finds the connection from the path, and answers. For every kind of connection, Connections gives the one receiver: the kind says only whether one of its accounts signed the request and which messages it holds, and Connections answers not yet while the connection starts or a setup waits for approval, and taken only after Chats has recorded the messages. Not yet true: each kind hands requests to its connection in its own code. An app answers in HTTP, and the app host turns 2xx into taken, 408, 409, 425, 429 and 503 into not yet, 404, 405, 3xx and 5xx into a failure, and any other 4xx into rejected. Not in those parts' docs yet.
 
 True only of the whole:
 
