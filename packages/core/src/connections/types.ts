@@ -527,7 +527,7 @@ export interface ConnectionDescriptor {
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
-   *  and Discord apps), so a Rome not linked to Rome Cloud cannot connect it
+   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */
   needsRomeCloud?: boolean;
   /** True when the guardian can add another account of this connection kind, each

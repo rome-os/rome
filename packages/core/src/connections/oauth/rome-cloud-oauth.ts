@@ -57,17 +57,21 @@ function createPkceChallenge(verifier: string): string {
  * grant, where a plain start would begin a new one. Shopify's link is
  * Shopify's own install page, which takes no such flag.
  */
+/** Why this Rome cannot connect a service Rome Cloud connects, or null when
+ *  it can. */
+export function romeCloudUnavailableReason(): string | null {
+  return getRomeCloudOrigin()
+    ? null
+    : "This Rome is not connected to Rome Cloud, which connects this service.";
+}
+
 export function createRomeCloudOAuthStartUrl(
   provider: OAuthProvider,
   opts: { reconnect?: boolean } = {},
 ): RomeCloudOAuthProviderLink {
-  if (!getRomeCloudOrigin()) {
-    return {
-      provider,
-      connectUrl: null,
-      available: false,
-      unavailableReason: "This Rome is not connected to Rome Cloud, which connects this service.",
-    };
+  const unavailableReason = romeCloudUnavailableReason();
+  if (unavailableReason) {
+    return { provider, connectUrl: null, available: false, unavailableReason };
   }
 
   // Available whenever Rome Cloud is reachable. The connect link is the instance's

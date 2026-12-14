@@ -9,7 +9,6 @@
 // hook, so no kind-specific profile field name is known here. Minting stays in
 // the connect setup, a later account of a connection kind included.
 
-import { getRomeCloudOrigin } from "../../instance/rome-cloud-origin.js";
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { composioKindEntries, kindEntries } from "./connection-kinds.js";
 import { disconnectComposioConnection, readComposioAccounts } from "./composio-connections.js";
@@ -20,7 +19,10 @@ import {
   isEnabledOAuthProvider,
   isOAuthProvider,
 } from "../../connections/oauth/oauth-providers.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
@@ -180,13 +182,8 @@ function connectHint(
   connectionKind: string,
   state: ConnectionState | null,
 ): ConnectHint | null {
-  if (descriptor?.needsRomeCloud && !getRomeCloudOrigin()) {
-    return {
-      url: null,
-      available: false,
-      unavailableReason: "This Rome is not connected to Rome Cloud, which connects this service.",
-    };
-  }
+  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so.
   const link = createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state === "broken" });
