@@ -62,12 +62,23 @@ rs.mock("./composio-client.js", () => {
 
 import { createApiHandler } from "./index.js";
 
+/** Rome's settings as this app reads them: the relay deposit, and the
+ *  Composio project pin once one is kept there. */
+const romeSettings = new Map<string, unknown>();
+
 function context(): RomeAppContext {
   return {
     app: { version: "1.0.0" },
     db: {},
     repositories: {
-      settings: { get: async () => ({ depositUrl: "https://relay.example/h/mailbox" }) },
+      settings: {
+        get: async (key: string) =>
+          romeSettings.get(key) ??
+          (key === "composioProject" ? null : { depositUrl: "https://relay.example/h/mailbox" }),
+        set: async (key: string, value: unknown) => {
+          romeSettings.set(key, value);
+        },
+      },
     },
     log: { warn: rs.fn(), error: rs.fn(), info: rs.fn() },
   } as unknown as RomeAppContext;
@@ -263,7 +274,7 @@ describe("connector API webhook self-healing", () => {
     const warn = rs.fn();
     const ctx = {
       db: {},
-      repositories: { settings: {} },
+      repositories: { settings: { get: async () => null, set: async () => {} } },
       log: { warn, error: rs.fn(), info: rs.fn() },
     } as unknown as RomeAppContext;
     const request = {
@@ -400,7 +411,7 @@ describe("connector API GitHub webhook outbox", () => {
     );
     const ctx = {
       db,
-      repositories: { settings: {} },
+      repositories: { settings: { get: async () => null, set: async () => {} } },
       runAction,
       log: { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() },
     } as unknown as RomeAppContext;
@@ -433,7 +444,7 @@ describe("connector API GitHub webhook outbox", () => {
     const log = { debug: rs.fn(), warn: rs.fn(), error: rs.fn(), info: rs.fn() };
     const ctx = {
       db,
-      repositories: { settings: {} },
+      repositories: { settings: { get: async () => null, set: async () => {} } },
       runAction,
       log,
     } as unknown as RomeAppContext;
@@ -464,6 +475,7 @@ describe("connector API Composio project pin", () => {
   beforeEach(() => {
     rs.resetAllMocks();
     stored = new Map();
+    romeSettings.clear();
     mocks.settings.get.mockImplementation(async (key: string) => stored.get(key) ?? null);
     mocks.settings.set.mockImplementation(async (key: string, value: string) => {
       stored.set(key, value);
@@ -492,7 +504,7 @@ describe("connector API Composio project pin", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(JSON.parse(stored.get("composioProject") ?? "null")).toEqual({
+    expect(romeSettings.get("composioProject") ?? null).toEqual({
       orgId: "ok_org",
       projectId: "pr_default",
       projectName: "Default",
@@ -507,7 +519,7 @@ describe("connector API Composio project pin", () => {
       request("login/complete", "POST", { cliKey: "cli_test_session" }),
     );
 
-    expect(JSON.parse(stored.get("composioProject") ?? "null").projectId).toBe("pr_second");
+    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_second");
   });
 
   it("leaves the webhook alone at a login whose project discovery fails, and sets it up at the next", async () => {
@@ -523,12 +535,12 @@ describe("connector API Composio project pin", () => {
 
     const first = await login();
     expect(first.status).toBe(200);
-    expect(stored.has("composioProject")).toBe(false);
+    expect(romeSettings.has("composioProject")).toBe(false);
     expect(stored.get("webhookSecret")).toBe("whsec_1");
     expect(mocks.ensureWebhookRegistered).not.toHaveBeenCalled();
 
     await login();
-    expect(JSON.parse(stored.get("composioProject") ?? "null").projectId).toBe("pr_default");
+    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_default");
     expect(mocks.ensureWebhookRegistered).toHaveBeenCalledTimes(1);
   });
 
@@ -540,7 +552,7 @@ describe("connector API Composio project pin", () => {
       request("login/complete", "POST", { cliKey: "cli_test_session" }),
     );
 
-    expect(JSON.parse(stored.get("composioProject") ?? "null").projectId).toBe("pr_second");
+    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_second");
   });
 
   it("lists the projects with the pinned one selected and Composio's default marked", async () => {
@@ -578,7 +590,7 @@ describe("connector API Composio project pin", () => {
       fixed: false,
       items: [{ id: "pr_second", name: "Second", selected: false, isDefault: false }],
     });
-    expect(JSON.parse(stored.get("composioProject") ?? "null").projectId).toBe("pr_deleted");
+    expect((romeSettings.get("composioProject") ?? null).projectId).toBe("pr_deleted");
     expect(stored.get("webhookSecret")).toBe("whsec_a");
     expect(stored.get("webhookEndpointId")).toBe("ws_a");
   });

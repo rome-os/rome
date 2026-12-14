@@ -267,6 +267,32 @@ describe("TileConnect", () => {
     }
   });
 
+  it("shows a form's steps when the fields cannot be filled without them", async () => {
+    fakeSetups({
+      status: "awaiting-input",
+      form: {
+        steps: [
+          {
+            text: "Open the Manager and enable the Messaging API.",
+            link: { label: "the Manager", url: "https://manager.line.biz/" },
+          },
+        ],
+        stepsNeeded: true,
+        fields: [{ name: "channelId", label: "Channel ID", secret: false }],
+      },
+    });
+    renderTile("line", "bot");
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect LINE" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect LINE" });
+    const step = within(dialog).getByRole("listitem");
+    expect(step.textContent).toBe("Open the Manager and enable the Messaging API.");
+    expect(within(step).getByRole("link", { name: "the Manager" }).getAttribute("href")).toBe(
+      "https://manager.line.biz/",
+    );
+  });
+
   it("shows a QR code with its one line, and cancels from the dialog", async () => {
     const server = fakeSetups({
       status: "presenting",

@@ -1,6 +1,6 @@
 import type { ComposioClient } from "./composio-client.js";
 import type { CliProject } from "./composio-login.js";
-import { type PinnedProject, pinProject, readPinnedProject } from "./composio-project.js";
+import { type PinnedProject, type PinStore, pinProject } from "./composio-project.js";
 import type { SettingsStore } from "./settings-store.js";
 import { ROME_USER_ID, subscribeTriggerFeed } from "../shared.js";
 
@@ -18,7 +18,9 @@ type SwitchClient = Pick<
 >;
 
 export interface SwitchDeps {
-  store: Pick<SettingsStore, "get" | "set" | "delete">;
+  pin: PinStore;
+  /** This app's settings, which hold the webhook's signing material. */
+  store: Pick<SettingsStore, "delete">;
   orgId(): Promise<string | null>;
   listProjects(): Promise<CliProject[]>;
   clientFor(project: { orgId: string; projectId: string }): SwitchClient;
@@ -61,9 +63,9 @@ const sameConfig = (a: Record<string, unknown>, b: Record<string, unknown>) =>
 export async function switchProject(deps: SwitchDeps, projectId: string): Promise<SwitchResult> {
   const project = (await deps.listProjects()).find((p) => p.id === projectId);
   if (!project) throw new Error(`No Composio project ${projectId} on this account.`);
-  const orgId = (await deps.orgId()) ?? (await readPinnedProject(deps.store))?.orgId;
+  const orgId = (await deps.orgId()) ?? (await deps.pin.read())?.orgId;
   if (!orgId) throw new Error("The Composio session names no organization.");
-  const previous = await readPinnedProject(deps.store);
+  const previous = await deps.pin.read();
   const before = previous
     ? await deps
         .clientFor(previous)
@@ -71,7 +73,7 @@ export async function switchProject(deps: SwitchDeps, projectId: string): Promis
         .catch(() => [])
     : [];
 
-  const pinned = await pinProject(deps.store, {
+  const pinned = await pinProject(deps.pin, {
     orgId,
     projectId: project.id,
     projectName: project.name,

@@ -292,6 +292,9 @@ import {
   startGithubAppWatchRenewal,
 } from "./connections/github-app/actions.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
+import { ComposioConnections, readComposioProject } from "./connections/composio/index.js";
+import { composioRestApi } from "./connections/composio/rest.js";
+import { readComposioApiKey, readComposioOrgId } from "./connections/integrations/composio-cli.js";
 import { registerDeviceActions } from "./connections/device/actions.js";
 import { createLiveRoutes } from "./connections/device/live-route.js";
 import { withDeviceLifecycle } from "./connections/device/lifecycle.js";
@@ -455,6 +458,7 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
+import { deliverLineFrame, isLineFrame, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -2025,6 +2029,7 @@ async function main() {
           githubAppInstall: readGithubAppInstall,
         }),
       registry: connectionRegistry,
+      setups: setupManager,
     },
     // The copy of this instance's telemetry that every Rome process writes.
     telemetry: { telemetryPath: join(getProfileDir(), LOCAL_TELEMETRY_FILE) },
@@ -2335,6 +2340,8 @@ async function main() {
       );
     }
     if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
+    const line = isLineFrame(event) ? await deliverLineFrame(connectionRegistry, event) : null;
+    if (line) return line;
     if (!drain.targetAppId) {
       log.warn("relay webhook dropped: no installed app takes it");
       return { status: 404 };
@@ -2560,6 +2567,14 @@ async function main() {
         },
         unlinked: (personId, teamId) => teamSlackAccounts.unlinked(personId, teamId),
       },
+    }),
+    line({
+      depositUrl: async () => {
+        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+      },
+      claimMailbox: () => mailboxClaims.claim(),
+      apiUrl: config.lineApiUrl,
     }),
     linkedin({
       syncSink: refreshingAfter(
@@ -3158,6 +3173,12 @@ async function main() {
       connectionRegistry,
       setupManager,
       githubAppInstall: readGithubAppInstall,
+      composio: new ComposioConnections({
+        apiKey: readComposioApiKey,
+        project: () => readComposioProject(settingsRepo),
+        orgId: readComposioOrgId,
+        api: composioRestApi,
+      }),
     };
     // Each feature serves both of its interfaces from one value: leaving one
     // out of this list leaves it out of Rome.
