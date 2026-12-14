@@ -5,8 +5,8 @@ colors:
   # Ember light, the default theme. Ash and Slate remap every role below to
   # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
   coral-ember: "#d86f4c"
-  deep-ember: "#c2410c"
-  burnt-ember: "#a63a08"
+  rust-ember: "#ad5622"
+  burnt-ember: "#8d481a"
   ember-flare: "#e55a22"
   linen-canvas: "#f4f3ef"
   chat-canvas: "#f4f3ef"
@@ -112,7 +112,7 @@ spacing:
   "24": "6rem"
 components:
   button-primary:
-    backgroundColor: "{colors.deep-ember}"
+    backgroundColor: "{colors.rust-ember}"
     textColor: "{colors.paper-white}"
     typography: "{typography.ui}"
     rounded: "{rounded.control-md}"
@@ -298,7 +298,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 
 ### Primary
 - **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary` token in dark mode, where it takes an ink label at 6.0:1. A white label on it reads at 3.3:1, so it never carries one.
-- **Deep Ember** (`#c2410c`): The one interactive accent in light mode, under Ember and Ash. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.2:1, and reads as link text at 4.7:1 on the canvas. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#a63a08`).
+- **Rust Ember** (`#ad5622`): The one interactive accent in light mode, under Ember and Ash. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the canvas. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`).
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -420,7 +420,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Deep Ember fill with a white label at weight 500 in light mode, Coral Ember with an ink label in dark mode. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Slate it is ink.
+- **Primary:** Rust Ember fill with a white label at weight 500 in light mode, Coral Ember with an ink label in dark mode. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
