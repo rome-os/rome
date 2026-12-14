@@ -287,10 +287,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 const frame = input as { body?: unknown; signature?: unknown };
                 const body = frame.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
                 const signature = typeof frame.signature === "string" ? frame.signature : "";
-                const answer = await adapter.ingest(body, signature, deliver);
-                // LINE delivers only while Use webhook is on.
-                if (answer.status !== 401 && answer.status !== 400) webhookOff = false;
-                return answer;
+                return adapter.ingest(body, signature, deliver);
               });
               void readWebhook(true);
               rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);
