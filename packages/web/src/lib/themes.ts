@@ -243,8 +243,10 @@ const ORANGE: Palette = {
   "orange-500": "#d1490f",
   "orange-550": "#c05433",
   "orange-600": "#c2410c",
+  "orange-650": "#ad5622",
   "orange-700": "#b0421a",
   "orange-800": "#a63a08",
+  "orange-850": "#8d481a",
   "orange-900": "oklch(0.27 0.05 45)",
 };
 
@@ -382,9 +384,9 @@ const ember: ThemeDefinition = {
     "surface-elevated": "var(--neutral-0)",
     "surface-hover": "var(--neutral-200)",
 
-    // Muted body text sits at 5.2:1 on `--surface` here. A lighter step drops
-    // CardDescription and DialogDescription under the 4.5:1 AA bar.
-    "muted-foreground": "var(--neutral-550)",
+    // Muted body text sits at 5.2:1 on the `--muted` fill, the darkest one it
+    // is painted on. A lighter step drops it under the 4.5:1 AA bar there.
+    "muted-foreground": "var(--neutral-600)",
     "subtle-foreground": "var(--neutral-450)",
 
     border: "var(--neutral-150)",
@@ -397,9 +399,11 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-150)",
 
-    primary: "var(--orange-300)",
+    // The action deepens to Rust Ember, a browner step, so a white label reads
+    // at 5.1:1 and a link at 4.6:1 on the canvas. `brand` keeps the coral.
+    primary: "var(--orange-650)",
     "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-600)",
+    "primary-hover": "var(--orange-850)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
@@ -472,9 +476,11 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-700)",
 
+    // On a dark canvas the coral stays and its label turns to ink (6.0:1). A
+    // white label on the coral reads at 3.3:1.
     primary: "var(--orange-300)",
-    "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-600)",
+    "primary-foreground": "var(--neutral-950)",
+    "primary-hover": "var(--orange-200)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-950)",
@@ -529,13 +535,10 @@ const ember: ThemeDefinition = {
  *  full-page canvas reads as a tint. The dark half is Ember's verbatim: those
  *  steps already sit at chroma ≤ .009, so there is no yellow there to remove.
  *
- *  Because the surfaces lightened, the mapping reaches for deeper accent steps
- *  to hold contrast: `primary` is `--orange-550` (white label 4.6:1, against
- *  3.3:1 on the step Ember uses), the link is `--orange-700` at 5.7:1, and muted
- *  text is `--neutral-550` at 5.2:1. Don't re-point those at lighter steps
- *  without re-measuring — they are why this theme clears AA where Ember doesn't.
- *  `brand` stays on Ember's step: only the interactive accent deepened, so logo
- *  and marketing marks stay on-brand across themes. */
+ *  `primary` is Ember's `--orange-650` (white label 5.1:1, link 4.9:1 on the
+ *  canvas), and muted text is `--neutral-550` at 5.2:1 on a card. Don't
+ *  re-point those at lighter steps without re-measuring. `brand` stays on the
+ *  coral, so logo and marketing marks stay on-brand across themes. */
 const ashPalette: Palette = {
   "neutral-0": "#ffffff",
   "neutral-25": "#fefdfb",
@@ -602,9 +605,9 @@ const ash: ThemeDefinition = {
     // should read as a control before you focus it.
     input: "var(--neutral-350)",
 
-    primary: "var(--orange-550)",
+    primary: "var(--orange-650)",
     "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-800)",
+    "primary-hover": "var(--orange-850)",
 
     brand: "var(--orange-300)",
     "brand-fg": "var(--neutral-900)",
