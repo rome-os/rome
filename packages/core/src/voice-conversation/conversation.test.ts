@@ -1267,20 +1267,18 @@ describe("words said over the reply, with a judge", () => {
     expect(t.signals[0]?.aborted).toBe(false);
   });
 
-  it("judges words said before Rome has said anything, and sends them when they take the turn", async () => {
+  it("sends words said before Rome has said anything without judging them", async () => {
     const j = standInJudge();
     const t = setup({ judge: j.judge });
     t.conversation.heard("帮我查一下明天的天气", "");
     t.conversation.endpoint();
     await settled();
     // Recognition ends the turn early, and the guardian goes on.
-    t.conversation.heard("还有后天的", "");
-    expect(j.asked).toEqual([{ heard: "还有后天的", saying: [], finished: false }]);
-    j.answer(0, "interrupt");
-    await settled();
+    t.conversation.heard("北京的", "");
     t.conversation.endpoint();
     await settled();
-    expect(t.sent).toEqual(["帮我查一下明天的天气", "还有后天的"]);
+    expect(j.asked).toEqual([]);
+    expect(t.sent).toEqual(["帮我查一下明天的天气", "北京的"]);
     expect(t.signals[0]?.aborted).toBe(true);
   });
 

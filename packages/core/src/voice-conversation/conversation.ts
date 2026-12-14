@@ -693,11 +693,6 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // Rome can be heard speaking: its audio plays, or a sentence waits to.
   const audible = () => now() < playsUntil || queue.length > 0;
 
-  // Rome answers the guardian's turn: it can be heard, or the agent's turn has
-  // not ended, as in the quiet while it looks something up after its first
-  // sentence. An "嗯" then, or Rome's own word coming back, is not a new turn.
-  const answering = () => audible() || (reply !== null && !reply.ended);
-
   // Rome's words that may come back in the turn under way. A turn begun after
   // the audio keeps the sentences that could come back then, even once their
   // time has passed, and adds what Rome played since.
@@ -710,6 +705,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       .filter((s) => s.startsAt <= now())
       .slice(-3)
       .map((s) => s.text);
+
+  // Rome answers the guardian's turn: it can be heard, or it has begun to say
+  // something and the agent's turn has not ended, as in the quiet while it
+  // looks something up after its first sentence. An "嗯" then, or Rome's own
+  // word coming back, is not a new turn. Before Rome says anything, words are
+  // often the rest of the guardian's own turn, cut off by recognition.
+  const answering = () => audible() || (reply !== null && !reply.ended && saying().length > 0);
 
   // The guardian speaks over the reply: Rome stops it.
   const interrupt = () => {
