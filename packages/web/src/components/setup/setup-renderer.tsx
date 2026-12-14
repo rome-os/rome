@@ -42,8 +42,6 @@ export interface SetupRenderProps {
   /** Shows only what the guardian acts on: the fields, a QR code, links and
    *  the buttons, with no instructions, notes or how-to steps. */
   plain?: boolean;
-  /** Shown under a plain view, above its buttons. */
-  aside?: ReactNode;
 }
 
 /** Generic button/heading labels; server copy carries everything else. */
@@ -182,11 +180,11 @@ function AwaitingInput(props: SetupRenderProps & { labels: SetupLabels }): React
   const { t } = useTranslation("settings");
   const form = state.status === "awaiting-input" ? state.form : { fields: [] };
   const error = state.status === "awaiting-input" ? state.error : undefined;
-  // A choice starts at its first option, the one the setup puts first.
+  // A field starts at the answer the setup already picked, if any.
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       form.fields.flatMap((field) =>
-        field.options?.[0] ? [[field.name, normalizeOption(field.options[0]).value]] : [],
+        field.value !== undefined ? [[field.name, field.value]] : [],
       ),
     ),
   );
@@ -388,7 +386,6 @@ function PlainPresenting(
         </p>
       )}
       <LinkList links={links} />
-      {props.aside}
       {props.error && <p className="text-aux text-destructive-fg">{props.error}</p>}
       <div className="flex w-full justify-end pt-2">
         <Button variant="outline" onClick={props.onCancel} disabled={props.busy}>

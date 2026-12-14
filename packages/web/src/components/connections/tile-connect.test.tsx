@@ -299,7 +299,7 @@ describe("TileConnect", () => {
     expect(server.requests).toContain("POST /api/setups/cid-1/cancel");
   });
 
-  it("asks Feishu's setup how to connect, with the QR code picked, and shows the QR code", async () => {
+  it("asks Feishu's setup how to connect, with the answers it picked, and shows the QR code", async () => {
     const modeForm: SetupState = {
       status: "awaiting-input",
       form: {
@@ -310,8 +310,15 @@ describe("TileConnect", () => {
             label: "Setup method",
             secret: false,
             options: ["agent-ready", "manual"],
+            value: "agent-ready",
           },
-          { name: "domain", label: "Domain", secret: false, options: ["feishu", "lark"] },
+          {
+            name: "domain",
+            label: "Domain",
+            secret: false,
+            options: ["feishu", "lark"],
+            value: "feishu",
+          },
         ],
       },
     };
@@ -359,6 +366,7 @@ describe("TileConnect", () => {
             label: "Setup method",
             secret: false,
             options: ["agent-ready", "manual"],
+            value: "agent-ready",
           },
         ],
       },
