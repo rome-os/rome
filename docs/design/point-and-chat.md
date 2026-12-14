@@ -10,7 +10,7 @@
 
 **What does the message carry?** The user's text comes first, so the chat list and notifications show it. Then comes the **pick block**, a fenced block in the `element_pick` language, and then the **pick picture**, a PNG of the pick and eight points around it, attached as `pick.png`.
 
-**Which apps are never read?** The **blocked apps** are the apps Computer Use never reads, from one list: password managers, Keychain Access, System Settings, macOS security prompts, terminals and Rome. A blocked app cannot be picked, and every pick picture leaves all of them out.
+**Which apps are never read?** The **blocked apps** are password managers, Keychain Access, iPhone Mirroring and macOS security prompts, which Computer Use never reads either. A blocked app cannot be picked, and every pick picture leaves all of them out. Rome, System Settings and terminals are not blocked here, though Computer Use stays out of them.
 
 | Word | What it is |
 | --- | --- |
@@ -18,7 +18,7 @@
 | Area | A rectangle the user dragged, for content without text. Its block gives its size and the app under its middle. |
 | Pick block | The `element_pick` block in the message, one `key: "value"` line per field. |
 | Pick picture | The PNG of the pick, at most 1568 pixels on its longest side. |
-| Blocked app | An app Point and Chat never picks or pictures. |
+| Blocked app | An app Point and Chat never picks or pictures: one that holds secrets or asks for them. |
 
 ## Constraints
 
@@ -41,7 +41,7 @@
 
 - **The quick start helper.** It draws the picking panels and the box, reads the screen through Accessibility, and takes the picture with ScreenCaptureKit. It runs as the Mac app's child, so macOS checks Rome's grants.
 - **The window list.** The picking panels cover the screen and take the clicks, so asking Accessibility what is at a point would answer with them. The helper finds the front window under the point that is not its own, and asks that app. It passes over clear windows that cover a whole display above the apps, such as the one a screen recording puts up, and any window above the ordinary level whose app answers nothing at that point.
-- **The blocked app list of Computer Use** (`swift/computer-use/BlockedApps.swift`).
+- **The blocked app lists of Computer Use** (`swift/computer-use/BlockedApps.swift`). Point and Chat takes the list of secrets and security prompts, and leaves out the list of apps only an agent must not operate: Rome, System Settings and terminals.
 - **Chromium's accessibility switches.** Chromium and Electron apps build their accessibility tree only when an assistive app asks. While picking, the helper asks each app it reads through `AXManualAccessibility`, and turns the switch back off when picking ends. Edge refuses that switch, so a Chromium-based app that refuses it is asked through `AXEnhancedUserInterface`, VoiceOver's switch, which other apps never get because it can slow their window animations.
 
 ## Design decisions
@@ -49,6 +49,7 @@
 ### Chosen
 
 - **Layout is not a pick.** Browsers report every `div` as a group, so a hit on blank space inside a card lands on wrappers without a name or text. As DevTools and Playwright leave unnamed generic nodes and the parts inside a control out of the accessibility tree, the pick skips them.
+- **Rome, System Settings and terminals can be picked.** Computer Use stays out of them because an agent could approve its own requests in Rome, change its own permissions in System Settings, or run commands in a terminal. Point and Chat only reads, and only the person at the Mac starts it.
 - **Its own key, apart from the quick start key.** Pointing is one press, not a press and then a choice in the box.
 - **The pick rides in the message text, not in a new kind of message part.** Core, the API and every chat client stay as they are, and any client that does not know the block shows it as a code block.
 - **A badge beside the pointer marks picking, not a new pointer.** macOS lets only the active app change the pointer, and making the helper active would take the focus from the app the user points at.

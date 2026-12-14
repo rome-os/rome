@@ -44,7 +44,7 @@ enum PickShot {
       let rect = wanted.intersection(bounds)
       guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return nil }
       let excluded = content.applications.filter {
-        $0.processID == PickReader.ownPID || BlockedApps.blocked(bundleID: $0.bundleIdentifier)
+        $0.processID == PickReader.ownPID || BlockedApps.pickBlocked(bundleID: $0.bundleIdentifier)
       }
       let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
       let scale = CGFloat(filter.pointPixelScale)

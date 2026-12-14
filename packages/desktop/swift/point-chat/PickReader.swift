@@ -99,7 +99,7 @@ enum PickReader {
     for hit in windows(at: point) {
       let app = NSRunningApplication(processIdentifier: hit.pid)
       let appName = app?.localizedName ?? ""
-      if BlockedApps.blocked(bundleID: app?.bundleIdentifier) {
+      if BlockedApps.pickBlocked(bundleID: app?.bundleIdentifier) {
         return Pick(frame: hit.bounds, appName: appName, pid: hit.pid, blocked: true, summary: appName)
       }
       before(hit.pid)
@@ -133,7 +133,7 @@ enum PickReader {
     var pid: pid_t = 0
     if let hit = windows(at: CGPoint(x: rect.midX, y: rect.midY)).first {
       let app = NSRunningApplication(processIdentifier: hit.pid)
-      if !BlockedApps.blocked(bundleID: app?.bundleIdentifier) {
+      if !BlockedApps.pickBlocked(bundleID: app?.bundleIdentifier) {
         appName = app?.localizedName ?? ""
         pid = hit.pid
         if !appName.isEmpty { fields["app"] = appName }
