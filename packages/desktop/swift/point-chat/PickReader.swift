@@ -362,29 +362,55 @@ enum PickReader {
 
 /// Chromium and Electron build their accessibility tree only for an assistive
 /// app that asks. Point and Chat asks each app it hovers while picking, and
-/// gives back what it turned on when picking ends. Used from one queue only.
+/// gives back what it turned on when picking ends. Chrome and Electron take
+/// `AXManualAccessibility`. Edge refuses it, and builds its tree when asked for
+/// `AXEnhancedUserInterface`, VoiceOver's switch, though it answers that with
+/// an error. That switch can slow window animations in other apps, so only
+/// Chromium-based apps get it. Used from one queue only.
 final class ManualAccessibility {
-  private var turnedOn: Set<pid_t> = []
+  private var asked: Set<pid_t> = []
+  private var manual: Set<pid_t> = []
+  private var enhanced: Set<pid_t> = []
 
-  /// Asks `pid` to build its tree; true when that just changed something, so
-  /// a hit made before it is worth making again.
+  /// Asks `pid` to build its tree; true when that may change what a hit
+  /// finds, so a hit made before it is worth making again.
   func ensure(_ pid: pid_t) -> Bool {
-    if turnedOn.contains(pid) || pid == PickReader.ownPID { return false }
+    if asked.contains(pid) || pid == PickReader.ownPID { return false }
+    asked.insert(pid)
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, PickReader.timeout)
     if let on = PickReader.attribute(app, "AXManualAccessibility") as? Bool, on { return false }
-    guard AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+    if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+      manual.insert(pid)
+      return true
+    }
+    guard ManualAccessibility.isChromium(pid),
+      (PickReader.attribute(app, "AXEnhancedUserInterface") as? Bool) != true
     else { return false }
-    turnedOn.insert(pid)
+    _ = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    enhanced.insert(pid)
     return true
   }
 
   func restore() {
-    for pid in turnedOn {
-      let app = AXUIElementCreateApplication(pid)
-      AXUIElementSetMessagingTimeout(app, PickReader.timeout)
-      AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+    for (pids, key) in [(manual, "AXManualAccessibility"), (enhanced, "AXEnhancedUserInterface")] {
+      for pid in pids {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, PickReader.timeout)
+        AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanFalse)
+      }
     }
-    turnedOn.removeAll()
+    asked.removeAll()
+    manual.removeAll()
+    enhanced.removeAll()
+  }
+
+  /// Whether the app at `pid` is built on Chromium: its bundle carries
+  /// Chromium's framework, named "<App> Framework.framework".
+  static func isChromium(_ pid: pid_t) -> Bool {
+    guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+    let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
+    return names.contains { $0.hasSuffix(" Framework.framework") }
   }
 }

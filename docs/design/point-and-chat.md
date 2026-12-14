@@ -42,7 +42,7 @@
 - **The quick start helper.** It draws the picking panels and the box, reads the screen through Accessibility, and takes the picture with ScreenCaptureKit. It runs as the Mac app's child, so macOS checks Rome's grants.
 - **The window list.** The picking panels cover the screen and take the clicks, so asking Accessibility what is at a point would answer with them. The helper finds the front window under the point that is not its own, and asks that app. It passes over clear windows that cover a whole display above the apps, such as the one a screen recording puts up, and any window above the ordinary level whose app answers nothing at that point.
 - **The blocked app list of Computer Use** (`swift/computer-use/BlockedApps.swift`).
-- **Chromium's accessibility switch.** Chromium and Electron apps build their accessibility tree only when an assistive app asks. While picking, the helper asks each app it reads and turns the switch back off when picking ends.
+- **Chromium's accessibility switches.** Chromium and Electron apps build their accessibility tree only when an assistive app asks. While picking, the helper asks each app it reads through `AXManualAccessibility`, and turns the switch back off when picking ends. Edge refuses that switch, so a Chromium-based app that refuses it is asked through `AXEnhancedUserInterface`, VoiceOver's switch, which other apps never get because it can slow their window animations.
 
 ## Design decisions
 
