@@ -15,6 +15,12 @@ export interface AppPermissionsSetting {
   allowedApps: string[];
   /** The visitor emails that may open each app. */
   cloudEmailAccess: Record<string, string[]>;
+  /**
+   * Apps whose visitors may chat about them (docs/domains/chats.md#visitor-chat),
+   * while the app is shared. Kept while it is not, so sharing it again brings
+   * the chat back.
+   */
+  chatApps: string[];
 }
 
 export const APP_PERMISSIONS_SETTING_KEY = "publicAccess";
@@ -22,7 +28,20 @@ export const APP_PERMISSIONS_SETTING_KEY = "publicAccess";
 export const DEFAULT_APP_PERMISSIONS_SETTING: AppPermissionsSetting = {
   allowedApps: [],
   cloudEmailAccess: {},
+  chatApps: [],
 };
+
+function normalizeAppIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((s): s is string => typeof s === "string")
+        .map((s) => s.trim())
+        .filter(isValidAppId),
+    ),
+  );
+}
 
 function normalizeEmailList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -35,18 +54,10 @@ export function normalizeAppPermissionsSetting(raw: unknown): AppPermissionsSett
   const body = (raw ?? {}) as {
     allowedApps?: unknown;
     cloudEmailAccess?: unknown;
+    chatApps?: unknown;
   };
 
-  const allowedApps = Array.isArray(body.allowedApps)
-    ? Array.from(
-        new Set(
-          body.allowedApps
-            .filter((s): s is string => typeof s === "string")
-            .map((s) => s.trim())
-            .filter(isValidAppId),
-        ),
-      )
-    : [];
+  const allowedApps = normalizeAppIds(body.allowedApps);
 
   const cloudEmailAccess: Record<string, string[]> = {};
   if (body.cloudEmailAccess && typeof body.cloudEmailAccess === "object") {
@@ -63,11 +74,22 @@ export function normalizeAppPermissionsSetting(raw: unknown): AppPermissionsSett
   return {
     allowedApps,
     cloudEmailAccess,
+    chatApps: normalizeAppIds(body.chatApps).sort(),
   };
 }
 
+/** Whether visitors may chat about app `appId`: its chat is on and it is shared. */
+export function visitorChatOpen(setting: AppPermissionsSetting, appId: string): boolean {
+  return (
+    setting.chatApps.includes(appId) &&
+    (setting.allowedApps.includes(appId) || (setting.cloudEmailAccess[appId]?.length ?? 0) > 0)
+  );
+}
+
 /** Each app's permission, keyed by app id. An app missing from the map is guardian-only. */
-export function appPermissions(setting: AppPermissionsSetting): Map<string, Permission> {
+export function appPermissions(
+  setting: Pick<AppPermissionsSetting, "allowedApps" | "cloudEmailAccess">,
+): Map<string, Permission> {
   const byApp = new Map<string, Permission>();
   for (const appId of setting.allowedApps) {
     byApp.set(appId, { anyoneWithLink: true, listedEmails: new Set() });

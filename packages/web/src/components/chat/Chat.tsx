@@ -23,8 +23,9 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
+  AppWindow,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -113,6 +114,7 @@ import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
 import { useChainFocus } from "@/components/chat/reply/use-chain-focus";
 import { findMessageAnchor, lastTextMessage, targetOf } from "@/components/chat/reply/reply-source";
+import { searchJumpOf, withoutSearchJump } from "@/lib/chat-search-jump";
 import { PinnedMessageTab } from "@/components/chat/pin/PinnedMessageTab";
 import {
   PinnedMessagesProvider,
@@ -164,7 +166,6 @@ import {
 } from "@/components/concierge/ChatHeaderActions";
 import { useAppsList } from "@/hooks/use-apps";
 import { appDisplayName } from "@/lib/app-display-name";
-import { newAppChatTarget } from "@/lib/app-chat";
 import { RomeInputDialog } from "@/components/rome-input-dialog";
 import { WorkspaceStoreContext } from "@/pages/free/workspace-store";
 import { useChatTaskList } from "@/components/concierge/TaskList";
@@ -500,6 +501,12 @@ export interface ChatProps {
    * it, and its header starts another chat with the app.
    */
   appChatId?: string;
+  /**
+   * Whether this app chat is its app's app main chat
+   * (docs/domains/chats.md#app-main-chat): its header shows the app, and it
+   * is never archived or deleted.
+   */
+  appMainChat?: boolean;
 }
 
 /** `snapshot` with only app `appId`'s tab, as an app chat's message sends it; null without that tab. */
@@ -547,12 +554,16 @@ export function Chat({
   conciergeMainChatId = CONCIERGE_CHAT_ID,
   conciergeName,
   appChatId,
+  appMainChat = false,
 }: ChatProps) {
   const concierge = variant === "concierge";
   const pageSize = concierge ? CONCIERGE_PAGE_SIZE : CHAT_PAGE_SIZE;
   const { t } = useTranslation("chat");
   const { apps: installedApps } = useAppsList({ enabled: appChatId !== undefined });
   const appChatName = appDisplayName(appChatId, installedApps, appChatId ?? "");
+  const appChatIcon = appChatId
+    ? installedApps?.find((app) => app.id === appChatId)?.iconUrl
+    : undefined;
   const navigate = useNavigate();
   const presentationMode = usePresentationMode();
   // `null` outside the workspace shell; sends simply skip injection.
@@ -1109,6 +1120,45 @@ export function Chat({
     (messageId: string) => void closeChain().then(() => showQuotedMessage(messageId)),
     [closeChain, showQuotedMessage],
   );
+
+  // A search result opens its chat on the message it matched: once the first
+  // page is drawn, history reads down through it in one page and it lands
+  // tinted, as a quote's jump does, out of a reply chain in focus. The jump
+  // leaves the history state at once, so a reload or Back opens the chat as
+  // usual.
+  const location = useLocation();
+  const searchJump = searchJumpOf(location.state, mainSessionId);
+  const firstPageShown = displayMessages.length > 0;
+  useEffect(() => {
+    const scroller = scrollerEl;
+    if (!searchJump || !scroller || !firstPageShown) return;
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      replace: true,
+      state: withoutSearchJump(location.state),
+    });
+    void closeChain().then(() =>
+      revealWhenLoaded(
+        () => findMessageAnchor(scroller, searchJump),
+        () => jumpToMessage(searchJump),
+        t("searchJump.missing"),
+        { through: searchJump },
+      ),
+    );
+  }, [
+    searchJump,
+    scrollerEl,
+    firstPageShown,
+    navigate,
+    location.pathname,
+    location.search,
+    location.hash,
+    location.state,
+    closeChain,
+    revealWhenLoaded,
+    jumpToMessage,
+    t,
+  ]);
+
   // Messages pinned above the message box. The tab hides while a reply chain
   // is in focus, so Go to message reads history down to the message as
   // Respond in the Tasks panel does.
@@ -1469,21 +1519,27 @@ export function Chat({
             );
             return next;
           });
+        // A refetch of the newest page leaves older loaded pages, and the
+        // cursor that reaches past them, as they are. The cursor lands in the
+        // same commit as the messages, so what runs when they draw, such as a
+        // search result's jump, knows whether older history remains.
+        const setsCursor = !loadedSessionsRef.current.has(id) || restart;
+        const commitPage = () => {
+          commitMessages();
+          if (setsCursor) setOlderCursor(id, page.nextCursor);
+        };
         const handLayoutToHost = onSessionLayoutRef.current;
         if (handLayoutToHost && !loadedSessionsRef.current.has(id)) {
           // The host's layout store re-renders synchronously while this state
           // update is not, so flush both together: the tool panel and the
           // messages then appear in one frame instead of reflowing the chat.
           flushSync(() => {
-            commitMessages();
+            commitPage();
             handLayoutToHost(id, page.layout ?? null);
           });
         } else {
-          commitMessages();
+          commitPage();
         }
-        // A refetch of the newest page leaves older loaded pages, and the
-        // cursor that reaches past them, as they are.
-        if (!loadedSessionsRef.current.has(id) || restart) setOlderCursor(id, page.nextCursor);
         if (localBeforeFetch) {
           const local = localOptimisticMessageIdsRef.current.get(id);
           for (const messageId of localBeforeFetch) local?.delete(messageId);
@@ -2357,13 +2413,10 @@ export function Chat({
             formData.append("files", upload.file);
           }
           // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links,
-          // or the page a message handed over from the app's page names.
+          // An app chat sends only its app's tab, whose page its header links.
           const ws = concierge
             ? appChatId
-              ? snapshot.appPage
-                ? { builtins: [], apps: [{ appId: appChatId, url: snapshot.appPage }] }
-                : appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
               : null
             : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
@@ -2872,7 +2925,8 @@ export function Chat({
       label: t("share.title", "Share chat"),
       run: () => enterShareMode(),
     },
-    ...(isMainChat
+    // The main chat and an app main chat stay.
+    ...(isMainChat || appMainChat
       ? []
       : [
           isArchived
@@ -2914,9 +2968,26 @@ export function Chat({
     // the badge, the name and the capsule stay put as the first message lands.
     <ConciergeHeaderStatus
       // Every Concierge chat, main or topic, goes by the Concierge's name
-      // here; a topic chat's own name is in the chat list.
-      name={conciergeDisplayName}
+      // here; a topic chat's own name is in the chat list. An app chat, its
+      // main chat or a topic with it, goes by its app: the same round badge
+      // with the app's icon cut round inside it, and the app's name.
+      name={appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
+      avatar={
+        appChatId ? (
+          appChatIcon ? (
+            <img
+              src={appChatIcon}
+              alt=""
+              aria-hidden
+              data-app-chat-icon
+              className="size-8.5 rounded-full object-cover"
+            />
+          ) : (
+            <AppWindow aria-hidden className="size-5 text-foreground/80" data-app-chat-icon />
+          )
+        ) : undefined
+      }
     />
   ) : (
     <ConciergeHeaderStatus
@@ -2947,17 +3018,6 @@ export function Chat({
           tasks={
             concierge && !conciergeEmpty
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
-              : undefined
-          }
-          newAppChat={
-            concierge && appChatId
-              ? {
-                  label: t("appChat.newChat", { name: appChatName }),
-                  open: () => {
-                    const target = newAppChatTarget(appChatId);
-                    navigate(target.to, { state: target.state });
-                  },
-                }
               : undefined
           }
           menu={headerMenu}
@@ -3502,6 +3562,7 @@ export function Chat({
             <ChatSettingsDialog
               open={settingsOpen}
               main={isMainChat}
+              {...(appMainChat ? { appName: appChatName } : {})}
               chatId={mainSessionId}
               onClose={() => setSettingsOpen(false)}
             />

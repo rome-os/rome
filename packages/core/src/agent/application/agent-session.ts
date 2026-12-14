@@ -85,6 +85,7 @@ import {
 } from "../domain/prompt.js";
 import { type AgentPolicy, resolveAgentPolicy } from "../domain/agent-policy.js";
 import { createRomeTools } from "./rome-tools.js";
+import { appSkills } from "./skill-tools.js";
 import { showsWidgets, widgetDrawingFor, type WidgetDrawing } from "../domain/widget-drawing.js";
 import { type AgentAction, type AgentActions } from "../domain/agent-action.js";
 import { type WakeUp } from "../domain/defer.js";
@@ -193,6 +194,12 @@ export interface SessionOpening {
    * it cannot.
    */
   takesWakeUps?: boolean;
+  /**
+   * The app the conversation is with, when it is an app's chat. An agent
+   * whose policy is `appOnly` calls only this app's actions and reads only
+   * its skills; any other agent ignores it.
+   */
+  appId?: string;
   /**
    * Name-value pairs the model session's tools run with; a name given no
    * value is cleared. The session passes them through. Absent, the tools run
@@ -1125,7 +1132,11 @@ function sessionSetupOf(
   // falls back to relaying its `promptText` as prose; see `actionToolOutput`.
   // The answer feeds the cached system prompt, so the opener states it for
   // the session's life.
-  const widgets = widgetDrawingFor({ placeDrawsCards: init.drawsCards === true, isSubagent });
+  // An agent of one app's visitors draws no card: its chat shows only replies.
+  const widgets = widgetDrawingFor({
+    placeDrawsCards: init.drawsCards === true && !policy.appOnly,
+    isSubagent,
+  });
   const allowList = config.actions ?? [];
   const subagents = subagentsOf(deps.agentLoader, config);
   let externalMcpServers: Record<string, McpServerConfig> | undefined;
@@ -1140,8 +1151,9 @@ function sessionSetupOf(
   // keyless/synthetic runs (e.g. ad-hoc triage) and subagents (which reuse
   // the parent's thread key) get no defer tool — a wakeup is a top-level
   // conversation primitive.
+  // An agent of one app's visitors schedules nothing on the guardian's Rome.
   const deferTool: DeferTool | undefined =
-    init.takesWakeUps === true && !isSubagent
+    init.takesWakeUps === true && !isSubagent && !policy.appOnly
       ? {
           schedule: (turn, wakeUp) => deps.defer.schedule(turn, wakeUp),
           finalText: policy.finalText,
@@ -1152,7 +1164,7 @@ function sessionSetupOf(
     createRomeTools({
       turn,
       actions: deps.actions,
-      skills: deps.skillCatalog,
+      skills: policy.appOnly ? appSkills(deps.skillCatalog, init.appId) : deps.skillCatalog,
       subagents: { list: () => subagents, run },
       // Without a speaker, action results that hand back a widget take their
       // plain-text forms. Otherwise the tool result claims a card was shown
@@ -1167,8 +1179,13 @@ function sessionSetupOf(
   return {
     definition: config,
     widgets,
+    // The opener's context is the guardian's profile, which an agent of one
+    // app's visitors does not carry.
     systemPrompt: () =>
-      deps.systemPrompts.build(promptAgent, { contextSuffix: init.contextSuffix, widgets }),
+      deps.systemPrompts.build(promptAgent, {
+        contextSuffix: policy.appOnly ? undefined : init.contextSuffix,
+        widgets,
+      }),
     allowList,
     subagents,
     subagentToolNames: new Set(subagents.map((subagent) => subagentToolName(subagent.name))),
@@ -1200,6 +1217,7 @@ function sessionSetupOf(
         sessionId: "",
         isSubagent,
         actions: allowList,
+        ...(policy.appOnly ? { app: init.appId ?? null } : {}),
         widgets,
         turnId: () => undefined,
         threadContext: () => opening.threadContext,
@@ -1373,12 +1391,15 @@ async function storeContextSuccessor(
 /**
  * Where an agent's session tools come from: an agent that hands its work to
  * other chats proposes no routine, so its sessions carry no `propose_routine`.
+ * An agent of one app's visitors carries none: they would connect the
+ * guardian's accounts, ask where the guardian is, or draw cards it cannot.
  */
 function sessionToolsOf(
   deps: ManagerDeps,
-  policy: Pick<AgentPolicy, "delegatesWork">,
+  policy: Pick<AgentPolicy, "delegatesWork" | "appOnly">,
 ): SessionTools["forTurn"] {
   return async (turn, hasSpeaker) => {
+    if (policy.appOnly) return [];
     const tools = await deps.sessionTools.forTurn(turn, hasSpeaker);
     return policy.delegatesWork
       ? tools.filter((tool) => tool.name !== ROUTINE_PROPOSAL_TOOL)
@@ -1663,6 +1684,7 @@ async function openSession(
     get actions() {
       return deps.agentLoader.find(key.agentName)?.definition.actions ?? [];
     },
+    ...(policy.appOnly ? { app: init.appId ?? null } : {}),
     widgets,
     turnId: refs.getTurnId,
     threadContext: refs.getThreadContext,

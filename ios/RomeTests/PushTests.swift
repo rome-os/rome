@@ -279,6 +279,18 @@ import Testing
         #expect(registry.calls == ["register ab"])
     }
 
+    @Test func offClearsTheAppIconCount() async {
+        var shown: [Int] = []
+        let badge = AppBadge { shown.append($0) }
+        badge.listed([ConciergeChat(id: "main", name: "", main: true, unread: 3)], total: 3)
+        let push = PushCenter(registry: FakeRegistry(), system: FakeSystem(.on), defaults: UserDefaults(suiteName: "push-\(UUID())")!, store: .memory(), badge: badge)
+        await push.setEnabled(true)
+        #expect(shown == [3])
+        await push.setEnabled(false)
+        #expect(shown == [3, 0])
+        #expect(badge.count == nil)
+    }
+
     @Test func offUnregistersAndRemembers() async {
         let registry = FakeRegistry()
         let system = FakeSystem(.on)

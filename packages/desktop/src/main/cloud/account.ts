@@ -142,6 +142,23 @@ export class CloudAccount {
     }
   }
 
+  /**
+   * Replaces the session on one of the account's Romes with a new one, even
+   * when the kept one has not expired: the Rome no longer accepts it.
+   */
+  async renewSession(instanceId: string): Promise<void> {
+    const instance = (await this.listInstances()).find((candidate) => candidate.id === instanceId);
+    if (!instance) {
+      throw new NativeAuthError("access_denied", "That Rome is no longer in your account");
+    }
+    try {
+      await this.sessions.refresh(instance);
+    } catch (err) {
+      await this.forgetRejectedCredential(err);
+      throw err;
+    }
+  }
+
   // Rome Cloud said the credential is dead (revoked from the account page, or
   // the session expired). Keeping it would fail the same way on every launch.
   private async forgetRejectedCredential(err: unknown): Promise<void> {

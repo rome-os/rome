@@ -37,6 +37,7 @@ describe("Public-access API", () => {
       expect(await res.json()).toEqual({
         allowedApps: [],
         cloudEmailAccess: {},
+        chatApps: [],
       });
     });
 
@@ -78,6 +79,7 @@ describe("Public-access API", () => {
       expect(await getRes.json()).toEqual({
         allowedApps: ["inbox"],
         cloudEmailAccess: { inbox: ["ada@example.com"] },
+        chatApps: [],
       });
 
       // The in-memory snapshot read by /api/auth/verify follows the write.
@@ -93,7 +95,7 @@ describe("Public-access API", () => {
       expect(await res.json()).toEqual({ ok: true });
 
       const stored = await deps.settingsRepo!.get("publicAccess");
-      expect(stored).toEqual({ allowedApps: ["inbox"], cloudEmailAccess: {} });
+      expect(stored).toEqual({ allowedApps: ["inbox"], cloudEmailAccess: {}, chatApps: [] });
       expect(permissions.get("inbox").anyoneWithLink).toBe(true);
 
       // The proxy shape is independent of the policy: the dashboard stays
@@ -101,6 +103,32 @@ describe("Public-access API", () => {
       const caddyfile = generateCaddyfile();
       expect(caddyfile).toContain("forward_auth");
       expect(caddyfile).not.toContain("not_public");
+    });
+
+    it("stores which apps visitors may chat about, and keeps them for a body without the list", async () => {
+      await putConfig(
+        JSON.stringify({
+          allowedApps: ["inbox"],
+          cloudEmailAccess: {},
+          chatApps: ["inbox", "x y"],
+        }),
+      );
+      expect(
+        ((await deps.settingsRepo!.get("publicAccess")) as { chatApps: string[] }).chatApps,
+      ).toEqual(["inbox"]);
+
+      // A client that does not know the chat setting leaves it as it is.
+      await putConfig(JSON.stringify({ allowedApps: [], cloudEmailAccess: {} }));
+      expect(await deps.settingsRepo!.get("publicAccess")).toEqual({
+        allowedApps: [],
+        cloudEmailAccess: {},
+        chatApps: ["inbox"],
+      });
+
+      await putConfig(JSON.stringify({ allowedApps: [], cloudEmailAccess: {}, chatApps: [] }));
+      expect(
+        ((await deps.settingsRepo!.get("publicAccess")) as { chatApps: string[] }).chatApps,
+      ).toEqual([]);
     });
 
     it("accepts an empty body (null → defaults)", async () => {

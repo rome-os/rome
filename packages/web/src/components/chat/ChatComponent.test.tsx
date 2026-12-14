@@ -26,6 +26,28 @@ rs.mock("@/components/logo", () => ({
   RomeLogo: (props: Record<string, unknown>) => <div data-testid="rome-logo" {...props} />,
 }));
 
+/** A running app with a page, as `/api/apps` lists it. */
+const weatherApp = {
+  id: "weather",
+  version: "1.0.0",
+  description: "",
+  displayName: "Rain Radar",
+  status: "active",
+  phase: "installed",
+  hasFrontend: true,
+  href: "/apps/weather",
+  fullHref: "/full/apps/weather",
+  capabilities: [],
+  capabilityDetails: { agents: [], actions: [], skills: [], hooks: [] },
+  isEnabled: true,
+  canToggle: true,
+  canUninstall: true,
+  accessMode: "private",
+  isPublic: false,
+  cloudAllowedEmails: [],
+  iconUrl: null,
+};
+
 // Host-wiring tests drive Chat's callbacks through this stub. The draft tests
 // mount the real Chat, because the draft composer lives inside it.
 const chatStub = rs.hoisted(() => ({ enabled: false, appChatId: undefined as string | undefined }));
@@ -220,6 +242,10 @@ function renderChatComponent(
     conciergeCreated?: Promise<void>;
     // The settings are not read yet when the chat opens; the shell has read them otherwise.
     settingsUnread?: boolean;
+    // The Concierge chats after the main chat and Calendar.
+    conciergeChats?: Array<Record<string, unknown>>;
+    // The installed apps `/api/apps` lists.
+    apps?: Array<Record<string, unknown>>;
   },
   initialEntry: string | { pathname: string; state: Record<string, unknown> } = "/chat",
 ) {
@@ -260,8 +286,12 @@ function renderChatComponent(
         chats: [
           { id: "concierge", name: "Concierge", main: true, unread: 0 },
           { id: "topic-1", name: "Calendar", main: false, unread: 0 },
+          ...(homeData?.conciergeChats ?? []),
         ],
       });
+    }
+    if (url === "/api/apps") {
+      return Response.json({ apps: homeData?.apps ?? [] });
     }
     if (url === "/api/concierge/session") {
       await homeData?.conciergeCreated;
@@ -515,6 +545,50 @@ describe("ChatComponent new topic draft hand-off", () => {
     expect(chatStub.appChatId).toBeUndefined();
   });
 
+  it("picks an app on a new topic's blank page, keeps what is typed, and makes an app chat with it", async () => {
+    const posted: unknown[] = [];
+    const onSessionCreated = rs.fn();
+    const user = userEvent.setup();
+    const { fetchSpy } = renderChatComponent(
+      { onSessionCreated },
+      { sessions: [], projects: [], apps: [weatherApp] },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    const original = fetchSpy.getMockImplementation()!;
+    fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats") {
+        posted.push(JSON.parse(String(init.body)));
+        return Response.json({ id: "topic-9", name: "", main: false, unread: 0, appId: "weather" });
+      }
+      return original(input, init);
+    }) as typeof fetch);
+    const composer = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    await user.type(composer, "Rain tomorrow?");
+    await user.click(screen.getByRole("button", { name: "Choose app" }));
+    await user.click(await screen.findByRole("option", { name: "Rain Radar" }));
+    // The picked app is a chip, whose × makes the draft a plain topic again.
+    await screen.findByRole("button", { name: "Remove Rain Radar" });
+    expect(screen.queryByRole("button", { name: "Choose app" })).toBeNull();
+    expect(chatStub.appChatId).toBe("weather");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Rain tomorrow?");
+    await user.click(screen.getByRole("textbox"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
+    expect(posted).toEqual([{ appId: "weather" }]);
+  });
+
+  it("makes a plain topic chat once the picked app is removed", async () => {
+    const user = userEvent.setup();
+    renderChatComponent(
+      {},
+      { sessions: [], projects: [], apps: [weatherApp] },
+      { pathname: "/chat", state: { conciergeTopic: true, appChat: "weather" } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Remove Rain Radar" }));
+    await screen.findByRole("button", { name: "Choose app" });
+    expect(chatStub.appChatId).toBeUndefined();
+  });
+
   it("leaves a newer topic draft alone when the first send's chat is made late", async () => {
     const onSessionCreated = rs.fn();
     const { fetchSpy } = renderChatComponent(
@@ -754,22 +828,29 @@ describe("ChatComponent empty home", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
   });
 
-  it("sends an app's handed-over message once, after the settings arrive", async () => {
-    const { fetchSpy } = renderChatComponent(
-      {},
-      { sessions: [], projects: [], settingsUnread: true },
-      { pathname: "/chat", state: { appChatSend: "Plan my week" } },
+  it("opens an app main chat on a blank page that names its app", async () => {
+    renderChatComponent(
+      { sessionId: "concierge-app-1" },
+      {
+        sessions: [],
+        projects: [],
+        conciergeChats: [
+          {
+            id: "concierge-app-1",
+            name: "Weather",
+            main: false,
+            appId: "weather",
+            appMain: true,
+            unread: 0,
+          },
+        ],
+        apps: [weatherApp],
+      },
+      "/chat/concierge-app-1",
     );
-
-    await waitFor(() => {
-      const posts = fetchSpy.mock.calls.filter(
-        ([url, init]) =>
-          String(url) === "/api/chat/sessions/new-session/turns" && init?.method === "POST",
-      );
-      expect(posts.map(([, init]) => (init?.body as FormData).get("text"))).toEqual([
-        "Plan my week",
-      ]);
-    });
+    // The app's name as the app list has it now, not the stored one.
+    await screen.findByRole("heading", { name: "What should we do with Rain Radar?" });
+    expect(chatStub.appChatId).toBe("weather");
   });
 
   it("does not autofocus the draft composer on touch devices", () => {

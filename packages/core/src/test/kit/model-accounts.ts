@@ -45,6 +45,7 @@ export function fakeAccounts(
 /** A ChatGPT plan that withholds the frontier models, so a tier resolves to Terra. */
 export const RESTRICTED_PLAN = {
   modelsDenied: [
+    "gpt-6.3-astra",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6-sol",

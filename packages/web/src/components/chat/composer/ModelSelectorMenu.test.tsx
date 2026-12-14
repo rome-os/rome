@@ -33,10 +33,10 @@ describe("ModelSelectorMenu", () => {
     render(<ModelSelectorMenu {...baseProps()} />);
 
     const names = optionNames();
-    // Curated set: auto + latest-generation flagship per family (GPT-6 Astra is
+    // Curated set: auto + latest-generation flagship per family (GPT-6.3 Astra is
     // the newest OpenAI generation in the catalog).
     expect(names).toEqual(
-      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6 Astra"]),
+      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6.3 Astra"]),
     );
     // The long tail is folded away until the guardian expands or searches.
     expect(names).not.toContain("Sonnet 5.5");
@@ -119,7 +119,7 @@ describe("ModelSelectorMenu", () => {
 
     // The check mark is the only svg inside a model row.
     expect(screen.getByRole("option", { name: /Auto/ }).querySelector("svg")).not.toBeNull();
-    expect(screen.getByRole("option", { name: /GPT-6 Astra/ }).querySelector("svg")).toBeNull();
+    expect(screen.getByRole("option", { name: /GPT-6\.3 Astra/ }).querySelector("svg")).toBeNull();
   });
 
   it("resets to the collapsed common view after a selection made from a filtered list", async () => {
@@ -143,7 +143,7 @@ describe("ModelSelectorMenu", () => {
     // Back to the curated rows + show-all — not the stale "sonnet" filter.
     const names = optionNames();
     expect(names).toEqual(
-      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6 Astra"]),
+      expect.arrayContaining(["Auto (default provider)", "Opus 5.5", "GPT-6.3 Astra"]),
     );
     expect(names).not.toContain("Sonnet 5.5");
     expect(screen.getByText(SHOW_ALL)).toBeTruthy();
@@ -163,7 +163,7 @@ describe("ModelSelectorMenu sign-ins", () => {
     const names = optionNames();
     expect(names).toContain("Auto (default provider)");
     expect(names).toContain("Opus 5.5");
-    expect(names).not.toContain("GPT-6 Astra");
+    expect(names).not.toContain("GPT-6.3 Astra");
   });
 
   it("keeps a selected model whose provider signed out", () => {

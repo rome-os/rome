@@ -178,6 +178,23 @@ describe("provider-accounting", () => {
     );
   });
 
+  it("prices GPT-6.3 Astra apart from GPT-6 Astra, with its discounted cache reads", () => {
+    const usage = {
+      inputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 1_000_000,
+    };
+
+    // $8 in, $40 out, $0.40 cache read, $10 cache write.
+    expect(calculateImpliedCostUsd("openai", "gpt-6.3-astra", usage)).toBeCloseTo(58.4);
+    expect(calculateImpliedCostUsd("openai", "gpt-6.3-astra:high", usage)).toBeCloseTo(58.4);
+    // Past 272K input tokens: $16 in, $60 out, $0.80 cache read, $20 cache write.
+    expect(
+      calculateImpliedCostUsd("openai", "gpt-6.3-astra", usage, { input_tokens: 272_001 }),
+    ).toBeCloseTo(96.8);
+  });
+
   it("calculates GPT-6 Astra costs with cache pricing", () => {
     const usage = {
       inputTokens: 1_000_000,

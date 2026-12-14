@@ -72,7 +72,14 @@ function appPage(raw: string, origin: string): URL {
   return url;
 }
 
-/** Reads the app's web manifest and icon from `origin`. */
+/** The Rome answered the app's manifest with an error, such as 404 for an app it no longer has. */
+export class AppManifestError extends Error {
+  constructor(readonly status: number) {
+    super(`This app has no page to put on the Desktop (${status}).`);
+  }
+}
+
+/** Reads the app's web manifest and icon from `origin`. Throws {@link AppManifestError} on an error answer. */
 export async function fetchAppIdentity(
   fetchImpl: (url: string) => Promise<Response>,
   origin: string,
@@ -80,9 +87,7 @@ export async function fetchAppIdentity(
 ): Promise<AppIdentity> {
   const segment = encodeURIComponent(requireAppId(appId));
   const response = await fetchImpl(`${origin}/app-manifest/${segment}.webmanifest`);
-  if (!response.ok) {
-    throw new Error(`This app has no page to put on the Desktop (${response.status}).`);
-  }
+  if (!response.ok) throw new AppManifestError(response.status);
   const manifest = manifestSchema.parse(await response.json());
   const url = appPage(manifest.start_url, origin);
   // A target the Rome names on another page than an app's is ignored rather

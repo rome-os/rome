@@ -39,6 +39,7 @@ import {
   type ConnectionSlot,
 } from "@/lib/connection-cards";
 import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
+import { statusOfState } from "@/test/connection-state";
 import { KIND_LABELS } from "@/test/kind-labels";
 import type { ComposioCliStatus } from "@/lib/provider-types";
 
@@ -122,6 +123,7 @@ function apiConnection(
     kindLabel: KIND_LABELS[service] ?? service,
     label: service,
     state: connectionState(Object.values(grantStates)),
+    status: statusOfState(connectionState(Object.values(grantStates))),
     grants: grantStates,
     display,
     // Capability statuses don't drive the card presentation (copy is

@@ -9,6 +9,11 @@ import { type ConciergeOwner, ownerOf } from "./owner.js";
 
 /** The canonical id of the core agent behind the Concierge conversation. */
 export const CONCIERGE_AGENT_ID = "core:concierge";
+/**
+ * The canonical id of the core agent of a visitor chat: a visitor's one chat
+ * with a shared app (docs/domains/chats.md#visitor-chat).
+ */
+export const APP_VISITOR_AGENT_ID = "core:app-visitor";
 /** `rome_sessions.trigger_kind` of a task chat Concierge started. */
 export const TASK_CHAT_TRIGGER_KIND = "concierge";
 /**
@@ -40,11 +45,16 @@ export function isConciergeChat(
   return !!chat && (chat.id === CONCIERGE_CHAT_ID || isConciergeAgent(chat.agentName));
 }
 
+/** Whether a dashboard chat is a visitor chat. */
+export function isVisitorChat(chat: { agentName?: string | null } | null | undefined): boolean {
+  return chat?.agentName === APP_VISITOR_AGENT_ID;
+}
+
 /**
  * The one person a chat is private to: a Concierge chat's owner, the owner of
- * a task chat a Concierge started, and the owner of a child session of either
- * (a fork, a subagent). Null for any other chat, which every dashboard user
- * may open.
+ * a task chat a Concierge started, a visitor chat's visitor, and the owner of
+ * a child session of any of them (a fork, a subagent). Null for any other
+ * chat, which every dashboard user may open.
  */
 export function privateOwnerOf(
   chat:
@@ -60,6 +70,7 @@ export function privateOwnerOf(
   if (!chat) return null;
   if (
     isConciergeChat(chat) ||
+    isVisitorChat(chat) ||
     chat.triggerKind === TASK_CHAT_TRIGGER_KIND ||
     chat.triggerKind === PRIVATE_CHILD_TRIGGER_KIND
   ) {
@@ -77,7 +88,7 @@ export interface ChatPrivacyRow {
 }
 
 /** Whether a chat is in what Rome shows `owner`: any chat but another person's
- * Concierge or task chat. */
+ * Concierge, task or visitor chat. */
 export function canOpen(chat: ChatPrivacyRow | null | undefined, owner: string | null): boolean {
   const privateTo = privateOwnerOf(chat);
   return privateTo === null || privateTo === owner;
@@ -93,12 +104,12 @@ export interface ShownColumns {
 
 /**
  * The chats a list or a search shows `owner`, as a query condition: every
- * common chat, and their own Concierge and task chats. Anyone opens any chat
- * by its id.
+ * common chat, and their own Concierge, task and visitor chats. Anyone opens
+ * any chat by its id.
  */
 export function shownSql(chat: ShownColumns, owner: string | null): SQL {
   const isConcierges = sql`(${chat.id} = ${CONCIERGE_CHAT_ID}
-    OR coalesce(${chat.agentName}, '') IN (${CONCIERGE_AGENT_ID}, 'concierge')
+    OR coalesce(${chat.agentName}, '') IN (${CONCIERGE_AGENT_ID}, 'concierge', ${APP_VISITOR_AGENT_ID})
     OR coalesce(${chat.triggerKind}, '') IN (${TASK_CHAT_TRIGGER_KIND}, ${PRIVATE_CHILD_TRIGGER_KIND}))`;
   return owner === null
     ? sql`NOT ${isConcierges}`

@@ -9,13 +9,13 @@ const notConnected: ConnectionCard = {
   kindLabel: "Discord (legacy)",
   label: "Discord (legacy)",
   kind: "channel",
-  degradation: null,
   slots: [
     {
       key: "bot",
       connectionId: null,
       grant: "bot",
       state: null,
+      status: null,
       display: null,
       identity: null,
       activeSetupCid: null,
@@ -37,6 +37,7 @@ const connected: ConnectionCard = {
       ...notConnected.slots[0],
       connectionId: "storybook-discord",
       state: "working",
+      status: { state: "working" },
       identity: "Rome Bot",
     },
   ],

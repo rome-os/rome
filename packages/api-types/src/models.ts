@@ -42,6 +42,12 @@ export const MODEL_CATALOG = [
     modelId: "claude-fable-5-1[1m]",
     name: "Fable 5.1",
   },
+  {
+    id: "openai/gpt-6.3-astra",
+    providerId: "openai",
+    modelId: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+  },
   { id: "openai/gpt-6-astra", providerId: "openai", modelId: "gpt-6-astra", name: "GPT-6 Astra" },
   { id: "openai/gpt-6.1-sol", providerId: "openai", modelId: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
   { id: "openai/gpt-6-sol", providerId: "openai", modelId: "gpt-6-sol", name: "GPT-6 Sol" },

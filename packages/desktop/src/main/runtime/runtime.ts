@@ -2,8 +2,8 @@ import type { RuntimeStatus } from "./provider";
 
 /**
  * What the shell needs from whichever Rome the main window opens: a hosted
- * instance (`RemoteRuntime`), or a dev URL (`DevUrlRuntime`). Tray, pill, deep
- * links and IPC depend on this. Nothing runs on this computer, so quitting
+ * instance (`RemoteRuntime`), or a dev URL (`DevUrlRuntime`). Tray, deep links
+ * and IPC depend on this. Nothing runs on this computer, so quitting
  * stops nothing.
  */
 export interface Runtime {

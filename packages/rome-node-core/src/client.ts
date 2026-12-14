@@ -3,9 +3,11 @@ import { parseGatewayUrl } from "./gateway-url.js";
 import { isJwt } from "./signer.js";
 import {
   CLOSE,
+  gatewayBadge,
   gatewayMessage,
   gatewayNotification,
   outboundEnvelope,
+  type GatewayBadge,
   type GatewayMessage,
   type GatewayNotification,
   type OutboundEnvelope,
@@ -64,6 +66,8 @@ export interface GatewayClientOptions {
    * like any other message the client does not know.
    */
   onNotification?(notification: GatewayNotification): void;
+  /** The app icon count a notification frame carries, alert or count-only. Without a handler it is dropped. */
+  onBadge?(badge: GatewayBadge): void;
   random?(): number;
   beforeConnect?(): Promise<string | null>;
 }
@@ -210,6 +214,12 @@ export function connectGateway(options: GatewayClientOptions) {
       } catch {
         return;
       }
+      const badge = gatewayBadge(json);
+      if (badge) {
+        try {
+          options.onBadge?.(badge);
+        } catch {}
+      }
       const notification = gatewayNotification(json);
       if (notification) {
         try {
@@ -217,6 +227,8 @@ export function connectGateway(options: GatewayClientOptions) {
         } catch {}
         return;
       }
+      // A count-only notification has nothing to show.
+      if (badge) return;
       const message = gatewayMessage(json);
       if (message && !("from" in message) && message.id.startsWith(PROBE_ID_PREFIX)) return;
       if (message) options.onMessage(message);

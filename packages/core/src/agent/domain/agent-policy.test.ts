@@ -11,6 +11,7 @@ describe("resolveAgentPolicy", () => {
       handoffOnRenewal: false,
       taskChecks: false,
       delegatesWork: false,
+      appOnly: false,
     });
     expect(resolveAgentPolicy({ name: "envoy" })).toEqual({
       finalText: "deliver",
@@ -20,6 +21,7 @@ describe("resolveAgentPolicy", () => {
       handoffOnRenewal: false,
       taskChecks: false,
       delegatesWork: false,
+      appOnly: false,
     });
   });
 
@@ -37,6 +39,7 @@ describe("resolveAgentPolicy", () => {
       handoffOnRenewal: false,
       taskChecks: false,
       delegatesWork: false,
+      appOnly: false,
     });
     expect(resolveAgentPolicy({ name: "main", policy: { loadMemory: false } }).loadMemory).toBe(
       false,

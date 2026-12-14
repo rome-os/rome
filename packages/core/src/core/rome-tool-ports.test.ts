@@ -107,6 +107,56 @@ describe("romeToolPorts actions", () => {
   });
 });
 
+describe("romeToolPorts actions of an agent of one app's visitors", () => {
+  const appAction = (name: string, requiresApproval = false) =>
+    ({
+      config: { name, description: name, type: "task", requiresApproval },
+      inputSchema: { type: "object", properties: {} },
+    }) as unknown as Action;
+  const all = [
+    appAction("notes:add"),
+    appAction("notes:wipe", true),
+    appAction("other:read"),
+    appAction("system:send_message"),
+  ];
+  const owners: Record<string, string> = {
+    "notes:add": "notes",
+    "notes:wipe": "notes",
+    "other:read": "other",
+  };
+  const appRegistry: ActionRegistry = {
+    register: () => {},
+    get: (name) => all.find((a) => a.config.name === name),
+    has: (name) => all.some((a) => a.config.name === name),
+    list: () => all.map((a) => a.config.name),
+    getForAgent: (names) =>
+      names.includes("*") ? all : all.filter((a) => names.includes(a.config.name)),
+    getMetadata: (name) =>
+      (owners[name]
+        ? { ownerType: "app", ownerId: owners[name] }
+        : { ownerType: "core", ownerId: "system" }) as never,
+  };
+  const run = rs.fn(async () => ({ status: "ok" as const, data: {} }));
+  const { actions } = romeToolPorts({
+    actionRegistry: appRegistry,
+    actionEngine: { run } as unknown as ActionEngine,
+  });
+
+  it("calls its chat's app's own actions, less those that need an approval, in place of its list", async () => {
+    const visitorTurn = turn({ app: "notes", actions: ["system:send_message"] });
+    expect(actions.list(visitorTurn).map((a) => a.name)).toEqual(["notes:add"]);
+    await actions.run(visitorTurn, "notes:add", {});
+    expect(run).toHaveBeenCalledTimes(1);
+    for (const name of ["notes:wipe", "other:read", "system:send_message"]) {
+      await expect(actions.run(visitorTurn, name, {})).rejects.toThrow(`Unknown action: ${name}`);
+    }
+  });
+
+  it("calls none in a chat with no app", () => {
+    expect(actions.list(turn({ app: null, actions: ["*"] }))).toEqual([]);
+  });
+});
+
 describe("romeToolPorts actions run as the turn's actor", () => {
   const visitor = { kind: "visitor" as const, accountId: "acct-v", email: "v@example.com" };
   const guardian = { kind: "guardian" as const, userId: "seat", via: "cookie" as const };

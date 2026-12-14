@@ -10,7 +10,7 @@ A Rome has one **guardian**, the person it serves. To let another person use thi
 
 To apply a role, Rome must first know which person is asking. At the dashboard, the person **signs in**, which proves their email address, and Rome finds the person that the address belongs to. A message from a platform such as Slack arrives without a sign-in to Rome, so Rome finds the person that the sending account belongs to. For example, a member writes to Rome from their Slack account, and Rome acts on the message because that Slack account belongs to the member.
 
-An app can also be shared with people outside this Rome. The guardian **shares** the app with anyone who has the link, or with the people on a list of email addresses. A **visitor** is someone without a role who opens a shared app.
+An app can also be shared with people outside this Rome. The guardian **shares** the app with anyone who has the link, or with the people on a list of email addresses. A **visitor** is someone without a role who opens a shared app. The guardian can also let the visitors of a shared app chat about it, each in their own [visitor chat](../domains/chats.md#visitor-chat), after they sign in.
 
 | Word | What it is |
 | --- | --- |
@@ -21,7 +21,7 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 | Invite link | A link that makes the first person who signs in through it a member. It works once and for 7 days, and the team can end it sooner. |
 | Access | What someone can see and do in this Rome: in the dashboard, in an app, and by a message, a command or a button press from one of their accounts. |
 | Sign in | To prove at the dashboard which email address someone has. Rome Cloud verifies the address. |
-| Share | The setting on one app that says who may open it without a role: nobody, the people on a list of email addresses, or anyone with the link. |
+| Share | The setting on one app that says who may open it without a role: nobody, the people on a list of email addresses, or anyone with the link. It also says whether those visitors may chat about the app. |
 | Visitor | Someone without a role who opens a shared app. Rome keeps no person for a visitor. |
 
 ## Constraints

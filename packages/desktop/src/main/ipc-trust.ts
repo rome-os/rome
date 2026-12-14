@@ -37,8 +37,8 @@ export function handleFromMacPermissionPage(
 }
 
 /**
- * Whether an IPC call comes from one of the app's own pages (settings,
- * onboarding, pill), which load from `file:`. The main window also shows the
+ * Whether an IPC call comes from one of the app's own pages (onboarding,
+ * audit), which load from `file:`. The main window also shows the
  * dashboard, which may be a Rome on the internet, and OAuth pages; those reach
  * the preload too, but must not drive the app.
  */

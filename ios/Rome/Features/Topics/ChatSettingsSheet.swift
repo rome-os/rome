@@ -6,6 +6,8 @@ struct ChatSettingsRequest: Identifiable, Equatable {
     let chatId: String
     /// The main Chat, whose name never changes.
     var main = false
+    /// An app's main chat, which keeps the app's name.
+    var appMain = false
     var id: String { chatId }
 }
 
@@ -21,6 +23,8 @@ struct ChatSettingsSheet: View {
     let workspace: Workspace
     let chatId: String
     var main = false
+    /// An app's main chat: its name is the app's, shown, never changed here.
+    var appMain = false
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: ChatSettings?
     @State private var name = ""
@@ -44,6 +48,8 @@ struct ChatSettingsSheet: View {
                         if main {
                             // The main Chat keeps its name: shown, never changed.
                             Text("Main chat").foregroundStyle(Palette.sub)
+                        } else if appMain {
+                            Text(verbatim: name).foregroundStyle(Palette.sub)
                         } else {
                             TextField("Name", text: $name)
                                 .submitLabel(.done)
@@ -198,11 +204,12 @@ struct ChatSettingsSheet: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var update: ChatSettingsUpdate? {
-        loaded.map { ChatSettingsChanges.update(loaded: $0, main: main, name: trimmedName, folders: folders, notes: notes, removed: removed) }
+        // An app main chat keeps its name as the main Chat does: none is sent.
+        loaded.map { ChatSettingsChanges.update(loaded: $0, main: main || appMain, name: trimmedName, folders: folders, notes: notes, removed: removed) }
     }
 
     private var canSave: Bool {
-        guard let update, !saving, main || !trimmedName.isEmpty else { return false }
+        guard let update, !saving, main || appMain || !trimmedName.isEmpty else { return false }
         return !update.isEmpty && ChatSettingsChanges.length(notes) <= ChatSettingsChanges.notesMax
     }
 

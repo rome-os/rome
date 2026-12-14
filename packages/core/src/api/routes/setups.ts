@@ -21,7 +21,9 @@ import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
+import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
+import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
 import type { SetupState } from "../../connections/setup/types.js";
 import { isComposioId } from "../../connections/composio/index.js";
@@ -62,7 +64,11 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
-      { registry: requireConnectionRegistry(deps), manager: requireSetupManager(deps) },
+      {
+        registry: requireConnectionRegistry(deps),
+        manager: requireSetupManager(deps),
+        offered: kindOffered,
+      },
       {
         idOrKind: c.req.param("id"),
         grant: c.req.param("name"),
@@ -90,13 +96,27 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const kind = account?.connectionKind ?? idOrKind;
     const descriptor = registry.getDescriptor(kind);
     if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
+    // Shopify starts at its install page, which asks for the store itself.
+    if (kind === "shopify") {
+      const link = createRomeCloudOAuthStartUrl(kind, {
+        reconnect: account?.state() === "broken",
+      });
+      if (!link.available || !link.connectUrl) {
+        return c.json({ error: link.unavailableReason ?? "This Rome cannot connect it." }, 409);
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        connectionKind: kind,
+        state: { status: "awaiting-redirect", url: link.connectUrl },
+      });
+    }
     const body = await c.req
       .json<{ returnOrigin?: unknown }>()
       .catch(() => ({}) as { returnOrigin?: unknown });
     const startedBy = await requestRomeCloudAccount();
     const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
     const outcome = await startConnectionSetup(
-      { registry, manager: requireSetupManager(deps) },
+      { registry, manager: requireSetupManager(deps), offered: kindOffered },
       {
         idOrKind,
         grant: descriptor.grant,

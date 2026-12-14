@@ -11,6 +11,7 @@ import type {
   SpecSource,
 } from "@rome/api-types/apps";
 import { AccessEmailInput } from "@/components/access-email-input";
+import { LabeledCheckbox } from "@/components/default-provider";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,6 +47,8 @@ import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 interface PublicAccessConfigPayload {
   allowedApps: string[];
   cloudEmailAccess: Record<string, string[]>;
+  /** Apps whose visitors may chat about them. An older server answers without it. */
+  chatApps?: string[];
 }
 
 interface UninstallTarget {
@@ -124,6 +127,7 @@ export function useAppLifecycle(
   // unlike the settings page, which persists each add/remove immediately.
   const [accessEmailsDraft, setAccessEmailsDraft] = useState<string[]>([]);
   const [accessEmailInput, setAccessEmailInput] = useState("");
+  const [accessChatDraft, setAccessChatDraft] = useState(false);
   const [accessDialogError, setAccessDialogError] = useState("");
   const accessLinkCopy = useCopyFeedback();
   const accessLinkCopied = accessLinkCopy.copiedText !== null;
@@ -262,18 +266,26 @@ export function useAppLifecycle(
       app,
       mode,
       emails,
+      chat,
     }: {
       app: InstalledAppCard;
       mode: AppAccessMode;
       emails: string[];
+      chat: boolean;
     }) => {
       const config = await fetchJson<PublicAccessConfigPayload>("/api/public-access", {
         fallback: t("installed.errors.publicAccessLoadFailed", { name: app.displayName }),
       });
       const allowedApps = new Set(config.allowedApps);
       const cloudEmailAccess = { ...config.cloudEmailAccess };
+      const chatApps = new Set(config.chatApps ?? []);
       allowedApps.delete(app.id);
       delete cloudEmailAccess[app.id];
+      // Kept while the app is private, so sharing it again brings the chat back.
+      if (mode !== "private") {
+        if (chat) chatApps.add(app.id);
+        else chatApps.delete(app.id);
+      }
 
       if (mode === "public") {
         allowedApps.add(app.id);
@@ -286,6 +298,7 @@ export function useAppLifecycle(
         json: {
           allowedApps: Array.from(allowedApps).sort(),
           cloudEmailAccess,
+          chatApps: Array.from(chatApps).sort(),
         } satisfies PublicAccessConfigPayload,
         fallback: t("installed.errors.publicAccessUpdateFailed", { name: app.displayName }),
       });
@@ -436,6 +449,7 @@ export function useAppLifecycle(
     setAccessTarget(app);
     setAccessModeDraft(app.accessMode ?? (app.isPublic ? "public" : "private"));
     setAccessEmailsDraft(app.cloudAllowedEmails);
+    setAccessChatDraft(app.visitorChat === true);
     setAccessEmailInput("");
     setAccessDialogError("");
     accessLinkCopy.reset();
@@ -500,11 +514,12 @@ export function useAppLifecycle(
         app,
         mode: accessModeDraft,
         emails,
+        chat: accessChatDraft,
       },
       {
         // A shared mode keeps the dialog open so its link can be copied right
         // away; the target takes the saved mode, which enables copy.
-        onSuccess: (_result, { mode }) => {
+        onSuccess: (_result, { mode, chat }) => {
           if (mode === "private" || !app.fullHref || !shareableOrigin()) {
             setAccessTarget(null);
             return;
@@ -515,6 +530,7 @@ export function useAppLifecycle(
             accessMode: mode,
             isPublic: mode === "public",
             cloudAllowedEmails: emails,
+            visitorChat: chat,
           });
         },
         onError: (err) =>
@@ -565,6 +581,7 @@ export function useAppLifecycle(
   const accessSavedEmails = accessTarget?.cloudAllowedEmails ?? [];
   const accessDraftUnsaved =
     accessLinkUnsaved ||
+    (accessModeDraft !== "private" && accessChatDraft !== (accessTarget?.visitorChat === true)) ||
     (accessModeDraft === "cloud-email" &&
       (accessEmailInput.trim() !== "" ||
         accessEmailsDraft.length !== accessSavedEmails.length ||
@@ -783,6 +800,16 @@ export function useAppLifecycle(
                 <FieldDescription>{t("installed.accessDialog.linkSaveFirst")}</FieldDescription>
               ) : null}
             </div>
+          ) : null}
+
+          {accessModeDraft !== "private" ? (
+            <LabeledCheckbox
+              checked={accessChatDraft}
+              onCheckedChange={setAccessChatDraft}
+              disabled={accessSaving}
+            >
+              {t("installed.accessDialog.visitorChat")}
+            </LabeledCheckbox>
           ) : null}
 
           {accessDialogError ? (

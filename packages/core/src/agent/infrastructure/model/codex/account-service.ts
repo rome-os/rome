@@ -141,6 +141,7 @@ const FULL_MODEL_ACCESS_PLANS = new Set<CodexPlanType>([
 
 /** The frontier models a restricted plan does not serve: the Sol, Luna and Astra family. */
 export const RESTRICTED_PLAN_DENIED_MODELS: readonly string[] = [
+  "gpt-6.3-astra",
   "gpt-6-astra",
   CODEX_SOL_MODEL,
   "gpt-6-sol",

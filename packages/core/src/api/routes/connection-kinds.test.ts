@@ -41,7 +41,7 @@ const broken: ConnectionStatus = { state: "broken", reason: "access-refused" };
 const account = (kind: string, id: string, status: ConnectionStatus, extra = {}) =>
   view(kind, { id, status, state: status.state === "broken" ? "broken" : "working", ...extra });
 
-const noExcludes = () => [];
+const noExcludes = { excludesOf: () => [], offers: () => true };
 
 describe("kindEntries", () => {
   it("offers a kind with no account through its start path", () => {
@@ -106,8 +106,11 @@ describe("kindEntries", () => {
   });
 
   describe("GitHub's two kinds, which reach one account", () => {
-    const excludes = (kind: string) =>
-      kind === "github" ? ["github_app"] : kind === "github_app" ? ["github"] : [];
+    const excludes = {
+      excludesOf: (kind: string) =>
+        kind === "github" ? ["github_app"] : kind === "github_app" ? ["github"] : [],
+      offers: () => true,
+    };
 
     it("offers the whole-account kind under Rome's GitHub App while neither is connected", () => {
       const entries = kindEntries([view("github"), view("github_app")], excludes);
@@ -122,6 +125,35 @@ describe("kindEntries", () => {
       expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
       expect(entries[0]!.otherWays).toBeUndefined();
     });
+  });
+
+  describe("a kind this Rome does not offer, such as a deprecated one", () => {
+    const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
+
+    it("is not listed while it has no account, even with an account kept with no access", () => {
+      const entries = kindEntries([view("discord", { id: "d1", status: null })], notOffered);
+      expect(entries).toEqual([]);
+    });
+
+    it("lists its accounts but offers no new one", () => {
+      const [discord] = kindEntries([account("discord", "d1", working)], notOffered);
+      expect(discord!.connect).toBeNull();
+      expect(discord!.accounts).toHaveLength(1);
+    });
+  });
+
+  it("lists the kinds in display order, then any other kind by name", () => {
+    const entries = kindEntries(
+      [view("zulip"), view("shopify"), view("acme"), view("telegram_user"), view("telegram")],
+      noExcludes,
+    );
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "telegram",
+      "telegram_user",
+      "shopify",
+      "acme",
+      "zulip",
+    ]);
   });
 });
 

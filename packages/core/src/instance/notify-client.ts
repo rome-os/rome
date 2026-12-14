@@ -56,6 +56,11 @@ export interface SystemNotifyContent extends NotifyContent {
    * the request, so a visitor's push never falls back to the guardian.
    */
   recipient?: string;
+  /**
+   * The recipient's unread count, for the app icon of their phone and desktop app.
+   * A push with only a badge (and a recipient) sets that count and shows nothing.
+   */
+  badge?: number;
 }
 
 const HTTP_TIMEOUT_MS = 120_000;
@@ -122,6 +127,7 @@ export class NotifyClient implements NotifyService {
       ...(content?.level !== undefined ? { level: content.level } : {}),
       ...(content?.chatId !== undefined ? { chatId: content.chatId } : {}),
       ...(content?.recipient !== undefined ? { recipient: content.recipient } : {}),
+      ...(content?.badge !== undefined ? { badge: content.badge } : {}),
     };
     if (Object.keys(fields).length > 0) {
       headers["Content-Type"] = "application/json";

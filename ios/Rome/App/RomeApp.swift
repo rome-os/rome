@@ -91,9 +91,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     /// While the app is open, a push for the chat on screen shows nothing: the
     /// live events already put the reply there. Any other chat's shows its
-    /// banner, plays its sound and stays in the list.
+    /// banner, plays its sound and stays in the list. Either way its count, or
+    /// a push that is only a count, sets the app icon.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler(model.presentsInForeground(notification.request.content.userInfo) ? [.banner, .sound, .list] : [])
+        let content = notification.request.content
+        if let badge = content.badge { AppBadge.shared.pushed(badge.intValue) }
+        completionHandler(model.presentsInForeground(content.userInfo) ? [.banner, .sound, .list, .badge] : [.badge])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {

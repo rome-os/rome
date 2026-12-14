@@ -126,7 +126,17 @@
     "searchPagesGroup": "Pages",
     "searchAppsGroup": "Apps",
     "searchChatsGroup": "Chats",
+    "searchTabsLabel": "Show results of one kind",
+    "searchTabAll": "All",
+    "searchTasksGroup": "Tasks",
+    "searchAllTasks_one": "See the task",
+    "searchAllTasks_other": "See all {{count}} tasks",
+    "searchNoTabResults": "Nothing of this kind found",
+    "searchNoTabResultsDescription": "Other tabs have results. Pick All to see them.",
     "searchCurrent": "Current",
+    "searchKindTopic": "Topic",
+    "searchKindTask": "Task",
+    "searchKindApp": "{{name}} chat",
     "searchNavigateHint": "Navigate",
     "searchOpenHint": "Open",
     "searchCloseHint": "Close",
@@ -159,7 +169,6 @@
       "previous30Days": "Previous 30 days",
       "older": "Older"
     },
-    "newAppChat": "New chat with {{name}}",
     "agentOnlyPrompt": {
       "card": "Meet your proactive agent",
       "upgrade": "Upgrade",
@@ -183,6 +192,8 @@
   "thisComputer": {
     "label": "Let Rome use this Mac",
     "grantAccess": "Grant access",
+    "grantHint": "Permissions are incomplete, so Computer Use can't work fully.",
+    "keepDisplayOn": "Keep display on",
     "status": {
       "connected": "Connected",
       "connecting": "Connecting…",
@@ -245,7 +256,11 @@
     "updated": "Updated",
     "updatedFull": "{{name}} updated to {{version}}",
     "retry": "Retry",
-    "reload": "Reload"
+    "reload": "Reload",
+    "appAvailable": "Update Mac app to {{version}}",
+    "appAvailableFull": "Update Rome for Mac to {{version}}",
+    "appConfirmTitle": "Update Rome for Mac to {{version}}?",
+    "appConfirm": "Restart and update"
   },
   "upgradeBanner": {
     "countdownTitle": "Update to Rome {{version}} is ready",
