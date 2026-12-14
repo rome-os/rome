@@ -181,9 +181,17 @@ describe("/concierge/chats", () => {
   const started: Array<string | undefined> = [];
   const folders: unknown[] = [];
   const startedApps: Array<string | undefined> = [];
+  const openedMain = new Set<string>();
   // Weather is running and has a page; Notes has no page; Old is disabled.
   const views: Record<string, object> = {
-    weather: { appId: "weather", state: "installed", enabled: true, manifest: {}, web: {} },
+    weather: {
+      appId: "weather",
+      state: "installed",
+      enabled: true,
+      manifest: {},
+      web: {},
+      displayName: "Weather",
+    },
     notes: { appId: "notes", state: "installed", enabled: true, manifest: {} },
     old: { appId: "old", state: "installed", enabled: false, manifest: {}, web: {} },
   };
@@ -227,6 +235,11 @@ describe("/concierge/chats", () => {
           ...(appId ? { appId } : {}),
         };
       },
+      openAppMainChat: async (_owner: string, appId: string, name: string) => {
+        const created = !openedMain.has(appId);
+        openedMain.add(appId);
+        return { chat: { id: `app-${appId}`, name, main: false, appId, appMain: true }, created };
+      },
     } as unknown as ConciergeService;
     return mount(testDb, concierge, webchatRepo, appCatalog);
   };
@@ -237,10 +250,11 @@ describe("/concierge/chats", () => {
     started.length = 0;
     folders.length = 0;
     startedApps.length = 0;
+    openedMain.clear();
   });
   afterEach(() => testDb.close());
 
-  it("lists the Concierge chats, each with its unread count, last activity and pin", async () => {
+  it("lists the Concierge chats, each with its unread count, last activity and pin, and their total", async () => {
     await webchatRepo.createSession("concierge", "Concierge");
     rs.useFakeTimers();
     rs.setSystemTime(new Date("2029-01-01T00:00:00.000Z"));
@@ -267,6 +281,7 @@ describe("/concierge/chats", () => {
           pinnedAt: "2029-01-02T00:00:00.000Z",
         },
       ],
+      unreadTotal: 1,
     });
   });
 
@@ -332,6 +347,41 @@ describe("/concierge/chats", () => {
       expect((await post({ appId })).status, String(appId)).toBe(400);
     }
     expect(startedApps).toEqual(["weather"]);
+  });
+
+  it("opens the caller's app main chat: a new one first, then the same one with its unread count", async () => {
+    const post = (body: unknown) =>
+      app().request("/concierge/chats", {
+        method: "POST",
+        headers: { ...guardian.headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const made = await post({ appId: "weather", main: true, name: "Ignored" });
+    expect(made.status).toBe(201);
+    const chat = {
+      id: "app-weather",
+      name: "Weather",
+      main: false,
+      appId: "weather",
+      appMain: true,
+    };
+    await expect(made.json()).resolves.toEqual({ ...chat, unread: 0 });
+    // A reply a second after it was opened is unread.
+    rs.useFakeTimers();
+    rs.setSystemTime(new Date("2029-01-01T00:00:00.000Z"));
+    await webchatRepo.createSession("app-weather", "Weather");
+    rs.setSystemTime(new Date("2029-01-01T00:00:01.000Z"));
+    await webchatRepo.addBackendMessage("app-weather", "turn-1", [
+      { type: "text", content: "Hi." },
+    ]);
+    rs.useRealTimers();
+    const again = await post({ appId: "weather", main: true });
+    expect(again.status).toBe(200);
+    await expect(again.json()).resolves.toEqual({ ...chat, unread: 1 });
+    // Only an app with a page has one, and `main` names no chat without an app.
+    expect((await post({ appId: "notes", main: true })).status).toBe(400);
+    expect((await post({ main: true })).status).toBe(400);
+    expect(startedApps).toEqual([]);
   });
 });
 

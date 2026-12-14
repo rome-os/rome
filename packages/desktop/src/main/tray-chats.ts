@@ -49,7 +49,8 @@ export function unreadLabel(count: number): string | null {
   return count >= UNREAD_CAP ? "99+" : String(count);
 }
 
-/** The unread messages of every chat, the count beside the tray icon. */
-export function totalUnread(chats: readonly TrayChat[]): number {
-  return chats.reduce((sum, chat) => sum + chat.unread, 0);
-}
+/**
+ * The count beside the tray icon and on the Dock icon: the person's unread messages
+ * on the open Rome, as that Rome counted them (docs/domains/chats.md#app-icon-badge).
+ */
+export const trayCountSchema = z.number().int().min(0);

@@ -64,7 +64,7 @@ afterEach(() => {
 describe("preload bridge", () => {
   it("gives remote pages the limited bridge, including locale writes but no audit access", async () => {
     const remote = await load("https:");
-    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale"]);
+    expect(Object.keys(remote)).toEqual(["device", "microphone", "setAppLocale", "account"]);
     expect(remote.microphone).toBe(true);
     expect(remote.audit).toBeUndefined();
     const setAppLocale = remote.setAppLocale as (tag: string | null) => Promise<void>;
@@ -78,7 +78,7 @@ describe("preload bridge", () => {
     expect(remote.cloud).toBeUndefined();
     // The device bridge can open the local audit window, but carries nothing from the log.
     expect(Object.keys(remote.device as object).sort()).toEqual(
-      ["get", "onStatus", "openAuditLog", "pickFolder", "setEnabled"].sort(),
+      ["get", "onStatus", "openAuditLog", "pickFolder", "setEnabled", "setKeepDisplayOn"].sort(),
     );
   });
 
@@ -88,9 +88,11 @@ describe("preload bridge", () => {
       "device",
       "microphone",
       "setAppLocale",
+      "account",
       "apps",
       "quickStartShortcut",
       "tray",
+      "appUpdate",
     ]);
     expect(Object.keys(remote.apps as object)).toEqual([
       "addToDesktop",
@@ -103,8 +105,11 @@ describe("preload bridge", () => {
   it("lets the open Rome's dashboard report its chats to the tray on macOS", async () => {
     const remote = await load("https:", "darwin");
     const chats = [{ id: "c1", name: "Main chat", main: true, unread: 2 }];
-    await (remote.tray as { setChats(chats: unknown): Promise<void> }).setChats(chats);
-    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats]]);
+    await (remote.tray as { setChats(chats: unknown, total?: unknown): Promise<void> }).setChats(
+      chats,
+      4,
+    );
+    expect(rs.mocked(ipcRenderer.invoke).mock.calls).toEqual([["tray:setChats", chats, 4]]);
     expect((await load("https:")).tray).toBeUndefined();
   });
 
@@ -259,4 +264,45 @@ it("exposes permission actions and change events to the active dashboard main fr
     (await load("https:", "darwin", "https://ray.romeos.cc", false)).macPermissions,
   ).toBeUndefined();
   expect(ipcRenderer.sendSync).toHaveBeenCalledTimes(1);
+});
+
+it("changes Keep display on only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/chat");
+  const device = remote.device as { setKeepDisplayOn(on: boolean): Promise<unknown> };
+  setUserActivation(false);
+  await expect(device.setKeepDisplayOn(true)).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke).not.toHaveBeenCalled();
+
+  setUserActivation(true);
+  await device.setKeepDisplayOn(true);
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["device:setKeepDisplayOn", true]]);
+});
+
+it("renews the session on its own, and signs out only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/login");
+  const account = remote.account as {
+    renewSession(): Promise<boolean>;
+    signOut(): Promise<boolean>;
+  };
+  setUserActivation(false);
+  await account.renewSession();
+  await expect(account.signOut()).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"]]);
+
+  setUserActivation(true);
+  await account.signOut();
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["account:renewSession"], ["account:signOut"]]);
+});
+
+it("installs the app's update only from a click", async () => {
+  const remote = await load("https:", "darwin", "https://ray.romeos.cc/chat");
+  const appUpdate = remote.appUpdate as { get(): Promise<unknown>; install(): Promise<void> };
+  setUserActivation(false);
+  await appUpdate.get();
+  await expect(appUpdate.install()).rejects.toThrow("user click");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["appUpdate:get"]]);
+
+  setUserActivation(true);
+  await appUpdate.install();
+  expect(ipcRenderer.invoke.mock.calls).toEqual([["appUpdate:get"], ["appUpdate:install"]]);
 });

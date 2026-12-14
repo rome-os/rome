@@ -84,8 +84,20 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
   // model-facing catalog and the execution gate derive from it, so they can't
   // disagree. It's consulted per request, so an action installed
   // mid-conversation by `system:app_management` is callable in the same session.
+  // An agent of one app's visitors calls that app's own actions instead,
+  // less those that need an approval, which a visitor has no way to give.
   const permittedActions = (turn: TurnFacts): Action[] =>
-    actionRegistry.getForAgent([...turn.actions]);
+    turn.app === undefined
+      ? actionRegistry.getForAgent([...turn.actions])
+      : actionRegistry.getForAgent(["*"]).filter((action) => {
+          const owner = actionRegistry.getMetadata?.(action.config.name);
+          return (
+            turn.app !== null &&
+            owner?.ownerType === "app" &&
+            owner.ownerId === turn.app &&
+            !action.config.requiresApproval
+          );
+        });
   const findPermittedAction = (turn: TurnFacts, name: string): Action | undefined => {
     const requestedAction = actionRegistry.get(name);
     if (!requestedAction) throw new Error(`Unknown action: ${name}`);

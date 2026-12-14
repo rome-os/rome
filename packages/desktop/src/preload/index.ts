@@ -46,6 +46,9 @@ const device = {
   get: (): Promise<DeviceStatus> => ipcRenderer.invoke("device:get"),
   setEnabled: (enabled: boolean): Promise<DeviceStatus> =>
     ipcRenderer.invoke("device:setEnabled", enabled),
+  /** Keep display on. Only a click changes it, since it keeps the screen from locking. */
+  setKeepDisplayOn: (on: boolean): Promise<DeviceStatus> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("device:setKeepDisplayOn", on),
   /** A folder on this computer from the system dialog, or null when the user cancels. */
   pickFolder: (defaultPath?: string): Promise<{ path: string; home: string } | null> =>
     ipcRenderer.invoke("device:pickFolder", defaultPath),
@@ -75,9 +78,30 @@ const apps = {
   stopShareShortcut: (): Promise<void> => ipcRenderer.invoke("apps:stopShareShortcut"),
 };
 
-/** The menu bar icon, which lists the open Rome's Concierge chats with their unread counts. */
+/**
+ * The menu bar icon, which lists the open Rome's Concierge chats with their unread
+ * counts, and shows `unreadTotal`, the Rome's own sum, beside it and on the Dock.
+ */
 const tray = {
-  setChats: (chats: unknown): Promise<void> => ipcRenderer.invoke("tray:setChats", chats),
+  setChats: (chats: unknown, unreadTotal?: unknown): Promise<void> =>
+    ipcRenderer.invoke("tray:setChats", chats, unreadTotal),
+};
+
+/**
+ * The app's downloaded update, for the open Rome's sidebar. Main answers only
+ * that Rome's top frame. Installing restarts the app, so only a click asks.
+ */
+const appUpdate = {
+  /** The version waiting for a restart, or null. */
+  get: (): Promise<string | null> => ipcRenderer.invoke("appUpdate:get"),
+  install: (): Promise<void> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("appUpdate:install"),
+  onChange: (callback: (version: string | null) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, version: string | null) =>
+      callback(version);
+    ipcRenderer.on("appUpdate:changed", listener);
+    return () => ipcRenderer.removeListener("appUpdate:changed", listener);
+  },
 };
 
 /**
@@ -121,6 +145,18 @@ const audit = {
   content: (seq: number, name: string): Promise<unknown> =>
     ipcRenderer.invoke("audit:content", seq, name),
   reveal: (): Promise<void> => ipcRenderer.invoke("audit:reveal"),
+};
+
+/**
+ * The open Rome's session, which the app holds. Main answers only that Rome's
+ * top frame. Signing out ends the app's Rome Cloud sign-in, so only a click asks.
+ */
+const account = {
+  /** A new session in place of one the Rome no longer accepts. True once it is in. */
+  renewSession: (): Promise<boolean> => ipcRenderer.invoke("account:renewSession"),
+  /** Asks, then signs out of Rome Cloud. True once confirmed. */
+  signOut: (): Promise<boolean> =>
+    requireDashboardUserClick() ?? ipcRenderer.invoke("account:signOut"),
 };
 
 /**
@@ -186,7 +222,8 @@ const api = {
 // input; an older app does not, and the dashboard then hides the control.
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
 // and so are `quickStartShortcut`, which Settings uses to change the quick start key,
-// and `tray`, which the dashboard keeps up to date with its chats.
+// `tray`, which the dashboard keeps up to date with its chats, and `appUpdate`,
+// which its sidebar offers once the app's own update is downloaded.
 contextBridge.exposeInMainWorld(
   "rome",
   location.protocol === "file:"
@@ -196,7 +233,8 @@ contextBridge.exposeInMainWorld(
         microphone: true,
         setAppLocale: (locale: string | null): Promise<void> =>
           ipcRenderer.invoke("locale:setAppPreference", locale),
-        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray } : {}),
+        account,
+        ...(process.platform === "darwin" ? { apps, quickStartShortcut, tray, appUpdate } : {}),
         ...(permissionDashboard ? { macPermissions } : {}),
       },
 );

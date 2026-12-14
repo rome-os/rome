@@ -1432,7 +1432,7 @@ describe("App lifecycle e2e", () => {
       expect(result).toMatchObject({ echoed: { ping: 1 }, appId: "livecat-app" });
     });
 
-    it("MCP list_skills and read_skill see a skill installed after openSession", async () => {
+    it("MCP list_skills, search_skills and read_skill see a skill installed after openSession", async () => {
       const skillId = "liveskill-app:liveskill-demo";
       const { manager, provider, agentName } = await buildSessionManagerForHarness(harness);
 
@@ -1464,11 +1464,14 @@ describe("App lifecycle e2e", () => {
       // catalog refresh and assert before skillCatalog.loadFromCatalog has run.
       await waitFor(() => harness.skillCatalog.list().some((s) => s.name === skillId));
 
-      const skills = parseMcpJson<Array<{ name: string; description: string; tools?: string[] }>>(
+      const skills = parseMcpJson<Array<{ name: string }>>(
         await callMcpTool(server, "skills", "list_skills"),
       );
       expect(skills.map((s) => s.name)).toContain(skillId);
-      const skill = skills.find((s) => s.name === skillId)!;
+      const found = parseMcpJson<Array<{ name: string; description: string; tools?: string[] }>>(
+        await callMcpTool(server, "skills", "search_skills", { query: "liveskill-demo" }),
+      );
+      const skill = found.find((s) => s.name === skillId)!;
       expect(skill.description).toBe("Demonstrates a skill installed mid-session");
       expect(skill.tools).toEqual(["liveskill_echo"]);
       const fullSkill = parseMcpJson<{ name: string; content: string }>(

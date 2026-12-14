@@ -141,15 +141,17 @@ describe("the app access dialog", () => {
     // config unless a test says otherwise.
     let putAccess: (body: unknown) => Response;
     let puts: unknown[] = [];
+    let stored = "{}";
     // jsdom has no Clipboard API, and the copy button shows only where there is one.
     beforeEach(() => {
       puts = [];
+      stored = "{}";
       putAccess = () => new Response("{}", { status: 200 });
       rs.stubGlobal(
         "fetch",
         rs.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           if (String(input) !== "/api/public-access") return new Response("{}", { status: 404 });
-          if (init?.method !== "PUT") return new Response("{}", { status: 200 });
+          if (init?.method !== "PUT") return new Response(stored, { status: 200 });
           const body = JSON.parse(String(init.body));
           puts.push(body);
           return putAccess(body);
@@ -215,6 +217,50 @@ describe("the app access dialog", () => {
       // Re-saving stays possible: it is the retry for a half-applied save.
       expect(screen.getByRole("button", { name: "Save access" }).hasAttribute("disabled")).toBe(
         false,
+      );
+    });
+
+    it("offers visitor chat only while the app is shared, off until it is turned on", async () => {
+      await openDialog();
+      const chatBox = () =>
+        screen.queryByRole("checkbox", { name: "Visitors can chat about this app" });
+      expect(chatBox()).toBeNull();
+
+      await userEvent.click(screen.getByRole("radio", { name: /Public/ }));
+      expect(chatBox()?.getAttribute("aria-checked")).toBe("false");
+      await userEvent.click(chatBox() as HTMLElement);
+      await userEvent.click(screen.getByRole("button", { name: "Save access" }));
+
+      await waitFor(() =>
+        expect(puts).toEqual([
+          expect.objectContaining({ allowedApps: ["@ray/demo"], chatApps: ["@ray/demo"] }),
+        ]),
+      );
+    });
+
+    it("keeps the chat setting of an app made private, so sharing it again brings it back", async () => {
+      await openDialog({
+        ...APP,
+        accessMode: "public",
+        isPublic: true,
+        visitorChat: true,
+      } as InstalledAppCard);
+      stored = JSON.stringify({
+        allowedApps: ["@ray/demo"],
+        cloudEmailAccess: {},
+        chatApps: ["@ray/demo"],
+      });
+      expect(
+        screen
+          .getByRole("checkbox", { name: "Visitors can chat about this app" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+      await userEvent.click(screen.getByRole("radio", { name: /Private/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Save access" }));
+      await waitFor(() =>
+        expect(puts).toEqual([
+          expect.objectContaining({ allowedApps: [], chatApps: ["@ray/demo"] }),
+        ]),
       );
     });
 

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@rstest/core";
 import {
-  totalUnread,
   type TrayChat,
   trayChatGroups,
   trayChatsSchema,
+  trayCountSchema,
   unreadLabel,
 } from "./tray-chats";
 
@@ -34,9 +34,19 @@ describe("unreadLabel", () => {
   });
 });
 
-describe("totalUnread", () => {
-  it("adds every chat's count", () => {
-    expect(totalUnread([chat({ id: "a", unread: 2 }), chat({ id: "b", unread: 3 })])).toBe(5);
+describe("trayCountSchema", () => {
+  it("takes a whole count from 0 up and nothing else", () => {
+    expect([0, 5, 250].map((count) => trayCountSchema.safeParse(count).success)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect([-1, 1.5, "5", null].map((count) => trayCountSchema.safeParse(count).success)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

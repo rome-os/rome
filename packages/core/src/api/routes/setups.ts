@@ -21,6 +21,7 @@ import { currentSessionActor } from "../../access/session-actor.js";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import { returnOriginOf } from "../../lib/return-origin.js";
 import { startConnectionSetup } from "../../connections/setup/start.js";
+import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
@@ -71,6 +72,52 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         grant: c.req.param("name"),
         force: body.force === true,
         another: body.another === true,
+        ...(startedBy ? { startedBy } : {}),
+        ...(returnOrigin ? { returnOrigin } : {}),
+      },
+    );
+    if (outcome.status === "refused") return c.json({ error: outcome.error }, outcome.code);
+    c.header("Cache-Control", "no-store");
+    return c.json({ ...outcome.started, state: wireState(outcome.started.state) });
+  });
+
+  // Connect what `GET /api/connections` lists: a kind, for a new account (its
+  // first, or another), or an account, to reconnect it. The kind's descriptor
+  // names the grant, so a client starts from the path it was given.
+  app.post("/connections/:idOrKind/start", async (c) => {
+    const blocked = crossOriginBlocked(c);
+    if (blocked) return blocked;
+    const registry = requireConnectionRegistry(deps);
+    const idOrKind = c.req.param("idOrKind");
+    const account = registry.all().find((conn) => conn.id === idOrKind);
+    const kind = account?.connectionKind ?? idOrKind;
+    const descriptor = registry.getDescriptor(kind);
+    if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
+    // Shopify starts at its install page, which asks for the store itself.
+    if (kind === "shopify") {
+      const link = createRomeCloudOAuthStartUrl(kind, {
+        reconnect: account?.state() === "broken",
+      });
+      if (!link.available || !link.connectUrl) {
+        return c.json({ error: link.unavailableReason ?? "This Rome cannot connect it." }, 409);
+      }
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        connectionKind: kind,
+        state: { status: "awaiting-redirect", url: link.connectUrl },
+      });
+    }
+    const body = await c.req
+      .json<{ returnOrigin?: unknown }>()
+      .catch(() => ({}) as { returnOrigin?: unknown });
+    const startedBy = await requestRomeCloudAccount();
+    const returnOrigin = returnOriginOf(c.req.header("origin"), body.returnOrigin);
+    const outcome = await startConnectionSetup(
+      { registry, manager: requireSetupManager(deps), offered: kindOffered },
+      {
+        idOrKind,
+        grant: descriptor.grant,
+        another: !account && registry.find(kind).some((conn) => conn.state() !== null),
         ...(startedBy ? { startedBy } : {}),
         ...(returnOrigin ? { returnOrigin } : {}),
       },

@@ -120,6 +120,11 @@ export interface InstalledAppCard {
   accessMode: AppAccessMode;
   isPublic: boolean;
   cloudAllowedEmails: string[];
+  /**
+   * Visitors may chat about the app while it is shared
+   * (docs/domains/chats.md#visitor-chat). Kept while it is private. Missing means false.
+   */
+  visitorChat?: boolean;
   canManagePublicAccess: boolean;
   /** Authoritative installed source, suitable for a re-install or upgrade request. */
   source: SpecSource;

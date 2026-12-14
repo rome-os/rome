@@ -38,6 +38,7 @@ import {
   type FeishuPendingMaterial,
 } from "../../connections/kinds/feishu/descriptor.js";
 import { makeOAuthProviderDescriptor } from "../../connections/integrations/oauth-providers.js";
+import { SHOPIFY_INSTALL_URL } from "../../connections/oauth/oauth-providers.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
 import { createTestDb } from "../../test/db.js";
 import type { ApiDeps } from "../deps.js";
@@ -927,5 +928,129 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
       body: JSON.stringify({ state: "st-oauth-1", handoff: "h1" }),
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("POST /connections/:idOrKind/start", () => {
+  async function startAt(app: Hono, idOrKind: string) {
+    const res = await app.request(`/connections/${encodeURIComponent(idOrKind)}/start`, {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: "{}",
+    });
+    return {
+      res,
+      json: (await res.json()) as {
+        cid?: string;
+        error?: string;
+        state?: { status: string; url?: string };
+      },
+    };
+  }
+
+  it("starts a kind's first account under the grant its descriptor names", async () => {
+    const { app } = harness();
+    const { res, json } = await startAt(app, "fake-telegram");
+    expect(res.status).toBe(200);
+    expect(json.state?.status).toBe("awaiting-input");
+  });
+
+  it("adds another account to a kind that allows several", async () => {
+    const { app, registry } = harness();
+    const descriptor = registry.getDescriptor("fake-telegram");
+    if (descriptor) descriptor.severalAccounts = true;
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+
+    const added = await startAt(app, "fake-telegram");
+    await submitInput(app, added.json.cid!, "other");
+    expect(registry.find("fake-telegram")).toHaveLength(2);
+  });
+
+  it("refuses a second account for a kind that allows one", async () => {
+    const { app } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    expect((await startAt(app, "fake-telegram")).res.status).toBe(400);
+  });
+
+  it("reconnects the account an id names", async () => {
+    const { app, registry } = harness();
+    const first = await start(app);
+    await submitInput(app, first.json.cid, "good");
+    const [account] = registry.find("fake-telegram");
+    const again = await startAt(app, account!.id);
+    await submitInput(app, again.json.cid!, "renewed");
+    expect(registry.find("fake-telegram")).toHaveLength(1);
+  });
+
+  it("answers 404 for a name that is neither a kind nor an account", async () => {
+    const { app } = harness();
+    expect((await startAt(app, "nothing")).res.status).toBe(404);
+  });
+
+  describe("a provider Rome Cloud brokers", () => {
+    const savedEnv = { ...process.env };
+    afterEach(() => {
+      process.env = { ...savedEnv };
+    });
+
+    it("sends Shopify to its install page, which asks for the store", async () => {
+      process.env.PANTHEON_BASE_ORIGIN = "https://cloud.example";
+      const { app, registry } = harness();
+      registry.register(makeOAuthProviderDescriptor("shopify"));
+      const { res, json } = await startAt(app, "shopify");
+      expect(res.status).toBe(200);
+      expect(json.state).toEqual({ status: "awaiting-redirect", url: SHOPIFY_INSTALL_URL });
+    });
+
+    const brokered = {
+      beginRedirect: async () => "https://broker.example/authorize",
+      redeem: async (): Promise<never> => {
+        throw new Error("Not redeemed in this test.");
+      },
+    };
+
+    it("starts GitHub through the setup, which a client follows by its cid", async () => {
+      const { app, registry } = harness();
+      registry.register(makeOAuthProviderDescriptor("github", brokered));
+      const { res, json } = await startAt(app, "github");
+      expect(res.status).toBe(200);
+      expect(json.cid).toBeTruthy();
+      await rs.waitFor(async () => {
+        const poll = await app.request(`/setups/${json.cid}`);
+        const { state } = (await poll.json()) as { state: { status: string; url?: string } };
+        expect(state).toEqual({
+          status: "awaiting-redirect",
+          url: "https://broker.example/authorize",
+        });
+      });
+    });
+
+    it("keeps GitHub's setup checks, such as the GitHub App being connected", async () => {
+      const { app, registry } = harness();
+      registry.register(
+        makeOAuthProviderDescriptor("github", {
+          ...brokered,
+          blockedBy: () => "GitHub App is connected.",
+        }),
+      );
+      const { json } = await startAt(app, "github");
+      await rs.waitFor(async () => {
+        const poll = await app.request(`/setups/${json.cid}`);
+        const { state } = (await poll.json()) as { state: { status: string } };
+        expect(state.status).toBe("failed");
+      });
+    });
+
+    it("says why it cannot start while this Rome has no Rome Cloud", async () => {
+      delete process.env.PANTHEON_BASE_ORIGIN;
+      delete process.env.PANTHEON_DOMAIN;
+      const { app, registry } = harness();
+      registry.register(makeOAuthProviderDescriptor("shopify"));
+      const { res, json } = await startAt(app, "shopify");
+      expect(res.status).toBe(409);
+      expect(json.error).toMatch(/Rome Cloud/);
+    });
   });
 });

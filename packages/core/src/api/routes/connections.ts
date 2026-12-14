@@ -10,6 +10,7 @@
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
+import { kindEntries } from "./connection-kinds.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
 import {
@@ -356,6 +357,13 @@ function placeholderView(
   };
 }
 
+/** Whether this Rome offers a kind for a new account: not deprecated, and not
+ *  a provider turned off here. */
+function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
+  if (registry.getDescriptor(connectionKind)?.deprecated) return false;
+  return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
+}
+
 /** The offerable catalog: every registered connection kind with no connection row.
  *  OAuth-brokered connection kinds only appear when the host actually offers them
  *  (env-enabled) — their descriptors register unconditionally so an existing
@@ -368,11 +376,7 @@ async function placeholderViews(
   const kinds = registry
     .registeredKinds()
     .filter((connectionKind) => registry.find(connectionKind).length === 0)
-    .filter((connectionKind) => !registry.getDescriptor(connectionKind)?.deprecated)
-    .filter(
-      (connectionKind) =>
-        !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind),
-    );
+    .filter((connectionKind) => offersKind(registry, connectionKind));
   const offered = await Promise.all(kinds.map(kindOffered));
   return kinds
     .filter((_, index) => offered[index])
@@ -456,7 +460,13 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     }
     const connections = await listConnectionViews(deps, { platform, accountId });
     c.header("Cache-Control", "no-store");
-    return c.json({ connections });
+    if (platform !== undefined) return c.json({ connections });
+    const registry = requireConnectionRegistry(deps);
+    const kinds = kindEntries(connections, {
+      excludesOf: (kind) => registry.getDescriptor(kind)?.excludes ?? [],
+      offers: (kind) => offersKind(registry, kind),
+    });
+    return c.json({ kinds, connections });
   });
 
   app.get("/connections/:id", async (c) => {

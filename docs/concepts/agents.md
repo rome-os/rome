@@ -51,6 +51,7 @@ A core or app agent may declare how a chat treats its turns in an optional `poli
 | `freshSessionOnSetupChange` | Whether a session opened by continuity key is replaced by a fresh one when the agent's [setup](sessions.md#setup) changed since it opened. | `false` |
 | `handoffOnRenewal` | Whether a renewed session starts from a [handoff](sessions.md#handoff). | `false` |
 | `delegatesWork` | Whether the agent hands its work to other chats rather than doing it. Its system prompt then leaves out the command line tools and the runtime context beyond where memory and the docs are, and its sessions carry no `propose_routine`. | `false` |
+| `appOnly` | Whether the agent serves the visitors of one app, in their [visitor chat](../domains/chats.md#visitor-chat). In a chat with an app it calls that app's actions, except those that need an approval, and reads that app's skills, in place of its `actions`. It gets no `defer`, no session tools and no cards, and its system prompt leaves out the opener's context, the command line tools and the installed apps. In a chat with no app it calls no action and reads no skill. | `false` |
 
 ## Own turns
 

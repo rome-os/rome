@@ -33,6 +33,13 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Starts a topic chat with the working folders its blank page picked.
     /// A folder that fails its check starts no chat (400, with the reason).
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
+    /// Starts a topic chat with those folders, an app chat with `appId`
+    /// when given (the app must be running and have a page, else 400).
+    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat
+    /// Opens the person's app main chat with `appId`: the one they have, or
+    /// a new one the server makes now. Instances before app main chats
+    /// answer 400.
+    func openAppMainChat(appId: String) async throws -> ConciergeChat
     /// A Concierge chat's settings: its name, working folders and instructions.
     func chatSettings(chatId: String) async throws -> ChatSettings
     /// Changes a Concierge chat's settings: a nil field stays. When what was
@@ -278,6 +285,8 @@ final class LiveBackend: RomeBackend {
 
     func conciergeChats() async throws -> [ConciergeChat] {
         let response: ConciergeChatsResponse = try await client.get("/concierge/chats")
+        // The instance's own total is the icon's count; a read here comes off it.
+        AppBadge.shared.listed(response.chats, total: response.unreadTotal)
         return response.chats
     }
 
@@ -288,6 +297,17 @@ final class LiveBackend: RomeBackend {
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
         guard !workingFolders.isEmpty else { return try await startTopicChat() }
         return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
+    }
+
+    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
+        guard let appId else { return try await startTopicChat(workingFolders: workingFolders) }
+        var body: [String: JSONValue] = ["appId": .string(appId)]
+        if !workingFolders.isEmpty { body["workingFolders"] = .array(workingFolders.map(\.input)) }
+        return try await client.post("/concierge/chats", json: .object(body), as: ConciergeChat.self)
+    }
+
+    func openAppMainChat(appId: String) async throws -> ConciergeChat {
+        try await client.post("/concierge/chats", json: .object(["appId": .string(appId), "main": .bool(true)]), as: ConciergeChat.self)
     }
 
     func chatSettings(chatId: String) async throws -> ChatSettings {
@@ -448,6 +468,8 @@ final class LiveBackend: RomeBackend {
     }
 
     func markRead(sessionId: String) async {
+        // This phone read the chat: the icon drops it before the instance's next push.
+        AppBadge.shared.read(sessionId)
         _ = try? await client.post("/chat/sessions/\(escape(sessionId))/read")
     }
 
@@ -896,6 +918,8 @@ extension RomeBackend {
     func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
+    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat { try await startTopicChat(workingFolders: workingFolders) }
+    func openAppMainChat(appId: String) async throws -> ConciergeChat { throw APIError.notFound }
     func chatSettings(chatId: String) async throws -> ChatSettings { throw APIError.notFound }
     func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }

@@ -15,8 +15,8 @@ import type { DesktopTrayBridge, DesktopTrayChat } from "@/lib/electron-shell";
 
 /**
  * The chats as the icon lists them, named as the chat list names them: the
- * main chat as "Main chat", an untitled topic chat as a new chat, and an app
- * chat after its app.
+ * main chat as "Main chat", an untitled topic chat as a new chat, an app
+ * chat after its app, and an app main chat as its app.
  */
 export function trayChats(
   chats: readonly ConciergeChatDto[],
@@ -25,9 +25,11 @@ export function trayChats(
 ): DesktopTrayChat[] {
   return chats.map((chat) => {
     const name = chat.main ? t("recentChats.mainChat") : chat.name || t("recentChats.newChat");
+    const appName = chat.appId ? appDisplayName(chat.appId, apps, chat.appId) : null;
     return {
       id: chat.id,
-      name: chat.appId ? `${appDisplayName(chat.appId, apps, chat.appId)} · ${name}` : name,
+      // An app main chat goes by its app alone.
+      name: appName === null ? name : chat.appMain ? appName : `${appName} · ${name}`,
       main: chat.main,
       unread: chat.unread,
       pinnedAt: chat.pinnedAt ?? null,
@@ -68,17 +70,22 @@ export function recountTrayChats(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: CONCIERGE_CHATS_QUERY_KEY });
 }
 
-/** Sends the Concierge chats to the menu bar icon each time they change. */
+/**
+ * Sends the Concierge chats, and the unread total the server counted for them, to
+ * the menu bar icon each time they change.
+ */
 export function DesktopTraySync({ tray }: { tray: DesktopTrayBridge }) {
   const { t } = useTranslation("common");
   // Nothing is sent until the list loads, so a loading list never reads as no chats.
-  const chats = useConciergeChatsQuery().data?.chats;
+  const data = useConciergeChatsQuery().data;
+  const chats = data?.chats;
+  const unreadTotal = data?.unreadTotal;
   const { apps } = useAppsList();
   useEffect(() => {
     if (!chats) return;
-    tray.setChats(trayChats(chats, apps, t)).catch(() => {
+    tray.setChats(trayChats(chats, apps, t), unreadTotal).catch(() => {
       // The icon keeps what it had; the next change sends the list again.
     });
-  }, [tray, chats, apps, t]);
+  }, [tray, chats, unreadTotal, apps, t]);
   return null;
 }

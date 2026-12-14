@@ -660,13 +660,16 @@ The step also offers notifications, the microphone, and sending selected text,
 which uses the same Accessibility grant. Every row can wait. **Open Rome**
 continues to Rome.
 
-In the Mac app, **Settings → This Mac** shows these four permissions. The page
-reads Computer Use from the device's permission cache. If a device check finds
-that a confirmed grant is missing, the page shows **Needs re-grant** and opens
-the guide on request. While the grant is in progress, the page shows
-**Waiting for System Settings**. The notifications row offers **Turn on** if
-Rome has yet to ask macOS for permission. After the request it shows **On** and
-opens System Settings, where macOS decides whether Rome may show notifications.
+In the Mac app, **Settings → Permissions** lists, in this order, notifications,
+**Let Rome use this Mac**, **Keep display on**, the microphone and sending selected
+text. **Let Rome use this Mac** and **Keep display on** are the same switches as in
+the avatar's menu and follow the same rules. **Keep display on** shows while the
+device switch is on. Computer Use grants change neither switch: while the device
+switch is on and a grant is missing, a yellow **Grant access** shows beside it and
+opens the guide. The page reads Computer Use from the device's permission cache. The
+notifications row offers **Turn on** if Rome has yet to ask macOS for permission.
+After the request it shows **On** and opens System Settings, where macOS decides
+whether Rome may show notifications.
 
 The app keeps no settings window of its own. **Settings…** (⌘,) in the app menu
 opens the open Rome's Settings page. Before a Rome is open it only shows the main
@@ -677,7 +680,10 @@ window. The **Rome** menu in the app menu holds the rest:
   sign-in guide, else by restarting the app. Signed out, the list is **Sign In…**,
   which shows the guide.
 - **Check for Updates…**, which says what it found. Once an update is downloaded it
-  reads **Restart to Install**.
+  reads **Restart to Install**. The app never asks by itself: the open Rome's sidebar
+  offers the update in the row where it offers its own (**Update Mac app to …**,
+  after Rome's own update when both wait), and confirming restarts the app to install
+  it. An update nobody installs goes in when the app quits.
 - **Automatically Check for Updates**. Off, the app checks only when asked.
 - **View Logs**, which opens the app's log file.
 - **Sign Out…**, which asks first, then signs out of Rome Cloud and disconnects
@@ -686,6 +692,16 @@ window. The **Rome** menu in the app menu holds the rest:
 A native menu cannot wait for the network, so the app reads the account's Romes
 ahead: at launch, after sign-in, and each time the menu opens, for the next time it
 shows.
+
+The app holds the Rome's session too. It puts the session in its window at launch
+and keeps it until the Rome stops accepting it, at the latest when it expires after
+30 days. The Rome's sign-in page then asks the app, through `window.rome.account`,
+for a new session, and goes back to the page the person was on. Rome Cloud's sign-in
+never opens in the window, which holds no browser sign-in to Rome Cloud or its
+providers. If Rome Cloud refuses the app's own sign-in, the app signs out. If the
+Rome gives no session, the page offers **Try again**. In the Rome's account menu,
+**Log out** is **Sign Out…** above, with the same question, and **Switch account**
+is not offered: another account signs in after signing out.
 
 The connection runs while the app runs, with or without a window, and ends when
 the app quits. Programs run as the user who runs the app. Before it connects,
@@ -723,13 +739,17 @@ card's requests only from the top frame of that Rome's origin. Other pages in it
 window, and the Rome in a browser, cannot read or change the device.
 The same Rome's sidebar shows this computer's state beside the avatar. While the rail
 shows names, a few words under the name say it. While it shows icons only, a dot on the
-avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch.
+avatar does, and no dot means the switch is off. The avatar's menu holds the **Let Rome use this Mac** switch,
+and below it, while that switch is on, **Keep display on**.
 
-While the switch is on and the computer is connected, the app keeps its display from sleeping,
-and macOS does not idle-sleep while the display stays on. A lost connection keeps
+**Keep display on** is off until the user turns it on, and only a click changes it. Off, the app
+holds nothing, and the display and the computer sleep as macOS settings say. On, while
+**Let Rome use this Mac** is on and the computer is connected, the app keeps its display from
+sleeping, so Rome can operate windows while nobody is at the computer. macOS does not idle-sleep
+while the display stays on. A lost connection keeps
 the hold for 30 minutes, because a computer that sleeps during an outage does not
 reconnect on its own. After that the app releases the hold and takes it again
-once the device reconnects. Turning the switch off, signing out, Rome Cloud
+once the device reconnects. Turning either switch off, signing out, Rome Cloud
 revoking the device, or quitting the app releases it at once. Closing the lid or
 choosing Sleep still sleeps the computer.
 
@@ -1223,9 +1243,10 @@ Accessibility and Screen Recording grants. The helper exits when the app closes
 the connection, after three minutes with no session. Started by any other
 program, the helper has that program's grants instead.
 
-While the switch is on and a grant is missing, the account menu shows
-**Grant access** in place of the switch. It opens the permission
-guide beside System Settings, as Settings → This Mac does. Turn on **Rome** in
+While the switch is on and a grant is missing, the account menu shows a yellow
+**Grant access** beside the switch, and hovering it says the permissions are
+incomplete. The switch stays as it is. **Grant access** opens the permission
+guide beside System Settings, as Settings → Permissions does. Turn on **Rome** in
 each pane. If Rome is missing from the list, drag it from the guide into System
 Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
 **Later** is enough: the next window call starts a new helper that sees the grant.

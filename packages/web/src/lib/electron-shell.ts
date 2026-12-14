@@ -63,15 +63,60 @@ export type DesktopDeviceStatus =
       /** The app's Gateway connection. Only an app that always connects reports these three. */
       connection?: "connecting" | "connected" | "offline";
       computerUse?: boolean;
+      /** Keep display on. Older apps leave it out and have no such choice. */
+      keepDisplayOn?: boolean;
     };
 
 /** The Mac app's device controls, which it offers only to the Rome it opened. */
 export interface DesktopDeviceBridge {
   get(): Promise<DesktopDeviceStatus>;
   setEnabled(enabled: boolean): Promise<DesktopDeviceStatus>;
+  /** Keeps the display on while Rome may use this computer. Older apps lack it. */
+  setKeepDisplayOn?(on: boolean): Promise<DesktopDeviceStatus>;
   /** Opens this computer's audit log in the app's local window. Older apps lack it. */
   openAuditLog?(): Promise<void>;
   onStatus(callback: (status: DesktopDeviceStatus) => void): () => void;
+}
+
+/**
+ * The Rome session, which the Mac app holds: it signs in to Rome Cloud and puts
+ * this Rome's session in its window. Rome Cloud's sign-in pages would open
+ * inside that window, which holds no browser sign-in, so the page asks the app.
+ */
+export interface DesktopAccountBridge {
+  /** A new session in place of one this Rome no longer accepts. True once it is in. */
+  renewSession(): Promise<boolean>;
+  /** Asks, then signs the app out of Rome Cloud. True once confirmed; the app then restarts. */
+  signOut(): Promise<boolean>;
+}
+
+/** The Mac app's hold on this Rome's session, or null in a browser or an app without it. */
+export function desktopAccount(): DesktopAccountBridge | null {
+  if (!isElectronShell()) return null;
+  const account = (window.rome as { account?: Partial<DesktopAccountBridge> }).account;
+  return typeof account?.renewSession === "function" && typeof account.signOut === "function"
+    ? (account as DesktopAccountBridge)
+    : null;
+}
+
+/** The Mac app's own update, which its open Rome's sidebar offers once downloaded. */
+export interface DesktopAppUpdateBridge {
+  /** The version waiting for a restart, or null. */
+  get(): Promise<string | null>;
+  /** Restarts the app to install it. */
+  install(): Promise<void>;
+  onChange(callback: (version: string | null) => void): () => void;
+}
+
+/** The Mac app's update, or null in a browser or an app without it. */
+export function desktopAppUpdate(): DesktopAppUpdateBridge | null {
+  if (!isElectronShell()) return null;
+  const bridge = (window.rome as { appUpdate?: Partial<DesktopAppUpdateBridge> }).appUpdate;
+  return typeof bridge?.get === "function" &&
+    typeof bridge.install === "function" &&
+    typeof bridge.onChange === "function"
+    ? (bridge as DesktopAppUpdateBridge)
+    : null;
 }
 
 /** The Mac app's device controls, or null in a browser or an app without them. */
@@ -152,9 +197,13 @@ export interface DesktopTrayChat {
   activityAt: string | null;
 }
 
-/** The Mac app's menu bar icon, which lists this Rome's Concierge chats with their unread counts. */
+/**
+ * The Mac app's menu bar icon, which lists this Rome's Concierge chats with their
+ * unread counts and shows `unreadTotal`, this Rome's own sum, beside it and on the
+ * Dock. An older Mac app takes the chats alone and adds them up itself.
+ */
 export interface DesktopTrayBridge {
-  setChats(chats: DesktopTrayChat[]): Promise<void>;
+  setChats(chats: DesktopTrayChat[], unreadTotal?: number): Promise<void>;
 }
 
 /** The menu bar icon, or null in a browser or a Mac app without it. */

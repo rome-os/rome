@@ -2,7 +2,7 @@
 
 import { MAX_SEARCH_LIMIT, SEARCH_LIMIT_DESCRIPTION } from "../domain/catalog-search.js";
 import type { RomeTool } from "../domain/rome-tools.js";
-import { searchSkills, toSkillSummary, type Skill, type SkillCatalog } from "../domain/skill.js";
+import { searchSkills, type Skill, type SkillCatalog } from "../domain/skill.js";
 import type { RomeToolRunner } from "./rome-tool-runner.js";
 
 function requireSkill(skills: Pick<SkillCatalog, "find">, skillName: string): Skill {
@@ -29,13 +29,16 @@ export function skillTools(
   return [
     {
       name: "list_skills",
-      description: "List the skills available in this workspace.",
+      description:
+        "List the names of the skills available in this workspace. Use search_skills to see descriptions, or read_skill to read one.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      // Names only: with descriptions, a catalog of about 150 skills outgrows
+      // the model runtime's tool-result limit and the agent sees no list at all.
       handler: (input) =>
         run("list_skills", input, async () =>
           [...skills.list()]
             .sort((left, right) => left.name.localeCompare(right.name))
-            .map(toSkillSummary),
+            .map((skill) => ({ name: skill.name })),
         ),
     },
     {
@@ -95,4 +98,24 @@ export function skillTools(
         }),
     },
   ];
+}
+
+/**
+ * The skills of app `appId` alone, for an agent of its visitors; none for a
+ * chat with no app. They leave out the folder a skill ships in: that agent
+ * reads no file.
+ */
+export function appSkills(
+  catalog: Pick<SkillCatalog, "list" | "find">,
+  appId: string | undefined,
+): Pick<SkillCatalog, "list" | "find"> {
+  const own = (skill: Skill | undefined): Skill | undefined => {
+    if (!appId || skill?.ownerType !== "app" || skill.ownerId !== appId) return undefined;
+    const { directory: _directory, files: _files, ...rest } = skill;
+    return rest;
+  };
+  return {
+    list: () => catalog.list().flatMap((skill) => own(skill) ?? []),
+    find: (name) => own(catalog.find(name)),
+  };
 }

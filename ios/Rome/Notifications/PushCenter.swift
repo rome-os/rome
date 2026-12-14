@@ -64,6 +64,8 @@ final class PushCenter {
     @ObservationIgnored private let system: NotificationSystem
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let store: PushTokenStore
+    /// The app icon's count, cleared when this phone leaves Rome Cloud's list.
+    @ObservationIgnored private let badge: AppBadge?
     /// This launch's APNs token.
     @ObservationIgnored private var token: String?
     /// The token Rome Cloud accepted in this launch, and for which account.
@@ -76,12 +78,14 @@ final class PushCenter {
         registry: DeviceRegistry,
         system: NotificationSystem = LiveNotificationSystem(),
         defaults: UserDefaults = .standard,
-        store: PushTokenStore = .keychain
+        store: PushTokenStore = .keychain,
+        badge: AppBadge? = nil
     ) {
         self.registry = registry
         self.system = system
         self.defaults = defaults
         self.store = store
+        self.badge = badge
         promptDismissedAt = defaults.object(forKey: Defaults.promptDismissedAt) as? Date
         enabledByUser = defaults.object(forKey: Defaults.enabled) as? Bool ?? true
     }
@@ -130,6 +134,8 @@ final class PushCenter {
             }
             sentToken = nil
             store.save(nil)
+            // No push comes to change it now.
+            badge?.clear()
         }
     }
 

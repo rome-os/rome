@@ -13,6 +13,7 @@ describe("normalizeAppPermissionsSetting with a persisted legacy enableAccessCon
     expect(config).toEqual({
       allowedApps: ["morning-brief"],
       cloudEmailAccess: { "night-brief": ["a@b.co"] },
+      chatApps: [],
     });
     expect("enableAccessControl" in config).toBe(false);
   });

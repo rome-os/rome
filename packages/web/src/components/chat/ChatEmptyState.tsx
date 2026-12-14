@@ -1,3 +1,4 @@
+import { AppWindow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { QuickEntryGrid } from "@/components/chat/QuickEntryGrid";
 import { RomeLogo } from "@/components/logo";
@@ -18,9 +19,19 @@ export interface ChatEmptyStateProps {
 
 /**
  * The logo, a hello to the signed-in person by first name, and a headline: the top of
- * a blank draft, both a new chat's and a new topic chat's.
+ * a blank draft, both a new chat's and a new topic chat's. An app main chat's
+ * shows its app's icon in place of the logo: `iconUrl`, or a plain tile while
+ * the app has none.
  */
-export function DraftGreeting({ name, headline }: { name: string; headline: string }) {
+export function DraftGreeting({
+  name,
+  headline,
+  iconUrl,
+}: {
+  name: string;
+  headline: string;
+  iconUrl?: string | null;
+}) {
   const { t } = useTranslation("chat");
   const firstName = name.trim().split(/\s+/)[0];
   const greeting = firstName
@@ -28,11 +39,33 @@ export function DraftGreeting({ name, headline }: { name: string; headline: stri
     : t("empty.greetingFallback");
   return (
     <header className="max-w-3xl">
-      <RomeLogo
-        className="rome-empty-rise h-9 w-9 text-foreground"
-        style={{ animationDelay: "80ms" }}
-        aria-hidden
-      />
+      {iconUrl !== undefined ? (
+        iconUrl ? (
+          <img
+            src={iconUrl}
+            alt=""
+            aria-hidden
+            data-draft-app-icon
+            className="rome-empty-rise h-9 w-9 rounded-8 object-cover shadow-1"
+            style={{ animationDelay: "80ms" }}
+          />
+        ) : (
+          <span
+            aria-hidden
+            data-draft-app-icon
+            className="rome-empty-rise flex h-9 w-9 items-center justify-center rounded-8 bg-surface-muted text-subtle-foreground shadow-1"
+            style={{ animationDelay: "80ms" }}
+          >
+            <AppWindow className="size-5" />
+          </span>
+        )
+      ) : (
+        <RomeLogo
+          className="rome-empty-rise h-9 w-9 text-foreground"
+          style={{ animationDelay: "80ms" }}
+          aria-hidden
+        />
+      )}
       <p
         className="rome-empty-rise mt-5 text-display text-muted-foreground"
         style={{ animationDelay: "140ms", fontOpticalSizing: "auto" }}

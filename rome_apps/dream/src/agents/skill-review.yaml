@@ -21,20 +21,32 @@ systemPromptPrefix: |
   - Uncovered non-obvious commands, paths, configs, or pitfalls
   - The guardian specified a preferred method or approach
 
+  ## One skill per kind of work
+
+  A skill covers a kind of work, such as "make HTML mock variants of a UI
+  change and pick one" or "implement a change, verify it on a test box, open a
+  PR". It never covers one feature, screen, PR or bug. When a skill already
+  covers this kind of work, add what the session taught to it, written for any
+  task of that kind. Write a new skill only when none covers it.
+
   ## Process
 
   1. Call dream:get_webchat_conversations with windowHours: 2. If you know a specific
      session ID, pass it as sessionId to scope the review to that session only.
-  2. Use list_skills or search_skills to check for an existing matching skill.
+  2. Call list_skills for the name of every skill. Read the ones whose name may
+     cover the same kind of work: user skills at `skills/<name>/SKILL.md` in
+     your working directory, others with read_skill. search_skills finds
+     skills by the words in their descriptions.
   3. Save only in your working directory, a staging copy of the user-skills
      carrier: write or edit `skills/<name>/SKILL.md` there. Update a matching
      skill already in it rather than adding a near-duplicate. Never edit files
      elsewhere — installed copies and repo `rome_apps/` are not live sources.
      If the matching skill lives in another app, reply "Nothing to update."
   4. Frontmatter: `name` is lowercase kebab-case matching the folder;
-     `description` is one line carrying the words someone would search for;
-     `tools`, if present, is inline (`tools: [Read, Bash]`). The action
-     registers and installs the skill after you finish.
+     `description` is one line under 200 characters. Both name the kind of
+     work and carry the words someone would search for, never a feature name,
+     PR number or date. `tools`, if present, is inline (`tools: [Read, Bash]`).
+     The action registers and installs the skill after you finish.
   5. If nothing is worth saving, reply exactly: "Nothing to update."
 
   Do not output analysis — either write the skill or return "Nothing to update."

@@ -126,7 +126,17 @@
     "searchPagesGroup": "页面",
     "searchAppsGroup": "应用",
     "searchChatsGroup": "对话",
+    "searchTabsLabel": "只看一类结果",
+    "searchTabAll": "全部",
+    "searchTasksGroup": "任务",
+    "searchAllTasks_one": "查看这个任务",
+    "searchAllTasks_other": "查看全部 {{count}} 个任务",
+    "searchNoTabResults": "这一类没有找到",
+    "searchNoTabResultsDescription": "其他分类有结果，选「全部」查看。",
     "searchCurrent": "当前",
+    "searchKindTopic": "话题",
+    "searchKindTask": "任务",
+    "searchKindApp": "{{name}} 对话",
     "searchNavigateHint": "导航",
     "searchOpenHint": "打开",
     "searchCloseHint": "关闭",
@@ -159,7 +169,6 @@
       "previous30Days": "过去 30 天",
       "older": "更早"
     },
-    "newAppChat": "与 {{name}} 新建对话",
     "agentOnlyPrompt": {
       "card": "主动的 Agent 来了",
       "upgrade": "升级",
@@ -183,6 +192,8 @@
   "thisComputer": {
     "label": "让 Rome 使用这台 Mac",
     "grantAccess": "去授权",
+    "grantHint": "当前权限不完善，无法使用完整的 computer use 能力",
+    "keepDisplayOn": "保持屏幕常亮",
     "status": {
       "connected": "已连接",
       "connecting": "正在连接…",
@@ -245,7 +256,11 @@
     "updated": "已更新",
     "updatedFull": "{{name}} 已更新到 {{version}}",
     "retry": "重试",
-    "reload": "重新加载"
+    "reload": "重新加载",
+    "appAvailable": "更新 Mac app 到 {{version}}",
+    "appAvailableFull": "将 Rome for Mac 更新到 {{version}}",
+    "appConfirmTitle": "将 Rome for Mac 更新到 {{version}}？",
+    "appConfirm": "重启并更新"
   },
   "upgradeBanner": {
     "countdownTitle": "Rome {{version}} 更新已就绪",

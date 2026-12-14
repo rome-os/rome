@@ -44,6 +44,15 @@ export interface AgentPolicy {
    * where memory and the docs are. Nor does it get `propose_routine`.
    */
   delegatesWork: boolean;
+  /**
+   * Whether the agent serves one app's visitors (docs/domains/chats.md#visitor-chat):
+   * in a chat with an app it calls only that app's actions, less those that
+   * need an approval, and reads only that app's skills. It gets no `defer`,
+   * no session tools, and no cards, and its prompt leaves out the guardian's
+   * profile, the command line tools and the other installed apps. In a chat
+   * with no app it calls no action and reads no skill.
+   */
+  appOnly: boolean;
 }
 
 export function resolveAgentPolicy(agent: {
@@ -58,5 +67,6 @@ export function resolveAgentPolicy(agent: {
     handoffOnRenewal: agent.policy?.handoffOnRenewal ?? false,
     taskChecks: agent.policy?.taskChecks ?? false,
     delegatesWork: agent.policy?.delegatesWork ?? false,
+    appOnly: agent.policy?.appOnly ?? false,
   };
 }

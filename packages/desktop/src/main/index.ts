@@ -23,9 +23,11 @@ import {
 import {
   desktopSettings,
   readDeviceEnabled,
+  readKeepDisplayOn,
   readRuntimeTarget,
   registerIpcHandlers,
   writeDeviceEnabled,
+  writeKeepDisplayOn,
   writeRuntimeTarget,
 } from "./ipc";
 import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
@@ -89,6 +91,12 @@ async function openDebugLog(): Promise<void> {
   if (error) throw new Error(error);
 }
 
+/** The version of the update downloaded and waiting for a restart, or null. */
+function downloadedUpdate(): string | null {
+  const status = updateManager.getStatus();
+  return status.state === "downloaded" ? status.updateVersion : null;
+}
+
 async function bootstrap() {
   try {
     log.info("Bootstrap starting...");
@@ -139,7 +147,7 @@ async function bootstrap() {
         : null,
     });
     runtime = controller.runtime;
-    const keepAwake = new KeepAwake(powerSaveBlocker);
+    const keepAwake = new KeepAwake(powerSaveBlocker, readKeepDisplayOn);
     // Opened before the device connects, and never fatal: an unavailable log makes this
     // computer refuse remote requests and shows why in Rome → Computer Use Log…
     const audit = await openAudit();
@@ -187,6 +195,26 @@ async function bootstrap() {
     });
     app.on("browser-window-focus", refreshPermissions);
 
+    const withKeepDisplayOn = (status: DeviceStatus): DeviceStatus =>
+      status.state === "off" ? status : { ...status, keepDisplayOn: readKeepDisplayOn() };
+    // Only the app's own pages and the open Rome hear it, as with device:get.
+    const sendDeviceStatus = (status: DeviceStatus): void => {
+      const origin = controller.activeTarget().instance?.origin;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed()) continue;
+        const url = window.webContents.getURL();
+        if (url.startsWith("file:") || (origin && url.startsWith(`${origin}/`))) {
+          window.webContents.send("device:status", status);
+        }
+      }
+    };
+
+    // The open Rome's unread count, as its dashboard or a Rome Cloud push last said
+    // it, whichever came later (docs/domains/chats.md#app-icon-badge).
+    let trayCount: { origin: string; count: number } | null = null;
+    // The tray is set up later; until then a new count waits for it.
+    let refreshTray = (): void => {};
+
     // The credential file is shared by every build on this computer, so a dev
     // window would connect as the same device and take over its connection.
     const deviceHost = !devDashboardUrl
@@ -214,24 +242,25 @@ async function bootstrap() {
               deferNavigation: macOnboarding.deferNavigation,
               createNotification: (options) => new Notification(options),
             }),
+          // Rome Cloud pushes the open Rome's count to this app as it pushes it to
+          // the phone; another Rome's count is not this window's.
+          onBadge: (badge) => {
+            const instance = controller.activeTarget().instance;
+            if (!instance || instance.id !== badge.instanceId) return;
+            const origin = instanceOrigin();
+            if (origin) trayCount = { origin, count: badge.count };
+            refreshTray();
+          },
           onStatus: (status) => {
             keepAwake.sync(status);
-            // Only the app's own pages and the open Rome hear it, as with device:get.
-            const origin = controller.activeTarget().instance?.origin;
-            for (const window of BrowserWindow.getAllWindows()) {
-              if (window.isDestroyed()) continue;
-              const url = window.webContents.getURL();
-              if (url.startsWith("file:") || (origin && url.startsWith(`${origin}/`))) {
-                window.webContents.send("device:status", status);
-              }
-            }
+            sendDeviceStatus(withKeepDisplayOn(status));
           },
         })
       : null;
     // A dev window opened through DEV_DASHBOARD_URL_ENV never connects this
     // computer; every other launch does once it is signed in.
     const device = {
-      status: (): DeviceStatus => deviceHost?.status() ?? { state: "off" },
+      status: (): DeviceStatus => withKeepDisplayOn(deviceHost?.status() ?? { state: "off" }),
       start: async () => {
         if (!isQuitting()) await deviceHost?.start();
       },
@@ -241,6 +270,11 @@ async function bootstrap() {
         if (enabled) refreshPermissions();
         await deviceHost?.stop();
         await device.start();
+      },
+      setKeepDisplayOn: (on: boolean) => {
+        writeKeepDisplayOn(on);
+        keepAwake.refresh();
+        sendDeviceStatus(device.status());
       },
     };
     // Every sign-out the person asks for: the welcome page's and the Rome menu's.
@@ -273,7 +307,6 @@ async function bootstrap() {
     // The open Rome's chats as its dashboard last reported them, for the tray,
     // which is set up later.
     let trayChats: { origin: string; chats: TrayChat[] } | null = null;
-    let refreshTray = (): void => {};
     const getOnboardingWindow = (event: IpcMainInvokeEvent) => {
       const win = mainWindow;
       return win &&
@@ -301,14 +334,37 @@ async function bootstrap() {
       locale: locale.resolve,
       onboardingStatus: macOnboarding.status,
       signOut: signOutOfCloud,
+      // The Rome menu is set up below; its dashboard asks only once it is open.
+      confirmSignOut: () => romeMenu.signOut(),
       device,
       apps: appShimsSupported() ? appShims : undefined,
       shareShortcut: shareShortcut ?? undefined,
       quickStart: () => quickStart,
-      trayChats: (origin, chats) => {
+      appUpdate: {
+        version: downloadedUpdate,
+        install: async () => {
+          await updateManager.installUpdate();
+        },
+      },
+      trayChats: (origin, chats, count) => {
         trayChats = { origin, chats };
+        if (count !== undefined) trayCount = { origin, count };
         refreshTray();
       },
+    });
+
+    // The open Rome hears when an update is downloaded, and nothing more.
+    let offeredUpdate = downloadedUpdate();
+    updateManager.onChange(() => {
+      const version = downloadedUpdate();
+      if (version === offeredUpdate) return;
+      offeredUpdate = version;
+      const origin = instanceOrigin();
+      if (!origin) return;
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || !window.webContents.getURL().startsWith(`${origin}/`)) continue;
+        window.webContents.send("appUpdate:changed", version);
+      }
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);
@@ -534,6 +590,10 @@ async function bootstrap() {
       chats: () => {
         const origin = instanceOrigin();
         return runtime.isReady() && origin && trayChats?.origin === origin ? trayChats.chats : null;
+      },
+      count: () => {
+        const origin = instanceOrigin();
+        return runtime.isReady() && origin && trayCount?.origin === origin ? trayCount.count : null;
       },
       locale,
     }).refresh;

@@ -252,7 +252,7 @@ describe("ConciergeComposer", () => {
       "Auto (default provider)",
       "Opus 5.5",
       "Sonnet 5.5",
-      "GPT-6 Astra",
+      "GPT-6.3 Astra",
     ]);
     expect(screen.queryByRole("menuitemradio", { name: "GPT-6 Luna" })).toBeNull();
     // "Show all" expands the list in place and keeps the menu open.

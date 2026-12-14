@@ -43,6 +43,9 @@ const CODEX_TOOLS_WITHOUT_BUILTINS = new Set([
   "read_mcp_resource",
   "request_user_input",
   "request_user_input_async",
+  // GPT-6.3 Astra's mid-turn message to the user. Rome keeps it as commentary;
+  // see the test below.
+  "send_message_to_user_async",
   "create_goal",
   "get_goal",
   "update_goal",
@@ -54,6 +57,9 @@ const CODEX_TOOLS_WITHOUT_BUILTINS = new Set([
   "send_message",
   "followup_task",
   "list_agents",
+  // Lists the models spawn_agent may pick. Codex 0.177 offers it beside the
+  // multi-agent tools above.
+  "list_agent_models",
   "wait_agent",
   "interrupt_agent",
 ]);
@@ -279,6 +285,42 @@ describe("bundled Codex app-server", () => {
 
     const missing = [...CODEX_TOOLS, ...romeTools].filter((tool) => !tools.includes(tool));
     expect(missing, `Codex dropped tools for ${model}`).toEqual([]);
+  }, 30_000);
+
+  it("keeps GPT-6.3 Astra's send_message_to_user_async message as commentary", async () => {
+    const session = await provider.openSession(sessionParams("gpt-6.3-astra", fullBuiltins()));
+    script = (body) =>
+      hasToolOutput(body)
+        ? undefined
+        : [
+            {
+              type: "function_call",
+              call_id: "call-async-message",
+              name: "send_message_to_user_async",
+              arguments: JSON.stringify({ message: "ROME_ASYNC_MESSAGE" }),
+            },
+          ];
+    const texts: unknown[] = [];
+    let result: unknown;
+    try {
+      await session.sendUserInput({ text: "send an async message" });
+      for await (const event of session.events) {
+        if (event.type === "error") throw new Error(`Codex turn failed: ${event.error}`);
+        if (event.type === "text") texts.push(event);
+        if (event.type === "result") {
+          result = event;
+          break;
+        }
+      }
+    } finally {
+      script = undefined;
+      await session.close();
+    }
+
+    expect(texts).toContainEqual(
+      expect.objectContaining({ content: "ROME_ASYNC_MESSAGE", turnPhase: "commentary" }),
+    );
+    expect(result).toMatchObject({ content: "ok" });
   }, 30_000);
 
   it.each(codexModels)("gives %s no shell when the agent declares no builtins", async (model) => {

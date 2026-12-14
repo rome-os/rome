@@ -126,7 +126,17 @@
     "searchPagesGroup": "頁面",
     "searchAppsGroup": "應用程式",
     "searchChatsGroup": "對話",
+    "searchTabsLabel": "只看一類結果",
+    "searchTabAll": "全部",
+    "searchTasksGroup": "任務",
+    "searchAllTasks_one": "檢視這個任務",
+    "searchAllTasks_other": "檢視全部 {{count}} 個任務",
+    "searchNoTabResults": "這一類沒有找到",
+    "searchNoTabResultsDescription": "其他分類有結果，選「全部」檢視。",
     "searchCurrent": "目前",
+    "searchKindTopic": "話題",
+    "searchKindTask": "任務",
+    "searchKindApp": "{{name}} 對話",
     "searchNavigateHint": "切換選取項目",
     "searchOpenHint": "開啟",
     "searchCloseHint": "關閉",
@@ -159,7 +169,6 @@
       "previous30Days": "過去 30 天",
       "older": "更早"
     },
-    "newAppChat": "與 {{name}} 新增對話",
     "agentOnlyPrompt": {
       "card": "主動的 Agent 來了",
       "upgrade": "升級",
@@ -183,6 +192,8 @@
   "thisComputer": {
     "label": "讓 Rome 使用這台 Mac",
     "grantAccess": "去授權",
+    "grantHint": "目前權限不完善，無法使用完整的 computer use 能力",
+    "keepDisplayOn": "保持螢幕常亮",
     "status": {
       "connected": "已連線",
       "connecting": "正在連線…",
@@ -245,7 +256,11 @@
     "updated": "已更新",
     "updatedFull": "{{name}} 已更新到 {{version}}",
     "retry": "重試",
-    "reload": "重新載入"
+    "reload": "重新載入",
+    "appAvailable": "更新 Mac app 到 {{version}}",
+    "appAvailableFull": "將 Rome for Mac 更新到 {{version}}",
+    "appConfirmTitle": "將 Rome for Mac 更新到 {{version}}？",
+    "appConfirm": "重新啟動並更新"
   },
   "upgradeBanner": {
     "countdownTitle": "Rome {{version}} 更新已就緒",
