@@ -487,3 +487,36 @@ describe("UserMessage reply", () => {
     expect(screen.getByText("Also include pseudocode.")).toBeTruthy();
   });
 });
+
+describe("UserMessage with a pick", () => {
+  const pick = "a".repeat(32);
+  const other = "b".repeat(32);
+  const content = [
+    "Explain this",
+    "",
+    "```element_pick",
+    `app: "Safari"`,
+    `text: "The Team plan"`,
+    "```",
+    "",
+    `- File 1: [shot.png](</api/assets/${other}.png>)`,
+    `- File 2: [pick.png](</api/assets/${pick}.png>)`,
+  ].join("\n");
+
+  it("puts pick.png in the pick's card above the words, and the other files where they were", () => {
+    const { container } = render(
+      <ThemeProvider>
+        <UserMessage msg={{ ...message, content }} />
+      </ThemeProvider>,
+    );
+    const card = container.querySelector("[data-element-pick]")!;
+    expect(card.querySelector("img")?.getAttribute("alt")).toBe("pick.png");
+    const files = container.querySelector("[data-uploaded-pictures]")!;
+    expect([...files.querySelectorAll("img")].map((img) => img.getAttribute("alt"))).toEqual([
+      "shot.png",
+    ]);
+    const bubble = container.querySelector("[data-chat-bubble]")!;
+    expect(bubble.textContent).toBe("Explain this");
+    expect(card.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

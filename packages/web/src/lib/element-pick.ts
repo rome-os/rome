@@ -73,3 +73,82 @@ export function parseElementPick(
     return value === undefined ? [] : [{ key, value }];
   });
 }
+
+/** The value of `key` in `pick`, if it has one. */
+export function pickField(pick: ElementPick, key: ElementPickField): string | undefined {
+  return pick.find((entry) => entry.key === key)?.value;
+}
+
+const collapse = (value: string) => value.replace(/\s+/g, " ").trim();
+
+/**
+ * The words that name a pick: its selected text, else the first line of its
+ * text, else its label. A label is what the app tells Accessibility, and for a
+ * post or a card it strings every line together, so the words on screen come
+ * first. Null for an element with none of them, such as an area.
+ */
+export function pickWords(pick: ElementPick): string | null {
+  const firstLine = pickField(pick, "text")
+    ?.split("\n")
+    .find((line) => line.trim());
+  return pickField(pick, "selected_text") ?? firstLine?.trim() ?? pickField(pick, "label") ?? null;
+}
+
+/** Where the pick was made: its app, and the site for a web page. */
+export function pickSource(pick: ElementPick): string {
+  let site: string | undefined;
+  const url = pickField(pick, "url");
+  if (url) {
+    try {
+      site = new URL(url).host.replace(/^www\./, "") || undefined;
+    } catch {
+      site = undefined;
+    }
+  }
+  return [pickField(pick, "app"), site].filter(Boolean).join(" · ");
+}
+
+/**
+ * The fields a reader opens. The element's kind is left out: it names how the
+ * app built the element, not what the user pointed at. When the label and the
+ * text say the same, one holding the other, only the longer one stays.
+ */
+export function shownPickFields(pick: ElementPick): ElementPick {
+  const label = pickField(pick, "label");
+  const text = pickField(pick, "text");
+  let dropped: ElementPickField | null = null;
+  if (label !== undefined && text !== undefined) {
+    const [a, b] = [collapse(label), collapse(text)];
+    if (b.includes(a)) dropped = "label";
+    else if (a.includes(b)) dropped = "text";
+  }
+  return pick.filter(({ key }) => key !== "element" && key !== dropped);
+}
+
+const PICK_FENCE_OPEN = /^\s{0,3}```element_pick\s*$/;
+const FENCE_CLOSE = /^\s{0,3}```\s*$/;
+
+/**
+ * The ```element_pick fences in a message the user sent, taken out of its
+ * text. A fence that does not read as a pick, or is never closed, stays in
+ * the text, where it shows as a code block.
+ */
+export function takeElementPicks(text: string): { text: string; picks: ElementPick[] } {
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  const picks: ElementPick[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (PICK_FENCE_OPEN.test(line)) {
+      const end = lines.findIndex((next, at) => at > index && FENCE_CLOSE.test(next));
+      const pick = end === -1 ? null : parseElementPick(lines.slice(index + 1, end).join("\n"));
+      if (pick) {
+        picks.push(pick);
+        index = end;
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+  return picks.length > 0 ? { text: kept.join("\n").trim(), picks } : { text, picks };
+}

@@ -39,38 +39,62 @@ const PICK = [
 ].join("\n");
 
 describe("an element_pick block in chat", () => {
-  it("shows a closed chip naming the app and the element after the message's words", () => {
+  it("shows a closed card naming what was picked and where, after the message's words", () => {
     const { container } = render(<Message text={PICK} />);
     expect(screen.getByText("Is this monthly or yearly?")).toBeTruthy();
     expect(container.querySelector("[data-chat-code-block]")).toBeNull();
-    const chip = screen.getByRole("button", { name: "Safari · link · Compare plans" });
-    expect(chip.getAttribute("aria-expanded")).toBe("false");
+    // The first line of the text names it, not the element's kind or label.
+    const card = screen.getByRole("button", {
+      name: /^The Team plan costs \$24\s*Safari · acme\.com$/,
+    });
+    expect(card.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector("dl")?.hidden).toBe(true);
   });
 
-  it("opens every field but source, with values as plain text", () => {
+  it("opens the fields but source and the element's kind, with values as plain text", () => {
     const { container } = render(<Message text={PICK} />);
-    fireEvent.click(screen.getByRole("button", { name: "Safari · link · Compare plans" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^The Team plan costs \$24\s*Safari · acme\.com$/ }),
+    );
     const details = container.querySelector("dl")!;
     expect(details.hidden).toBe(false);
     expect([...details.querySelectorAll("dt")].map((term) => term.textContent)).toEqual([
       "App",
       "Address",
-      "Element",
       "Name",
       "Text",
     ]);
     expect(details.textContent).not.toContain("instructions");
     // A URL from another app is text, not a link.
     expect(details.querySelector("a")).toBeNull();
-    expect(details.querySelectorAll("dd")[4]?.textContent).toBe(
+    expect(details.querySelectorAll("dd")[3]?.textContent).toBe(
       "The Team plan costs $24\nper seat.",
     );
   });
 
+  it("keeps one of a label and a text that say the same", () => {
+    const { container } = render(
+      <Message
+        text={[
+          "```element_pick",
+          `app: "Microsoft Edge"`,
+          `element: "article"`,
+          `label: "EYHN @EEEEYHN Telegram's client is good. The widget is native."`,
+          `text: "Telegram's client is good.\\n\\nThe widget is native."`,
+          "```",
+        ].join("\n")}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Telegram's client is good\./ }));
+    expect([...container.querySelectorAll("dt")].map((term) => term.textContent)).toEqual([
+      "App",
+      "Name",
+    ]);
+  });
+
   it("names a dragged area by its size", () => {
     render(<Message text={'```element_pick\napp: "Figma"\narea: "640x480"\n```'} />);
-    expect(screen.getByRole("button", { name: "Figma · Area 640x480" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Area 640 × 480\s*Figma$/ })).toBeTruthy();
   });
 
   it("keeps a fence that does not read as an element as a code block", () => {
