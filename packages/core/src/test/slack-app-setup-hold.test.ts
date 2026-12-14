@@ -110,5 +110,6 @@ describe("a Slack setup's hold on the mailbox", () => {
     now += 60_000;
     await mailbox.deliverDue();
     expect(store.count()).toBe(0);
+    await mailbox.stop();
   }, 20_000);
 });
