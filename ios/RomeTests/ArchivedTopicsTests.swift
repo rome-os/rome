@@ -223,6 +223,18 @@ import Testing
         #expect(TopicHeaderMenu(blank: false, archived: true).items == [.unarchive, .delete])
         #expect(TopicHeaderMenu(blank: false, archived: false).items == [.settings, .pin, .archive, .delete])
         #expect(TopicHeaderMenu(blank: true, archived: false).items.isEmpty)
+        // An app's main chat is never archived or deleted.
+        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.settings, .pin])
+    }
+
+    /// The server marks an app's main chat, whose menus then offer no
+    /// Archive or Delete; an older instance marks nothing.
+    @Test func anAppMainChatIsReadFromItsFlag() throws {
+        let json = #"{"id":"concierge-app-1","name":"Weather","main":false,"appId":"weather","appMain":true}"#
+        let chat = try JSONDecoder().decode(ConciergeChat.self, from: Data(json.utf8))
+        #expect(chat.appMain == true)
+        let topic = try JSONDecoder().decode(ConciergeChat.self, from: Data(#"{"id":"t","name":"T","main":false}"#.utf8))
+        #expect(topic.appMain == nil)
     }
 
     @Test func theRestoreAlertListsTheMovedFollows() {

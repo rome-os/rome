@@ -197,9 +197,13 @@ export interface DesktopTrayChat {
   activityAt: string | null;
 }
 
-/** The Mac app's menu bar icon, which lists this Rome's Concierge chats with their unread counts. */
+/**
+ * The Mac app's menu bar icon, which lists this Rome's Concierge chats with their
+ * unread counts and shows `unreadTotal`, this Rome's own sum, beside it and on the
+ * Dock. An older Mac app takes the chats alone and adds them up itself.
+ */
 export interface DesktopTrayBridge {
-  setChats(chats: DesktopTrayChat[]): Promise<void>;
+  setChats(chats: DesktopTrayChat[], unreadTotal?: number): Promise<void>;
 }
 
 /** The menu bar icon, or null in a browser or a Mac app without it. */

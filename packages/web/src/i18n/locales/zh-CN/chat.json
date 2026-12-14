@@ -186,7 +186,13 @@
       "tasks": "任务",
       "outputs": "产出",
       "needsYouDot": "有任务需要你"
-    }
+    },
+    "chooseApp": "选择应用",
+    "searchApps": "搜索应用…",
+    "noApps": "没有带页面的应用",
+    "noAppMatches": "没有匹配“{{query}}”的应用",
+    "removeApp": "移除 {{name}}",
+    "draftApp": "应用"
   },
   "reply": {
     "action": "回复",
@@ -711,6 +717,7 @@
     "headline": "我们从哪里开始?",
     "mainHeadline": "今天要做点什么?",
     "topicHeadline": "这个话题聊什么?",
+    "appMainHeadline": "和 {{name}} 一起做点什么?",
     "pinnedChats": "置顶对话",
     "romeNews": "Rome 动态",
     "startWithPrompt": "试试这些提示"
@@ -986,8 +993,5 @@
     "decisionsFull": "这个对话最多记 {{max}} 条。删掉一条才能再记。",
     "decisionSource": "“{{source}}” · {{date}}",
     "removeDecision": "删除“{{decision}}”"
-  },
-  "appChat": {
-    "newChat": "与 {{name}} 新建对话"
   }
 }

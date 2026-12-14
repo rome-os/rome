@@ -54,6 +54,8 @@ export interface DeviceHostOptions {
   onStatus?(status: DeviceStatus): void;
   /** Rome Cloud sent a notification over the Gateway connection for this app to show. */
   onNotification?: HostOptions["onNotification"];
+  /** Rome Cloud sent the app icon count, with a notification or alone. */
+  onBadge?: HostOptions["onBadge"];
   /** Every remote request is recorded here before it runs. */
   audit: HostOptions["audit"];
   computerUseHelperPath?: HostOptions["computerUseHelperPath"];
@@ -186,6 +188,7 @@ export class DeviceHost {
       signal,
       audit: this.options.audit,
       onNotification: this.options.onNotification,
+      onBadge: this.options.onBadge,
       credentials: {
         load: async () => ({
           cloudUrl: cloudOrigin,

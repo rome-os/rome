@@ -126,6 +126,13 @@
     "searchPagesGroup": "页面",
     "searchAppsGroup": "应用",
     "searchChatsGroup": "对话",
+    "searchTabsLabel": "只看一类结果",
+    "searchTabAll": "全部",
+    "searchTasksGroup": "任务",
+    "searchAllTasks_one": "查看这个任务",
+    "searchAllTasks_other": "查看全部 {{count}} 个任务",
+    "searchNoTabResults": "这一类没有找到",
+    "searchNoTabResultsDescription": "其他分类有结果，选「全部」查看。",
     "searchCurrent": "当前",
     "searchKindTopic": "话题",
     "searchKindTask": "任务",
@@ -162,7 +169,6 @@
       "previous30Days": "过去 30 天",
       "older": "更早"
     },
-    "newAppChat": "与 {{name}} 新建对话",
     "agentOnlyPrompt": {
       "card": "主动的 Agent 来了",
       "upgrade": "升级",

@@ -18,6 +18,7 @@ const state = rs.hoisted(() => ({
     activityAt?: string;
     pinnedAt?: string | null;
     appId?: string;
+    appMain?: true;
   }>,
   refresh: rs.fn(),
 }));
@@ -27,7 +28,7 @@ rs.mock("@/hooks/use-apps", () => ({
       {
         id: "weather",
         displayName: "Weather",
-        iconUrl: null,
+        iconUrl: "/api/apps/weather/icon.png",
         hasFrontend: true,
         href: "/apps/weather",
       },
@@ -67,13 +68,19 @@ afterEach(() => {
   state.chats = [];
 });
 
-function topic(id: string, days: number, extra: Partial<ChatSession> = {}): ChatSession {
+function topic(
+  id: string,
+  days: number,
+  extra: Partial<ChatSession> & { appMain?: true } = {},
+): ChatSession {
+  const { appMain, ...session } = extra;
   state.chats.push({
     id,
     name: id,
     main: false,
     unread: 0,
     ...(extra.appId ? { appId: extra.appId } : {}),
+    ...(appMain ? { appMain } : {}),
   });
   return {
     id,
@@ -82,7 +89,7 @@ function topic(id: string, days: number, extra: Partial<ChatSession> = {}): Chat
     createdAt: new Date(NOW - 100 * DAY).toISOString(),
     pinnedAt: null,
     archivedAt: null,
-    ...extra,
+    ...session,
   } as ChatSession;
 }
 
@@ -316,37 +323,46 @@ describe("Older topic chats", () => {
 });
 
 describe("App chats", () => {
-  const groups = () =>
-    [...document.querySelectorAll("[data-app-chat-group]")].map((group) => [
-      group.getAttribute("data-app-chat-group"),
-      ids(group),
-    ]);
-
-  it("sit under their app, whatever their age, the group with the latest message first", () => {
+  it("are rows of the one list, by their last message, with their app's icon", () => {
     mount([
       topic("plain", 1),
       topic("rain", 2, { appId: "weather" }),
-      topic("todo", 1, { appId: "notes" }),
+      topic("todo", 3, { appId: "notes" }),
       topic("snow", 30, { appId: "weather" }),
-      topic("old", 20),
     ]);
-    expect(groups()).toEqual([
-      ["notes", ["todo"]],
-      ["weather", ["rain", "snow"]],
-    ]);
-    // Only plain topic chats fold into Older.
+    expect(ids()).toEqual(["plain", "rain", "todo"]);
+    // An app chat a week old folds into Older like any topic chat.
     expect(screen.getByRole("button", { name: "Older · 1" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Weather" })).toBeTruthy();
+    const row = (id: string) =>
+      document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
+    expect(row("rain").querySelector("img[data-topic-app-icon]")?.getAttribute("src")).toBe(
+      "/api/apps/weather/icon.png",
+    );
+    // An app with no icon shows a plain app glyph.
+    expect(row("todo").querySelector("svg[data-topic-app-icon]")).toBeTruthy();
+    expect(row("plain").querySelector("[data-topic-app-icon]")).toBeNull();
+    expect(document.querySelector("[data-app-chat-group]")).toBeNull();
   });
 
-  it("start another chat with the app from the group's plus", () => {
-    mount([topic("rain", 2, { appId: "weather" })]);
-    expect(screen.getByRole("button", { name: "New chat with Weather" })).toBeTruthy();
+  it("keep their app's icon when pinned, with a pin on its corner", () => {
+    const pinnedAt = new Date(NOW).toISOString();
+    mount([topic("rain", 2, { appId: "weather", pinnedAt }), topic("plain", 3, { pinnedAt })]);
+    const row = (id: string) =>
+      document.querySelector(`[data-concierge-topic="${id}"]`) as HTMLElement;
+    expect(row("rain").querySelector("img[data-topic-app-icon]")).toBeTruthy();
+    expect(row("rain").querySelector("[data-topic-pinned]")).toBeTruthy();
+    expect(row("plain").querySelector("[data-topic-pinned]")).toBeTruthy();
   });
 
-  it("keep their group once the app is uninstalled, with no plus to start another", () => {
-    mount([topic("forecast", 2, { appId: "gone" })]);
-    expect(groups()).toEqual([["gone", ["forecast"]]]);
-    expect(screen.queryByRole("button", { name: "New chat with gone" })).toBeNull();
+  it("name an app main chat after its app as it is now, and offer no archive or delete", async () => {
+    mount([topic("concierge-app-1", 1, { appId: "weather", appMain: true, name: "Old name" })]);
+    const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
+    expect(within(row).getByRole("link").textContent).toContain("Weather");
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Actions for Weather" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Settings" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "Pin" })).toBeTruthy();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

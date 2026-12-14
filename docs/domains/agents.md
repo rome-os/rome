@@ -210,6 +210,7 @@ How strong a model a chat runs on, per provider: **fast** is the provider's quic
 
 - A Concierge chat runs the strong model of the default provider.
 - The Concierge picks fast or strong for each task chat it starts and stores it as the task chat's [selection](#model-selection), made by Rome, together with the task's reasoning effort. A selection Rome made follows the default provider at the same strength. A task started with neither runs as any chat does, by its agent's tier at the dashboard's effort.
+- When the guardian names a model for a task, the Concierge passes its exact [selection](#model-selection) instead of a strength. It is stored as the owner's, so the task chat is [pinned](#pinned-chat) to it and does not follow the default provider.
 - In code it is `ModelStrength` and `followingSelection` in [`packages/core/src/agent/domain/model-strength.ts`](../../packages/core/src/agent/domain/model-strength.ts).
 
 ## Model selection

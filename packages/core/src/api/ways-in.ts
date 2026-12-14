@@ -41,6 +41,10 @@ const PUBLIC_API_PATHS = [
   // Share Chat — login-free public read of a frozen chat snapshot. The
   // token in the path is the credential; management stays under /api/chat/*.
   "/api/share/*",
+  // A visitor chat. Its routes admit each request themselves: a signed-in
+  // visitor, not on the team, of a shared app whose chat is on
+  // (api/routes/visitor-chat.ts).
+  "/api/visitor-chat/*",
 ];
 
 /**

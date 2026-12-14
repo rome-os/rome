@@ -488,6 +488,35 @@ describe("ChatSearchDialog", () => {
     });
   });
 
+  it("opens a chat only its name matched as the chat, not on its latest message", async () => {
+    const chat = chatSession("named", "Roadmap review", "work/rome");
+    mockSessionSearch(
+      [chat],
+      [
+        {
+          session: chat,
+          message: {
+            id: "latest",
+            role: "assistant",
+            snippet: "the dates are set",
+            createdAt: "2026-07-14T10:00:00.000Z",
+            matched: "name",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "roadmap");
+    await waitFor(() => expect(screen.getAllByRole("option")[0].textContent).toContain("dates"));
+    await user.click(screen.getAllByRole("option")[0]);
+
+    expect(screen.getByTestId("location").textContent).toBe("/chat/named");
+    expect(screen.getByTestId("location-state").textContent).toBe("null");
+  });
+
   it("opens a notification match as the chat, which has no place in the transcript to land on", async () => {
     const chat = chatSession("noticed", "Random notes", "work/rome");
     mockSessionSearch(
@@ -536,8 +565,8 @@ describe("ChatSearchDialog", () => {
     expect(options).toHaveLength(2);
     expect(options[0].getAttribute("aria-label")).toBe("Roadmap");
     expect(options[1].textContent).toContain("Roadmap review");
-    expect(screen.getByText("Apps")).toBeTruthy();
-    expect(screen.getByText("Chats")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Apps" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Chats" })).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/apps/road-app"));
@@ -676,7 +705,7 @@ describe("ChatSearchDialog", () => {
     const options = await screen.findAllByRole("option");
     expect(options[0].getAttribute("aria-label")).toBe("Browser");
     expect(screen.getByText("Pages")).toBeTruthy();
-    expect(screen.getByText("Chats")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Chats" })).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/desktop"));
@@ -834,6 +863,123 @@ describe("ChatSearchDialog", () => {
     expect(await screen.findByRole("option", { name: "Beta App" })).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe("beta");
     expect(appCalls).toBe(2);
+  });
+
+  it("lists task chats apart from the chats, and a tab shows one kind", async () => {
+    const task = (index: number) =>
+      chatSession(`task-${index}`, `Concierge task ${index}`, "default", {
+        triggerKind: "concierge",
+        activityAt: `2026-07-14T1${index}:00:00.000Z`,
+      });
+    mockSessionSearch(
+      [task(1), task(2), task(3), task(4), task(5)],
+      [
+        {
+          // Only its words match, so it is listed after the title matches.
+          session: chatSession("topic", "Speed", "default", { agentName: "core:concierge" }),
+          message: {
+            id: "m-1",
+            role: "assistant",
+            snippet: "The concierge reads the whole history",
+            createdAt: "2026-07-14T09:00:00.000Z",
+            matched: "line",
+          },
+        },
+      ],
+      [installedApp("concierge-notes", "Concierge Notes")],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    const input = await screen.findByRole("combobox", { name: "Search pages, apps, and chats" });
+    await user.type(input, "concierge");
+
+    const tabs = await screen.findByRole("radiogroup", { name: "Show results of one kind" });
+    await waitFor(() =>
+      expect(within(tabs).getByRole("radio", { name: "All 7" }).getAttribute("aria-checked")).toBe(
+        "true",
+      ),
+    );
+    const chats = screen.getByRole("group", { name: "Chats" });
+    expect(within(chats).getByRole("option").textContent).toContain("Speed");
+    // All shows the latest few tasks, after the chats, and a way to the rest.
+    const tasks = screen.getByRole("group", { name: "Tasks" });
+    expect(
+      within(tasks)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      expect.stringContaining("Concierge task 5"),
+      expect.stringContaining("Concierge task 4"),
+      expect.stringContaining("Concierge task 3"),
+      "See all 5 tasks",
+    ]);
+
+    await user.click(within(tasks).getByRole("option", { name: "See all 5 tasks" }));
+    expect(within(tabs).getByRole("radio", { name: "Tasks 5" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(
+      within(screen.getByRole("group", { name: "Tasks" })).getAllByRole("option"),
+    ).toHaveLength(5);
+    expect(screen.queryByRole("group", { name: "Chats" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Apps" })).toBeNull();
+
+    await user.click(within(tabs).getByRole("radio", { name: "Apps 1" }));
+    expect(screen.getByRole("option", { name: "Concierge Notes" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Tasks" })).toBeNull();
+    // A mouse pick hands the keys back to the field.
+    expect(document.activeElement).toBe(input);
+
+    // The tab stays as the query changes, and says when only others have results.
+    await user.clear(input);
+    await user.type(input, "concierge task");
+    expect(await screen.findByText("Nothing of this kind found")).toBeTruthy();
+
+    // A new opening starts on All.
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Open search" }));
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "concierge",
+    );
+    const reopened = await screen.findByRole("radiogroup", { name: "Show results of one kind" });
+    expect(within(reopened).getByRole("radio", { name: /^All/ }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  it("shows the latest message the server gives a chat only its title matched", async () => {
+    const ferry = chatSession("ferry", "Ferry plans", "default");
+    mockSessionSearch(
+      [ferry],
+      [
+        {
+          session: ferry,
+          message: {
+            id: "m-9",
+            role: "assistant",
+            snippet: "Booked the 9am crossing",
+            createdAt: "2026-07-14T09:00:00.000Z",
+            matched: "name",
+          },
+        },
+      ],
+    );
+    const user = userEvent.setup();
+    renderSearch("/chat", true);
+
+    await user.type(
+      await screen.findByRole("combobox", { name: "Search pages, apps, and chats" }),
+      "ferry",
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /Ferry plans/ }).textContent).toContain(
+        "Booked the 9am crossing",
+      ),
+    );
+    expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
   it("retries a failed request without clearing the query", async () => {

@@ -36,7 +36,7 @@ const ANTHROPIC_5_MINUTE_CACHE_WRITE_MULTIPLIER = 1.25;
 const ANTHROPIC_1_HOUR_CACHE_WRITE_MULTIPLIER = 2;
 const ANTHROPIC_CACHE_READ_MULTIPLIER = 0.1;
 const OPENAI_CACHE_READ_MULTIPLIER = 0.1;
-const GPT_6_1_SOL_CACHE_READ_MULTIPLIER = 0.05;
+const DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER = 0.05;
 const OPENAI_CACHE_WRITE_MULTIPLIER = 1.25;
 const OPENAI_LONG_CONTEXT_THRESHOLD_TOKENS = 272_000;
 const OPENAI_LONG_CONTEXT_INPUT_MULTIPLIER = 2;
@@ -67,7 +67,8 @@ function getAnthropicCacheWriteMultiplier(rawUsage?: Record<string, unknown>): n
 // 1.25x the input rate, with the whole request billed at long-context
 // multipliers once the prompt passes 272K input tokens. GPT-5.6 and GPT-6
 // publish the same rules, so one helper serves both generations. GPT-6.1 Sol
-// halves the cache-read rate to 0.05x, so the multiplier is a parameter.
+// and GPT-6.3 Astra halve the cache-read rate to 0.05x, so the multiplier is
+// a parameter.
 function openAiLongContextRates(
   inputUsdPerMillion: number,
   outputUsdPerMillion: number,
@@ -187,6 +188,12 @@ const PRICING_RULES: PricingRule[] = [
   // previously recorded rows.
   {
     provider: "openai",
+    matchesModel: (model) => matchesModelAlias(model, "gpt-6.3-astra"),
+    resolveRates: (rawUsage) =>
+      openAiLongContextRates(8, 40, rawUsage, DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER),
+  },
+  {
+    provider: "openai",
     matchesModel: (model) => matchesModelAlias(model, "gpt-6-astra"),
     resolveRates: (rawUsage) => openAiLongContextRates(10, 50, rawUsage),
   },
@@ -194,7 +201,7 @@ const PRICING_RULES: PricingRule[] = [
     provider: "openai",
     matchesModel: (model) => matchesModelAlias(model, "gpt-6.1-sol"),
     resolveRates: (rawUsage) =>
-      openAiLongContextRates(2, 10, rawUsage, GPT_6_1_SOL_CACHE_READ_MULTIPLIER),
+      openAiLongContextRates(2, 10, rawUsage, DISCOUNTED_OPENAI_CACHE_READ_MULTIPLIER),
   },
   {
     provider: "openai",

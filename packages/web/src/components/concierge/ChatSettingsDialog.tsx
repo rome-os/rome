@@ -74,6 +74,8 @@ interface ChatSettingsDialogProps {
   chatId: string;
   /** The main chat, whose name stays "Main chat". */
   main?: boolean;
+  /** An app main chat's app, whose name it keeps (docs/domains/chats.md#app-main-chat). */
+  appName?: string;
   onClose: () => void;
 }
 
@@ -82,7 +84,8 @@ interface ChatSettingsDialogProps {
  * its working folders, the places its tasks can work in
  * (docs/domains/chats.md#working-folder), and its instructions, the owner's
  * notes and the decisions the Concierge recorded
- * (docs/domains/chats.md#chat-instructions). The main chat keeps its name.
+ * (docs/domains/chats.md#chat-instructions). The main chat keeps its name,
+ * and an app main chat its app's.
  * The Concierge's `topic_update` changes the same settings. Changes wait
  * until Save, which sends only what the owner changed: a changed list or
  * notes go whole, with what the dialog read, so a change made meanwhile is
@@ -94,8 +97,11 @@ export function ChatSettingsDialog({
   open,
   chatId,
   main = false,
+  appName,
   onClose,
 }: ChatSettingsDialogProps) {
+  const keptName = main ? undefined : appName;
+  const keepsName = main || keptName !== undefined;
   const { t, i18n } = useTranslation("chat");
   const errorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -154,8 +160,8 @@ export function ChatSettingsDialog({
   // focus once they do: a topic chat's name, the main chat's notes.
   useEffect(() => {
     if (!open || !loaded) return;
-    (main ? notesRef : nameRef).current?.focus();
-  }, [open, loaded, main]);
+    (keepsName ? notesRef : nameRef).current?.focus();
+  }, [open, loaded, keepsName]);
 
   const projectLabel = (path: string) => {
     const project = locations.query.data?.projects.projects.find(
@@ -206,7 +212,7 @@ export function ChatSettingsDialog({
 
   const save = async () => {
     const trimmed = name.trim();
-    if (!main && !trimmed) {
+    if (!keepsName && !trimmed) {
       setError(t("chatSettings.nameRequired"));
       return;
     }
@@ -215,7 +221,7 @@ export function ChatSettingsDialog({
     const nextFolders = folders.map(inputOf);
     const nextNotes = notes.trim();
     const update: ConciergeChatSettingsUpdate = {
-      ...(!main && trimmed !== read.name ? { name: trimmed } : {}),
+      ...(!keepsName && trimmed !== read.name ? { name: trimmed } : {}),
       ...(JSON.stringify(nextFolders) !== JSON.stringify(read.folders)
         ? { workingFolders: nextFolders, expectedWorkingFolders: read.folders }
         : {}),
@@ -266,7 +272,7 @@ export function ChatSettingsDialog({
       open={open}
       onClose={onClose}
       size="md"
-      initialFocusRef={main ? notesRef : nameRef}
+      initialFocusRef={keepsName ? notesRef : nameRef}
       aria-describedby={error ? errorId : undefined}
     >
       <form
@@ -284,12 +290,12 @@ export function ChatSettingsDialog({
         <DialogBody className="flex flex-col gap-5">
           <Field>
             <FieldLabel htmlFor={`${errorId}-name`}>{t("chatSettings.name")}</FieldLabel>
-            {/* The main chat keeps its name, shown greyed out. */}
+            {/* The main chat and an app main chat keep their names, shown greyed out. */}
             <Input
               ref={nameRef}
               id={`${errorId}-name`}
-              value={main ? t("recentChats.mainChat", { ns: "common" }) : name}
-              disabled={!loaded || main}
+              value={main ? t("recentChats.mainChat", { ns: "common" }) : (keptName ?? name)}
+              disabled={!loaded || keepsName}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>

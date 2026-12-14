@@ -186,6 +186,24 @@ final class FakeBackend: RomeBackend {
         return chat
     }
 
+    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
+        guard let appId else { return try await startTopicChat(workingFolders: workingFolders) }
+        calls.append("start with \(appId)")
+        if startFails { throw APIError.network }
+        let chat = ConciergeChat(id: "topic-\(topicChats.count + 1)", name: "", main: false, unread: 0, appId: appId)
+        topicChats.append(chat)
+        return chat
+    }
+
+    /// An app's main chat: the one there is, else a new one named after the app.
+    func openAppMainChat(appId: String) async throws -> ConciergeChat {
+        calls.append("open app main \(appId)")
+        if let chat = topicChats.first(where: { $0.appMain == true && $0.appId == appId }) { return chat }
+        let chat = ConciergeChat(id: "app-main-\(appId)", name: appId, main: false, unread: 0, appId: appId, appMain: true)
+        topicChats.append(chat)
+        return chat
+    }
+
     /// Each topic chat's settings, as the server has them.
     var chatSettingsById: [String: ChatSettings] = [:]
     /// The next settings save answers this, as a refusal.

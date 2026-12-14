@@ -15,6 +15,7 @@ import type { AgentPlan } from "@rome/api-types/trace-segments";
 import { CHAT_DECISIONS_MAX, CONCIERGE_REACTIONS } from "@rome/api-types/concierge";
 import { CONCIERGE_TASK_STATUSES } from "@rome/api-types/concierge-task-status";
 import { taskLink } from "@rome/api-types/task-link";
+import { MODEL_CATALOG, isModelSelectionId, type ModelSelectionId } from "@rome/api-types/models";
 import { finiteOrNull, type TaskStatusView } from "./tasks.js";
 import type { SaidMessage } from "../chats/message.js";
 import {
@@ -41,6 +42,7 @@ import { DEFAULT_WEBCHAT_PROJECT_NAME } from "../webchat/constants.js";
 import {
   CONCIERGE_ACCOUNT,
   type ConciergeService,
+  isAppMainChat,
   isConciergeAgent,
   isConciergeChat,
   isMainConciergeChat,
@@ -205,6 +207,13 @@ function optionalEnum<const T extends string>(
   }
   return value as T;
 }
+
+/** What `chat_start` takes as `model`: a strength, or an exact model from the directory. */
+const TASK_MODELS: readonly ("fast" | "strong" | ModelSelectionId)[] = [
+  "fast",
+  "strong",
+  ...MODEL_CATALOG.map((entry) => entry.id),
+];
 
 /** A chat whose latest turn ended in an error, such as on a model it could not use, is failed. */
 function statusOf(
@@ -627,7 +636,11 @@ export async function buildConciergeTools(
       chats.filter(isConciergeChat).map(async (chat) => ({
         chatId: chat.id,
         title: chat.name,
-        kind: service.isMainChat(chat) ? "main chat" : "topic chat",
+        kind: service.isMainChat(chat)
+          ? "main chat"
+          : isAppMainChat(chat)
+            ? "app main chat"
+            : "topic chat",
         owner: await nameOf(ownerOf(chat)),
       })),
     );
@@ -1407,9 +1420,10 @@ export async function buildConciergeTools(
           agent: { type: "string", description: 'Agent id. Defaults to "main".' },
           model: {
             type: "string",
-            enum: ["fast", "strong"],
+            enum: TASK_MODELS,
             description:
-              "How strong a model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code. Defaults to strong.",
+              "The model the task runs on. fast for a lookup, fetching and summarizing, or a reminder; strong for research, analysis, a plan or code; both follow the default provider. Defaults to strong. " +
+              "An exact model ID, such as anthropic/claude-sonnet-5-5, only when the guardian names the model: the task stays on it.",
           },
           effort: {
             type: "string",
@@ -1510,13 +1524,19 @@ export async function buildConciergeTools(
               );
             }
             // The task chat is the owner's, private to them as their Concierge is.
-            const strength = optionalEnum(args, "model", ["fast", "strong"] as const);
+            const requestedModel = optionalEnum(args, "model", TASK_MODELS);
             const effort = optionalEnum(args, "effort", ["low", "high"] as const);
             // Left out, the task runs as a task chat always has: on its agent's
-            // tier, at the dashboard's effort.
-            const model = strength
-              ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
-              : undefined;
+            // tier, at the dashboard's effort. A strength is Rome's choice and
+            // follows the default; an exact model is the guardian's and stays.
+            const exactModel = isModelSelectionId(requestedModel) ? requestedModel : undefined;
+            const strength =
+              requestedModel === "fast" || requestedModel === "strong" ? requestedModel : undefined;
+            const model =
+              exactModel ??
+              (strength
+                ? ((await service.taskModel(conciergeChatId, strength)) ?? undefined)
+                : undefined);
             // The chat exists before its first turn runs, so a start that fails
             // is a task chat whose first turn failed: its owner opens it to read
             // what went wrong, and writes in it to try again.
@@ -1536,6 +1556,7 @@ export async function buildConciergeTools(
                 projectPath: deviceFolder ? undefined : projectPath,
                 ...(deviceFolder ? { deviceFolder } : {}),
                 ...(model ? { model } : {}),
+                ...(exactModel ? { modelBy: "owner" as const } : {}),
                 ...(effort ? { reasoningEffort: effort } : {}),
               },
               await starterHere(actor),
@@ -1825,9 +1846,11 @@ export async function buildConciergeTools(
                 ? "task chat"
                 : isMainConciergeChat(chat)
                   ? "main chat"
-                  : isConciergeChat(chat)
-                    ? "topic chat"
-                    : "dashboard chat",
+                  : isAppMainChat(chat)
+                    ? "app main chat"
+                    : isConciergeChat(chat)
+                      ? "topic chat"
+                      : "dashboard chat",
             status: statusOf(running, await findListEntry(chatId)),
             ...(plan ? { plan: planForRead(plan) } : {}),
             ...(taskStatus
@@ -2091,7 +2114,7 @@ export async function buildConciergeTools(
                     .map((chat) => ({
                       chatId: chat.id,
                       title: chat.name,
-                      kind: chat.main ? "main chat" : "topic chat",
+                      kind: chat.main ? "main chat" : chat.appMain ? "app main chat" : "topic chat",
                     }));
           return [...conciergeChats, ...taskChats];
         }),

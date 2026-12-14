@@ -5,7 +5,7 @@ import { createLogger } from "./logger";
 import { isQuitting, requestStopAndQuit } from "./lifecycle";
 import type { DesktopLocale, DesktopLocaleSource } from "./locale";
 import { chatPathFor } from "./notifications";
-import { trayChatGroups, totalUnread, type TrayChat, unreadLabel } from "./tray-chats";
+import { trayChatGroups, type TrayChat, unreadLabel } from "./tray-chats";
 import { trayMessages } from "./tray-i18n";
 
 const log = createLogger("tray");
@@ -113,11 +113,13 @@ export interface SetupTrayOptions {
   openChat: (path: string) => Promise<void>;
   /** The open Rome's chats as its dashboard last reported them, or null when there are none to list. */
   chats: () => readonly TrayChat[] | null;
+  /** The open Rome's unread count, as it last said it, or null before it says one. */
+  count: () => number | null;
   locale?: DesktopLocaleSource;
 }
 
 export interface TrayHandle {
-  /** Reads the chats and the locale again. Safe while the menu is open: it applies when the menu closes. */
+  /** Reads the chats, the count and the locale again. Safe while the menu is open: it applies when the menu closes. */
   refresh(): void;
 }
 
@@ -127,7 +129,7 @@ export interface TrayHandle {
  * icon.
  */
 export function setupTray(options: SetupTrayOptions): TrayHandle {
-  const { showMainWindow, openChat, chats } = options;
+  const { showMainWindow, openChat, chats, count } = options;
 
   tray = new Tray(resolveTrayIcon());
   tray.setToolTip("Rome");
@@ -146,7 +148,8 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
       return;
     }
     const listed = chats();
-    const total = unreadLabel(listed ? totalUnread(listed) : 0);
+    // The Rome counts; the app only shows its number.
+    const total = unreadLabel(count() ?? 0);
     tray.setTitle(total ?? "", { fontType: "monospacedDigit" });
     // macOS draws it only while Rome may show notifications.
     app.dock?.setBadge(total ?? "");
