@@ -1,4 +1,4 @@
-import { type AppDbContext, SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
+import { type RomeAppContext, SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
 
 import {
   ComposioClient,
@@ -286,10 +286,12 @@ export function githubViaRomeHint(): string {
  * "log in to Composio first" message instead of throwing on a missing
  * credential.
  */
-export async function loadConnectorClient(db: AppDbContext): Promise<ComposioClient | null> {
+export async function loadConnectorClient(
+  ctx: Pick<RomeAppContext, "db" | "repositories">,
+): Promise<ComposioClient | null> {
   const apiKey = await readSessionApiKey();
   if (!apiKey) return null;
-  const project = await pinnedProjectFor(db, apiKey);
+  const project = await pinnedProjectFor(ctx, apiKey);
   // An unpinned user key would act in whatever project Composio picks by
   // default: another mailbox, another account. Refuse until the pin is known.
   if (apiKey.startsWith("uak_") && !project) throw new ComposioProjectUnconfirmedError();

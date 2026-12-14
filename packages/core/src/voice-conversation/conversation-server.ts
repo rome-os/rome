@@ -75,7 +75,7 @@ export interface VoiceConversationDeps {
   isRunning?: (chatId: string) => boolean;
   usage?: TranscriptionUsageSink | null;
   /**
-   * Opens a judge for one conversation, of what words said over Rome's reply
+   * Opens a judge for one conversation, of what words said while Rome answers
    * mean. Without one, a few words stop the reply.
    */
   judges?: () => OverSpeechJudge;
