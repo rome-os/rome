@@ -683,18 +683,6 @@
     "zhCN": "你在 Shopify 上授权访问，随时可以在这里断开。",
     "zhTW": "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。"
   },
-  "settings:connections.cards.telegram.session.privacyNote": {
-    "zhCN": "已加密，只存储在你的实例上，可在 Telegram 的活动会话中看到。随时可断开。",
-    "zhTW": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
-  },
-  "settings:connections.composioServices.disconnectConfirm": {
-    "zhCN": "断开 {{name}}？断开后，Rome 无法访问它，直到你重新连接。",
-    "zhTW": "中斷與 {{name}} 的連線？中斷後，Rome 將無法存取它，直到你重新連線。"
-  },
-  "settings:connections.composioServices.disconnected": {
-    "zhCN": "已断开 {{name}}。",
-    "zhTW": "已中斷與 {{name}} 的連線。"
-  },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
     "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"

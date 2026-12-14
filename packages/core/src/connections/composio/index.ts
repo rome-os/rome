@@ -6,7 +6,10 @@
 // Composio user and alias (`managed-accounts.ts`).
 
 import { SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
-import { composioServices } from "@rome/api-types/connection-kind-entries";
+import {
+  type ComposioServiceSource,
+  composioServices,
+} from "@rome/api-types/connection-kind-entries";
 import {
   type AccountRow,
   type ConnectOutcome,
@@ -18,21 +21,9 @@ import {
   toManagedAccounts,
 } from "./managed-accounts.js";
 
-export interface ComposioService {
-  /** Composio's name for the service, such as `notion`. */
-  toolkit: string;
-  name: string;
-  /** The service's mark, as `glyph:<id>` names it to `serviceIconUrls`. */
-  glyph: string;
-  /** Whether Rome connects a new account of it through Composio. */
-  offered: boolean;
-}
+export type ComposioService = ComposioServiceSource;
 
-/** Services Rome connects itself, so it never offers them through Composio
- *  and the guardian sees each service once. An account of one Composio still
- *  holds, such as Gmail from before Rome connected it, or one the agent made
- *  through the Connector app, is still listed, so the guardian can
- *  disconnect it. */
+/** Rome's Composio services, from the toolkits the Connector app supports. */
 export const COMPOSIO_SERVICES: readonly ComposioService[] = composioServices(SUPPORTED_CONNECTORS);
 
 const ID_PREFIX = "composio:";
