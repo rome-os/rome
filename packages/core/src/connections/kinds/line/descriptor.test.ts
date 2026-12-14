@@ -1,0 +1,129 @@
+import { describe, expect, it } from "@rstest/core";
+import type { SetupContext, SetupInteraction } from "../../setup/types.js";
+import { LineApi, LineApiError, type LineCredentials } from "./api.js";
+import { createLineDescriptor, directChatOf, makeLineSetup } from "./descriptor.js";
+
+const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
+
+class FakeApi extends LineApi {
+  endpoint: string | null = null;
+  constructor(private readonly credentials_: LineCredentials) {
+    super(credentials_);
+  }
+  override async botInfo() {
+    if (this.credentials_.channelSecret !== "right") {
+      throw new LineApiError(400, "/oauth2/v3/token", '{"error":"invalid_client"}');
+    }
+    return BOT;
+  }
+  override async setWebhookEndpoint(endpoint: string) {
+    this.endpoint = endpoint;
+  }
+  /** When set, reading the webhook waits until the setup is cancelled. */
+  hangs = false;
+  override async webhookEndpoint(signal?: AbortSignal) {
+    if (this.hangs) {
+      await new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      );
+    }
+    return this.endpoint ? { endpoint: this.endpoint, active: false } : null;
+  }
+}
+
+function run(
+  answers: Record<string, string>[],
+  depositUrl: string | null = "https://relay.test/h/a.b",
+  options: { hangs?: boolean } = {},
+) {
+  const cancel = new AbortController();
+  const apis: FakeApi[] = [];
+  const errors: (string | undefined)[] = [];
+  const interact = {
+    async prompt(form: { error?: string }) {
+      errors.push(form.error);
+      const next = answers.shift();
+      if (!next) throw new Error("no more answers");
+      return next;
+    },
+  } as unknown as SetupInteraction;
+  const ctx = {
+    signal: cancel.signal,
+    step: (_label: string, fn: (signal: AbortSignal) => Promise<unknown>) => fn(cancel.signal),
+  } as unknown as SetupContext;
+  const setup = makeLineSetup({
+    depositUrl: async () => depositUrl,
+    apiOf: (credentials) => {
+      const api = new FakeApi(credentials);
+      api.hangs = options.hangs === true;
+      apis.push(api);
+      return api;
+    },
+  });
+  return { result: setup(interact, ctx), apis, errors, cancel: () => cancel.abort() };
+}
+
+describe("LINE setup", () => {
+  it("asks again when LINE refuses the id and secret, then points the webhook at the mailbox", async () => {
+    const { result, apis, errors } = run([
+      { channelId: "123", channelSecret: "wrong" },
+      { channelId: " 123 ", channelSecret: "right" },
+    ]);
+    const grant = await result;
+    expect(errors).toEqual([undefined, "LINE didn't accept this Channel ID and secret."]);
+    expect(apis[1]?.endpoint).toBe("https://relay.test/h/a.b/line");
+    expect(grant.credential.material).toEqual({
+      channelId: "123",
+      channelSecret: "right",
+      botUserId: "Ubot",
+    });
+    expect(grant.profile).toEqual({ botUserId: "Ubot", basicId: "@rome", displayName: "Rome" });
+  });
+
+  it("says which steps are left once connected", async () => {
+    const { result } = run([{ channelId: "123", channelSecret: "right" }]);
+    const { summary } = await result;
+    expect(summary?.steps).toEqual([
+      { text: "Use webhook is on", done: false },
+      { text: "Auto-reply and greeting messages are off" },
+      { text: "Joining group chats is allowed" },
+    ]);
+    expect(summary?.links?.[0]?.url).toBe(
+      "https://manager.line.biz/account/%40rome/setting/response",
+    );
+  });
+
+  it("stops checking the account at once when the setup is cancelled", async () => {
+    const { result, cancel } = run([{ channelId: "123", channelSecret: "right" }], undefined, {
+      hangs: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    cancel();
+    await expect(result).rejects.toBeDefined();
+  });
+
+  it("refuses to start while the instance has no public mailbox", async () => {
+    await expect(run([], null).result).rejects.toThrow("can't receive LINE messages yet");
+  });
+});
+
+describe("directChatOf", () => {
+  const user = `U${"0123456789abcdef".repeat(2)}`;
+
+  it("takes a LINE user's id as the one-to-one chat with them", () => {
+    expect(directChatOf(` ${user} `)).toBe(user);
+  });
+
+  it("refuses a group's or room's id, and anything else", () => {
+    expect(directChatOf(`C${"0123456789abcdef".repeat(2)}`)).toBeNull();
+    expect(directChatOf(`R${"0123456789abcdef".repeat(2)}`)).toBeNull();
+    expect(directChatOf("Uabc")).toBeNull();
+    expect(directChatOf("")).toBeNull();
+  });
+});
+
+describe("the LINE kind", () => {
+  it("holds one account per Rome, so it offers no other account", () => {
+    expect(createLineDescriptor({ depositUrl: async () => null }).severalAccounts).toBeFalsy();
+  });
+});
