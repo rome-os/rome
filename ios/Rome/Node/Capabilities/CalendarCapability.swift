@@ -20,7 +20,7 @@ struct CalendarCapability: NodeCapability {
     var title: LocalizedStringResource { "Calendar" }
     let symbol = "calendar"
     var cardIcon: String? { "calendar" }
-    var summary: LocalizedStringResource { "Your Rome reads your calendars, and adds or changes events when you ask." }
+    var summary: LocalizedStringResource { "Your Rome reads your calendars, and adds, changes or deletes events when you ask." }
     var examples: [CapabilityExample] {
         [
             CapabilityExample(
@@ -80,6 +80,7 @@ struct CalendarCapability: NodeCapability {
         case "calendar.calendars": return String(localized: "Calendars")
         case "calendar.create_event": return String(localized: "Added an event")
         case "calendar.update_event": return String(localized: "Changed an event")
+        case "calendar.delete_event": return String(localized: "Deleted an event")
         default: return nil
         }
     }

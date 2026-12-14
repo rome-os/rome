@@ -854,10 +854,12 @@ also writes, and its write operations are reported with access `write`:
   window (each occurrence of a repeating one on its own, with its `id` and
   `occurrence`), busy spans merged with the free time between them, and the
   calendars with whether each is writable.
-- `calendar.create_event`, `calendar.update_event` — writes, which an agent
-  runs only when the guardian asked for the change. There is no delete. A
-  write answers with the event as saved, and the phone then syncs the change to
-  the Rome open on it. Calendar asks iOS for full access to calendars.
+- `calendar.create_event`, `calendar.update_event`, `calendar.delete_event` —
+  writes, which an agent runs only when the guardian asked for the change. An
+  edit or delete of a repeating event names its `occurrence`, and `future: true`
+  takes in the later ones too. A write answers with the event as saved, or as it
+  was before the delete, and the phone then syncs the change to the Rome open on
+  it. Calendar asks iOS for full access to calendars.
 
 ```sh
 rome-node device run <iphone> health.stats --args '{"types":["stepCount","sleep","restingHeartRate","workouts"]}'

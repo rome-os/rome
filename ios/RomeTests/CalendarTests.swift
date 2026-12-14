@@ -9,6 +9,7 @@ final class FakeCalendar: CalendarReading, @unchecked Sendable {
     var events: [CalendarEventItem] = []
     var created: [EventDraft] = []
     var updated: [(id: String, occurrence: Date?, changes: EventChanges)] = []
+    var deleted: [(id: String, occurrence: Date?, future: Bool)] = []
     /// Each window a sync asked for.
     var reads: [DateInterval] = []
 
@@ -42,6 +43,16 @@ final class FakeCalendar: CalendarReading, @unchecked Sendable {
         return event
     }
 
+    func deleteEvent(id: String, occurrence: Date?, future: Bool) async throws -> CalendarEventItem {
+        guard let event = lock.withLock({ events.first { $0.id == id } }) else { throw CalendarFailure.notFound(id) }
+        // As LiveCalendar: a repeating event needs the occurrence.
+        if occurrence == nil, event.occurrence != nil { throw CalendarFailure.needsOccurrence(id) }
+        lock.withLock {
+            deleted.append((id, occurrence, future))
+            events.removeAll { $0.id == id }
+        }
+        return event
+    }
 }
 
 enum CalendarFixtures {
@@ -194,6 +205,43 @@ enum CalendarFixtures {
         #expect(message.contains("occurrence"))
     }
 
+    @Test func deleteEventNeedsAnIdAndAnswersWhatItDeleted() async throws {
+        let fake = FakeCalendar()
+        fake.events = [CalendarFixtures.event("a", 9, 10, title: "Dentist")]
+        let actions = CalendarFixtures.actions(fake)
+        let none = await actions.run("calendar.delete_event", args: .object([:]))
+        #expect(none == .failed(code: "invalid_args", message: "id is required."))
+        let extra = await actions.run("calendar.delete_event", args: .object(["id": .string("a"), "title": .string("Dentist")]))
+        #expect(extra == .failed(code: "invalid_args", message: "Unknown argument \"title\". Allowed: id, occurrence, future."))
+        let answer = try result(await actions.run("calendar.delete_event", args: .object(["id": .string("a")])))
+        #expect(answer["event"]?["title"]?.string == "Dentist")
+        #expect(answer["event"]?["start"]?.string == "2026-11-18T09:00:00+08:00")
+        #expect(fake.deleted.map(\.id) == ["a"])
+        #expect(fake.events.isEmpty)
+        let gone = await actions.run("calendar.delete_event", args: .object(["id": .string("a")]))
+        guard case .failed(let code, _) = gone else { throw Failure(gone) }
+        #expect(code == "not_found")
+    }
+
+    @Test func aRepeatingEventIsDeletedOnlyByItsOccurrence() async throws {
+        let fake = FakeCalendar()
+        var standup = CalendarFixtures.event("s", 9, 10)
+        standup.occurrence = CalendarFixtures.tomorrow(9)
+        fake.events = [standup]
+        let actions = CalendarFixtures.actions(fake)
+        let bare = await actions.run("calendar.delete_event", args: .object(["id": .string("s")]))
+        guard case .failed(let code, let message) = bare else { throw Failure(bare) }
+        #expect(code == "invalid_args")
+        #expect(message.contains("occurrence"))
+        #expect(fake.deleted.isEmpty)
+        _ = try result(await actions.run("calendar.delete_event", args: .object([
+            "id": .string("s"), "occurrence": .string("2026-11-18T09:00:00+08:00"), "future": .bool(true),
+        ])))
+        let call = try #require(fake.deleted.first)
+        #expect(call.occurrence == CalendarFixtures.tomorrow(9))
+        #expect(call.future)
+    }
+
     @Test func aRefusalSaysWhereToAllowIt() async throws {
         let fake = FakeCalendar()
         fake.accessState = .denied
@@ -209,8 +257,7 @@ enum CalendarFixtures {
         let capability = CalendarCapability(actions: CalendarFixtures.actions(FakeCalendar()), live: NodeFlag(true))
         let operations = capability.actions.map(\.reportedOperation)
         let writes = operations.filter { $0.access == "write" }.map(\.name)
-        #expect(writes == CalendarActions.writes)
-        #expect(!writes.contains { $0.contains("delete") })
+        #expect(writes == ["calendar.create_event", "calendar.update_event", "calendar.delete_event"])
         for name in CalendarActions.writes {
             #expect(capability.actions.first { $0.name == name }?.usage.contains("only when the user asked for this change") == true)
         }
@@ -516,7 +563,7 @@ enum CalendarFixtures {
             CalendarCapability(actions: CalendarFixtures.actions(FakeCalendar()), live: NodeFlag(true)),
         ])
         let connection = try #require(await registry.connections().first)
-        #expect(connection.summary == "Your Rome reads your calendars, and adds or changes events when you ask.")
+        #expect(connection.summary == "Your Rome reads your calendars, and adds, changes or deletes events when you ask.")
         #expect(connection.labels?["en"]?.title == "Calendar")
         let chinese = try #require(connection.labels?["zh-CN"])
         #expect(chinese.title == "日历")
