@@ -338,7 +338,7 @@ final class DraftStore {
             .sorted { modified($0) < modified($1) }
         // Comments past the most a message takes go to a slot of their own
         // even with nothing to merge, so the composer never drops them.
-        guard !slots.isEmpty || (own?.comments.count ?? 0) > CommentDraft.maxComments else { return own }
+        guard !slots.isEmpty || !CommentDraft.fitting(own?.comments ?? []).rest.isEmpty else { return own }
         var drafts = own.map { [$0] } ?? []
         for slot in slots {
             defer { try? FileManager.default.removeItem(at: slot) }
@@ -356,14 +356,14 @@ final class DraftStore {
             removeIfEmpty(folder)
             return nil
         }
-        let comments = all.comments
-        let draft = Draft(text: all.text, photos: Array(photos.prefix(photoLimit)), reply: reply(of: drafts), comments: Array(comments.prefix(CommentDraft.maxComments)))
+        let comments = CommentDraft.fitting(all.comments)
+        let draft = Draft(text: all.text, photos: Array(photos.prefix(photoLimit)), reply: reply(of: drafts), comments: comments.taken)
         write(live, text: draft.text, photos: draft.photos, root: root, reply: draft.reply, comments: draft.comments)
         // Photos past four, and comments past the most a message takes, wait
         // in their own slot for the next draft.
-        if photos.count > photoLimit || comments.count > CommentDraft.maxComments {
+        if photos.count > photoLimit || !comments.rest.isEmpty {
             let kept = folder.appending(path: "sending-kept-\(UUID().uuidString)", directoryHint: .isDirectory)
-            write(kept, text: "", photos: Array(photos.dropFirst(photoLimit)), root: root, comments: Array(comments.dropFirst(CommentDraft.maxComments)))
+            write(kept, text: "", photos: Array(photos.dropFirst(photoLimit)), root: root, comments: comments.rest)
         }
         return draft
     }
@@ -500,6 +500,9 @@ private struct ComposerDraft: ViewModifier {
     let prefill: Binding<String?>
     /// The prompt went in: the composer takes focus.
     let onPrefill: () -> Void
+    /// Comments to add as chips, then cleared, as `prefill` is: Ask Rome on
+    /// text selected in an app hands them to the app's app main chat.
+    let commentPrefill: Binding<[CommentDraft]?>
     /// Saving waits until the restore ran, so it never writes over the draft
     /// with an empty composer.
     @State private var restored = false
@@ -524,9 +527,11 @@ private struct ComposerDraft: ViewModifier {
                 }
                 restored = true
                 applyPrefill()
+                applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
             .onChange(of: prefill.wrappedValue) { applyPrefill() }
+            .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }
             .onChange(of: text) { save() }
             .onChange(of: attachments.images.map(\.id)) { save() }
             // Picking or dropping a reply changes what the draft is for.
@@ -545,6 +550,14 @@ private struct ComposerDraft: ViewModifier {
         onPrefill()
     }
 
+    /// Needs the chat's transcript, which holds the chips: without one, the
+    /// comments wait.
+    private func applyCommentPrefill() {
+        guard restored, let transcript, let comments = commentPrefill.wrappedValue, !comments.isEmpty else { return }
+        commentPrefill.wrappedValue = nil
+        for comment in comments { transcript.saveComment(comment) }
+    }
+
     private func save() {
         guard restored else { return }
         store.save(chat: chat, text: text, photos: attachments.images, reply: transcript?.quote, comments: transcript?.comments ?? [])
@@ -553,8 +566,8 @@ private struct ComposerDraft: ViewModifier {
 
 extension View {
     /// Keeps the composer's text and photos as the chat's draft, and puts a
-    /// `prefill` prompt after it.
-    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
-        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill))
+    /// `prefill` prompt after it and `commentPrefill` comments beside it.
+    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
+        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, commentPrefill: commentPrefill))
     }
 }
