@@ -856,7 +856,7 @@ export async function buildTestDeps(
     dashboardAccessState,
     dashboardAccessStore,
     visitorAllowListSync,
-    relayDrainer: new RelayDrainer([], async () => ({ status: 200 })),
+    relayDrainer: new RelayDrainer([], { keep: () => "kept", cursor: () => 0, status: () => [] }),
     nodeDevices: {
       start: async () => {},
       listFiles: async () => ({ ok: false, code: "offline" }),

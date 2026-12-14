@@ -1,8 +1,8 @@
 // Frames the Discord gateway Worker deposits into the instance's own relay
-// mailbox, picked out of that mailbox's drain. The mailbox otherwise serves an
-// app's webhooks, and it holds every later frame behind one it is asked to
-// deliver again, so a Discord frame is never answered with a failure of ours:
-// with the bot off, or its connection not running, it is dropped and logged.
+// mailbox. The mailbox holds every later Discord frame behind one it is asked
+// to deliver again (relay/delivery.ts), so a Discord frame is never answered
+// with a failure of ours: with the bot off, or its connection not running, it
+// is dropped and logged.
 // Only a frame that is no valid deposit is refused.
 
 import { createLogger } from "../../../logger.js";

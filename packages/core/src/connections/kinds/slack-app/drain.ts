@@ -1,12 +1,10 @@
 // Frames the Slack gateway Worker deposits into the instance's own relay
-// mailbox, picked out of that mailbox's drain. The mailbox also serves an app's
-// webhooks and Rome's Discord bot, and it holds every later frame behind one it
-// is asked to deliver again, for up to the drain's 2-minute budget per frame.
-// So a Slack frame is delivered again only while its
-// connection is starting and will take it, or while a Slack setup waits for the
-// guardian to approve the app: with no Slack connection, or one that is
-// broken, waiting for the guardian or locked, it is dropped and logged
-// (docs/architecture/channels.md).
+// mailbox. The mailbox holds every later Slack frame behind one it is asked
+// to deliver again (relay/delivery.ts), so a Slack frame is delivered again
+// only while its connection is starting and will take it, or while a Slack
+// setup waits for the guardian to approve the app: with no Slack connection,
+// or one that is broken, waiting for the guardian or locked, it is dropped
+// and logged (docs/architecture/channels.md).
 
 import { createLogger } from "../../../logger.js";
 import { SLACK_APP_KIND } from "../../integrations/slack-app.js";
@@ -72,8 +70,8 @@ export async function deliverSlackFrame(
     }
     if (status !== 400) return { status };
   }
-  // The drain's retries reach the connection once it has started, or once the
-  // setup has made it, within the drain's budget.
+  // The mailbox delivers it again once the connection has started, or once
+  // the setup has made it.
   if (starting || setups?.any) return { status: 503 };
   if (notRunning.length > 0) {
     log.warn("slack frame dropped: the connection is not running", {

@@ -486,12 +486,10 @@ import { createOgImageStore } from "./apps/og/store.js";
 import { isResolvedApp, type ResolvedApp } from "./apps/state.js";
 import type { RomeAppRuntimeServices } from "./apps/context.js";
 import { AppApiDispatcher } from "./app-host/api.js";
-import {
-  DELIVERY_ATTEMPTS,
-  RelayDrainer,
-  buildRelayReplayRequest,
-  type RelayDrain,
-} from "./relay/drainer.js";
+import { RelayDrainer, buildRelayReplayRequest, type RelayDrain } from "./relay/drainer.js";
+import { MAX_FAILURES, MailboxDelivery } from "./relay/delivery.js";
+import { statusReceiver } from "./relay/status-receiver.js";
+import { MailboxRequestsRepository } from "./db/repositories/mailbox-requests.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
@@ -503,6 +501,7 @@ import {
   RELAY_SETTING_KEY,
   deriveDepositUrl,
   resolveRelayDrains,
+  resolveRelayTarget,
   relayDrainsEqual,
   sanitizeDrainUrl,
   type RelayDrainSetting,
@@ -2322,29 +2321,46 @@ async function main() {
     favorService,
     appConnections,
   });
-  // Rome's Discord bot deposits into the instance's own mailbox, marked by its
-  // header: those frames go to its connection, never to the app the mailbox
-  // otherwise serves (connections/kinds/discord-app/drain.ts).
+  // Rome keeps each request the drainer fetches and hands it to its owner
+  // (docs/design/mailbox.md). Requests still arrive at the mailbox's bare URL,
+  // so their headers pick the owner: Rome's Slack app and Discord bot mark
+  // theirs, and the rest go to the app that declares api.relayWebhook.
   const slackSetupHolds = new SlackSetupHolds();
-  const relayDrainer = new RelayDrainer(relayDrains, async (drain, event) => {
-    if (isSlackFrame(event.headers)) {
-      return deliverSlackFrame(
-        connectionRegistry,
-        { headers: event.headers, body: event.body },
-        slackSetupHolds,
-      );
-    }
-    if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
-    if (!drain.targetAppId) {
-      log.warn("relay webhook dropped: no installed app takes it");
-      return { status: 404 };
-    }
-    const res = await relayDispatcher.dispatch(
-      drain.targetAppId,
-      buildRelayReplayRequest(drain, event),
-    );
-    return { status: res.status, retryAfter: res.headers.get("retry-after") };
+  const frameOf = (request: { headers: Headers; body: Uint8Array }) => ({
+    headers: Object.fromEntries(request.headers),
+    body: request.body,
   });
+  const mailboxDelivery = new MailboxDelivery({
+    store: new MailboxRequestsRepository(db),
+    ownerOfUnnamed: (headers) => {
+      const record = Object.fromEntries(headers);
+      if (isSlackFrame(record)) return { kind: SLACK_APP_KIND };
+      if (isDiscordFrame(record)) return { kind: DISCORD_APP_KIND };
+      const target = resolveRelayTarget(appCatalog);
+      return target ? { app: target.appId } : null;
+    },
+    receiverOf: (owner) => {
+      if ("app" in owner) {
+        const target = resolveRelayTarget(appCatalog);
+        if (target?.appId !== owner.app) return null;
+        return statusReceiver((request) =>
+          relayDispatcher.dispatch(owner.app, buildRelayReplayRequest(target.path, request)),
+        );
+      }
+      if (owner.kind === SLACK_APP_KIND) {
+        return statusReceiver((request) =>
+          deliverSlackFrame(connectionRegistry, frameOf(request), slackSetupHolds),
+        );
+      }
+      if (owner.kind === DISCORD_APP_KIND) {
+        return statusReceiver((request) =>
+          deliverDiscordFrame(connectionRegistry, frameOf(request)),
+        );
+      }
+      return null;
+    },
+  });
+  const relayDrainer = new RelayDrainer(relayDrains, mailboxDelivery);
 
   const runtimeStatusFailures = createRuntimeStatusFailureTracker(appCatalog);
   let runtimeAppStatus = buildRuntimeStatusEntries(appCatalog);
@@ -2469,7 +2485,7 @@ async function main() {
         const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
         return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
       },
-      deliveryAttempts: DELIVERY_ATTEMPTS,
+      deliveryAttempts: MAX_FAILURES,
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
@@ -2858,6 +2874,7 @@ async function main() {
   // ConnectionDescriptor whose Talker the registry starts on unlock. No
   // adapter-level start() loop exists.
 
+  mailboxDelivery.start();
   if (relayDrains.length > 0) {
     relayDrainer.start();
     for (const drain of relayDrains) {
@@ -3495,6 +3512,7 @@ async function main() {
 
     try {
       await relayDrainer.stop();
+      await mailboxDelivery.stop();
       shutdownLog.info("relay drainer stopped");
     } catch (err) {
       shutdownLog.error("error stopping relay drainer", { error: err });

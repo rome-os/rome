@@ -1,53 +1,16 @@
-// A Slack setup holds Slack frames in the instance's shared mailbox while it
-// waits for the guardian's approval, and only for as long as it lives: an
-// abandoned setup lets go, so the frames behind its hold flow again.
+// A Slack setup holds Slack frames in the instance's mailbox while it waits
+// for the guardian's approval, and only for as long as it lives: an abandoned
+// setup lets go, so its frames leave. Other requests never wait behind them.
 
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import type { AddressInfo } from "node:net";
-import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
+import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { makeSlackAppSetup } from "../connections/integrations/slack-app.js";
 import { SLACK_DEPOSIT_HEADER, isSlackFrame } from "../connections/kinds/slack-app/deposit.js";
 import { deliverSlackFrame, SlackSetupHolds } from "../connections/kinds/slack-app/drain.js";
 import type { SlackAppCloud } from "../connections/kinds/slack-app/rome-cloud.js";
-import { RelayDrainer } from "../relay/drainer.js";
-
-/** A relay mailbox holding `events`, recording each ack. */
-function fakeRelay(events: Array<{ seq: number; headers: Record<string, string> }>) {
-  const acked: number[] = [];
-  const wss = new WebSocketServer({ port: 0 });
-  wss.on("connection", (ws: ServerSocket) => {
-    const pending = events.filter((e) => !acked.includes(e.seq));
-    ws.send(JSON.stringify({ type: "ready", backlog: pending.length }));
-    for (const e of pending) {
-      ws.send(
-        JSON.stringify({
-          type: "event",
-          seq: e.seq,
-          receivedAt: 0,
-          method: "POST",
-          path: "/h/mailbox",
-          headers: e.headers,
-          body: Buffer.from("{}").toString("base64"),
-        }),
-      );
-    }
-    ws.on("message", (raw) => {
-      const frame = JSON.parse(raw.toString()) as { type: string; seq?: number };
-      if (frame.type === "ack" && typeof frame.seq === "number") acked.push(frame.seq);
-    });
-  });
-  const port = (wss.address() as AddressInfo).port;
-  return {
-    wss,
-    acked,
-    drain: {
-      connectUrl: `ws://127.0.0.1:${port}/c/mailbox`,
-      drainKey: "test-drain-key",
-      targetAppId: "connector",
-      targetPath: ["webhook"],
-    },
-  };
-}
+import { MailboxRequestsRepository } from "../db/repositories/mailbox-requests.js";
+import { MailboxDelivery } from "../relay/delivery.js";
+import { statusReceiver } from "../relay/status-receiver.js";
+import { createTestDb, type TestDb } from "./db.js";
 
 async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<void> {
   const start = Date.now();
@@ -77,36 +40,42 @@ const interact = {
   redirect: async () => ({}),
 };
 
-describe("a Slack setup's hold on the shared mailbox", () => {
-  let drainer: RelayDrainer | null = null;
-  let relay: ReturnType<typeof fakeRelay> | null = null;
+describe("a Slack setup's hold on the mailbox", () => {
+  let testDb: TestDb;
 
-  afterEach(async () => {
-    await drainer?.stop();
-    relay?.wss.close();
-    drainer = null;
-    relay = null;
+  beforeEach(() => {
+    testDb = createTestDb();
   });
 
-  it("lets a webhook behind it flow once a setup the guardian never approves runs out of time", async () => {
-    relay = fakeRelay([
-      { seq: 1, headers: { [SLACK_DEPOSIT_HEADER]: "1" } },
-      { seq: 2, headers: { "content-type": "application/json" } },
-    ]);
+  afterEach(() => {
+    testDb.close();
+  });
+
+  it("holds Slack frames until a setup the guardian never approves runs out of time, and never a webhook", async () => {
     const holds = new SlackSetupHolds();
     const registry = { find: () => [], ingest: async () => null };
-    const webhooks: number[] = [];
-    drainer = new RelayDrainer(
-      [relay.drain],
-      async (_drain, event) => {
-        if (isSlackFrame(event.headers)) {
-          return deliverSlackFrame(registry, { headers: event.headers, body: event.body }, holds);
-        }
-        webhooks.push(event.seq);
-        return { status: 200 };
-      },
-      { initialBackoffMs: 10, maxBackoffMs: 100, stableResetMs: 60_000 },
-    );
+    const store = new MailboxRequestsRepository(testDb.db);
+    const webhooks: string[] = [];
+    let now = 1_000_000;
+    const mailbox = new MailboxDelivery({
+      store,
+      now: () => now,
+      ownerOfUnnamed: (headers) =>
+        isSlackFrame(Object.fromEntries(headers)) ? { kind: "slack_app" } : { app: "connector" },
+      receiverOf: (owner) =>
+        "app" in owner
+          ? statusReceiver(async (request) => {
+              webhooks.push(request.id);
+              return { status: 200 };
+            })
+          : statusReceiver((request) =>
+              deliverSlackFrame(
+                registry,
+                { headers: Object.fromEntries(request.headers), body: request.body },
+                holds,
+              ),
+            ),
+    });
     let setupEnded = false;
     const setup = makeSlackAppSetup({
       cloud: neverApproved,
@@ -117,19 +86,29 @@ describe("a Slack setup's hold on the shared mailbox", () => {
       setupEnded = true;
     });
     await waitFor(() => holds.any);
-    drainer.start();
 
-    // While the setup waits, the Slack frame is held, and the webhook behind it.
-    await new Promise((r) => setTimeout(r, 150));
-    expect(relay.acked).toEqual([]);
-    expect(webhooks).toEqual([]);
+    const posted = (seq: number, headers: Record<string, string>) => ({
+      seq,
+      receivedAt: 0,
+      path: "/h/mailbox",
+      method: "POST",
+      headers,
+      body: new TextEncoder().encode("{}"),
+    });
+    mailbox.keep("mailbox", posted(1, { [SLACK_DEPOSIT_HEADER]: "1" }));
+    mailbox.keep("mailbox", posted(2, { "content-type": "application/json" }));
+    await mailbox.deliverDue();
+
+    // While the setup waits, the Slack frame is held; the webhook is not.
+    expect(webhooks).toEqual(["mailbox:2"]);
+    expect(store.count()).toBe(1);
 
     await setup;
     expect(setupEnded).toBe(true);
     expect(holds.any).toBe(false);
-    // The Slack frame no connection will take is dropped, and the webhook flows.
-    await waitFor(() => relay!.acked.includes(2), 10_000);
-    expect(relay.acked).toEqual([1, 2]);
-    expect(webhooks).toEqual([2]);
+    // The Slack frame no connection will take leaves.
+    now += 60_000;
+    await mailbox.deliverDue();
+    expect(store.count()).toBe(0);
   }, 20_000);
 });
