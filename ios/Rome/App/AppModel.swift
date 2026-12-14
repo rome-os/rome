@@ -890,6 +890,7 @@ final class AppModel {
                 Task.detached(priority: .utility) { OpenedFiles.shared.removeAll(except: instance) }
             }
             workspace?.instanceID = currentInstanceID
+            workspace?.topics.noteOnScreen(visibleChat)
             // Only this workspace writes the widget's copy from now on.
             WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
             // A widget link for the instance left behind is never followed.
@@ -1997,6 +1998,7 @@ final class AppModel {
         didSet {
             guard visibleChat != oldValue else { return }
             workspace?.backend.events.watch(PushPresentation.serverChat(visibleChat, mainServerID: workspace?.mainChatServerID))
+            workspace?.topics.noteOnScreen(visibleChat)
             if let visibleChat {
                 clearDelivered(for: visibleChat)
                 // Back in front: its turn may have ended unheard.
