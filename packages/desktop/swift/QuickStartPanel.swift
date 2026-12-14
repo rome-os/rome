@@ -502,6 +502,7 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     clearPick()
     pickMode.cantPick = strings.cantPick
     pickMode.areaLabel = strings.area
+    if pickMode.mark == nil, let image = logo.image { pickMode.mark = whiteMark(image) }
     pickMode.start()
     emit(["type": "visible", "visible": true, "key": false, "pick": true])
   }
@@ -530,6 +531,24 @@ final class QuickStart: NSObject, NSTextViewDelegate, NSTextFieldDelegate, NSWin
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(message)
     emit(["type": "visible", "visible": true, "key": panel.isKeyWindow, "pick": true])
+  }
+
+  /// The Rome mark, a template image, drawn white at 2x for the badge beside the pointer.
+  func whiteMark(_ image: NSImage) -> CGImage? {
+    guard
+      let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 56, pixelsHigh: 56, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    else { return nil }
+    rep.size = NSSize(width: 28, height: 28)
+    let rect = NSRect(origin: .zero, size: rep.size)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: rect)
+    NSColor.white.set()
+    rect.fill(using: .sourceAtop)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
   }
 
   func clearPick() {

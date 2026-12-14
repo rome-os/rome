@@ -51,6 +51,7 @@
 - **Layout is not a pick.** Browsers report every `div` as a group, so a hit on blank space inside a card lands on wrappers without a name or text. As DevTools and Playwright leave unnamed generic nodes and the parts inside a control out of the accessibility tree, the pick skips them.
 - **Its own key, apart from the quick start key.** Pointing is one press, not a press and then a choice in the box.
 - **The pick rides in the message text, not in a new kind of message part.** Core, the API and every chat client stay as they are, and any client that does not know the block shows it as a code block.
+- **A badge beside the pointer marks picking, not a new pointer.** macOS lets only the active app change the pointer, and making the helper active would take the focus from the app the user points at.
 - **The picture is taken whenever Screen Recording is allowed.** The user sees the outline of what goes, and the picture is limited to it.
 
 ### Decided against
