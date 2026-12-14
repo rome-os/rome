@@ -148,23 +148,15 @@
       }
     },
     "composioServices": {
-      "viaLong": "Rome 透過你的 Composio 帳號連線這個服務。",
       "more": "更多服務",
       "fewer": "收起",
       "signInBanner": "這些服務透過 Composio 連線，請先登入。",
       "connectedVia": "這些服務透過你的 Composio 帳號連線。",
       "manage": "管理",
       "signIn": "登入",
-      "authorize": "請在新分頁中授權 {{name}}，完成後回到這裡。",
-      "alreadyConnected": "{{name}} 已經連線。",
       "openTab": "開啟",
       "returnConnected": "已連線 {{name}}。",
       "returnFailed": "{{name}} 沒有連線成功，請重試。",
-      "connectFailed": "無法開始連線，請重試。",
-      "reconnect": "重新連線",
-      "disconnectConfirm": "中斷與 {{name}} 的連線？中斷後，Rome 將無法存取它，直到你重新連線。",
-      "disconnected": "已中斷與 {{name}} 的連線。",
-      "loadFailed": "無法載入 Composio 服務。",
       "webhook": {
         "title": "事件推播",
         "ready": "正常",
@@ -186,7 +178,6 @@
       "add": "新增另一個帳號",
       "addedNotShown": "帳號已連線，可在連線清單中找到。",
       "endedAnother": "這是另一個帳號，所以 Rome 結束了與之前帳號的連線，並連線了這個帳號。",
-      "newAccount": "新帳號",
       "noAgent": "無。Rome 不監聽此帳號。",
       "agentSpeaksAs": "以此帳號的身分發言",
       "agentAnswersForYou": "代你在此帳號上回覆",
@@ -222,10 +213,6 @@
       "advanced": {
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
       },
-      "githubMethod": {
-        "app": "連線方式：Rome 的 GitHub App（依儲存庫授權）",
-        "oauth": "連線方式：OAuth（整個帳號）"
-      },
       "githubApp": {
         "install": "去 GitHub 安裝 / 選儲存庫",
         "newPermissions": {
@@ -251,14 +238,6 @@
     "composio": {
       "unavailable": "此主機上無法使用 Composio。"
     },
-    "accountTypes": {
-      "bot": "機器人",
-      "officialApp": "官方應用程式",
-      "personal": "個人帳號",
-      "agentInbox": "Agent 電子郵件",
-      "store": "商店",
-      "agent": "Agent"
-    },
     "cards": {
       "telegram": {
         "bot": {
@@ -272,16 +251,6 @@
             "reply": "有人給這個帳號發訊息時自動回覆",
             "start": "收到新訊息時啟動任務"
           }
-        },
-        "session": {
-          "title": "你的帳號",
-          "subtitle": "用手機號登入。",
-          "bullets": {
-            "send": "以你的身分從你的帳號發訊息——像你本人一樣聯絡供應商和客戶",
-            "read": "閱讀並總結你的聊天和群組",
-            "notice": "群裡有需要你關注的事情時及時提醒你"
-          },
-          "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
         }
       },
       "telegram_user": {
