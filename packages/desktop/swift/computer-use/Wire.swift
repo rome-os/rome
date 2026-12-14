@@ -59,13 +59,15 @@ struct Request: Decodable {
         let fields: Set<String>
         switch method {
         case "windows": fields = ["application"]
-        case "bind": fields = ["window"]
+        case "bind":
+            fields = ["window", "scope"]
+            if let scope = params?.scope, scope != "app" { throw Failure("invalid_request") }
         case "unbind": fields = ["binding"]
         case "observe":
-            fields = ["binding", "element", "screenshot"]
+            fields = ["binding", "window", "element", "screenshot"]
             if let element = params?.element, element <= 0 { throw Failure("invalid_request") }
         case "act":
-            fields = ["binding", "steps", "observe"]
+            fields = ["binding", "window", "steps", "observe"]
             guard let steps = params?.steps, (1...32).contains(steps.count) else { throw Failure("invalid_request") }
         default: return
         }
@@ -95,6 +97,7 @@ struct Request: Decodable {
     struct Parameters: Decodable {
         let afterRevision: Int?
         let application: String?
+        let scope: String?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?

@@ -146,8 +146,8 @@ After hit-testing, the helper refreshes the stack and rechecks the process
 identity if the Dock window remains present.
 
 A host can list eligible open windows and their titles.
-The authenticated host can hold bindings to several distinct windows at once.
-Each binding limits observation and actions to its own window. The helper
+A host can reserve a running app through a listed window. Each observation and
+action names one window of that process. A legacy bind covers one window. The helper
 checks the Accessibility root and element membership before dispatch.
 ## Frames
 
@@ -205,7 +205,7 @@ known. Window titles stay private.
 | `hello` | `sessionApi: 5`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
-| `bind` | Numeric `window` | `binding` UUID and `window` record |
+| `bind` | Numeric `window`, optional `scope: "app"` | `binding` UUID and `window` record. App binds add `tree`, `truncated` and `windows`. |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
 | `observe` | `binding`, optional element number `element`, optional Boolean `screenshot` | `binding`, `tree`, `truncated`, optional `screenshot` |
 | `act` | `binding`, `steps` array (1–32), optional `observe` (`true` or an object with optional `element` and `screenshot`) | `binding`, `dispatched:true`, `completedSteps`, plus `tree`, `truncated`, `settled` and optional `screenshot` when `observe` is supplied |
@@ -220,8 +220,21 @@ The title serves as display text. The helper requires a unique public AX
 window root and Core Graphics row with the same PID and exact bounds.
 Binding a visible window of a blocked app returns `app_blocked` on any window layer.
 Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
-Discovery is bounded and can return a partial list. A window ID has at most
-one active binding in the helper. Binding it again on the same connection
+Discovery is bounded and can return a partial list. The private `appBindings`
+field lists this connection's live reservations even when all documents closed.
+
+An app binding pins the process identity. It excludes every other bind on
+that instance, including a legacy one. The helper returns `app_in_use` on a
+conflict. Unbind, process exit and helper shutdown release the reservation.
+The host handles idle expiry.
+
+App calls require a `window` ID on `observe` and `act`. The host supplies
+`observe: true` on app actions by default. Each state reply adds `windows`
+with up to 64 IDs, short titles and focus when known. Switching targets
+stops the previous capture and retires its numbers. Losing a target returns
+`window_unavailable` while its app binding stays valid.
+
+A legacy bind has no scope field and holds one window. Binding it again on the same connection
 returns the existing binding. Another connection gets `window_in_use`.
 Bindings for different windows keep separate element numbers and capture streams.
 `unbind` releases the named binding and stops its stream. A later bind of

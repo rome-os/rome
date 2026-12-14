@@ -634,9 +634,24 @@ final class WindowBindings<Context> {
     }
 }
 
+/// A new target must never interpret a reference from the previous window.
+final class ElementNumbers {
+    let appScope: Bool
+    private var next = 1
+
+    init(appScope: Bool = false) { self.appScope = appScope }
+
+    func allocate() -> Int {
+        defer { next += 1 }
+        return next
+    }
+}
+
 // The serial window worker owns all mutable window state.
 final class Windows: @unchecked Sendable {
     private static let hitTestTimeout: Float = 0.06
+    // Resolving one app can span a menu transition or the creation of a sibling window.
+    private static let appLookupSeconds: TimeInterval = 2
 
     private struct Match {
         let row: WindowRow
@@ -648,7 +663,7 @@ final class Windows: @unchecked Sendable {
     private struct Context {
         let match: Match
         var filter: SCContentFilter
-        var nextIndex = 1
+        let numbers: ElementNumbers
         var refs: [Int: AXUIElement] = [:]
         var listed: [Int: [String]] = [:]
         var expires: TimeInterval = 0
@@ -656,7 +671,29 @@ final class Windows: @unchecked Sendable {
 
     private typealias Binding = WindowBindings<Context>.Binding
     private var bindings: WindowBindings<Context>
-    var bindingCount: Int { bindings.count }
+    // Only the selected window needs a capture. Its loss leaves the app reservation intact.
+    private final class AppSession {
+        let identity: ProcessIdentity
+        let owner: String?
+        let numbers = ElementNumbers(appScope: true)
+        var selected: String?
+        var exit: DispatchSourceProcess?
+
+        init(_ identity: ProcessIdentity, owner: String?) {
+            self.identity = identity
+            self.owner = owner
+        }
+
+        deinit { exit?.cancel() }
+    }
+
+    private var apps: [String: AppSession] = [:]
+    var bindingCount: Int {
+        bindings.count + apps.values.filter { session in
+            guard let id = session.selected else { return true }
+            return (try? bindings.current(id)) == nil
+        }.count
+    }
     let access: DesktopAccess
     private let verifySession: () throws -> Void
     // The caller of the current request. A closed connection stops its work at the next check.
@@ -677,9 +714,19 @@ final class Windows: @unchecked Sendable {
         bindings = WindowBindings(pointer: pointer)
     }
 
-    func stopAll() { bindings.stopAll() }
+    func stopAll() {
+        apps.removeAll()
+        bindings.stopAll()
+    }
 
-    func release(binding id: String, owner: String?) { bindings.release(id, owner: owner) }
+    func release(binding id: String, owner: String?) {
+        if let app = apps[id], app.owner == owner {
+            apps[id] = nil
+            if let selected = app.selected { bindings.remove(selected) }
+        } else {
+            bindings.release(id, owner: owner)
+        }
+    }
 
     /// Answers one window request. A capture end while it runs stops only the capture indicator.
     func response(to request: Request) throws -> Data {
@@ -695,19 +742,46 @@ final class Windows: @unchecked Sendable {
         case "windows": result = try list(application: args?.application, owner: request.owner)
         case "bind":
             guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
-            result = try bind(id, owner: request.owner)
+            result = try bind(id, owner: request.owner, appScope: args?.scope == "app")
         case "unbind":
             guard let id = args?.binding else { throw Failure("invalid_request") }
             try requireOwner(request.owner, binding: id)
             result = try unbind(id)
-        case "observe":
-            guard let id = args?.binding else { throw Failure("invalid_request") }
+        case "observe", "act":
+            guard let args, let id = args.binding else { throw Failure("invalid_request") }
             try requireOwner(request.owner, binding: id)
-            (result, image) = try observe(id, element: args?.element, screenshot: args?.screenshot ?? false)
-        case "act":
-            guard let args, let id = args.binding, let steps = args.steps else { throw Failure("invalid_request") }
-            try requireOwner(request.owner, binding: id)
-            (result, image) = try batch(id, steps: steps, observe: args.observe)
+            let app = apps[id]
+            do {
+                let target: String
+                if let app {
+                    guard let window = args.window, window != 0 else { throw Failure("invalid_request") }
+                    target = try select(window, in: app)
+                } else {
+                    guard args.window == nil else { throw Failure("invalid_request") }
+                    target = id
+                }
+                if let steps = args.steps {
+                    guard app == nil || args.observe != nil else { throw Failure("invalid_request") }
+                    (result, image) = try batch(target, steps: steps, observe: args.observe)
+                } else {
+                    (result, image) = try observe(target, element: args.element, screenshot: args.screenshot ?? false)
+                }
+                if let app {
+                    result["binding"] = id
+                    result["windows"] = try inventory(app)
+                }
+            } catch var failure as Failure {
+                if let app {
+                    if let count = result["completedSteps"] as? Int { failure.completedSteps = count }
+                    if (try? app.identity.verify()) == nil {
+                        release(binding: id, owner: request.owner)
+                        failure = Failure("binding_unavailable", completedSteps: failure.completedSteps)
+                    } else if failure.code == "binding_unavailable" {
+                        failure = Failure("window_unavailable", completedSteps: failure.completedSteps)
+                    }
+                }
+                throw failure
+            }
         default: throw Failure("method_unavailable")
         }
         return try Wire.reply(request.id, result: result, image: image)
@@ -747,7 +821,8 @@ final class Windows: @unchecked Sendable {
 
     func unbind(_ id: String) throws -> [String: Any] {
         try live()
-        try bindings.unbind(id)
+        if let app = apps[id] { release(binding: id, owner: app.owner) }
+        else { try bindings.unbind(id) }
         return ["binding": id, "released": true]
     }
 
@@ -844,11 +919,24 @@ final class Windows: @unchecked Sendable {
     }
 
     func list(application: String?, owner: String? = nil) throws -> [String: Any] {
+        let held = apps.compactMap { id, app in app.owner == owner ? id : nil }
+        return ["windows": try windowList(application: application, owner: owner), "appBindings": held]
+    }
+
+    private func inventory(_ session: AppSession) throws -> [[String: Any]] {
+        let windows = try windowList(application: nil, owner: session.owner, instance: session.identity)
+        try session.identity.verify()
+        return windows
+    }
+
+    private func windowList(application: String?, owner: String?, instance: ProcessIdentity? = nil) throws -> [[String: Any]] {
         let rows = Self.standardRows(try rawRows())
-        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.7)
+        let seconds = instance == nil ? 0.7 : Self.appLookupSeconds
+        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + seconds)
         var windows: [[String: Any]] = []
         var seen = Set<pid_t>()
         for row in rows where row.visible && seen.insert(row.pid).inserted {
+            if let instance, instance.pid != row.pid { continue }
             try live()
             if ProcessInfo.processInfo.systemUptime >= deadline || windows.count >= 64 { break }
             let bundle = NSRunningApplication(processIdentifier: row.pid)?.bundleIdentifier
@@ -869,7 +957,22 @@ final class Windows: @unchecked Sendable {
                     if isCaptureBadge(match.row, among: rows, capturedWindows: capturedWindows, subrole: subrole) { continue }
                 }
                 if blocked(match) { continue }
+                if let instance {
+                    guard match.identity == instance else { continue }
+                    var summary: [String: Any] = ["window": match.row.id, "title": String((text(match.root, kAXTitleAttribute) ?? "").unicodeScalars.prefix(128))]
+                    if let focus = focusedRoot(AXUIElementCreateApplication(row.pid)), CFEqual(focus, match.root) {
+                        summary["focused"] = true
+                    }
+                    windows.append(summary)
+                    continue
+                }
                 var item = metadata(match)
+                if let (id, app) = apps.first(where: { $0.value.identity == match.identity }) {
+                    item["ownership"] = app.owner == owner ? "mine" : "other"
+                    if app.owner == owner { item["binding"] = id }
+                    windows.append(item)
+                    continue
+                }
                 let bound = bindings.bound(match.row.id) { context in
                     context.match.identity == match.identity
                 }
@@ -882,19 +985,67 @@ final class Windows: @unchecked Sendable {
             }
         }
         try live()
-        return ["windows": windows]
+        return windows
     }
 
     func requireOwner(_ owner: String?, binding id: String) throws {
-        guard try bindings.current(id).owner == owner else { throw Failure("binding_not_found") }
+        if let app = apps[id] {
+            guard app.owner == owner else { throw Failure("binding_not_found") }
+        } else {
+            guard try bindings.current(id).owner == owner,
+                  !apps.values.contains(where: { $0.selected == id }) else { throw Failure("binding_not_found") }
+        }
     }
 
-    /// Opens a binding, or returns the caller's binding on the same window.
-    func bind(_ id: CGWindowID, owner: String? = nil) throws -> [String: Any] {
+    func bind(_ id: CGWindowID, owner: String? = nil, appScope: Bool = false) throws -> [String: Any] {
         try live()
         return try bindings.bind(id, owner: owner, stillMatches: { !windowGone($0.match) }, reuse: { bound in
-            ["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))]
-        }, create: { try bindNew(id, owner: owner) })
+            guard !appScope, !bound.context.numbers.appScope else { throw Failure("app_in_use") }
+            return ["binding": bound.id, "window": metadata(try revalidate(resume(bound.id)))]
+        }, create: { try bindNew(id, owner: owner, appScope: appScope) })
+    }
+
+    private func bindNew(_ id: CGWindowID, owner: String?, appScope: Bool) throws -> [String: Any] {
+        let match = try resolve(id, appScope: appScope)
+        guard !apps.values.contains(where: { $0.identity == match.identity }) else { throw Failure("app_in_use") }
+        guard bindingCount < 32 else { throw Failure("busy") }
+        if !appScope {
+            let binding = try start(match, owner: owner, numbers: ElementNumbers())
+            return ["binding": binding, "window": metadata(match)]
+        }
+        guard !bindings.contexts.contains(where: { $0.match.identity == match.identity && !windowGone($0.match) })
+        else { throw Failure("app_in_use") }
+        let session = AppSession(match.identity, owner: owner)
+        let key = UUID().uuidString
+        let monitor = DispatchSource.makeProcessSource(identifier: match.identity.pid, eventMask: .exit, queue: worker)
+        monitor.setEventHandler { [weak self] in self?.release(binding: key, owner: owner) }
+        monitor.resume()
+        session.exit = monitor
+        let target = try start(match, owner: owner, numbers: session.numbers)
+        do {
+            var (state, _) = try observe(target, element: nil, screenshot: false)
+            state["windows"] = try inventory(session)
+            state["window"] = metadata(match)
+            state["binding"] = key
+            session.selected = target
+            apps[key] = session
+            return state
+        } catch {
+            bindings.remove(target)
+            throw error
+        }
+    }
+
+    private func select(_ window: CGWindowID, in session: AppSession) throws -> String {
+        try session.identity.verify()
+        if let id = session.selected, let binding = try? bindings.current(id), binding.window == window { return id }
+        let match = try resolve(window, appScope: true, expectedPID: session.identity.pid)
+        guard match.identity == session.identity else { throw Failure("window_unavailable") }
+        if let old = session.selected { bindings.remove(old) }
+        session.selected = nil
+        let id = try start(match, owner: session.owner, numbers: session.numbers)
+        session.selected = id
+        return id
     }
 
     static func bindingRows(_ raw: [[String: Any]], for id: CGWindowID,
@@ -910,18 +1061,23 @@ final class Windows: @unchecked Sendable {
         return (row, rows)
     }
 
-    private func bindNew(_ id: CGWindowID, owner: String?) throws -> [String: Any] {
+    private func resolve(_ id: CGWindowID, appScope: Bool, expectedPID: pid_t? = nil) throws -> Match {
         let raw = try rawRows()
         try requireRecording()
         let (row, rows) = try Self.bindingRows(raw, for: id) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + 0.5)
+        if let expectedPID, expectedPID != row.pid { throw Failure("window_unavailable") }
+        let seconds = appScope ? Self.appLookupSeconds : 0.5
+        let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + seconds)
         let match = matches(rows, pid: row.pid, deadline: deadline).first(where: { $0.row.id == id })
         try checkDeadline()
         guard let match else { throw Failure("window_unavailable") }
         try requireAllowed(match)
-        let metadata = metadata(match)
+        return match
+    }
+
+    private func start(_ match: Match, owner: String?, numbers: ElementNumbers) throws -> String {
         let filter = try captureFilter(for: match, check: live)
-        let binding = try bindings.bind(window: id, context: Context(match: match, filter: filter), owner: owner,
+        let binding = try bindings.bind(window: match.row.id, context: Context(match: match, filter: filter, numbers: numbers), owner: owner,
                                         makeCapture: { try ScreenControlCapture(filter: filter, onEnd: $0) },
                                         onEnd: captureEnded, check: { [self] in try checkCaptureAccess(match) })
         do {
@@ -930,7 +1086,7 @@ final class Windows: @unchecked Sendable {
             bindings.remove(binding)
             throw error
         }
-        return ["binding": binding, "window": metadata]
+        return binding
     }
 
     /// Runs when a capture ends on its own, such as through Stop Sharing. The worker stops captures
@@ -1065,8 +1221,11 @@ final class Windows: @unchecked Sendable {
         let parents = WindowSurfaces.ancestry(node, parent: scope.parent, owns: scope.owns)
         guard let bar = scope.menuBar, parents.contains(bar) else { return true }
         let app = AXUIElementCreateApplication(match.row.pid)
-        guard let focus = focusedRoot(app) ?? axElement(app, kAXMainWindowAttribute) else { return false }
-        return focus == match.root || scope.popups.contains(focus)
+        return Self.menuTargets(match.root, focused: focusedRoot(app))
+    }
+
+    static func menuTargets<Root: Equatable>(_ target: Root, focused: Root?) -> Bool {
+        focused == target
     }
 
     private func text(_ node: AXUIElement, _ key: String) -> String? {
@@ -1129,6 +1288,8 @@ final class Windows: @unchecked Sendable {
         var lines: [String] = [], popupRoots = scope.popups
         var sectionLimit = 96, sectionDeadline = deadline
         var readingPopups = false
+        // The bind reply also carries window metadata and up to 64 short titles.
+        let treeLimit = Wire.metadataLimit - (value.context.numbers.appScope ? 72 * 1024 : 2048)
         var byteCount = 0, truncated = false
 
         func readNode(_ node: AXUIElement, depth: Int) throws -> [AXUIElement] {
@@ -1140,7 +1301,7 @@ final class Windows: @unchecked Sendable {
                 if !popupRoots.contains(node) { popupRoots.append(node) }
                 return []
             }
-            let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? value.context.nextIndex
+            let index = previous.first(where: { CFEqual($0.value, node) })?.key ?? value.context.numbers.allocate()
             let actions = nativeActions(node)
             var fields: [String: Any] = ["actions": actions]
             if canSetValue(node, role: role) { fields["settable"] = true }
@@ -1157,9 +1318,8 @@ final class Windows: @unchecked Sendable {
             let line = try Self.treeLine(index: index, role: role, fields: fields, depth: depth)
             // The tree itself is a JSON string in the reply. Count its escaped size before publishing refs.
             let size = try JSONEncoder().encode(line).count + 2
-            guard byteCount + size <= Wire.metadataLimit - 2048 else { truncated = true; return [] }
+            guard byteCount + size <= treeLimit else { truncated = true; return [] }
             byteCount += size
-            if index == value.context.nextIndex { value.context.nextIndex += 1 }
             refs[index] = node
             listed[index] = actions
             lines.append(line)

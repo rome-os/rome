@@ -26,6 +26,7 @@ final class SelfTest {
         try test.authenticationPromptRefusal()
         try test.windows()
         try test.windowFocus()
+        try test.appSessionTargets()
         try test.transientWindowChecks()
         try test.popupSurfaces()
         try test.scrollViewports()
@@ -396,6 +397,29 @@ final class SelfTest {
             try Windows.verifyKeyboardTarget(bound, focused: sibling) { sibling }
         }
         try rejects("window_focus_unavailable") { try Windows.verifyKeyboardTarget(bound, focused: nil) }
+    }
+
+    private func appSessionTargets() throws {
+        let numbers = ElementNumbers(appScope: true)
+        let saveA = numbers.allocate()
+        let saveB = numbers.allocate()
+        let menuB = [saveB: "Save"]
+        try rejects("element_unavailable") {
+            _ = try observedElement(saveA, in: menuB, expires: 15, at: 1, belongs: { _ in true })
+        }
+        try expect(Windows.menuTargets("A", focused: "A"), "Save may act on the intended document")
+        try expect(!Windows.menuTargets("A", focused: "B"), "a focus change must block Save")
+        try expect(!Windows.menuTargets("A", focused: nil), "unknown focus must block Save")
+        let binding = UUID().uuidString
+        for (method, params) in [
+            ("bind", ["scope": "app", "window": 1] as [String: Any]),
+            ("observe", ["binding": binding, "window": 2]),
+            ("act", ["binding": binding, "window": 1, "observe": true,
+                     "steps": [["type": "key_press", "key": "cmd+s"]]])
+        ] {
+            let data = try JSONSerialization.data(withJSONObject: ["v": 1, "id": "app", "method": method, "params": params])
+            try Wire.request(data).validateWindowFields()
+        }
     }
 
     private func transientWindowChecks() throws {
