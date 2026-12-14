@@ -145,8 +145,8 @@ struct UserBubble: View {
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The message has a bubble under its photos: text, or a quote drawn in it.
-    private var hasBubble: Bool { !Self.badgeOnPhotos(text: text, quoteInBubble: quote != nil || !comments.isEmpty) }
+    /// The message has a bubble under its photos and picks: words, or a quote drawn in it.
+    private var hasBubble: Bool { !Self.badgeOnPhotos(text: words, quoteInBubble: quote != nil || !comments.isEmpty) }
 
     /// Where the mark sits: on the text bubble when there is one, and on the
     /// photos' corner only for photos sent alone.
@@ -172,23 +172,31 @@ struct UserBubble: View {
                     SendProblemIcon(problem: problem, text: text)
                 }
                 VStack(alignment: .trailing, spacing: 6) {
-                    if !images.isEmpty {
-                        UserImageGrid(images: images)
+                    if !photos.isEmpty {
+                        UserImageGrid(images: photos)
                             // Only photos alone carry it.
-                            .markBadge(hasBubble ? nil : mark)
+                            .markBadge(hasBubble || !picks.isEmpty ? nil : mark)
+                    }
+                    if !picks.isEmpty {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            ForEach(Array(picks.enumerated()), id: \.offset) { index, pick in
+                                ElementPickCard(pick: pick, picture: index == 0 ? pickPicture : nil)
+                            }
+                        }
+                        .markBadge(hasBubble ? nil : mark)
                     }
                     if hasBubble {
                         Group {
                             if !comments.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     SentComments(comments: comments)
-                                    if !text.isEmpty { textBody }
+                                    if !words.isEmpty { textBody }
                                 }
-                            } else if !text.isEmpty {
+                            } else if !words.isEmpty {
                                 textBody
                             }
                         }
-                            .quotedAbove(quote, tone: .sent, hasContent: !text.isEmpty || !comments.isEmpty, onTap: onQuote)
+                            .quotedAbove(quote, tone: .sent, hasContent: !words.isEmpty || !comments.isEmpty, onTap: onQuote)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(Palette.primary, in: RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous))
@@ -212,33 +220,40 @@ struct UserBubble: View {
     /// The message's words and the elements it picked (Point and Chat).
     private var pieces: [ElementPick.Piece] { ElementPick.pieces(of: text) }
 
-    /// The message has words to select, not only a picked element.
-    private var selects: Bool {
-        pieces.contains { piece in
-            if case .text(let words) = piece { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
+    /// The elements it picked, each shown as a card above the bubble.
+    private var picks: [ElementPick] {
+        pieces.compactMap { piece in if case .pick(let pick) = piece { pick } else { nil } }
+    }
+
+    /// The message's words, its picks taken out.
+    private var words: String {
+        pieces.compactMap { piece in if case .text(let words) = piece { words } else { nil } }.joined(separator: "\n\n")
+    }
+
+    /// The picture Point and Chat sends with a pick, which goes in its card
+    /// rather than among the photos.
+    private var pickPicture: UserImage? { Self.pickPicture(in: images, picks: picks.count) }
+
+    /// The photos and files shown above the cards.
+    private var photos: [UserImage] {
+        let picture = pickPicture
+        return images.filter { $0 != picture }
+    }
+
+    /// `pick.png` among a message's files, when the message holds a pick.
+    nonisolated static func pickPicture(in images: [UserImage], picks: Int) -> UserImage? {
+        guard picks > 0 else { return nil }
+        return images.first { image in
+            if case .stored(let upload) = image { upload.isImage && upload.name == "pick.png" } else { false }
         }
     }
 
-    /// The message's text, white on the bubble, with a chip for each element
-    /// it picked.
-    @ViewBuilder
+    /// The message has words to select, not only a picked element.
+    private var selects: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The message's words, white on the bubble.
     private var textBody: some View {
-        let pieces = pieces
-        if pieces.count == 1, case .text(let words) = pieces[0] {
-            wordsView(words, first: true, last: true)
-        } else {
-            let texts = pieces.indices.filter { if case .text = pieces[$0] { true } else { false } }
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(pieces.enumerated()), id: \.offset) { index, piece in
-                    switch piece {
-                    case .text(let text):
-                        wordsView(text, first: index == texts.first, last: index == texts.last)
-                    case .pick(let pick):
-                        ElementPickChip(pick: pick, tone: .sent)
-                    }
-                }
-            }
-        }
+        wordsView(words, first: true, last: true)
     }
 
     private func wordsView(_ words: String, first: Bool, last: Bool) -> some View {
@@ -347,6 +362,9 @@ enum UserImageShape: Equatable {
     case square(CGFloat)
     /// The photo's own shape, fit inside this box and the width there is.
     case natural(CGSize)
+    /// This wide, as tall as its shape asks up to `maxHeight`, cut from the
+    /// top: the top of a card, which rounds its corners.
+    case banner(width: CGFloat, maxHeight: CGFloat)
 
     /// The size a picture of `pixels` takes at most in `box`, at its own
     /// shape. A smaller one keeps its size, a pixel to a point, as on the web.
@@ -484,6 +502,12 @@ struct UserImageTile: View {
                     .frame(width: box.width * 0.75, height: box.height * 0.75)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+        case .banner(let width, let maxHeight):
+            // Until it loads: a 4:3 box.
+            let height = picture.map { min(maxHeight, width * CGFloat($0.height) / CGFloat(max(1, $0.width))) } ?? width * 0.75
+            content
+                .frame(width: width, height: height, alignment: .top)
+                .clipped()
         }
     }
 

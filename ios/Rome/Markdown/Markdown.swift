@@ -1047,7 +1047,7 @@ struct MarkdownText: View {
         case .diagram(let source):
             MarkdownDiagram(source: source) { code(source, at: position) }
         case .elementPick(let pick):
-            ElementPickChip(pick: pick)
+            ElementPickCard(pick: pick)
         case .rule:
             Rectangle().fill(Palette.hair).frame(height: 1).padding(.vertical, 4)
         case .image(let alt, let src):
