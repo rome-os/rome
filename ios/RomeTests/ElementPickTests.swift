@@ -55,10 +55,39 @@ import Testing
         #expect(Self.pick([#"app: "Safari""#, #"label: "Comp"#], closed: false) == ["app=Safari"])
     }
 
-    @Test func namesTheElementOrTheArea() throws {
-        #expect(try #require(ElementPick.parse(lines: Self.body, closed: true)).name == "Safari · link · Compare plans")
+    @Test func namesWhatWasPickedByItsWordsOrItsArea() throws {
+        // The first line of the text, not the element's kind or its label.
+        let pick = try #require(ElementPick.parse(lines: Self.body, closed: true))
+        #expect(pick.title == "Line one")
+        let selected = try #require(ElementPick.parse(lines: Self.body + [#"selected_text: "$24""#], closed: true))
+        #expect(selected.title == "$24")
+        let labelled = try #require(ElementPick.parse(lines: [#"app: "Safari""#, #"label: "Compare plans""#], closed: true))
+        #expect(labelled.title == "Compare plans")
         let area = try #require(ElementPick.parse(lines: [#"app: "Figma""#, #"area: "640x480""#], closed: true))
-        #expect(area.name == "Figma · Area 640x480")
+        #expect(area.title == "Area 640 × 480")
+    }
+
+    @Test func saysWhereItWasPicked() throws {
+        #expect(try #require(ElementPick.parse(lines: Self.body, closed: true)).source == "Safari · acme.com")
+        let www = try #require(ElementPick.parse(lines: [#"app: "Edge""#, #"url: "https://www.x.com/a""#], closed: true))
+        #expect(www.source == "Edge · x.com")
+        let app = try #require(ElementPick.parse(lines: [#"app: "Notes""#], closed: true))
+        #expect(app.source == "Notes")
+    }
+
+    @Test func opensTheFieldsWithoutTheKindAndWithOneOfALabelAndATextThatSayTheSame() throws {
+        let fields = { (lines: [String]) in try #require(ElementPick.parse(lines: lines, closed: true)).shownEntries.map(\.field.rawValue) }
+        #expect(try fields(Self.body) == ["app", "window", "url", "label", "text"])
+        #expect(try fields([#"label: "Buy""#, #"text: "Buy  now""#]) == ["text"])
+        #expect(try fields([#"label: "Ann @ann Line one Line two""#, #"text: "Line one\n\nLine two""#]) == ["label"])
+    }
+
+    @Test func pickPNGGoesInTheCardOnlyWithAPick() {
+        let pick = UserImage.stored(UploadLines.Upload(name: "pick.png", linkPath: "/api/assets/\(String(repeating: "a", count: 32)).png"))
+        let photo = UserImage.stored(UploadLines.Upload(name: "shot.png", linkPath: "/api/assets/\(String(repeating: "b", count: 32)).png"))
+        #expect(UserBubble.pickPicture(in: [photo, pick], picks: 1) == pick)
+        #expect(UserBubble.pickPicture(in: [photo, pick], picks: 0) == nil)
+        #expect(UserBubble.pickPicture(in: [photo], picks: 1) == nil)
     }
 
     @Test func aReplyShowsAPickAndKeepsABadFenceAsCode() throws {

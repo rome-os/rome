@@ -3,7 +3,7 @@ import SwiftUI
 /// An element picked on the sender's screen with Point and Chat
 /// (`docs/design/point-and-chat.md`), from an ```` ```element_pick ```` fence:
 /// one `key: "value"` line per field, each value a JSON string. The chat shows
-/// it as a chip naming the app and the element, as the web does.
+/// it as a card with its picture, as the web does.
 struct ElementPick: Hashable {
     /// The fields the chat shows, in the order it shows them. `source` is left
     /// out: it tells the model the values are data, and says nothing to the
@@ -13,7 +13,7 @@ struct ElementPick: Hashable {
         case selectedText = "selected_text"
         case area
 
-        /// The field's name in the opened chip.
+        /// The field's name in the opened card.
         var title: String {
             switch self {
             case .app: String(localized: "App")
@@ -42,14 +42,47 @@ struct ElementPick: Hashable {
         entries.first { $0.field == field }?.value
     }
 
-    /// "Safari · link · Compare plans". A dragged area has no element: its
-    /// size names it, "Figma · Area 640x480".
-    var name: String {
-        var named = [value(.app), value(.element), value(.label)]
-        if value(.element) == nil, value(.label) == nil, let area = value(.area) {
-            named.append(String(localized: "Area \(area)"))
+    /// What was picked: the selected text, else the first line of the text,
+    /// else the label. A label is what the app tells Accessibility, and for a
+    /// post or a card it strings every line together, so the words on screen
+    /// come first. A dragged area has none of them: its size names it, "Area
+    /// 640 × 480". The web's card names it the same way.
+    var title: String {
+        let firstLine = value(.text)?
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        if let words = value(.selectedText) ?? firstLine ?? value(.label) { return words }
+        if let area = value(.area) {
+            return String(localized: "Area \(area.replacingOccurrences(of: "x", with: " × "))")
         }
-        return named.compactMap { $0 }.joined(separator: " · ")
+        return value(.element) ?? value(.app) ?? ""
+    }
+
+    /// Where it was picked: the app, and the site for a web page,
+    /// "Safari · acme.com".
+    var source: String {
+        let site = value(.url).flatMap { URL(string: $0)?.host() }.map { host in
+            host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        return [value(.app), site].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The fields a reader opens. The element's kind is left out: it names
+    /// how the app built the element, not what the user pointed at. When the
+    /// label and the text say the same, one holding the other, only the
+    /// longer one stays.
+    var shownEntries: [Entry] {
+        var dropped: Field?
+        if let label = value(.label), let text = value(.text) {
+            let (a, b) = (Self.collapsed(label), Self.collapsed(text))
+            if b.contains(a) { dropped = .label } else if a.contains(b) { dropped = .text }
+        }
+        return entries.filter { $0.field != .element && $0.field != dropped }
+    }
+
+    private static func collapsed(_ value: String) -> String {
+        value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Whether a fence's info string makes it a pick block.
@@ -149,87 +182,107 @@ struct ElementPick: Hashable {
     }
 }
 
-/// A picked element in a message: a chip naming the app and the element,
-/// closed at first, which opens the fields under it. The values come from
-/// another app, so they show as plain text, links included.
-struct ElementPickChip: View {
+/// A picked element in a message, as one card: its picture when the message
+/// carries one, then what was picked and where. A tap on the picture opens it
+/// full screen, and a tap on the line under it opens the fields. The values
+/// come from another app, so they show as plain text, links included.
+struct ElementPickCard: View {
     let pick: ElementPick
-    /// `.sent` on the guardian's own bubble, `.received` in a reply.
-    var tone: QuotedReply.Tone = .received
+    /// The pick's picture, `pick.png` among the message's files.
+    var picture: UserImage? = nil
     #if DEBUG
-    /// Snapshot runs only: chips open at first.
+    /// Snapshot runs only: cards open at first.
     static var startsOpen = false
     #else
     static let startsOpen = false
     #endif
-    @State private var open = ElementPickChip.startsOpen
+    @State private var open = ElementPickCard.startsOpen
+    @State private var viewer: PhotoViewerStart?
     @Environment(\.rowTopHold) private var rowTopHold
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var ink: Color { tone == .sent ? .white : Palette.fg }
-    private var muted: Color { tone == .sent ? Color.white.opacity(0.75) : Palette.sub }
-    private var fill: Color { tone == .sent ? Color.white.opacity(0.14) : Palette.taskChip }
-    private var border: Color { tone == .sent ? Color.white.opacity(0.3) : Palette.hair }
-    private static let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    /// As wide as the web's card, at phone scale.
+    static let width: CGFloat = 260
+    private static let shape = RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous)
+
+    private var gallery: [ViewerImage] { ViewerImage.gallery(picture.map { [$0] } ?? []) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let picture {
+                UserImageTile(image: picture, width: ImageThumbnailWidths.chat, shape: .banner(width: Self.width, maxHeight: 320))
+                    .contentShape(Rectangle())
+                    .onTapGesture { viewer = PhotoViewerStart(id: picture.viewerID, in: gallery) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens the photo full screen")
+                Rectangle().fill(Palette.hair).frame(height: 0.5)
+            }
             Button(action: toggle) {
-                HStack(spacing: 8) {
-                    Image(systemName: "cursorarrow.square")
-                        .romeFont(14)
-                        .foregroundStyle(muted)
-                        .accessibilityHidden(true)
-                    Text(verbatim: pick.name)
-                        .romeFont(15)
-                        .foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: pick.title)
+                        .romeFont(15, .semibold)
+                        .foregroundStyle(Palette.fg)
                         .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .romeFont(11, .semibold)
-                        .foregroundStyle(muted)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .accessibilityHidden(true)
+                    HStack(spacing: 5) {
+                        Image(systemName: "cursorarrow.square")
+                            .romeFont(12)
+                            .accessibilityHidden(true)
+                        Text(verbatim: pick.source)
+                            .romeFont(13)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .romeFont(11, .semibold)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Palette.sub)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(fill, in: Self.shape)
-                .overlay(Self.shape.strokeBorder(border, lineWidth: 1))
-                .contentShape(Self.shape)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint(open ? Text("Show less") : Text("Show more"))
             if open {
                 let column = titleWidth
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(pick.entries, id: \.field) { entry in
+                    ForEach(pick.shownEntries, id: \.field) { entry in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(verbatim: entry.field.title)
-                                .romeFont(15)
-                                .foregroundStyle(muted)
+                                .romeFont(14)
+                                .foregroundStyle(Palette.sub)
                                 .frame(width: column, alignment: .leading)
                             Text(verbatim: entry.value)
-                                .romeFont(15)
-                                .foregroundStyle(ink)
+                                .romeFont(14)
+                                .foregroundStyle(Palette.fg)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
             }
         }
-        // Open, it takes the bubble's whole width, so the values wrap there
-        // and the row is measured as tall as it is drawn.
-        .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
+        .frame(width: Self.width, alignment: .leading)
+        .background(Palette.elevated)
+        .clipShape(Self.shape)
+        .overlay(Self.shape.strokeBorder(Palette.hair, lineWidth: 0.5))
+        .fullScreenCover(item: $viewer) { start in
+            PhotoViewer(images: gallery, start: start.index)
+        }
     }
 
     /// The widest name of the fields shown, as drawn: the names' column. A
     /// SwiftUI `Grid` here left the values a narrow column and the row a line
     /// shorter than drawn.
     private var titleWidth: CGFloat {
-        let font = UIFont.systemFont(ofSize: ScaledFont.scaled(15, for: dynamicTypeSize))
-        let widest = pick.entries.map { ($0.field.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let font = UIFont.systemFont(ofSize: ScaledFont.scaled(14, for: dynamicTypeSize))
+        let widest = pick.shownEntries.map { ($0.field.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return widest.rounded(.up) + 1
     }
 
