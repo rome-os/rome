@@ -81,6 +81,7 @@ function telegramBot(
 ): ApiConnection {
   return connection({
     connectionKind: "telegram",
+    severalAccounts: true,
     id: state === "unauthorized" ? null : id,
     grants: { bot: state },
     display: { bot: handle ? grantDisplay({ displayName: "Rome", handle }) : null },
@@ -391,6 +392,7 @@ describe("ConnectionsSection — adding an account", () => {
   function feishu(id: string, name: string): ApiConnection {
     return connection({
       connectionKind: "feishu",
+      severalAccounts: true,
       id,
       channel: id,
       grants: { app: "authorized" },
@@ -467,7 +469,7 @@ describe("ConnectionsSection — GitHub", () => {
   it("shows one tile, with the whole-account way under Advanced in its detail", () => {
     renderSection([oauth("github_app"), oauth("github")]);
     expect(kindsIn(addList())).toEqual(["github_app"]);
-    fireEvent.click(screen.getByRole("button", { name: "Open GitHub (by repository)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
     expect(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Advanced" }),
     ).toBeTruthy();

@@ -393,6 +393,7 @@ describe("ConnectionDetailPage — several accounts", () => {
   function feishu(overrides: Partial<ApiConnection> = {}): ApiConnection {
     return connection({
       connectionKind: "feishu",
+      severalAccounts: true,
       channel: "feishu",
       grants: { app: "authorized" },
       capabilities: {
