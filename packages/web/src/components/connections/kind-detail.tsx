@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { AddAccount } from "@/components/connections/account-controls";
@@ -23,6 +24,7 @@ import {
   listedAccountCard,
   listsAccounts,
   type ConnectionView,
+  composioCard,
 } from "@/lib/connection-cards";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
 import {
@@ -310,6 +312,42 @@ export function KindDetailPane({
           onOpenAccount={onOpenAccount}
         />
       )}
+    </DetailPane>
+  );
+}
+
+/** Composio's own detail: its sign-in, which every Composio service rides on. */
+export function ComposioDetailPane({
+  composio,
+  backLabel,
+  onClose,
+  onRefresh,
+  onFlash,
+}: {
+  composio: ComposioCliStatus | null;
+  backLabel: string;
+  onClose: () => void;
+  onRefresh: () => void;
+  onFlash: (message: string) => void;
+}) {
+  return (
+    <DetailPane
+      label="Composio"
+      backLabel={backLabel}
+      onClose={onClose}
+      mark={<ConnectionBrandBadge connection="composio" />}
+      status={
+        <StatusIndicator
+          status={connectionStatus(composio?.loggedIn ? { state: "working" } : null)}
+        />
+      }
+    >
+      <ConnectionDetailBody
+        card={composioCard(composio)}
+        composio={composio}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
     </DetailPane>
   );
 }

@@ -7,7 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { KindDetailPane } from "@/components/connections/kind-detail";
+import { ComposioDetailPane, KindDetailPane } from "@/components/connections/kind-detail";
 import { resolveRoute, viewRoute } from "@/lib/connection-cards";
 import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
@@ -30,6 +30,8 @@ const BACK_TO_LIST = "/settings/connections";
 const SHOPIFY_SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 
 const CONNECTIONS_QUERY_KEY = ["connection-detail", "connections"] as const;
+/** Composio's own detail, beside the kinds' routes. */
+const COMPOSIO_ROUTE = "composio";
 const COMPOSIO_QUERY_KEY = ["connection-detail", "composio"] as const;
 
 function useConnections() {
@@ -124,6 +126,20 @@ export default function ConnectionDetailPage() {
   // Telegram bot's card.
   const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
   const view = requested ? resolveRoute(kinds, connections, requested) : null;
+
+  if (serviceId === COMPOSIO_ROUTE) {
+    return (
+      <Page>
+        <ComposioDetailPane
+          composio={composio}
+          backLabel="Connections"
+          onClose={backToList}
+          onRefresh={refresh}
+          onFlash={flash}
+        />
+      </Page>
+    );
+  }
 
   // Unknown / unmatched route — back to the list.
   if (!view) {

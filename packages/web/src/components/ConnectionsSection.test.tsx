@@ -129,7 +129,13 @@ function section(
     kinds = kindsOf(connections),
     composio = null,
     onRefresh = rs.fn(async () => null),
-  }: { kinds?: Kind[]; composio?: ComposioCliStatus | null; onRefresh?: Refresh } = {},
+    onFlash = rs.fn(),
+  }: {
+    kinds?: Kind[];
+    composio?: ComposioCliStatus | null;
+    onRefresh?: Refresh;
+    onFlash?: (message: string) => void;
+  } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
@@ -142,7 +148,7 @@ function section(
           loading={false}
           error={null}
           onRefresh={onRefresh}
-          onFlash={rs.fn()}
+          onFlash={onFlash}
         />
       </MemoryRouter>
     </QueryClientProvider>
@@ -369,6 +375,23 @@ describe("ConnectionsSection — several accounts", () => {
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
+  });
+
+  it("says a disconnect failed and offers it again when the request never reaches Rome", async () => {
+    const onFlash = rs.fn();
+    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onFlash });
+    rs.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
+    const pane = screen.getByRole("dialog", { name: "Telegram bot" });
+
+    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome" }));
+
+    await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to disconnect."));
+    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    expect(
+      (within(pane).getByRole("button", { name: "Disconnect Rome" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("opens one account's own detail from its row", () => {

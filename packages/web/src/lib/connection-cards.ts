@@ -22,6 +22,7 @@ import type {
   Kind,
 } from "@/lib/connections-api";
 import type { ComposioCliStatus } from "@/lib/provider-types";
+import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import type { ChatSettingField } from "@rome/api-types/chat-settings";
 
 /** The copy key a slot renders under (`connections.cards.<service>.<key>`). */
@@ -112,6 +113,10 @@ export function resolveRoute(
   if (own) return { kind: own, account: null };
   const holding = kinds.find((kind) => (kind.otherWays ?? []).some((way) => way.kind === route));
   if (holding) return { kind: holding, account: null };
+  // A kind left out because its other way is connected, as GitHub for the
+  // whole account beside Rome's GitHub App.
+  const instead = kinds.find((kind) => (KIND_EXCLUDES[route] ?? []).includes(kind.kind));
+  if (instead) return { kind: instead, account: null };
   const connection = connections.find((entry) => entry.channel === route);
   const id = connection?.id ?? route;
   for (const kind of kinds) {

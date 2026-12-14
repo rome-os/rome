@@ -229,7 +229,8 @@ export async function revokeConnectionGrant(
 }
 
 async function teardown(url: string): Promise<TeardownResult> {
-  const response = await fetch(url, { method: "DELETE" });
+  const response = await fetch(url, { method: "DELETE" }).catch(() => null);
+  if (!response) return { ok: false, error: "Failed to disconnect." };
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as { error?: string } | null;
     return { ok: false, error: payload?.error || "Failed to disconnect." };

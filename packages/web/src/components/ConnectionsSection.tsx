@@ -10,7 +10,11 @@ import {
   useComposioReturnNotice,
 } from "@/components/connections/composio-services";
 import { DetailPane } from "@/components/connections/detail-pane";
-import { KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
+import {
+  ComposioDetailPane,
+  KindBadge,
+  KindDetailPane,
+} from "@/components/connections/kind-detail";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -384,24 +388,13 @@ export function ConnectionsSection({
         )}
 
         {composioOpen ? (
-          <DetailPane
-            label="Composio"
+          <ComposioDetailPane
+            composio={composio}
             backLabel={t("tabs.Connections")}
             onClose={() => select(null)}
-            mark={<ConnectionBrandBadge connection="composio" />}
-            status={
-              <StatusIndicator
-                status={connectionStatus(composio?.loggedIn ? { state: "working" } : null)}
-              />
-            }
-          >
-            <ConnectionDetailBody
-              card={composioCard(composio)}
-              composio={composio}
-              onRefresh={refreshInBackground}
-              onFlash={onFlash}
-            />
-          </DetailPane>
+            onRefresh={refreshInBackground}
+            onFlash={onFlash}
+          />
         ) : selected ? (
           <KindDetailPane
             // Each opens fresh, never mid-confirmation.
