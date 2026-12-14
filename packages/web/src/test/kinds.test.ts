@@ -38,10 +38,10 @@ describe("kindsOf, by core's rules", () => {
     ]);
   });
 
-  it("lists each GitHub way on its own once either is connected", () => {
+  it("drops the other GitHub way once one is connected, since the two exclude each other", () => {
     const kinds = kindsOf([connected("github_app", "a"), connection("github")]);
-    expect(kinds.map((kind) => kind.kind)).toEqual(["github", "github_app"]);
-    expect(kinds.every((kind) => kind.otherWays === undefined)).toBe(true);
+    expect(kinds.map((kind) => kind.kind)).toEqual(["github_app"]);
+    expect(kinds[0]!.otherWays).toBeUndefined();
   });
 
   it("offers another account only on a kind that takes several", () => {
