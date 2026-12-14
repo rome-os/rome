@@ -277,7 +277,6 @@
       "line": {
         "bot": {
           "titleFallback": "Your agent's LINE account",
-          "subtitle": "Create a LINE Official Account and turn on its Messaging API.",
           "bullets": {
             "reply": "Reply when people message {{identity}}",
             "start": "Start a task when a new message arrives"
