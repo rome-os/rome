@@ -3,6 +3,8 @@ import SwiftUI
 /// Screens pushed on the main stack.
 enum Route: Hashable {
     case taskChat(chatId: String, title: String)
+    /// An app main chat, pushed over its app inside the app's sheet.
+    case appChat(chatId: String)
 }
 
 /// The pages the drawer switches between. Each is the root of the main stack,
@@ -97,6 +99,11 @@ struct MainShell: View {
     @State private var openApp: InstalledApp?
     /// The page of `openApp` a chat linked to, in place of its first.
     @State private var openAppStart: URL?
+    /// Pages pushed inside `openApp`'s sheet: its app main chat, and a task
+    /// chat opened from there. Back returns to the app as it was.
+    @State private var appPath: [Route] = []
+    /// The app whose chat button waits for its app main chat to be made.
+    @State private var appChatOpening: String?
     /// The same for `agentApp`.
     @State private var agentAppStart: URL?
     /// A file linked in a chat, opened over the main stack.
@@ -130,6 +137,7 @@ struct MainShell: View {
         // Split in two: as one chain, the type checker gives up on CI.
         presented
         .onChange(of: path) { Keyboard.dismiss() }
+        .onChange(of: appPath) { Keyboard.dismiss() }
         .onChange(of: agentPage) { _, shown in
             Keyboard.dismiss()
             // Opened or closed, it starts on its own page again.
@@ -149,6 +157,8 @@ struct MainShell: View {
         .onChange(of: page) { _, shown in if shown != nil { Keyboard.dismiss() } }
         .onChange(of: openApp) { _, shown in
             if shown != nil { Keyboard.dismiss() } else { openAppStart = nil }
+            // Closed, or another app in its place: it opens on the app.
+            appPath = []
         }
         // A tap on the widget: its app, Apps or Chat in front, nothing over it.
         // Taken on appear too: a link routed while this shell was being
@@ -276,9 +286,10 @@ struct MainShell: View {
                 .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
-                .instancePageSheet(workspace: workspace, url: $page)
-                .appSheet(workspace: workspace, app: $openApp, start: openAppStart, onChat: { app in openAppChat(app) })
-                .linkedFileViewer(backend: workspace.backend, request: $linkedFile, top: geometry.safeAreaInsets.top + 58, shown: { workspace.linkedFileShown = $0 }) { page = $0 }
+                // While an app's sheet is up, these show from inside it (`appSheet`).
+                .instancePageSheet(workspace: workspace, url: gated($page, openApp == nil))
+                .sheet(item: $openApp) { app in appSheet(app) }
+                .linkedFileViewer(backend: workspace.backend, request: gated($linkedFile, openApp == nil), top: geometry.safeAreaInsets.top + 58, shown: { workspace.linkedFileShown = $0 }) { page = $0 }
                 .environment(\.isVisitor, workspace.isVisitor)
                 .environment(\.shareAgentName, AgentName.display(workspace.agentName))
                 // Over the page, so beside a pinned drawer they sit above the chat.
@@ -290,46 +301,15 @@ struct MainShell: View {
         // The keyboard moves only the page, which makes room for it itself:
         // a pinned drawer beside the chat stays where it is, its bottom row too.
         .ignoresSafeArea(.keyboard)
-        .fullScreenCover(item: $agentPage, onDismiss: {
-            // Settings is a sheet of this view, so it waits for the cover to be gone.
-            guard openUsageAfterCover else { return }
-            openUsageAfterCover = false
-            settingsPath = []
-            showSettings = true
-        }) { route in
-            // Its own stack: a task opens inside the page, and back returns
-            // to the Tasks as they were.
-            NavigationStack(path: $agentPath) {
-                AgentPage(workspace: workspace, route: route, tab: $agentTab, onOpenTask: { chat in
-                    agentPath.append(.taskChat(chatId: chat.id, title: chat.name))
-                }, onClose: { agentPage = nil })
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Route.self) { route in
-                    destination(route)
-                }
-            }
-            .environment(model)
-            .environment(\.chatLinkOpener, actions.linkOpener)
-            // Settings is a sheet of this view: the cover closes first.
-            .environment(\.openUsage, actions.openUsageFromCover)
-            .environment(\.connectDevice, model.deviceConnectAction)
-            .environment(\.visibleChat, visibleChat)
-            .environment(\.isVisitor, workspace.isVisitor)
-            .environment(\.shareAgentName, AgentName.display(workspace.agentName))
-            .instancePageSheet(workspace: workspace, url: $agentLinkPage)
-            .appSheet(workspace: workspace, app: $agentApp, start: agentAppStart)
-            .linkedFileViewer(backend: workspace.backend, request: $agentLinkedFile, shown: { workspace.linkedFileShown = $0 }) { agentLinkPage = $0 }
-            .presentationBackground(Palette.bg)
-            .agentZoomTransition(route.zoomSource, in: agentZoom)
+        .fullScreenCover(item: gated($agentPage, openApp == nil), onDismiss: agentCoverClosed) { route in
+            agentCover(route)
         }
-        .sheet(isPresented: $showSettings) {
+        .sheet(isPresented: gated($showSettings, openApp == nil)) {
             settingsSheet
         }
         // A connect card's device connection: its authorization, then the card checks.
-        .sheet(item: Binding(get: { model.connections.request }, set: { if $0 == nil { model.connections.request?.finish(false) } })) { request in
-            ConnectDeviceSheet(request: request)
-                .presentationBackground(Palette.sheet)
-                .presentationCornerRadius(22)
+        .sheet(item: gated(connectRequest, openApp == nil)) { request in
+            connectSheet(request)
         }
         #if DEBUG
         .overlay {
@@ -419,6 +399,99 @@ struct MainShell: View {
         // the composer keeps its text.
     }
 
+    /// `binding` while `here` holds, else nothing. A view that presents a
+    /// sheet presents nothing else, so what a chat opens over itself shows
+    /// from the shell, or, while an app's sheet is up, from inside the sheet.
+    private func gated<Item>(_ binding: Binding<Item?>, _ here: Bool) -> Binding<Item?> {
+        Binding(get: { here ? binding.wrappedValue : nil }, set: { if here { binding.wrappedValue = $0 } })
+    }
+
+    private func gated(_ binding: Binding<Bool>, _ here: Bool) -> Binding<Bool> {
+        Binding(get: { here && binding.wrappedValue }, set: { if here { binding.wrappedValue = $0 } })
+    }
+
+    /// A connect card's device connection; closing it unanswered declines.
+    private var connectRequest: Binding<DeviceConnectRequest?> {
+        Binding(get: { model.connections.request }, set: { if $0 == nil { model.connections.request?.finish(false) } })
+    }
+
+    private func connectSheet(_ request: DeviceConnectRequest) -> some View {
+        ConnectDeviceSheet(request: request)
+            .presentationBackground(Palette.sheet)
+            .presentationCornerRadius(22)
+    }
+
+    /// The Agent page, in a cover over the shell or over an app's sheet.
+    private func agentCover(_ route: AgentRoute) -> some View {
+        // Its own stack: a task opens inside the page, and back returns
+        // to the Tasks as they were.
+        NavigationStack(path: $agentPath) {
+            AgentPage(workspace: workspace, route: route, tab: $agentTab, onOpenTask: { chat in
+                agentPath.append(.taskChat(chatId: chat.id, title: chat.name))
+            }, onClose: { agentPage = nil })
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { route in
+                destination(route)
+            }
+        }
+        .environment(model)
+        .environment(\.chatLinkOpener, actions.linkOpener)
+        // Settings is a sheet of this view: the cover closes first.
+        .environment(\.openUsage, actions.openUsageFromCover)
+        .environment(\.connectDevice, model.deviceConnectAction)
+        .environment(\.visibleChat, visibleChat)
+        .environment(\.isVisitor, workspace.isVisitor)
+        .environment(\.shareAgentName, AgentName.display(workspace.agentName))
+        .instancePageSheet(workspace: workspace, url: $agentLinkPage)
+        .appSheet(workspace: workspace, app: $agentApp, start: agentAppStart)
+        .linkedFileViewer(backend: workspace.backend, request: $agentLinkedFile, shown: { workspace.linkedFileShown = $0 }) { agentLinkPage = $0 }
+        .presentationBackground(Palette.bg)
+        .agentZoomTransition(route.zoomSource, in: agentZoom)
+    }
+
+    /// Settings is a sheet of the view under the cover, so it waits for the
+    /// cover to be gone.
+    private func agentCoverClosed() {
+        guard openUsageAfterCover else { return }
+        openUsageAfterCover = false
+        settingsPath = []
+        showSettings = true
+    }
+
+    /// An app in its sheet, with a stack of its own: the chat button pushes
+    /// the app main chat over the app, and Back returns to the app as it was
+    /// (DESIGN.md 12). What the chat opens shows over the sheet, from inside it.
+    private func appSheet(_ app: InstalledApp) -> some View {
+        NavigationStack(path: $appPath) {
+            AppWebScreen(workspace: workspace, app: app, startURL: openAppStart, onChat: { openAppChat($0) }, chatOpening: appChatOpening == app.id)
+                .navigationDestination(for: Route.self) { route in
+                    destination(route)
+                }
+        }
+        .id(app.id)
+        .environment(\.chatLinkOpener, actions.linkOpener)
+        .environment(\.openUsage, actions.openUsage)
+        .environment(\.connectDevice, model.deviceConnectAction)
+        .environment(\.openTaskChat, actions.openTaskChat)
+        .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
+        .environment(\.agentZoom, agentZoom)
+        .environment(\.visibleChat, visibleChat)
+        .environment(\.isVisitor, workspace.isVisitor)
+        .environment(\.shareAgentName, AgentName.display(workspace.agentName))
+        .instancePageSheet(workspace: workspace, url: gated($page, openApp != nil))
+        .linkedFileViewer(backend: workspace.backend, request: gated($linkedFile, openApp != nil), shown: { workspace.linkedFileShown = $0 }) { page = $0 }
+        .fullScreenCover(item: gated($agentPage, openApp != nil), onDismiss: agentCoverClosed) { route in
+            agentCover(route)
+        }
+        .sheet(isPresented: gated($showSettings, openApp != nil)) {
+            settingsSheet
+        }
+        .sheet(item: gated(connectRequest, openApp != nil)) { request in
+            connectSheet(request)
+        }
+        .modifier(WebSheetPresentation(dragToClose: false))
+    }
+
     /// A tap on the widget: its app, Apps or Chat in front, nothing over it.
     /// Everything presented closes first, the screens' own sheets and covers
     /// included (a photo, a share sheet, a page from an app), and the link is
@@ -498,7 +571,33 @@ struct MainShell: View {
         case .taskChat(let chatId, let title):
             TaskChatScreen(workspace: workspace, chatId: chatId, initialTitle: title)
                 .id(chatId)
+        case .appChat(let chatId):
+            appChatScreen(chatId)
         }
+    }
+
+    /// An app main chat over its app, in the app's sheet: Back in place of
+    /// the drawer button, on the chat's own page color, not the sheet's.
+    private func appChatScreen(_ chatId: String) -> some View {
+        TopicChatScreen(
+            workspace: workspace,
+            chatId: chatId,
+            draftKey: chatId,
+            onMenu: { if !appPath.isEmpty { appPath.removeLast() } },
+            onAgent: { id, tab in
+                if let tab { agentTab = tab }
+                agentPage = AgentRoute(tasksChatId: id ?? chatId, chatKey: id ?? chatId)
+            },
+            onArchived: { appPath = [] },
+            onCreated: { _ in },
+            inFront: visibleChat == chatId,
+            backs: true
+        )
+        .environment(\.offScreen, visibleChat != chatId)
+        .environment(\.pageBackground, Palette.bg)
+        // Keep the swipe-back gesture with a hidden navigation bar.
+        .background(SwipeBackEnabler())
+        .id(chatId)
     }
 
     /// What the chat rows call back into the shell. The environment holds
@@ -511,9 +610,10 @@ struct MainShell: View {
             if let tab { agentTab = tab }
             agentPage = AgentRoute(tasksChatId: conciergeChatID, chatKey: conciergeChatID)
         }
-        actions.openTaskChat.run = { path.append(.taskChat(chatId: $0.chatId, title: $0.title)) }
+        actions.openTaskChat.run = { pushChat(.taskChat(chatId: $0.chatId, title: $0.title)) }
         // A page's voice conversation line: that chat in front, as from the drawer.
         actions.returnToVoiceConversation.run = { chat in
+            openApp = nil
             show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
             closeDrawer()
         }
@@ -569,6 +669,9 @@ struct MainShell: View {
             if agentPage != nil {
                 agentAppStart = start
                 agentApp = app
+            } else if openApp?.id == app.id {
+                // Its own chat linked it: back to the app, as it was.
+                appPath = []
             } else {
                 openAppStart = start
                 openApp = app
@@ -578,23 +681,34 @@ struct MainShell: View {
         }
     }
 
+    /// Pushes a chat on the stack in front: the Agent page's, an app's
+    /// sheet's, else the main one.
+    private func pushChat(_ route: Route) {
+        if agentPage != nil {
+            agentPath.append(route)
+        } else if openApp != nil {
+            appPath.append(route)
+        } else {
+            path.append(route)
+        }
+    }
+
     /// A topic chat or the main Chat shows in place of the page, the Agent
-    /// page closing first; a task chat is pushed where the link was. A chat
+    /// page and an app's sheet closing first; a task chat is pushed where the
+    /// link was. A chat
     /// the app does not open stays a page of the instance.
     private func openLinkedChat(_ id: String, page: URL?) async {
         switch await workspace.chatLinkTarget(id) {
         case .main?:
             agentPage = nil
+            openApp = nil
             show(.chat)
         case .topic(let id)?:
             agentPage = nil
+            openApp = nil
             show(.topic(id))
         case .taskChat(let id, let title)?:
-            if agentPage != nil {
-                agentPath.append(.taskChat(chatId: id, title: title))
-            } else {
-                path.append(.taskChat(chatId: id, title: title))
-            }
+            pushChat(.taskChat(chatId: id, title: title))
         case nil:
             if let page { openLinkedPage(page) }
         }
@@ -649,14 +763,33 @@ struct MainShell: View {
         }
     }
 
-    /// An app's chat button: its app main chat in front, the app's sheet
-    /// closed, as the web opens it beside the app.
+    /// An app's chat button: its app main chat pushed over the app in the
+    /// app's sheet, where the web opens it beside the app. A chat the list
+    /// holds opens at once; the first open waits while the server makes it
+    /// and its messages are read, the button turning, and a second tap
+    /// meanwhile does nothing. The chat
+    /// already open under the sheet is not opened twice: the sheet closes onto it.
     private func openAppChat(_ app: InstalledApp) {
+        guard appChatOpening == nil else { return }
+        if let id = workspace.listedAppMainChat(app.id) { return showAppChat(id) }
+        appChatOpening = app.id
         Task {
-            guard let id = await workspace.openAppMainChat(app.id) else { return }
+            let id = await workspace.openAppMainChat(app.id)
+            // Its newest messages first: the chat slides in with them, not
+            // with a spinner where they will be.
+            if let id { await workspace.topicStore(id).refreshLatest() }
+            appChatOpening = nil
+            // The sheet closed or shows another app by now: nothing to push onto.
+            guard let id, openApp?.id == app.id else { return }
+            showAppChat(id)
+        }
+    }
+
+    private func showAppChat(_ id: String) {
+        if section == .topic(id) && path.isEmpty {
             openApp = nil
-            agentPage = nil
-            show(.topic(id))
+        } else {
+            appPath = [.appChat(chatId: id)]
         }
     }
 
@@ -794,16 +927,22 @@ struct MainShell: View {
     /// The chat on screen, by its store's id.
     private var visibleChat: String? {
         if agentPage != nil {
-            return Self.visibleChat(agentPath: agentPath, covered: agentLinkPage != nil || agentApp != nil || workspace.sheetCoversChat)
+            return Self.visibleChat(pushed: agentPath, covered: agentLinkPage != nil || agentApp != nil || workspace.sheetCoversChat)
+        }
+        if openApp != nil {
+            return Self.visibleChat(pushed: appPath, covered: page != nil || showSettings || workspace.sheetCoversChat)
         }
         return Self.visibleChat(section: section, path: path, covered: drawerOpen || showSettings || page != nil || openApp != nil || workspace.sheetCoversChat)
     }
 
-    /// The chat on screen while the Agent page is up: a task chat pushed
-    /// inside it, unless a sheet covers it; the page itself shows none.
-    static func visibleChat(agentPath: [Route], covered: Bool) -> String? {
-        guard !covered, case .taskChat(let chatId, _)? = agentPath.last else { return nil }
-        return chatId
+    /// The chat on screen while the Agent page or an app's sheet is up: the
+    /// chat pushed last inside it, unless a sheet covers it; the page itself
+    /// shows none.
+    static func visibleChat(pushed: [Route], covered: Bool) -> String? {
+        guard !covered, let last = pushed.last else { return nil }
+        switch last {
+        case .taskChat(let chatId, _), .appChat(let chatId): return chatId
+        }
     }
 
     /// The chat on screen: none while something covers the page (the drawer,
@@ -813,7 +952,10 @@ struct MainShell: View {
     /// `visibleChat(agentPath:covered:)` while the Agent page is up.
     static func visibleChat(section: MainSection, path: [Route], covered: Bool) -> String? {
         if covered { return nil }
-        if case .taskChat(let chatId, _)? = path.last { return chatId }
+        switch path.last {
+        case .taskChat(let chatId, _)?, .appChat(let chatId)?: return chatId
+        case nil: break
+        }
         switch section {
         case .chat: return conciergeChatID
         case .topic(let chatId): return chatId

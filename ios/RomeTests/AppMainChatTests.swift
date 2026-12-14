@@ -22,6 +22,17 @@ import Testing
         #expect(backend.topicChats.filter { $0.appMain == true }.count == 1)
     }
 
+    /// Listed once, the chat button opens it with no request and no wait.
+    @Test func aListedAppMainChatOpensWithNoRequest() async {
+        let backend = FakeBackend()
+        let workspace = workspace(backend)
+        #expect(workspace.listedAppMainChat("weather") == nil)
+        let id = await workspace.openAppMainChat("weather")
+        #expect(workspace.listedAppMainChat("weather") == id)
+        // Another app's, or a topic chat with the app, is not it.
+        #expect(workspace.listedAppMainChat("notes") == nil)
+    }
+
     @Test func aPickedAppStartsTheTopicChatAsAnAppChatOnce() async {
         let backend = FakeBackend()
         let workspace = workspace(backend)

@@ -632,9 +632,19 @@ final class StubBackend: RomeBackend {
     /// Over everything, the Agent page shows no chat of its own; a task chat
     /// pushed inside it is the one on screen until a sheet covers it.
     @Test func aTaskChatInsideTheAgentPageIsOnScreen() {
-        #expect(MainShell.visibleChat(agentPath: [], covered: false) == nil)
-        #expect(MainShell.visibleChat(agentPath: [.taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
-        #expect(MainShell.visibleChat(agentPath: [.taskChat(chatId: "c-1", title: "T")], covered: true) == nil)
+        #expect(MainShell.visibleChat(pushed: [], covered: false) == nil)
+        #expect(MainShell.visibleChat(pushed: [.taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
+        #expect(MainShell.visibleChat(pushed: [.taskChat(chatId: "c-1", title: "T")], covered: true) == nil)
+    }
+
+    /// An app's sheet shows no chat until its chat button pushes the app
+    /// main chat over the app; a task chat opened from it is then in front.
+    @Test func anAppChatInsideTheAppsSheetIsOnScreen() {
+        #expect(MainShell.visibleChat(pushed: [], covered: false) == nil)
+        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather")], covered: false) == "app-main-weather")
+        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather"), .taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
+        // A page of the instance or Settings over it: nothing reads as seen.
+        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather")], covered: true) == nil)
     }
 }
 

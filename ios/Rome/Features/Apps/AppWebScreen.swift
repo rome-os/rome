@@ -14,6 +14,8 @@ struct AppWebScreen: View {
     /// Opens the app's app main chat (docs/domains/chats.md#app-main-chat);
     /// nil for a page of the instance, which has none.
     var onChat: ((InstalledApp) -> Void)? = nil
+    /// The chat button waits for the app main chat to exist: it turns.
+    var chatOpening = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -89,7 +91,11 @@ struct AppWebScreen: View {
             PlainHeaderTitle(title: Text(verbatim: app.name), size: PlainHeaderTitle.secondarySize)
             if let onChat, pageURL == nil {
                 GlassCircleButton(accessibilityLabel: "Chat with \(app.name)", action: { onChat(app) }) {
-                    Image(systemName: "bubble.left").romeFont(16, .semibold)
+                    if chatOpening {
+                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
+                    } else {
+                        Image(systemName: "bubble.left").romeFont(16, .semibold)
+                    }
                 }
                 .accessibilityIdentifier("app-chat")
             }
@@ -160,11 +166,10 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
-    let onChat: ((InstalledApp) -> Void)?
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
-            AppWebScreen(workspace: workspace, app: app, startURL: start, onChat: onChat)
+            AppWebScreen(workspace: workspace, app: app, startURL: start)
                 .id(app.id)
                 .modifier(WebSheetPresentation(dragToClose: false))
         }
@@ -173,7 +178,7 @@ private struct AppSheet: ViewModifier {
 
 /// An app's or a dashboard page's sheet: the large detent only, with the
 /// grabber where a drag down closes it.
-private struct WebSheetPresentation: ViewModifier {
+struct WebSheetPresentation: ViewModifier {
     var dragToClose = true
 
     func body(content: Content) -> some View {
@@ -203,11 +208,11 @@ extension View {
         modifier(InstancePageSheet(workspace: workspace, url: url))
     }
 
-    /// The app set in `app` rises in a sheet over this view.
+    /// The app set in `app` rises in a sheet over this view, with no chat
+    /// button: the main stack's app sheet, which has one, is the shell's own.
     /// `start` is a page of the app to open in place of its first.
-    /// `onChat`, when given, puts the app's chat button in its header.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onChat: ((InstalledApp) -> Void)? = nil) -> some View {
-        modifier(AppSheet(workspace: workspace, app: app, start: start, onChat: onChat))
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil) -> some View {
+        modifier(AppSheet(workspace: workspace, app: app, start: start))
     }
 }
 
