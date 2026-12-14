@@ -87,8 +87,10 @@ import Testing
     }
 
     @Test func theDialogEntriesOpenTheDetailsPage() {
-        #expect([AppAction.remix, .details, .access, .publish].allSatisfy(\.opensDetails))
-        #expect(![AppAction.upgrade(version: "1"), .pin, .disable, .uninstall].contains { $0.opensDetails })
+        // Worked out before `#expect`: its expansion takes a closure argument as one that throws.
+        let pages = [AppAction.remix, .details, .access, .publish].allSatisfy { $0.opensDetails }
+        let writes = [AppAction.upgrade(version: "1"), .pin, .disable, .uninstall].contains { $0.opensDetails }
+        #expect(pages && !writes)
         #expect(AppAction.uninstall.confirms && AppAction.uninstallAndErase.confirms && !AppAction.disable.confirms)
     }
 
