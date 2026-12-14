@@ -121,6 +121,23 @@ describe("tool tabs", () => {
     });
   });
 
+  it("keeps an installed app's tab and page, marked unread, and gives a new app a tab", async () => {
+    const { store, result } = await setup();
+    act(() => {
+      store.autoPlaceApp("notes", "draft", { id: 4 });
+      result.current.addWidget("desktop");
+    });
+    const notes = result.current.placements.find((p) => p.targetId === "notes");
+    const before = result.current.toolView;
+    act(() => store.placeInstalledApp("notes"));
+    // Same id, route and params: the frame is not mounted again.
+    expect(result.current.placements.find((p) => p.targetId === "notes")).toEqual(notes);
+    expect(result.current.toolView).toEqual({ ...before, unreadIds: [notes?.id] });
+
+    act(() => store.placeInstalledApp("tasks"));
+    expect(result.current.placements.map((p) => p.targetId)).toContain("tasks");
+  });
+
   it("does not mark visible Projects updates unread", async () => {
     const { store, result } = await setup();
     act(() => store.autoPlaceProjects(true));

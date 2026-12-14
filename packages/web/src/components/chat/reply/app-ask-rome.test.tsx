@@ -17,6 +17,7 @@ import {
   settleChatDraftWritesForTests,
 } from "@/lib/chat-draft-storage";
 import { AppWidget } from "@/pages/free/AppWidget";
+import * as authState from "@/lib/auth-state" with { rstest: "importActual" };
 import {
   createWorkspaceEventBus,
   WorkspaceEventBusContext,
@@ -40,6 +41,11 @@ rs.mock("@/hooks/use-apps", () => ({
   useAppsList: () => ({ apps: [{ id: "mirror", displayName: "Mirror" }] }),
 }));
 rs.mock("@/lib/analytics", () => ({ trackWidgetRender: rs.fn() }));
+// The tab outside a signed-in shell: no app-change stream, and no query client needed.
+rs.mock("@/lib/auth-state", () => ({
+  ...authState,
+  useAuthStateSnapshot: () => ({ ready: true, backendReachable: true, bootstrap: null }),
+}));
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");

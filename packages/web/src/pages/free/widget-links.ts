@@ -23,6 +23,14 @@ export function projectsLocation(selection: {
 }
 
 /**
+ * The message an app's tab sends the app's page in its frame when the app
+ * changes (an install, a rebuild). The page reads its manifest again and
+ * reloads the app only when its web bundle changed. The page cannot hear the
+ * change itself: the frame has no live connection of its own.
+ */
+export const APP_CHANGED_MESSAGE = "rome:app-changed";
+
+/**
  * Build the `/full/apps/<appId>[/<route>][?<params>]` path — the app's own
  * route rides the path (per-segment encoded) and its own params ride the
  * query, mirroring how AppFullPage parses them back apart. Shared by the
