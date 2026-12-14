@@ -23,11 +23,15 @@ export interface ComposioService {
   name: string;
   /** The service's mark, as `glyph:<id>` names it to `serviceIconUrls`. */
   glyph: string;
+  /** Whether Rome connects a new account of it through Composio. */
+  offered: boolean;
 }
 
-/** Services Rome connects itself, never through Composio, so the guardian
- *  sees each service once. A leftover Composio account for one of them, such
- *  as Gmail or Outlook from before Rome connected them, is not listed either. */
+/** Services Rome connects itself, so it never offers them through Composio
+ *  and the guardian sees each service once. An account of one Composio still
+ *  holds, such as Gmail from before Rome connected it, or one the agent made
+ *  through the Connector app, is still listed, so the guardian can
+ *  disconnect it. */
 const CONNECTED_BY_ROME = new Set([
   "github",
   "slack",
@@ -54,21 +58,23 @@ const GLYPH_OF: Readonly<Record<string, string>> = {
   otter_ai_mcp: "otter",
 };
 
-/** The services Rome offers through Composio, in the order Rome lists them. */
-export const COMPOSIO_SERVICES: readonly ComposioService[] = SUPPORTED_CONNECTORS.filter(
-  (connector) => !CONNECTED_BY_ROME.has(connector.toolkit),
-).map((connector) => ({
-  toolkit: connector.toolkit,
-  name: NAME_OF[connector.toolkit] ?? connector.displayName,
-  glyph: GLYPH_OF[connector.toolkit] ?? connector.toolkit,
-}));
+/** Every service Composio can hold an account of for Rome, in the order Rome
+ *  lists them; `offered` says which Rome connects through it. */
+export const COMPOSIO_SERVICES: readonly ComposioService[] = SUPPORTED_CONNECTORS.map(
+  (connector) => ({
+    toolkit: connector.toolkit,
+    name: NAME_OF[connector.toolkit] ?? connector.displayName,
+    glyph: GLYPH_OF[connector.toolkit] ?? connector.toolkit,
+    offered: !CONNECTED_BY_ROME.has(connector.toolkit),
+  }),
+);
 
 const ID_PREFIX = "composio:";
 
 /** The id of a Composio service, as its kind and its account carry it. */
 export const composioId = (toolkit: string) => `${ID_PREFIX}${toolkit}`;
 
-/** The offered service an id names, or null when it names none. */
+/** The service an id names, or null when it names none. */
 export function composioServiceOf(id: string): ComposioService | null {
   if (!id.startsWith(ID_PREFIX)) return null;
   const toolkit = id.slice(ID_PREFIX.length);
@@ -84,17 +90,24 @@ export interface ComposioApi extends ConnectPort {
   ensureAuthConfig(toolkit: string): Promise<string>;
 }
 
-/** Rome's accounts on Composio, or that Rome is not signed in to Composio. */
-export type ComposioAccounts = { signedIn: false } | { signedIn: true; accounts: ManagedAccount[] };
+/** Rome's accounts on Composio, or why Rome cannot reach them. */
+export type ComposioAccounts =
+  | { ready: false; reason: string }
+  | { ready: true; accounts: ManagedAccount[] };
 
 /** What the guardian does while Rome is not signed in to Composio. */
 export const SIGN_IN_TO_COMPOSIO =
   "Sign in to Composio first, under Composio in Settings → Connections.";
 
-export class ComposioSignedOutError extends Error {
-  constructor() {
-    super(SIGN_IN_TO_COMPOSIO);
-    this.name = "ComposioSignedOutError";
+/** What the guardian does while a personal key has no project chosen. */
+export const CHOOSE_COMPOSIO_PROJECT =
+  "Choose a Composio project first, under Composio in Settings → Connections.";
+
+/** Rome cannot reach its Composio accounts; the message says what fixes it. */
+export class ComposioUnavailableError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "ComposioUnavailableError";
   }
 }
 
@@ -122,33 +135,39 @@ export class ComposioConnections {
     private readonly deps: {
       /** The key the Composio CLI saved, or null when signed out. */
       apiKey(): Promise<string | null>;
-      /** The project the Connector app pinned, so both list the same
-       *  services. Null until it pins one; a personal key then addresses
-       *  Composio's default project, as the Connector does at its first pin. */
+      /** The project the Connector app pinned, so both act in the same
+       *  one. A personal key reaches every project of its Composio account,
+       *  so until one is pinned Rome reaches none of its accounts: the default
+       *  project can change, and another Rome may use it. */
       project(): Promise<ComposioProject | null>;
       api(apiKey: string, project: ComposioProject | null): ComposioApi;
     },
   ) {}
 
-  private async apiFor(key: string): Promise<ComposioApi> {
-    return this.deps.api(key, await this.deps.project());
+  /** The API for this Rome's accounts, or why there is none. */
+  private async reach(): Promise<ComposioApi | { reason: string }> {
+    const key = await this.deps.apiKey();
+    if (!key) return { reason: SIGN_IN_TO_COMPOSIO };
+    const project = await this.deps.project();
+    if (key.startsWith("uak_") && !project) return { reason: CHOOSE_COMPOSIO_PROJECT };
+    return this.deps.api(key, project);
   }
 
   private async api(): Promise<ComposioApi> {
-    const key = await this.deps.apiKey();
-    if (!key) throw new ComposioSignedOutError();
-    return this.apiFor(key);
+    const reached = await this.reach();
+    if ("reason" in reached) throw new ComposioUnavailableError(reached.reason);
+    return reached;
   }
 
-  /** Rome's accounts of the offered services. */
+  /** Rome's accounts of the services Composio can hold. */
   async accounts(): Promise<ComposioAccounts> {
-    const key = await this.deps.apiKey();
-    if (!key) return { signedIn: false };
-    const rows = await (await this.apiFor(key)).listAccounts(ROME_USER_ID);
-    const offered = new Set(COMPOSIO_SERVICES.map((service) => service.toolkit));
+    const reached = await this.reach();
+    if ("reason" in reached) return { ready: false, reason: reached.reason };
+    const rows = await reached.listAccounts(ROME_USER_ID);
+    const known = new Set(COMPOSIO_SERVICES.map((service) => service.toolkit));
     return {
-      signedIn: true,
-      accounts: toManagedAccounts(rows).filter((account) => offered.has(account.toolkit)),
+      ready: true,
+      accounts: toManagedAccounts(rows).filter((account) => known.has(account.toolkit)),
     };
   }
 
@@ -156,6 +175,7 @@ export class ComposioConnections {
    *  on, which sends them to `callbackUrl` after, or `existing` when it is
    *  connected already. */
   async start(service: ComposioService, callbackUrl: string): Promise<ConnectOutcome> {
+    if (!service.offered) throw new Error(`Rome connects ${service.name} itself.`);
     const api = await this.api();
     const authConfigId = await api.ensureAuthConfig(service.toolkit);
     return reconcileManagedConnection(api, {

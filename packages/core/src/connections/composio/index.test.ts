@@ -4,9 +4,11 @@ import {
   type ComposioApi,
   ComposioConnections,
   type ComposioProject,
-  ComposioSignedOutError,
+  ComposioUnavailableError,
   composioServiceOf,
+  CHOOSE_COMPOSIO_PROJECT,
   readComposioProject,
+  SIGN_IN_TO_COMPOSIO,
 } from "./index.js";
 import { type AccountRow, ROME_MANAGED_ALIAS, ROME_USER_ID } from "./managed-accounts.js";
 
@@ -34,7 +36,7 @@ function fakeComposio(accounts: (AccountRow & { userId?: string })[] = []) {
     ensureAuthConfig: async () => "ac_1",
   };
   const projects: (ComposioProject | null)[] = [];
-  const connections = (key: string | null = "uak_test", project: ComposioProject | null = null) =>
+  const connections = (key: string | null = "ak_test", project: ComposioProject | null = null) =>
     new ComposioConnections({
       apiKey: async () => key,
       project: async () => project,
@@ -58,7 +60,7 @@ const notion = composioServiceOf("composio:notion")!;
 
 describe("COMPOSIO_SERVICES", () => {
   it("offers no service Rome connects itself", () => {
-    const offered = COMPOSIO_SERVICES.map((s) => s.toolkit);
+    const offered = COMPOSIO_SERVICES.filter((s) => s.offered).map((s) => s.toolkit);
     for (const own of ["github", "slack", "shopify", "gmail", "outlook", "discord", "linkedin"]) {
       expect(offered).not.toContain(own);
     }
@@ -70,12 +72,14 @@ describe("COMPOSIO_SERVICES", () => {
       toolkit: "googlecalendar",
       name: "Google Calendar",
       glyph: "calendar",
+      offered: true,
     });
   });
 
-  it("knows a service only by an id it offers", () => {
+  it("knows a service by its id, offered or not", () => {
     expect(composioServiceOf("composio:notion")?.name).toBe("Notion");
-    expect(composioServiceOf("composio:gmail")).toBeNull();
+    expect(composioServiceOf("composio:gmail")?.offered).toBe(false);
+    expect(composioServiceOf("composio:nothing")).toBeNull();
     expect(composioServiceOf("notion")).toBeNull();
   });
 });
@@ -83,11 +87,14 @@ describe("COMPOSIO_SERVICES", () => {
 describe("ComposioConnections", () => {
   it("reads nothing from Composio while signed out", async () => {
     const { connections, keys } = fakeComposio();
-    expect(await connections(null).accounts()).toEqual({ signedIn: false });
+    expect(await connections(null).accounts()).toEqual({
+      ready: false,
+      reason: SIGN_IN_TO_COMPOSIO,
+    });
     expect(keys).toEqual([]);
   });
 
-  it("lists Rome's accounts of offered services, under the Connector's user and alias", async () => {
+  it("lists Rome's accounts, under the Connector's user and alias, a leftover one too", async () => {
     const { connections } = fakeComposio([
       managed("ca_1", "notion"),
       managed("ca_2", "gmail"),
@@ -95,8 +102,11 @@ describe("ComposioConnections", () => {
       { ...managed("ca_4", "linear"), userId: "someone-else" },
     ]);
     expect(await connections().accounts()).toEqual({
-      signedIn: true,
-      accounts: [{ id: "ca_1", toolkit: "notion", status: "ACTIVE" }],
+      ready: true,
+      accounts: [
+        { id: "ca_1", toolkit: "notion", status: "ACTIVE" },
+        { id: "ca_2", toolkit: "gmail", status: "ACTIVE" },
+      ],
     });
   });
 
@@ -118,11 +128,30 @@ describe("ComposioConnections", () => {
     const { connections, rows } = fakeComposio([managed("ca_1", "notion")]);
     expect(await connections().disconnect(notion)).toEqual({ deleted: 1 });
     expect(rows).toEqual([]);
-    await expect(connections(null).disconnect(notion)).rejects.toThrow(ComposioSignedOutError);
+    await expect(connections(null).disconnect(notion)).rejects.toThrow(ComposioUnavailableError);
+  });
+
+  it("connects no service Rome connects itself", async () => {
+    const { connections, links } = fakeComposio();
+    const gmail = composioServiceOf("composio:gmail")!;
+    await expect(connections().start(gmail, "https://rome.example/return")).rejects.toThrow();
+    expect(links).toEqual([]);
   });
 });
 
 describe("the Composio project", () => {
+  it("reaches no account with a personal key and no project pinned", async () => {
+    const { connections, keys } = fakeComposio([managed("ca_1", "notion")]);
+    expect(await connections("uak_test", null).accounts()).toEqual({
+      ready: false,
+      reason: CHOOSE_COMPOSIO_PROJECT,
+    });
+    await expect(connections("uak_test", null).disconnect(notion)).rejects.toThrow(
+      CHOOSE_COMPOSIO_PROJECT,
+    );
+    expect(keys).toEqual([]);
+  });
+
   it("addresses the project the Connector pinned", async () => {
     const { connections, projects } = fakeComposio();
     const pinned = { orgId: "ok_org", projectId: "pr_pinned" };
