@@ -10,6 +10,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useFileBrowserStore, useFileBrowserStoreApi } from "./store/context";
 import { Tree } from "./Tree";
 import { UploadProgressFromStore } from "./UploadProgress";
@@ -45,6 +46,7 @@ export function Sidebar({
   const logicalRootPath = useFileBrowserStore((s) => s.config.logicalRootPath);
   const sidebarWidth = useFileBrowserStore((s) => s.ui.sidebarWidth);
   const tree = useFileBrowserStore((s) => s.tree.nodes);
+  const rootLoaded = useFileBrowserStore((s) => s.tree.rootLoaded);
   const creating = useFileBrowserStore((s) => s.ui.creating);
   const deleting = useFileBrowserStore((s) => s.ui.deleting);
   const moving = useFileBrowserStore((s) => s.ui.moving);
@@ -186,11 +188,14 @@ export function Sidebar({
             {tree.length > 0 && <Tree contextMenuActions={contextMenuActions} />}
             <SidebarRootContextMenu actions={contextMenuActions}>
               <div className="min-h-12 flex-1">
-                {tree.length === 0 && (
-                  <p className="px-2 text-ui text-subtle-foreground">
-                    {t("sidebar.emptyTree", { rootLabel })}
-                  </p>
-                )}
+                {tree.length === 0 &&
+                  (rootLoaded ? (
+                    <p className="px-2 text-ui text-subtle-foreground">
+                      {t("sidebar.emptyTree", { rootLabel })}
+                    </p>
+                  ) : (
+                    <TreeSkeleton label={t("pane.loadingFiles")} />
+                  ))}
               </div>
             </SidebarRootContextMenu>
           </div>
@@ -202,5 +207,27 @@ export function Sidebar({
         className="absolute inset-y-0 right-0 block w-2 translate-x-1/2 cursor-col-resize touch-none outline-none outline-1 outline-offset-0 outline-transparent transition-colors hover:bg-info/30 focus-visible:bg-info/30 focus-visible:outline-solid focus-visible:outline-ring/50 data-[resizing]:bg-info/30"
       />
     </aside>
+  );
+}
+
+const TREE_SKELETON_WIDTHS = ["w-28", "w-20", "w-32", "w-24", "w-16"];
+
+/**
+ * Holds the tree's place until the root listing answers, so the empty-root note
+ * does not show first. Rows take a folder row's padding and line box, so the
+ * tree draws over them without moving.
+ */
+function TreeSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label}>
+      {TREE_SKELETON_WIDTHS.map((width) => (
+        <div key={width} className="touch-row flex items-center gap-2 px-2 py-2 text-ui md:py-1">
+          <Skeleton className="size-4 shrink-0 rounded-4" />
+          <span className="flex h-[1lh] min-w-0 flex-1 items-center">
+            <Skeleton className={`h-3 max-w-full ${width}`} />
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

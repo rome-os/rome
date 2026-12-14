@@ -164,6 +164,7 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
 
       tree: {
         nodes: [],
+        rootLoaded: false,
         expandedPaths: new Set<string>(),
 
         setExpanded(paths) {
@@ -207,11 +208,11 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
                 }
               }
             }
-            set((state) => ({ tree: { ...state.tree, nodes: nextTree } }));
+            set((state) => ({ tree: { ...state.tree, nodes: nextTree, rootLoaded: true } }));
             return nextTree;
           } catch (error) {
             console.error(`Failed to load ${logicalRootPath} tree:`, error);
-            set((state) => ({ tree: { ...state.tree, nodes: [] } }));
+            set((state) => ({ tree: { ...state.tree, nodes: [], rootLoaded: true } }));
             return [];
           }
         },
@@ -257,6 +258,7 @@ export function createFileBrowserStore(config: FileBrowserConfig): FileBrowserSt
                 nodes: mergeTreeNodesPreservingLoadedChildren(children, state.tree.nodes, {
                   preserveChildrenForPaths: state.tree.expandedPaths,
                 }),
+                rootLoaded: true,
               },
             }));
           } else {
