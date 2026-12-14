@@ -274,6 +274,20 @@
           "privacyNote": "已加密，只儲存在你的執行個體上，可在 Telegram 的使用中工作階段中看到。隨時可中斷連線。"
         }
       },
+      "line": {
+        "bot": {
+          "titleFallback": "代理的 LINE 帳號",
+          "subtitle": "建立 LINE 官方帳號並啟用 Messaging API。",
+          "bullets": {
+            "reply": "有人給 {{identity}} 發訊息時自動回覆",
+            "start": "收到新訊息時啟動任務"
+          },
+          "bulletsFallback": {
+            "reply": "有人給這個帳號發訊息時自動回覆",
+            "start": "收到新訊息時啟動任務"
+          }
+        }
+      },
       "whatsapp": {
         "bot": {
           "title": "你的 WhatsApp",

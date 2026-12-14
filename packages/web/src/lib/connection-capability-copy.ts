@@ -57,6 +57,7 @@ export interface SlotCardCopy {
 const BULLET_KEYS: Record<string, string[]> = {
   "telegram.bot": ["reply", "start"],
   "telegram.session": ["send", "read", "notice"],
+  "line.bot": ["reply", "start"],
   "whatsapp.bot": ["reply", "start"],
   "linkedin.bot": ["read", "recap"],
   "discord.bot": ["reply", "start"],
