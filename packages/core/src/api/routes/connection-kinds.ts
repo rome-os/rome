@@ -10,6 +10,11 @@ import type {
   ConnectStart,
   KindEntry,
 } from "@rome/api-types/connection-kinds";
+import {
+  COMPOSIO_SERVICES,
+  type ComposioAccounts,
+  composioId,
+} from "../../connections/composio/index.js";
 import type { ConnectionView } from "./connections.js";
 
 /** A kind offered under another kind's tile while neither is connected:
@@ -23,6 +28,7 @@ const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }
 const ORDER = [
   "telegram",
   "telegram_user",
+  "line",
   "whatsapp",
   "linkedin",
   "discord_app",
@@ -138,4 +144,55 @@ export function kindEntries(views: ConnectionView[], rules: KindRules): KindEntr
   return [...entries.values()].sort(
     (a, b) => rank(a.kind) - rank(b.kind) || a.name.localeCompare(b.name),
   );
+}
+
+/** Composio counts an account it can no longer use as `EXPIRED`, `INACTIVE`
+ *  or `REVOKED`; only reconnecting fixes those. */
+const composioStatus = (status: string): ConnectionStatus =>
+  status.toUpperCase() === "ACTIVE"
+    ? { state: "working" }
+    : { state: "broken", reason: "access-refused" };
+
+/** One entry per service Rome offers through Composio, each with Rome's one
+ *  account there. Kind and account share the id `composio:<service>`. A
+ *  service Rome connects itself shows only while a leftover account remains,
+ *  so the guardian can disconnect it. */
+export function composioKindEntries(composio: ComposioAccounts): KindEntry[] {
+  const entries: KindEntry[] = [];
+  for (const service of COMPOSIO_SERVICES) {
+    const id = composioId(service.toolkit);
+    const start: ConnectStart = composio.ready
+      ? { start: startPath(id) }
+      : { unavailable: composio.reason };
+    const found = composio.ready
+      ? composio.accounts.filter((account) => account.toolkit === service.toolkit)
+      : [];
+    // Rome keeps one account per service; a working one wins over leftovers.
+    const account = found.find((a) => a.status.toUpperCase() === "ACTIVE") ?? found[0];
+    if (!service.offered && !account) continue;
+    const accounts: AccountEntry[] = account
+      ? [
+          {
+            id,
+            name: null,
+            handle: null,
+            status: composioStatus(account.status),
+            ...(service.offered && composioStatus(account.status).state === "broken"
+              ? { reconnect: start }
+              : {}),
+          },
+        ]
+      : [];
+    const icon = serviceIconUrls(`glyph:${service.glyph}`);
+    entries.push({
+      kind: id,
+      name: service.name,
+      icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
+      origin: "composio",
+      status: mostUrgent(accounts),
+      connect: accounts.length === 0 ? start : null,
+      accounts,
+    });
+  }
+  return entries;
 }

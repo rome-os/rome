@@ -1,7 +1,9 @@
-// What the guardian means by words said while Rome speaks: listening along,
+// What the guardian means by words said while Rome answers: listening along,
 // as in "嗯", "OK" or "对对", or taking the turn, as in "等一下", "不对" or a
 // question. A small model tells, from the words and what Rome was saying, not
-// a list of words or a word count. It is asked only while Rome speaks.
+// a list of words or a word count. It is asked only while Rome answers: while
+// it speaks, or while the agent still works on the turn, as in the quiet
+// while it looks something up after its first sentence.
 
 import type { ModelSession } from "../core/agent-runner.js";
 import { createRomeTools, type ModelResolver, type TurnFacts } from "../agent/index.js";
@@ -19,8 +21,9 @@ export type OverSpeech = "backchannel" | "interrupt" | "unsure";
 /** One conversation's judge. */
 export interface OverSpeechJudge {
   /**
-   * What `heard` means, said while Rome says `saying`, its latest sentences
-   * last. `finished`: the speaker has stopped, so the answer is never `unsure`.
+   * What `heard` means, said while Rome answers after saying `saying`, its
+   * latest sentences last. `finished`: the speaker has stopped, so the answer
+   * is never `unsure`.
    */
   judge(heard: string, saying: readonly string[], finished: boolean): Promise<OverSpeech>;
   /** Lets go of the model sessions, those answering too. Judging after this rejects. */
@@ -34,7 +37,7 @@ const VERDICTS: readonly OverSpeech[] = ["backchannel", "interrupt", "unsure"];
 
 const SYSTEM_PROMPT = [
   "You listen in on a voice call between a person and their assistant, Rome.",
-  "Rome is speaking, and the person said something while it spoke. Decide what they meant:",
+  "Rome is answering them: speaking, or working on their request, such as looking something up, after what it has said so far. They said something meanwhile. Decide what they meant:",
   "- backchannel: they are only listening along: acknowledging, agreeing or reacting, and want Rome to go on.",
   "- interrupt: they want Rome to stop or to take their words now: to wait or stop, a correction or a disagreement, a question, a new request, or anything Rome should answer.",
   "An answer to a question Rome asked, even a single yes, 好 or 对, is interrupt: Rome waits for it.",

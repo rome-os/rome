@@ -6,6 +6,7 @@
 export const KIND_LABELS: Record<string, string> = {
   telegram: "Telegram bot",
   telegram_user: "Telegram account",
+  line: "LINE",
   whatsapp: "WhatsApp",
   linkedin: "LinkedIn",
   discord: "Discord (legacy)",

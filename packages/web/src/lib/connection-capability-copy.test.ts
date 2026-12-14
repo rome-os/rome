@@ -37,6 +37,25 @@ describe("slotCardCopy", () => {
     expect(copy.privacyNote).toBeNull();
   });
 
+  it("gives the LINE bot slot its fallback copy before the account is connected, and the account's name after", () => {
+    const before = slotCardCopy("line", slot("bot"), false);
+    expect(before.title).toEqual({ key: "connections.cards.line.bot.titleFallback" });
+    expect(before.bullets.map((b) => b.key)).toEqual([
+      "connections.cards.line.bot.bulletsFallback.reply",
+      "connections.cards.line.bot.bulletsFallback.start",
+    ]);
+    const after = slotCardCopy(
+      "line",
+      slot("bot", { state: "authorized", identity: "@rome" }),
+      true,
+    );
+    expect(after.title).toBeNull();
+    expect(after.bullets[0]).toEqual({
+      key: "connections.cards.line.bot.bullets.reply",
+      params: { identity: "@rome" },
+    });
+  });
+
   it("yields the Telegram bot title to the identity and interpolates it into the bullets once known", () => {
     const copy = slotCardCopy(
       "telegram",

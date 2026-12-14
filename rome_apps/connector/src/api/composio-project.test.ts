@@ -1,24 +1,29 @@
 import { describe, expect, it, rs } from "@rstest/core";
 
-import { ensurePinnedProject, type PinDeps, readPinnedProject } from "./composio-project.js";
+import { ensurePinnedProject, type PinDeps, romePinStore } from "./composio-project.js";
 
 /** The pin's dependencies over fakes: an in-memory store, two projects, and which one holds an endpoint. */
 function deps(
   over: { endpointIn?: string; storedEndpoint?: string; apiKey?: string; orgId?: string } = {},
 ) {
   const store = new Map<string, string>();
+  const rome = new Map<string, unknown>();
   if (over.storedEndpoint) store.set("webhookEndpointId", over.storedEndpoint);
   const listProjects = rs.fn(async () => [
     { id: "pr_default", name: "Default" },
     { id: "pr_used", name: "Used" },
   ]);
   const value: PinDeps = {
-    store: {
-      get: async (key) => store.get(key) ?? null,
-      set: async (key, v) => {
-        store.set(key, v);
+    pin: romePinStore(
+      {
+        get: async <T>(key: string) => (rome.get(key) as T) ?? null,
+        set: async (key, v) => {
+          rome.set(key, v);
+        },
       },
-    },
+      { get: async (key) => store.get(key) ?? null },
+    ),
+    store: { get: async (key) => store.get(key) ?? null },
     apiKey: over.apiKey ?? "uak_test",
     orgId: async () => over.orgId ?? "ok_org",
     listProjects,
@@ -33,7 +38,7 @@ function deps(
         (project?.projectId ?? "pr_default") === over.endpointIn && id === over.storedEndpoint,
     }),
   };
-  return { value, store, listProjects };
+  return { value, store, rome, listProjects };
 }
 
 describe("ensurePinnedProject", () => {
@@ -44,7 +49,7 @@ describe("ensurePinnedProject", () => {
       projectId: "pr_used",
       projectName: "Used",
     });
-    await expect(readPinnedProject(d.value.store)).resolves.toMatchObject({ projectId: "pr_used" });
+    await expect(d.value.pin.read()).resolves.toMatchObject({ projectId: "pr_used" });
   });
 
   it("pins the default when no project holds the stored endpoint", async () => {
@@ -70,7 +75,7 @@ describe("ensurePinnedProject", () => {
     await expect(ensurePinnedProject(d.value)).resolves.toMatchObject({ projectId: "pr_kept" });
     const project = deps({ apiKey: "ak_test" });
     await expect(ensurePinnedProject(project.value)).resolves.toBeNull();
-    expect(project.store.has("composioProject")).toBe(false);
+    expect(project.rome.has("composioProject")).toBe(false);
   });
 
   it("pins again when the pin belongs to another organization than the signed-in one", async () => {
@@ -90,7 +95,7 @@ describe("ensurePinnedProject", () => {
     const d = deps({ storedEndpoint: "ws_1", endpointIn: "pr_used" });
     d.listProjects.mockRejectedValueOnce(new Error("composio dev projects list failed"));
     await expect(ensurePinnedProject(d.value)).rejects.toThrow("projects list failed");
-    expect(d.store.has("composioProject")).toBe(false);
+    expect(d.rome.has("composioProject")).toBe(false);
     await expect(ensurePinnedProject(d.value)).resolves.toMatchObject({ projectId: "pr_used" });
   });
 
@@ -98,5 +103,21 @@ describe("ensurePinnedProject", () => {
     const d = deps({ storedEndpoint: "ws_1", endpointIn: "pr_default" });
     await expect(ensurePinnedProject(d.value)).resolves.toMatchObject({ projectId: "pr_default" });
     expect(d.listProjects).not.toHaveBeenCalled();
+  });
+});
+
+describe("romePinStore", () => {
+  it("moves a pin this app kept in its own settings into Rome's, where core reads it", async () => {
+    const d = deps();
+    d.store.set(
+      "composioProject",
+      JSON.stringify({ orgId: "ok_org", projectId: "pr_kept", projectName: "Kept" }),
+    );
+    await expect(d.value.pin.read()).resolves.toMatchObject({ projectId: "pr_kept" });
+    expect(d.rome.get("composioProject")).toEqual({
+      orgId: "ok_org",
+      projectId: "pr_kept",
+      projectName: "Kept",
+    });
   });
 });

@@ -28,6 +28,7 @@ export function accountOf(id: string, overrides: Partial<Account> = {}): Account
 const ORDER = [
   "telegram",
   "telegram_user",
+  "line",
   "whatsapp",
   "linkedin",
   "discord_app",

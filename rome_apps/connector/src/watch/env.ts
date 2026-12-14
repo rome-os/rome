@@ -17,7 +17,7 @@ async function connectedAccount(
   deps: AppActionRuntimeDeps,
   service: ComposioToolkit,
 ): Promise<{ client: ComposioClient; id: string }> {
-  const client = await loadConnectorClient(deps.appContext.db);
+  const client = await loadConnectorClient(deps.appContext);
   if (!client) throw new Error("Rome is not signed in to Composio.");
   const resolved = await client.findActiveConnectedAccount(ROME_USER_ID, service.toolkit);
   if (resolved.kind !== "ok") throw new Error(`No ${service.label} account is connected.`);
@@ -28,7 +28,7 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
   return {
     signedIn: async () => (await readSessionApiKey()) !== null,
     accounts: async () => {
-      const client = await loadConnectorClient(deps.appContext.db);
+      const client = await loadConnectorClient(deps.appContext);
       if (!client) return [];
       return (await client.listConnectedAccounts(ROME_USER_ID)).map((account) => ({
         toolkit: account.toolkitSlug.toLowerCase(),
@@ -52,13 +52,13 @@ function composioEnv(deps: AppActionRuntimeDeps): ComposioEnv {
       return res.data as Record<string, unknown>;
     },
     activeTriggers: async () => {
-      const client = await loadConnectorClient(deps.appContext.db);
+      const client = await loadConnectorClient(deps.appContext);
       if (!client) throw new Error("Rome is not signed in to Composio.");
       return client.listActiveTriggers();
     },
     webhookTarget: async () =>
       composioWebhookTarget({
-        client: await loadConnectorClient(deps.appContext.db).catch(() => null),
+        client: await loadConnectorClient(deps.appContext).catch(() => null),
         settings: deps.appContext.repositories.settings,
       }),
     // Arming also points Composio's webhook at this Rome's relay mailbox. A

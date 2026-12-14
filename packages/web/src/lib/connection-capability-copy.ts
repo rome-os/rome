@@ -57,6 +57,7 @@ export interface SlotCardCopy {
 const BULLET_KEYS: Record<string, string[]> = {
   "telegram.bot": ["reply", "start"],
   "telegram_user.bot": ["send", "read", "notice"],
+  "line.bot": ["reply", "start"],
   "whatsapp.bot": ["reply", "start"],
   "linkedin.bot": ["read", "recap"],
   "discord.bot": ["reply", "start"],
@@ -78,7 +79,7 @@ const BULLET_KEYS: Record<string, string[]> = {
  * known these read from `bulletsFallback` (and the title from `titleFallback`)
  * instead, so an unconnected bot never shows a dangling `{{identity}}`.
  */
-const IDENTITY_SLOTS = new Set(["telegram.bot", "discord.bot"]);
+const IDENTITY_SLOTS = new Set(["telegram.bot", "line.bot", "discord.bot"]);
 
 /**
  * Resolve the full copy for one slot card. `identityKnown` selects the
