@@ -9,7 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { ChatPictureSet } from "@/components/chat/ChatPictureSet";
 import { CollapsibleCard, CollapsibleSection } from "@/components/chat/CollapsibleCard";
-import { ElementPickChip } from "@/components/chat/ElementPickChip";
+import { ElementPickCard } from "@/components/chat/ElementPickCard";
 import { parseElementPick } from "@/lib/element-pick";
 import { fenceBodyLines, parsePictureSet } from "@/lib/picture-set";
 
@@ -56,7 +56,7 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
     ? children
     : null;
   const language = /(?:^|\s)language-([^\s]+)/.exec(code?.props.className ?? "")?.[1];
-  // A code block starts open. An `element_pick` fence starts closed, as a chip
+  // A code block starts open. An `element_pick` fence starts closed, as a card
   // or as code: its fields are data the reader seldom needs.
   const [open, setOpen] = useState(() => {
     const initial = language !== "element_pick";
@@ -76,7 +76,8 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
         })
       : null;
   // An `element_pick` fence is an element picked on the sender's screen. One
-  // that does not read as an element stays a code block.
+  // that does not read as an element stays a code block. The user's own
+  // message takes its picks out before it gets here (UserMessageBubble).
   const elementPick =
     language === "element_pick" && typeof code?.props.children === "string"
       ? parseElementPick(code.props.children, {
@@ -88,7 +89,7 @@ export function ChatCodeBlock({ children, node }: ChatCodeBlockProps) {
 
   if (pictureSet) return <ChatPictureSet set={pictureSet} />;
   if (elementPick) {
-    return <ElementPickChip pick={elementPick} open={open} onOpenChange={onOpenChange} />;
+    return <ElementPickCard pick={elementPick} open={open} onOpenChange={onOpenChange} />;
   }
 
   return (

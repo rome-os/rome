@@ -2,6 +2,7 @@ import { CircleAlert, CircleHelp, CircleSlash } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
+import { ElementPickCard } from "@/components/chat/ElementPickCard";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import { QuotedReply } from "@/components/chat/reply/QuotedReply";
@@ -9,11 +10,16 @@ import { SentComment } from "@/components/chat/reply/SentComment";
 import { UploadFiles } from "@/components/chat/UploadFiles";
 import { splitUploadLines } from "@/lib/asset-links";
 import type { ChatMessage } from "@/lib/chat-types";
+import { takeElementPicks } from "@/lib/element-pick";
 import { cn } from "@/lib/utils";
+
+/** The picture Point and Chat sends with a pick (docs/design/point-and-chat.md). */
+const PICK_PICTURE = "pick.png";
 
 /**
  * A guardian message with its delivery state: the files sent with it above
- * its text bubble, outside it, then the bubble. The message breathes while
+ * its text bubble, outside it, then the elements it picked on screen, each a
+ * card that holds its picture, then the bubble. The message breathes while
  * the agent has not taken the input in; one that never arrived shows a
  * border, an icon and a title. A screen-reader status line follows it.
  * `own` is false for another person's message, which reads as received and
@@ -42,11 +48,18 @@ export function UserMessageBubble({
     msg.inputState === "failed" || msg.inputState === "unknown" || msg.inputState === "cancelled";
   const pending =
     msg.inputState === "queued" || msg.inputState === "submitted" || msg.inputState === "accepted";
-  const { text: body, uploads } = splitUploadLines(text);
+  const { text: words, uploads: files } = splitUploadLines(text);
+  const { text: body, picks } = takeElementPicks(words);
+  // The pick's picture goes in its card, not among the files.
+  const pickPicture =
+    picks.length > 0
+      ? files.find((file) => file.kind === "image" && file.label === PICK_PICTURE)
+      : undefined;
+  const uploads = files.filter((file) => file !== pickPicture);
   const parts = parseMessageEntries(msg);
   const quote = parts.find((part) => part.type === "reply_to");
   const comments = parts.filter((part) => part.type === "comment");
-  // Files sent alone have no bubble: the badge and the state icon go to the files.
+  // Files or picks sent alone have no bubble: the badge and the state icon go to them.
   const hasBubble = Boolean(body) || quote !== undefined || comments.length > 0;
   const statusLabel =
     msg.inputState && msg.inputState !== "consumed" ? t(`inputState.${msg.inputState}`) : undefined;
@@ -73,14 +86,27 @@ export function UserMessageBubble({
         title={statusLabel}
         aria-busy={pending || undefined}
       >
-        {uploads.length > 0 ? (
+        {uploads.length > 0 || picks.length > 0 ? (
           <div className="flex min-w-0 max-w-full items-start gap-2">
             {hasBubble ? null : stateIcon}
             {/* The badge is placed against the files, and takes no room of its own. */}
             <div
-              className={cn("min-w-0 max-w-full", !hasBubble && badge !== undefined && "relative")}
+              className={cn(
+                "flex min-w-0 max-w-full flex-col gap-1",
+                own ? "items-end" : "items-start",
+                !hasBubble && badge !== undefined && "relative",
+              )}
             >
-              <UploadFiles uploads={uploads} align={own ? "end" : "start"} />
+              {uploads.length > 0 ? (
+                <UploadFiles uploads={uploads} align={own ? "end" : "start"} />
+              ) : null}
+              {picks.map((pick, index) => (
+                <ElementPickCard
+                  key={index}
+                  pick={pick}
+                  picture={index === 0 ? pickPicture : undefined}
+                />
+              ))}
               {hasBubble ? null : badge}
             </div>
           </div>
