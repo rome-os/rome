@@ -55,6 +55,24 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
               : romeManagedToolExecuteHint(toolkit),
         };
       }
+      // While Rome's own Notion connection exists, broken included, Notion's
+      // changes go through core, where trash and comments need the guardian's
+      // approval. Composio's Notion tools run only while it does not, the same
+      // "only absence falls back" rule connector_proxy keeps.
+      if (toolkit.toLowerCase() === "notion") {
+        const managed = await deps.appContext.runAction("core:notion_call", {
+          path: "/v1/users/me",
+          method: "GET",
+        });
+        if (managed.status !== "error" || !managed.error.startsWith("notion_not_connected:")) {
+          // A broken or ambiguous connection says what the guardian must do.
+          const state = managed.status === "error" ? ` Its state: ${managed.error}` : "";
+          return {
+            status: "error",
+            error: `Notion runs on Rome's own Notion connection here, not Composio's tools. Read and edit with connector:connector_proxy (toolkit notion) or core:notion_call; trash, erase and comment with core:notion_write, which needs the guardian's approval.${state}`,
+          };
+        }
+      }
       const client = await loadConnectorClient(deps.appContext);
       if (!client) {
         return {
