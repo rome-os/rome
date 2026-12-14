@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
-import { serviceIconUrls } from "@rome/api-types/service-icons";
-import type { Account, ApiConnection, Capability, Kind } from "@/lib/connections-api";
-import { kindsOf, startPath } from "@/test/kinds";
+import type { ApiConnection, Capability, Kind } from "@/lib/connections-api";
+import { composioKindEntries } from "@rome/api-types/connection-kind-entries";
+import { kindsOf } from "@/test/kinds";
 import { accounts as composioAccounts, catalog as composioCatalog } from "./connector";
 import { KIND_LABELS } from "@/test/kind-labels";
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
@@ -366,52 +366,28 @@ export function talkConnections(service: string): ApiConnection[] {
 
 // ── Kinds: what the Connections list draws, as core answers it ──────────────
 
-function icon(name: string): Kind["icon"] {
-  const urls = serviceIconUrls(name);
-  return { url: urls.iconUrl, ...(urls.iconDarkUrl ? { darkUrl: urls.iconDarkUrl } : {}) };
-}
-
-function composioKind(slug: string): Kind {
-  const entry = composioCatalog.find((candidate) => candidate.slug === slug);
-  const name = entry?.name ?? slug;
-  const held = composioAccounts.filter((account) => account.toolkitSlug === slug);
-  const accounts: Account[] =
-    held.length === 0
-      ? []
-      : [
-          held.some((account) => account.status === "ACTIVE")
-            ? { id: `composio:${slug}`, name, handle: null, status: { state: "working" } }
-            : {
-                id: `composio:${slug}`,
-                name,
-                handle: null,
-                status: { state: "broken", reason: "access-refused" },
-                reconnect: { start: startPath(`composio:${slug}`) },
-              },
-        ];
-  return {
-    kind: `composio:${slug}`,
-    name,
-    icon: icon(`glyph:${entry?.glyph ?? slug}`),
-    origin: "composio",
-    status: accounts[0]?.status ?? null,
-    // Rome keeps one account per Composio service.
-    connect: accounts.length === 0 ? { start: startPath(`composio:${slug}`) } : null,
-    accounts,
-  };
-}
-
 /** The `kinds` of `GET /api/connections`, from the fixtures above. */
 export function connectionKinds(): Kind[] {
   // Core lists the services Composio connects after its own kinds.
   return [
     // Rome's own Discord bot replaced the guardian's own, which takes no new
     // account.
-    ...kindsOf(connections.connections, {
-      closed: ["discord"],
-      icon: (kind) => icon(`brand:${kind}`),
-    }),
-    ...composioCatalog.map((entry) => composioKind(entry.slug)),
+    ...kindsOf(connections.connections, { closed: ["discord"] }),
+    ...composioKindEntries(
+      composioCatalog.map((entry) => ({
+        toolkit: entry.slug,
+        name: entry.name,
+        glyph: entry.glyph,
+        offered: !entry.romeManaged,
+      })),
+      {
+        ready: true,
+        accounts: composioAccounts.map((account) => ({
+          toolkit: account.toolkitSlug,
+          status: account.status,
+        })),
+      },
+    ),
   ];
 }
 
@@ -473,6 +449,9 @@ function connect(kind: string) {
     setups: {},
     connect: null,
     channel: `${kind}-new-${mockSetups}`,
+    // Connecting Rome's GitHub App here installs it on a repository too, so
+    // the new account needs nothing more.
+    ...(template.install ? { install: { ...template.install, installations: 1 } } : {}),
   };
   unlockCapabilities(account);
   // A kind's placeholder becomes its first account.

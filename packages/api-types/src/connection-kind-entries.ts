@@ -1,0 +1,238 @@
+// The rules that turn connections into `GET /api/connections`'s `kinds`: one
+// entry per kind of connection, with its accounts, which the dashboard and the
+// iOS app draw one tile each. Core answers the route with them and the
+// dashboard's mock mode imports them, so the two cannot drift. Every rule
+// about a tile is answered here, so no client works one out, the order of the
+// tiles included: docs/design/connections.md.
+
+import { serviceIconUrls } from "./service-icons.js";
+import type {
+  AccountEntry,
+  ConnectionStatus,
+  ConnectStart,
+  KindEntry,
+} from "./connection-kinds.js";
+
+/** What a kind entry is built from: one connection as `GET /api/connections`
+ *  lists it, or a kind's placeholder when `id` is null. */
+export interface KindSource {
+  id: string | null;
+  connectionKind: string;
+  kindLabel: string;
+  /** Null for a placeholder, and for a connection with no access. */
+  status: ConnectionStatus | null;
+  display: Record<
+    string,
+    { displayName: string | null; handle: string | null; email: string | null } | null
+  >;
+  /** Whether this Rome can start connecting the kind, and why not. */
+  connect: { available: boolean; unavailableReason?: string | null } | null;
+  severalAccounts?: boolean;
+}
+
+/** A service Composio connects, as Rome lists it. */
+export interface ComposioServiceSource {
+  toolkit: string;
+  name: string;
+  glyph: string;
+  /** False for a service Rome connects itself. */
+  offered: boolean;
+}
+
+/** Rome's accounts on Composio, or why Rome cannot reach them. */
+export type ComposioAccountsSource =
+  | { ready: false; reason: string }
+  | { ready: true; accounts: readonly { toolkit: string; status: string }[] };
+
+/** Kinds that cannot be connected beside each other. Both GitHub connections
+ *  write GitHub's one token file and `gh` login, so each excludes the other.
+ *  Core's descriptors declare these, and the mock reads the same list. */
+export const KIND_EXCLUDES: Readonly<Record<string, readonly string[]>> = {
+  github: ["github_app"],
+  github_app: ["github"],
+};
+
+/** A kind offered under another kind's tile while neither is connected:
+ *  GitHub for the whole account, under Rome's GitHub App. The tile takes the
+ *  name of the account both reach, and each way says how it connects. */
+const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
+  github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
+};
+
+/** The order the kinds are listed in; a kind not named here follows, by name. */
+const ORDER = [
+  "telegram",
+  "telegram_user",
+  "line",
+  "whatsapp",
+  "linkedin",
+  "discord_app",
+  "discord",
+  "email",
+  "feishu",
+  "slack_app",
+  "agents",
+  "github",
+  "github_app",
+  "google",
+  "microsoft",
+  "shopify",
+];
+
+const rank = (kind: string) => {
+  const index = ORDER.indexOf(kind);
+  return index === -1 ? ORDER.length : index;
+};
+
+/** The order kinds are listed in: by `ORDER`, then by name. */
+export const compareKinds = (a: KindEntry, b: KindEntry) =>
+  rank(a.kind) - rank(b.kind) || a.name.localeCompare(b.name);
+
+/** Broken needs the guardian most, then needs setup. */
+const URGENCY: Record<ConnectionStatus["state"], number> = {
+  broken: 2,
+  "needs-setup": 1,
+  working: 0,
+};
+
+export const startPath = (idOrKind: string) =>
+  `/api/connections/${encodeURIComponent(idOrKind)}/start`;
+
+/** Where a kind or account starts connecting, or why it cannot here. */
+function startOf(view: KindSource, target: string): ConnectStart {
+  if (view.connect && !view.connect.available) {
+    return { unavailable: view.connect.unavailableReason ?? "This Rome cannot connect it." };
+  }
+  return { start: startPath(target) };
+}
+
+function accountOf(view: KindSource & { id: string; status: ConnectionStatus }): AccountEntry {
+  const display = Object.values(view.display).find((entry) => entry !== null) ?? null;
+  return {
+    id: view.id,
+    name: display?.displayName ?? null,
+    handle: display?.handle ?? display?.email ?? null,
+    status: view.status,
+    ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id) } : {}),
+  };
+}
+
+function mostUrgent(accounts: AccountEntry[]): ConnectionStatus | null {
+  let worst: ConnectionStatus | null = null;
+  for (const { status } of accounts) {
+    if (!worst || URGENCY[status.state] > URGENCY[worst.state]) worst = status;
+  }
+  return worst;
+}
+
+const hasAccess = (
+  view: KindSource,
+): view is KindSource & { id: string; status: ConnectionStatus } =>
+  view.id !== null && view.status !== null;
+
+/** What decides whether a kind offers a new account. */
+export interface KindRules {
+  /** The kinds that cannot be connected beside this one. */
+  excludesOf: (kind: string) => readonly string[];
+  /** Whether this Rome offers the kind at all: false for a deprecated kind
+   *  or a provider turned off here. */
+  offers: (kind: string) => boolean;
+}
+
+/**
+ * The views, one entry per kind, in the order they are listed. A kind offers
+ * a new account only where this Rome offers the kind and no kind it excludes
+ * has an account; a kind that offers none and has no account is not listed.
+ */
+export function kindEntries(views: readonly KindSource[], rules: KindRules): KindEntry[] {
+  const byKind = new Map<string, KindSource[]>();
+  for (const view of views) {
+    byKind.set(view.connectionKind, [...(byKind.get(view.connectionKind) ?? []), view]);
+  }
+  const accountsOf = (kind: string) => (byKind.get(kind) ?? []).filter(hasAccess).map(accountOf);
+  const entries = new Map<string, KindEntry>();
+  for (const [kind, kindViews] of byKind) {
+    const accounts = accountsOf(kind);
+    const offered =
+      rules.offers(kind) && !rules.excludesOf(kind).some((other) => accountsOf(other).length > 0);
+    if (!offered && accounts.length === 0) continue;
+    const first = kindViews[0]!;
+    const icon = serviceIconUrls(`brand:${kind}`);
+    const addable = accounts.length === 0 || first.severalAccounts === true;
+    entries.set(kind, {
+      kind,
+      name: first.kindLabel,
+      icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
+      origin: "rome",
+      status: mostUrgent(accounts),
+      connect: offered && addable ? startOf(first, kind) : null,
+      accounts,
+    });
+  }
+  for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {
+    const entry = entries.get(kind);
+    const host = entries.get(under);
+    if (!entry || !host || entry.accounts.length > 0 || host.accounts.length > 0) continue;
+    entries.delete(kind);
+    entries.set(under, {
+      ...host,
+      name: tile,
+      otherWays: [...(host.otherWays ?? []), { ...entry, name: way }],
+    });
+  }
+  return [...entries.values()].sort(compareKinds);
+}
+
+/** Composio counts an account it can no longer use as `EXPIRED`, `INACTIVE`
+ *  or `REVOKED`; only reconnecting fixes those. */
+const composioStatus = (status: string): ConnectionStatus =>
+  status.toUpperCase() === "ACTIVE"
+    ? { state: "working" }
+    : { state: "broken", reason: "access-refused" };
+
+/** One entry per service Rome offers through Composio, each with Rome's one
+ *  account there. Kind and account share the id `composio:<service>`. A
+ *  service Rome connects itself shows only while a leftover account remains,
+ *  so the guardian can disconnect it. */
+export function composioKindEntries(
+  services: readonly ComposioServiceSource[],
+  composio: ComposioAccountsSource,
+): KindEntry[] {
+  const entries: KindEntry[] = [];
+  for (const service of services) {
+    const id = `composio:${service.toolkit}`;
+    const start: ConnectStart = composio.ready
+      ? { start: startPath(id) }
+      : { unavailable: composio.reason };
+    const found = composio.ready
+      ? composio.accounts.filter((account) => account.toolkit === service.toolkit)
+      : [];
+    // Rome keeps one account per service; a working one wins over leftovers.
+    const account = found.find((a) => a.status.toUpperCase() === "ACTIVE") ?? found[0];
+    if (!service.offered && !account) continue;
+    const accounts: AccountEntry[] = account
+      ? [
+          {
+            id,
+            name: null,
+            handle: null,
+            status: composioStatus(account.status),
+            ...(service.offered && composioStatus(account.status).state === "broken"
+              ? { reconnect: start }
+              : {}),
+          },
+        ]
+      : [];
+    const icon = serviceIconUrls(`glyph:${service.glyph}`);
+    entries.push({
+      kind: id,
+      name: service.name,
+      icon: { url: icon.iconUrl, ...(icon.iconDarkUrl ? { darkUrl: icon.iconDarkUrl } : {}) },
+      origin: "composio",
+      status: mostUrgent(accounts),
+      connect: accounts.length === 0 ? start : null,
+      accounts,
+    });
+  }
+  return entries;
+}
