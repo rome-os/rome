@@ -381,15 +381,8 @@ private struct TopicChatHeader: View {
         let chat = chatId.flatMap(workspace.topicChat)
         let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
-        // An app chat, its main chat or a topic with it, goes by its app, its
-        // icon inside the avatar; a new topic chat by the app it picked.
-        let app: InstalledApp? = if let chat {
-            chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
-        } else if chatId == nil {
-            workspace.newTopicApp
-        } else {
-            nil
-        }
+        // An app chat goes by its app, its icon inside the avatar.
+        let app = workspace.chatApp(chatId)
         let menu = TopicHeaderMenu(
             blank: chatId == nil,
             archived: workspace.isArchivedTopic(chatId),

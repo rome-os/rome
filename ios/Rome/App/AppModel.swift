@@ -420,6 +420,16 @@ final class Workspace {
         return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon")
     }
 
+    /// The app a Concierge chat goes by, its icon and name in place of the
+    /// Agent's: an app chat's app, its main chat or a topic with it, and a
+    /// blank topic chat's (`chatId` nil) the app its page picked. Nil for
+    /// any other chat, the main Chat included.
+    func chatApp(_ chatId: String?) -> InstalledApp? {
+        guard let chatId else { return newTopicApp }
+        guard let chat = topicChat(chatId), let appId = chat.appId else { return nil }
+        return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
+    }
+
     /// A Concierge chat's settings, as the server has them.
     func chatSettings(_ chatId: String) async throws -> ChatSettings {
         try await backend.chatSettings(chatId: chatId)

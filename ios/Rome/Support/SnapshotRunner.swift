@@ -9,6 +9,8 @@ enum DebugCommand: Equatable {
     case agent(AgentTab?)
     /// The Agent page on a tab, opened from a blank topic chat.
     case agentBlank(AgentTab)
+    /// The Agent page on a tab, opened from topic chat `id`.
+    case agentChat(String, AgentTab)
     /// Pages pushed inside the open Agent page.
     case agentRoute([Route])
     case route([Route])
@@ -355,6 +357,17 @@ enum SnapshotRunner {
             await capture("57b-agent-outputs-empty", style: styleName, in: directory, wait: 1.2) { model.debugCommand = .agentBlank(.outputs) }
             model.debugCommand = .agent(nil)
             try? await Task.sleep(for: .seconds(0.8))
+            // An app chat's Agent page: the app's icon and name, as its header.
+            if let workspace = model.workspace, let app = await workspace.openAppMainChat("habits") {
+                await capture("57f-app-chat", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(app)) }
+                await capture("57g-app-agent-tasks", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agentChat(app, .tasks) }
+                model.debugCommand = .agent(nil)
+                try? await Task.sleep(for: .seconds(0.8))
+                await capture("57h-app-agent-outputs", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agentChat(app, .outputs) }
+                model.debugCommand = .agent(nil)
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.8))
+            }
             await capture("07-task-approval", style: styleName, in: directory, wait: 2) {
                 model.debugCommand = .route([.taskChat(chatId: "chat-price", title: demoText("价格追踪：发提醒邮件", "Price tracker: email an alert"))])
             }

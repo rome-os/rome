@@ -193,6 +193,9 @@ struct MainShell: View {
             case .agentBlank(let tab):
                 agentTab = tab
                 agentPage = AgentRoute(tasksChatId: "", chatKey: "snapshot-blank")
+            case .agentChat(let id, let tab):
+                agentTab = tab
+                agentPage = AgentRoute(tasksChatId: id, chatKey: id)
             case .agentRoute(let routes):
                 agentPath = routes
             case .route(let routes):
