@@ -1726,6 +1726,7 @@ async function main() {
         : null;
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
+    romeModel: (chat) => concierge.romeModel(chat),
   });
   await chatProviders.ready();
   const actionWorkerCoordinator = new ActionWorkerCoordinator(actionEngine);

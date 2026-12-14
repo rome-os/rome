@@ -1300,8 +1300,9 @@ export class ConciergeService {
   }
 
   /**
-   * Starts a topic chat of `owner` on the model their main chat uses, and
-   * answers it. With no name it is untitled (an empty name), and its first
+   * Starts a topic chat of `owner` that follows the default provider, on its
+   * strong model as Rome's choice, and answers it. A model picked in the main
+   * chat stays there. With no name it is untitled (an empty name), and its first
    * message names it. `workingFolders`, as a new chat's blank page picks them,
    * are checked as its Settings dialog checks them before the chat is made,
    * so a refused folder starts no chat. With `appId` it is an app chat with
@@ -1324,22 +1325,21 @@ export class ConciergeService {
         throw new ChatSettingsError(message, "invalid");
       }
     }
-    const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
+    await this.ensureChatId(owner);
     const id = uuidv7();
     await this.deps.webchatRepo.createSession(
       id,
       trimmed,
       undefined,
       undefined,
-      main?.largeModelSelection ?? this.pickModel(),
+      this.pickModel(),
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
       null,
       { ownerKey: owner },
       null,
-      // A topic chat takes the main chat's model as its owner or Rome chose it.
-      main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
+      "auto",
       appId ?? null,
     );
     if (folders.length > 0) await this.deps.webchatRepo.setWorkingFolders(id, folders);
@@ -1349,11 +1349,11 @@ export class ConciergeService {
 
   /**
    * Opens `owner`'s app main chat with app `appId`
-   * (docs/domains/chats.md#app-main-chat): the existing one, else a new one,
-   * on their main chat's model. It is named `name`, the app's display name,
-   * and takes the app's current name whenever it is opened, so a client that
-   * shows the stored name stays current. Concurrent opens share one creation.
-   * The caller checks the app.
+   * (docs/domains/chats.md#app-main-chat): the existing one, else a new one
+   * that follows the default provider, as a topic chat does. It is named
+   * `name`, the app's display name, and takes the app's current name whenever
+   * it is opened, so a client that shows the stored name stays current.
+   * Concurrent opens share one creation. The caller checks the app.
    */
   async openAppMainChat(
     owner: ConciergeOwner,
@@ -1383,21 +1383,20 @@ export class ConciergeService {
     appId: string,
     name: string,
   ): Promise<string> {
-    const main = await this.deps.webchatRepo.getSession(await this.ensureChatId(owner));
+    await this.ensureChatId(owner);
     await this.deps.webchatRepo.createSession(
       id,
       name,
       undefined,
       undefined,
-      main?.largeModelSelection ?? this.pickModel(),
+      this.pickModel(),
       undefined,
       CONCIERGE_AGENT_ID,
       "webchat",
       null,
       { ownerKey: owner },
       null,
-      // As a topic chat: the main chat's model, as its owner or Rome chose it.
-      main?.largeModelSelection ? (main.largeModelSelectionBy ?? null) : "auto",
+      "auto",
       appId,
     );
     log.info("concierge app main chat created", { chatId: id, appId });
@@ -1588,6 +1587,14 @@ export class ConciergeService {
     return selectionOfStrength(provider, "strong", codex?.account);
   }
 
+  /**
+   * The model Rome picks for `chat` on the default now: a Concierge chat's
+   * strong model. Null for any other chat, which runs by its agent's tier.
+   */
+  romeModel(chat: { id: string; agentName?: string | null }): ModelSelectionId | null {
+    return ownChat(chat) ? this.pickModel() : null;
+  }
+
   /** The provider the default runs on, or null when none is set. */
   private defaultModelProvider(): "anthropic" | "openai" | null {
     const current = this.deps.defaults?.current() ?? null;
@@ -1607,9 +1614,10 @@ export class ConciergeService {
 
   /**
    * Before a turn in chat `chatId`: a model Rome chose for it follows the
-   * default provider at the same strength. A saved choice with no recorded
-   * provenance stays on its original target. Returns
-   * the provider the chat moved from and to, or null when it stayed.
+   * default provider, a Concierge chat's on its strong model and any other at
+   * the same strength. A saved choice with no recorded provenance stays on its
+   * original target. Returns the provider the chat moved from and to, or null
+   * when it stayed.
    */
   async followDefault(
     chatId: string,
@@ -1617,11 +1625,13 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     const stored = chat?.largeModelSelection;
     if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
-    const next = followingSelection(
-      stored,
-      this.deps.defaults?.current() ?? null,
-      this.deps.accounts.read().openai?.account,
-    );
+    const next =
+      this.romeModel(chat) ??
+      followingSelection(
+        stored,
+        this.deps.defaults?.current() ?? null,
+        this.deps.accounts.read().openai?.account,
+      );
     if (next === stored) return null;
     await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
     const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;

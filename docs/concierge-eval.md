@@ -4,7 +4,7 @@
 
 ## Setup
 
-1. Start the stack with `pnpm dev:all` and pick the Concierge's model in the main chat. Topic chats start on the main chat's model.
+1. Start the stack with `pnpm dev:all` and make the provider to measure the default in Settings → AI Tools. Each scenario's topic chat starts on that provider's strong model.
 2. If the `no-response` scenario should run, add `CONCIERGE_TASK_WAIT_EXPIRY_MINUTES=3` to the root `.env` of the checkout that runs the stack, then run `docker compose -f compose.dev.yml up -d rome` there. Without it the eval skips that scenario.
 3. Freeze the state every round starts from:
 
