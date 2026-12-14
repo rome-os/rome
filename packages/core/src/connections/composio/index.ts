@@ -6,6 +6,7 @@
 // Composio user and alias (`managed-accounts.ts`).
 
 import { SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
+import { composioServices } from "@rome/api-types/connection-kind-entries";
 import {
   type AccountRow,
   type ConnectOutcome,
@@ -32,42 +33,7 @@ export interface ComposioService {
  *  holds, such as Gmail from before Rome connected it, or one the agent made
  *  through the Connector app, is still listed, so the guardian can
  *  disconnect it. */
-const CONNECTED_BY_ROME = new Set([
-  "github",
-  "slack",
-  "shopify",
-  "outlook",
-  "gmail",
-  "discord",
-  "linkedin",
-]);
-
-/** Names that would read as another connection's, such as the phone's own
- *  Calendar. */
-const NAME_OF: Readonly<Record<string, string>> = {
-  googlecalendar: "Google Calendar",
-};
-
-/** Marks whose name differs from the service's. */
-const GLYPH_OF: Readonly<Record<string, string>> = {
-  googlecalendar: "calendar",
-  googledrive: "drive",
-  googlesheets: "sheets",
-  googledocs: "docs",
-  googleslides: "slides",
-  otter_ai_mcp: "otter",
-};
-
-/** Every service Composio can hold an account of for Rome, in the order Rome
- *  lists them; `offered` says which Rome connects through it. */
-export const COMPOSIO_SERVICES: readonly ComposioService[] = SUPPORTED_CONNECTORS.map(
-  (connector) => ({
-    toolkit: connector.toolkit,
-    name: NAME_OF[connector.toolkit] ?? connector.displayName,
-    glyph: GLYPH_OF[connector.toolkit] ?? connector.toolkit,
-    offered: !CONNECTED_BY_ROME.has(connector.toolkit),
-  }),
-);
+export const COMPOSIO_SERVICES: readonly ComposioService[] = composioServices(SUPPORTED_CONNECTORS);
 
 const ID_PREFIX = "composio:";
 

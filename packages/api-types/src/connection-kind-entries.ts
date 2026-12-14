@@ -39,6 +39,44 @@ export interface ComposioServiceSource {
   offered: boolean;
 }
 
+/** The services Rome connects itself, so it offers no Composio account of
+ *  them; a leftover one is still listed so it can be disconnected. */
+const CONNECTED_BY_ROME = new Set([
+  "github",
+  "slack",
+  "shopify",
+  "outlook",
+  "gmail",
+  "discord",
+  "linkedin",
+]);
+
+const NAME_OF: Readonly<Record<string, string>> = {
+  googlecalendar: "Google Calendar",
+};
+
+const GLYPH_OF: Readonly<Record<string, string>> = {
+  googlecalendar: "calendar",
+  googledrive: "drive",
+  googlesheets: "sheets",
+  googledocs: "docs",
+  googleslides: "slides",
+  otter_ai_mcp: "otter",
+};
+
+/** Rome's Composio services, from the toolkits the Connector supports. Core
+ *  reads the Connector's own list; the mock reads its copy of it. */
+export function composioServices(
+  connectors: readonly { toolkit: string; displayName: string }[],
+): ComposioServiceSource[] {
+  return connectors.map((connector) => ({
+    toolkit: connector.toolkit,
+    name: NAME_OF[connector.toolkit] ?? connector.displayName,
+    glyph: GLYPH_OF[connector.toolkit] ?? connector.toolkit,
+    offered: !CONNECTED_BY_ROME.has(connector.toolkit),
+  }));
+}
+
 /** Rome's accounts on Composio, or why Rome cannot reach them. */
 export type ComposioAccountsSource =
   | { ready: false; reason: string }
