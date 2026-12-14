@@ -91,4 +91,19 @@ describe("createSender", () => {
     expect(ids[2]).toBe(ids[0]);
     expect(ids[3]).not.toBe(ids[0]);
   });
+
+  it("attaches files as the message box does", async () => {
+    const fetch = rs.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ turnId: "t" }),
+    );
+    const png = new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47])], "pick.png", {
+      type: "image/png",
+    });
+    await createSender(fetch)(ORIGIN, "concierge", "What is this?", [png]);
+    const body = fetch.mock.calls[0][1]?.body as FormData;
+    const [file] = body.getAll("files") as File[];
+    expect(file.name).toBe("pick.png");
+    expect(file.type).toBe("image/png");
+    expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
 });

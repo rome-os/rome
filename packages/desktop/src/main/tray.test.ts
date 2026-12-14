@@ -131,6 +131,32 @@ describe("trayMenuTemplate", () => {
     ]);
   });
 
+  it("offers Point and Chat above Quit Rome, printing its key without holding it", () => {
+    const pointChat = rs.fn();
+    const template = trayMenuTemplate(
+      [chat({ id: "main", name: "Main chat", main: true })],
+      { ...actions, pointChat },
+      { pointChatKey: "Alt+Shift+Space" },
+    );
+    expect(template.map(({ label, type }) => label ?? type)).toEqual([
+      "Main chat",
+      "separator",
+      "Point and Chat",
+      "separator",
+      "Quit Rome",
+    ]);
+    expect(template[2]).toMatchObject({
+      accelerator: "Alt+Shift+Space",
+      registerAccelerator: false,
+    });
+    template[2]?.click?.({} as never, undefined, {} as never);
+    expect(pointChat).toHaveBeenCalledOnce();
+
+    const off = trayMenuTemplate(null, { ...actions, pointChat }, { pointChatKey: null });
+    expect(off[2]).toMatchObject({ label: "Point and Chat" });
+    expect(off[2]?.accelerator).toBeUndefined();
+  });
+
   it("keeps Quit Rome off while the app quits", () => {
     expect(trayMenuTemplate(null, actions, { quitting: true }).at(-1)?.enabled).toBe(false);
   });

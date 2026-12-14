@@ -2,6 +2,7 @@ import type { DesktopLocale } from "./locale";
 
 const en = {
   openRome: "Open Rome",
+  pointChat: "Point and Chat",
   audit: "Computer Use Log",
   rome: {
     menu: "Rome",
@@ -29,6 +30,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
   en,
   "zh-Hans": {
     openRome: "打开 Rome",
+    pointChat: "指向提问",
     audit: "Computer Use 日志",
     rome: {
       menu: "Rome",
@@ -52,6 +54,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
   },
   "zh-Hant": {
     openRome: "打開 Rome",
+    pointChat: "指向提問",
     audit: "Computer Use 記錄",
     rome: {
       menu: "Rome",
@@ -75,6 +78,7 @@ export const trayMessages: Record<DesktopLocale, typeof en> = {
   },
   ja: {
     openRome: "Rome を開く",
+    pointChat: "ポイントして質問",
     audit: "Computer Use ログ",
     rome: {
       menu: "Rome",

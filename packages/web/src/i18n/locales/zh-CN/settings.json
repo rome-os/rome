@@ -77,8 +77,14 @@
       "turnOff": "关闭快捷键",
       "off": "已关闭",
       "taken": "{{key}} 现在用不了，可能被其他应用或系统占用。请换一个快捷键。",
-      "reserved": "{{key}} 是 Rome 的分享快捷键，请换一个快捷键。",
+      "reserved": "{{key}} 已经是 Rome 的快捷键，请换一个快捷键。",
       "invalid": "请用 ⌘、⌃ 或 ⌥ 加一个键。"
+    },
+    "pointChat": {
+      "title": "指向提问",
+      "description": "指向屏幕上的任何内容，向 {{name}} 提问",
+      "change": "更改指向提问的快捷键",
+      "turnOff": "关闭指向提问的快捷键"
     },
     "share": {
       "title": "分享选中的文字",

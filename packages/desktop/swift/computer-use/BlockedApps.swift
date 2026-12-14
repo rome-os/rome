@@ -1,7 +1,8 @@
 import Foundation
 
 enum BlockedApps {
-    // The helper checks these before it reads a window or sends it input. Nothing on the Mac changes the list.
+    // Computer Use checks these before it reads a window or sends it input, and Point and Chat
+    // before it reads or pictures one. Nothing on the Mac changes the list.
     static let bundles: Set<String> = [
         "com.rome.desktop",
         "com.apple.ScreenContinuity",
@@ -9,6 +10,8 @@ enum BlockedApps {
         "com.apple.keychainaccess",
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
         "com.dashlane.dashlanephonefinal", "org.keepassxc.keepassxc", "com.apple.Passwords",
+        "com.lastpass.LastPass", "com.nordsec.nordpass", "me.proton.pass.electron", "me.proton.pass.catalyst",
+        "in.sinew.Enpass-Desktop", "in.sinew.Enpass-Desktop.App", "com.hicknhacksoftware.MacPass",
         "com.apple.accessibility.universalAccessAuthWarn", "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.coreservices.uiagent",
         "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
         "io.alacritty", "org.alacritty", "com.mitchellh.ghostty", "co.zeit.hyper", "org.tabby", "com.github.wez.wezterm",

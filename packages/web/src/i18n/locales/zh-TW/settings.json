@@ -77,8 +77,14 @@
       "turnOff": "關閉快速鍵",
       "off": "已關閉",
       "taken": "{{key}} 現在用不了，可能被其他應用程式或系統佔用。請換一個快速鍵。",
-      "reserved": "{{key}} 是 Rome 的分享快速鍵，請換一個快速鍵。",
+      "reserved": "{{key}} 已經是 Rome 的快速鍵，請換一個快速鍵。",
       "invalid": "請用 ⌘、⌃ 或 ⌥ 加一個鍵。"
+    },
+    "pointChat": {
+      "title": "指向提問",
+      "description": "指向螢幕上的任何內容，向 {{name}} 提問",
+      "change": "更改指向提問的快速鍵",
+      "turnOff": "關閉指向提問的快速鍵"
     },
     "share": {
       "title": "分享選取的文字",
