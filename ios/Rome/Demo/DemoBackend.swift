@@ -123,6 +123,8 @@ final class DemoBackend: RomeBackend {
     private var movedFollows: [String: [ConciergeChatWork.Follow]] = [:]
     /// Each topic chat's last activity, for the chat list; the drawer sorts by it.
     private var topicActivity: [String: Date] = [:]
+    /// The main chat's unread replies in the chat list; snapshot runs set it.
+    var mainUnread = 0
     /// When each pinned topic chat was pinned. None is pinned at first.
     private var topicPins: [String: Date] = [:]
     /// Files sent with messages, by their asset path.
@@ -272,7 +274,7 @@ final class DemoBackend: RomeBackend {
             chat.pinnedAt = topicPins[chat.id].map(RomeDate.string)
             return chat
         }
-        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: 0, activity: Self.storeShots ? nil : .working)] + topics
+        return [ConciergeChat(id: conciergeChatID, name: "Main chat", main: true, unread: mainUnread, activity: Self.storeShots ? nil : .working)] + topics
     }
 
     /// The header's states, in turn, so each can be seen on a phone: working,

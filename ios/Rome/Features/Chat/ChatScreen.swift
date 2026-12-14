@@ -24,6 +24,14 @@ struct ChatScreen: View {
 
     private var store: TranscriptStore { workspace.concierge }
 
+    /// What shows is read: the drawer's Chat row loses its count now, not
+    /// at the list's next read. Only when the store marks it read: on
+    /// screen, with no reply chain in focus.
+    private func clearDrawerCount() {
+        guard store.onScreen, store.threadFocus == nil else { return }
+        workspace.topics.markRead(store.sessionId)
+    }
+
     var body: some View {
         let _ = PerfProbe.count("chatBody")
         VStack(spacing: 0) {
@@ -65,7 +73,10 @@ struct ChatScreen: View {
         // Whether the chat follows the default, read each time it opens.
         .task(id: "\(store.sessionId)|\(visible)") { if visible { await store.readChatSession() } }
         // Also when the main chat's store is replaced by the one with its own id.
-        .onChange(of: "\(store.sessionId)|\(visible)", initial: true) { store.onScreen = visible }
+        .onChange(of: "\(store.sessionId)|\(visible)", initial: true) {
+            store.onScreen = visible
+            clearDrawerCount()
+        }
         .background { ChatLeaveWatch(store: store) }
         .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[conciergeChatID] },
@@ -173,8 +184,8 @@ struct ChatScreen: View {
                 .threadFocus(store: store, tasks: workspace.taskChats, composerFocused: composerFocused)
                 .onTapGesture { composerFocused = false }
                 .overlay(alignment: .bottom) { TranscriptBackToBottom(scroll: transcriptScroll, hidden: store.threadFocus != nil) }
-                .onAppear { store.arrived() }
-                .onChange(of: store.arrivals) { store.arrived() }
+                .onAppear { store.arrived(); clearDrawerCount() }
+                .onChange(of: store.arrivals) { store.arrived(); clearDrawerCount() }
             }
         }
     }

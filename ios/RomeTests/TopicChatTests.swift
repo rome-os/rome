@@ -174,6 +174,28 @@ import Testing
         #expect(store.chat("topic-2")?.unread == 1)
     }
 
+    /// The main chat's count is its Chat row's: the topic list and the folded
+    /// header leave it out, and reading it clears it at once.
+    @Test func theMainChatKeepsItsOwnCount() async {
+        let backend = FakeBackend()
+        backend.mainUnread = 4
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Trip", main: false, unread: 2)]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await settle()
+        #expect(store.mainUnread == 4)
+        #expect(store.unreadCount == 2)
+        #expect(store.chats.map(\.id) == ["topic-1"])
+        store.markRead(conciergeChatID)
+        #expect(store.mainUnread == 0)
+        #expect(store.chat("topic-1")?.unread == 2)
+        // The next read of the list brings what the server counts.
+        backend.mainUnread = 1
+        store.refresh()
+        await settle()
+        #expect(store.mainUnread == 1)
+    }
+
     @Test func archiveRemovesTheChatFromTheDrawer() async {
         let backend = FakeBackend()
         backend.topicChats = [

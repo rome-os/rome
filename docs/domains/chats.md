@@ -189,6 +189,7 @@ The one Concierge chat each owner always has.
 - The main chat exists while the Concierge is on, and it is never archived or deleted. The dashboard offers neither.
 - Its **Settings** hold the same as a topic chat's, its [working folders](#working-folder) and its [instructions](#chat-instructions), and its name, "Main chat", which shows greyed out and never changes. The dashboard opens them from the main chat header's ⋯ menu, and the iOS app from the ⋯ at the top right of the main Chat's header.
 - The dashboard's home page and its Chat entry open the main chat while the [chat list](#chat-list) is in Concierge mode. When the main chat cannot be loaded, the dashboard says so rather than opening a blank chat.
+- Its entry in the [chat list](#chat-list) counts its unread messages, as a topic chat's row does, except while it is the open chat. The dashboard puts the count on the entry's icon. The iOS drawer puts it at the end of the Chat row, and the count clears as soon as the phone shows the chat.
 - The dashboard opens it at `/message`, for the guardian and for each visitor alike. A topic chat is at `/chat/<id>`. The old `/chat/concierge` address redirects to `/message`.
 - Each Concierge chat gets the digest of its own follows. The main chat also gets one when nothing is new anywhere.
 - Alerts and tasks whose Concierge chat is archived or deleted come here.

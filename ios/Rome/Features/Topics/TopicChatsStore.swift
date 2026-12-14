@@ -129,6 +129,10 @@ final class TopicChatsStore {
         if heldCurrent != held { heldCurrent = held }
     }
 
+    /// Replies waiting unread in the main chat, for its row in the drawer.
+    /// The main chat is no topic chat: the folded header leaves it out.
+    private(set) var mainUnread = 0
+
     /// Replies waiting unread across every topic chat, for the folded header.
     var unreadCount: Int {
         chats.reduce(0) { $0 + max($1.unread ?? 0, 0) }
@@ -177,8 +181,10 @@ final class TopicChatsStore {
                 let all = try? await backend.conciergeChats()
                 if let all {
                     setTimes(all.map { (id: $0.id, activityAt: $0.activityAt, pinnedAt: $0.pinnedAt) })
-                    let main = all.first { $0.main }?.id
-                    if main != mainChatId { mainChatId = main }
+                    let main = all.first { $0.main }
+                    if main?.id != mainChatId { mainChatId = main?.id }
+                    let unread = max(main?.unread ?? 0, 0)
+                    if unread != mainUnread { mainUnread = unread }
                     // A chat whose event came after the list was asked for keeps the event.
                     for chat in all where chat.activity != nil && (activityHeard[chat.id] ?? .distantPast) < asked {
                         setActivity(chat.activity, for: chat.id)
@@ -220,6 +226,10 @@ final class TopicChatsStore {
     /// The chat was read: its badge clears now, not at the next refetch. A
     /// pinned drawer (iPad) shows the list beside the chat being read.
     func markRead(_ chatId: String) {
+        if chatId == conciergeChatID || chatId == mainChatId {
+            if mainUnread != 0 { mainUnread = 0 }
+            return
+        }
         guard let index = chats.firstIndex(where: { $0.id == chatId }), (chats[index].unread ?? 0) > 0 else { return }
         chats[index].unread = 0
     }

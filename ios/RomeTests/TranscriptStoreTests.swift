@@ -156,9 +156,12 @@ final class FakeBackend: RomeBackend {
     /// How many times the Concierge's list was fetched.
     var conciergeChatsFetches = 0
 
+    /// The main chat's unread replies in the Concierge's list.
+    var mainUnread = 0
+
     func conciergeChats() async throws -> [ConciergeChat] {
         conciergeChatsFetches += 1
-        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: 0)] + topicChats
+        var answer = [ConciergeChat(id: conciergeChatID, name: "", main: true, unread: mainUnread)] + topicChats
         // Each chat's times, from its row of the chat list.
         for index in answer.indices {
             let row = sessionRows.first { $0.id == answer[index].id }

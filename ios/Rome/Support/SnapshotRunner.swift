@@ -273,6 +273,24 @@ enum SnapshotRunner {
                 model.debugCommand = .section(.chat)
                 try? await Task.sleep(for: .seconds(0.4))
             }
+            // The main chat's unread replies on its Chat row, from a topic chat,
+            // and none while the main chat is the open one.
+            if only.isEmpty || !only.isDisjoint(with: ["05e2-drawer-main-unread", "05e3-drawer-main-open"]),
+               let demo = model.workspace?.backend as? DemoBackend {
+                demo.mainUnread = 3
+                model.debugCommand = .section(.topic("topic-trip"))
+                try? await Task.sleep(for: .seconds(1))
+                await capture("05e2-drawer-main-unread", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                try? await Task.sleep(for: .seconds(0.4))
+                model.debugCommand = .section(.chat)
+                try? await Task.sleep(for: .seconds(0.4))
+                await capture("05e3-drawer-main-open", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .drawer(true) }
+                model.debugCommand = .drawer(false)
+                demo.mainUnread = 0
+                model.workspace?.topics.refresh()
+                try? await Task.sleep(for: .seconds(0.4))
+            }
             if only.isEmpty || !only.isDisjoint(with: ["05f-drawer-older-collapsed", "05g-drawer-older-expanded", "05g2-drawer-older-folded", "05h-drawer-older-open", "05h-drawer-archived", "05i-drawer-archived-open"]) {
                 model.openDemo(.olderTopics)
                 try? await Task.sleep(for: .seconds(2))
