@@ -38,8 +38,6 @@
       "later": "Later"
     },
     "openForwardedChat": "Open task chat {{title}}",
-    "showFullText": "Show full text",
-    "showLess": "Show less",
     "connect": {
       "action": "Connect",
       "connecting": "Connecting…",

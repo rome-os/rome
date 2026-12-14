@@ -4,7 +4,6 @@ import type { ReplyDrawing } from "@/components/chat/reply/reply-drawing";
 import { memo, useMemo, type ReactNode } from "react";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import Markdown from "@/components/chat/ChatMarkdown";
-import { CollapsibleBubbleContent } from "@/components/chat/CollapsibleBubbleContent";
 import { ConciergeBubble } from "@/components/chat/ConciergeBubble";
 import { UserMessageBubble } from "@/components/chat/UserMessageBubble";
 import { ReactionBadge, useMessageStatus, useReaction } from "@/components/chat/reaction";
@@ -178,16 +177,10 @@ const AgentEntry = memo(function AgentEntry({
         partOf={message.id}
       >
         <ChatBubble tone="received" data-concierge-bubble {...arrival(message.id)}>
-          <CollapsibleBubbleContent>
-            {quoted}
-            <Markdown
-              className="min-w-0 text-foreground"
-              compact={false}
-              preserveSoftBreaks={!long}
-            >
-              {part.content}
-            </Markdown>
-          </CollapsibleBubbleContent>
+          {quoted}
+          <Markdown className="min-w-0 text-foreground" compact={false} preserveSoftBreaks={!long}>
+            {part.content}
+          </Markdown>
         </ChatBubble>
       </ConciergeBubble>
     );

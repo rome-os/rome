@@ -858,8 +858,6 @@ struct MarkdownText: View {
     /// In select mode, where the long press that opened it was, in the
     /// window: the paragraph under it opens selected.
     var selectFrom: CGPoint? = nil
-    /// In select mode, where a fold hides the text, down from its top.
-    var foldBottom: CGFloat? = nil
 
     private var blocks: [MarkdownBlock] {
         let parsed = MarkdownParser.parse(source)
@@ -891,7 +889,7 @@ struct MarkdownText: View {
     }
 
     /// Where select mode opens in the block at `position`: whether it is the
-    /// message's first or last selectable text, and the fold.
+    /// message's first or last selectable text.
     private func selectionStart(at position: Int) -> SelectionStart {
         // The text views select mode lays out: text, and code.
         let selectable = blocks.map { block -> Bool in
@@ -900,8 +898,7 @@ struct MarkdownText: View {
         }
         return SelectionStart(point: selectFrom,
                               first: !selectable[..<position].contains(true),
-                              last: !selectable[(position + 1)...].contains(true),
-                              foldBottom: foldBottom)
+                              last: !selectable[(position + 1)...].contains(true))
     }
 
     private var selectableStyle: SelectableTextStyle {
@@ -968,8 +965,6 @@ struct MarkdownText: View {
                 }
             }
         }
-        // Each text view finds the fold in it from its place in here.
-        .coordinateSpace(.named(SelectableBlockView.space))
         .foregroundStyle(color)
         .tint(Palette.primaryText)
         // Links in the text: the shell's opener, else the system's.
@@ -1009,7 +1004,7 @@ struct MarkdownText: View {
             switch segment {
             case .text(let run):
                 // Its quote bars and list markers are SwiftUI's, below.
-                SelectableBlockView(text: SelectableText.invisible(run.text), start: SelectionStart(point: selectFrom, first: index == first, last: index == last, foldBottom: foldBottom))
+                SelectableTextView(text: SelectableText.invisible(run.text), start: SelectionStart(point: selectFrom, first: index == first, last: index == last))
                     .padding(.top, SelectableText.topSpace(run.text))
             case .code(let position, _), .block(let position, _):
                 // Its place only, as tall as the block drawn below, which
@@ -1075,8 +1070,8 @@ struct MarkdownText: View {
                 // scroll, so the code stays where it was scrolled to.
                 .overlay(alignment: .topLeading) {
                     if selectable {
-                        SelectableBlockView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
-                                            wraps: false, start: selectionStart(at: position))
+                        SelectableTextView(text: SelectableText.invisible(SelectableText.code(text, style: selectableStyle)),
+                                           wraps: false, start: selectionStart(at: position))
                     }
                 }
                 .padding(.horizontal, 16)

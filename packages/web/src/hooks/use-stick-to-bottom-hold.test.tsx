@@ -57,7 +57,7 @@ function pinnedChat() {
         }}
       >
         <div data-testid="content" ref={stick.contentRef}>
-          <button type="button">Show full text</button>
+          <button type="button">Hold</button>
         </div>
       </div>
     );
