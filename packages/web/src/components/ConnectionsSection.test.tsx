@@ -213,7 +213,7 @@ describe("ConnectionsSection — tiles", () => {
     fireEvent.click(within(addList()).getByRole("button", { name: "Connect Gmail" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
-    expect(requests).toContain("POST /api/connections/kinds/google/connect");
+    expect(requests).toContain("POST /api/connections/google/start");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -403,7 +403,7 @@ describe("ConnectionsSection — adding an account", () => {
 
   beforeEach(() => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input).endsWith("/connect") && init?.method === "POST") {
+      if (String(input).endsWith("/start") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             cid: "cid-new",

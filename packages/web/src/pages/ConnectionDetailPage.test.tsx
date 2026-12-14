@@ -469,7 +469,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     const starts: unknown[] = [];
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/connect") && init?.method === "POST") {
+      if (url.endsWith("/start") && init?.method === "POST") {
         starts.push({ url, body: JSON.parse(String(init.body)) });
         accounts.push(secondFeishu());
         return new Response(JSON.stringify(connectedSetup("conn-feishu-2")), { status: 200 });
@@ -496,7 +496,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     });
     expect(starts).toEqual([
       {
-        url: "/api/connections/kinds/feishu/connect",
+        url: "/api/connections/feishu/start",
         body: { returnOrigin: window.location.origin },
       },
     ]);
@@ -507,7 +507,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     let started = false;
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/connect") && init?.method === "POST") {
+      if (url.endsWith("/start") && init?.method === "POST") {
         started = true;
         return new Response(JSON.stringify(connectedSetup("conn-feishu-2")), { status: 200 });
       }

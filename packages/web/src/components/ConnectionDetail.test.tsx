@@ -499,7 +499,7 @@ describe("ConnectionDetailBody — accounts", () => {
     });
   }
 
-  const ADD_START = "/api/connections/kinds/feishu/connect";
+  const ADD_START = "/api/connections/feishu/start";
 
   type FetchCall = { url: string; method: string; body: unknown };
 

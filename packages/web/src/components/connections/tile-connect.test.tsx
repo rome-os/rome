@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { KIND_LABELS } from "@/test/kind-labels";
+import { startPath } from "@/test/kinds";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -25,7 +26,7 @@ function fakeSetups(first: SetupState, next: SetupState = { status: "done", gran
     const url = String(input);
     requests.push(`${init?.method ?? "GET"} ${url}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-    if (url.endsWith("/connect")) {
+    if (url.endsWith("/start")) {
       current = first;
       return json({ cid: "cid-1", state: current, reattached: false });
     }
@@ -55,7 +56,7 @@ function renderTile(kind: string, again = false) {
       <TileConnect
         service={kind}
         name={KIND_LABELS[kind] ?? kind}
-        start={`/api/connections/kinds/${kind}/connect`}
+        start={startPath(kind)}
         again={again}
         onRefresh={onRefresh}
         onFlash={onFlash}
@@ -154,7 +155,7 @@ describe("TileConnect", () => {
         return new Promise<Response>((resolve) => {
           cancelled = () => resolve(json({ state: { status: "cancelled" } }));
         });
-      if (url.endsWith("/connect")) {
+      if (url.endsWith("/start")) {
         starts.push(url);
         return json({ cid: "cid-1", state: signIn, reattached: false });
       }
@@ -326,7 +327,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/connect")) return json({ cid: `cid-${answers.length}`, state: modeForm });
+      if (url.endsWith("/start")) return json({ cid: `cid-${answers.length}`, state: modeForm });
       if (url.endsWith("/input")) {
         answers.push(JSON.parse(String(init?.body)).answers);
         return json({ accepted: true, state: qr });
@@ -380,7 +381,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/connect")) {
+      if (url.endsWith("/start")) {
         starts += 1;
         if (starts === 1) return json({ cid: "cid-1", state: modeForm });
         restarted = true;
@@ -463,7 +464,7 @@ describe("TileConnect", () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-      if (url.endsWith("/connect")) return json({ cid: "cid-1", state: form, reattached: false });
+      if (url.endsWith("/start")) return json({ cid: "cid-1", state: form, reattached: false });
       if (url.endsWith("/input")) return new Promise<Response>((resolve) => (answerOld = resolve));
       return json({ state: { status: "cancelled" } });
     });
