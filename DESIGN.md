@@ -297,7 +297,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 
 ### Primary
 - **Coral Ember** (`#d86f4c`): The one interactive accent. Fills the primary button, the checked switch, and the selected filter chip. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Also the `brand` token under Ember and Ash, so the logo stays on the same hue as the controls.
-- **Deep Ember** (`#c2410c`): The `primary-hover` token under Ember, and `#a63a08` under Ash. The kit's `Button` does not read it. Its hover is the primary fill at 80% alpha, and the token serves surfaces that want a solid darker step, such as the sign-in callback page.
+- **Deep Ember** (`#c2410c`): The `primary-hover` token under Ember, and `#a63a08` under Ash. The kit's `Button` and toast action hover onto it.
 - **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
 
 ### Neutral
@@ -419,7 +419,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Coral Ember fill, white label at weight 500. Hover is the same fill at 80% alpha (`hover:bg-primary/80`), not the `primary-hover` token. Under Ash the fill is the deeper coral and under Slate it is ink.
+- **Primary:** Coral Ember fill, white label at weight 500. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Ash the fill is the deeper coral and under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
