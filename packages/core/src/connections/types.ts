@@ -15,6 +15,7 @@ import type {
   ChannelInboundMedia,
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
+import type { NeededSetting } from "@rome/api-types/connection-kinds";
 import type { CredentialRejected, Disconnected } from "./errors.js";
 import type { Message } from "./message.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
@@ -424,6 +425,10 @@ export interface Talker extends TalkFeatures {
    *  `deliver` return the acceptance promise (`start`). Absent means it does
    *  not wait. */
   readonly awaitsAcceptance?: boolean;
+  /** The settings on the platform this account is missing, as the talker last
+   *  read them there; any makes the connection need setup
+   *  (docs/design/connections.md). Absent means the kind reads none. */
+  neededSettings?(): NeededSetting[];
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */

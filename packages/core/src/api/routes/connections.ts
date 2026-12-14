@@ -29,7 +29,11 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
-import { connectionStatus, type ConnectionStatus } from "../../connections/status.js";
+import {
+  connectionStatus,
+  type ConnectionStatus,
+  type NeededSetting,
+} from "../../connections/status.js";
 import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -418,6 +422,7 @@ export async function listConnectionViews(
   // registry's own iteration order is insertion-dependent. Placeholders sort
   // like a connection whose label is its connection kind and whose id is empty.
   return finishConnectionViews(
+    registry,
     [...connected, ...placeholders].sort(
       (a, b) =>
         a.connectionKind.localeCompare(b.connectionKind) ||
@@ -432,15 +437,26 @@ export async function listConnectionViews(
  *  worked out from all of it. Every surface that serves a view finishes it
  *  here, so the status is the same answer on each. */
 async function finishConnectionViews(
+  registry: ConnectionRegistry,
   views: ConnectionViewBase[],
   install: ApiDeps["githubAppInstall"],
 ): Promise<ConnectionView[]> {
+  const talkerSettings = (id: string | null): NeededSetting[] =>
+    (id &&
+      registry
+        .all()
+        .find((conn) => conn.id === id)
+        ?.withTalker((t) => t.neededSettings?.())) ||
+    [];
   return (await withGithubAppInstall(views, install)).map((view) => ({
     ...view,
     status: connectionStatus({
       grant: view.state,
       accountUnknown: view.accountUnknown === true,
-      settings: view.install ? githubAppSettings(view.install) : [],
+      settings: [
+        ...(view.install ? githubAppSettings(view.install) : []),
+        ...talkerSettings(view.id),
+      ],
     }),
   }));
 }
@@ -483,6 +499,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     if (!conn) return c.json({ error: "Unknown connection." }, 404);
     const record = await loadGrant(registry, conn);
     const [view] = await finishConnectionViews(
+      registry,
       [
         buildConnectionView(
           registry,

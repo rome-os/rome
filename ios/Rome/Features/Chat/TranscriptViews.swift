@@ -574,8 +574,7 @@ struct UserImageTile: View {
 
 /// The agent's bubble. In a run of bubbles the first keeps a small bottom-left
 /// corner and the last a small top-left corner, as on the design's Chat board.
-/// Every reply sits in a bubble, a long one too: past about twenty-five lines it
-/// folds under a soft fade, with a small chevron below to unfold it.
+/// Every reply sits in a bubble, a long one too, shown whole.
 struct AgentBubble: View {
     let text: String
     let forwardedFrom: MessagePart.ForwardedFrom?
@@ -587,35 +586,8 @@ struct AgentBubble: View {
     var quote: MessagePart.ReplyQuote? = nil
     /// The quote's tap: it goes to the original; nil leaves it plain.
     var onQuote: (() -> Void)? = nil
-    #if DEBUG
-    /// Snapshot runs only: long bubbles open unfolded.
-    static var startsExpanded = false
-    #else
-    static let startsExpanded = false
-    #endif
-    @State private var expanded = AgentBubble.startsExpanded
-    /// The reply's laid-out height, measured: Chinese fits far fewer
-    /// characters on a line than English, so characters cannot tell.
-    @State private var fullHeight: CGFloat = 0
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.rowTopHold) private var rowTopHold
     @Environment(\.transcriptRowID) private var rowID
     @Environment(\.textSelection) private var selection
-
-    /// How many lines a bubble shows before it folds.
-    nonisolated static let foldedLines = 25
-
-    /// The height of `foldedLines` lines of body text at a text size.
-    nonisolated static func foldHeight(for size: DynamicTypeSize) -> CGFloat {
-        let fontSize = ScaledFont.scaled(16, for: size)
-        // The system font's line height is about 1.2 em; MarkdownText adds 5 pt between lines.
-        return CGFloat(foldedLines) * (fontSize * 1.2 + 5)
-    }
-
-    /// Whether text that lays out `height` tall folds.
-    nonisolated static func folds(height: CGFloat, size: DynamicTypeSize) -> Bool {
-        height > foldHeight(for: size) + 1
-    }
 
     private var shape: UnevenRoundedRectangle {
         let big = Metrics.bubbleRadius
@@ -629,88 +601,19 @@ struct AgentBubble: View {
     }
 
     private var selecting: Bool { selection?.isSelecting(row: rowID, text: text) == true }
-    /// How far a selection handle's knob reaches past the text.
-    private static let handleRoom: CGFloat = 24
-
-    /// Where the fold hides the text, down from its top: above the fade over
-    /// the last folded lines, where the text is still in sight.
-    private var foldBottom: CGFloat { Self.foldHeight(for: dynamicTypeSize) - Self.fadeHeight }
-    /// The fade over a folded reply's last lines (`expandButton`).
-    static let fadeHeight: CGFloat = 40
-
-    private var folds: Bool { Self.folds(height: fullHeight, size: dynamicTypeSize) }
-    /// Held to the folded height until it is measured, so a long reply is
-    /// folded from its first frame. Unfolded first, it shrank by hundreds of
-    /// points after the list had placed its bottom.
-    private var capped: Bool { Self.capped(measured: fullHeight, expanded: expanded, size: dynamicTypeSize) }
-
-    /// Whether the text is held to the folded height: until it is measured
-    /// (`measured` is 0), and while a long one is folded. Select mode leaves
-    /// the fold as it is: its first selection is the paragraph pressed, which
-    /// is in sight, and text inside the fold is selected once it is unfolded.
-    nonisolated static func capped(measured: CGFloat, expanded: Bool, size: DynamicTypeSize) -> Bool {
-        !expanded && (measured == 0 || folds(height: measured, size: size))
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MarkdownText(source: text, selectable: selecting, selectFrom: selection?.target?.point,
-                         foldBottom: selecting && capped ? foldBottom : nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .frame(maxHeight: capped ? Self.foldHeight(for: dynamicTypeSize) : nil, alignment: .top)
-                // In select mode the clip leaves room for the selection's
-                // handles above and beside the text; folded, it still hides
-                // the text under the fold.
-                .clipShape(FoldClip(handleRoom: selecting ? Self.handleRoom : 0, folded: capped))
-                .overlay(alignment: .bottom) {
-                    // Folded, the chevron sits on the fade over the last
-                    // lines, so the bubble does not grow for it.
-                    if folds && !expanded { expandButton }
-                }
-            // Open, it sits right under the last line.
-            if folds && expanded { expandButton.padding(.top, -6) }
-        }
-        .fillsWidthWhenWrapped()
-        .quotedAbove(quote, tone: .received, onTap: onQuote)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Palette.bubble, in: shape)
-        .threadFocusHitArea()
-        .contentShape(.contextMenuPreview, shape)
-        .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
-        .bubbleWidth()
-    }
-
-    /// A small grey chevron, centred. Folded, its backdrop is the fade into
-    /// the bubble's colour; open, it stands alone. Either way it lays out
-    /// short and taps 44 pt tall: the tap area reaches past its frame.
-    private var expandButton: some View {
-        Button(action: toggle) {
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .romeFont(13, .semibold)
-                .foregroundStyle(Palette.sub.opacity(0.6))
-                .frame(maxWidth: .infinity, minHeight: expanded ? 16 : Self.fadeHeight, alignment: .bottom)
-                .background {
-                    if !expanded {
-                        LinearGradient(colors: [Palette.bubble.opacity(0), Palette.bubble], startPoint: .top, endPoint: .bottom)
-                    }
-                }
-                .contentShape(Rectangle().inset(by: expanded ? -14 : -4))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(expanded ? Text("Show less") : Text("Show more"))
-    }
-
-    private func toggle() {
-        // The bubble opens downward and closes upward: its top, and every
-        // row above it, stay where they are.
-        if let rowID { rowTopHold?.hold(rowID) }
-        // In one step: animated, the bubble's height eased inside a cell UIKit
-        // had already given its new height, so the text dipped and rose.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { expanded.toggle() }
+        MarkdownText(source: text, selectable: selecting, selectFrom: selection?.target?.point)
+            .fixedSize(horizontal: false, vertical: true)
+            .fillsWidthWhenWrapped()
+            .quotedAbove(quote, tone: .received, onTap: onQuote)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Palette.bubble, in: shape)
+            .threadFocusHitArea()
+            .contentShape(.contextMenuPreview, shape)
+            .bubbleMenu(text: text, menu: menu, selects: MarkdownText.hasSelectableText(text))
+            .bubbleWidth()
     }
 }
 
@@ -854,16 +757,3 @@ enum TranscriptSpacing {
     }
 }
 
-/// The clip of a reply's text: `handleRoom` past its top and sides for a
-/// selection's handles, and past its bottom too unless the reply is folded,
-/// whose text below the fold stays hidden.
-struct FoldClip: Shape {
-    let handleRoom: CGFloat
-    let folded: Bool
-
-    func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX - handleRoom, y: rect.minY - handleRoom,
-                    width: rect.width + handleRoom * 2,
-                    height: rect.height + handleRoom + (folded ? 0 : handleRoom)))
-    }
-}

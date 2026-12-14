@@ -1,6 +1,6 @@
 // Long and rich agent answers, shaped like real Concierge ones: a trip plan with a
 // table, a release digest full of links and inline code, a morning digest, and
-// a task chat report long enough to fold.
+// a long task chat report.
 
 export const CONCIERGE_TRIP_PLAN = `## 京都三日行程
 

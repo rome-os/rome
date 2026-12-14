@@ -168,6 +168,49 @@ describe("GET /connections", () => {
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
   });
 
+  it("needs setup while the talker reads a setting missing on the platform, on the list and the connection", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fixture = makePasteTalkWithProfile();
+    const talker = fixture.descriptor.capabilities.talker;
+    const setting = {
+      id: "fake.webhook",
+      params: {},
+      text: "Turn on the webhook",
+      url: "https://platform.test/settings",
+    };
+    let missing = [setting];
+    registry.register({
+      ...fixture.descriptor,
+      capabilities: {
+        ...fixture.descriptor.capabilities,
+        talker: talker && {
+          ...talker,
+          build: (cred, kit) => ({ ...talker.build(cred, kit), neededSettings: () => missing }),
+        },
+      },
+    });
+    const conn = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {
+      name: "Rome Bot",
+      login: "rome_bot",
+    });
+    const app = makeApp(registry);
+    const statusOf = async () => ({
+      listed: (await (await app.request("/connections")).json()).connections[0].status,
+      shown: (await (await app.request(`/connections/${conn.id}`)).json()).connection.status,
+    });
+
+    expect(await statusOf()).toEqual({
+      listed: { state: "needs-setup", settings: [setting] },
+      shown: { state: "needs-setup", settings: [setting] },
+    });
+    missing = [];
+    expect(await statusOf()).toEqual({
+      listed: { state: "working" },
+      shown: { state: "working" },
+    });
+  });
+
   it("shows a degraded grant as broken, with every capability locked", async () => {
     const ledger = makeLedger();
     {

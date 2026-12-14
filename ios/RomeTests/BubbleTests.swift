@@ -4,38 +4,6 @@ import UIKit
 @testable import Rome
 
 @MainActor
-@Suite struct BubbleFoldTests {
-    /// The reply's laid-out height at a bubble's text width.
-    private func height(_ text: String) -> CGFloat {
-        let host = UIHostingController(rootView: MarkdownText(source: text).environment(\.dynamicTypeSize, .large))
-        return host.sizeThatFits(in: CGSize(width: 260, height: CGFloat.greatestFiniteMagnitude)).height
-    }
-
-    private func folds(_ text: String) -> Bool {
-        AgentBubble.folds(height: height(text), size: .large)
-    }
-
-    @Test func aShortReplyDoesNotFold() {
-        #expect(!folds("Got it."))
-        #expect(!folds(Array(repeating: "line", count: 22).joined(separator: "\n")))
-    }
-
-    @Test func aLongReplyFolds() {
-        #expect(folds(Array(repeating: "line", count: 30).joined(separator: "\n")))
-    }
-
-    /// Fifteen lines of thirty Chinese characters wrap to about twice as many lines.
-    @Test func aLongChineseReplyFoldsToo() {
-        let line = String(repeating: "这是一段比较长的中文回复内容", count: 2)
-        #expect(folds(Array(repeating: line, count: 15).joined(separator: "\n")))
-    }
-
-    @Test func theFoldGrowsWithTheTextSize() {
-        #expect(AgentBubble.foldHeight(for: .xxLarge) > AgentBubble.foldHeight(for: .large))
-    }
-}
-
-@MainActor
 @Suite struct DrawerPageTests {
     private func rgb(_ color: Color, dark: Bool) -> [CGFloat] {
         let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))

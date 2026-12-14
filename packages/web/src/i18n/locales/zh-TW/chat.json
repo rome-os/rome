@@ -38,8 +38,6 @@
       "later": "稍後"
     },
     "openForwardedChat": "開啟任務對話：{{title}}",
-    "showFullText": "展開全文",
-    "showLess": "收起",
     "connect": {
       "action": "連線",
       "connecting": "連線中…",
