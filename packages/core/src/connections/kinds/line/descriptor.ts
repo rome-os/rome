@@ -110,24 +110,8 @@ export function managerPage(basicId: string | null, page: "response" | "account"
   return page === "response" ? `${base}/response` : base;
 }
 
-/** The link that adds the account as a friend in LINE. */
-export function addFriendUrl(basicId: string): string | null {
-  return BASIC_ID.test(basicId) ? `https://line.me/R/ti/p/${basicId}` : null;
-}
-
-async function qrOf(url: string): Promise<string | undefined> {
-  try {
-    const QRCode = await import("qrcode");
-    return await QRCode.default.toDataURL(url, { margin: 1, width: 320 });
-  } catch (error) {
-    log.warn("line add-friend QR could not be drawn", { error: describe(error) });
-    return undefined;
-  }
-}
-
-/** What the account still needs once it is connected: the settings Rome cannot
- *  change for the guardian, each linked to its page, and the way to add the
- *  account as a friend. */
+/** What the account still needs, checked once it is connected: the steps
+ *  Rome cannot take for the guardian, with a link to where they are taken. */
 export async function lineSelfCheck(
   api: LineApi,
   basicId: string,
@@ -144,21 +128,15 @@ export async function lineSelfCheck(
     log.warn("line self-check could not read the webhook", { error: describe(error) });
     steps.push({ text: "Use webhook is on", done: false });
   }
-  steps.push({
-    text: "In Response settings, turn on Webhook and turn off the greeting and auto-response messages.",
-    link: { label: "Response settings", url: managerPage(basicId, "response") },
-  });
-  steps.push({
-    text: "In Account settings, allow the account to join group chats.",
-    link: { label: "Account settings", url: managerPage(basicId, "account") },
-  });
-  const friend = addFriendUrl(basicId);
-  const qr = friend ? await qrOf(friend) : undefined;
+  steps.push({ text: "Auto-reply and greeting messages are off" });
+  steps.push({ text: "Joining group chats is allowed" });
   return {
     title: "LINE connected",
     steps,
-    ...(friend ? { links: [{ label: "Add the account as a friend", url: friend }] } : {}),
-    ...(qr ? { qr } : {}),
+    links: [
+      { label: "Open response settings", url: managerPage(basicId, "response") },
+      { label: "Open account settings", url: managerPage(basicId, "account") },
+    ],
   };
 }
 
@@ -178,6 +156,10 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             link: { label: "LINE Official Account Manager", url: "https://manager.line.biz/" },
           },
           { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
+          {
+            text: "In Response settings, turn on Webhook and turn off auto-response and greeting messages.",
+          },
+          { text: "In Account settings, allow the account to join group chats." },
         ],
         stepsNeeded: true,
         fields: [
