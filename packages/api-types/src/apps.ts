@@ -156,11 +156,20 @@ export interface InstalledAppCard {
 }
 
 /**
- * Answer of `GET /api/app-pins`, and of `PUT` and `DELETE /api/app-pins/:appId`
- * after the write: the ids of the apps pinned to the dashboard sidebar, in order.
+ * One entry of the dashboard sidebar: an installed app, or one of the
+ * dashboard's own pages, named as the dashboard names it.
  */
-export interface AppPinsResponse {
-  appIds: string[];
+export interface SidebarPin {
+  type: "app" | "builtin";
+  id: string;
+}
+
+/**
+ * Answer of `GET /api/sidebar`, and of `PUT` and `DELETE
+ * /api/sidebar/pins/:type/:id` after the write: the sidebar's pins, in order.
+ */
+export interface SidebarResponse {
+  pins: SidebarPin[];
 }
 
 export interface AppListResponse {

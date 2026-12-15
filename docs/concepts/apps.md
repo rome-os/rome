@@ -9,7 +9,7 @@ Apps are the extension system. An app bundles related [agents](agents.md), [acti
 - First-party apps (shipped with Rome) are required and immutable to users: they cannot be uninstalled or replaced, and enable/disable is the only user control — except the system app, which cannot be disabled either ([boot convergence](../architecture/app-lifecycle.md#boot-convergence)).
 - `app.yaml#hideInLauncher: true` keeps an app off the launcher surfaces: the Apps page, the sidebar, search, and the app picker. So does being `user-skills`, the app the import-skill skill installs skills into. The app still loads, and its pages still open by URL or from a chat link.
 - Core answers whether an app shows on the launcher, whether its menu offers Remix, and whether it offers Pin, as `isInLauncher`, `canRemix` and `canPin` on the app card, next to `canToggle`, `canUninstall` and `canPublish`. The dashboard and the iOS app draw those answers and repeat none of the rules.
-- Pinning an app to the dashboard sidebar, or unpinning it, is one write in core, `PUT` or `DELETE /api/app-pins/:appId`, that keeps every other pin in its place. `GET /api/app-pins` lists the pinned apps, and each write answers the new list.
+- Core holds the dashboard sidebar's pins in order. `GET /api/sidebar` lists them. Pinning an app or a dashboard page, or unpinning it, is one write, `PUT` or `DELETE /api/sidebar/pins/:type/:id`, that keeps every other pin in its place and answers the new list. Core refuses to pin an app the sidebar cannot hold: one off the launcher, without a page, or not running.
 
 **Not to be confused with:**
 
