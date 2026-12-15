@@ -147,8 +147,13 @@ describe("kindEntries", () => {
   });
 
   it("marks an account Rome is still asking the platform about, and only that one", () => {
-    const [app] = kindEntries([account("github_app", "a1", working, { checking: true })], noExcludes);
-    expect(app!.accounts).toEqual([{ id: "a1", name: null, handle: null, status: working, checking: true }]);
+    const [app] = kindEntries(
+      [account("github_app", "a1", working, { checking: true })],
+      noExcludes,
+    );
+    expect(app!.accounts).toEqual([
+      { id: "a1", name: null, handle: null, status: working, checking: true },
+    ]);
     const [settled] = kindEntries([account("github_app", "a1", working)], noExcludes);
     expect(settled!.accounts[0]).not.toHaveProperty("checking");
   });
