@@ -236,7 +236,8 @@ audit.close();`;
     const ends = reader.list({ action: "exec", limit: 1000 });
     expect(ends.filter((item) => item.end === null).map((item) => item.seq)).toEqual([victimSeq]);
     expect(ends.length).toBe(162);
-  });
+    // Four Node processes start one after another, which takes Windows seconds.
+  }, 30_000);
 });
 
 describe("content", () => {

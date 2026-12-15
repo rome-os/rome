@@ -291,12 +291,6 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Test rome-node-core
-        working-directory: packages/rome-node-core
-        run: |
-          pnpm build
-          NODE_ENV=test TZ=UTC pnpm exec rstest
-
       - name: Build desktop app
         working-directory: packages/desktop
         run: pnpm build
@@ -371,6 +365,14 @@ jobs:
         working-directory: packages/desktop
         run: node scripts/windows-smoke.mjs ../web/dist-mock smoke
 
+      # Last, so a failing test still leaves the installer and screenshots.
+      - name: Test rome-node-core
+        if: ${{ !cancelled() }}
+        working-directory: packages/rome-node-core
+        run: |
+          pnpm build
+          NODE_ENV=test TZ=UTC pnpm exec rstest
+
       - name: Upload Windows screenshots
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -381,6 +383,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Windows installer
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: rome-desktop-windows-x64-unsigned
