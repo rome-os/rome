@@ -177,7 +177,7 @@ export function VoiceConversationCapsule({
         className={cn(
           "h-7 w-27",
           shown === "speaking"
-            ? "text-primary"
+            ? "text-primary-text"
             : shown === "muted"
               ? "text-subtle-foreground"
               : "text-foreground",

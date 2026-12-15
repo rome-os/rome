@@ -326,7 +326,7 @@ A link to a [task chat](#task-chat) in a Concierge message, a Markdown link `[na
 
 ## Task list
 
-The list in a [Concierge chat](#concierge-chat)'s side panel that answers "what is my agent doing for me in this chat?": its task chats, and the reminders, routines and follows that run for it, in one list. The dashboard labels it Tasks. Its owner opens it from the Tasks button in the chat's header, which has a dot while a task chat needs its owner. The agent's logo opens nothing. On a phone it opens in a sheet. The iOS app shows it as the Tasks tab of the Agent page, which the header's Tasks button opens on that tab, and its avatar opens as it was last. The page's top shows the header's avatar, big, with its name: the mascot and the Concierge's name, or in an app chat the app's icon and name.
+The list in a [Concierge chat](#concierge-chat)'s side panel that answers "what is my agent doing for me in this chat?": its task chats, and the reminders, routines and follows that run for it, in one list. The dashboard labels it Tasks. Its owner opens it from the Tasks button in the chat's header, which has a dot while a task chat needs its owner. The agent's logo opens nothing. On a phone it opens in a sheet. The iOS app shows it as the Tasks tab of the Agent page, which the header's Tasks button opens on that tab, and its avatar opens as it was last. In an [app chat](#app-chat) the avatar opens the app instead, unless the app has no page, as when it is stopped. The page's top shows the header's avatar, big, with its name: the mascot and the Concierge's name, or in an app chat the app's icon and name.
 
 - It opens and takes its actions from the guardian and every dashboard admin, like the chat, and what it shows and changes is its owner's. A common chat has none for now.
 - It gathers what Rome already holds and decides nothing: a task shows its derived status, and a check, a follow and a routine show as their own record says.
@@ -446,7 +446,7 @@ The Mac app's menu bar icon: a way into a [Concierge chat](#concierge-chat), and
 - Choosing a row opens that chat in the main window.
 - Before a Rome is open, or while its dashboard has not said which chats it holds, the menu offers **Open Rome** in place of the chats, and the main window says why.
 - The dashboard sends the chats once they load and each time its list of Concierge chats changes, whatever the window shows. It recounts when a turn of one of them ends, when a turn ends in a chat it does not know yet, such as a topic chat just started, and when its live events reconnect. A hidden window marks no chat read, so a message that arrives meanwhile stays counted.
-- The Rome menu, Settings and the Computer Use Log are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts.
+- Settings, Updates, Logs (with the Computer Use Logs), Instances and Log Out are in the app menu, and the quick start key, the Point and Chat key and the share shortcut are in Settings → General → Shortcuts.
 
 ## App icon badge
 

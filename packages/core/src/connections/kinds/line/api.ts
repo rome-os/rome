@@ -163,17 +163,6 @@ export class LineApi {
     }
   }
 
-  /** The name a user shows, as seen from the chat the bot met them in. */
-  async displayName(chatId: string, userId: string): Promise<string | undefined> {
-    const path = chatId.startsWith("C")
-      ? `/v2/bot/group/${chatId}/member/${userId}`
-      : chatId.startsWith("R")
-        ? `/v2/bot/room/${chatId}/member/${userId}`
-        : `/v2/bot/profile/${userId}`;
-    const profile = (await this.call("GET", path)) as { displayName?: string };
-    return profile.displayName || undefined;
-  }
-
   /** A group's name. */
   async groupName(groupId: string): Promise<string | undefined> {
     const summary = (await this.call("GET", `/v2/bot/group/${groupId}/summary`)) as {

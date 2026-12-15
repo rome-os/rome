@@ -591,7 +591,9 @@ struct MainShell: View {
             onArchived: { appPath = [] },
             onCreated: { _ in },
             inFront: visibleChat == chatId,
-            backs: true
+            backs: true,
+            // Its app is the page under it, as it was.
+            onOpenApp: { _ in appPath = [] }
         )
         .environment(\.offScreen, visibleChat != chatId)
         .environment(\.pageBackground, Palette.bg)
@@ -846,7 +848,10 @@ struct MainShell: View {
             },
             // A blank chat has no id for `visibleChat`: in front, as that
             // answer goes, means nothing over it, the drawer included.
-            inFront: !covered && !drawerOpen
+            inFront: !covered && !drawerOpen,
+            // An app chat's avatar: its app in a sheet over the chat, whose
+            // chat button closes the sheet onto this chat when it is the app main chat.
+            onOpenApp: { app in openApp = app }
         )
         .environment(\.offScreen, covered)
     }

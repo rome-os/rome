@@ -151,6 +151,12 @@ export interface ModelSessionConfig {
   systemPrompt: string;
   /** Rome-canonical names, already filtered against `ModelProvider.builtinTools`. */
   builtinTools: string[];
+  /**
+   * False keeps ChatGPT's apps off on Codex even when `builtinTools` grants
+   * `WebFetch`, for the Concierge. Unset, they follow `WebFetch`. Claude has
+   * no such apps and reads none of it.
+   */
+  chatgptApps?: false;
   reasoningEffort?: ModelReasoningEffort;
   /** Provider-native JSON Schema for every final answer. */
   outputSchema?: Record<string, unknown>;

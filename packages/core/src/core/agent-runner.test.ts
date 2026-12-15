@@ -3839,6 +3839,22 @@ describe("AgentRunner", () => {
         }
       });
 
+      it("keeps ChatGPT's apps from an agent that delegates its work", async () => {
+        const found = agentLoader.find("test-renewing")! as { definition: AgentDefinition };
+        const original = found.definition;
+        const provider = new MockModelProvider(replies(2));
+        const runner = renewingRunner(provider);
+        try {
+          await turn(runner);
+          expect(provider.sessions[0]!.config.chatgptApps).toBeUndefined();
+          found.definition = { ...original, policy: { ...original.policy, delegatesWork: true } };
+          await turn(runner);
+          expect(provider.sessions.at(-1)!.config.chatgptApps).toBe(false);
+        } finally {
+          found.definition = original;
+        }
+      });
+
       it("keeps the session when only the guardian's profile in the context changes", async () => {
         const runner = renewingRunner(new MockModelProvider(replies(2)));
         const first = await turn(runner, { contextSuffix: "## Guardian\n\nLikes tea." });

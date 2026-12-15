@@ -7,7 +7,7 @@ import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
-import { headerOf, ingressAnswerOfStatus, type MailboxDelivery } from "../../mailbox.js";
+import { headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -278,21 +278,18 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
           };
 
           return {
-            // The adapter answers 500 for a message Chats did not accept, so the
-            // mailbox sends the call again; that needs `deliver`'s acceptance.
-            awaitsAcceptance: true,
-            start(deliver, onFault): void {
+            // Every message comes through the mailbox, read here and
+            // delivered by Connections, which tells the mailbox only once
+            // Chats has it on record (connections/mailbox.ts).
+            start(_deliver, onFault): void {
               fault = onFault;
               releaseMailbox = deps.claimMailbox?.() ?? null;
-              unregister = kit.registerIngress(async (input) => {
-                const frame = input as Partial<MailboxDelivery> | null;
-                const body = frame?.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
-                const signature = headerOf(frame?.headers ?? {}, LINE_SIGNATURE_HEADER) ?? "";
-                const { status } = await adapter.ingest(body, signature, deliver);
-                // 401: signed with another account's secret, or for another
-                // account.
-                return ingressAnswerOfStatus(status, [401]);
-              });
+              unregister = kit.registerMailboxReader((request) =>
+                adapter.read(
+                  request.body ?? new Uint8Array(0),
+                  headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
+                ),
+              );
               void readWebhook(true);
               rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);
               rereading.unref?.();

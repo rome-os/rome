@@ -364,7 +364,7 @@ function ChatgptSettingsDropdown() {
             href="https://chatgpt.com/settings/usage"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-ui text-primary underline underline-offset-4"
+            className="text-ui text-primary-text underline underline-offset-4"
           >
             {t("aiTools.codexCredits.manageCredits")}
           </a>

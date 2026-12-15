@@ -327,6 +327,9 @@ export function classifyCss(css, rosters) {
     if (COLOR_PROPERTIES.has(name) || COLOR_CUSTOM_PROPERTY.test(name)) {
       const names = referencedNames(value);
       if (names.some((token) => rosters.primitives.has(token))) return "primitive token read";
+      // `primary` is a fill. Where the fill is too deep to read as text on the
+      // canvas, `primary-text` is the step that does.
+      if (name === "color" && names[0] === "--primary") return "primary fill as text";
       if (STOCK_NAMESPACE.test(value)) return "stock palette color";
       if (hasLiteralFallback(name, value)) return "arbitrary color";
       if (names.length > 0 || KEYWORD_PAINT.test(value)) continue;

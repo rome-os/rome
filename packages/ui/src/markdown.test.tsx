@@ -161,7 +161,7 @@ describe("Markdown", () => {
     renderMd("Read the [guide](./guide.md).");
 
     const classes = screen.getByRole("link", { name: "guide" }).className.split(/\s+/);
-    expect(classes).toContain("text-primary");
+    expect(classes).toContain("text-primary-text");
     expect(classes).toContain("underline");
     expect(classes).not.toContain("no-underline");
     expect(classes).toContain("decoration-primary/40");

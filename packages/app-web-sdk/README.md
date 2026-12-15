@@ -71,7 +71,8 @@ Token families, at a glance:
 | **Font**                     | `font-sans` (UI default), `font-mono` (code), `font-serif` (display headings).                                                |
 
 A `-foreground` token is the text/icon color that sits **on** its base fill
-(`bg-primary` pairs with `text-primary-foreground`). See `@rome-os/ui`'s
+(`bg-primary` pairs with `text-primary-foreground`). Primary as text on a
+plain surface, such as a link, is `text-primary-text`. See `@rome-os/ui`'s
 `src/styles.css` for the per-token detail.
 
 ## Components
