@@ -404,6 +404,7 @@ private final class HeldAnimators {
         await Task.yield()
         try sample("open")
         let entry = try await animators.next(after: 0)
+        #expect((entry.timingParameters?.timingCurveType == .spring) == !reduced, "Bubbles glide on a spring; Reduce Motion only fades")
         if interrupted {
             try await step(entry, "open", through: [0, 0.25])
             store.closeThread(); store.closeThread()

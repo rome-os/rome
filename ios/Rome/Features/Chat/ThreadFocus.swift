@@ -475,7 +475,12 @@ final class TranscriptFocusPosition {
             self.prune()
         }
         if !animated { changes(); finish(); return }
-        let animator = UIViewPropertyAnimator(duration: reduced ? 0.15 : 0.25, curve: .easeInOut, animations: changes)
+        // Bubbles glide on the app's usual spring, as .spring(response: 0.35,
+        // dampingFraction: 0.85) elsewhere. Reduce Motion only fades.
+        let animator = reduced
+            ? UIViewPropertyAnimator(duration: 0.15, curve: .easeInOut, animations: changes)
+            : UIViewPropertyAnimator(duration: 0, timingParameters: UISpringTimingParameters(duration: 0.35, bounce: 0.15))
+        if !reduced { animator.addAnimations(changes) }
         self.animator = animator
         animator.addCompletion { _ in finish() }
         runAnimation(animator)
