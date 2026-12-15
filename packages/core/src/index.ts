@@ -765,6 +765,7 @@ async function main() {
     connectionId: string,
     profile: ProfileRecord | undefined,
     account: GrantAccount | undefined,
+    reconnected = false,
   ) => {
     const origin = connectOrigins.take(connectionKind);
     setImmediate(() => {
@@ -789,6 +790,7 @@ async function main() {
         ...(descriptor.intro ? { intro: descriptor.intro } : {}),
         ...(origin?.owner ? { owner: origin.owner } : {}),
         ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
+        ...(reconnected ? { reconnected: true } : {}),
       });
     });
   };
@@ -822,6 +824,14 @@ async function main() {
           return;
         }
         case "fixed":
+          // A reconnect offers nothing again, but the chat it started from hears of it.
+          announceConnected(
+            connection.connectionKind,
+            connection.id,
+            event.profile,
+            event.account,
+            true,
+          );
           if (!talks(connection.connectionKind) || !event.account) return;
           channelRecords.ensureAccount(tx, connection, event.account, new Date());
           connectedAccounts.add(

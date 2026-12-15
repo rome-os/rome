@@ -11,8 +11,12 @@ export interface ConnectOrigin {
   chatId?: string;
 }
 
-/** How long a start waits for its account: about as long as a setup's link lasts. */
-const ORIGIN_TTL_MS = 30 * 60_000;
+/**
+ * How long a start waits for its account. Kept by kind, the latest start
+ * winning: two people connecting one kind within this window is the case it
+ * gets wrong, so it is kept short.
+ */
+const ORIGIN_TTL_MS = 10 * 60_000;
 
 export class ConnectOrigins {
   readonly #byKind = new Map<string, ConnectOrigin & { at: number }>();

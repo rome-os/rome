@@ -46,7 +46,13 @@ const health: ConnectionSuggestion = {
 };
 
 function setup(
-  options: { status?: "ready" | "waiting" | "none"; following?: boolean; language?: string } = {},
+  options: {
+    status?: "ready" | "waiting" | "none";
+    following?: boolean;
+    language?: string;
+    /** Real waits, in milliseconds, for a test of what happens while posting takes long. */
+    waits?: { tell: number; ready: number; poll: number };
+  } = {},
 ) {
   const settings = new Map<string, unknown>();
   const said: [string, Record<string, unknown>][] = [];
@@ -104,8 +110,11 @@ function setup(
       },
     },
     stillConnected: async () => connected.now,
-    sleep: async () => {},
-    readyWaitMs: 0,
+    sleep: options.waits
+      ? (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
+      : async () => {},
+    readyWaitMs: options.waits?.ready ?? 0,
+    ...(options.waits ? { tellWaitMs: options.waits.tell } : {}),
   });
   const offers = () =>
     (settings.get("connectionSuggestions") as { offers?: StoredOffer[] } | undefined)?.offers ?? [];
@@ -225,6 +234,28 @@ describe("a connected account", () => {
       s.said[0]?.[1].ui as { components: { id: string; icon?: string }[] }
     ).components.find((c) => c.id === "title");
     expect(title?.icon).toBe("heart");
+  });
+});
+
+describe("telling the chat Connect was pressed in", () => {
+  it("tells it of a reconnect, and offers nothing again", async () => {
+    const s = setup();
+    expect(
+      await s.suggestions.connected(gmailAccount({ fromChat: "topic", reconnected: true })),
+    ).toBe("none");
+    expect(s.said).toEqual([]);
+    expect(s.told).toEqual([["topic", "google", "none"]]);
+  });
+
+  it("tells it without what was shown while posting takes longer", async () => {
+    // A source that stays waiting: the card is decided only once it gives up.
+    const s = setup({ status: "waiting", waits: { tell: 0, ready: 60, poll: 20 } });
+    const shown = s.suggestions.connected(gmailAccount({ fromChat: "topic" }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(s.told).toEqual([["topic", "google", undefined]]);
+    expect(await shown).toBe("intro");
+    // Told once only.
+    expect(s.told).toHaveLength(1);
   });
 });
 

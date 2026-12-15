@@ -2368,6 +2368,37 @@ describe("a retired source", () => {
     s.stop();
   });
 
+  it("keeps the digest of an owner whose last follow ended until their items are delivered", async () => {
+    rs.useFakeTimers();
+    const catalog = { current: sources() };
+    const s = setup({ catalogRef: catalog, triage: { e1: "digest" } });
+    await s.following().follow({ source: "github", target: "acme/widgets" });
+    await s
+      .action("core:concierge_follow_event")
+      .execute(
+        {
+          source: "github",
+          target: "acme/widgets",
+          eventName: "provider:event:github.pull_request",
+          __triggerPayload: { keep: true, id: "e1" },
+        },
+        {} as never,
+      );
+    await rs.advanceTimersByTimeAsync(5 * 60_000);
+    catalog.current = retired([{ source: "github", label: "GitHub" }]);
+    await s.following().reconcile();
+    const digests = () =>
+      [...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"));
+    // The follow is gone, but its item is still owed: the digest stays.
+    expect(digests().length).toBeGreaterThan(0);
+    const digest = await s.action("core:concierge_digest").execute({}, {} as never);
+    expect(digest).toMatchObject({ status: "ok", data: { items: 1 } });
+    await rs.advanceTimersByTimeAsync(0);
+    expect(digests()).toEqual([]);
+    rs.useRealTimers();
+    s.stop();
+  });
+
   it("ends nothing for a source a provider only left out", async () => {
     const catalog = { current: sources() };
     const s = setup({ catalogRef: catalog });

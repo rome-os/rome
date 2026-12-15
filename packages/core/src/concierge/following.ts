@@ -279,6 +279,7 @@ export interface ConciergeFollowingDeps {
     | "known"
     | "owedToConcierge"
     | "owedToDigest"
+    | "ownersOwedToDigest"
     | "markOffered"
     | "markDigested"
     | "recentImportant"
@@ -1162,13 +1163,15 @@ export function startConciergeFollowing(
   };
 
   /**
-   * One digest routine per digest time of each person who follows anything,
-   * in their own time zone; none for anyone else. The guardian's keep their
+   * One digest routine per digest time of each person who follows anything
+   * or is still owed items, such as those of follows that ended, in their own
+   * time zone; none for anyone else. The guardian's keep their
    * keys (`concierge-digest:<time>`); a visitor's name their main chat.
    */
   const syncDigestRoutines = async () => {
     const stored = await readStored();
-    const owners = [...new Set(stored.follows.map(ownerOfFollow))];
+    const owed = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
+    const owners = [...new Set([...stored.follows.map(ownerOfFollow), ...owed])];
     const wanted = new Map<string, { owner: ConciergeOwner; localTime: string }>();
     for (const owner of owners) {
       for (const localTime of rulesOf(stored, owner).digestTimes) {
@@ -2049,7 +2052,12 @@ export function startConciergeFollowing(
     execute: async (args) => {
       try {
         const owner = typeof args.owner === "string" ? args.owner : GUARDIAN_OWNER;
-        return { status: "ok", data: await deliverDigest(owner) };
+        const data = await deliverDigest(owner);
+        // A person who follows nothing needs no digest once nothing is owed.
+        if (!(await readStored()).follows.some((f) => ownerOfFollow(f) === owner)) {
+          void syncDigest();
+        }
+        return { status: "ok", data };
       } catch (error) {
         return errorOf(error);
       }

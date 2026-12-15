@@ -37,6 +37,8 @@ export const SUGGESTION_CARD_PREFIX = "connection-suggestion:";
 /** How long a follow suggestion waits for its source to be ready. */
 const READY_WAIT_MS = 2 * 60_000;
 const READY_POLL_MS = 5_000;
+/** How long the Concierge of the chat Connect was pressed in waits to hear what Rome posted. */
+const TELL_WAIT_MS = 10_000;
 /** The most offers kept; the oldest go first. */
 const MAX_OFFERS = 500;
 
@@ -60,6 +62,8 @@ export interface ConnectedAccount {
   owner?: ConciergeOwner;
   /** The chat Connect was pressed in, when it was pressed in one. */
   fromChat?: string;
+  /** A reconnect of a connection that existed: it offers nothing again. */
+  reconnected?: boolean;
 }
 
 /** What an account was shown once connected. */
@@ -106,6 +110,7 @@ export interface ConnectionSuggestionsDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   readyWaitMs?: number;
+  tellWaitMs?: number;
 }
 
 /** What a press on a card comes to, for the widget route. */
@@ -230,9 +235,27 @@ export class ConnectionSuggestions {
       account.fromChat && (await service.ownerOfLiveChat(account.fromChat)) === owner
         ? account.fromChat
         : null;
-    const shown = await this.#offer(account, owner, fromChat);
-    if (fromChat) service.serviceConnected(fromChat, account.kind, shown);
-    return shown;
+    // The Concierge there goes on as soon as Rome knows what it posted, and
+    // without `shown` once that takes longer, such as while a follow's source
+    // gets ready, or when posting failed.
+    let told = false;
+    const tell = (shown?: Shown) => {
+      if (!fromChat || told) return;
+      told = true;
+      service.serviceConnected(fromChat, account.kind, shown);
+    };
+    const timer = setTimeout(() => tell(), this.#deps.tellWaitMs ?? TELL_WAIT_MS);
+    timer.unref?.();
+    try {
+      const shown = account.reconnected ? "none" : await this.#offer(account, owner, fromChat);
+      tell(shown);
+      return shown;
+    } catch (error) {
+      tell();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async #offer(account: ConnectedAccount, owner: ConciergeOwner, fromChat: string | null) {

@@ -826,12 +826,12 @@ export class ConciergeService {
       });
       await webchatRepo.updateSessionName(chatId, input.title);
       await tasks.repo.create(chatId, { chatId: input.conciergeChatId });
+      await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
     } catch (error) {
-      // No task was made: no chat is left behind.
+      // No scheduled task was made: no chat is left behind, its row with it.
       await webchatRepo.deleteSession(chatId).catch(() => undefined);
       throw error;
     }
-    await schedules.set({ id: chatId, title: input.title, owner: input.owner }, input.schedule);
     return chatId;
   }
 
