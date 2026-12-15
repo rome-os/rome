@@ -460,7 +460,7 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
-import { isLineFrame, LINE_KIND, line } from "./connections/kinds/line/index.js";
+import { LINE_KIND, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -498,13 +498,19 @@ import {
   type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
-import { mailboxRequest, type Receiver, routeByUrl, statusOfAnswer } from "./relay/router.js";
+import {
+  endpointOf,
+  mailboxRequest,
+  type Receiver,
+  routeByUrl,
+  statusOfAnswer,
+} from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { kindReceiver, receiveForKind, SetupHolds } from "./connections/mailbox.js";
+import { kindReceiver, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -2352,9 +2358,9 @@ async function main() {
   const mailboxReceivers = new Map<string, Receiver>([
     [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
     [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
+    [LINE_KIND, kindReceiver(connectionRegistry, LINE_KIND)],
   ]);
   const routeByHeaders: DeliverFn = async (drain, event, signal) => {
-    const request = { headers: event.headers, body: event.body };
     const kind = isSlackFrame(event.headers)
       ? SLACK_APP_KIND
       : isDiscordFrame(event.headers)
@@ -2362,11 +2368,6 @@ async function main() {
         : null;
     const receiver = kind ? mailboxReceivers.get(kind) : undefined;
     if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
-    // A LINE call no LINE connection takes goes on to the mailbox's app.
-    const line = isLineFrame(event)
-      ? await receiveForKind(connectionRegistry, LINE_KIND, request)
-      : null;
-    if (line) return statusOfAnswer(line);
     if (!drain.targetAppId) {
       log.warn("relay webhook rejected: no installed app takes it");
       return { status: 400 };
@@ -2378,13 +2379,11 @@ async function main() {
     return { status: res.status, retryAfter: res.headers.get("retry-after") };
   };
   // A request to a named URL goes to the owner the name gives
-  // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
-  // its routing by headers until it moves to its endpoint.
+  // (relay/router.ts).
   const relayDrainer = new RelayDrainer(
     relayDrains,
     routeByUrl({
       byHeaders: routeByHeaders,
-      stillByHeaders: new Set([LINE_KIND]),
       kinds: mailboxReceivers,
       app: (appId) => appMailboxReceiver(appCatalog, relayDispatcher, appId),
     }),
@@ -2501,6 +2500,16 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
@@ -2509,10 +2518,7 @@ async function main() {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
       accountLinked: (link) => teamSlackAccounts.linked(link),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
@@ -2563,10 +2569,7 @@ async function main() {
     }),
     discordApp({
       cloud: romeCloudDiscordApp(),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(DISCORD_APP_KIND),
       nameOf: async (userId) =>
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
@@ -2605,10 +2608,7 @@ async function main() {
       },
     }),
     line({
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      webhookUrl: endpointUrl(LINE_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       apiUrl: config.lineApiUrl,
     }),

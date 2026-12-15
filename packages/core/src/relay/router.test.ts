@@ -4,6 +4,7 @@ import { RELAY_DRAINED_HEADER } from "./protocol.js";
 import {
   answerOfStatus,
   destinationOf,
+  endpointOf,
   type MailboxRequest,
   type Receiver,
   routeByUrl,
@@ -20,7 +21,7 @@ function event(path: string, headers: Record<string, string> = {}): DrainEvent {
   return { seq: 1, method: "POST", path, headers, body: new TextEncoder().encode("{}") };
 }
 
-/** Routes as Rome wires them: one kind, one app, LINE still by headers. */
+/** Routes as Rome wires them: two kinds and one app. */
 function routes() {
   const byHeaders: DrainEvent[] = [];
   const received: Array<{ owner: string; request: MailboxRequest }> = [];
@@ -42,7 +43,6 @@ function routes() {
       byHeaders.push(e);
       return { status: 200 };
     }) satisfies DeliverFn,
-    stillByHeaders: new Set(["line"]),
     kinds,
     app: (appId) => (appId === "connector" ? receiver("apps/connector") : null),
   });
@@ -63,6 +63,16 @@ describe("destinationOf", () => {
       path: ["github"],
     });
     expect(destinationOf("/h/abc.sig")).toEqual({ to: "bare" });
+  });
+
+  it("reads a request below an owner's endpoint as that owner's", () => {
+    const endpoint = endpointOf("https://relay.example/h/abc.sig/", "slack_app");
+    expect(endpoint).toBe("https://relay.example/h/abc.sig/slack_app");
+    expect(destinationOf(new URL(`${endpoint}/T111`).pathname)).toEqual({
+      to: "owner",
+      owner: "slack_app",
+      path: ["T111"],
+    });
   });
 
   it("reads past a trailing slash, as a URL pasted with one", () => {
@@ -108,16 +118,11 @@ describe("answerOfStatus", () => {
 });
 
 describe("routeByUrl", () => {
-  it("routes the mailbox's URL with no name, and LINE's, by headers as before", async () => {
+  it("routes the mailbox's URL with no name by headers as before", async () => {
     const r = routes();
     await r.send(event("/h/abc.sig", { "x-rome-slack": "1" }));
-    await r.send(event("/h/abc.sig/line"));
-    await r.send(event("/h/abc.sig/line/?x=1"));
-    expect(r.byHeaders.map((e) => e.path)).toEqual([
-      "/h/abc.sig",
-      "/h/abc.sig/line",
-      "/h/abc.sig/line/?x=1",
-    ]);
+    await r.send(event("/h/abc.sig/?x=1"));
+    expect(r.byHeaders.map((e) => e.path)).toEqual(["/h/abc.sig", "/h/abc.sig/?x=1"]);
     expect(r.received).toEqual([]);
   });
 

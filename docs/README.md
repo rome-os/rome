@@ -9,6 +9,7 @@ Durable design documentation for Rome. For the rules used when writing docs, see
 - [`concepts/`](concepts/index.md) — entity definitions outside those contexts. The single source of truth for what each remaining term means.
 - [`architecture/`](architecture/index.md) — the components on each surface and the invariants binding them.
 - `design/` — the design of each component, one file per component: its purpose, its concepts, what must hold, what other code can rely on, what it uses, and its design decisions. [design/template.md](design/template.md) is the template for one file. Where a doc in `design/` and an older doc about the same component disagree, the doc in `design/` holds.
+- [`product/`](product/writing-guide.md) — what Rome is to its user, written as concepts that stand alone and the requirements between them, one folder per area of the product. It says what a user can see and do, and names no component.
 - [`threats/`](threats/writing-guide.md) — one threat model per thing an attacker sees as one: the attackers, what we rely on without checking, and each threat with the response we chose. A defense lives in the doc that owns it and names its threat as its reason.
 - `adrs/` — records of standing decisions, one file per decision keyed by filename. [authoring/adrs.md](authoring/adrs.md) defines the family.
 - [`authoring/`](authoring/authoring.md) — the rulebook for each content type (docs, PRs, issues, ADRs, design tokens, code comments, AGENTS.md files) plus the cross-cutting prose rules.

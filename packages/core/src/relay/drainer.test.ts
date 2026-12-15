@@ -653,6 +653,74 @@ describe("RelayDrainer answering each request", () => {
     expect(status?.lastDeliveryFailure?.error).toBe("handler threw");
   });
 
+  it("counts the rejections and failures it answered for each owner", async () => {
+    const statuses: Record<number, { path: string; status: number }> = {
+      1: { path: "/h/mailbox/slack_app", status: 400 },
+      2: { path: "/h/mailbox/slack_app/events", status: 500 },
+      3: { path: "/h/mailbox/line", status: 503 },
+      4: { path: "/h/mailbox/line", status: 200 },
+      5: { path: "/h/mailbox/apps/connector/webhook", status: 404 },
+    };
+    relay = startAnsweringRelay(
+      Object.entries(statuses).map(([id, { path }]) => ({ id: Number(id), path })),
+    );
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => ({
+      status: statuses[event.seq]?.status ?? 200,
+    }));
+    drainer.start();
+
+    await waitFor(() => relay!.answers.size === 5);
+    const owners = [...drainer.getStatus()[0]!.ownerFailures].sort((x, y) =>
+      String(x.owner).localeCompare(String(y.owner)),
+    );
+    expect(owners).toMatchObject([
+      { owner: "apps/connector", rejected: 0, failed: 1, last: { seq: 5, status: 404 } },
+      { owner: "slack_app", rejected: 1, failed: 1 },
+    ]);
+  });
+
+  it("counts each failed try, and counts owners past the first 32 as no name", async () => {
+    relay = startAnsweringRelay([
+      { id: 1, path: "/h/mailbox/slack_app" },
+      { id: 1, path: "/h/mailbox/slack_app" },
+      ...Array.from({ length: 40 }, (_, i) => ({ id: 100 + i, path: `/h/mailbox/unknown${i}` })),
+    ]);
+    drainer = new RelayDrainer([relay.drain()], async (_drain, event) => ({
+      status: event.seq === 1 ? 500 : 400,
+    }));
+    drainer.start();
+
+    const counted = () =>
+      drainer!.getStatus()[0]!.ownerFailures.reduce((sum, o) => sum + o.rejected + o.failed, 0);
+    await waitFor(() => counted() === 42);
+    const owners = drainer.getStatus()[0]!.ownerFailures;
+    expect(owners).toHaveLength(33);
+    expect(owners.find((o) => o.owner === "slack_app")).toMatchObject({ failed: 2 });
+    expect(owners.find((o) => o.owner === null)).toMatchObject({ rejected: 9 });
+  });
+
+  it("does not count an answer for a socket that closed while the request was with its handler", async () => {
+    relay = startAnsweringRelay([{ id: 1, path: "/h/mailbox/slack_app" }]);
+    let calls = 0;
+    let release = () => {};
+    drainer = new RelayDrainer([relay.drain()], async () => {
+      calls += 1;
+      if (calls > 1) return { status: 200 };
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { status: 400 };
+    });
+    drainer.start();
+
+    await waitFor(() => calls === 1);
+    for (const ws of relay.wss.clients) ws.close();
+    await waitFor(() => relay!.answers.get(1) === "taken", 5_000);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(drainer.getStatus()[0]?.ownerFailures).toEqual([]);
+  });
+
   it("answers a request on one path while a request on another is still with its handler", async () => {
     relay = startAnsweringRelay([
       { id: 1, path: "/h/mailbox/slow" },
@@ -712,6 +780,10 @@ describe("RelayDrainer answering on the bare URL", () => {
     // Past its budget the bare URL's request is dropped without another try.
     expect(Object.fromEntries(relay.answers)).toEqual({ 1: "rejected", 2: "not_yet" });
     expect(sends).toBe(3);
+    // Only the drop counts against the bare URL; the tries it answered not yet do not.
+    expect(drainer.getStatus()[0]?.ownerFailures).toMatchObject([
+      { owner: null, rejected: 1, failed: 0, last: { seq: 1 } },
+    ]);
   });
 
   it("tries a failure on the bare URL again, and drops an attempt still running at the deadline", async () => {

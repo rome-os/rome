@@ -31,6 +31,14 @@ function relayDeps(): ApiDeps {
           retry: null,
           blocked: null,
           lastDeliveryFailure: { seq: 4, status: 503, error: null },
+          ownerFailures: [
+            {
+              owner: "slack_app",
+              rejected: 0,
+              failed: 2,
+              last: { seq: 4, status: 503, error: null, at: 5_000 },
+            },
+          ],
         },
       ],
     },
@@ -55,6 +63,14 @@ describe("GET /integrations/relay", () => {
         backlog: 4,
         nextAttemptAt: null,
         failure: { seq: 4, status: 503, error: null },
+        ownerFailures: [
+          {
+            owner: "slack_app",
+            rejected: 0,
+            failed: 2,
+            last: { seq: 4, status: 503, error: null, at: 5_000 },
+          },
+        ],
       },
     });
     expect(JSON.stringify(body)).not.toContain("secret-key");

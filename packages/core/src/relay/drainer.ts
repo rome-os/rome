@@ -162,6 +162,25 @@ export interface RelayFailure {
   error: string | null;
 }
 
+/** How many owners `ownerFailures` names before it counts the rest as one. */
+const OWNERS_COUNTED = 32;
+
+/** The rejections and failures Rome answered for one owner (#3322 D12).
+ *  `owner` is the name the request's URL gave, such as `slack_app` or
+ *  `apps/connector`. It is null for the mailbox's URL with no name, for a URL
+ *  whose name Rome cannot read, and for every owner past the first
+ *  `OWNERS_COUNTED`. */
+export interface RelayOwnerFailures {
+  owner: string | null;
+  /** Requests Rome refused: the mailbox deletes each. */
+  rejected: number;
+  /** Failed tries: the mailbox sends the request again, up to its limit, so
+   *  one request can count several times. */
+  failed: number;
+  /** The latest of them, with when Rome answered it. */
+  last: RelayFailure & { at: number };
+}
+
 /** Live health of one drain connection, surfaced to the dashboard. */
 export interface RelayDrainStatus {
   targetAppId: string;
@@ -188,6 +207,9 @@ export interface RelayDrainStatus {
   } | null;
   /** Latest non-2xx or thrown delivery, including terminal drops. */
   lastDeliveryFailure: RelayFailure | null;
+  /** The rejections and failures Rome answered, per owner, since this
+   *  connection started. */
+  ownerFailures: RelayOwnerFailures[];
 }
 
 /**
@@ -277,6 +299,7 @@ class DrainConnection {
     deadline: number;
   } | null = null;
   private lastDeliveryFailure: RelayDrainStatus["lastDeliveryFailure"] = null;
+  private readonly ownerFailures = new Map<string | null, RelayOwnerFailures>();
   // Requests with their handler, so stop() lets each answer before it closes.
   private readonly answering = new Set<Promise<void>>();
   // When each request on the bare URL first arrived, by its id.
@@ -335,6 +358,7 @@ class DrainConnection {
           ? { seq: this.delivery.seq, nextAttemptAt: this.delivery.retryAt }
           : null,
       lastDeliveryFailure: this.lastDeliveryFailure,
+      ownerFailures: [...this.ownerFailures.values()],
     };
   }
 
@@ -517,7 +541,33 @@ class DrainConnection {
         error,
       });
     }
-    this.send({ type: "answer", id: frame.id, outcome }, source);
+    const sent = this.send({ type: "answer", id: frame.id, outcome }, source);
+    // An answer the mailbox never got changes nothing there, so it is not counted.
+    if (sent && (outcome === "rejected" || outcome === "failed")) {
+      this.countOwnerFailure(frame.path, outcome, { seq: frame.id, status, error });
+    }
+  }
+
+  private countOwnerFailure(
+    path: string,
+    outcome: "rejected" | "failed",
+    failure: RelayFailure,
+  ): void {
+    const destination = destinationOf(path);
+    const named = destination.to === "owner" ? destination.owner : null;
+    // The name comes from whoever posted, so past the first few owners every
+    // new name counts as no name.
+    const owner =
+      this.ownerFailures.has(named) || this.ownerFailures.size < OWNERS_COUNTED ? named : null;
+    const counts = this.ownerFailures.get(owner) ?? {
+      owner,
+      rejected: 0,
+      failed: 0,
+      last: { ...failure, at: 0 },
+    };
+    counts[outcome] += 1;
+    counts.last = { ...failure, at: Date.now() };
+    this.ownerFailures.set(owner, counts);
   }
 
   /** When a request on the bare URL is dropped: its budget after it first
@@ -695,13 +745,16 @@ class DrainConnection {
     this.send({ type: "ack", seq }, source);
   }
 
-  private send(frame: ClientFrame, source: WebSocket): void {
-    if (!this.isCurrentSocket(source)) return;
+  /** Whether the frame went out on `source`, the socket still current. */
+  private send(frame: ClientFrame, source: WebSocket): boolean {
+    if (!this.isCurrentSocket(source)) return false;
     try {
       source.send(JSON.stringify(frame));
+      return true;
     } catch {
       // Socket gone: the relay sends what is unanswered again on the next
       // connect.
+      return false;
     }
   }
 
