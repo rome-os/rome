@@ -654,12 +654,12 @@ describe("Slack app acknowledging its mailbox", () => {
     await a.start();
 
     await mailbox.deposit(frame(dmEvent(1)));
-    expect(mailbox.statuses).toEqual([500]);
+    expect(mailbox.statuses).toEqual([503]);
     expect(faults).toEqual([]);
 
     swapping = false;
     await mailbox.deposit();
-    expect(mailbox.statuses).toEqual([500, 200]);
+    expect(mailbox.statuses).toEqual([503, 200]);
     expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
   });
 

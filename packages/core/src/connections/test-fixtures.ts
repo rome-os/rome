@@ -29,6 +29,7 @@ import type {
   Watcher,
   WatchEvent,
 } from "./types.js";
+import { DeliveryRefused } from "./types.js";
 import { tokenPaste } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -776,7 +777,7 @@ interface FrameReader<F> {
  * its messages go, and `handleFrame` takes a frame as Connections does (runs
  * its events, then delivers its messages and waits for each) and answers the
  * status a drain acts on: 200 taken, 400 rejected, 401 not this connection's,
- * 500 when a read, an event or a delivery failed.
+ * 503 when a delivery was refused for now, and 500 when anything else failed.
  */
 export function drainable<F, A extends FrameReader<F>>(
   adapter: A,
@@ -797,8 +798,8 @@ export function drainable<F, A extends FrameReader<F>>(
         for (const run of read.events ?? []) await run();
         await Promise.all(read.messages.map(async (message) => deliver(message)));
         return { status: 200 };
-      } catch {
-        return { status: 500 };
+      } catch (error) {
+        return { status: error instanceof DeliveryRefused ? 503 : 500 };
       }
     },
   });
