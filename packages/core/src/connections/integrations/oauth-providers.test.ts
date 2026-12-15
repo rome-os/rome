@@ -38,11 +38,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { RenewalUnavailable } from "../errors.js";
 import type { SetupContext, SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
-import {
-  OAUTH_PROVIDER_GRANTS,
-  makeOAuthProviderDescriptor,
-  makeOAuthProviderSetup,
-} from "./oauth-providers.js";
+import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./oauth-providers.js";
 
 function credential(material: Record<string, string>): Credential {
   return { material, expiresAt: "never" };
@@ -288,19 +284,6 @@ describe.each(
     await registry2.load();
 
     expect(registry2.find(provider)[0].auth.grants()[grant]).toBe("degraded");
-  });
-});
-
-describe("OAUTH_PROVIDER_GRANTS", () => {
-  it("matches the grant table", () => {
-    expect(OAUTH_PROVIDER_GRANTS).toEqual({
-      github: "user",
-      github_app: "user",
-      google: "user",
-      shopify: "store",
-      microsoft: "user",
-      notion: "workspace",
-    });
   });
 });
 

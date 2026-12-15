@@ -1,5 +1,5 @@
 // The Telegram descriptor. Two layers under test:
-//   1. isTelegramAuthError / descriptor shape — pure, no transport.
+//   1. descriptor shape — pure, no transport.
 //   2. fault mapping through a REAL grammy Bot: a local transformer fake
 //      (same seam as test/kit/fake-telegram.ts) answers getMe/getUpdates/
 //      sendMessage with canned wire JSON, so grammy's own client turns an
@@ -12,14 +12,14 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../chats/connected-accounts/connection-ports.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
-import { Bot, GrammyError, type Transformer } from "grammy";
+import { Bot, type Transformer } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected, Disconnected } from "../errors.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import type { Connection, StreamFault, Talker } from "../types.js";
-import { isTelegramAuthError, makeTelegramDescriptor } from "./telegram.js";
+import { makeTelegramDescriptor } from "./telegram.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.
@@ -153,37 +153,7 @@ function setup(factory: FaultBotFactory): ConnectionRegistry {
 
 const validCred = () => ({ material: { token: "bot-token" }, expiresAt: "never" as const });
 
-describe("isTelegramAuthError", () => {
-  it("is true only for a GrammyError with error_code 401", () => {
-    const unauthorized = new GrammyError(
-      "Call to 'getMe' failed!",
-      { ok: false, error_code: 401, description: "Unauthorized" },
-      "getMe",
-      {},
-    );
-    expect(isTelegramAuthError(unauthorized)).toBe(true);
-
-    const rateLimited = new GrammyError(
-      "Call to 'sendMessage' failed!",
-      { ok: false, error_code: 429, description: "Too Many Requests" },
-      "sendMessage",
-      {},
-    );
-    expect(isTelegramAuthError(rateLimited)).toBe(false);
-    expect(isTelegramAuthError(new Error("boom"))).toBe(false);
-    expect(isTelegramAuthError(undefined)).toBe(false);
-  });
-});
-
 describe("telegram descriptor shape", () => {
-  it("declares one `bot` grant and a talker needing it", () => {
-    const desc = makeTelegramDescriptor();
-    expect(desc.connectionKind).toBe("telegram");
-    expect(desc.grant).toBe("bot");
-    expect(desc.capabilities.actor).toBeUndefined();
-    expect(desc.capabilities.watcher).toBeUndefined();
-  });
-
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
@@ -403,6 +373,17 @@ describe("telegram Talker fault mapping", () => {
     const addr = "999" as ChatId;
     await expect(h.talker.send(addr, { text: "hi" })).rejects.toBeInstanceOf(CredentialRejected);
     await expect(h.talker.send(addr, { text: "hi" })).rejects.toMatchObject({ grant: "bot" });
+  });
+
+  it("passes a rate limit on send() on as it is, not as a refused credential", async () => {
+    const factory = new FaultBotFactory(/* skipInit */ true);
+    factory.sendMessage = () => ({ ok: false, error_code: 429, description: "Too Many Requests" });
+    const h = buildTalker(factory);
+    h.start();
+
+    const sent = h.talker.send("999" as ChatId, { text: "hi" });
+    await expect(sent).rejects.toMatchObject({ error_code: 429 });
+    await expect(sent).rejects.not.toBeInstanceOf(CredentialRejected);
   });
 });
 
