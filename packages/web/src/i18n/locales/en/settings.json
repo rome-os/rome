@@ -523,6 +523,13 @@
           }
         }
       }
+    },
+    "accountGuide": {
+      "settingsTitle": "Also in {{kind}}",
+      "chatLinkScan": "Scan to open a chat with the account and try it",
+      "chatLinkAlt": "QR code that opens a chat with the account",
+      "rechecking": "Rome checks this again by itself",
+      "chatLinkOpen": "Open a chat with the account"
     }
   },
   "appKeys": {

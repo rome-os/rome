@@ -5,6 +5,7 @@ import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionDetailBody } from "@/components/ConnectionDetail";
 import { AddAccount } from "@/components/connections/account-controls";
+import { AccountGuide } from "@/components/connections/account-guide";
 import {
   ConnectionHeaderStatus,
   SettingsList,
@@ -278,6 +279,7 @@ export function KindDetailPane({
       ? null
       : kindCard(kind, connections);
   const addStart = kind.connect && "start" in kind.connect ? kind.connect.start : null;
+  const shown = account ?? (card && kind.accounts.length === 1 ? kind.accounts[0] : null);
   return (
     <DetailPane
       label={card?.label ?? kind.name}
@@ -293,6 +295,7 @@ export function KindDetailPane({
       }
     >
       {notice}
+      {shown && <AccountGuide account={shown} kindName={kind.name} />}
       {card ? (
         <ConnectionDetailBody
           key={card.route}

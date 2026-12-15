@@ -228,10 +228,6 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             link: { label: "LINE Official Account Manager", url: "https://manager.line.biz/" },
           },
           { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
-          {
-            text: "In Response settings, turn on Webhook and turn off auto-response and greeting messages.",
-          },
-          { text: "In Account settings, allow the account to join group chats." },
         ],
         stepsNeeded: true,
         fields: [
