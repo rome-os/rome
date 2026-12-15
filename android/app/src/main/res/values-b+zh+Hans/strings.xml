@@ -106,4 +106,6 @@
     <string name="voice_credits">Rome 额度不足，无法使用语音输入，已停止收听</string>
     <string name="voice_rate_limited">最近一分钟语音输入次数过多，请稍后再试</string>
     <string name="voice_not_configured">Rome Cloud 尚未开通语音输入，已停止收听</string>
+    <string name="file_unreadable">无法读取此文件</string>
+    <string name="card_press_failed">没能发送，请重试。</string>
 </resources>

@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.CardReply
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.launch
@@ -65,24 +67,27 @@ import kotlinx.serialization.json.doubleOrNull
 
 /**
  * Draws a card described as data with Material 3 components. A press fires the button's
- * event through `onEvent` (core for a card the agent waits on, else the app's own API),
- * which says whether it went through; a card the agent waits on locks once it did.
+ * event through `onEvent`, which goes to core; the card locks once core says the press
+ * answered the agent, opens a link core returns, and shows a refusal under the card.
  * `bind` fills the data model from the app's API (`read`) each time the card shows and
- * after each press.
+ * after each press on a card the agent does not wait on.
  */
 @Composable
 fun WidgetCard(
     ui: JsonObject,
     bind: Map<String, String>,
     waits: Boolean,
-    onEvent: suspend (name: String, context: JsonObject?) -> Boolean,
+    onEvent: suspend (name: String, context: JsonObject?) -> CardReply,
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
 ) {
     val model = remember(ui) { WidgetModel(ui) }
-    var data by remember(ui) { mutableStateOf<JsonElement>(model.initialData) }
+    // Saved, not only remembered: the list drops a row that scrolls far off screen, and the
+    // guardian's half-made answer must be there when it comes back.
+    var data by rememberSaveable(ui, stateSaver = WidgetModel.Saver) { mutableStateOf<JsonElement>(model.initialData) }
+    var locked by rememberSaveable(ui) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var locked by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var reads by remember { mutableIntStateOf(0) }
     LaunchedEffect(ui, reads) {
         for ((pointer, path) in bind) {
@@ -91,6 +96,8 @@ fun WidgetCard(
         }
     }
     val scope = rememberCoroutineScope()
+    val open = openLink()
+    val failed = stringResource(R.string.card_press_failed)
     val context = Draw(
         model = model,
         data = data,
@@ -98,15 +105,26 @@ fun WidgetCard(
         write = { pointer, value -> data = WidgetModel.set(data, pointer, value) },
         fire = { name, eventContext ->
             busy = true
+            error = null
             scope.launch {
-                val ok = onEvent(name, eventContext)
+                val reply = onEvent(name, eventContext)
                 busy = false
-                if (ok && waits) locked = true
-                if (ok && !waits) reads++
+                when {
+                    !reply.ok -> error = reply.error ?: failed
+                    // Only an answer ends the card: a link (Connect) leaves it open for its next press.
+                    reply.answered -> locked = true
+                    else -> {
+                        reply.open?.let(open)
+                        if (!waits) reads++
+                    }
+                }
             }
         },
     )
-    Box(modifier) { context.Component("root", null) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        context.Component("root", null)
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 /** What drawing one card needs: its components, its data, and what a press does. */

@@ -107,4 +107,6 @@
     <string name="voice_credits">Not enough Rome credits for voice input. Listening stopped</string>
     <string name="voice_rate_limited">Too many voice inputs in the last minute. Try again shortly</string>
     <string name="voice_not_configured">Rome Cloud has not set up voice input yet. Listening stopped</string>
+    <string name="file_unreadable">Couldn\'t read this file</string>
+    <string name="card_press_failed">Couldn\'t send this. Try again.</string>
 </resources>

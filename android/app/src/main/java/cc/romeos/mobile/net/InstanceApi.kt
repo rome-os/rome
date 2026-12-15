@@ -19,7 +19,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** The instance answered with a status the call does not take. */
-class ApiException(val status: Int, message: String) : IOException(message)
+class ApiException(val status: Int, val body: String) : IOException("HTTP $status: ${body.take(200)}")
 
 /**
  * How the app reaches one instance: its origin, and the session cookie that
@@ -85,7 +85,7 @@ class InstanceApi(
                         token = session.renewed(token) ?: throw ApiException(401, "session expired")
                         return@repeat
                     }
-                    if (!response.isSuccessful) throw ApiException(response.code, text.take(200))
+                    if (!response.isSuccessful) throw ApiException(response.code, text.take(4000))
                     return@withContext text
                 }
             }
@@ -150,6 +150,16 @@ class InstanceApi(
     /** A GET or POST to an app's own API, as a card's `bind` and its buttons call it. */
     suspend fun appCall(appId: String, path: String, method: String = "GET", body: JsonElement? = null): String =
         call("/apps/${seg(appId)}/$path", method, body)
+
+    /** The bytes of a file the instance stores, by its `/api/...` link, to send it again. */
+    suspend fun download(link: String): ByteArray = withContext(Dispatchers.IO) {
+        require(link.startsWith("/api/")) { "not an instance file" }
+        val url = originUrl.newBuilder().encodedPath(link.substringBefore('?')).build()
+        http.newCall(signed(Request.Builder().url(url)).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ApiException(response.code, "")
+            response.body.bytes()
+        }
+    }
 
     suspend fun approval(id: String): ApprovalRecord = RomeJson.decodeFromString(call("/approvals/${seg(id)}"))
 

@@ -60,6 +60,12 @@ class WidgetModelTest {
         assertFalse(WidgetModel.isHref("http://example.com"))
     }
 
+    @Test fun aCardsAnswersSurviveItsRowLeavingTheScreen() {
+        val picked = WidgetModel.set(json("""{"answers":[{"values":[],"text":""}]}"""), "/answers/0/values", json("""["Tea"]"""))
+        assertEquals(picked, WidgetModel.restore(WidgetModel.save(picked)))
+        assertNull(WidgetModel.restore("not json"))
+    }
+
     @Test fun componentsAreKeptById() {
         val model = WidgetModel(json("""{"components":[{"id":"root","component":"Column","children":["t"]},{"id":"t","component":"Text","text":"x"}],"data":{"a":1}}""") as JsonObject)
         assertEquals(setOf("root", "t"), model.components.keys)

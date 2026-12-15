@@ -84,6 +84,14 @@ class TranscriptTest {
         assertEquals(Outcome.Answered(null), Transcript.outcome(json.parseToJsonElement("""{"answers":[{"value":"a very long answer that goes on"}]}""")))
     }
 
+    @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
+        val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
+        val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""
+        assertEquals(listOf<Row>(Row.WebOnly("a1:0")), rows(listOf(msg("a1", "assistant", location))))
+        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",$ui}}]"""
+        assertTrue(rows(listOf(msg("a2", "assistant", connect))).single() is Row.Widget)
+    }
+
     @Test fun aShowCardIsADrawnCard() {
         val widget = """[{"type":"widget","toolUseId":"tu","appId":"core","text":"Sleep","ui":{"components":[{"id":"root","component":"Text","text":"7 h"}]}}]"""
         val row = rows(listOf(msg("a1", "assistant", widget))).single() as Row.Widget

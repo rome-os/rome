@@ -1,5 +1,6 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.net.ApiException
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.InstanceApi
@@ -37,6 +38,27 @@ data class ChatState(
 class PickedFile(val file: OutgoingFile, val localUri: String)
 
 /**
+ * What core said to a card's press: `answered` when it answered the agent waiting on the
+ * card (the card locks), a link to open, or the refusal in words a guardian reads.
+ */
+data class CardReply(val ok: Boolean, val answered: Boolean = false, val open: String? = null, val error: String? = null) {
+    companion object {
+        /** Core's reply to a press that went through. */
+        fun of(reply: JsonObject): CardReply = CardReply(
+            ok = true,
+            answered = reply.bool("answered"),
+            open = reply.str("open")?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+        )
+
+        /** A refusal: core and the app say why under `error` or `message`. */
+        fun refused(body: String?): CardReply {
+            val said = runCatching { RomeJson.parseToJsonElement(body.orEmpty()) as? JsonObject }.getOrNull()
+            return CardReply(ok = false, error = said?.str("message")?.takeIf(String::isNotBlank) ?: said?.str("error")?.takeIf(String::isNotBlank))
+        }
+    }
+}
+
+/**
  * One chat's transcript: its pages, its sends, and its live events. The server sends
  * every list in its final order, and the store never sorts (TranscriptStore on iOS). The
  * server never announces the guardian's own message on the socket, so a send reloads the
@@ -58,6 +80,10 @@ class ChatStore(
 
     private var messages: List<ChatMessage> = emptyList()
     private var pending: List<PendingSend> = emptyList()
+    /** The files of each pending send, by its id, so a failed send goes again whole. */
+    private val pendingFiles = mutableMapOf<String, List<PickedFile>>()
+    /** Stored messages the guardian sent again: their copy takes their place, so they draw nothing. */
+    private val resent = mutableSetOf<String>()
     private var cursor: String? = null
     private var subscription: Any? = null
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
@@ -131,25 +157,52 @@ class ChatStore(
         return messages.any { it.id == messageId }
     }
 
-    fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null, retryOf: String? = null) {
+    fun send(text: String, files: List<PickedFile> = emptyList(), replyTo: Quote? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && files.isEmpty()) return
-        val send = PendingSend(
-            id = UUID.randomUUID().toString(),
-            text = trimmed,
-            uploads = files.map { Upload(it.file.name, it.localUri) },
-            replyTo = replyTo,
-        )
-        pending = pending.filter { it.id != retryOf } + send
+        go(PendingSend(UUID.randomUUID().toString(), trimmed, uploads = files.map { Upload(it.file.name, it.localUri) }, replyTo = replyTo), files)
+    }
+
+    /**
+     * Sends a message again, whole: its text, its files and the message it replies to. A
+     * pending send that failed goes again as it was; a message the server stored as failed
+     * or unknown goes again with its files read back, and the copy takes its place.
+     */
+    fun retry(rowKey: String) {
+        val failed = pending.firstOrNull { "pending-${it.id}" == rowKey }
+        if (failed != null) {
+            val files = pendingFiles.remove(failed.id).orEmpty()
+            pending = pending.filter { it.id != failed.id }
+            go(failed.copy(id = UUID.randomUUID().toString(), failed = false), files)
+            return
+        }
+        val messageId = rowKey.substringBefore(':')
+        val message = messages.firstOrNull { it.id == messageId && it.isUser } ?: return
+        val parts = Part.parse(message.content)
+        val (text, uploads) = Upload.split(parts.filterIsInstance<Part.Text>().joinToString("\n\n") { it.text })
+        val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
+        scope.launch {
+            val files = uploads.map { upload ->
+                val bytes = runCatching { api.download(upload.link) }.getOrNull() ?: return@launch
+                PickedFile(OutgoingFile(upload.name, mimeOf(upload.name), bytes), upload.link)
+            }
+            resent += messageId
+            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote), files)
+        }
+    }
+
+    private fun go(send: PendingSend, files: List<PickedFile>) {
+        pending = pending + send
+        pendingFiles[send.id] = files
         publish { it.copy(running = true) }
         scope.launch {
             try {
                 api.send(
                     sessionId,
-                    trimmed,
+                    send.text,
                     send.id,
                     priority = if (concierge) "now" else "next",
-                    replyTo = replyTo?.messageId,
+                    replyTo = send.replyTo?.messageId,
                     files = files.map { it.file },
                 )
             } catch (e: Exception) {
@@ -162,6 +215,17 @@ class ChatStore(
         }
     }
 
+    private fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "heic" -> "image/heic"
+        "pdf" -> "application/pdf"
+        "txt", "md" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
     /** Stops every running turn of the chat. */
     fun stopTurn() {
         scope.launch {
@@ -171,23 +235,22 @@ class ChatStore(
     }
 
     /**
-     * Fires a card's event: on a card the agent waits on, core takes it as the answer;
-     * else it goes to the app's own API. Says whether it went through.
+     * Fires a card's event. Every press goes to core, as on the web and iOS: core checks
+     * the card declares the event, calls the app for a card the agent does not wait on, and
+     * answers the agent for one it does.
      */
-    suspend fun cardEvent(widgetId: String, part: WidgetPart, name: String, context: JsonObject?): Boolean = try {
-        if (part.waits) {
-            api.widgetEvent(widgetId, name, context)
-        } else {
-            api.appCall(part.appId, name, "POST", context ?: JsonObject(emptyMap()))
-        }
-        refresh()
-        true
+    suspend fun cardEvent(widgetId: String, name: String, context: JsonObject?): CardReply = try {
+        CardReply.of(api.widgetEvent(widgetId, name, context)).also { refresh() }
     } catch (e: Exception) {
         if (e is CancellationException) throw e
+        val body = (e as? ApiException)?.body
         // Answered already, by another device: the card is done all the same.
-        val done = e.message?.contains("already answered") == true
-        if (done) refresh()
-        done
+        if (body?.contains("already answered") == true) {
+            refresh()
+            CardReply(ok = true, answered = true)
+        } else {
+            CardReply.refused(body)
+        }
     }
 
     /** Approves or rejects, then reads the page again so the card shows the outcome. */
@@ -247,6 +310,7 @@ class ChatStore(
     private fun publish(change: (ChatState) -> ChatState) {
         val stored = messages.map { it.id }.toSet()
         pending = pending.filter { it.id !in stored }
-        _state.update { change(it).copy(rows = Transcript.rows(messages, pending, concierge)) }
+        pendingFiles.keys.retainAll(pending.map { it.id }.toSet())
+        _state.update { change(it).copy(rows = Transcript.rows(messages.filter { it.id !in resent }, pending, concierge)) }
     }
 }

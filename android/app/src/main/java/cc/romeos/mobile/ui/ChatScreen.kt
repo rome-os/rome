@@ -297,7 +297,7 @@ private fun Transcript(
                         canReply = store.concierge,
                         onReply = onReply,
                         onJump = onJump,
-                        onSendAgain = { store.send(row.text, retryOf = row.key.removePrefix("pending-").takeIf { row.messageId == null }) },
+                        onSendAgain = { store.retry(row.key) },
                     )
                     is TranscriptRow.AgentText -> AgentBubble(row, canReply = store.concierge, onReply = onReply, onJump = onJump)
                     is TranscriptRow.Error -> Line(

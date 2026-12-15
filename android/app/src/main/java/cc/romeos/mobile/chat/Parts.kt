@@ -102,6 +102,8 @@ sealed interface Part {
             val components = ui?.arr("components") ?: return null
             if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
             val render = value.obj("render")
+            // The location card shares the phone's position, which this version does not send.
+            if (render?.str("componentId") == LOCATION_CARD) return null
             val question = if (render?.str("componentId") == "question-card") {
                 render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
             } else {
@@ -117,6 +119,8 @@ sealed interface Part {
                 question = question,
             )
         }
+
+        private const val LOCATION_CARD = "location-card"
 
         /** An approval as its card shows it, from its stored part. */
         fun approval(value: JsonObject, id: String): ApprovalPart {

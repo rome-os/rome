@@ -40,7 +40,6 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Outcome
 import cc.romeos.mobile.chat.Part
 import cc.romeos.mobile.chat.Row as TranscriptRow
-import cc.romeos.mobile.chat.WidgetPart
 import cc.romeos.mobile.net.ApprovalRecord
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.widget.WidgetCard
@@ -115,13 +114,14 @@ private fun TaskAsk(card: JsonObject, store: ChatStore) {
                 Line(stringResource(R.string.open_task_to_answer), warning = false)
                 return
             }
-            val part = WidgetPart(card.s("id").orEmpty(), "core", "", ui, emptyMap(), waits = true, question = null)
-            CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, part, n, c) }, read = { null }) }
+            CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, n, c) }, read = { null }) }
         }
         "approval" -> {
             val id = card.s("id") ?: return
-            val title = card.s("title")?.takeIf { it.isNotBlank() } ?: Part.actionTitle(card.s("actionName"))
-            CardFrame { ApprovalButtons(title, summary = null, fields = emptyList(), onResolve = { store.resolveApproval(id, it) }) }
+            // What is being approved, as a standalone approval card shows it: its preview's text and fields.
+            val part = Part.approval(card, id)
+            val title = card.s("title")?.takeIf { it.isNotBlank() } ?: part.title
+            CardFrame { ApprovalButtons(title, part.summary, part.fields, onResolve = { store.resolveApproval(id, it) }) }
         }
     }
 }
@@ -139,6 +139,13 @@ fun ApprovalCard(part: ApprovalPart, store: ChatStore) {
         for (wait in if (reads == 0) listOf(0L) else listOf(0L, 250L, 500L)) {
             delay(wait)
             store.approval(part.approvalId)?.let { record = it }
+        }
+        // Until a read answers, keep asking, less often each time.
+        var backoff = 1_000L
+        while (record == null) {
+            delay(backoff)
+            store.approval(part.approvalId)?.let { record = it }
+            backoff = (backoff * 2).coerceAtMost(30_000L)
         }
     }
     val current = record
@@ -232,7 +239,7 @@ fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
             ui = row.part.ui,
             bind = row.part.bind,
             waits = row.part.waits,
-            onEvent = { name, context -> store.cardEvent(row.messageId, row.part, name, context) },
+            onEvent = { name, context -> store.cardEvent(row.messageId, name, context) },
             read = { path -> store.appRead(row.part.appId, path) },
         )
     }

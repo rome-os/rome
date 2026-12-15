@@ -79,6 +79,8 @@ import kotlinx.coroutines.withContext
 private const val PHOTO_LIMIT = 4
 /** A photo larger than this does not go. */
 private const val IMAGE_BYTES = 20 * 1024 * 1024
+/** A file larger than this does not go: the instance takes about 90 MB in one message. */
+private const val FILE_BYTES = 80 * 1024 * 1024
 
 /**
  * The message field: the reply it answers, the files picked for it, dictation, and Send,
@@ -106,8 +108,8 @@ fun Composer(
         scope.launch {
             val room = if (photos) PHOTO_LIMIT - picked.count { it.file.mimeType.startsWith("image/") } else Int.MAX_VALUE
             val files = withContext(Dispatchers.IO) { uris.take(room.coerceAtLeast(0)).map { read(context, it, photos) } }
-            if (files.any { it == null }) notice = R.string.too_large
-            picked = picked + files.filterNotNull()
+            files.firstNotNullOfOrNull { (it as? Picked.Refused)?.why }?.let { notice = it }
+            picked = picked + files.mapNotNull { (it as? Picked.Ok)?.file }
         }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(PHOTO_LIMIT)) { add(it, true) }
@@ -116,7 +118,7 @@ fun Composer(
     val startDictation = {
         notice = null
         dictationBase = text
-        dictation = Dictation(
+        val session = Dictation(
             api = workspace.api,
             scope = scope,
             onWords = { words -> text = VoiceWire.join(dictationBase, words) },
@@ -124,7 +126,11 @@ fun Composer(
                 dictation = null
                 notice = stop?.let(::voiceNotice)
             },
-        ).also { it.start() }
+        )
+        // Held before it starts: a microphone that fails at once ends it inside start(),
+        // and that end must clear it.
+        dictation = session
+        session.start()
     }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startDictation() else notice = R.string.voice_mic_blocked
@@ -249,23 +255,60 @@ private fun PickedChip(file: PickedFile, onRemove: () -> Unit) {
     )
 }
 
+/** A picked file, or why it cannot go. */
+private sealed interface Picked {
+    class Ok(val file: PickedFile) : Picked
+    class Refused(val why: Int) : Picked
+}
+
 /**
- * A picked file's bytes, with its name and type; null when a photo is too large to send.
- * A JPEG photo loses its location before it goes, as on iOS.
+ * A picked file's bytes, with its name and type. A file over its limit is refused before
+ * it is read, as is one the phone cannot read. A JPEG photo loses its location before it
+ * goes, as on iOS.
  */
-private fun read(context: Context, uri: Uri, photo: Boolean): PickedFile? {
+private fun read(context: Context, uri: Uri, photo: Boolean): Picked = try {
     val resolver = context.contentResolver
     val type = resolver.getType(uri) ?: "application/octet-stream"
-    var name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    } ?: "file"
-    var bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-    if (photo || type.startsWith("image/")) {
-        if (bytes.size > IMAGE_BYTES) return null
-        if (type == "image/jpeg") bytes = withoutLocation(context, bytes)
-        if ('.' !in name) name += "." + type.substringAfter('/')
+    val image = photo || type.startsWith("image/")
+    val limit = if (image) IMAGE_BYTES else FILE_BYTES
+    var name = "file"
+    var size = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            cursor.getString(0)?.let { name = it }
+            if (!cursor.isNull(1)) size = cursor.getLong(1)
+        }
     }
-    return PickedFile(OutgoingFile(name, type, bytes), uri.toString())
+    if (size > limit) {
+        Picked.Refused(R.string.too_large)
+    } else {
+        // Read no more than the limit, whatever size the provider reported.
+        val bytes = resolver.openInputStream(uri)?.use { readAtMost(it, limit) }
+        when {
+            bytes == null -> Picked.Refused(R.string.file_unreadable)
+            bytes.size > limit -> Picked.Refused(R.string.too_large)
+            else -> {
+                var out = bytes
+                if (image && type == "image/jpeg") out = withoutLocation(context, out)
+                if (image && '.' !in name) name += "." + type.substringAfter('/')
+                Picked.Ok(PickedFile(OutgoingFile(name, type, out), uri.toString()))
+            }
+        }
+    }
+} catch (_: Exception) {
+    Picked.Refused(R.string.file_unreadable)
+}
+
+/** Up to `limit` bytes and one more, so a stream past the limit shows as too large without being read whole. */
+private fun readAtMost(input: java.io.InputStream, limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (out.size() <= limit) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
 }
 
 private fun withoutLocation(context: Context, bytes: ByteArray): ByteArray {

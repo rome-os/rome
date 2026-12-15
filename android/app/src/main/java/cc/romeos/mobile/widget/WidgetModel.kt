@@ -24,6 +24,16 @@ class WidgetModel(ui: JsonObject) {
     val initialData: JsonObject = ui["data"] as? JsonObject ?: JsonObject(emptyMap())
 
     companion object {
+        /** Keeps a card's data model across its row leaving the screen, as JSON text. */
+        val Saver: androidx.compose.runtime.saveable.Saver<JsonElement, String> = androidx.compose.runtime.saveable.Saver(
+            save = { save(it) },
+            restore = { restore(it) },
+        )
+
+        fun save(data: JsonElement): String = data.toString()
+
+        fun restore(text: String): JsonElement? = runCatching { cc.romeos.mobile.net.RomeJson.parseToJsonElement(text) }.getOrNull()
+
         /** A path as a component names it, against `scope` (the item a `List` draws) when it has no leading `/`. */
         fun absolute(path: String, scope: String?): String =
             if (path.startsWith("/") || scope == null) path else "${scope.trimEnd('/')}/$path"
