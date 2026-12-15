@@ -1284,16 +1284,10 @@ class ConnectionImpl implements Connection {
     if (slot.kind === "talker") {
       const talker = epoch.instance as Talker;
       talker.start((msg) => {
-        // A successful delivery ends any backoff run. For a Talker that waits
-        // for acceptance, only an accepted one does: a delivery refused again
-        // after each rebuild must not hold the backoff at its first step.
-        if (!talker.awaitsAcceptance) epoch.disconnectStreak = 0;
-        const accepted = this.accept(slot, epoch, msg);
-        // Only a Talker that declares it waits gets the promise (Talker.start),
-        // so one that forwards `deliver` cannot wait on recording by accident.
-        // The catch leaves no unhandled rejection when nobody awaits it.
-        accepted.catch(() => {});
-        return talker.awaitsAcceptance ? accepted : undefined;
+        epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
+        // Nobody waits on it (Talker.start): the catch leaves no unhandled
+        // rejection.
+        this.accept(slot, epoch, msg).catch(() => {});
       }, fault);
     } else if (slot.kind === "watcher") {
       (epoch.instance as Watcher).start((event) => {
