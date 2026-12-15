@@ -11,6 +11,7 @@ import { headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
+import QRCode from "qrcode";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -51,6 +52,12 @@ const lineGrantProfileSchema = z
     displayName: z.string().optional(),
   })
   .strict();
+
+/** The `@` id a stored profile names, or null for one that no longer parses. */
+function basicIdOf(record: ProfileRecord): string | null {
+  const parsed = lineGrantProfileSchema.safeParse(record);
+  return parsed.success ? parsed.data.basicId : null;
+}
 
 function toLineDisplay(record: ProfileRecord): ProfileDisplay {
   const profile = lineGrantProfileSchema.parse(record);
@@ -138,16 +145,40 @@ export function lineSettingsToCheck(basicId: string | null): NeededSetting[] {
   ];
 }
 
-async function chatLinkOf(basicId: string): Promise<ChatLink | null> {
+/** A QR code as an SVG `data:` URL, drawn at once so a list of accounts
+ *  can carry it. */
+function qrSvg(text: string): string {
+  const modules = QRCode.create(text, { errorCorrectionLevel: "M" }).modules;
+  const size = modules.size;
+  const margin = 2;
+  let path = "";
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (modules.get(x, y)) path += `M${x + margin} ${y + margin}h1v1h-1z`;
+    }
+  }
+  const side = size + margin * 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+const chatLinks = new Map<string, ChatLink>();
+
+/** The account's add-friend link and its QR code, drawn once per account. A
+ *  QR code that cannot be drawn leaves the link alone. */
+export function lineChatLink(basicId: string): ChatLink | null {
   const url = addFriendUrl(basicId);
   if (!url) return null;
+  const known = chatLinks.get(url);
+  if (known) return known;
+  let link: ChatLink = { url };
   try {
-    const QRCode = await import("qrcode");
-    return { url, qr: await QRCode.default.toDataURL(url, { margin: 1, width: 320 }) };
+    link = { url, qr: qrSvg(url) };
   } catch (error) {
     log.warn("line add-friend QR could not be drawn", { error: describe(error) });
-    return null;
   }
+  chatLinks.set(url, link);
+  return link;
 }
 
 /** What the account still needs, checked once it is connected: the steps
@@ -263,6 +294,11 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     connectionKind: LINE_KIND,
     label: "LINE",
     reviveProfile: toLineDisplay,
+    settingsToCheck: (record) => lineSettingsToCheck(basicIdOf(record)),
+    chatLinkOf: (record) => {
+      const basicId = basicIdOf(record);
+      return basicId ? lineChatLink(basicId) : null;
+    },
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     link: "own_account",
@@ -290,7 +326,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
 
           let webhookOff = false;
           let basicId: string | null = null;
-          let chatLink: ChatLink | null = null;
           let rereading: ReturnType<typeof setInterval> | null = null;
           let lastRead = Number.NEGATIVE_INFINITY;
           let reading = false;
@@ -311,13 +346,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 current = await api.webhookEndpoint();
               }
               webhookOff = current?.active === false;
-              if (basicId === null) {
-                basicId = (await api.botInfo()).basicId;
-                // Drawn apart from the read, which a slow QR code must not hold up.
-                void chatLinkOf(basicId).then((link) => {
-                  chatLink = link;
-                });
-              }
+              if (webhookOff && basicId === null) basicId = (await api.botInfo()).basicId;
             } catch (error) {
               if (isLineCredentialError(error)) {
                 fault?.(new CredentialRejected({ grant: "bot", cause: error }));
@@ -369,8 +398,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 },
               ];
             },
-            settingsToCheck: () => lineSettingsToCheck(basicId),
-            chatLink: () => chatLink,
             typing: { show: (chatId) => adapter.showTyping(chatId).catch(rejected) },
             inboundMedia: { materialize: (message) => adapter.saveIncomingAttachments(message) },
             directMessaging: { chatFor: async (userId) => directChatOf(userId) },

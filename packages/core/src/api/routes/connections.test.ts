@@ -213,10 +213,9 @@ describe("GET /connections", () => {
     });
   });
 
-  it("lists the settings Rome cannot read and the chat link the talker gives, apart from the status", async () => {
+  it("lists the settings Rome cannot read and the chat link the kind reads from the profile, apart from the status", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const fixture = makePasteTalkWithProfile();
-    const talker = fixture.descriptor.capabilities.talker;
     const toCheck = {
       id: "fake.replies",
       params: {},
@@ -227,17 +226,8 @@ describe("GET /connections", () => {
     const chatLink = { url: "https://platform.test/chat", qr: "data:image/png;base64,AA" };
     registry.register({
       ...fixture.descriptor,
-      capabilities: {
-        ...fixture.descriptor.capabilities,
-        talker: talker && {
-          ...talker,
-          build: (cred, kit) => ({
-            ...talker.build(cred, kit),
-            settingsToCheck: () => [toCheck],
-            chatLink: () => chatLink,
-          }),
-        },
-      },
+      settingsToCheck: () => [toCheck],
+      chatLinkOf: (record) => (record.login === "rome_bot" ? chatLink : null),
     });
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", fixture.validCredential(), {

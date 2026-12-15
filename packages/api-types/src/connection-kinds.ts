@@ -28,8 +28,8 @@ export interface NeededSetting {
  *  add-friend link, with its QR code for a phone to scan. */
 export interface ChatLink {
   url: string;
-  /** The QR code of `url`, as a `data:` image URL. */
-  qr: string;
+  /** The QR code of `url`, as a `data:` image URL, when Rome could draw it. */
+  qr?: string;
 }
 
 /** Why only reconnecting fixes a broken connection. */

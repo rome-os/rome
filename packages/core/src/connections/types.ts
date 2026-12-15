@@ -455,13 +455,6 @@ export interface Talker extends TalkFeatures {
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
   neededSettings?(): NeededSetting[];
-  /** The settings on the platform this account needs but Rome cannot read
-   *  there, for the guardian to make sure of. They never make the connection
-   *  need setup. Absent means the kind names none. */
-  settingsToCheck?(): NeededSetting[];
-  /** How to open a chat with the account on its platform, or null while Rome
-   *  does not know it yet. Absent means the platform has no such link. */
-  chatLink?(): ChatLink | null;
   /** Stop the transport. May return a promise the runtime awaits on graceful
    *  shutdown (`ConnectionRegistry.stopAll`) so in-flight sends / long-poll
    *  drain before the process exits; relock teardown does NOT await it. */
@@ -535,6 +528,13 @@ export interface ConnectionDescriptor {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
+  /** The settings on the platform an account of this kind needs but Rome
+   *  cannot read there, from its stored profile, for the guardian to make sure
+   *  of. They never make the connection need setup. Absent means none. */
+  settingsToCheck?(record: ProfileRecord): NeededSetting[];
+  /** How to open a chat with the account on its platform, from its stored
+   *  profile; null for a profile that names no such link. */
+  chatLinkOf?(record: ProfileRecord): ChatLink | null;
   /** Which field of the revived profile a mention of the account shows:
    *  the handle unless the kind says otherwise, as Feishu does, whose handle
    *  is its application id. */

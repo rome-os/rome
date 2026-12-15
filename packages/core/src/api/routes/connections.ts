@@ -47,7 +47,6 @@ import type {
   ConnectionState,
   GrantName,
   GrantState,
-  Talker,
 } from "../../connections/types.js";
 import type { SetupManager } from "../../connections/setup/manager.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
@@ -192,10 +191,7 @@ export interface ConnectionView
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<
-  ConnectionView,
-  "status" | "install" | "checking" | "settingsToCheck" | "chatLink"
->;
+type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking">;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -264,6 +260,13 @@ function buildConnectionView(
   const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
+  const descriptor = registry.getDescriptor(conn.connectionKind);
+  const settingsToCheck =
+    record?.profile && descriptor?.settingsToCheck
+      ? descriptor.settingsToCheck(record.profile)
+      : [];
+  const chatLink =
+    record?.profile && descriptor?.chatLinkOf ? descriptor.chatLinkOf(record.profile) : null;
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
@@ -310,6 +313,8 @@ function buildConnectionView(
     severalAccounts: offersAnotherAccount(registry.getDescriptor(conn.connectionKind)),
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
+    ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+    ...(chatLink ? { chatLink } : {}),
   };
 }
 
@@ -481,36 +486,27 @@ async function finishConnectionViews(
   views: ConnectionViewBase[],
   install: ApiDeps["githubAppInstall"],
 ): Promise<ConnectionView[]> {
-  const talkerOf = <T>(
-    id: string | null,
-    read: (talker: Omit<Talker, "start" | "stop">) => T | undefined,
-  ) =>
-    id
-      ? registry
-          .all()
-          .find((conn) => conn.id === id)
-          ?.withTalker(read)
-      : undefined;
-  return (await withGithubAppInstall(views, install)).map((view) => {
-    const settingsToCheck = talkerOf(view.id, (t) => t.settingsToCheck?.()) ?? [];
-    const chatLink = talkerOf(view.id, (t) => t.chatLink?.()) ?? null;
-    return {
-      ...view,
-      ...(view.state === "working" && view.install?.installations === null
-        ? { checking: true as const }
-        : {}),
-      ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
-      ...(chatLink ? { chatLink } : {}),
-      status: connectionStatus({
-        grant: view.state,
-        accountUnknown: view.accountUnknown === true,
-        settings: [
-          ...(view.install ? githubAppSettings(view.install) : []),
-          ...(talkerOf(view.id, (t) => t.neededSettings?.()) ?? []),
-        ],
-      }),
-    };
-  });
+  const talkerSettings = (id: string | null): NeededSetting[] =>
+    (id &&
+      registry
+        .all()
+        .find((conn) => conn.id === id)
+        ?.withTalker((t) => t.neededSettings?.())) ||
+    [];
+  return (await withGithubAppInstall(views, install)).map((view) => ({
+    ...view,
+    ...(view.state === "working" && view.install?.installations === null
+      ? { checking: true as const }
+      : {}),
+    status: connectionStatus({
+      grant: view.state,
+      accountUnknown: view.accountUnknown === true,
+      settings: [
+        ...(view.install ? githubAppSettings(view.install) : []),
+        ...talkerSettings(view.id),
+      ],
+    }),
+  }));
 }
 
 export function connectionsRoutes(deps: ApiDeps): Hono {

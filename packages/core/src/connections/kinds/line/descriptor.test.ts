@@ -200,6 +200,33 @@ describe("the LINE talker", () => {
   });
 });
 
+describe("what a LINE account's page shows besides its status", () => {
+  const descriptor = createLineDescriptor({ depositUrl: async () => null });
+  const profile = { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" };
+
+  it("names the settings Rome cannot read, each with its page of the Manager", () => {
+    expect(descriptor.settingsToCheck?.(profile).map(({ page, url }) => ({ page, url }))).toEqual([
+      {
+        page: "Response settings",
+        url: "https://manager.line.biz/account/@rome/setting/response",
+      },
+      { page: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
+    ]);
+  });
+
+  it("gives the add-friend link with its QR code, from the stored profile alone", () => {
+    expect(descriptor.chatLinkOf?.(profile)).toEqual({
+      url: "https://line.me/R/ti/p/@rome",
+      qr: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
+    });
+  });
+
+  it("gives no link for a profile that no longer parses, and links the Manager's home", () => {
+    expect(descriptor.chatLinkOf?.({ basicId: 1 })).toBeNull();
+    expect(descriptor.settingsToCheck?.({ basicId: 1 })[0]?.url).toBe("https://manager.line.biz/");
+  });
+});
+
 describe("a running LINE connection", () => {
   it("needs setup while Use webhook is off in LINE, and reads it again from time to time", async () => {
     rs.useFakeTimers();
@@ -246,44 +273,6 @@ describe("a running LINE connection", () => {
     } finally {
       rs.useRealTimers();
     }
-  });
-
-  it("names the settings Rome cannot read, and the account's add-friend link", async () => {
-    const talker = createLineDescriptor({
-      depositUrl: async () => "https://relay.test/h/a.b",
-      apiOf: (credentials) => new FakeApi(credentials),
-    }).capabilities.talker?.build(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      {
-        connectionId: "c1",
-        persist: async () => {},
-        registerMailboxReader: () => () => {},
-        registerIngress: () => () => {},
-      } as never,
-    );
-    expect(talker?.chatLink?.()).toBeNull();
-    talker?.start(
-      () => {},
-      () => {},
-    );
-    for (let i = 0; i < 50 && !talker?.chatLink?.(); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(talker?.settingsToCheck?.().map(({ page, url }) => ({ page, url }))).toEqual([
-      {
-        page: "Response settings",
-        url: "https://manager.line.biz/account/@rome/setting/response",
-      },
-      { page: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
-    ]);
-    expect(talker?.chatLink?.()).toEqual({
-      url: "https://line.me/R/ti/p/@rome",
-      qr: expect.stringMatching(/^data:image\/png;base64,/),
-    });
-    await talker?.stop();
   });
 
   it("reads Use webhook again soon after a status read finds it off", async () => {
