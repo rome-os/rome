@@ -55,6 +55,9 @@ enum AppWebStore {
     static func removeAll(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: saltKey)
         opened = [:]
+        // WebKit crashes listing its stores in a launch that has made none
+        // yet, as a sign-in right after the app opens does: make one first.
+        _ = WKWebsiteDataStore.nonPersistent()
         WKWebsiteDataStore.fetchAllDataStoreIdentifiers { ids in
             for id in ids {
                 WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
