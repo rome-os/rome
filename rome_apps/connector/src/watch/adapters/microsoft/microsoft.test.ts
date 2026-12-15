@@ -91,7 +91,11 @@ const stored = async () =>
 const cursor = async () =>
   JSON.parse((await new SettingsStore(db).get("microsoftDelta")) ?? "{}") as Record<
     string,
-    { link: { kind: string; token: string } | null; since: string; connectionId: string }
+    {
+      link: { round: string; state: Record<string, string> } | null;
+      since: string;
+      connectionId: string;
+    }
   >;
 const start = (connectionId = "microsoft-1") =>
   baseline({ db }, { mailboxId: MAILBOX_ID, emailAddress: ME, connectionId }, NOW);
@@ -123,12 +127,18 @@ describe("syncMailbox", () => {
         payload: { mailboxId: MAILBOX_ID, emailAddress: ME, messageId: "m1" },
       },
     ]);
-    expect((await cursor())[MAILBOX_ID].link).toEqual({ kind: "delta", token: "d1" });
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "delta",
+      state: { $deltatoken: "d1" },
+    });
     // A repeated notification reads from the delta link and stores nothing twice.
     handlers[DELTA] = () => page([message("m1")], { delta: "d2" });
     expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "read", stored: 0 });
     expect(calls.at(-1)?.args).toEqual({ path: INBOX_DELTA_PATH, query: { $deltatoken: "d1" } });
-    expect((await cursor())[MAILBOX_ID].link).toEqual({ kind: "delta", token: "d2" });
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "delta",
+      state: { $deltatoken: "d2" },
+    });
   });
 
   it("skips removals and changes to mail received before the watch, such as a message marked read", async () => {
@@ -144,6 +154,22 @@ describe("syncMailbox", () => {
     expect((await stored()).map((row) => row.eventId)).toEqual([`microsoft:${MAILBOX_ID}:new`]);
   });
 
+  it("reads on from a delta link that carries a skip token", async () => {
+    await start();
+    handlers[DELTA] = () =>
+      read({ value: [], "@odata.deltaLink": `${GRAPH}?$skiptoken=after-round` });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "delta",
+      state: { $skiptoken: "after-round" },
+    });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    expect(calls.at(-1)?.args).toEqual({
+      path: INBOX_DELTA_PATH,
+      query: { $skiptoken: "after-round" },
+    });
+  });
+
   it("reads every page of a round", async () => {
     await start();
     handlers[DELTA] = (args) =>
@@ -151,7 +177,10 @@ describe("syncMailbox", () => {
         ? page([message("m2")], { delta: "d9" })
         : page([message("m1")], { next: "p2" });
     expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "read", stored: 2 });
-    expect((await cursor())[MAILBOX_ID].link).toEqual({ kind: "delta", token: "d9" });
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "delta",
+      state: { $deltatoken: "d9" },
+    });
   });
 
   it("goes on from the page it stopped at when a round is longer than one read takes", async () => {
@@ -162,7 +191,10 @@ describe("syncMailbox", () => {
       return served < 60 ? page([message(`m${served}`)], { next: `p${served}` }) : page([], {});
     };
     expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "read", stored: 50 });
-    expect((await cursor())[MAILBOX_ID].link).toEqual({ kind: "skip", token: "p50" });
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "next",
+      state: { $skiptoken: "p50" },
+    });
     await syncMailbox(ctx(), MAILBOX_ID);
     expect(
       calls.find((c) => (c.args.query as { $skiptoken?: string })?.$skiptoken === "p50"),
@@ -433,7 +465,10 @@ describe("the microsoft adapter", () => {
       name: "core:outlook_watch",
       args: { depositUrl: MAILBOX, depositSecret: secret },
     });
-    expect((await cursor())[MAILBOX_ID].link).toEqual({ kind: "delta", token: "d1" });
+    expect((await cursor())[MAILBOX_ID].link).toEqual({
+      round: "delta",
+      state: { $deltatoken: "d1" },
+    });
     // A later check of the running watch catches up on what a notification missed.
     handlers[DELTA] = () =>
       page([{ id: "m9", receivedDateTime: new Date().toISOString() }], {

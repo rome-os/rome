@@ -33,13 +33,22 @@ const BASELINE_SLACK_MS = 60_000;
 export type SyncContext = Pick<RomeAppContext, "db" | "log" | "runAction">;
 
 /**
- * Where one mailbox's inbox was last read: the state token of Graph's delta,
- * `delta` when a round finished and `skip` when one stopped short, or none yet.
+ * The state of Graph's delta a link carries: its `$deltatoken` or `$skiptoken`
+ * (a delta link may carry either), and whether the round it belongs to ended
+ * (`delta`) or stopped short (`next`).
+ */
+interface DeltaLink {
+  round: "next" | "delta";
+  state: Record<string, string>;
+}
+
+/**
+ * Where one mailbox's inbox was last read: the last delta link, or none yet.
  * `since` keeps changes to older mail out: a delta may report a message that
  * was only marked read.
  */
 interface Cursor {
-  link: { kind: "delta" | "skip"; token: string } | null;
+  link: DeltaLink | null;
   since: string;
   connectionId: string;
   emailAddress: string;
@@ -113,22 +122,32 @@ function replyOf(result: Read): { data: Record<string, unknown>; connectionId: s
   };
 }
 
-/** The state token a `@odata.nextLink` or `@odata.deltaLink` carries. */
-function tokenOf(link: unknown, name: "$skiptoken" | "$deltatoken"): string | null {
+const STATE_KEYS = ["$deltatoken", "$skiptoken"] as const;
+
+/**
+ * The state tokens of a Graph `@odata.nextLink` or `@odata.deltaLink`, or null
+ * when it is not one of Graph's own or carries none. Only the tokens are kept:
+ * the path is the inbox's, and every other option is encoded in them.
+ */
+function stateOf(link: unknown): Record<string, string> | null {
   if (typeof link !== "string") return null;
   try {
     const url = new URL(link);
     if (url.origin !== "https://graph.microsoft.com") return null;
-    return url.searchParams.get(name);
+    const state: Record<string, string> = {};
+    for (const key of STATE_KEYS) {
+      const value = url.searchParams.get(key);
+      if (value) state[key] = value;
+    }
+    return Object.keys(state).length > 0 ? state : null;
   } catch {
     return null;
   }
 }
 
-/** The query of one delta call: the cursor's token, or the first round's. */
+/** The query of one delta call: the last link's tokens, or the first round's. */
 function deltaQuery(cursor: Cursor): Record<string, string> {
-  if (cursor.link?.kind === "delta") return { $deltatoken: cursor.link.token };
-  if (cursor.link?.kind === "skip") return { $skiptoken: cursor.link.token };
+  if (cursor.link) return { ...cursor.link.state };
   // Only what was received since the watch began, and only messages new in
   // the inbox: the first round would list the whole inbox otherwise.
   return {
@@ -201,13 +220,13 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
       });
       if (inserted) stored++;
     }
-    const delta = tokenOf(reply.data["@odata.deltaLink"], "$deltatoken");
-    const next = tokenOf(reply.data["@odata.nextLink"], "$skiptoken");
+    const next = stateOf(reply.data["@odata.nextLink"]);
     if (next) {
-      link = { kind: "skip", token: next };
+      link = { round: "next", state: next };
       continue;
     }
-    if (delta) link = { kind: "delta", token: delta };
+    const delta = stateOf(reply.data["@odata.deltaLink"]);
+    if (delta) link = { round: "delta", state: delta };
     else ctx.log.warn("outlook delta page named neither a next nor a delta link", {});
     break;
   }
