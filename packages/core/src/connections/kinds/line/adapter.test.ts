@@ -199,6 +199,19 @@ describe("LineAdapter.send", () => {
     ]);
   });
 
+  it("does not take back a spent reply token from a call sent again", async () => {
+    const s = setup();
+    await heardOne(s, "m1", "reply-1");
+    await s.adapter.send(USER as ChatId, { text: "one" });
+    await heardOne(s, "m1", "reply-1");
+    await heardOne(s, "m2", "reply-2");
+    await s.adapter.send(USER as ChatId, { text: "two" });
+    expect(s.api.calls.map((call) => [call.via, call.to])).toEqual([
+      ["reply", "reply-1"],
+      ["reply", "reply-2"],
+    ]);
+  });
+
   it("spends one reply token for each message heard in a burst", async () => {
     const s = setup();
     await heardOne(s, "m1", "reply-1");

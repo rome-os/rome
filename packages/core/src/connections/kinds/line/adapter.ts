@@ -41,6 +41,10 @@ export const TEXT_LIMIT = 5000;
 const MESSAGES_PER_CALL = 5;
 /** How many messages' quote tokens are kept, newest last. */
 const QUOTE_TOKENS_KEPT = 500;
+/** How many spent reply tokens are remembered, so a call sent again does not
+ *  hand one back. LINE gives a token per message, and one lasts under a
+ *  minute. */
+const SPENT_REPLY_TOKENS_KEPT = 500;
 /** How many senders' names are kept, so a busy chat asks LINE once each. */
 const NAMES_KEPT = 500;
 
@@ -75,6 +79,7 @@ export class LineAdapter {
    *  with when LINE sent the message that left them. */
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
+  private readonly spentReplyTokens = new Set<string>();
   private readonly names = new Map<string, string>();
   private readonly now: () => number;
 
@@ -178,6 +183,7 @@ export class LineAdapter {
     if (good.length > 0) this.replyTokens.set(chatId, good);
     else this.replyTokens.delete(chatId);
     if (held) {
+      this.remember(this.spentReplyTokens, held.token, SPENT_REPLY_TOKENS_KEPT);
       try {
         return await this.config.api.reply(held.token, messages);
       } catch (error) {
@@ -213,7 +219,9 @@ export class LineAdapter {
     const held = (this.replyTokens.get(chatId) ?? []).filter(
       (entry) => this.now() - entry.at < REPLY_TOKEN_MS,
     );
-    // A call sent again carries the same token; keep it once.
+    // A call sent again carries the same token: keep it once, and never again
+    // once it is spent.
+    if (this.spentReplyTokens.has(token)) return;
     if (!held.some((entry) => entry.token === token)) held.push({ token, at: sentAt });
     this.replyTokens.set(chatId, held);
   }
