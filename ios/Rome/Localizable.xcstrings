@@ -4973,6 +4973,16 @@
         }
       }
     },
+    "Open app" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开应用"
+          }
+        }
+      }
+    },
     "Open demo data" : {
       "localizations" : {
         "zh-Hans" : {

@@ -65,6 +65,26 @@ import Testing
         #expect(workspace.chatApp("unknown") == nil)
     }
 
+    /// Only an app chat's header has the button that opens its app: its app
+    /// main chat and a topic with it, not a plain topic chat, the main Chat
+    /// or a blank page with an app picked.
+    @Test func onlyAnAppChatsHeaderOpensItsApp() async throws {
+        let backend = FakeBackend()
+        let workspace = workspace(backend)
+        #expect(workspace.headerApp(conciergeChatID) == nil)
+
+        let main = try #require(await workspace.openAppMainChat("weather"))
+        #expect(workspace.headerApp(main)?.id == "weather")
+
+        workspace.newTopicApp = InstalledApp(id: "notes", displayName: "Notes")
+        #expect(workspace.headerApp(nil) == nil)
+        let withApp = try #require(await workspace.startTopicChat(firstMessage: "Today's list"))
+        #expect(workspace.headerApp(withApp)?.id == "notes")
+
+        let plain = try #require(await workspace.startTopicChat(firstMessage: "Hi"))
+        #expect(workspace.headerApp(plain) == nil)
+    }
+
     @Test func chooseAppOffersRunningAppsWithAPageTheOnesOpenedLastFirst() {
         let apps = [
             InstalledApp(id: "notes", displayName: "Notes", fullHref: "/full/apps/notes"),

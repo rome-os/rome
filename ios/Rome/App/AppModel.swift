@@ -449,6 +449,14 @@ final class Workspace {
         return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
     }
 
+    /// The app a chat's header opens from the button before Tasks: an app
+    /// chat's, once the chat exists. Nil for a blank topic chat, whose header
+    /// holds nothing on the right yet, and for any chat with no app.
+    func headerApp(_ chatId: String?) -> InstalledApp? {
+        guard let chatId else { return nil }
+        return chatApp(chatId)
+    }
+
     /// A Concierge chat's settings, as the server has them.
     func chatSettings(_ chatId: String) async throws -> ChatSettings {
         try await backend.chatSettings(chatId: chatId)
