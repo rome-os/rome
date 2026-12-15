@@ -83,10 +83,11 @@ const app = await electron.launch({
 let failed = false;
 try {
   const page = await app.firstWindow();
-  // The runner's screen is small: the window fills it, so the buttons show.
-  await app.evaluate(({ BrowserWindow }) => {
+  // The runner's screen is small: the window fills its work area, so the
+  // buttons at its right end show.
+  await app.evaluate(({ BrowserWindow, screen }) => {
     const [window] = BrowserWindow.getAllWindows();
-    window?.setBounds({ x: 0, y: 0, width: 1280, height: 800 });
+    window?.setBounds(screen.getPrimaryDisplay().workArea);
     window?.show();
     window?.focus();
   });
@@ -103,7 +104,7 @@ try {
     );
 
   // A first run on Windows ends on This PC, with the device switch alone.
-  await page.getByRole("heading", { name: "This PC" }).waitFor({ timeout: 60_000 });
+  await page.getByRole("heading", { name: "This PC", exact: true }).waitFor({ timeout: 60_000 });
   if (await page.getByText("Microphone").count()) throw new Error("This PC shows Mac permissions");
   await save("1-this-pc");
 
