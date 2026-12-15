@@ -1299,6 +1299,13 @@ export class ConciergeService {
     return [...main, ...topics];
   }
 
+  /** The owner's archived topic chats, as {@link listChatRows} lists the others. */
+  async listArchivedTopicChatRows(owner: ConciergeOwner): Promise<ConciergeChatRow[]> {
+    return (await this.deps.webchatRepo.listSessions("archived", owner))
+      .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
+      .map((chat) => chatRow(chat, false));
+  }
+
   /**
    * Starts a topic chat of `owner` that follows the default provider, on its
    * strong model as Rome's choice, and answers it. A model picked in the main

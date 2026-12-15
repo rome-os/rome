@@ -216,6 +216,15 @@ describe("/concierge/chats", () => {
           pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
         },
       ],
+      listArchivedTopicChatRows: async () => [
+        {
+          id: "topic-archived",
+          name: "Trip",
+          main: false,
+          activityAt: new Date("2020-01-01T00:00:00.000Z"),
+          pinnedAt: null,
+        },
+      ],
       startTopicChat: async (
         _owner: string,
         name?: string,
@@ -283,6 +292,23 @@ describe("/concierge/chats", () => {
       ],
       unreadTotal: 1,
     });
+  });
+
+  it("lists archived topic chats under status archived or all, and refuses another status", async () => {
+    const ids = async (status: string) => {
+      const res = await app().request(`/concierge/chats?status=${status}`, guardian);
+      const body = (await res.json()) as {
+        chats: Array<{ id: string; archived?: true; older?: true }>;
+      };
+      return body.chats.map((chat) => [chat.id, chat.archived ?? false, chat.older ?? false]);
+    };
+    expect(await ids("archived")).toEqual([["topic-archived", true, true]]);
+    expect(await ids("all")).toEqual([
+      ["concierge", false, false],
+      ["topic-1", false, false],
+      ["topic-archived", true, true],
+    ]);
+    expect((await app().request("/concierge/chats?status=gone", guardian)).status).toBe(400);
   });
 
   it("starts a topic chat by name, and refuses one with no name", async () => {

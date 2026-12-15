@@ -13,6 +13,13 @@ import { enteredOwnerKey } from "../../access/require-entry.js";
 import { timestampToIso } from "../helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { appHasPage } from "./apps.js";
+import { orderTopicChats } from "../../concierge/topic-chat-order.js";
+
+const CHATS_STATUSES = ["active", "archived", "all"] as const;
+
+function isChatsStatus(value: string): value is (typeof CHATS_STATUSES)[number] {
+  return (CHATS_STATUSES as readonly string[]).includes(value);
+}
 
 export { CONCIERGE_UNREAD_CAP };
 
@@ -65,18 +72,41 @@ export function conciergeRoutes(
   });
 
   // The caller's Concierge chats: the main chat, created on first use, then
-  // the topic chats, each with its unread count. 404 without the Concierge service.
+  // the topic chats in list order, each with its unread count and whether it
+  // is in Older. `status=archived` lists only archived topic chats and `all`
+  // adds them to the rest. 404 without the Concierge service.
   app.get("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
     if (!concierge) {
       return c.json({ error: "Concierge is not available" }, 404);
     }
+    const status = c.req.query("status") ?? "active";
+    if (!isChatsStatus(status)) {
+      return c.json({ error: "status is active, archived or all" }, 400);
+    }
     const rows = await concierge.listChatRows(owner);
     // Counted once: the rows' counts and the total the app icons show.
     const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
+    const listed = [
+      ...(status === "archived"
+        ? []
+        : rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0 }))),
+      ...(status === "active"
+        ? []
+        : (await concierge.listArchivedTopicChatRows(owner)).map((row) => ({
+            ...row,
+            unread: 0,
+            archived: true as const,
+          }))),
+    ];
+    const main = listed.filter((chat) => chat.main);
+    const topics = orderTopicChats(
+      listed.filter((chat) => !chat.main),
+      Date.now(),
+    );
     const chats = await Promise.all(
-      rows.map(async (chat) => {
+      [...main.map((chat) => ({ ...chat, older: false })), ...topics].map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,
@@ -84,10 +114,12 @@ export function conciergeRoutes(
           main: chat.main,
           ...(chat.appId ? { appId: chat.appId } : {}),
           ...(chat.appMain ? { appMain: true as const } : {}),
-          unread: unread.get(chat.id) ?? 0,
+          unread: chat.unread,
           ...(activity ? { activity } : {}),
           activityAt: timestampToIso(chat.activityAt),
           pinnedAt: chat.pinnedAt ? timestampToIso(chat.pinnedAt) : null,
+          ...("archived" in chat ? { archived: true as const } : {}),
+          ...(chat.older ? { older: true as const } : {}),
         };
       }),
     );
