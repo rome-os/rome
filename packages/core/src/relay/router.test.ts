@@ -4,6 +4,7 @@ import { RELAY_DRAINED_HEADER } from "./protocol.js";
 import {
   answerOfStatus,
   destinationOf,
+  endpointOf,
   type MailboxRequest,
   type Receiver,
   routeByUrl,
@@ -63,6 +64,16 @@ describe("destinationOf", () => {
       path: ["github"],
     });
     expect(destinationOf("/h/abc.sig")).toEqual({ to: "bare" });
+  });
+
+  it("reads a request below an owner's endpoint as that owner's", () => {
+    const endpoint = endpointOf("https://relay.example/h/abc.sig/", "slack_app");
+    expect(endpoint).toBe("https://relay.example/h/abc.sig/slack_app");
+    expect(destinationOf(new URL(`${endpoint}/T111`).pathname)).toEqual({
+      to: "owner",
+      owner: "slack_app",
+      path: ["T111"],
+    });
   });
 
   it("reads past a trailing slash, as a URL pasted with one", () => {
