@@ -322,6 +322,8 @@ export function makeAgentsDescriptor(
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
     label: "Agents",
+    // Not offered in the Connections list for now, connected or not.
+    unlisted: true,
     // What the guardian can say once connected. Every example rests on
     // something Rome does today (integrations/index.test.ts names it).
     intro: {

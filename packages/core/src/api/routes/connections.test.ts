@@ -401,6 +401,24 @@ describe("GET /connections", () => {
     expect(connections[0].severalAccounts).toBe(false);
   });
 
+  it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const telegram = makePasteTalkWithProfile();
+    registry.register({ ...telegram.descriptor, unlisted: true });
+    registry.register({ ...makeBotAll().descriptor, unlisted: true });
+    const tg = await registry.connect("fake-telegram", "Telegram");
+
+    const { kinds, connections } = await (await makeApp(registry).request("/connections")).json();
+
+    expect(kinds.map((k: { kind: string }) => k.kind)).toEqual([]);
+    expect(
+      connections.map((c: { service: string; id: string | null }) => [c.service, c.id]),
+    ).toEqual([
+      ["fake-discord", null],
+      ["fake-telegram", tg.id],
+    ]);
+  });
+
   it("says a kind Rome Cloud connects cannot be connected on a Rome not linked to it", async () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     const prevDomain = process.env.PANTHEON_DOMAIN;

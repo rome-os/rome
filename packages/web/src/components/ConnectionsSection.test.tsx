@@ -245,18 +245,6 @@ describe("ConnectionsSection — tiles", () => {
     fireEvent.click(within(tile("google")).getByRole("button", { name: "Open Gmail" }));
     expect(screen.getByRole("dialog", { name: "Gmail" })).toBeTruthy();
   });
-
-  it("leaves Agents out of every list, with or without an account", () => {
-    renderSection([], { kinds: [kindOf("google"), kindOf("agents")] });
-    expect(kindsIn(addList())).toEqual(["google"]);
-    cleanup();
-
-    renderSection([], {
-      kinds: [kindOf("google"), kindOf("agents", { accounts: [accountOf("agents")] })],
-    });
-    expect(tile("agents")).toBeNull();
-    expect(screen.queryByRole("region", { name: /^Connected/ })).toBeNull();
-  });
 });
 
 describe("ConnectionsSection — one account", () => {

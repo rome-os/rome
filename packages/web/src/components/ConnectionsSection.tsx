@@ -42,14 +42,11 @@ const TILE_NAME = "flex min-w-0 flex-1 items-center gap-3 text-left after:absolu
 const TILE_ACTIONS = "relative z-10 flex shrink-0 items-center";
 /** The route of the Composio account's own detail. */
 const COMPOSIO_ROUTE = "composio";
-/** Kinds the lists leave out. An account of one keeps working; only its
- *  tile is gone. */
-const HIDDEN_KINDS: ReadonlySet<string> = new Set(["agents"]);
 
 /**
  * The Connections tab: a search box, then three grids of tiles, Needs
  * attention, Connected and Add, one tile per kind of connection as core
- * lists it (`kinds`) but those in `HIDDEN_KINDS`, in the status core gives it.
+ * lists it (`kinds`), in the status core gives it.
  *
  * A kind of one account shows that account on its tile, with the button that fixes it:
  * Reconnect, or Finish setup into its detail. A kind of several accounts shows only
@@ -131,18 +128,17 @@ export function ConnectionsSection({
     () => void onRefresh(true),
   );
 
-  const listed = kinds.filter((kind) => !HIDDEN_KINDS.has(kind.kind));
-  const connectedKinds = listed.filter((kind) => kind.accounts.length > 0);
+  const connectedKinds = kinds.filter((kind) => kind.accounts.length > 0);
   const needsAttention = (kind: Kind) => kind.status !== null && kind.status.state !== "working";
   const workingKinds = connectedKinds.filter((kind) => !needsAttention(kind));
   const shownAttention = connectedKinds.filter(
     (kind) => needsAttention(kind) && matches(kind, false),
   );
   const shownConnected = workingKinds.filter((kind) => matches(kind, false));
-  const shownAvailable = listed.filter(
+  const shownAvailable = kinds.filter(
     (kind) => kind.accounts.length === 0 && kind.origin === "rome" && matches(kind, true),
   );
-  const moreKinds = listed.filter(
+  const moreKinds = kinds.filter(
     (kind) => kind.accounts.length === 0 && kind.origin === "composio",
   );
   const shownMore = moreKinds.filter((kind) => matches(kind, true));
@@ -289,7 +285,7 @@ export function ConnectionsSection({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : listed.length === 0 && !composioInstalled ? (
+        ) : kinds.length === 0 && !composioInstalled ? (
           <EmptyState className="rounded-8 border border-dashed border-border bg-surface/50">
             <EmptyStateIcon>
               <Unplug aria-hidden />
