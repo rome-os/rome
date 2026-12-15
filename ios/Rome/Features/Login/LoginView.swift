@@ -306,14 +306,19 @@ private struct ProviderButton: View {
     /// Sign in with Apple sizes its title from its height and ignores the
     /// text size, so the height grows with the text size instead: Apple's
     /// recommended 44 pt holds a 17 pt title, as the app's other buttons
-    /// have. It stops at the app's 54 pt button height, the room the page
-    /// keeps for three buttons above the mascot's caption.
+    /// have. It never goes below 44 pt, the smallest tap target, and stops
+    /// at the app's 54 pt button height, the room the page keeps for three
+    /// buttons above the mascot's caption.
     static func height(for typeSize: DynamicTypeSize) -> CGFloat {
-        ScaledFont.scaled(44, for: min(typeSize, largest))
+        ScaledFont.scaled(44, for: followed(typeSize))
     }
 
-    /// The text size at which the height reaches 54 pt.
-    private static let largest = DynamicTypeSize.xxLarge
+    /// From the default text size (44 pt) to the one that reaches 54 pt.
+    private static let sizes: ClosedRange<DynamicTypeSize> = .large ... .xxLarge
+
+    private static func followed(_ typeSize: DynamicTypeSize) -> DynamicTypeSize {
+        min(max(typeSize, sizes.lowerBound), sizes.upperBound)
+    }
 
     var body: some View {
         Button(action: action) {
@@ -329,7 +334,7 @@ private struct ProviderButton: View {
                 // Sign in with Apple's title at this height.
                 Text(provider.title)
                     .romeFont(17, .medium)
-                    .dynamicTypeSize(...Self.largest)
+                    .dynamicTypeSize(Self.sizes)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -346,7 +351,7 @@ private struct ProviderButton: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: loading)
     }
 
-    private var markSize: CGFloat { ScaledFont.scaled(17, for: min(typeSize, Self.largest)) }
+    private var markSize: CGFloat { ScaledFont.scaled(17, for: Self.followed(typeSize)) }
 
     /// Google's outline for its white button, softer than black.
     private static let stroke = Color(red: 0x74 / 255, green: 0x77 / 255, blue: 0x75 / 255)
