@@ -20,7 +20,6 @@
 import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { z } from "zod";
 import { createGmailActor } from "../gmail/api.js";
-import { KIND_SUGGESTIONS, type KindSuggestions } from "../kind-suggestions.js";
 import { createNotionActor } from "../notion/api.js";
 import { createOutlookActor } from "../outlook/api.js";
 import {
@@ -411,6 +410,7 @@ export function makeOAuthProviderDescriptor(
   setupDeps?: OAuthProviderSetupDeps,
 ): ConnectionDescriptor {
   const scheme = romeCloudOAuth({ provider, refresh: setupDeps?.refresh });
+  const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   if (setupDeps) scheme.setup = makeOAuthProviderSetup(provider, setupDeps);
   return {
     connectionKind: provider,
@@ -423,7 +423,9 @@ export function makeOAuthProviderDescriptor(
     accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
     custody: makeOAuthProviderCustody(provider),
     ...(KIND_EXCLUDES[provider] ? { excludes: KIND_EXCLUDES[provider] } : {}),
-    ...(KIND_SUGGESTIONS as Partial<Record<string, KindSuggestions>>)[provider],
+    // What the provider's own definition declares for once it is connected.
+    ...(definition.suggestion ? { suggestion: definition.suggestion } : {}),
+    ...(definition.intro ? { intro: definition.intro } : {}),
     capabilities: CORE_ONLY_ACTORS[provider]
       ? { actor: { build: CORE_ONLY_ACTORS[provider] } }
       : {},

@@ -25,7 +25,6 @@
 // terminal outcomes reach `fault`. DisconnectReason.loggedOut (device unlinked)
 // → CredentialRejected{ grant: "session" }; any other terminal → Disconnected.
 
-import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import { z } from "zod";
 import type { TalkFeatures } from "../types.js";
 import { WhatsAppAdapter, type WhatsAppAuthProvider } from "../kinds/whatsapp/whatsapp.js";
@@ -301,7 +300,17 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   return {
     connectionKind: "whatsapp",
     label: "WhatsApp",
-    ...KIND_SUGGESTIONS.whatsapp,
+    // What the guardian can say once connected. Every example rests on
+    // something Rome does today (integrations/index.test.ts names it).
+    intro: {
+      examples: [
+        { en: "Who messaged me on WhatsApp today?", "zh-CN": "WhatsApp 里今天谁找过我？" },
+        {
+          en: "Sum up my recent WhatsApp chat with Alex",
+          "zh-CN": "把我和 Alex 最近的 WhatsApp 聊天总结一下",
+        },
+      ],
+    },
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",

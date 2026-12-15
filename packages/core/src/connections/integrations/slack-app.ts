@@ -13,7 +13,6 @@
 // instance's relay mailbox (`kinds/slack-app/slack-app.ts`), and replies and
 // reads go through the Worker (`kinds/slack-app/web-api.ts`).
 
-import { KIND_SUGGESTIONS } from "../kind-suggestions.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { z } from "zod";
 import { createLogger } from "../../logger.js";
@@ -290,7 +289,17 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
     label: "Slack",
-    ...KIND_SUGGESTIONS.slack_app,
+    // What the guardian can say once connected. Every example rests on
+    // something Rome does today (integrations/index.test.ts names it).
+    intro: {
+      examples: [
+        { en: "@Rome or DM it in Slack", "zh-CN": "在 Slack 里 @Rome 或私聊它" },
+        {
+          en: "Add Rome to #channel and have it sum up today's talk",
+          "zh-CN": "把 Rome 拉进 #频道，让它总结今天的讨论",
+        },
+      ],
+    },
     // Phase 1 connects one workspace. Adding another goes through a setup
     // that waits for whichever workspace is approved next.
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
