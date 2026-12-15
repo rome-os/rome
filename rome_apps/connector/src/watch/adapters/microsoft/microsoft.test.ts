@@ -220,6 +220,20 @@ describe("syncMailbox", () => {
     expect(restarted.since).toBe(floor);
   });
 
+  it("never restarts from before the watch began, even in its first hour", async () => {
+    await baseline(
+      { db },
+      { mailboxId: MAILBOX_ID, emailAddress: ME, connectionId: "microsoft-1" },
+    );
+    const { since } = (await cursor())[MAILBOX_ID];
+    handlers[DELTA] = () => page([], { delta: "d1" });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    handlers[DELTA] = () => ({ status: "error", error: "Microsoft Graph returned HTTP 410." });
+    handlers["core:outlook_read /v1.0/me"] = () => read({ id: MAILBOX_ID, mail: ME });
+    await syncMailbox(ctx(), MAILBOX_ID);
+    expect((await cursor())[MAILBOX_ID].since).toBe(since);
+  });
+
   it("starts a new round when Graph refuses the token with another 40X", async () => {
     for (const error of [
       "Microsoft Graph returned HTTP 400 (syncStateNotFound).",

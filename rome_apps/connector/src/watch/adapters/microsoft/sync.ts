@@ -184,7 +184,7 @@ export type SyncOutcome =
   | { kind: "not_watched" }
   /** Outlook is not connected, or needs reconnecting: nothing can be read until it is. */
   | { kind: "no_connection" }
-  /** Graph no longer knows where this Rome stopped; reading starts again from now. */
+  /** Graph no longer knows where this Rome stopped; a new round reads from where it had got to. */
   | { kind: "restarted" };
 
 /**
@@ -216,9 +216,9 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
       throw new Error(`Outlook inbox could not be read: ${result.error ?? result.status}`);
     }
     // Outlook was connected again since the cursor was set: another account's
-    // state token means nothing here, so reading starts again from now.
+    // state token means nothing here, so a new round starts.
     if (reply.connectionId && reply.connectionId !== cursor.connectionId)
-      return restart(ctx, key, cursor, "outlook was connected again; reading from now on");
+      return restart(ctx, key, cursor, "outlook was connected again; starting a new round");
     const receivedAt = new Date();
     for (const item of Array.isArray(reply.data.value) ? reply.data.value : []) {
       const message = (item ?? {}) as Record<string, unknown>;
@@ -293,7 +293,7 @@ async function restart(
   ctx: SyncContext,
   key: string,
   cursor: Cursor,
-  why = "outlook delta token expired; reading from now on",
+  why = "outlook delta token refused; starting a new round",
 ): Promise<SyncOutcome> {
   ctx.log.warn(why, {});
   const reply = replyOf((await ctx.runAction(OUTLOOK_READ_ACTION, { path: "/v1.0/me" })) as Read);
@@ -303,7 +303,7 @@ async function restart(
     return { kind: "not_watched" };
   const now = Date.now();
   // Where reading had got to: the last ended round, or else where the watch began.
-  const from = Date.parse(cursor.floor ?? cursor.since);
+  const from = Math.max(Date.parse(cursor.since), Date.parse(cursor.floor ?? cursor.since));
   await writeCursor(ctx, key, {
     link: null,
     since: new Date(
