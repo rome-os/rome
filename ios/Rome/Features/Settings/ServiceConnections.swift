@@ -72,8 +72,11 @@ final class ServiceConnectionsStore {
         }
     }
 
-    func load() async {
-        failed = false
+    /// Reads the list. `retrying` clears a failure first, so a retry the
+    /// guardian asked for shows the spinner; a read on the timer keeps the
+    /// failure on screen until a read succeeds.
+    func load(retrying: Bool = true) async {
+        if retrying { failed = false }
         do {
             let reply = try await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
             guard reply.ok, let list = reply.body["kinds"]?.array else {
@@ -81,6 +84,7 @@ final class ServiceConnectionsStore {
                 return
             }
             kinds = list.compactMap(ConnectionKind.init(json:))
+            failed = false
         } catch {
             if kinds == nil { failed = true }
         }
@@ -90,8 +94,18 @@ final class ServiceConnectionsStore {
     /// it ends when that page's task is cancelled.
     func keepFresh() async {
         while !Task.isCancelled {
-            await load()
-            await sleep(nextRead())
+            await load(retrying: false)
+            await waitForNextRead()
+        }
+    }
+
+    /// Waits until the next read is due. It looks again every half second,
+    /// so a read made meanwhile, such as a connect's, that finds an account
+    /// being checked brings the next read forward.
+    func waitForNextRead() async {
+        let from = now()
+        while !Task.isCancelled, now() - from < nextRead() {
+            await sleep(Self.checkingInterval)
         }
     }
 

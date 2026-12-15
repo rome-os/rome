@@ -78,7 +78,7 @@ const NOT_CONNECTED: ActionResult = {
 const BROKEN: ActionResult = {
   status: "error",
   error:
-    "github_app_connection_broken: GitHub (by repository) needs reconnecting. Ask the guardian to reconnect it in Settings → Connections.",
+    "github_app_connection_broken: GitHub (by repository) needs reconnecting. Ask the guardian to reconnect GitHub in Settings → Connections.",
 };
 
 /** What a refusal from the gateway means, in words an agent can act on. */
@@ -90,7 +90,7 @@ function refusal(repo: string, status: number, body: Record<string, unknown> | n
       return `github_app_not_installed: Rome's GitHub App is not installed on ${repo}, or this GitHub account can't read it. Ask the guardian to install the app on the repository's owner and pick ${repo}${installUrl ? ` at ${installUrl}` : ""}, then follow again.`;
     }
     case "bad_user_token":
-      return "github_app_connection_broken: GitHub refused this Rome's GitHub token. Ask the guardian to reconnect GitHub (by repository) in Settings → Connections.";
+      return "github_app_connection_broken: GitHub refused this Rome's GitHub token. Ask the guardian to reconnect GitHub in Settings → Connections.";
     case "invalid_token":
       return "github_app_unavailable: Rome Cloud did not accept this Rome. Link it again in Settings.";
     default:

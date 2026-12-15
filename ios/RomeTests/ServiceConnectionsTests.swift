@@ -138,6 +138,46 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.nextRead() == ServiceConnectionsStore.checkingInterval)
     }
 
+    /// A read made while the list waits 30 seconds, such as a connect's,
+    /// that finds an account being checked brings the next read forward.
+    @Test func aCheckFoundMeanwhileBringsTheNextReadForward() async {
+        let backend = FakeBackend()
+        let checking: JSONValue = .object([
+            "id": .string("a-1"), "name": .null, "handle": .null, "status": working, "checking": .bool(true),
+        ])
+        backend.replies["/api/connections"] = [
+            list(kind("github_app", "GitHub", connect: .object(["start": .string("/api/connections/github_app/start")]))),
+            list(kind("github_app", "GitHub", status: working, accounts: [checking])),
+        ]
+        let store = store(backend)
+        let clock = TestClock()
+        store.now = { clock.now }
+        store.sleep = { step in
+            clock.advance(step)
+            // The connect finishes during the first step of the wait.
+            if clock.steps == 1 { await store.load() }
+        }
+        await store.load()
+        #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
+        await store.waitForNextRead()
+        #expect(clock.elapsed == ServiceConnectionsStore.checkingInterval)
+    }
+
+    /// A read on the timer keeps "Could not load" on screen; only a retry
+    /// the guardian asks for clears it first.
+    @Test func aTimedReadKeepsTheFailureShown() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [ConnectReply(ok: false, body: .object([:]))]
+        let store = store(backend)
+        await store.load()
+        #expect(store.failed)
+        await store.load(retrying: false)
+        #expect(store.failed)
+        backend.replies["/api/connections"] = [list(kind("telegram", "Telegram"))]
+        await store.load(retrying: false)
+        #expect(!store.failed)
+    }
+
     /// The other ways to a kind, such as GitHub's OAuth, open as pages of
     /// their own.
     @Test func findsAKindAmongOtherWays() async {
@@ -465,5 +505,18 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .off) == .off)
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .synced(.now)) == .on)
         #expect(ConnectionRowValue.dot(connected: true, live: true, sync: .needsSignIn) == .attention)
+    }
+}
+
+/// A clock the tests move by hand, as the store's waits step it.
+private final class TestClock: @unchecked Sendable {
+    private let start = ContinuousClock.now
+    private(set) var elapsed: Duration = .zero
+    private(set) var steps = 0
+    var now: ContinuousClock.Instant { start + elapsed }
+
+    func advance(_ step: Duration) {
+        elapsed += step
+        steps += 1
     }
 }
