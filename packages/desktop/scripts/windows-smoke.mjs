@@ -1,6 +1,7 @@
 // Opens the development build on a Windows runner against the static mock
 // dashboard (`pnpm build:web:mock`) and saves what it shows: the welcome
-// guide's This PC step, then the dashboard in light and in dark mode. Each
+// guide's This PC step, then the dashboard in light and in dark mode, then with
+// a message unread. Each
 // screen is saved twice, the page alone and the whole screen, since the window
 // buttons the system draws over the title bar are not part of the page.
 //
@@ -134,6 +135,16 @@ try {
   const dark = await overlaySymbol();
   console.log(`theme-color: light ${light}, dark ${dark}`);
   if (!light || !dark || light === dark) throw new Error("theme-color did not follow the theme");
+
+  // The mock dashboard has nothing unread, so the page reports a count the way
+  // a Rome's dashboard does: the taskbar button then carries its dot.
+  await page.evaluate(() =>
+    window.rome.tray.setChats(
+      [{ id: "main", name: "Main chat", main: true, unread: 3, pinnedAt: null, activityAt: null }],
+      3,
+    ),
+  );
+  await save("4-unread");
 } catch (error) {
   failed = true;
   console.error(error);
