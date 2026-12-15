@@ -9,6 +9,7 @@ import type { ApiDeps } from "./deps.js";
 import { isValidAppId } from "../apps/packaging/app-id.js";
 import type { AccountedProviderId, TransientDeltaType } from "../agent/index.js";
 import { pinnedModelOf } from "../webchat/chat-providers.js";
+import { timestampToMillis } from "../lib/timestamp.js";
 
 /** Connections and channels are owned by the ConnectionRegistry. The
  *  daemon always injects `connectionRegistry`; a missing one is a wiring bug,
@@ -158,11 +159,6 @@ export function toWebchatSessionResponse(
         timestampToMillis(session.activityAt) > timestampToMillis(session.lastSeenActivityAt)),
     messageCount,
   };
-}
-
-function timestampToMillis(value: Date | number): number {
-  if (value instanceof Date) return value.getTime();
-  return value > 1_000_000_000_000 ? value : value * 1000;
 }
 
 export function timestampToIso(value: Date | number): string {

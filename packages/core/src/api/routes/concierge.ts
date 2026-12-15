@@ -74,7 +74,7 @@ export function conciergeRoutes(
   // The caller's Concierge chats: the main chat, created on first use, then
   // the topic chats in list order, each with its unread count and whether it
   // is in Older. `status=archived` lists only archived topic chats and `all`
-  // adds them to the rest. 404 without the Concierge service.
+  // lists them after the rest. 404 without the Concierge service.
   app.get("/concierge/chats", async (c) => {
     const owner = enteredOwnerKey(c);
     const concierge = deps.concierge;
@@ -88,25 +88,32 @@ export function conciergeRoutes(
     const rows = await concierge.listChatRows(owner);
     // Counted once: the rows' counts and the total the app icons show.
     const { unread, total: unreadTotal } = await unreadOfChats(rows, deps.webchatRepo);
-    const listed = [
-      ...(status === "archived"
-        ? []
-        : rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0 }))),
-      ...(status === "active"
+    const active = rows.map((row) => ({ ...row, unread: unread.get(row.id) ?? 0, older: false }));
+    // Archived topic chats come after the others, as the service orders
+    // them, and none is in Older.
+    const archived =
+      status === "active"
         ? []
         : (await concierge.listArchivedTopicChatRows(owner)).map((row) => ({
             ...row,
             unread: 0,
+            older: false,
             archived: true as const,
-          }))),
+          }));
+    const listed = [
+      ...(status === "archived"
+        ? []
+        : [
+            ...active.filter((chat) => chat.main),
+            ...orderTopicChats(
+              active.filter((chat) => !chat.main),
+              Date.now(),
+            ),
+          ]),
+      ...archived,
     ];
-    const main = listed.filter((chat) => chat.main);
-    const topics = orderTopicChats(
-      listed.filter((chat) => !chat.main),
-      Date.now(),
-    );
     const chats = await Promise.all(
-      [...main.map((chat) => ({ ...chat, older: false })), ...topics].map(async (chat) => {
+      listed.map(async (chat) => {
         const activity = await concierge.activity?.current(chat.id);
         return {
           id: chat.id,

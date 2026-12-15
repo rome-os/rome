@@ -1,3 +1,5 @@
+import { timestampToMillis } from "../lib/timestamp.js";
+
 // The order lists show topic chats in, and which are in Older
 // (docs/domains/chats.md#topic-chat). Rome decides both, so the dashboard and
 // the iOS app draw the same list.
@@ -26,18 +28,15 @@ export function orderTopicChats<T extends TopicChatPlace>(
   const pin = (chat: T) => (chat.pinnedAt ? chat.pinnedAt.getTime() : Number.NEGATIVE_INFINITY);
   return [...chats]
     .sort((a, b) =>
-      pin(a) !== pin(b) ? pin(b) - pin(a) : millis(b.activityAt) - millis(a.activityAt),
+      pin(a) !== pin(b)
+        ? pin(b) - pin(a)
+        : timestampToMillis(b.activityAt) - timestampToMillis(a.activityAt),
     )
     .map((chat) => ({
       ...chat,
       older:
         chat.pinnedAt === null &&
         chat.unread === 0 &&
-        millis(chat.activityAt) <= now - OLDER_AFTER_MS,
+        timestampToMillis(chat.activityAt) <= now - OLDER_AFTER_MS,
     }));
-}
-
-function millis(value: Date | number): number {
-  if (value instanceof Date) return value.getTime();
-  return value > 1_000_000_000_000 ? value : value * 1000;
 }

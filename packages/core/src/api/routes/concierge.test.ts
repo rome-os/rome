@@ -217,9 +217,17 @@ describe("/concierge/chats", () => {
         },
       ],
       listArchivedTopicChatRows: async () => [
+        // Newer than every active chat, and a week old.
         {
           id: "topic-archived",
           name: "Trip",
+          main: false,
+          activityAt: new Date("2030-01-01T00:00:00.000Z"),
+          pinnedAt: null,
+        },
+        {
+          id: "topic-archived-old",
+          name: "Old trip",
           main: false,
           activityAt: new Date("2020-01-01T00:00:00.000Z"),
           pinnedAt: null,
@@ -294,7 +302,7 @@ describe("/concierge/chats", () => {
     });
   });
 
-  it("lists archived topic chats under status archived or all, and refuses another status", async () => {
+  it("lists archived topic chats after the others under status archived or all, never in Older, and refuses another status", async () => {
     const ids = async (status: string) => {
       const res = await app().request(`/concierge/chats?status=${status}`, guardian);
       const body = (await res.json()) as {
@@ -302,11 +310,15 @@ describe("/concierge/chats", () => {
       };
       return body.chats.map((chat) => [chat.id, chat.archived ?? false, chat.older ?? false]);
     };
-    expect(await ids("archived")).toEqual([["topic-archived", true, true]]);
+    expect(await ids("archived")).toEqual([
+      ["topic-archived", true, false],
+      ["topic-archived-old", true, false],
+    ]);
     expect(await ids("all")).toEqual([
       ["concierge", false, false],
       ["topic-1", false, false],
-      ["topic-archived", true, true],
+      ["topic-archived", true, false],
+      ["topic-archived-old", true, false],
     ]);
     expect((await app().request("/concierge/chats?status=gone", guardian)).status).toBe(400);
   });

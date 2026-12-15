@@ -6748,7 +6748,7 @@ describe("Concierge chats", () => {
     ]);
   });
 
-  it("lists an archived topic chat as not pinned, without the main chat", async () => {
+  it("lists archived topic chats the latest archived first, none pinned, without the main chat", async () => {
     const s = setup({ startEvents: false });
     s.sessions.set(TOPIC_CHAT, {
       ...s.sessions.get(TOPIC_CHAT),
@@ -6756,7 +6756,16 @@ describe("Concierge chats", () => {
       archivedAt: new Date("2029-01-03T00:00:00.000Z"),
       pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
     });
+    s.sessions.set("topic-later", {
+      ...s.sessions.get(TOPIC_CHAT),
+      id: "topic-later",
+      name: "Trips",
+      activityAt: 1861920000,
+      archivedAt: new Date("2029-01-04T00:00:00.000Z"),
+      pinnedAt: null,
+    });
     expect(await s.service.listArchivedTopicChatRows("guardian")).toEqual([
+      { id: "topic-later", name: "Trips", main: false, activityAt: 1861920000, pinnedAt: null },
       { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: null },
     ]);
   });

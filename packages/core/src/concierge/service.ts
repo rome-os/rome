@@ -48,6 +48,7 @@ import {
 } from "../agent/index.js";
 import { v7 as uuidv7 } from "uuid";
 import { createLogger } from "../logger.js";
+import { timestampToMillis } from "../lib/timestamp.js";
 import type { DeviceFolderDevices } from "../webchat/device-folder.js";
 import {
   applyFolderChanges,
@@ -1300,12 +1301,16 @@ export class ConciergeService {
   }
 
   /**
-   * The owner's archived topic chats, as {@link listChatRows} lists the
-   * others. None is listed pinned: its pin shows again once it is unarchived.
+   * The owner's archived topic chats, the latest archived first
+   * (docs/domains/chats.md#topic-chat). None is listed pinned: its pin shows
+   * again once it is unarchived.
    */
   async listArchivedTopicChatRows(owner: ConciergeOwner): Promise<ConciergeChatRow[]> {
+    const archivedAt = (chat: { archivedAt?: Date | number | null }) =>
+      chat.archivedAt ? timestampToMillis(chat.archivedAt) : 0;
     return (await this.deps.webchatRepo.listSessions("archived", owner))
       .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
+      .sort((a, b) => archivedAt(b) - archivedAt(a))
       .map((chat) => ({ ...chatRow(chat, false), pinnedAt: null }));
   }
 
