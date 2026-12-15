@@ -1002,9 +1002,15 @@ struct AppUpgrade: Codable, Hashable, Sendable {
     var targetSource: JSONValue
 }
 
-/// `GET /app-pins`: the apps pinned to the dashboard sidebar, in order.
-struct AppPins: Codable, Sendable {
-    var appIds: [String]
+/// `GET /sidebar`: the dashboard sidebar's pins, in order.
+struct SidebarPins: Codable, Sendable {
+    var pins: [SidebarPin]
+}
+
+/// One sidebar pin: an app, or one of the dashboard's own pages ("builtin").
+struct SidebarPin: Codable, Sendable {
+    var type: String
+    var id: String
 }
 
 struct AppUpgrades: Codable, Sendable {

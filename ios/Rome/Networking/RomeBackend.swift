@@ -804,16 +804,16 @@ final class LiveBackend: RomeBackend {
     }
 
     func appPins() async throws -> [String] {
-        let reply: AppPins = try await client.get("/app-pins")
-        return reply.appIds
+        let sidebar: SidebarPins = try await client.get("/sidebar")
+        return sidebar.pins.filter { $0.type == "app" }.map(\.id)
     }
 
     func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
-        let reply = try await client.exchange(method: pinned ? "PUT" : "DELETE", apiPath: "/api/app-pins/\(escape(id))", json: nil)
-        guard reply.ok, let ids = reply.body["appIds"]?.array else {
+        let reply = try await client.exchange(method: pinned ? "PUT" : "DELETE", apiPath: "/api/sidebar/pins/app/\(escape(id))", json: nil)
+        guard reply.ok, let pins = reply.body["pins"]?.array else {
             throw APIError.server(status: 0, message: reply.body["error"]?.string)
         }
-        return ids.compactMap(\.string)
+        return pins.compactMap { pin in pin["type"]?.string == "app" ? pin["id"]?.string : nil }
     }
 
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
