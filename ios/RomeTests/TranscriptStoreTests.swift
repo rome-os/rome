@@ -751,7 +751,8 @@ final class FakeBackend: RomeBackend {
     }
 
     func appPins() async throws -> [String] {
-        guard pinsOneApp else { throw APIError.notFound }
+        // An older server answers GET /api/sidebar with the dashboard's page.
+        guard pinsOneApp else { throw APIError.decoding }
         return pinnedIds
     }
 

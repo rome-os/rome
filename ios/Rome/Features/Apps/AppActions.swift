@@ -177,13 +177,14 @@ final class AppActionsStore {
         await readUpgrades()
     }
 
-    /// The server's list of pinned apps. An older server has none (a 404),
-    /// and the app reads them from the dashboard's stored pins there.
+    /// The server's list of pinned apps. An older server has none: it answers
+    /// the dashboard's page in place of JSON, or a 404. The app reads the
+    /// dashboard's stored pins there.
     private func readPins() async {
         do {
             pinned = Set(try await backend.appPins())
             pinsOneApp = true
-        } catch APIError.notFound {
+        } catch APIError.decoding, APIError.notFound {
             pinsOneApp = false
             guard let stored = try? await backend.sidebarPins() else { return }
             pinned = Self.pinnedIds(stored)
