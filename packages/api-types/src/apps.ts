@@ -155,6 +155,14 @@ export interface InstalledAppCard {
   suggestedChannelBindings?: SuggestedChannelBinding[];
 }
 
+/**
+ * Answer of `GET /api/app-pins`, and of `PUT` and `DELETE /api/app-pins/:appId`
+ * after the write: the ids of the apps pinned to the dashboard sidebar, in order.
+ */
+export interface AppPinsResponse {
+  appIds: string[];
+}
+
 export interface AppListResponse {
   apps: InstalledAppCard[];
 }

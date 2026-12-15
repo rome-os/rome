@@ -7,6 +7,7 @@ import type {
   AppDetailResponse,
   AppListResponse,
   AppOrigin,
+  AppPinsResponse,
   AppPublishResponse,
   AppReadmeResponse,
   InstalledAppCard,
@@ -27,7 +28,12 @@ import { purgeAppUserData, resolveTablePrefixForPurge } from "../../apps/user-da
 import { appIdToPathSegment, assertValidAppId } from "../../apps/packaging/index.js";
 import { isPublishableSource, publishAppBundle, publishArtifactRoot } from "../../apps/publish.js";
 import { findUpgradeCandidates } from "../../apps/upgrade-detector.js";
-import { isInLauncher } from "../../apps/launcher.js";
+import {
+  SIDEBAR_PINS_SETTING_KEY,
+  isInLauncher,
+  pinnedAppIds,
+  withAppPinned,
+} from "../../apps/launcher.js";
 import { parseSkillFrontmatterResult } from "../../apps/packaging/skill-frontmatter.js";
 import { getProfileAppsDir, getProjectsRoot } from "../../paths.js";
 import {
@@ -854,6 +860,34 @@ export function appsRoutes(deps: ApiDeps): Hono {
       }
     }
   });
+
+  // The apps pinned to the dashboard sidebar, and the write that pins or unpins
+  // one and keeps every other pin. Outside `/apps/:appId/`, whose unreserved
+  // sub-paths belong to the app's own API.
+  app.get("/app-pins", async (c) => {
+    const stored = await deps.settingsRepo.get(SIDEBAR_PINS_SETTING_KEY);
+    const response: AppPinsResponse = { appIds: [...pinnedAppIds(stored)] };
+    return c.json(response);
+  });
+  app.put("/app-pins/:appId", (c) => setAppPinned(c, true));
+  app.delete("/app-pins/:appId", (c) => setAppPinned(c, false));
+
+  function setAppPinned(c: Context, pinned: boolean) {
+    const appId = c.req.param("appId") ?? "";
+    try {
+      assertValidAppId(appId);
+    } catch {
+      return c.json({ error: "Invalid app id" }, 400);
+    }
+    if (pinned && !deps.appCatalog.get(appId)) {
+      return c.json({ error: `App "${appId}" is not installed` }, 404);
+    }
+    const stored = deps.settingsRepo.update(SIDEBAR_PINS_SETTING_KEY, (current) =>
+      withAppPinned(current, appId, pinned),
+    );
+    const response: AppPinsResponse = { appIds: [...pinnedAppIds(stored)] };
+    return c.json(response);
+  }
 
   app.get("/apps/:appId", async (c) => {
     const appId = c.req.param("appId");

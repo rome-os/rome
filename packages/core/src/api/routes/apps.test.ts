@@ -954,3 +954,111 @@ describe("GET /apps/events", () => {
     }
   });
 });
+
+describe("/app-pins", () => {
+  async function pinsApp(testDb: ReturnType<typeof createTestDb>, stored?: unknown[]) {
+    if (stored) {
+      testDb.db
+        .insert(settings)
+        .values({ key: "sidebarPins", value: stored, updatedAt: new Date() })
+        .run();
+    }
+    const deps = {
+      ...(await buildTestDeps(testDb.db)),
+      appCatalog: catalogWith(buildResolvedApp("notes"), buildResolvedApp("tasks")),
+    };
+    const app = new Hono().route("/", appsRoutes(deps));
+    const storedPins = () => deps.settingsRepo.get<unknown[]>("sidebarPins");
+    return { app, storedPins };
+  }
+
+  it("pins an app at the end and keeps every other pin in its place", async () => {
+    const testDb = createTestDb();
+    try {
+      const { app, storedPins } = await pinsApp(testDb, [
+        { type: "builtin", id: "apps" },
+        { type: "app", id: "tasks" },
+        { type: "builtin", id: "activity" },
+      ]);
+
+      const res = await app.request("/app-pins/notes", { method: "PUT" });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ appIds: ["tasks", "notes"] });
+      expect(await storedPins()).toEqual([
+        { type: "builtin", id: "apps" },
+        { type: "app", id: "tasks" },
+        { type: "builtin", id: "activity" },
+        { type: "app", id: "notes" },
+      ]);
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("leaves an app that is already pinned in its place", async () => {
+    const testDb = createTestDb();
+    try {
+      const pins = [
+        { type: "app", id: "notes" },
+        { type: "app", id: "tasks" },
+      ];
+      const { app, storedPins } = await pinsApp(testDb, pins);
+
+      await app.request("/app-pins/notes", { method: "PUT" });
+
+      expect(await storedPins()).toEqual(pins);
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("pins the first app when no pins were ever saved", async () => {
+    const testDb = createTestDb();
+    try {
+      const { app, storedPins } = await pinsApp(testDb);
+      expect(await (await app.request("/app-pins")).json()).toEqual({ appIds: [] });
+
+      await app.request("/app-pins/notes", { method: "PUT" });
+
+      expect(await storedPins()).toEqual([{ type: "app", id: "notes" }]);
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("unpins an app and keeps the rest", async () => {
+    const testDb = createTestDb();
+    try {
+      const { app, storedPins } = await pinsApp(testDb, [
+        { type: "builtin", id: "apps" },
+        { type: "app", id: "notes" },
+        { type: "app", id: "tasks" },
+      ]);
+
+      const res = await app.request("/app-pins/notes", { method: "DELETE" });
+
+      expect(await res.json()).toEqual({ appIds: ["tasks"] });
+      expect(await storedPins()).toEqual([
+        { type: "builtin", id: "apps" },
+        { type: "app", id: "tasks" },
+      ]);
+      expect(await (await app.request("/app-pins")).json()).toEqual({ appIds: ["tasks"] });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("refuses to pin an app that is not installed, and still unpins one", async () => {
+    const testDb = createTestDb();
+    try {
+      const { app, storedPins } = await pinsApp(testDb, [{ type: "app", id: "gone" }]);
+
+      expect((await app.request("/app-pins/missing", { method: "PUT" })).status).toBe(404);
+      expect((await app.request("/app-pins/gone", { method: "DELETE" })).status).toBe(200);
+      expect(await storedPins()).toEqual([]);
+    } finally {
+      testDb.close();
+    }
+  });
+});
