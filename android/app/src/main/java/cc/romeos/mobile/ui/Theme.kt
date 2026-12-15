@@ -1,0 +1,60 @@
+package cc.romeos.mobile.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+
+// Rome's colors (ios/Rome/Design/Theme.swift `Palette`) laid on Material 3's roles.
+private val Light = lightColorScheme(
+    primary = Color(0xFFD86F4C),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFF6DED3),
+    onPrimaryContainer = Color(0xFF5A2410),
+    secondaryContainer = Color(0xFFE8E1D7),
+    onSecondaryContainer = Color(0xFF1A130F),
+    background = Color(0xFFF4F3EF),
+    onBackground = Color(0xFF1A130F),
+    surface = Color(0xFFF4F3EF),
+    onSurface = Color(0xFF1A130F),
+    surfaceVariant = Color(0xFFEBE4DA),
+    onSurfaceVariant = Color(0xFF7A6857),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1ECE5),
+    surfaceContainer = Color(0xFFEFE9E1),
+    surfaceContainerHigh = Color(0xFFEBE4DA),
+    surfaceContainerHighest = Color(0xFFE8E1D7),
+    outline = Color(0xFFA3968A),
+    outlineVariant = Color(0xFFE3DCD1),
+    error = Color(0xFFE0232B),
+)
+
+private val Dark = darkColorScheme(
+    primary = Color(0xFFD86F4C),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF4A2618),
+    onPrimaryContainer = Color(0xFFEE9A7C),
+    secondaryContainer = Color(0xFF2A2523),
+    onSecondaryContainer = Color(0xFFF4F3EF),
+    background = Color(0xFF0B0907),
+    onBackground = Color(0xFFF4F3EF),
+    surface = Color(0xFF0B0907),
+    onSurface = Color(0xFFF4F3EF),
+    surfaceVariant = Color(0xFF1C1916),
+    onSurfaceVariant = Color(0xFFB0A294),
+    surfaceContainerLowest = Color(0xFF050404),
+    surfaceContainerLow = Color(0xFF120F0D),
+    surfaceContainer = Color(0xFF191513),
+    surfaceContainerHigh = Color(0xFF1C1916),
+    surfaceContainerHighest = Color(0xFF272320),
+    outline = Color(0xFF80756B),
+    outlineVariant = Color(0xFF2A2523),
+    error = Color(0xFFFF6056),
+)
+
+@Composable
+fun RomeTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+}

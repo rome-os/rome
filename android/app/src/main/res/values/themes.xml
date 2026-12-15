@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose draws every screen; this theme only paints the window before it does. -->
+    <style name="Theme.Rome" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+    </style>
+    <color name="page">#F4F3EF</color>
+</resources>
