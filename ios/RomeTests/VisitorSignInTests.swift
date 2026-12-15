@@ -131,7 +131,67 @@ final class MemoryStore: SecretStore, @unchecked Sendable {
         let again = try await auth(store).session(for: Self.visitorInstance, forceRefresh: true)
         #expect(again.cookie == "rome_visitor")
         #expect(RouteProtocol.seen.contains { $0.url!.path() == "/api/auth/visitor/native/start" })
-        #expect(!RouteProtocol.seen.contains { $0.url!.path().contains("/api/auth/cloud/native") })
+        // The only owner route it touches is the start, asking as a visitor.
+        let cloudCalls = RouteProtocol.seen.filter { $0.url!.path().contains("/api/auth/cloud/native") }
+        #expect(cloudCalls.map { $0.url!.path() } == ["/api/auth/cloud/native/start"])
+        #expect(cloudCalls.allSatisfy { (try? JSONDecoder().decode(JSONValue.self, from: $0.httpBody ?? Data()))?["role"]?.string == "visitor" })
+    }
+
+    private func memberRoutes(start: RouteProtocol.Reply? = nil, complete: RouteProtocol.Reply? = nil) {
+        RouteProtocol.reset()
+        RouteProtocol.routes = [
+            "/api/auth/cloud/native/start": [start ?? .init(status: 200, body: #"{"authorization_request":{"response_type":"code","client_id":"rome-instance","redirect_uri":"https://team.romeos.cc/api/auth/cloud/callback","scope":"openid rome:any_account","state":"s-1","code_challenge":"c","code_challenge_method":"S256","nonce":"n"},"origin":"https://team.romeos.cc","expires_at":"x"}"#)],
+            "/v1/instances/i-team/authorizations": [.init(status: 200, body: #"{"code":"code-1","state":"s-1","iss":"https://romeos.cc"}"#)],
+            "/api/auth/cloud/native/complete": [complete ?? .init(status: 200, body: #"{"cookie_name":"rome_visitor","session_token":"member-token","expires_at":"\#(Self.future)","origin":"https://team.romeos.cc","role":"visitor"}"#)],
+        ]
+    }
+
+    /// A Rome that takes the request for any account: the member's code comes
+    /// from the authorizations Rome Cloud gives the owner too.
+    @Test func aMemberSignsInThroughTheAnyAccountRequest() async throws {
+        memberRoutes()
+        let store = MemoryStore()
+        let session = try await auth(store).session(for: Self.visitorInstance)
+        #expect(session.token == "member-token")
+        #expect(session.cookie == "rome_visitor")
+        #expect(RouteProtocol.seen.map { $0.url!.path() } == [
+            "/api/auth/cloud/native/start",
+            "/v1/instances/i-team/authorizations",
+            "/api/auth/cloud/native/complete",
+        ])
+        let started = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[0].httpBody ?? Data())
+        #expect(started == .object(["role": .string("visitor")]))
+        let relayed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[1].httpBody ?? Data())
+        #expect(relayed["authorization_request"]?["scope"]?.string == "openid rome:any_account")
+        let completed = try JSONDecoder().decode(JSONValue.self, from: RouteProtocol.seen[2].httpBody ?? Data())
+        #expect(completed == .object(["code": .string("code-1"), "state": .string("s-1"), "iss": .string("https://romeos.cc")]))
+        #expect(store.items["instance.visitorSession.https://team.romeos.cc"] != nil)
+        #expect(store.items["instance.session.https://team.romeos.cc"] == nil)
+    }
+
+    /// A Rome from before that request answers with the owner's request, or
+    /// refuses: the member signs in through the visitor sign-in.
+    @Test func anOlderRomeUsesTheVisitorSignIn() async throws {
+        for start in [
+            RouteProtocol.Reply(status: 200, body: #"{"authorization_request":{"client_id":"rome-instance","scope":"openid","state":"s-9"},"origin":"https://team.romeos.cc"}"#),
+            RouteProtocol.Reply(status: 404, body: #"{"error":"cloud_auth_disabled"}"#),
+        ] {
+            visitorRoutes()
+            RouteProtocol.routes["/api/auth/cloud/native/start"] = [start]
+            let session = try await auth().session(for: Self.visitorInstance)
+            #expect(session.token == "visitor-token")
+            #expect(!RouteProtocol.seen.contains { $0.url!.path() == "/v1/instances/i-team/authorizations" })
+        }
+    }
+
+    /// Off the allow-list, at the start or at the end: the phone is told it lost access.
+    @Test func aMemberOffTheAllowListLosesAccess() async {
+        memberRoutes(start: .init(status: 404, body: #"{"error":"dashboard_not_cloud_email_restricted"}"#))
+        await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
+        memberRoutes(complete: .init(status: 403, body: #"{"error":"not_allowed"}"#))
+        await #expect(throws: AuthError.accessRevoked) { try await auth().session(for: Self.visitorInstance) }
+        memberRoutes(complete: .init(status: 200, body: #"{"cookie_name":"rome_session","session_token":"t","expires_at":"\#(Self.future)","origin":"https://team.romeos.cc","role":"owner"}"#))
+        await #expect(throws: AuthError.invalidResponse) { try await auth().session(for: Self.visitorInstance) }
     }
 
     /// Instances read role and owner as optional; an older Rome Cloud's are the owner's.

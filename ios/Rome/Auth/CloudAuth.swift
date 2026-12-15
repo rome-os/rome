@@ -494,11 +494,93 @@ final class CloudAuth {
         return status == 401 ? .sessionRejected : .network
     }
 
-    /// A visitor's session, as the instance's dashboard sign-in for an
-    /// allow-listed account runs on the phone: the instance asks for a
-    /// sign-in, Rome Cloud issues the code for this account, and the instance
-    /// redeems it, checking its own allow-list, for a `rome_visitor` session.
+    /// A member's session. The instance asks Rome Cloud for a code that may
+    /// name any account, Rome Cloud issues it for this account, and the
+    /// instance redeems it, checking its own allow-list, for a `rome_visitor`
+    /// session. A Rome from before that request answers with something else,
+    /// and the member signs in through the older visitor sign-in instead.
     private func createVisitorSession(for instance: CloudInstance, at instanceOrigin: URL, account stamped: Int, retry: Bool) async throws -> InstanceSession {
+        var start = URLRequest(url: instanceOrigin.appending(path: "api/auth/cloud/native/start"))
+        start.httpMethod = "POST"
+        start.setValue("application/json", forHTTPHeaderField: "Accept")
+        start.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        start.httpBody = try JSONEncoder().encode(JSONValue.object(["role": .string("visitor")]))
+        let (startData, startStatus) = try await perform(start)
+        try check(stamped)
+        let startBody = try? JSONDecoder().decode(JSONValue.self, from: startData)
+        if startStatus == 404, startBody?["error"]?.string == "dashboard_not_cloud_email_restricted" {
+            throw AuthError.accessRevoked
+        }
+        guard (200..<300).contains(startStatus),
+              let authorizationRequest = startBody?["authorization_request"],
+              authorizationRequest["scope"]?.string?.split(separator: " ").contains("rome:any_account") == true
+        else { return try await createLegacyVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: retry) }
+        guard authorizationRequest["client_id"]?.string == "rome-instance",
+              let state = authorizationRequest["state"]?.string,
+              startBody?["origin"]?.string == instance.origin
+        else { throw AuthError.invalidResponse }
+
+        let (authorizationData, authorizationStatus) = try await cloudExchange(
+            "v1/instances/\(instance.id)/authorizations",
+            method: "POST",
+            body: .object(["authorization_request": authorizationRequest]),
+            account: stamped
+        )
+        try Self.checkVisitorAuthorization(status: authorizationStatus)
+        guard let authorization = try? JSONDecoder().decode(JSONValue.self, from: authorizationData),
+              let code = authorization["code"]?.string,
+              authorization["state"]?.string == state,
+              let issuer = authorization["iss"]?.string
+        else { throw AuthError.invalidResponse }
+
+        var complete = URLRequest(url: instanceOrigin.appending(path: "api/auth/cloud/native/complete"))
+        complete.httpMethod = "POST"
+        complete.setValue("application/json", forHTTPHeaderField: "Accept")
+        complete.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        complete.httpBody = try JSONEncoder().encode(JSONValue.object([
+            "code": .string(code), "state": .string(state), "iss": .string(issuer),
+        ]))
+        let (sessionData, sessionStatus) = try await perform(complete)
+        try check(stamped)
+        // A stale attempt (the instance restarted between the calls): once more.
+        if sessionStatus == 400, retry { return try await createVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: false) }
+        return try keepVisitorSession(status: sessionStatus, body: sessionData, for: instance, account: stamped)
+    }
+
+    /// How Rome Cloud's answer to a member's code request ends the sign-in.
+    nonisolated static func checkVisitorAuthorization(status: Int) throws {
+        switch status {
+        case 200..<300: return
+        // Rome Cloud no longer has the instance for this account.
+        case 404: throw AuthError.accessRevoked
+        case 409: throw AuthError.instanceNotReady
+        default: throw AuthError.sessionRejected
+        }
+    }
+
+    /// Reads the instance's `rome_visitor` session and keeps it.
+    private func keepVisitorSession(status: Int, body: Data, for instance: CloudInstance, account stamped: Int) throws -> InstanceSession {
+        switch status {
+        case 200..<300: break
+        case 403, 404: throw AuthError.accessRevoked
+        default: throw AuthError.sessionRejected
+        }
+        guard let body = try? JSONDecoder().decode(JSONValue.self, from: body),
+              body["cookie_name"]?.string == InstanceSession.visitorCookie,
+              body["role"]?.string == "visitor",
+              let token = body["session_token"]?.string,
+              let expiresAt = body["expires_at"]?.string,
+              body["origin"]?.string == instance.origin
+        else { throw AuthError.invalidResponse }
+        let session = InstanceSession(token: token, expiresAt: expiresAt, origin: instance.origin, cookieName: InstanceSession.visitorCookie)
+        guard session.isFresh else { throw AuthError.invalidResponse }
+        try keep(session, for: Key.visitorSession(instance.origin), account: stamped)
+        return session
+    }
+
+    /// A member's session through the visitor sign-in, for a Rome from
+    /// before the request that may name any account.
+    private func createLegacyVisitorSession(for instance: CloudInstance, at instanceOrigin: URL, account stamped: Int, retry: Bool) async throws -> InstanceSession {
         var start = URLRequest(url: instanceOrigin.appending(path: "api/auth/visitor/native/start"))
         start.httpMethod = "POST"
         start.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -520,13 +602,7 @@ final class CloudAuth {
             body: .object(["authorization_request": authorizationRequest]),
             account: stamped
         )
-        switch authorizationStatus {
-        case 200..<300: break
-        // Rome Cloud no longer has the instance for this account.
-        case 404: throw AuthError.accessRevoked
-        case 409: throw AuthError.instanceNotReady
-        default: throw AuthError.sessionRejected
-        }
+        try Self.checkVisitorAuthorization(status: authorizationStatus)
         guard let authorization = try? JSONDecoder().decode(JSONValue.self, from: authorizationData),
               let code = authorization["code"]?.string,
               authorization["state"]?.string == state
@@ -540,23 +616,8 @@ final class CloudAuth {
         let (sessionData, sessionStatus) = try await perform(complete)
         try check(stamped)
         // A stale attempt (the instance restarted between the calls): once more.
-        if sessionStatus == 400, retry { return try await createVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: false) }
-        switch sessionStatus {
-        case 200..<300: break
-        case 403, 404: throw AuthError.accessRevoked
-        default: throw AuthError.sessionRejected
-        }
-        guard let body = try? JSONDecoder().decode(JSONValue.self, from: sessionData),
-              body["cookie_name"]?.string == InstanceSession.visitorCookie,
-              body["role"]?.string == "visitor",
-              let token = body["session_token"]?.string,
-              let expiresAt = body["expires_at"]?.string,
-              body["origin"]?.string == instance.origin
-        else { throw AuthError.invalidResponse }
-        let session = InstanceSession(token: token, expiresAt: expiresAt, origin: instance.origin, cookieName: InstanceSession.visitorCookie)
-        guard session.isFresh else { throw AuthError.invalidResponse }
-        try keep(session, for: Key.visitorSession(instance.origin), account: stamped)
-        return session
+        if sessionStatus == 400, retry { return try await createLegacyVisitorSession(for: instance, at: instanceOrigin, account: stamped, retry: false) }
+        return try keepVisitorSession(status: sessionStatus, body: sessionData, for: instance, account: stamped)
     }
 
     // MARK: Devices
