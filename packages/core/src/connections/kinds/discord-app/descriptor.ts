@@ -138,6 +138,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
   scheme.setup = makeDiscordAppSetup(deps);
   return {
     connectionKind: DISCORD_APP_KIND,
+    needsRomeCloud: true,
     label: "Discord",
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>

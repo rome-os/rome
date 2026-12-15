@@ -370,6 +370,34 @@ describe("GET /connections", () => {
     expect(connections[0].severalAccounts).toBe(false);
   });
 
+  it("says a kind Rome Cloud connects cannot be connected on a Rome not linked to it", async () => {
+    const prev = process.env.PANTHEON_BASE_ORIGIN;
+    const prevDomain = process.env.PANTHEON_DOMAIN;
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...makeBotAll().descriptor, needsRomeCloud: true });
+    const app = makeApp(registry);
+    const kindOf = async () => {
+      const { kinds } = await (await app.request("/connections")).json();
+      return kinds.find((k: { kind: string }) => k.kind === "fake-discord");
+    };
+    try {
+      delete process.env.PANTHEON_BASE_ORIGIN;
+      delete process.env.PANTHEON_DOMAIN;
+      expect((await kindOf()).connect).toEqual({
+        unavailable: "This Rome is not connected to Rome Cloud, which connects this service.",
+      });
+      process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
+      expect((await kindOf()).connect).toEqual({
+        start: "/api/connections/fake-discord/start",
+      });
+    } finally {
+      if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
+      else process.env.PANTHEON_BASE_ORIGIN = prev;
+      if (prevDomain === undefined) delete process.env.PANTHEON_DOMAIN;
+      else process.env.PANTHEON_DOMAIN = prevDomain;
+    }
+  });
+
   it("offers OAuth placeholders only for host-enabled providers", async () => {
     const prev = process.env.SHOW_GOOGLE_OAUTH;
     delete process.env.SHOW_GOOGLE_OAUTH;

@@ -531,6 +531,10 @@ export interface ConnectionDescriptor {
    *  a connection already made keeps working until it is disconnected.
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
+  /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
+   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
+   *  and the list says why. */
+  needsRomeCloud?: boolean;
   /** True when the guardian can add another account of this connection kind, each
    *  with its own Connection and channel. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature

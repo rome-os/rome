@@ -293,6 +293,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
   scheme.setup = makeSlackAppSetup(deps);
   return {
     connectionKind: SLACK_APP_KIND,
+    needsRomeCloud: true,
     label: "Slack",
     // Phase 1 connects one workspace. Adding another goes through a setup
     // that waits for whichever workspace is approved next.

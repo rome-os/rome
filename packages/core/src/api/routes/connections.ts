@@ -19,7 +19,10 @@ import {
   isEnabledOAuthProvider,
   isOAuthProvider,
 } from "../../connections/oauth/oauth-providers.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
@@ -178,7 +181,13 @@ interface GrantDetailView {
   tokenExpiresAt: string | null;
 }
 
-function connectHint(connectionKind: string, state: ConnectionState | null): ConnectHint | null {
+function connectHint(
+  descriptor: ConnectionDescriptor | null,
+  connectionKind: string,
+  state: ConnectionState | null,
+): ConnectHint | null {
+  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so.
   const link = createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state === "broken" });
@@ -259,7 +268,11 @@ function buildConnectionView(
       registry.getDescriptor(conn.connectionKind),
       grants,
     ),
-    connect: connectHint(conn.connectionKind, conn.state()),
+    connect: connectHint(
+      registry.getDescriptor(conn.connectionKind) ?? null,
+      conn.connectionKind,
+      conn.state(),
+    ),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
     platform: account?.platform ?? null,
@@ -351,7 +364,7 @@ function placeholderView(
       descriptor,
       grants,
     ),
-    connect: connectHint(connectionKind, null),
+    connect: connectHint(descriptor, connectionKind, null),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
     platform: null,
