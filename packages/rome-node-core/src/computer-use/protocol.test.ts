@@ -10,13 +10,14 @@ import {
   parseResponse,
   type RequestParams,
   requestParams,
+  sessionParams,
   type Results,
 } from "./protocol.js";
 
 const binding = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const instance = "7C9E6679-7425-40DE-944B-E07FC1F90AE7";
 const mac = Buffer.alloc(32, 0xff).toString("base64");
-const window: Results["bind"]["window"] = {
+const window: Results["get"]["window"] = {
   window: 7,
   appName: "Notes",
   bundleName: "Notes",
@@ -38,12 +39,12 @@ const params: RequestParams = {
     locale: "ja-JP",
     includeAccess: true,
     promptCode: true,
-    sessionApi: 6,
+    sessionApi: 7,
   },
   access_status: { afterRevision: 1 },
   recheck_access: undefined,
   windows: { application: "Notes" },
-  bind: { window: 7 },
+  bind: { bundleId: window.bundleId, windows: [7] },
   unbind: { binding },
   get: { binding, window: 7, element: 1, screenshot: false },
   act: { binding, window: 7, steps: [{ type: "click", element: 1 }] },
@@ -57,7 +58,7 @@ const state = {
   truncated: false,
 };
 const results = {
-  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 6 },
+  hello: { instance, helperPid: 123, locale: "ja", sessionApi: 7 },
   access_status: { revision: 2, status: "authorized" },
   recheck_access: {
     revision: 1,
@@ -65,7 +66,11 @@ const results = {
     missing: ["screen_recording"],
   },
   windows: { windows: [window] },
-  bind: state,
+  bind: {
+    binding,
+    bundleId: window.bundleId,
+    windows: [{ window: 7, title: "", tree: state.tree, truncated: false }],
+  },
   unbind: { binding, released: true },
   get: {
     ...state,
@@ -90,7 +95,12 @@ const invalidParams = {
   access_status: [{}, { afterRevision: 0 }],
   recheck_access: [{}, null],
   windows: [{ application: 1 }, { other: "Notes" }],
-  bind: [{ window: 0 }, { window: 2 ** 32 }, { window: 1.5 }],
+  bind: [
+    { window: 7 },
+    { bundleId: "" },
+    { bundleId: "a b" },
+    ...[[0], [2 ** 32], [1.5], [7, 7]].map((windows) => ({ bundleId: window.bundleId, windows })),
+  ],
   unbind: [{ binding: "wrong" }],
   get: [
     { binding },
@@ -139,7 +149,7 @@ const invalidResults = {
   bind: [
     { binding, window },
     { ...results.bind, binding: "not-uuid" },
-    { ...results.bind, window: 7 },
+    { ...results.bind, windows: [{ window: 7, title: "", tree: 1 }] },
   ],
   unbind: [{ binding, released: false }],
   get: [
@@ -436,4 +446,22 @@ it("reads focused window metadata and a shared integer index space across the wi
       "get",
     ),
   ).toThrow("invalid_frame");
+});
+
+it("maps a single action to one native step and rejects mixed addressing", () => {
+  const target = { windowId: 7, action: "perform", name: "AXShowMenu", element: 2 };
+  expect(sessionParams("act", target)).toEqual({
+    window: 7,
+    steps: [{ type: "perform", action: "AXShowMenu", element: 2 }],
+  });
+  for (const args of [
+    { ...target, steps: [] },
+    { ...target, type: "click" },
+    { ...target, window: 7 },
+    { ...target, binding },
+    { windowId: 7, action: "click", element: 1, steps: [] },
+    { session: "s1", window: 7, steps: [{ type: "click", element: 1 }] },
+  ]) {
+    expect(() => sessionParams("act", args)).toThrow("invalid_request");
+  }
 });

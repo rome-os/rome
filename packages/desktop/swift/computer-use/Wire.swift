@@ -59,7 +59,14 @@ struct Request: Decodable {
         var fields: Set<String>
         switch method {
         case "windows": fields = ["application"]
-        case "bind": fields = ["window"]
+        case "bind":
+            fields = ["bundleId", "instanceId", "windows"]
+            guard let bundle = params?.bundleId, !bundle.isEmpty, bundle.utf8.count <= 256,
+                  !bundle.utf8.contains(0), bundle.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { throw Failure("invalid_request") }
+            if let instance = params?.instanceId, instance.isEmpty || instance.utf8.count > 64 { throw Failure("invalid_request") }
+            if let windows = params?.windows, windows.count > 64 || windows.contains(0) || Set(windows).count != windows.count {
+                throw Failure("invalid_request")
+            }
         case "unbind": fields = ["binding"]
         case "get", "act":
             fields = ["binding", "window", "element", "screenshot"]
@@ -97,6 +104,9 @@ struct Request: Decodable {
     struct Parameters: Decodable {
         let afterRevision: Int?
         let application: String?
+        let bundleId: String?
+        let instanceId: String?
+        let windows: [CGWindowID]?
         let window: UInt32?
         let binding: String?
         let screenshot: Bool?
@@ -142,7 +152,7 @@ struct Hello {
         let options: Options
         do { options = try JSONDecoder().decode(Envelope.self, from: data).params }
         catch { throw Failure("invalid_request") }
-        guard options.sessionApi == 6 else { throw Failure("unsupported_version") }
+        guard options.sessionApi == 7 else { throw Failure("unsupported_version") }
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false

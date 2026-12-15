@@ -412,7 +412,9 @@ final class SelfTest {
         try expect(!Windows.menuTargets("A", focused: nil), "unknown focus must block Save")
         let binding = UUID().uuidString
         for (method, params) in [
-            ("bind", ["window": 1] as [String: Any]),
+            ("bind", ["bundleId": "org.example.app"] as [String: Any]),
+            ("bind", ["bundleId": "org.example.app", "windows": [1, 2]]),
+            ("bind", ["bundleId": "org.example.app", "windows": [] as [Int]]),
             ("get", ["binding": binding, "window": 2]),
             ("act", ["binding": binding, "window": 1, "screenshot": true,
                      "steps": [["type": "key_press", "key": "cmd+s"]]])
@@ -421,7 +423,10 @@ final class SelfTest {
             try Wire.request(data).validateWindowFields()
         }
         for (method, params) in [
-            ("bind", ["window": 1, "scope": "app"] as [String: Any]),
+            ("bind", ["window": 1] as [String: Any]),
+            ("bind", ["bundleId": "org.example.app", "windows": [1, 1]]),
+            ("bind", ["bundleId": "org.example.app", "windows": [0]]),
+            ("bind", ["bundleId": ""]),
             ("get", ["binding": binding]),
             ("act", ["binding": binding, "steps": [["type": "key_press", "key": "cmd+s"]]]),
             ("act", ["binding": binding, "window": 1, "observe": true,
@@ -1256,7 +1261,7 @@ final class SelfTest {
             return try require(decode(frame).0["result"] as? [String: Any], method)
         }
         func bind(_ window: Int) throws -> String {
-            try require(request("bind", ["window": window], owner: "host-\(window % 5)")["binding"] as? String, "binding")
+            try require(request("bind", ["bundleId": "test.\(window)", "windows": [window]], owner: "host-\(window % 5)")["binding"] as? String, "binding")
         }
         let first = try bind(1)
         for window in 2...32 { _ = try bind(window) }
@@ -3450,7 +3455,7 @@ final class SelfTest {
         }
 
         func hello(_ fd: Int32, _ options: [String: Any], method: String = "hello") throws -> [String: Any] {
-            let reply = try rpc(fd, method, options.merging(["sessionApi": 6]) { _, required in required })
+            let reply = try rpc(fd, method, options.merging(["sessionApi": 7]) { _, required in required })
             if let result = reply["result"] as? [String: Any] {
                 try expect(result["helperPid"] as? pid_t == getpid() && result["instance"] is String &&
                            result["helperProof"] == nil, "hello needs no launch secret")
@@ -3721,7 +3726,7 @@ final class SelfTest {
             switch request.method {
             case "bind":
                 lastBindBudget = request.budgetMs
-                let window = try params?.window ?? { throw Failure("invalid_request") }()
+                let window = try params?.windows?.first ?? { throw Failure("invalid_request") }()
                 guard bindings.bound(window, stillMatches: { _ in true }) == nil else { throw Failure("app_in_use") }
                 // A host can leave while its bind runs, after its last check.
                 if bindDelay > 0 { usleep(bindDelay) }
@@ -3817,12 +3822,12 @@ final class SelfTest {
             try rpc("act", ["binding": session, "window": window, "steps": press])["ok"] as? Bool == true
         }
 
-        try expect(rpc("hello", ["sessionApi": 6, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
+        try expect(rpc("hello", ["sessionApi": 7, "promptCode": true, "includeAccess": true])["ok"] as? Bool == true,
                    "the app's connection says hello")
         let windows = try require(fake, "fake windows")
-        let first = try binding(rpc("bind", ["window": 1]))
-        let second = try binding(rpc("bind", ["window": 2]))
-        try expect(try code(rpc("bind", ["window": 1])) == "app_in_use", "a duplicate bind is refused")
+        let first = try binding(rpc("bind", ["bundleId": "test.1", "windows": [1]]))
+        let second = try binding(rpc("bind", ["bundleId": "test.2", "windows": [2]]))
+        try expect(try code(rpc("bind", ["bundleId": "test.1", "windows": [1]])) == "app_in_use", "a duplicate bind is refused")
         try expect(try act(first) && act(second, window: 2), "each session acts on its window")
 
         let inputsBeforePrompt = windows.inputCount
@@ -3907,7 +3912,7 @@ final class SelfTest {
             foreignAdmission.terminate()
             _ = foreign.done.wait(timeout: .now() + .seconds(3))
         }
-        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 6]]))
+        try? sendBytes(foreign.client, Wire.frame(["v": 1, "id": "hello", "method": "hello", "params": ["sessionApi": 7]]))
         var event = pollfd(fd: foreign.client, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
         try expect(poll(&event, 1, 2_000) > 0 && recv(foreign.client, &byte, 1, 0) <= 0, "a foreign uid gets no reply")
@@ -3965,7 +3970,7 @@ final class SelfTest {
             try expect((reply["error"] as? [String: String])?["code"] == "invalid_request", "the first request must be hello")
             try closed("a connection that skips hello closes")
         } else {
-            let reply = try rpc("hello", params: ["sessionApi": 6])
+            let reply = try rpc("hello", params: ["sessionApi": 7])
             let result = try require(reply["result"] as? [String: Any], "hello result")
             try expect(result["helperPid"] as? Int32 == pid && result["build"] == nil && result["helperProof"] == nil,
                        "hello needs no secret and reports the helper process")

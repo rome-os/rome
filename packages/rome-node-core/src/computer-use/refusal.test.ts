@@ -23,7 +23,7 @@ it.each([
   ["computer_use_helper_missing", "unavailable", "update the Rome app"],
   ["computer_use_unsupported_platform", "unavailable", "Choose a Mac"],
   ["action_rejected", "unavailable", "computer.get"],
-  ["action_outcome_unknown", "unavailable", "Observe"],
+  ["action_outcome_unknown", "unavailable", "computer.get"],
   ["window_focus_unavailable", "unavailable", "click or set_value"],
   ["screenshot_requires_binary", "unavailable", "--output FILE"],
   ["invalid_request", "unavailable", "arguments"],

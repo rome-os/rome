@@ -650,13 +650,20 @@ final class Windows: @unchecked Sendable {
         let app: NSRunningApplication
     }
 
+    private final class WindowElements {
+        let root: AXUIElement
+        init(_ root: AXUIElement) { self.root = root }
+
+        var refs: [Int: AXUIElement] = [:]
+        var listed: [Int: [String]] = [:]
+        var expires: TimeInterval = 0
+    }
+
     private struct Context {
         let match: Match
         var filter: SCContentFilter
         let numbers: ElementNumbers
-        var refs: [Int: AXUIElement] = [:]
-        var listed: [Int: [String]] = [:]
-        var expires: TimeInterval = 0
+        let elements: WindowElements
     }
 
     private typealias Binding = WindowBindings<Context>.Binding
@@ -667,6 +674,7 @@ final class Windows: @unchecked Sendable {
         let owner: String?
         let numbers = ElementNumbers()
         var selected: String?
+        var elements: [CGWindowID: WindowElements] = [:]
         var exit: DispatchSourceProcess?
 
         init(_ identity: ProcessIdentity, owner: String?) {
@@ -723,8 +731,8 @@ final class Windows: @unchecked Sendable {
         switch request.method {
         case "windows": result = try list(application: args?.application, owner: request.owner)
         case "bind":
-            guard let id = args?.window, id != 0 else { throw Failure("invalid_request") }
-            result = try bind(id, owner: request.owner)
+            guard let bundle = args?.bundleId else { throw Failure("invalid_request") }
+            result = try bind(bundle, instance: args?.instanceId, windows: args?.windows, owner: request.owner)
         case "unbind", "get", "act":
             guard let args, let id = args.binding else { throw Failure("invalid_request") }
             guard let app = apps[id], app.owner == request.owner else { throw Failure("binding_not_found") }
@@ -900,6 +908,7 @@ final class Windows: @unchecked Sendable {
         let deadline = min(requestDeadline, ProcessInfo.processInfo.systemUptime + seconds)
         var windows: [[String: Any]] = []
         var seen = Set<pid_t>()
+        var ambiguous: [String: Bool] = [:]
         for row in rows where row.visible && seen.insert(row.pid).inserted {
             if let instance, instance.pid != row.pid { continue }
             try live()
@@ -932,6 +941,9 @@ final class Windows: @unchecked Sendable {
                     continue
                 }
                 var item = metadata(match)
+                guard let bundle = match.app.bundleIdentifier else { continue }
+                if ambiguous[bundle] == nil { ambiguous[bundle] = Self.runningInstances(bundle).count > 1 }
+                if ambiguous[bundle] == true { item["instanceId"] = Self.instanceId(match.identity) }
                 if let (id, app) = apps.first(where: { $0.value.identity == match.identity }) {
                     item["ownership"] = app.owner == owner ? "mine" : "other"
                     if app.owner == owner { item["binding"] = id }
@@ -943,27 +955,64 @@ final class Windows: @unchecked Sendable {
         return windows
     }
 
-    private func bind(_ id: CGWindowID, owner: String?) throws -> [String: Any] {
+    private static func runningInstances(_ bundle: String) -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter {
+            !$0.isTerminated && $0.activationPolicy == .regular && $0.bundleIdentifier == bundle
+        }
+    }
+
+    private static func instanceId(_ identity: ProcessIdentity) -> String {
+        "\(identity.generation.uniqueID)-\(identity.generation.idVersion)"
+    }
+
+    private func bind(_ bundle: String, instance: String?, windows requested: [CGWindowID]?, owner: String?) throws -> [String: Any] {
         try live()
-        let match = try resolve(id)
-        guard !apps.values.contains(where: { $0.identity == match.identity }) else { throw Failure("app_in_use") }
+        guard !BlockedApps.blocked(bundleID: bundle) else { throw Failure("app_blocked") }
+        try requireRecording()
+        let running = Self.runningInstances(bundle)
+        guard instance != nil || running.count <= 1 else { throw Failure("ambiguous_app") }
+        let identities = running.compactMap { app -> ProcessIdentity? in
+            guard let identity = try? ProcessIdentity.read(app.processIdentifier), identity.uid == getuid(),
+                  !app.isTerminated, let path = app.executableURL?.path, canonicalPath(path) == identity.executable
+            else { return nil }
+            return identity
+        }
+        guard let identity = identities.first(where: { instance == nil || Self.instanceId($0) == instance })
+        else { throw Failure("app_unavailable") }
+        guard !apps.values.contains(where: { $0.identity == identity }) else { throw Failure("app_in_use") }
         guard bindingCount < 32 else { throw Failure("busy") }
-        let session = AppSession(match.identity, owner: owner)
+        let session = AppSession(identity, owner: owner)
+        var windows = try inventory(session)
+        let ids = windows.compactMap { $0["window"] as? CGWindowID }
+        guard !ids.isEmpty, ids.count == windows.count else { throw Failure("window_unavailable") }
+        let selected = Set(requested ?? ids)
+        guard selected.isSubset(of: ids) else { throw Failure("window_unavailable") }
         let key = UUID().uuidString
-        let monitor = DispatchSource.makeProcessSource(identifier: match.identity.pid, eventMask: .exit, queue: worker)
+        let monitor = DispatchSource.makeProcessSource(identifier: identity.pid, eventMask: .exit, queue: worker)
         monitor.setEventHandler { [weak self] in self?.release(binding: key, owner: owner) }
         monitor.resume()
         session.exit = monitor
-        let target = try start(match, owner: owner, numbers: session.numbers)
         do {
-            var (state, _) = try get(target, element: nil, screenshot: false)
-            state["windows"] = try inventory(session)
-            state["binding"] = key
-            session.selected = target
+            // A bind shares a single frame and deadline across the requested trees.
+            let budget = (Wire.metadataLimit - 72 * 1024) / max(1, selected.count)
+            for (index, window) in ids.enumerated() where selected.contains(window) {
+                try checkDeadline()
+                let target = try select(window, in: session)
+                let (state, _) = try get(target, element: nil, screenshot: false, treeLimit: budget)
+                windows[index]["tree"] = state["tree"]
+                windows[index]["truncated"] = state["truncated"]
+            }
+            try live()
+            try identity.verify()
+            var result: [String: Any] = ["binding": key, "bundleId": bundle, "windows": windows]
+            if running.count > 1 || instance != nil { result["instanceId"] = Self.instanceId(identity) }
+            guard try JSONSerialization.data(withJSONObject: result).count < Wire.metadataLimit - 4096 else {
+                throw Failure("capture_limit")
+            }
             apps[key] = session
-            return state
+            return result
         } catch {
-            bindings.remove(target)
+            if let target = session.selected { bindings.remove(target) }
             throw error
         }
     }
@@ -975,7 +1024,12 @@ final class Windows: @unchecked Sendable {
         guard match.identity == session.identity else { throw Failure("window_unavailable") }
         if let old = session.selected { bindings.remove(old) }
         session.selected = nil
-        let id = try start(match, owner: session.owner, numbers: session.numbers)
+        let now = ProcessInfo.processInfo.systemUptime
+        session.elements = session.elements.filter { $0.value.expires > now }
+        let saved = session.elements[window]
+        let elements = saved.flatMap { CFEqual($0.root, match.root) ? $0 : nil } ?? WindowElements(match.root)
+        let id = try start(match, owner: session.owner, numbers: session.numbers, elements: elements)
+        session.elements[window] = elements
         session.selected = id
         return id
     }
@@ -1006,9 +1060,9 @@ final class Windows: @unchecked Sendable {
         return match
     }
 
-    private func start(_ match: Match, owner: String?, numbers: ElementNumbers) throws -> String {
+    private func start(_ match: Match, owner: String?, numbers: ElementNumbers, elements: WindowElements) throws -> String {
         let filter = try captureFilter(for: match, check: live)
-        let binding = try bindings.bind(window: match.row.id, context: Context(match: match, filter: filter, numbers: numbers), owner: owner,
+        let binding = try bindings.bind(window: match.row.id, context: Context(match: match, filter: filter, numbers: numbers, elements: elements), owner: owner,
                                         makeCapture: { try ScreenControlCapture(filter: filter, onEnd: $0) },
                                         onEnd: captureEnded, check: { [self] in try checkCaptureAccess(match) })
         do {
@@ -1192,9 +1246,9 @@ final class Windows: @unchecked Sendable {
         return minimum.doubleValue...maximum.doubleValue
     }
 
-    private func get(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
+    private func get(_ id: String, element: Int?, screenshot: Bool, treeLimit: Int = Wire.metadataLimit - 72 * 1024) throws -> ([String: Any], Wire.Image?) {
         let binding = try resume(id)
-        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
+        return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot, treeLimit: treeLimit) }
     }
 
     private func getCurrent(_ id: String, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
@@ -1202,25 +1256,22 @@ final class Windows: @unchecked Sendable {
         return try validate(binding) { try readObservation(binding, element: element, screenshot: screenshot) }
     }
 
-    private func readObservation(_ binding: Binding, element: Int?, screenshot: Bool) throws -> ([String: Any], Wire.Image?) {
-        var value = binding
+    private func readObservation(_ value: Binding, element: Int?, screenshot: Bool, treeLimit: Int = Wire.metadataLimit - 72 * 1024) throws -> ([String: Any], Wire.Image?) {
         let match = try checkedMatch(value)
         let now = ProcessInfo.processInfo.systemUptime
         let scope = try whileCurrent { surfaces(match, until: requestDeadline) }
         try checkDeadline()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
-        let previous = value.context.expires > now ? value.context.refs : [:]
+        let previous = value.context.elements.expires > now ? value.context.elements.refs : [:]
         let root = try element.map { ref in
             try whileCurrent {
-                try observedElement(ref, in: previous, expires: value.context.expires, at: now, belongs: scope.contains)
+                try observedElement(ref, in: previous, expires: value.context.elements.expires, at: now, belongs: scope.contains)
             }
         } ?? match.root
         var refs: [Int: AXUIElement] = [:], listed: [Int: [String]] = [:]
         var lines: [String] = [], popupRoots = scope.popups
         var sectionLimit = 96, sectionDeadline = deadline
         var readingPopups = false
-        // Each reply carries window metadata and up to 64 short titles.
-        let treeLimit = Wire.metadataLimit - 72 * 1024
         var byteCount = 0, truncated = false
 
         func readNode(_ node: AXUIElement, depth: Int) throws -> [AXUIElement] {
@@ -1289,10 +1340,9 @@ final class Windows: @unchecked Sendable {
         }
         let image = screenshot ? try capture(value) : nil
         _ = try checkedMatch(value)
-        value.context.refs = refs
-        value.context.listed = listed
-        value.context.expires = ProcessInfo.processInfo.systemUptime + 15
-        bindings.update(value)
+        value.context.elements.refs = refs
+        value.context.elements.listed = listed
+        value.context.elements.expires = ProcessInfo.processInfo.systemUptime + 15
         return (["window": metadata(match), "tree": lines.joined(separator: "\n"), "truncated": truncated], image)
     }
 
@@ -1312,15 +1362,15 @@ final class Windows: @unchecked Sendable {
     private func act(_ id: String, element ref: Int, action: String, input: Request.Value?, native: Bool) throws -> [String: Any] {
         let value = try bindings.current(id)
         let match = try revalidate(value)
-        let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
+        let node = try observedElement(ref, in: value.context.elements.refs, expires: value.context.elements.expires,
                                        at: ProcessInfo.processInfo.systemUptime) { actionable($0, in: match) }
         guard let role = text(node, kAXRoleAttribute) else { throw Failure("element_unavailable") }
-        let listed = value.context.listed[ref] ?? []
+        let listed = value.context.elements.listed[ref] ?? []
         let menuPick = role == kAXMenuItemRole && !listed.contains(kAXPressAction) && listed.contains(kAXPickAction)
         let axAction = native ? action : (menuPick ? kAXPickAction : kAXPressAction)
         func available() -> Bool {
             if !native && action == "set_value" { return canSetValue(node, role: role) }
-            return Self.permits(axAction, listed: value.context.listed[ref] ?? [], current: nativeActions(node))
+            return Self.permits(axAction, listed: value.context.elements.listed[ref] ?? [], current: nativeActions(node))
         }
         guard available() else { throw Failure("action_unavailable") }
 
@@ -1343,13 +1393,13 @@ final class Windows: @unchecked Sendable {
         let elementBounds = boundsOfElement(node)
         return try Self.dispatchAccessibilityAction(action, binding: id, window: match.row,
                                                     pointer: bindings.pointer, elementBounds: elementBounds,
-                                                    approachUntil: value.context.expires - 0.1, role: role, scrollPage: { direction in
+                                                    approachUntil: value.context.elements.expires - 0.1, role: role, scrollPage: { direction in
             let (point, viewport) = try scrollViewport(id, target: .element(ref), direction: direction)
             let wheel = try WindowInput(scrollAt: point, direction: direction, viewport: viewport)
             return try self.input(id, wheel, element: ref, pageAction: (axAction, direction))
         }, live: live, revalidate: {
             let latest = try revalidate(value)
-            guard value.context.expires > ProcessInfo.processInfo.systemUptime,
+            guard value.context.elements.expires > ProcessInfo.processInfo.systemUptime,
                   actionable(node, in: latest), available(),
                   text(node, kAXRoleAttribute) == role else { throw Failure("element_unavailable") }
             try access.check()
@@ -1550,7 +1600,7 @@ final class Windows: @unchecked Sendable {
                     throw Failure("element_unavailable")
                 }
                 let scope = surfaces(match, near: hit)
-                let node = try observedElement(element, in: value.context.refs, expires: value.context.expires,
+                let node = try observedElement(element, in: value.context.elements.refs, expires: value.context.elements.expires,
                                                at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
                 guard boundsOfElement(node)?.contains(point) == true else { throw Failure("element_unavailable") }
                 guard let surface = scope.scrollSurface(hit: hit, target: node),
@@ -1558,7 +1608,7 @@ final class Windows: @unchecked Sendable {
                 else { throw Failure("window_occluded") }
                 if let pageAction {
                     guard let hit, text(node, kAXRoleAttribute) == kAXScrollAreaRole,
-                          Self.permits(pageAction.name, listed: value.context.listed[element] ?? [], current: nativeActions(node)),
+                          Self.permits(pageAction.name, listed: value.context.elements.listed[element] ?? [], current: nativeActions(node)),
                           try scope.scrollPath(hit).first(where: { try isScrollArea($0, direction: pageAction.direction) }) == node
                     else { throw Failure("action_unavailable") }
                 }
@@ -1610,7 +1660,7 @@ final class Windows: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(app, Self.hitTestTimeout)
         let (anchor, size) = try WindowSurfaces<AXUIElement>.scrollTarget(target, windowFrame: window, element: { ref in
             let scope = surfaces(match)
-            let node = try observedElement(ref, in: value.context.refs, expires: value.context.expires,
+            let node = try observedElement(ref, in: value.context.elements.refs, expires: value.context.elements.expires,
                                            at: ProcessInfo.processInfo.systemUptime, belongs: scope.contains)
             return (scope, node)
         }, hitAt: { anchor in

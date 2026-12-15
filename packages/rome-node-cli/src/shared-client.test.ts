@@ -214,7 +214,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
       error: { code: "needs_system_permission", message: "needs_system_permission", details },
     };
     const f = await fixture(false, (action) => {
-      if (action === "computer.windows") return windows;
+      if (action === "computer.getApps") return windows;
       if (action === "computer.bind") return refusal;
       if (action === "computer.get")
         return {
@@ -223,7 +223,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
           error: { code: "unsupported_version", message: "legacy" },
         };
     });
-    const listed = await f.cli("device", "run", "target", "computer.windows");
+    const listed = await f.cli("device", "run", "target", "computer.getApps");
     expect(listed.code).toBe(0);
     expect(JSON.parse(listed.stdout)).toEqual(windows);
     const bound = await f.cli(
@@ -432,8 +432,8 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     ok: true,
     result: {
       name: "Mac",
-      actions: ["system.info", "exec", "computer.windows", "computer.bind"],
-      usage: { "computer.windows": "{application?}", "computer.bind": "{window}" },
+      actions: ["system.info", "exec", "computer.getApps", "computer.bind"],
+      usage: { "computer.getApps": "{application?}", "computer.bind": "{window}" },
       capabilities: [{ id: "computer_use", state: "on" }],
       transferVersion: 1,
     },
@@ -441,7 +441,7 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
   const deviceInfo = (action: string) => (action === "system.info" ? info : undefined);
   const describeAndRun = `
     console.log(JSON.stringify(await client.describe('target')));
-    console.log(JSON.stringify(await client.run('target', 'computer.windows')));
+    console.log(JSON.stringify(await client.run('target', 'computer.getApps')));
   `;
   const lines = (stdout: string) =>
     stdout
@@ -455,8 +455,8 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     expect(api.code, api.stderr).toBe(0);
     const [described, run] = lines(api.stdout);
     expect(described).toEqual(info);
-    expect(run).toMatchObject({ ok: true, result: { action: "computer.windows" } });
-    expect(f.actions()).toEqual(["system.info", "computer.windows"]);
+    expect(run).toMatchObject({ ok: true, result: { action: "computer.getApps" } });
+    expect(f.actions()).toEqual(["system.info", "computer.getApps"]);
   }, 30000);
 
   it("returns unknown_outcome without replay when Gateway drops the response", async () => {

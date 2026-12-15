@@ -42,6 +42,16 @@ const observation = {
   tree,
   truncated: false,
 };
+function bindParams(id: number) {
+  return { bundleId: "com.apple.Notes", windows: [id] };
+}
+function initial(window: number, nativeBinding = binding) {
+  return {
+    binding: nativeBinding,
+    bundleId: "com.apple.Notes",
+    windows: [{ window, title: "Notes", tree, truncated: false }],
+  };
+}
 const action = { binding, window: 1, steps: [{ type: "click" as const, element: 1 }] };
 const access = { status: "authorized", revision: 1 } as const;
 const tempRoot = process.platform === "darwin" ? "/private/tmp" : "/tmp";
@@ -51,7 +61,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-type HandshakeMode = "normal" | "v5" | "legacy" | "stall" | "drop";
+type HandshakeMode = "normal" | "v6" | "legacy" | "stall" | "drop";
 type LaunchOptions = Parameters<typeof ComputerUseBridge.launch>[0];
 
 /** A private run folder like the one the helper keeps for its socket. */
@@ -102,7 +112,7 @@ function mockHelper(
             reply(request, {
               ...(options.handshake === "legacy"
                 ? {}
-                : { sessionApi: options.handshake === "v5" ? 5 : 6 }),
+                : { sessionApi: options.handshake === "v6" ? 6 : 7 }),
               instance,
               helperPid: process.pid,
               locale: "en",
@@ -189,34 +199,26 @@ async function hostsOnSharedWorker() {
     launch: async () => bridge,
   });
   async function run(method: string, args: JsonObject) {
-    const slot = host.prepare(`computer.${method}`, instance, args)!;
+    const slot = host.prepare(
+      method === "windows" ? "computer.getApps" : `computer.${method}`,
+      instance,
+      args,
+    )!;
     try {
       return (await slot.run()).response;
     } finally {
       slot.release();
     }
   }
-  const window = {
-    window: 1,
-    appName: "Notes",
-    bundleName: "Notes",
-    bundleId: "com.apple.Notes",
-    title: "Notes",
-    bounds: [0, 0, 10, 10],
-  };
   async function bind(id: number, nativeBinding: string) {
     const nextBind = helper.next("bind");
-    const bound = run("bind", { window: id });
-    helper.reply(await nextBind, {
-      ...observation,
-      binding: nativeBinding,
-      window: { ...window, window: id },
-    });
+    const bound = run("bind", bindParams(id));
+    helper.reply(await nextBind, initial(id, nativeBinding));
     const response = await bound;
     if (!response.ok) throw new Error(response.error.code);
     return (response.result as { session: string }).session;
   }
-  return { helper, first, host, run, window, bind };
+  return { helper, first, host, run, bind };
 }
 
 describe("Computer Use Unix socket bridge", () => {
@@ -226,7 +228,7 @@ describe("Computer Use Unix socket bridge", () => {
     expect(helper.connect).toHaveBeenCalledTimes(1);
     expect(helper.received[0]).toMatchObject({
       method: "hello",
-      params: { sessionApi: 6, promptCode: true },
+      params: { sessionApi: 7, promptCode: true },
     });
     expect(helper.received[0].params).not.toHaveProperty("nonce");
     expect(helper.received[0].params).not.toHaveProperty("proof");
@@ -271,7 +273,7 @@ describe("Computer Use Unix socket bridge", () => {
 
   it.each([
     "legacy",
-    "v5",
+    "v6",
   ] as const)("refuses a %s helper before using a window", async (handshake) => {
     const helper = mockHelper({ handshake });
     await expect(helper.start()).rejects.toMatchObject({ code: "unsupported_version" });
@@ -316,7 +318,7 @@ describe("Computer Use Unix socket bridge", () => {
     const next = helper.next(method);
     const read =
       method === "bind"
-        ? bridge.bind(2)
+        ? bridge.bind(bindParams(2))
         : method === "get"
           ? bridge.get(binding, { window: 2 })
           : bridge.act({ ...action, window: 2 });
@@ -328,7 +330,9 @@ describe("Computer Use Unix socket bridge", () => {
       await next,
       method === "act"
         ? { ...observation, dispatched: true, completedSteps: 1, settled: true }
-        : observation,
+        : method === "bind"
+          ? initial(1)
+          : observation,
     );
     await failed;
   });
@@ -359,7 +363,7 @@ describe("Computer Use Unix socket bridge", () => {
     const nextWindows = helper.next("windows");
     const nextBind = helper.next("bind");
     const windows = bridge.windows("Notes");
-    const bind = bridge.bind(12);
+    const bind = bridge.bind(bindParams(12));
     const [windowsRequest, bindRequest] = await Promise.all([nextWindows, nextBind]);
     expect(windowsRequest.params).toEqual({ application: "Notes" });
     const window = {
@@ -370,8 +374,8 @@ describe("Computer Use Unix socket bridge", () => {
       title: "Notes",
       bounds: [-2, 0, 10, 10],
     };
-    helper.reply(bindRequest, { ...observation, binding, window });
-    expect(await bind).toEqual({ ...observation, binding, window });
+    helper.reply(bindRequest, initial(12));
+    expect(await bind).toEqual(initial(12));
     helper.reply(windowsRequest, { windows: [window] });
     expect(await windows).toEqual({ windows: [window] });
 
@@ -607,16 +611,12 @@ describe("Computer Use Unix socket bridge", () => {
     "unbind",
     "windows",
   ])("refuses a late %s behind another host's act and keeps its session", async (method) => {
-    const { helper, first, host, run, window, bind } = await hostsOnSharedWorker();
+    const { helper, first, host, run, bind } = await hostsOnSharedWorker();
     try {
       const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
       const nextPeerBind = helper.next("bind");
-      const peer = first.bind(4);
-      helper.reply(await nextPeerBind, {
-        ...observation,
-        binding: peerBinding,
-        window: { ...window, window: 4 },
-      });
+      const peer = first.bind(bindParams(4));
+      helper.reply(await nextPeerBind, initial(4, peerBinding));
       await peer;
       const session = await bind(1, binding);
       const witnessBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
@@ -630,11 +630,11 @@ describe("Computer Use Unix socket bridge", () => {
       const queued = run(
         method,
         method === "bind"
-          ? { window: 2 }
+          ? bindParams(2)
           : method === "windows"
             ? {}
             : method === "get"
-              ? { session, window: 1 }
+              ? { session, windowId: 1 }
               : { session },
       );
       const frame = await next;
@@ -663,7 +663,7 @@ describe("Computer Use Unix socket bridge", () => {
         await rs.advanceTimersByTimeAsync(3_200);
         const results: Record<string, JsonObject> = {
           get: observation,
-          bind: { ...observation, binding, window: { ...window, window: 2 } },
+          bind: initial(2),
           unbind: { binding, released: true },
           windows: { windows: [] },
         };
@@ -671,9 +671,12 @@ describe("Computer Use Unix socket bridge", () => {
       }
       expect(await queued).toMatchObject({ error: { kind: "unavailable", code: "queue_timeout" } });
       const nextRead = helper.next("get");
-      const read = run("get", { window: 1, session: witness });
+      const read = run("get", { windowId: 1, session: witness });
       helper.reply(await nextRead, { ...observation, binding: witnessBinding });
-      expect(await read).toMatchObject({ ok: true, result: { session: witness, tree } });
+      expect(await read).toMatchObject({
+        ok: true,
+        result: { session: witness, windows: [{ axTree: [tree] }] },
+      });
     } finally {
       host.disconnect();
       rs.useRealTimers();
@@ -681,18 +684,14 @@ describe("Computer Use Unix socket bridge", () => {
   });
 
   it("releases an idle window when another host finishes a 45-second act", async () => {
-    const { helper, first, host, run, bind, window } = await hostsOnSharedWorker();
+    const { helper, first, host, run, bind } = await hostsOnSharedWorker();
     const siblingBinding = "CC208264-56F9-4DB5-ADA6-C767DD4D8DF5";
     const peerBinding = "1D1BF5FC-A1B7-4C90-B807-0E378F7F3471";
     rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const nextPeerBind = helper.next("bind");
-      const peer = first.bind(3);
-      helper.reply(await nextPeerBind, {
-        ...observation,
-        binding: peerBinding,
-        window: { ...window, window: 3 },
-      });
+      const peer = first.bind(bindParams(3));
+      helper.reply(await nextPeerBind, initial(3, peerBinding));
       await peer;
       const expired = await bind(1, binding);
       await rs.advanceTimersByTimeAsync(179_999);
@@ -739,15 +738,18 @@ describe("Computer Use Unix socket bridge", () => {
       }
       expect(timeouts).toEqual([]);
       expect([...waiting.keys()].map(({ params }) => params)).toEqual([{ binding }]);
-      expect(await run("get", { window: 1, session: expired })).toMatchObject({
+      expect(await run("get", { windowId: 1, session: expired })).toMatchObject({
         error: { code: "session_expired" },
       });
       const nextRead = helper.next("get");
-      const read = run("get", { window: 1, session: sibling });
+      const read = run("get", { windowId: 1, session: sibling });
       const frame = await nextRead;
       expect(frame.params).toMatchObject({ binding: siblingBinding });
       helper.reply(frame, { ...observation, binding: siblingBinding });
-      expect(await read).toMatchObject({ ok: true, result: { session: sibling, tree } });
+      expect(await read).toMatchObject({
+        ok: true,
+        result: { session: sibling, windows: [{ axTree: [tree] }] },
+      });
       expect(helper.received.filter(({ method }) => method === "unbind")).toHaveLength(1);
       const peerRead = helper.next("get");
       const peerObservation = first.get(peerBinding, { window: 1 });
@@ -828,19 +830,8 @@ describe("Computer Use Unix socket bridge", () => {
     });
     try {
       const nextBind = helper.next("bind");
-      const bind = connector.run("mac", "computer.bind", { window: 1 });
-      helper.reply(await nextBind, {
-        ...observation,
-        binding,
-        window: {
-          window: 1,
-          appName: "Notes",
-          bundleName: "Notes",
-          bundleId: "com.apple.Notes",
-          title: "Notes",
-          bounds: [0, 0, 10, 10],
-        },
-      });
+      const bind = connector.run("mac", "computer.bind", bindParams(1));
+      helper.reply(await nextBind, initial(1));
       const bound = await bind;
       if (!bound.ok) throw new Error(bound.error.code);
       const { session } = bound.result as { session: string };
@@ -852,7 +843,7 @@ describe("Computer Use Unix socket bridge", () => {
       const next = helper.next("act");
       const reply = rs.fn();
       void connector
-        .run("mac", "computer.act", { session, window: 1, steps: action.steps })
+        .run("mac", "computer.act", { session, windowId: 1, steps: action.steps })
         .then(reply);
       const waiting = await next;
       await rs.advanceTimersByTimeAsync(40_000);
@@ -913,32 +904,21 @@ describe("Computer Use Unix socket bridge", () => {
     }
     try {
       const nextBind = helper.next("bind");
-      const bound = run("computer.bind", { window: 1 });
-      helper.reply(await nextBind, {
-        ...observation,
-        binding,
-        window: {
-          window: 1,
-          appName: "Notes",
-          bundleName: "Notes",
-          bundleId: "com.apple.Notes",
-          title: "Notes",
-          bounds: [0, 0, 10, 10],
-        },
-      });
+      const bound = run("computer.bind", bindParams(1));
+      helper.reply(await nextBind, initial(1));
       const session = ((await bound) as { result: { session: string } }).result.session;
       rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const nextAct = helper.next("act");
-      const act = run("computer.act", { session, window: 1, steps: action.steps });
+      const act = run("computer.act", { session, windowId: 1, steps: action.steps });
       await nextAct;
       // A round trip drains the execution notice before the test advances the host's clock.
       const status = helper.next("access_status");
       const snapshot = bridge!.accessStatus();
       helper.reply(await status, access);
       await snapshot;
-      const queued = run("computer.windows", {});
+      const queued = run("computer.getApps", {});
       await rs.advanceTimersByTimeAsync(3_000);
-      const observe = run("computer.get", { window: 1, session });
+      const observe = run("computer.get", { windowId: 1, session });
       await rs.advanceTimersByTimeAsync(42_000);
       expect(await queued).toMatchObject({ error: { code: "request_timeout" } });
       expect(helper.received.some(({ method }) => method === "windows")).toBe(false);
@@ -954,7 +934,7 @@ describe("Computer Use Unix socket bridge", () => {
       expect(await observe).toMatchObject({ error: { kind: "stale", code: "session_expired" } });
       // Only this host's connection closes. The shared helper ends its sessions, not itself.
       await helper.closed();
-      expect(await run("computer.get", { window: 1, session })).toMatchObject({
+      expect(await run("computer.get", { windowId: 1, session })).toMatchObject({
         error: { kind: "stale" },
       });
       expect(
@@ -1028,28 +1008,17 @@ describe("Computer Use Unix socket bridge", () => {
       }
     }
     const nextBind = helper.next("bind");
-    const bound = run("computer.bind", { window: 1 });
-    helper.reply(await nextBind, {
-      ...observation,
-      binding,
-      window: {
-        window: 1,
-        appName: "Notes",
-        bundleName: "Notes",
-        bundleId: "com.apple.Notes",
-        title: "Notes",
-        bounds: [0, 0, 10, 10],
-      },
-    });
+    const bound = run("computer.bind", bindParams(1));
+    helper.reply(await nextBind, initial(1));
     const session = ((await bound) as { result: { session: string } }).result.session;
     const next = helper.next(method);
     const running =
       method === "act"
-        ? run("computer.act", { session, window: 1, steps: action.steps })
-        : run("computer.get", { window: 1, session, screenshot: true }, new Uint8Array());
+        ? run("computer.act", { session, windowId: 1, steps: action.steps })
+        : run("computer.get", { windowId: 1, session, screenshot: true }, new Uint8Array());
     helper.end(end((await next).id));
     expect(await running).toMatchObject({ ok: false, error: { kind, code, details: { code } } });
-    expect(await run("computer.get", { window: 1, session })).toMatchObject({
+    expect(await run("computer.get", { windowId: 1, session })).toMatchObject({
       error: { kind: "stale" },
     });
   });

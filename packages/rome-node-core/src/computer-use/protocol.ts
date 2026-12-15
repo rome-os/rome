@@ -33,6 +33,8 @@ const wireErrorCodes = [
   "window_already_bound",
   "window_in_use",
   "app_in_use",
+  "app_unavailable",
+  "ambiguous_app",
   "window_coordinate_out_of_bounds",
   "window_focus_unavailable",
   "window_occluded",
@@ -113,7 +115,7 @@ export type Step =
       | Point
       | { element: number }
     ));
-export const SESSION_API = 6;
+export const SESSION_API = 7;
 export type GetParams = { binding: string; window: number; element?: number; screenshot?: boolean };
 export type ActParams = GetParams & { steps: Step[] };
 
@@ -163,13 +165,13 @@ export interface RequestParams {
   access_status: { afterRevision: number } | undefined;
   recheck_access: undefined;
   windows: { application?: string } | undefined;
-  bind: { window: number };
+  bind: { bundleId: string; instanceId?: string; windows?: number[] };
   unbind: { binding: string };
   get: GetParams;
   act: ActParams;
 }
 
-type AppWindow = Pick<WindowRecord, "window" | "title" | "focused">;
+export type AppWindow = Pick<WindowRecord, "window" | "title" | "focused">;
 interface AppState {
   binding: string;
   window: WindowRecord;
@@ -184,9 +186,18 @@ export interface Results {
   recheck_access: HelperAccess;
   windows: {
     appBindings?: string[];
-    windows: (WindowRecord & { ownership?: "free" | "mine" | "other"; binding?: string })[];
+    windows: (WindowRecord & {
+      instanceId?: string;
+      ownership?: "free" | "mine" | "other";
+      binding?: string;
+    })[];
   };
-  bind: AppState;
+  bind: {
+    binding: string;
+    bundleId: string;
+    instanceId?: string;
+    windows: (AppWindow & { tree?: string; truncated?: boolean })[];
+  };
   unbind: { binding: string; released: true };
   get: AppState & { screenshot?: ScreenshotDescriptor };
   act: AppState & {
@@ -426,14 +437,20 @@ function isHelperAccess(result: unknown): result is HelperAccess {
   );
 }
 
-function isAppWindows(windows: unknown): boolean {
+function isBundle(value: unknown): value is string {
+  return isNonemptyString(value) && !/[\s\0]/u.test(value) && Buffer.byteLength(value) <= 256;
+}
+
+function isAppWindows(windows: unknown, initial = false): boolean {
   return (
     Array.isArray(windows) &&
     windows.length <= 64 &&
     windows.every(
       (w) =>
         isObject(w) &&
-        hasOnlyKeys(w, "window", "title", "focused") &&
+        hasOnlyKeys(w, "window", "title", "focused", ...(initial ? ["tree", "truncated"] : [])) &&
+        ((w.tree === undefined && w.truncated === undefined) ||
+          (isTree(w.tree) && typeof w.truncated === "boolean")) &&
         isWindowId(w.window) &&
         isString(w.title) &&
         (w.focused === undefined || w.focused === true),
@@ -469,12 +486,18 @@ const resultValidators: Record<Method, (result: JsonObject) => boolean> = {
       (w) =>
         isWindow(w) &&
         isObject(w) &&
+        (w.instanceId === undefined || isId(w.instanceId)) &&
         (w.ownership === "mine"
           ? isUuid(w.binding)
           : (w.ownership === undefined || w.ownership === "free" || w.ownership === "other") &&
             w.binding === undefined),
     ),
-  bind: isState,
+  bind: (result) =>
+    hasOnlyKeys(result, "binding", "bundleId", "instanceId", "windows") &&
+    isUuid(result.binding) &&
+    isBundle(result.bundleId) &&
+    (result.instanceId === undefined || isId(result.instanceId)) &&
+    isAppWindows(result.windows, true),
   unbind: ({ binding, released }) => isUuid(binding) && released === true,
   get: isState,
   act: (result) =>
@@ -491,13 +514,35 @@ const windowShapes: Record<WindowMethod, (params: unknown) => boolean> = {
   act: (params) => isTarget(params, true),
 };
 
-export function sessionParams<M extends WindowMethod>(method: M, input: unknown): RequestParams[M] {
-  if (!isObject(input) || !isId(input.session) || Object.hasOwn(input, "binding"))
+type DeviceParams<M extends WindowMethod> = Omit<RequestParams[M], "binding"> & {
+  session?: string;
+};
+
+export function sessionParams<M extends WindowMethod>(method: M, input: unknown): DeviceParams<M> {
+  if (!isObject(input) || (input.session !== undefined && !isId(input.session)))
     throw new ComputerUseError("invalid_request");
-  const { session, ...fields } = input;
-  const params = { ...fields, binding: session };
+  const { session, windowId, ...fields } = input;
+  if (method === "unbind") {
+    if (!isId(session) || !hasOnlyKeys(input, "session"))
+      throw new ComputerUseError("invalid_request");
+    return { session } as DeviceParams<M>;
+  }
+  if (!isWindowId(windowId) || Object.hasOwn(fields, "binding") || Object.hasOwn(fields, "window"))
+    throw new ComputerUseError("invalid_request");
+  let params: JsonObject = { ...fields, window: windowId };
+  if (method === "act" && Object.hasOwn(fields, "action")) {
+    const { action, screenshot, ...args } = fields;
+    if (Object.hasOwn(args, "type")) throw new ComputerUseError("invalid_request");
+    const step =
+      action === "perform"
+        ? { type: action, action: args.name, element: args.element }
+        : { type: action, ...args };
+    if (action === "perform" && !hasOnlyKeys(args, "name", "element"))
+      throw new ComputerUseError("invalid_request");
+    params = { window: windowId, steps: [step], ...(screenshot !== undefined && { screenshot }) };
+  }
   if (!windowShapes[method](params)) throw new ComputerUseError("invalid_request");
-  return params as RequestParams[M];
+  return { ...params, session } as DeviceParams<M>;
 }
 
 const paramsValidators: Record<Method, (params: unknown) => boolean> = {
@@ -519,7 +564,16 @@ const paramsValidators: Record<Method, (params: unknown) => boolean> = {
     (isObject(params) &&
       hasOnlyKeys(params, "application") &&
       (params.application === undefined || isString(params.application))),
-  bind: (params) => isObject(params) && hasOnlyKeys(params, "window") && isWindowId(params.window),
+  bind: (params) =>
+    isObject(params) &&
+    hasOnlyKeys(params, "bundleId", "instanceId", "windows") &&
+    isBundle(params.bundleId) &&
+    (params.instanceId === undefined || isId(params.instanceId)) &&
+    (params.windows === undefined ||
+      (Array.isArray(params.windows) &&
+        params.windows.length <= 64 &&
+        params.windows.every(isWindowId) &&
+        new Set(params.windows).size === params.windows.length)),
   unbind: (p) => isObject(p) && isUuid(p.binding) && windowShapes.unbind(p),
   get: (p) => isObject(p) && isUuid(p.binding) && windowShapes.get(p),
   act: (p) => isObject(p) && isUuid(p.binding) && windowShapes.act(p),

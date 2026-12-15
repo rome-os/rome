@@ -1178,32 +1178,34 @@ browser profiles separately.
 
 1. Run `rome-node device` to find the Mac.
 2. Run `rome-node device describe <id>` to check its Window Control capability. The reply's `usage` gives each `computer.*` action's arguments, and the capability's `guide` gives the workflow and how to handle refusals.
-3. On a Mac with `sessionApi: 6`, run `computer.windows` to find a window by app and title. Pass only its ID to `computer.bind`. The Mac identifies the running app and returns the chosen window's tree in the bind reply.
-4. Use the returned session ID and name the target window on each read and act. Use element numbers from the latest tree. Read again when you switch windows or the numbers expire after 15 seconds.
+3. On a Mac with `sessionApi: 7`, call `computer.bind` with the app's `bundleId`. If you need to find an app or choose a document first, call `computer.getApps`. When several instances match, include the chosen entry's `instanceId` in the bind.
+4. Use `windowId` for each read and action. Use numbers from that window's latest tree. They expire after 15 seconds.
 5. Unbind when done. The session also ends after three minutes idle, app exit or helper shutdown.
 
-For example, the list shows document A as window 9. Its bind reply includes element 3. Clicking that element reports document B as window 12 alongside the updated tree for A. Read B, then return to A with the same session.
+For example, discovery shows document A as window 9. The agent requests just its tree. Clicking element 3 reports document B as window 12 alongside the updated tree for A. The agent reads B, then returns to A in the same session.
 
 ```sh
-rome-node device run <id> computer.windows
-rome-node device run <id> computer.bind --args '{"window":9}'
-rome-node device run <id> computer.act --args '{"session":"s1","window":9,"steps":[{"type":"click","element":3}]}'
-rome-node device run <id> computer.get --args '{"session":"s1","window":12,"screenshot":true}' --output window.png
-rome-node device run <id> computer.get --args '{"session":"s1","window":9}'
+rome-node device run <id> computer.getApps
+rome-node device run <id> computer.bind --args '{"bundleId":"com.example.Editor","windows":[9]}'
+rome-node device run <id> computer.act --args '{"windowId":9,"action":"click","element":3}'
+rome-node device run <id> computer.get --args '{"windowId":12,"screenshot":true}' --output window.png
+rome-node device run <id> computer.get --args '{"windowId":9}'
 rome-node device run <id> computer.unbind --args '{"session":"s1"}'
 ```
 
 | Operation | Arguments and reply |
 | --- | --- |
-| `computer.windows` | An optional `application` filters the list. |
-| `computer.bind` | `{window}` returns the session, window and initial state. A second bind through any window of that instance gives `app_in_use`. |
-| `computer.get` | `{session, window, element?, screenshot?}` refreshes state. Pass an element number to read its subtree. A screenshot requires `--output FILE`. |
-| `computer.act` | `{session, window, steps, element?, screenshot?}` runs 1–32 steps and reads the result. The reply also reports `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
+| `computer.getApps` | Optional `application` filters by name or bundle ID. Returns an array of apps with `bundleId`, `instanceId` when needed and `windows` without trees. |
+| `computer.bind` | `{bundleId, instanceId?, windows?}` returns the session and the app's windows. Multiple matching instances give `ambiguous_app`. A second bind on a reserved instance gives `app_in_use`. |
+| `computer.get` | `{windowId, session?, element?, screenshot?}` reads once. Pass an element number to read its subtree. |
+| `computer.act` | Pass `windowId` and either `action` with its fields or `steps` with 1–32 steps. The reply includes `dispatched`, `completedSteps` and `settled`. The helper waits up to five seconds for stability. |
 | `computer.unbind` | `{session}` releases the reservation and returns `released: true`. |
 
-Bind, get and act return `session`, the target's `window` record, its accessibility `tree`, `truncated` and up to 64 `windows` with IDs, short titles and focus when known. Only the target supplies content. On get and act, `element` selects a subtree for the read and `screenshot: true` requires `--output FILE`. An element inside a step selects the input target.
+Bind returns `session`, `bundleId` and up to 64 `windows`. Each has `windowId`, `title` and `focused` when known. By default each entry includes `axTree`, an array of numbered accessibility lines, and `truncated`. Pass `windows: [9, 12]` to read just those trees or `windows: []` for summaries alone. All three forms reserve the whole running instance. If a requested ID is missing, the bind fails.
 
-A get reads once. Window discovery has a time limit, so a missing entry does not prove a window closed. Read the same window again to check for late arrivals. If it closed, choose a sibling or run `computer.windows` to find a reopened document. A change of focus never redirects a call.
+Get and act return the target's `windowId` and include only that window's tree in `windows`. Both accept an optional `session`. A screenshot requires `screenshot: true` and `--output FILE`. Discovery has a time limit, so a missing entry does not prove a window closed. Read the same window again to check for late arrivals. If it closed, choose a sibling or run `computer.getApps` to find a reopened document. Focus never redirects input.
+
+For a single action, pass its type as `action` and its fields beside it. Single `perform` uses `name` for the accessibility action. For a batch, pass `steps` and optionally `element` to read a subtree afterward. For example, `{"windowId":9,"steps":[{"type":"set_value","element":2,"value":"Draft"},{"type":"key_press","key":"cmd+s"}]}` edits a field and saves the document.
 
 Each step has a `type` and the fields for that type.
 
@@ -1221,9 +1223,7 @@ The helper targets the requested point or the center of the element's visible fr
 
 If accessibility finds no element in the bound window or its popups, or lacks hit testing, a coordinate scroll uses the verified physical window or popup frame. A point or element hit that times out gets one retry. An unsuccessful retry, a missing element hit or unreadable scroll attributes return `element_unavailable` before scrolling.
 
-A session belongs to no caller: any caller with its ID can use it. Stopping a
-turn does not end its sessions, so a later turn can reuse a session ID. Unbind
-the window when done.
+The caller that bound the app can use a window ID the Mac reported for that session. Anyone with the session ID can pass it explicitly. Stopping a turn leaves the session open for a later turn. Unbind the app when done.
 
 While a session's capture runs, macOS shows its capture indicator. The capture
 is only a notice to the person at the Mac. **Stop Sharing** there stops the

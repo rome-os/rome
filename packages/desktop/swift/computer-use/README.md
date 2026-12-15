@@ -40,7 +40,7 @@ connection. When the connection ends, its bindings end and the helper exits.
 
 ### Session
 
-`hello` requires `sessionApi: 6`. It accepts optional `locale`,
+`hello` requires `sessionApi: 7`. It accepts optional `locale`,
 `includeAccess` and `promptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
 Other connections receive `console_unavailable`. A successful reply
@@ -88,7 +88,7 @@ window operations.
 connection keeps one outstanding watch. Renewing a watch returns the current
 snapshot to the previous request. Revoking a grant releases all
 bindings and starts a new five-minute deadline on the same connection.
-After the grant returns, bind the window again. When the permission deadline
+After the grant returns, bind the app again. When the permission deadline
 expires, the helper sends a terminal `permissions_expired` error with a null
 ID and closes the socket. Locking the Mac, putting it to sleep, or stopping
 the session locally seals input. The helper sends `session_stopped` once
@@ -202,12 +202,12 @@ known. Window titles stay private.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `hello` | `sessionApi: 6`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
+| `hello` | `sessionApi: 7`, optional `locale`, `includeAccess`, `promptCode`, `build` | `instance`, `helperPid`, `build`, `sessionApi`, `locale`, and with `includeAccess` the permission snapshot `access` |
 | `status` | | `instance`, `stop` and optional `reason` |
 | `windows` | Optional `application` | `windows` array of eligible windows with `ownership` (`free`, `mine` for this connection or `other`) and a `binding` UUID for `mine` |
-| `bind` | Numeric `window` | `binding` UUID, `window` record, `tree`, `truncated` and `windows` |
+| `bind` | `bundleId`, optional `instanceId` and `windows` array of IDs | `binding` UUID, `bundleId`, optional `instanceId` and `windows` with the requested trees |
 | `unbind` | `binding` UUID | `binding`, `released:true` |
-| `get` | `binding`, `window`, optional `element` and `screenshot` | Same state as bind, plus the requested screenshot |
+| `get` | `binding`, `window`, optional `element` and `screenshot` | `binding`, `window` record, `tree`, `truncated`, `windows` and any requested screenshot |
 | `act` | `binding`, `window`, `steps` array (1–32), optional `element` and `screenshot` | Same state as get, plus `dispatched:true`, `completedSteps` and `settled` |
 
 The wire uses `binding` for the native UUID. The host maps it to a separate
@@ -223,15 +223,25 @@ Ambiguous, minimized, offscreen, and unresolvable windows are ineligible.
 Discovery is bounded and can return a partial list. The private `appBindings`
 field lists this connection's live reservations even when all documents closed.
 
-An app binding pins the process identity. Every further bind on that instance
-returns `app_in_use`. Unbind, process exit and helper shutdown release the
-reservation. The host handles idle expiry.
+The host groups `windows` by bundle ID and, when several running instances
+share it, `instanceId`. The instance ID comes from the process generation.
+Bind requires an exact bundle ID. If several instances match, the caller
+must also supply the instance ID from discovery. The helper pins the process
+identity and refuses another bind on that instance with `app_in_use`.
 
-Both `get` and `act` require a `window` ID. Bind, get and act return the
-target record and tree with up to 64 window IDs, short titles and focus
-when known. Switching targets stops the previous capture and retires its
-numbers. Losing a target returns `window_unavailable` while its app binding
-stays valid. The next get can target another window in the same app.
+Bind returns up to 64 summaries with `window`, `title` and `focused` when
+known. Without a selector each entry also includes `tree` and `truncated`.
+An array of distinct IDs selects just those trees. An empty array skips
+the reads. If a selected ID is absent or a read fails, the helper releases
+the reservation. The trees share the frame size limit and deadline.
+
+Both `get` and `act` require the binding and one `window` ID. They return
+that window's tree and the app's summaries. The host exposes `windowId`
+and puts the target's tree lines in its `axTree`. It can look up the
+binding for a window the binding caller has already seen. Switching
+targets stops the previous capture. Each window retains its own recent
+references while its Accessibility root matches. Losing a target returns
+`window_unavailable` while its app binding stays valid.
 
 `unbind` releases the named binding and stops its stream. A later bind of
 that window returns a fresh UUID. A call with a missing or inactive binding
@@ -243,7 +253,7 @@ for a full observation. Each element line contains its number, AX role and a
 JSON object with `actions` and optional `title`, `description`, `value` and
 `settable`. Element numbers expire 15 seconds after the observation and stay
 stable for elements present across successive observations within that time.
-Pass a current number from the same binding as `element` to read its subtree.
+Pass a current number from the same window and binding as `element` to read its subtree.
 A shortened string value includes `valueTruncated: true`. A scoped observation
 expands its root's string value up to 16384 UTF-8 bytes when the response fits
 the frame limit. The screenshot still covers the whole window.
@@ -382,9 +392,10 @@ expires. A new action ends any drag the cursor is still replaying.
 
 ### Capture
 
-`bind` requires Screen Recording permission and starts a desktop-independent
-ScreenCaptureKit stream for the verified window. The helper waits for a
-complete frame before it returns the binding. Each stream runs at up to
+`bind` requires Screen Recording permission. Each tree read starts or reuses
+a desktop-independent ScreenCaptureKit stream for the verified window.
+A summaries-only bind starts no stream. The helper waits for a complete
+frame when it starts a new stream. Each stream runs at up to
 one frame per second with a maximum frame size of 640 × 480 pixels. macOS
 uses the stream to show its purple screen-sharing indicator during control.
 The stream is only that notice. Nothing reads its frames: Accessibility reads,
@@ -447,6 +458,8 @@ that crossed the final check can still reach its destination.
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |
 | `app_in_use` | The running app already has a session |
 | `busy` | The helper holds 32 bindings. The host reports `device_sessions_full` for a new binding. If the host has an open session, the reply also suggests releasing an unused session. |
+| `ambiguous_app` | Multiple running instances share this bundle ID. Pass the selected `instanceId` from discovery. |
+| `app_unavailable` | No running instance matches the bundle and instance IDs. |
 | `binding_not_found` | The caller does not own the binding, or `unbind` could not find an active binding with that UUID |
 | `binding_unavailable`, `element_unavailable` | Missing or revoked binding, stale ref or a node outside the window |
 | `window_coordinate_out_of_bounds` | A pointer coordinate lies outside the window or the desktop displays |

@@ -12,26 +12,31 @@ The documents share a menu bar, keyboard focus and app-wide dialogs. Two agents 
 
 ## Decision
 
-One Computer Use session reserves a running app instance through a window the agent chooses. Each read and action names its target window, and the helper checks the process identity, window and destination of shared commands before dispatch.
+One Computer Use session reserves one running app instance. The agent can call `computer.bind({bundleId})` without looking up a window first. The bundle ID identifies the app across launches. The helper pins the reservation to the particular process it finds. A relaunch needs a new bind.
 
-`computer.bind({window})` is the only way to start a session. A second bind through any window of that process returns `app_in_use`, keeps the original expiry and discloses no session ID. Both `computer.get` and `computer.act` require `session` and `window`.
+When several instances match, bind returns `ambiguous_app`. The agent chooses an entry from `computer.getApps()` by its windows and passes that entry's `instanceId` alongside `bundleId`. A second bind on a reserved instance returns `app_in_use`, keeps the original expiry and discloses no session ID.
 
-Bind, get and act all return the target's state and a short list of the app's windows. An action that opens a new window can tell the agent its ID in that reply. The agent can read it without another discovery or binding call. A get reads once, for example when a document finishes loading after the previous reply. It has no subscription or wait condition.
+Discovery groups window summaries by app instance. Bind returns the session and a tree for each listed window by default. Passing `windows` selects which initial trees to include. An empty list requests summaries alone. Neither option limits the reservation.
+
+Each `computer.get` and `computer.act` takes a `windowId` and returns that window's state plus sibling summaries. An action that opens a document can report its ID immediately. The agent can read the new document without another listing or bind. A get reads once. It has no subscription or wait condition.
 
 ## Alternatives
+
+- **Require an initial window ID.** An agent that already knows the bundle ID would have to list windows first. A document closing between discovery and bind would prevent access to the other documents.
+- **Bind by display name or PID.** Names vary with localization and can collide. A PID changes on relaunch and macOS can reuse it.
 
 - **Keep one session per window and report new windows.** This saves a listing but still requires a bind per document and lets two sessions compete for Save.
 - **Offer app reservations as an opt-in mode.** Keeping window reservations would give the same bind command two meanings. Agents would have to discover the mode and branch on how to address windows, refresh state and handle contention.
 - **Keep an optional observation after input.** An agent that skipped the read would have to guess when to look for new windows. A default state reply removes that round trip. The name `get` describes the separate one-time read.
-- **Bind new windows automatically.** A window that the person opened could expose an unrelated document to the agent.
+- **Read every window after each action.** Repeating all trees costs time and tokens and could return an unrelated document the person just opened.
 - **Follow focus.** A person switching documents could redirect the next edit.
 - **Reserve all apps for a task.** Different tasks would lose access to unrelated apps. Allowing tasks to overlap would leave the menu conflict unresolved.
 - **Reserve a bundle ID.** Two instances can run the same app. A relaunch would also inherit access from the previous process.
 
 ## Consequences
 
-A single reservation survives document changes. The agent gets short window summaries on each state read and chooses which document to inspect. Focus alone never selects a document. Switching targets drops the previous capture and element references.
+A session survives document changes. The host can infer the session for a window it has seen for the binding caller. Any caller with the session ID can still supply it explicitly. The helper verifies the process, window and destination of shared commands before dispatch.
 
-Different apps can have sessions at the same time. Two app sessions cannot split one instance. A reservation coordinates callers who bind an app. Anyone with the session ID can still use it.
+The initial read can cost more in apps with many windows. The helper shares a response budget and deadline across the selected trees. A caller can request fewer trees, then read a particular window in full. Only one window per session has an active capture. Each window retains its own element numbers for up to 15 seconds. Switching windows never transfers a number to another document.
 
-The host and helper require `sessionApi: 6` and reject mismatched versions. Scripts using version 5 must drop `scope`, pass the target window on every read and action, replace `computer.observe` with `computer.get` and move `element` and `screenshot` out of the former `observe` option. Every successful action pays the cost of reading the resulting state. The helper reserves time for that read within the same request deadline.
+The host and helper require `sessionApi: 7`. Version 6 callers must replace `computer.windows` with `computer.getApps`, bind by `bundleId` and pass `windowId` to get and act. Trees now appear as `windows[].axTree`. The [command reference](../rome-node.md#screen-control-on-macos) shows both single actions and batches.

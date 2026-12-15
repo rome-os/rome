@@ -517,11 +517,11 @@ describe("caller daemon observation", () => {
   it("records computer operations by kind, never their input", async () => {
     const f = await fixture();
     const raw = await observer(f);
-    await f.client.run(device, "computer.windows", {});
+    await f.client.run(device, "computer.getApps", {});
     await f.client.runBinary(
       device,
       "computer.act",
-      { session: caller, window: 1, steps: [{ type: "type_text", text: "private words" }] },
+      { session: caller, windowId: 1, steps: [{ type: "type_text", text: "private words" }] },
       new Uint8Array(),
     );
     const log = await raw.call({
@@ -532,7 +532,7 @@ describe("caller daemon observation", () => {
     });
     expect(log.result.rows.map((row: { action: string }) => row.action).sort()).toEqual([
       "computer.act",
-      "computer.windows",
+      "computer.getApps",
     ]);
     const rows = JSON.stringify(log.result.rows);
     expect(rows).not.toContain("private words");

@@ -678,11 +678,11 @@ describe("audit log", () => {
 
   it("records refused known window actions under their own names", async () => {
     const { json, replies, requests } = await auditedExecutor({ computerUseEnabled: false });
-    await json("known", "computer.windows");
+    await json("known", "computer.getApps");
     await json("unknown", "computer.unknown");
     expect(replies[0].payload).toMatchObject({ ok: false, error: { code: "computer_use_off" } });
     const actions = requests().map((request) => request.action);
-    expect(actions).toContain("computer.windows");
+    expect(actions).toContain("computer.getApps");
     expect(actions).toContain("computer.unsupported");
   });
 

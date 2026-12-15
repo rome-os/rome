@@ -4,15 +4,16 @@
  * `rome-node help device run` prints the same text.
  */
 export const COMPUTER_USE_USAGE = {
-  "computer.windows": "{application?}. List windows, optionally filtered by application.",
-  "computer.bind": "{window}. Reserve the running app and read the chosen window.",
+  "computer.getApps": "{application?}. List running apps and eligible window IDs. No trees.",
+  "computer.bind":
+    "{bundleId, instanceId?, windows?}. Reserve the app. All windows include axTree unless you select IDs with windows.",
   "computer.unbind": "{session}. Release the session when done.",
   "computer.get":
-    "{session, window, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
+    "{windowId, session?, element?, screenshot?}. Read the Accessibility tree, optionally rooted at an element ref. " +
     "Use numbers from the latest tree for that target. " +
     "screenshot: true requires binary output (rome-node device run --output FILE) and returns the PNG, at most 1568 pixels on its longest edge.",
   "computer.act":
-    "{session, window, steps, element?, screenshot?}. Return the target state after input. Run 1–32 steps in order. Each step has a type: click {element} or {x,y}, " +
+    "{windowId, action, ...fields, session?, screenshot?}. For a batch pass steps instead of action. Run 1–32 steps in order. Each step has a type: click {element} or {x,y}, " +
     "set_value {element,value}, perform {element,action}, type_text {text}, key_press {key} (e.g. cmd+s), " +
     "scroll {direction,pages,element} or {direction,pages,x,y}, drag {x,y,toX,toY}. " +
     "Use perform only for an action listed on the observed element. " +
@@ -20,15 +21,16 @@ export const COMPUTER_USE_USAGE = {
     "When the window is occluded or an action outcome is unknown, call computer.get before deciding what to do next.",
 } as const;
 
-export const COMPUTER_USE_GUIDE = `Use computer.windows to find a window by app and title. Pass just its window ID to computer.bind. The reply includes the first tree, ready for input. Pass the session and an explicit window ID to computer.get and computer.act. Bind, get and act return the target window, its tree and a compact list of the app's windows. Focus never selects a target. Call computer.get to read another window, refresh late arrivals or renew element numbers after 15 seconds.
+export const COMPUTER_USE_GUIDE = `Call computer.getApps to choose a bundleId and windowId. If you know the bundleId, bind directly. Include instanceId if several instances match. computer.bind returns a session and all eligible windows. Each has an axTree by default. Use windows: [12] for just one tree or windows: [] for summaries only.
+Use computer.act or computer.get with windowId. Both return the target tree and sibling summaries. Focus never selects a target. Use the latest element numbers for that window. They expire after 15 seconds. Call computer.get for a new window or a fresh tree. A single perform action uses name for the AX action. For a batch use {type:"perform",element,action}.
 An app_in_use refusal means the app is reserved. Wait or choose another app.
-Stopping a turn does not end its sessions, so a later turn can reuse a session ID. Call computer.unbind when done. Sessions also end after 3 minutes idle.
+Stopping a turn does not end its sessions, so a later turn can reuse a session ID. Pass session explicitly to pin a call or use it from another caller. Call computer.unbind when done. Sessions also end after 3 minutes idle.
 For a screenshot, pass "screenshot":true to get or act and add --output <file>.png to the command. Read the PNG from that file.
-For example, with window 9, session s1 and element 3 from the tree (substitute the actual IDs):
-  rome-node device run <device-id> computer.windows
-  rome-node device run <device-id> computer.bind --args '{"window":9}'
-  rome-node device run <device-id> computer.act --args '{"session":"s1","window":9,"steps":[{"type":"click","element":3}]}'
-  rome-node device run <device-id> computer.get --args '{"session":"s1","window":12,"screenshot":true}' --output window.png
+For example, substitute the actual IDs and bundle:
+  rome-node device run <device-id> computer.getApps
+  rome-node device run <device-id> computer.bind --args '{"bundleId":"com.example.Editor","windows":[9]}'
+  rome-node device run <device-id> computer.act --args '{"windowId":9,"action":"click","element":3}'
+  rome-node device run <device-id> computer.get --args '{"windowId":12,"screenshot":true}' --output window.png
   rome-node device run <device-id> computer.unbind --args '{"session":"s1"}'
 Here the click reports window 12. computer.get reads that window in the same session.
 Follow the refusal message and check details.code.

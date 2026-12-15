@@ -48,14 +48,14 @@ it.each([
 ] as const)("explains and accepts window commands for every caller on %s", (platform) => {
   const help = run(["help", "device", "run"], platform, personal);
   expect(help.status).toBe(0);
-  for (const op of ["windows", "bind", "get", "act", "unbind"])
+  for (const op of ["getApps", "bind", "get", "act", "unbind"])
     expect(help.stdout).toContain(`computer.${op}`);
   for (const term of [
     "when done",
     "3 minutes idle",
     "app_in_use",
-    '"window":9',
-    '"session":"s1","window":12',
+    '"windows":[9]',
+    '"windowId":12',
     "Focus never selects a target",
     "interrupted  The helper exited or timed out during this call, and the turn goes on",
     "decide whether to continue in chat or bind again",
@@ -65,7 +65,7 @@ it.each([
     "unavailable",
     "action_outcome_unknown, call computer.get",
     "--output window.png",
-    '"steps":[{"type":"click","element":3}]',
+    '"action":"click","element":3',
     "needs_system_permission",
     "Grant access next to Let Rome use this Mac",
   ])
@@ -77,7 +77,7 @@ it.each([
   for (const action of ["computer.get", "computer.act"]) {
     const params = {
       session: "s1",
-      window: 9,
+      windowId: 9,
       screenshot: true,
       ...(action === "computer.act" ? { steps: [{ type: "click", element: 3 }] } : {}),
     };
@@ -105,7 +105,7 @@ it("shows device help whatever the daemon port, and reports the port when a comm
   expect(help.status).toBe(0);
   for (const term of ["exec", "fs.list", "--args", "computer.bind"])
     expect(help.stdout).toContain(term);
-  const command = run(["device", "run", "device-id", "computer.windows"], "darwin", personal, port);
+  const command = run(["device", "run", "device-id", "computer.getApps"], "darwin", personal, port);
   expect(command.status).toBe(1);
   expect(command.stderr).toContain("daemon port");
 });

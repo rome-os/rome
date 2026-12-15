@@ -221,9 +221,19 @@ export class ComputerUseBridge {
     return result;
   }
 
-  async bind(window: number, options?: RequestOptions): Promise<Results["bind"]> {
-    const { result } = await this.#request("bind", { window }, options, (bound) => {
-      if (bound.window.window !== window) throw new ComputerUseError("invalid_frame");
+  async bind(params: RequestParams["bind"], options?: RequestOptions): Promise<Results["bind"]> {
+    const { result } = await this.#request("bind", params, options, (bound) => {
+      const wanted = params.windows && new Set(params.windows);
+      const ids = new Set(bound.windows.map((w) => w.window));
+      if (
+        bound.bundleId !== params.bundleId ||
+        (params.instanceId !== undefined && bound.instanceId !== params.instanceId) ||
+        !ids.size ||
+        ids.size !== bound.windows.length ||
+        params.windows?.some((id) => !ids.has(id)) ||
+        bound.windows.some((w) => (w.tree !== undefined) !== (wanted?.has(w.window) ?? true))
+      )
+        throw new ComputerUseError("invalid_frame");
     });
     return result;
   }

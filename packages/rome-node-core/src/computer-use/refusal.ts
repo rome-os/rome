@@ -14,12 +14,15 @@ const unavailable: Record<string, string> = {
   unsupported_action:
     "Check the available actions and update the device host if app sessions are missing.",
   daemon_version_mismatch: "Restart the caller daemon with the updated Rome CLI.",
+  ambiguous_app:
+    "Several instances match. Use computer.getApps and pass the instanceId for the right windows.",
+  app_unavailable: "Use computer.getApps and choose a running app with an eligible window.",
   app_in_use: "This running app already has a session. Wait for its release or choose another app.",
   window_in_use: "Choose another window or wait for its current session to end.",
   window_already_bound: "Choose a free window or wait for its current session to end.",
   window_focus_unavailable:
     "Focus that window within its app before sending keys, or use an element action such as click or set_value.",
-  action_outcome_unknown: "Observe again to determine which steps ran before continuing.",
+  action_outcome_unknown: "Call computer.get to determine which steps ran before continuing.",
   unknown_outcome: "Call computer.get to check what the Mac did before sending further input.",
   target_unavailable:
     "Ask the person to reconnect the Mac and continue in chat while it is offline.",
@@ -86,7 +89,10 @@ function guidance(
     case "binding_unavailable":
     case "process_identity_changed":
     case "session_expired":
-      return ["stale", "List the available windows and bind the target again with computer.bind."];
+      return [
+        "stale",
+        "Use computer.getApps to find the target, then call computer.bind with its bundleId.",
+      ];
     case "window_unavailable":
       return [
         "stale",

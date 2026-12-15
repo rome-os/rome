@@ -255,7 +255,7 @@ it.skipIf(process.platform === "win32")(
     expect(result.capabilities).toEqual([
       expect.objectContaining({ id: "computer_use", state: "off" }),
     ]);
-    const refused = await f.cli(["device", "run", f.deviceA, "computer.windows"]);
+    const refused = await f.cli(["device", "run", f.deviceA, "computer.getApps"]);
     expect(refused.code).toBe(1);
     expect(JSON.parse(refused.stdout.toString())).toMatchObject({
       error: { code: "unsupported_action" },

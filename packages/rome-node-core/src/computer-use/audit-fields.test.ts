@@ -7,16 +7,19 @@ it("audits an act by its kind, never its input", () => {
   expect(
     computerUseAuditFields("computer.act", {
       session,
-      window: 1,
+      windowId: 1,
       steps: [{ type: "click", element: 1 }],
     }),
   ).toEqual({ operation: "click" });
   expect(
     computerUseAuditFields("computer.act", {
       session,
-      window: 1,
+      windowId: 1,
       steps: [{ type: "type_text", text: "secret words" }],
     }),
+  ).toEqual({ operation: "type_text" });
+  expect(
+    computerUseAuditFields("computer.act", { windowId: 1, action: "type_text", text: "private" }),
   ).toEqual({ operation: "type_text" });
   expect(
     computerUseAuditFields("computer.act", { session, action: "press", element: "e1" }),

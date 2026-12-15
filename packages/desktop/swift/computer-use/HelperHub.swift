@@ -170,7 +170,7 @@ final class HelperHub: @unchecked Sendable {
         defer { ended(link) }
 
         var result: [String: Any] = ["instance": instance, "helperPid": getpid(), "locale": hello.locale.rawValue,
-                                     "sessionApi": 6]
+                                     "sessionApi": 7]
         do {
             let permissions = hello.includeAccess ? sharedPermissions() : nil
             if let permissions { result["access"] = try permissions.start() }
