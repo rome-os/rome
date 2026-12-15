@@ -200,16 +200,13 @@ export async function lineSelfCheck(
     log.warn("line self-check could not read the webhook", { error: describe(error) });
     steps.push({ text: "Use webhook is on", done: false });
   }
-  steps.push({ text: "Auto-reply and greeting messages are off" });
-  steps.push({ text: "Joining group chats is allowed" });
-  return {
-    title: "LINE connected",
-    steps,
-    links: [
-      { label: "Open response settings", url: managerPage(basicId, "response") },
-      { label: "Open account settings", url: managerPage(basicId, "account") },
-    ],
-  };
+  for (const setting of lineSettingsToCheck(basicId)) {
+    steps.push({
+      text: setting.text,
+      ...(setting.page && setting.url ? { link: { label: setting.page, url: setting.url } } : {}),
+    });
+  }
+  return { title: "LINE connected", steps };
 }
 
 export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
@@ -228,10 +225,6 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             link: { label: "LINE Official Account Manager", url: "https://manager.line.biz/" },
           },
           { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
-          {
-            text: "In Response settings, turn on Webhook and turn off auto-response and greeting messages.",
-          },
-          { text: "In Account settings, allow the account to join group chats." },
         ],
         stepsNeeded: true,
         fields: [

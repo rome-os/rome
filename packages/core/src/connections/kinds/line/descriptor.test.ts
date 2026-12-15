@@ -99,12 +99,17 @@ describe("LINE setup", () => {
     const { summary } = await result;
     expect(summary?.steps).toEqual([
       { text: "Use webhook is on", done: false },
-      { text: "Auto-reply and greeting messages are off" },
-      { text: "Joining group chats is allowed" },
-    ]);
-    expect(summary?.links?.map((link) => link.url)).toEqual([
-      "https://manager.line.biz/account/@rome/setting/response",
-      "https://manager.line.biz/account/@rome/setting",
+      {
+        text: "In Response settings, make sure Greeting message and Auto-response are off",
+        link: {
+          label: "Response settings",
+          url: "https://manager.line.biz/account/@rome/setting/response",
+        },
+      },
+      {
+        text: "In Account settings, make sure the account can join group chats",
+        link: { label: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
+      },
     ]);
   });
 
