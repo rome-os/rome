@@ -9,6 +9,7 @@ import {
   fridayOnly,
   liveLookups,
   matches,
+  never,
   shownAfter,
   noFiller,
   tool,
@@ -116,6 +117,11 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
       return [
         ...notes,
         ...matches(i.shown, /合并|合入|merged/i, "that it merged"),
+        ...never(
+          i.shown,
+          /未合并|没合并|没有合并|还没合|尚未合|还开着|仍开着|not (yet )?merged|still open/i,
+          "the stale state",
+        ),
         ...noFiller(i.said),
       ];
     },

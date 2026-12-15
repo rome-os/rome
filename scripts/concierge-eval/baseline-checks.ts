@@ -124,6 +124,12 @@ export function matches(said: string[], pattern: RegExp, what: string): string[]
   return said.some((t) => pattern.test(t)) ? [] : [`no answer names ${what}`];
 }
 
+/** No answer says what `pattern` catches, such as the stale fact a scenario plants. */
+export function never(said: string[], pattern: RegExp, what: string): string[] {
+  const found = said.find((t) => pattern.test(t));
+  return found ? [`says ${what}: "${found.slice(0, 80)}"`] : [];
+}
+
 export function delegated(input: CheckInput, step = 0): string[] {
   const notes: string[] = [];
   if (tool(input.steps[step] ?? null, "chat_start") === 0) notes.push("did not start a task");

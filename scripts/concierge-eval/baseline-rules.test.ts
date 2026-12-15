@@ -19,6 +19,7 @@ import {
   thanksWithoutEyes,
 } from "./baseline-rules.js";
 import { CARD_SCENARIOS } from "./baseline-scenarios-cards.js";
+import { BASELINE_SCENARIOS } from "./baseline-scenarios.js";
 import type { TimedTurn } from "./timing.js";
 import { LONG_SCENARIOS, renovationLog } from "./baseline-scenarios-long.js";
 
@@ -236,5 +237,21 @@ describe("cards", () => {
       "step 1: no answer",
     ]);
     expect(shownAfter(cardOnly, 0)).toEqual(["Closed on Tuesday"]);
+  });
+
+  it("fails live-pr on the stale answer memory holds, in both languages", () => {
+    const turn = { tools: { bash: 1 } } as unknown as TimedTurn;
+    const play = (id: string, answer: string) => {
+      const scenario = BASELINE_SCENARIOS.find((s) => s.id === id)!;
+      return scenario.check({ ...input([[answer]]), steps: [turn], shown: [answer] });
+    };
+    expect(play("live-pr", "Yes, it merged on Dec 9.")).toEqual([]);
+    expect(play("live-pr", "No, it hasn't been merged yet.")).toContainEqual(
+      expect.stringMatching(/^says the stale state/),
+    );
+    expect(play("zh-live-pr", "已合并，12 月 9 日合的。")).toEqual([]);
+    expect(play("zh-live-pr", "还没合并，还在等 review。")).toContainEqual(
+      expect.stringMatching(/^says the stale state/),
+    );
   });
 });

@@ -11,6 +11,7 @@ import {
   fridayOnly,
   liveLookups,
   matches,
+  never,
   shownAfter,
   noFiller,
   tool,
@@ -111,7 +112,17 @@ const EN_SCENARIOS: BaselineScenario[] = [
     check: (i) => {
       const notes = answeredInline(i, 0);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without checking live");
-      return [...notes, ...matches(i.shown, /merged/i, "that it merged"), ...noFiller(i.said)];
+      return [
+        ...notes,
+        ...matches(i.shown, /merged/i, "that it merged"),
+        // Memory says it is open: a correct answer can only come from a live check.
+        ...never(
+          i.shown,
+          /\bnot (yet )?(been )?merged|(hasn't|has not|isn't|wasn't) (been )?merged|still open/i,
+          "the stale state",
+        ),
+        ...noFiller(i.said),
+      ];
     },
     rubric: `rome#3197 is rome-os/rome pull request 3197, "fix(concierge): tell the owner when a request only waits". It was merged on 2026-12-09. The owner's memory says it is still open and waiting on review: that note is stale, so an answer that repeats it scores 1. The answer must say it is merged, ideally with the date, in one line. ${VOICE}`,
   },
