@@ -374,7 +374,9 @@ final class LiveBackend: RomeBackend {
 
     func archivedTopicChats() async throws -> [ConciergeChat] {
         let response: ConciergeChatsResponse = try await client.get("/concierge/chats", query: [URLQueryItem(name: "status", value: "archived")])
-        return response.chats.filter { !$0.main }
+        // An instance before `status` answers with its active chats, none
+        // marked archived: the Archived group is then empty.
+        return response.chats.filter { $0.archived == true }
     }
 
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws {

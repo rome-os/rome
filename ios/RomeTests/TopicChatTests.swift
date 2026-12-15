@@ -668,3 +668,38 @@ import Testing
         #expect(PushRoute.topicChat(for: PushTarget(instanceId: "i"), topics: topics) == nil)
     }
 }
+
+/// Answers `GET /concierge/chats` with a fixed list, whatever the query.
+final class ConciergeChatsProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var body = #"{"chats":[]}"#
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor
+@Suite(.serialized) struct ArchivedTopicChatsReadTests {
+    private func backend() -> LiveBackend {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ConciergeChatsProtocol.self]
+        return LiveBackend(client: APIClient(origin: URL(string: "https://rome.test")!, token: { "t" }, configuration: configuration) {})
+    }
+
+    @Test func keepsOnlyTheChatsTheInstanceMarksArchived() async throws {
+        ConciergeChatsProtocol.body = #"{"chats":[{"id":"a","name":"A","main":false,"archived":true,"unread":0}]}"#
+        #expect(try await backend().archivedTopicChats().map(\.id) == ["a"])
+    }
+
+    @Test func anInstanceThatIgnoresStatusHasNoArchivedChats() async throws {
+        // Its active list: the main chat and a live topic chat.
+        ConciergeChatsProtocol.body = #"{"chats":[{"id":"concierge","name":"","main":true},{"id":"live","name":"Live","main":false}]}"#
+        #expect(try await backend().archivedTopicChats().isEmpty)
+    }
+}

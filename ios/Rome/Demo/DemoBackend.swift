@@ -467,7 +467,7 @@ final class DemoBackend: RomeBackend {
         try await pause(0.2)
         // Latest archived first, as an instance lists them.
         return archivedTopics.map { chat in
-            ConciergeChat(id: chat.id, name: chat.name, main: false, activityAt: topicActivity[chat.id].map(RomeDate.string))
+            ConciergeChat(id: chat.id, name: chat.name, main: false, activityAt: topicActivity[chat.id].map(RomeDate.string), archived: true)
         }
     }
 

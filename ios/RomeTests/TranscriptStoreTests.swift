@@ -272,8 +272,9 @@ final class FakeBackend: RomeBackend {
         archivedRows.removeAll { $0.id == id }
     }
 
-    /// `GET /chat/sessions?status=archived`, as the server answers it:
-    /// every archived chat, task chats included. `archivedFetches` counts the reads.
+    /// Every archived chat, task chats included, which `archivedTopicChats`
+    /// leaves out as `GET /concierge/chats?status=archived` does.
+    /// `archivedFetches` counts the reads.
     var archivedRows: [ChatSession] = []
     var archivedFetches = 0
     var unarchiveFails = false
@@ -288,7 +289,7 @@ final class FakeBackend: RomeBackend {
         let rows = archivedRows.filter(\.isArchivedTopicChat)
         let times = rows.map { $0.archivedAt.flatMap(RomeDate.parse) ?? .distantPast }
         let order = rows.indices.sorted { a, b in times[a] != times[b] ? times[a] > times[b] : a < b }
-        let chats = order.map { ConciergeChat(id: rows[$0].id, name: rows[$0].name, main: false) }
+        let chats = order.map { ConciergeChat(id: rows[$0].id, name: rows[$0].name, main: false, archived: true) }
         await duringArchivedFetch?()
         return chats
     }

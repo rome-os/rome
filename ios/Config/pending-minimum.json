@@ -2,7 +2,7 @@
   "entries": [
     {
       "tier": "background",
-      "reason": "The drawer draws topic chats in the order GET /api/concierge/chats lists them, groups Older by its older mark, and reads the Archived group from ?status=archived, which instances know only from #3407",
+      "reason": "The drawer draws topic chats in the order GET /api/concierge/chats lists them, groups Older by its older mark, and reads the Archived group from ?status=archived, which instances know only from #3407. Against an older instance the drawer lists topic chats oldest first, with no Older group and an empty Archived group",
       "pr": 3420,
       "server": "#3407"
     }
