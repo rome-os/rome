@@ -9773,16 +9773,6 @@
         }
       }
     },
-    "Resolve" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "处理"
-          }
-        }
-      }
-    },
     "Disconnected" : {
       "localizations" : {
         "zh-Hans" : {
