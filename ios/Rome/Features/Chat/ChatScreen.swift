@@ -487,6 +487,10 @@ struct ChatHeader: View {
     /// Pushed over a page, as an app's chat over its app: Back in place of
     /// the drawer button, and `onMenu` goes back.
     var backs = false
+    /// An app chat's app, opened by a tap on the avatar, in place of the
+    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
+    /// for an app with no page to open: the tap opens the Agent page.
+    var onOpenApp: (() -> Void)? = nil
 
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
@@ -504,7 +508,9 @@ struct ChatHeader: View {
                 // As wide as the capsule on the right, so the identity stays in the middle.
                 .frame(width: ChatHeaderButtons.width, alignment: .leading)
             }
-            ChatIdentity.Slot { ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile) }
+            ChatIdentity.Slot {
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile)
+            }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
                     Image(systemName: "xmark").romeFont(15, .semibold)
@@ -537,7 +543,7 @@ struct ChatIdentity: View {
 
     /// The avatar the Agent page zooms out of.
     var zoomSource: String? = nil
-    /// After the poke: the Agent page.
+    /// After the poke: the Agent page, or in an app chat its app.
     var onTap: (() -> Void)? = nil
     /// An app's icon, cut round inside the avatar in place of the mascot, as
     /// an app chat shows its app; the name tag stays under it.
@@ -673,6 +679,7 @@ struct ChatIdentity: View {
         .accessibilityLabel(Text(verbatim: status.map { "\(name), \($0)" } ?? name))
         .accessibilityAddTraits(onTap == nil ? .isHeader : [.isHeader, .isButton])
         .accessibilityAction { onTap?() }
+        .accessibilityIdentifier("chat-identity")
         .onChange(of: status) { _, line in
             // Read out politely, as the web's live region is.
             guard let line = Self.announcement(line, announces: announces) else { return }
