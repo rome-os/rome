@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -160,11 +161,12 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
     val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
     val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
     val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
-    Box(Modifier.fillMaxWidth()) {
+    // As wide as its words, up to most of the row.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = shape,
-            modifier = Modifier.fillMaxWidth(0.92f).clip(shape).pressMenu { menu = true },
+            modifier = Modifier.widthIn(max = maxWidth * 0.92f).clip(shape).pressMenu { menu = true },
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
@@ -172,6 +174,7 @@ fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote
                     content = ImageAuth.absolute(row.text),
                     colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
                     imageTransformer = Coil3ImageTransformerImpl,
+                    modifier = Modifier,
                 )
             }
         }
