@@ -46,6 +46,8 @@ rs.mock("@/shell/AppGrid", () => ({
   ],
   STORAGE_KEY: "rome-sidebar-pins",
   isRequiredBuiltinPin: (id: string) => ["apps", "chat", "projects"].includes(id),
+  saveSidebarPin: (type: "builtin" | "app", id: string, pinned: boolean) =>
+    fetch(`/api/sidebar/pins/${type}/${id}`, { method: pinned ? "PUT" : "DELETE" }),
   normalizeSidebarPins: (
     pins: Array<{ type: "builtin" | "app"; id: string }>,
   ): Array<{ type: "builtin" | "app"; id: string }> => {
@@ -878,7 +880,7 @@ describe("AppsIndexPage tile interactions", () => {
 
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        "/api/app-pins/weather",
+        "/api/sidebar/pins/app/weather",
         expect.objectContaining({ method: "PUT" }),
       );
     });

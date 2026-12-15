@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { saveSetting, setAppPinned } from "@/lib/chat-api";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
 import {
   DEFAULT_SIDEBAR_PINS,
   STORAGE_KEY as SIDEBAR_PINS_KEY,
   normalizeSidebarPins,
+  saveSidebarPin,
   type PinnedEntry,
 } from "@/shell/AppGrid";
 import { readStoredJson, writeStoredJson } from "@/lib/stored-preference";
@@ -18,8 +18,8 @@ export interface SidebarPins {
 // The sidebar pin set, shared by every surface that offers Pin/Unpin (the apps
 // grid and the embedded-app actions widget). localStorage answers first render,
 // the settings query then reconciles against server truth, and a toggle writes
-// both plus the `rome-pins-changed` poke the sidebar listens for. An app's pin
-// is one write in core, which keeps pins made elsewhere meanwhile.
+// both plus the `rome-pins-changed` poke the sidebar listens for. Each pin is
+// one write in core, which keeps pins made elsewhere meanwhile.
 export function useSidebarPins(): SidebarPins {
   const [pins, setPinsLocal] = useState<PinnedEntry[]>(() => {
     const stored = readStoredJson(SIDEBAR_PINS_KEY);
@@ -51,9 +51,7 @@ export function useSidebarPins(): SidebarPins {
             : [...current, { type, id }],
         );
         writeStoredJson(SIDEBAR_PINS_KEY, next);
-        const saved =
-          type === "app" ? setAppPinned(id, !isPinned) : saveSetting("sidebarPins", next);
-        void saved.then(() => invalidateSettings());
+        void saveSidebarPin(type, id, !isPinned).then(() => invalidateSettings());
         window.dispatchEvent(new Event("rome-pins-changed"));
         return next;
       });

@@ -2223,10 +2223,12 @@ export const handlers = [
     return HttpResponse.json(settings);
   }),
   // Pins or unpins one app and keeps every other pin, as core does.
-  http.get("/api/app-pins", () => HttpResponse.json({ appIds: mockPinnedAppIds() })),
-  http.put("/api/app-pins/:appId", ({ params }) => setMockAppPinned(String(params.appId), true)),
-  http.delete("/api/app-pins/:appId", ({ params }) =>
-    setMockAppPinned(String(params.appId), false),
+  http.get("/api/sidebar", () => HttpResponse.json({ pins: mockSidebarPins() })),
+  http.put("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), true),
+  ),
+  http.delete("/api/sidebar/pins/:type/:id", ({ params }) =>
+    setMockSidebarPin(String(params.type), String(params.id), false),
   ),
   // The auth gate reports the browser timezone once per load; adopt it only
   // while no zone is stored, as core does.
@@ -2493,28 +2495,22 @@ export const strictE2eHandlers = [
   ),
 ];
 
-function setMockAppPinned(appId: string, pinned: boolean) {
-  const stored = Array.isArray(settings.sidebarPins) ? settings.sidebarPins : [];
-  const isApp = (pin: unknown) =>
-    typeof pin === "object" &&
-    pin !== null &&
-    (pin as { type?: unknown }).type === "app" &&
-    (pin as { id?: unknown }).id === appId;
-  const others = stored.filter((pin) => !isApp(pin));
-  settings.sidebarPins =
-    pinned && !stored.some(isApp)
-      ? [...others, { type: "app", id: appId }]
-      : pinned
-        ? stored
-        : others;
-  return HttpResponse.json({ appIds: mockPinnedAppIds() });
+function setMockSidebarPin(type: string, id: string, pinned: boolean) {
+  const stored = mockSidebarPins();
+  const isThisPin = (pin: { type: string; id: string }) => pin.type === type && pin.id === id;
+  const others = stored.filter((pin) => !isThisPin(pin));
+  settings.sidebarPins = !pinned
+    ? others
+    : stored.some(isThisPin)
+      ? stored
+      : [...others, { type, id }];
+  return HttpResponse.json({ pins: mockSidebarPins() });
 }
 
-function mockPinnedAppIds(): string[] {
+function mockSidebarPins(): { type: string; id: string }[] {
   const stored = Array.isArray(settings.sidebarPins) ? settings.sidebarPins : [];
-  return stored.flatMap((pin) =>
-    typeof pin === "object" && pin !== null && (pin as { type?: unknown }).type === "app"
-      ? [String((pin as { id?: unknown }).id)]
-      : [],
-  );
+  return stored.flatMap((pin) => {
+    const { type, id } = (pin ?? {}) as { type?: unknown; id?: unknown };
+    return (type === "app" || type === "builtin") && typeof id === "string" ? [{ type, id }] : [];
+  });
 }
