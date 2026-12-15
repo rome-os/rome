@@ -1,0 +1,285 @@
+package cc.romeos.mobile.ui
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import cc.romeos.mobile.ImageAuth
+import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.Position
+import cc.romeos.mobile.chat.Quote
+import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.SendState
+import cc.romeos.mobile.chat.Upload
+import coil3.compose.AsyncImage
+import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val BubbleRadius = 20.dp
+private val BubbleTight = 6.dp
+
+/** The time line between messages an hour or more apart: "Today 09:12", "Yesterday 18:20", a weekday, or a date. */
+@Composable
+fun TimeLine(at: Instant) {
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    val day = at.atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+    val time = DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (DateFormat.is24HourFormat(context)) "Hm" else "hm"), locale)
+        .format(at.atZone(zone))
+    val text = when {
+        day == today -> stringResource(R.string.today_at, time)
+        day == today.minusDays(1) -> stringResource(R.string.yesterday_at, time)
+        day.isAfter(today.minusDays(7)) -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEE"), locale).format(day) + " " + time
+        else -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(day) + " " + time
+    }
+    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The guardian's message: a bubble on the right, with the files it sent and the Concierge's mark on its corner. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit, onSendAgain: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val images = row.uploads.filter(Upload::isImage)
+    val files = row.uploads.filterNot(Upload::isImage)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Box {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (images.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (image in images) UploadImage(image, single = images.size == 1)
+                    }
+                }
+                if (row.text.isNotBlank() || row.quote != null || files.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(BubbleRadius),
+                        modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(BubbleRadius)).pressMenu { menu = true },
+                    ) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }
+                            if (row.text.isNotBlank()) {
+                                Text(row.text, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f))
+                            }
+                            for (file in files) FileChip(file.name, onPrimary = true)
+                        }
+                    }
+                }
+            }
+            row.mark?.let { mark ->
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.align(Alignment.TopStart).offset(x = (-12).dp, y = (-10).dp).size(28.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) { Text(mark, style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+            MessageMenu(
+                expanded = menu,
+                onDismiss = { menu = false },
+                text = row.text,
+                reply = if (canReply && row.messageId != null && row.state == SendState.Sent) {
+                    { onReply(Quote(row.messageId, "guardian", null, row.text)) }
+                } else {
+                    null
+                },
+            )
+        }
+        when (row.state) {
+            SendState.Failed, SendState.Unknown -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(if (row.state == SendState.Failed) R.string.not_sent else R.string.not_sure_sent),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onSendAgain) { Text(stringResource(R.string.send_again)) }
+            }
+            else -> Unit
+        }
+    }
+}
+
+/** An agent reply: a bubble on the left. Bubbles of one run share their inner corners. */
+@Composable
+fun AgentBubble(row: TranscriptRow.AgentText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val top = if (row.position == Position.Middle || row.position == Position.Last) BubbleTight else BubbleRadius
+    val bottom = if (row.position == Position.First || row.position == Position.Middle) BubbleTight else BubbleRadius
+    val shape = RoundedCornerShape(topStart = top, topEnd = BubbleRadius, bottomEnd = BubbleRadius, bottomStart = bottom)
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = shape,
+            modifier = Modifier.fillMaxWidth(0.92f).clip(shape).pressMenu { menu = true },
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
+                Markdown(
+                    content = ImageAuth.absolute(row.text),
+                    colors = markdownColor(text = MaterialTheme.colorScheme.onSurface),
+                    imageTransformer = Coil3ImageTransformerImpl,
+                )
+            }
+        }
+        MessageMenu(
+            expanded = menu,
+            onDismiss = { menu = false },
+            text = row.text,
+            reply = if (canReply) {
+                { onReply(Quote(row.messageId, "agent", null, row.text)) }
+            } else {
+                null
+            },
+        )
+    }
+}
+
+/** A long press opens the message's menu. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.pressMenu(open: () -> Unit) = combinedClickable(onClick = {}, onLongClick = open)
+
+@Composable
+private fun MessageMenu(expanded: Boolean, onDismiss: () -> Unit, text: String, reply: (() -> Unit)?) {
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (reply != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.reply)) },
+                leadingIcon = { Icon(RomeIcons.Reply, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    reply()
+                },
+            )
+        }
+        if (text.isNotBlank()) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.copy)) },
+                onClick = {
+                    onDismiss()
+                    clipboard.setText(AnnotatedString(text))
+                },
+            )
+        }
+    }
+}
+
+/** A reply's quote: one line of what it answers; a tap goes there. */
+@Composable
+fun QuoteLine(quote: Quote, onPrimary: Boolean, onJump: (String) -> Unit) {
+    val color = if (onPrimary) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(6.dp)).combinedClickableCompat { onJump(quote.messageId) },
+    ) {
+        Icon(RomeIcons.Reply, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(quote.line, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = combinedClickable(onClick = onClick)
+
+/** A stored picture: the instance's asset at the width it shows at; a pending one from the phone itself. */
+@Composable
+private fun UploadImage(upload: Upload, single: Boolean) {
+    val size = if (single) Modifier.widthIn(max = 260.dp).height(200.dp) else Modifier.size(120.dp)
+    AsyncImage(
+        model = imageAddress(upload.link, if (single) 900 else 320),
+        contentDescription = upload.name,
+        contentScale = ContentScale.Crop,
+        modifier = size.clip(RoundedCornerShape(16.dp)),
+    )
+}
+
+/** Where a picture's bytes come from: the instance's `/api/assets/…`, the projects asset route for an older `/projects/…` link, or the phone. */
+fun imageAddress(link: String, width: Int): String {
+    val origin = ImageAuth.session?.origin?.trimEnd('/') ?: return link
+    return when {
+        link.startsWith("/api/assets/") -> "$origin$link?w=$width"
+        link.startsWith("/projects/") -> "$origin/api/projects/asset?path=${android.net.Uri.encode(link.removePrefix("/"))}&w=$width"
+        else -> link
+    }
+}
+
+@Composable
+private fun FileChip(name: String, onPrimary: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+        Text("📎", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.size(6.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (onPrimary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A quiet line: what only the web shows, or a turn that did not finish. */
+@Composable
+fun Line(text: String, warning: Boolean) {
+    val color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (warning) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
+}
+

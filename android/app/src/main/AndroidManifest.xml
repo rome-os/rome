@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dictation: audio goes to the instance as it is heard, and is never stored. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Custom Tabs: the browsers that can show Rome Cloud's sign-in page. -->
     <queries>

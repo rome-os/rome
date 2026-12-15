@@ -38,4 +38,72 @@
     <string name="didnt_finish">未完成</string>
     <string name="didnt_finish_reason">未完成：%1$s</string>
     <string name="shown_only_on_web">这部分内容需要在 Web 上查看</string>
+    <string name="dismiss">跳过</string>
+    <string name="type_own">或者自己写…</string>
+    <string name="add_own">添加自己的选项…</string>
+    <string name="type_answer">写下回答…</string>
+    <string name="optional">可选</string>
+    <string name="connect">连接</string>
+    <string name="not_now">以后再说</string>
+    <string name="device_connect_note">让你的 Rome 读取你允许的数据。</string>
+    <string name="share_location_title">共享你的位置？</string>
+    <string name="share_location">共享</string>
+    <string name="stat_low">偏低</string>
+    <string name="stat_high">偏高</string>
+    <string name="stat_normal">正常</string>
+    <string name="stat_usual">通常 %1$s</string>
+
+    <string name="task_chat">任务聊天</string>
+    <string name="task">任务</string>
+    <string name="task_working">进行中</string>
+    <string name="task_needs_you">等你处理</string>
+    <string name="open_task_to_answer">打开任务对话来回答</string>
+    <string name="back">返回</string>
+
+    <string name="approval">审批</string>
+    <string name="approve">批准</string>
+    <string name="reject">拒绝</string>
+    <string name="loading_approval">正在读取审批…</string>
+    <string name="approved">已批准</string>
+    <string name="approved_running">已批准 · 正在执行</string>
+    <string name="rejected">已拒绝</string>
+    <string name="approved_failed">已批准，但没有完成</string>
+    <string name="turned_down_no_answer">已自动拒绝：一天内没有回应</string>
+    <string name="turned_down_task_stopped">已自动拒绝：任务已停止</string>
+    <string name="approve_on_web">这需要你的保险库 PIN，请在网页上批准。</string>
+    <string name="field_channel">渠道</string>
+    <string name="field_app">应用</string>
+    <string name="field_connection">连接</string>
+    <string name="field_operations">操作</string>
+
+    <string name="answered">已回答</string>
+    <string name="answered_with">已回答：%1$s</string>
+    <string name="dismissed">已跳过</string>
+
+    <string name="reply">回复</string>
+    <string name="reply_to">回复：%1$s</string>
+    <string name="cancel_reply">取消回复</string>
+    <string name="copy">复制</string>
+    <string name="today_at">今天 %1$s</string>
+    <string name="yesterday_at">昨天 %1$s</string>
+
+    <string name="attachment">附件</string>
+    <string name="add_photos">添加照片</string>
+    <string name="files">文件</string>
+    <string name="remove">移除</string>
+    <string name="too_large">太大，无法发送</string>
+
+    <string name="start_voice_input">开始语音输入</string>
+    <string name="stop_voice_input">停止语音输入</string>
+    <string name="listening">在听</string>
+    <string name="voice_error">出错，已停止收听</string>
+    <string name="voice_time_limit">已达 10 分钟，已停止收听</string>
+    <string name="voice_no_speech">30 秒未检测到语音，已停止收听</string>
+    <string name="voice_mic_blocked">麦克风已被阻止。请在“设置”中允许</string>
+    <string name="voice_mic_failed">麦克风无法启动，已停止收听</string>
+    <string name="voice_connection_lost">与 Rome 的连接已断开，已停止收听</string>
+    <string name="voice_service_unavailable">无法连接 Rome Cloud，已停止收听</string>
+    <string name="voice_credits">Rome 额度不足，无法使用语音输入，已停止收听</string>
+    <string name="voice_rate_limited">最近一分钟语音输入次数过多，请稍后再试</string>
+    <string name="voice_not_configured">Rome Cloud 尚未开通语音输入，已停止收听</string>
 </resources>

@@ -1,0 +1,260 @@
+package cc.romeos.mobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ApprovalPart
+import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.Outcome
+import cc.romeos.mobile.chat.Part
+import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.WidgetPart
+import cc.romeos.mobile.net.ApprovalRecord
+import cc.romeos.mobile.net.ChatSession
+import cc.romeos.mobile.widget.WidgetCard
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+private fun JsonObject.s(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull == "true"
+
+/**
+ * A task the Chat started: its state (Working, Needs you) from the chat list, its name,
+ * and a tap into its task chat. Under the newest card of a task, its question or approval
+ * takes an answer here while the task waits on it.
+ */
+@Composable
+fun TaskCard(row: TranscriptRow.TaskCard, session: ChatSession?, store: ChatStore, onOpen: () -> Unit) {
+    val state = when {
+        session == null -> null
+        session.running == true -> R.string.task_working
+        session.awaitingGuardian == true -> R.string.task_needs_you
+        else -> null
+    }
+    val label = when {
+        session == null -> stringResource(R.string.task)
+        state != null -> stringResource(R.string.task_chat) + " · " + stringResource(state)
+        else -> stringResource(R.string.task_chat)
+    }
+    val card = row.card
+    // A card waits while it has no outcome and is neither expired nor closed.
+    val waits = card != null && card.s("id") != null && card["outcome"].let { it == null || it is kotlinx.serialization.json.JsonNull } &&
+        !card.flag("expired") && !card.flag("closed")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (session?.running == true) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else if (state == R.string.task_needs_you) {
+                    // It waits on the guardian: a dot, as an unread mark.
+                    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                    }
+                } else {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.size(12.dp))
+                Column {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state == R.string.task_needs_you) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(session?.name?.takeIf { it.isNotBlank() } ?: row.title, style = MaterialTheme.typography.titleSmall)
+                }
+            }
+        }
+        if (card != null && waits && row.latest && session?.running != true) TaskAsk(card, store)
+    }
+}
+
+/** A task's waiting question or approval, answered in the Chat. */
+@Composable
+private fun TaskAsk(card: JsonObject, store: ChatStore) {
+    when (card.s("kind")) {
+        "question" -> {
+            val render = card["render"] as? JsonObject
+            val ui = render?.get("ui") as? JsonObject
+            val messageId = card.s("messageId")
+            if (ui == null || messageId == null || render.s("componentId") != "question-card") {
+                Line(stringResource(R.string.open_task_to_answer), warning = false)
+                return
+            }
+            val part = WidgetPart(card.s("id").orEmpty(), "core", "", ui, emptyMap(), waits = true, question = null)
+            CardFrame { WidgetCard(ui, emptyMap(), waits = true, onEvent = { n, c -> store.cardEvent(messageId, part, n, c) }, read = { null }) }
+        }
+        "approval" -> {
+            val id = card.s("id") ?: return
+            val title = card.s("title")?.takeIf { it.isNotBlank() } ?: Part.actionTitle(card.s("actionName"))
+            CardFrame { ApprovalButtons(title, summary = null, fields = emptyList(), onResolve = { store.resolveApproval(id, it) }) }
+        }
+    }
+}
+
+/**
+ * An approval the Chat asked for. The stored part always says `pending`, so the card reads
+ * the approval itself before it offers its buttons.
+ */
+@Composable
+fun ApprovalCard(part: ApprovalPart, store: ChatStore) {
+    var record by remember(part.approvalId) { mutableStateOf<ApprovalRecord?>(null) }
+    var reads by remember { mutableIntStateOf(0) }
+    LaunchedEffect(part.approvalId, reads) {
+        // After an answer the record settles in a moment: read it again a few times.
+        for (wait in if (reads == 0) listOf(0L) else listOf(0L, 250L, 500L)) {
+            delay(wait)
+            store.approval(part.approvalId)?.let { record = it }
+        }
+    }
+    val current = record
+    when {
+        current == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.size(10.dp))
+            Text(stringResource(R.string.loading_approval), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        current.status == "pending" -> CardFrame {
+            ApprovalButtons(part.title, part.summary, part.fields, onResolve = { approve ->
+                store.resolveApproval(part.approvalId, approve).also { reads++ }
+            })
+        }
+        else -> {
+            val (text, ok) = when {
+                part.resolvedBy == "rome:task-ended" -> R.string.turned_down_no_answer to false
+                part.resolvedBy == "rome:task-stopped" -> R.string.turned_down_task_stopped to false
+                current.status == "rejected" -> R.string.rejected to false
+                current.executionState == "failed" -> R.string.approved_failed to false
+                current.executionState == "running" || current.executionState == "queued" -> R.string.approved_running to true
+                else -> R.string.approved to true
+            }
+            Resolved(part.title, stringResource(text), ok)
+        }
+    }
+}
+
+@Composable
+private fun ApprovalButtons(title: String, summary: String?, fields: List<Pair<String, String>>, onResolve: suspend (Boolean) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.approval), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        for ((label, value) in fields) {
+            Row {
+                Text(fieldLabel(label) + "  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (failed) Text(stringResource(R.string.approve_on_web), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            val press = { approve: Boolean ->
+                busy = true
+                scope.launch {
+                    failed = !onResolve(approve)
+                    busy = false
+                }
+                Unit
+            }
+            OutlinedButton(onClick = { press(false) }, enabled = !busy) { Text(stringResource(R.string.reject)) }
+            Button(onClick = { press(true) }, enabled = !busy) { Text(stringResource(R.string.approve)) }
+        }
+    }
+}
+
+@Composable
+private fun fieldLabel(key: String): String = when (key) {
+    "channel" -> stringResource(R.string.field_channel)
+    "app" -> stringResource(R.string.field_app)
+    "connection" -> stringResource(R.string.field_connection)
+    "operations" -> stringResource(R.string.field_operations)
+    else -> key
+}
+
+@Composable
+private fun Resolved(title: String, outcome: String, ok: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (ok) Icons.Filled.CheckCircle else Icons.Filled.Close,
+            contentDescription = null,
+            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.size(10.dp))
+        Column {
+            Text(outcome, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** A card described as data: what `show_card` shows, or a question the Chat waits on. */
+@Composable
+fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
+    CardFrame {
+        WidgetCard(
+            ui = row.part.ui,
+            bind = row.part.bind,
+            waits = row.part.waits,
+            onEvent = { name, context -> store.cardEvent(row.messageId, row.part, name, context) },
+            read = { path -> store.appRead(row.part.appId, path) },
+        )
+    }
+}
+
+/** A question card that was answered or dismissed, folded to one line. */
+@Composable
+fun SettledLine(title: String, outcome: Outcome) {
+    val text = when (outcome) {
+        is Outcome.Answered -> outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)
+        Outcome.Dismissed -> stringResource(R.string.dismissed)
+    }
+    Resolved(title, text, ok = outcome !is Outcome.Dismissed)
+}
+
+@Composable
+private fun CardFrame(content: @Composable () -> Unit) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    ) {
+        Column(Modifier.padding(16.dp)) { content() }
+    }
+}
+

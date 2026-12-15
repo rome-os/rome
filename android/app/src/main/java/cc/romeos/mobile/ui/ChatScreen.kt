@@ -1,36 +1,28 @@
 package cc.romeos.mobile.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,8 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -53,13 +43,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,19 +54,17 @@ import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatState
 import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Row as TranscriptRow
-import cc.romeos.mobile.chat.SendState
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ConciergeChat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
-import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
-/** The open Rome: a drawer of its chats beside the chat on screen. */
+/** The open Rome: a drawer of its chats beside the chat on screen, and a task chat over it once opened. */
 @Composable
 fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     // Pictures in replies load with the open Rome's session (ImageAuth).
@@ -90,13 +75,17 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     }
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val store by workspace.current.collectAsStateWithLifecycle()
+    val task by workspace.task.collectAsStateWithLifecycle()
+    val sessions by workspace.sessions.collectAsStateWithLifecycle()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = task != null && !drawer.isOpen) { workspace.closeTask() }
 
     ModalNavigationDrawer(
         drawerState = drawer,
+        gesturesEnabled = task == null,
         drawerContent = {
             ChatDrawer(
                 name = workspace.name,
@@ -114,10 +103,27 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
             )
         },
     ) {
+        val openTask = task
         val current = store
-        val title = chats.firstOrNull { it.id == current?.sessionId }?.let { chatTitle(it) } ?: stringResource(R.string.chat)
-        if (current != null) {
-            ChatScreen(current, title = title, onMenu = { scope.launch { drawer.open() } })
+        when {
+            openTask != null -> ChatScreen(
+                store = openTask,
+                workspace = workspace,
+                title = sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat),
+                navigation = {
+                    IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                },
+            )
+            current != null -> ChatScreen(
+                store = current,
+                workspace = workspace,
+                title = chats.firstOrNull { it.id == current.sessionId }?.let { chatTitle(it) } ?: stringResource(R.string.chat),
+                navigation = {
+                    IconButton(onClick = { scope.launch { drawer.open() } }) {
+                        Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
+                    }
+                },
+            )
         }
     }
 }
@@ -188,22 +194,35 @@ private fun DrawerChat(chat: ConciergeChat, selected: Boolean, onOpen: (String) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(store: ChatStore, title: String, onMenu: () -> Unit) {
+fun ChatScreen(store: ChatStore, workspace: Workspace, title: String, navigation: @Composable () -> Unit) {
     val state by store.state.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var replyTo by remember(store) { mutableStateOf<Quote?>(null) }
+    val jump: (String) -> Unit = { messageId ->
+        scope.launch {
+            if (store.reveal(messageId)) scrollTo(list, store.state.value, messageId)
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu)) }
-                },
+                navigationIcon = navigation,
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.loaded -> Transcript(state, onOlder = store::loadOlder, onSendAgain = { text, id -> store.send(text, retryOf = id) })
+                    state.loaded -> Transcript(
+                        state = state,
+                        list = list,
+                        store = store,
+                        workspace = workspace,
+                        onReply = { replyTo = it },
+                        onJump = jump,
+                    )
                     state.failed -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.load_failed), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = store::refresh) { Text(stringResource(R.string.try_again)) }
@@ -211,38 +230,86 @@ fun ChatScreen(store: ChatStore, title: String, onMenu: () -> Unit) {
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
             }
-            Composer(running = state.running, onSend = store::send, onStop = store::stopTurn)
+            Composer(
+                store = store,
+                workspace = workspace,
+                running = state.running,
+                replyTo = replyTo,
+                onCancelReply = { replyTo = null },
+                onSent = { replyTo = null },
+            )
         }
     }
 }
 
+/** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */
+private suspend fun scrollTo(list: LazyListState, state: ChatState, messageId: String) {
+    val rows = state.rows.asReversed()
+    val index = rows.indexOfLast { rowMessageId(it) == messageId }
+    if (index >= 0) list.animateScrollToItem(index + if (state.running) 1 else 0)
+}
+
+private fun rowMessageId(row: TranscriptRow): String? = when (row) {
+    is TranscriptRow.UserText -> row.messageId
+    is TranscriptRow.AgentText -> row.messageId
+    is TranscriptRow.Widget -> row.messageId
+    else -> row.key.substringBefore(':').takeIf { ':' in row.key }
+}
+
 @Composable
-private fun Transcript(state: ChatState, onOlder: () -> Unit, onSendAgain: (String, String?) -> Unit) {
-    val list = rememberLazyListState()
+private fun Transcript(
+    state: ChatState,
+    list: LazyListState,
+    store: ChatStore,
+    workspace: Workspace,
+    onReply: (Quote) -> Unit,
+    onJump: (String) -> Unit,
+) {
+    val sessions by workspace.sessions.collectAsStateWithLifecycle()
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 } }
-    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) onOlder() }
-    // A new row at the bottom scrolls into view when the bottom was showing.
-    LaunchedEffect(rows.firstOrNull()?.key) { if (list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
+    LaunchedEffect(nearTop, state.hasOlder, rows.size) { if (nearTop && state.hasOlder) store.loadOlder() }
+    // New rows at the bottom scroll into view when the bottom was showing. The list keeps its
+    // place on the row it showed, so the rows that came in below it are counted.
+    val keys = remember(rows, state.running) { (if (state.running) listOf("working") else emptyList()) + rows.map { it.key } }
+    var shownBottom by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(keys.firstOrNull()) {
+        val before = shownBottom
+        shownBottom = keys.firstOrNull()
+        val added = before?.let { keys.indexOf(it) } ?: 0
+        if (added >= 0 && list.firstVisibleItemIndex <= added + 1) list.animateScrollToItem(0)
+    }
 
     LazyColumn(
         state = list,
         reverseLayout = true,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        if (state.running) item(key = "working") { Working() }
+        if (state.running) item(key = "working") { Box(Modifier.padding(top = 8.dp)) { Working() } }
         items(rows, key = { it.key }) { row ->
-            when (row) {
-                is TranscriptRow.UserText -> UserBubble(row, onSendAgain = { onSendAgain(row.text, row.key.removePrefix("pending-").takeIf { row.key.startsWith("pending-") }) })
-                is TranscriptRow.AgentText -> SelectionContainer { Markdown(content = ImageAuth.absolute(row.text), imageTransformer = Coil3ImageTransformerImpl) }
-                is TranscriptRow.Error -> Line(
-                    text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
-                    warning = true,
-                )
-                is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
+            Box(Modifier.padding(top = rowGap(row))) {
+                when (row) {
+                    is TranscriptRow.Time -> TimeLine(row.at)
+                    is TranscriptRow.UserText -> UserBubble(
+                        row = row,
+                        canReply = store.concierge,
+                        onReply = onReply,
+                        onJump = onJump,
+                        onSendAgain = { store.send(row.text, retryOf = row.key.removePrefix("pending-").takeIf { row.messageId == null }) },
+                    )
+                    is TranscriptRow.AgentText -> AgentBubble(row, canReply = store.concierge, onReply = onReply, onJump = onJump)
+                    is TranscriptRow.Error -> Line(
+                        text = if (row.text.isBlank()) stringResource(R.string.didnt_finish) else stringResource(R.string.didnt_finish_reason, row.text),
+                        warning = true,
+                    )
+                    is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), warning = false)
+                    is TranscriptRow.TaskCard -> TaskCard(row, sessions[row.chatId], store, onOpen = { workspace.openTask(row.chatId) })
+                    is TranscriptRow.Approval -> ApprovalCard(row.part, store)
+                    is TranscriptRow.Widget -> WidgetRow(row, store)
+                    is TranscriptRow.Settled -> SettledLine(row.title, row.outcome)
+                }
             }
         }
         if (state.loadingOlder) item(key = "older") {
@@ -251,93 +318,18 @@ private fun Transcript(state: ChatState, onOlder: () -> Unit, onSendAgain: (Stri
     }
 }
 
-@Composable
-private fun UserBubble(row: TranscriptRow.UserText, onSendAgain: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            SelectionContainer {
-                Text(
-                    row.text,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (row.state == SendState.Sending) 0.6f else 1f),
-                )
-            }
-        }
-        when (row.state) {
-            SendState.Failed, SendState.Unknown -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(if (row.state == SendState.Failed) R.string.not_sent else R.string.not_sure_sent),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                TextButton(onClick = onSendAgain) { Text(stringResource(R.string.send_again)) }
-            }
-            else -> Unit
-        }
-    }
-}
-
-@Composable
-private fun Line(text: String, warning: Boolean) {
-    val color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (warning) Icons.Filled.Warning else Icons.Filled.Info, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.size(8.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
-    }
+/** Space above a row: bubbles of one run sit close, everything else apart. */
+private fun rowGap(row: TranscriptRow) = when (row) {
+    is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
+    else -> 12.dp
 }
 
 @Composable
 private fun Working() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.size(10.dp))
+        androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
         Text(stringResource(R.string.working_on_it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-@Composable
-private fun Composer(running: Boolean, onSend: (String) -> Unit, onStop: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).navigationBarsPadding(),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text(stringResource(R.string.message)) },
-            maxLines = 6,
-            shape = RoundedCornerShape(24.dp),
-            colors = TextFieldDefaults.colors(
-                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ),
-            modifier = Modifier.weight(1f),
-        )
-        if (running && text.isBlank()) {
-            val stop = stringResource(R.string.stop)
-            FilledIconButton(onClick = onStop, modifier = Modifier.size(56.dp).semantics { contentDescription = stop }) {
-                Box(Modifier.size(14.dp).background(MaterialTheme.colorScheme.onPrimary, RoundedCornerShape(3.dp)))
-            }
-        } else {
-            FilledIconButton(
-                onClick = {
-                    onSend(text)
-                    text = ""
-                },
-                enabled = text.isNotBlank(),
-                modifier = Modifier.size(56.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send))
-            }
-        }
-    }
-}

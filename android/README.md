@@ -1,6 +1,6 @@
 # Rome for Android
 
-A native Jetpack Compose app for Rome, drawn with Material 3. This version signs in through Rome Cloud and opens the instance's Chat: the main Chat and the topic chats, their history, sending, live replies and Stop. Everything else a chat can hold (task cards, approvals, questions, widgets) shows as one line that points to the web.
+A native Jetpack Compose app for Rome, drawn with Material 3. It signs in through Rome Cloud and opens the instance's Chat: the main Chat and the topic chats, and the task chats their task cards open. A chat shows replies in bubbles, task cards with their state, approvals and questions answered in place, cards described as data (`show_card`, A2UI), reply quotes and the Chat's reactions. The composer sends photos and files, replies to a message, and takes dictation when the instance offers voice input. Notifications are not in this version.
 
 Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs the phone in once in a Custom Tab (PKCE, client `rome-mobile-android`), and the app then trades a Cloud authorization for a `rome_session` on the instance. The app opens the instance it used last, else the only running one, else it lists them.
 
@@ -10,8 +10,10 @@ Sign-in follows the iOS app (`ios/Rome/Auth/CloudAuth.swift`): Rome Cloud signs 
 |---|---|
 | `app/src/main/java/cc/romeos/mobile/auth` | Rome Cloud sign-in and the instance session (`CloudAuth`), secrets sealed with an Android Keystore key (`SecretStore`) |
 | `app/src/main/java/cc/romeos/mobile/net` | Wire models, the `/api` client (`InstanceApi`) and the live-events socket (`LiveEvents`) |
-| `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`) and its rows (`Transcript`) |
-| `app/src/main/java/cc/romeos/mobile/ui` | Compose screens and the theme |
+| `app/src/main/java/cc/romeos/mobile/chat` | The open Rome (`Workspace`), one chat's transcript (`ChatStore`), its message parts (`Parts`) and rows (`Transcript`) |
+| `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
+| `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`) |
+| `app/src/main/java/cc/romeos/mobile/ui` | Compose screens, bubbles, cards, the composer and the theme |
 
 ## Build and test
 

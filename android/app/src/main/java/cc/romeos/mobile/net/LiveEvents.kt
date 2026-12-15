@@ -23,6 +23,12 @@ sealed interface LiveEvent {
     /** The turn shows (or stops showing) that it is writing. */
     data class Writing(val sessionId: String, val writing: Boolean) : LiveEvent
     data class Running(val sessionId: String, val running: Boolean) : LiveEvent
+    /** The Concierge's reaction to a guardian message (`null` clears it). */
+    data class Reaction(val sessionId: String, val messageId: String, val reaction: String?) : LiveEvent
+    /** Rome's status on a guardian message, `working` or `failed` (`null` clears it). */
+    data class Status(val sessionId: String, val messageId: String, val status: String?) : LiveEvent
+    /** A task's question or approval that a card in the chat shows ended. */
+    data class CardSettled(val sessionId: String) : LiveEvent
     /** The topic is confirmed again after a drop: what was said meanwhile was missed. */
     data object Reconnected : LiveEvent
 }
@@ -51,6 +57,17 @@ sealed interface LiveFrame {
                     val running = data.bool("running")
                     if (id != null && running != null) LiveEvent.Running(id, running) else null
                 }
+                "message_reaction" -> {
+                    val id = data.string("sessionId")
+                    val message = data.string("messageId")
+                    if (id != null && message != null) LiveEvent.Reaction(id, message, data.string("reaction")) else null
+                }
+                "message_status" -> {
+                    val id = data.string("sessionId")
+                    val message = data.string("messageId")
+                    if (id != null && message != null) LiveEvent.Status(id, message, data.string("status")) else null
+                }
+                "chat_card_settled" -> data.string("sessionId")?.let(LiveEvent::CardSettled)
                 else -> null
             } ?: return null
             return Event(topic, event)
@@ -63,6 +80,8 @@ sealed interface LiveFrame {
 
 object LiveTopic {
     fun chat(sessionId: String) = "chat.session:$sessionId"
+    /** Every chat's running state, as `session_running`. */
+    const val STATUS = "chat.status"
 }
 
 /**
