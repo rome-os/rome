@@ -155,6 +155,23 @@ export interface InstalledAppCard {
   suggestedChannelBindings?: SuggestedChannelBinding[];
 }
 
+/**
+ * One entry of the dashboard sidebar: an installed app, or one of the
+ * dashboard's own pages, named as the dashboard names it.
+ */
+export interface SidebarPin {
+  type: "app" | "builtin";
+  id: string;
+}
+
+/**
+ * Answer of `GET /api/sidebar`, and of `PUT` and `DELETE
+ * /api/sidebar/pins/:type/:id` after the write: the sidebar's pins, in order.
+ */
+export interface SidebarResponse {
+  pins: SidebarPin[];
+}
+
 export interface AppListResponse {
   apps: InstalledAppCard[];
 }

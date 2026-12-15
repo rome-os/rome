@@ -11,6 +11,8 @@ import type {
   AppReadmeResponse,
   InstalledAppCard,
   SpecSource,
+  SidebarPin,
+  SidebarResponse,
 } from "@rome/api-types/apps";
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -28,6 +30,7 @@ import { appIdToPathSegment, assertValidAppId } from "../../apps/packaging/index
 import { isPublishableSource, publishAppBundle, publishArtifactRoot } from "../../apps/publish.js";
 import { findUpgradeCandidates } from "../../apps/upgrade-detector.js";
 import { isInLauncher } from "../../apps/launcher.js";
+import { SIDEBAR_PINS_SETTING_KEY, sidebarPins, withPin } from "../../apps/sidebar.js";
 import { parseSkillFrontmatterResult } from "../../apps/packaging/skill-frontmatter.js";
 import { getProfileAppsDir, getProjectsRoot } from "../../paths.js";
 import {
@@ -92,6 +95,15 @@ export function deriveAppProjectPath(
   return relativePath.split(sep).join("/");
 }
 
+/** How the dashboard names its own pages in a sidebar pin. */
+const BUILTIN_PIN_ID = /^[a-z][a-z0-9-]{0,63}$/;
+
+/** Whether the sidebar can hold the app: a running app on the launcher with a page. */
+function canPinApp(view: ReturnType<AppCatalog["list"]>[number]): boolean {
+  const resolved = isResolvedApp(view) ? view : null;
+  return isInLauncher(view) && !!resolved?.web && deriveRuntimeStatusFromView(view) === "active";
+}
+
 function toInstalledAppCard(
   view: ReturnType<AppCatalog["list"]>[number],
   permission: Permission,
@@ -145,7 +157,7 @@ function toInstalledAppCard(
     hideInLauncher: view.hideInLauncher === true,
     isInLauncher: isInLauncher(view),
     canRemix: origin === "appstore" && view.state === "installed" && view.includeSource === true,
-    canPin: href !== null,
+    canPin: canPinApp(view),
     canPublish:
       view.state === "installed" &&
       view.appId !== SYSTEM_APP_ID &&
@@ -854,6 +866,45 @@ export function appsRoutes(deps: ApiDeps): Hono {
       }
     }
   });
+
+  // The dashboard sidebar's pins, and the write that adds or removes one and
+  // keeps every other pin in its place. Core holds a built-in pin as the
+  // dashboard names it and decides only which apps the sidebar can hold.
+  app.get("/sidebar", async (c) => {
+    const stored = await deps.settingsRepo.get(SIDEBAR_PINS_SETTING_KEY);
+    const response: SidebarResponse = { pins: sidebarPins(stored) };
+    return c.json(response);
+  });
+  app.put("/sidebar/pins/:type/:id", (c) => setPinned(c, true));
+  app.delete("/sidebar/pins/:type/:id", (c) => setPinned(c, false));
+
+  function setPinned(c: Context, pinned: boolean) {
+    const type = c.req.param("type");
+    const id = c.req.param("id") ?? "";
+    if (type !== "app" && type !== "builtin") {
+      return c.json({ error: `Unknown pin type "${type}"` }, 400);
+    }
+    if (type === "app") {
+      try {
+        assertValidAppId(id);
+      } catch {
+        return c.json({ error: "Invalid app id" }, 400);
+      }
+      if (pinned) {
+        const view = deps.appCatalog.get(id);
+        if (!view) return c.json({ error: `App "${id}" is not installed` }, 404);
+        if (!canPinApp(view)) return c.json({ error: `App "${id}" cannot be pinned` }, 409);
+      }
+    } else if (!BUILTIN_PIN_ID.test(id)) {
+      return c.json({ error: "Invalid built-in page id" }, 400);
+    }
+    const pin: SidebarPin = { type, id };
+    const stored = deps.settingsRepo.update(SIDEBAR_PINS_SETTING_KEY, (current) =>
+      withPin(current, pin, pinned),
+    );
+    const response: SidebarResponse = { pins: sidebarPins(stored) };
+    return c.json(response);
+  }
 
   app.get("/apps/:appId", async (c) => {
     const appId = c.req.param("appId");
