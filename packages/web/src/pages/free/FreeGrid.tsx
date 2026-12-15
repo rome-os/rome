@@ -44,6 +44,7 @@ import { useToolTrace } from "./tool-trace";
 import { getWidgetFullHref } from "./widget-links";
 import {
   autoPlaceApp,
+  placeInstalledApp,
   autoPlaceProjects,
   applyFirstPageLayout,
   collapseToolsOnMount,
@@ -362,7 +363,11 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
 
   useEffect(() => {
     return eventBus.on<{ appId: string }>("app:installed", ({ appId }) => {
-      autoPlaceApp(resolveAppToOpen(appId));
+      const shown = resolveAppToOpen(appId);
+      // A carrier's tab shows another app, which hears no change of its own,
+      // so that tab opens again to show what was installed.
+      if (shown === appId) placeInstalledApp(appId);
+      else autoPlaceApp(shown);
     });
   }, [eventBus]);
 

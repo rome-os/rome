@@ -19,7 +19,10 @@ import {
   isEnabledOAuthProvider,
   isOAuthProvider,
 } from "../../connections/oauth/oauth-providers.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ConnectionRegistry } from "../../connections/index.js";
 import type { GrantValue } from "../../connections/grant.js";
 import { reachedAccount } from "../../connections/connection.js";
@@ -34,7 +37,7 @@ import {
   type ConnectionStatus,
   type NeededSetting,
 } from "../../connections/status.js";
-import { accessKept, disconnectConnection } from "../../connections/disconnect.js";
+import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
   CapabilityStatus,
@@ -189,7 +192,13 @@ interface GrantDetailView {
   tokenExpiresAt: string | null;
 }
 
-function connectHint(connectionKind: string, state: ConnectionState | null): ConnectHint | null {
+function connectHint(
+  descriptor: ConnectionDescriptor | null,
+  connectionKind: string,
+  state: ConnectionState | null,
+): ConnectHint | null {
+  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so.
   const link = createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state === "broken" });
@@ -270,7 +279,11 @@ function buildConnectionView(
       registry.getDescriptor(conn.connectionKind),
       grants,
     ),
-    connect: connectHint(conn.connectionKind, conn.state()),
+    connect: connectHint(
+      registry.getDescriptor(conn.connectionKind) ?? null,
+      conn.connectionKind,
+      conn.state(),
+    ),
     connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
@@ -363,7 +376,7 @@ function placeholderView(
       descriptor,
       grants,
     ),
-    connect: connectHint(connectionKind, null),
+    connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
@@ -539,26 +552,14 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const name = c.req.param("name");
     if (!(name in conn.auth.grants())) return c.json({ error: "Unknown grant." }, 404);
 
-    // Cancel a live setup first, OUTSIDE the grant's section, so it cannot
-    // re-import the credential after the revoke (a setup waiting at its
-    // guardian-link unwinds with no write; one already committing runs to
-    // `done` first, then the disconnect wins as the final state). The
-    // disconnect itself runs inside that section.
-    const settled = await deps.setupManager?.cancelActive(conn.id, name);
-    // A fix that was committing when the cancel landed may have reached
-    // another account: it ended this connection and started one to that
-    // account. The guardian asked to take away the access they were fixing,
-    // so the disconnect ends the connection the fix started.
-    const target =
-      settled?.status === "done" && settled.grant.ended === conn.id
-        ? settled.grant.connectionId
-        : conn.id;
-    const ended =
-      target && findConnection(registry, target) ? await registry.disconnect(target) : {};
+    // The connection ends with its grant, the same way as `DELETE /connections/:id`.
+    const outcome = await disconnectConnection(registry, deps.setupManager, conn.id);
     c.header("Cache-Control", "no-store");
-    // The connection ended either way. The platform may still hold the access
-    // when taking it back failed, so the guardian is told.
-    return c.json({ ok: true, connection: null, ...accessKept(ended) });
+    return c.json({
+      ok: true,
+      connection: null,
+      ...(outcome.status === "disconnected" && outcome.warning ? { warning: outcome.warning } : {}),
+    });
   });
 
   app.delete("/connections/:id", async (c) => {

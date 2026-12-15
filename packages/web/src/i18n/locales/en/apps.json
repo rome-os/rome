@@ -282,7 +282,8 @@
     "failedTitle": "Failed to load app",
     "errors": {
       "loadFailed": "Failed to load app manifest"
-    }
+    },
+    "updated": "Updated to v{{version}}"
   },
   "accessGate": {
     "title": "{{name}} requires Rome Cloud access",

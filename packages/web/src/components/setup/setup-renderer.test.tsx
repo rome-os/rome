@@ -100,6 +100,31 @@ describe("SetupRenderer standard renderers", () => {
     expect(onSubmit).toHaveBeenCalledWith({ region: "eu" });
   });
 
+  it("awaiting-input starts a field at the answer the setup picked, and leaves the others empty", async () => {
+    const onSubmit = rs.fn();
+    const user = userEvent.setup();
+    renderState(
+      {
+        status: "awaiting-input",
+        form: {
+          fields: [
+            { name: "region", label: "Region", options: ["us", "eu"], value: "eu" },
+            { name: "plan", label: "Plan", options: ["free", "paid"] },
+          ],
+        },
+      },
+      { onSubmit },
+    );
+    const submit = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await user.click(screen.getByLabelText("Plan"));
+    await user.click(
+      within(await screen.findByRole("listbox")).getByRole("option", { name: "paid" }),
+    );
+    await user.click(submit);
+    expect(onSubmit).toHaveBeenCalledWith({ region: "eu", plan: "paid" });
+  });
+
   it("awaiting-input renders the form's setup guide — numbered steps and links", () => {
     renderState({
       status: "awaiting-input",

@@ -293,6 +293,7 @@ function writeChanges(
     columns.modelThreadId = state.modelThreadId;
     columns.model = state.model;
   }
+  if (changes.has("model")) columns.model = state.model;
   if (changes.has("reasoningEffort")) columns.reasoningEffort = state.reasoningEffort;
   if (changes.has("workingDir")) columns.workingDir = state.workingDir;
   if (changes.has("contextTokens")) columns.contextTokens = state.contextTokens;

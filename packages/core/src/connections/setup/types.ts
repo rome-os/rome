@@ -37,6 +37,9 @@ export interface SetupFormField {
   format?: "line" | "multiline" | "file";
   /** Presented as a select when set. */
   options?: SetupFormFieldOption[];
+  /** The answer already picked when the form shows, which the guardian can
+   *  change. Absent, the field starts empty. */
+  value?: string;
 }
 
 /** A labeled external link inside a view (e.g. "Open the Developer Portal"). */

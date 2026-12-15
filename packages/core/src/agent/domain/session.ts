@@ -91,6 +91,7 @@ export interface SessionState {
  *  a different fact, never undo each other's write. */
 export type SessionChange =
   | "turn"
+  | "model"
   | "reasoningEffort"
   | "workingDir"
   | "lastActiveAt"
@@ -252,6 +253,16 @@ export class Session {
         checkpointId: run.checkpoint.checkpointId,
       });
     }
+  }
+
+  /**
+   * Forgets the session model pin, keeping the provider and its thread: the
+   * next turn resolves its model as a new session's first turn would, and its
+   * success pins the model it ran. docs/concepts/sessions.md#model-pin
+   */
+  forgetModel(): void {
+    this.state.model = null;
+    this.changes.add("model");
   }
 
   /**

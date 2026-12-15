@@ -320,6 +320,7 @@ export function makeAgentsDescriptor(
 ): ConnectionDescriptor {
   return {
     connectionKind: AGENTS_KIND,
+    needsRomeCloud: true,
     label: "Agents",
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.

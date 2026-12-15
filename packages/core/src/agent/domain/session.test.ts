@@ -79,6 +79,17 @@ describe("Session", () => {
     expect(session.pendingChanges().checkpoints).toEqual([]);
   });
 
+  it("forgetModel() forgets the pin and keeps the provider and its thread", () => {
+    const session = Session.create("main");
+    session.recordTurn({ provider: "anthropic", modelThreadId: "t-1", model: "claude-sonnet-5-5" });
+    session.markSaved();
+    session.forgetModel();
+    expect(session.model).toBeNull();
+    expect(session.provider).toBe("anthropic");
+    expect(session.modelThreadId).toBe("t-1");
+    expect([...session.pendingChanges().changes]).toEqual(["model"]);
+  });
+
   it("tracks which facts changed since the last save", () => {
     const session = Session.create("main");
     expect([...session.pendingChanges().changes]).toEqual([]);

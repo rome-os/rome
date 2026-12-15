@@ -19,16 +19,19 @@ enum CommentCopy {
     static var placeholder: String { String(localized: "Ask Rome about this…") }
     static var noNote: String { String(localized: "No comment, just the quote") }
 
-    /// What a chip shows: the note, else the first quote's line.
+    /// What a chip shows: the note, else the first quote's line, after the
+    /// app's name for text selected in an app.
     static func chip(_ comment: CommentDraft) -> String {
         let note = comment.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !note.isEmpty { return note }
-        return comment.quotes.first.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text).line } ?? noNote
+        let text = !note.isEmpty ? note : comment.quotes.first.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text).line } ?? noNote
+        return comment.app.map { "\($0.name) · \(text)" } ?? text
     }
 
-    /// A quote's line, an automation's named first.
+    /// A quote's line, an automation's or an app's named first.
     static func quoteLine(_ quote: MessagePart.ReplyQuote) -> String {
-        quote.author == "automated" ? "\(quote.name ?? String(localized: "Automation")) · \(quote.line)" : quote.line
+        if quote.author == "automated" { return "\(quote.name ?? String(localized: "Automation")) · \(quote.line)" }
+        if quote.author == CommentDraft.App.author, let name = quote.name { return "\(name) · \(quote.line)" }
+        return quote.line
     }
 }
 
@@ -83,8 +86,11 @@ struct CommentChips: View {
 /// The note card: the quotes, a note field, and Add, or Save and Delete for
 /// a comment already in the composer.
 struct AskRomeCard: View {
-    let store: TranscriptStore
     let request: AskRomeRequest
+    /// Add, or Done on a chip's card, with the note as written.
+    let save: @MainActor (CommentDraft) -> Void
+    /// Delete on a chip's card.
+    var remove: @MainActor (UUID) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @FocusState private var focused: Bool
@@ -103,7 +109,7 @@ struct AskRomeCard: View {
                         .hairline(radius: 12)
                     if request.editing {
                         Button(role: .destructive) {
-                            store.removeComment(request.comment.id)
+                            remove(request.comment.id)
                             dismiss()
                         } label: {
                             Label("Remove comment", systemImage: "trash")
@@ -123,7 +129,7 @@ struct AskRomeCard: View {
                     Button(request.editing ? String(localized: "Done") : String(localized: "Add")) {
                         var comment = request.comment
                         comment.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-                        store.saveComment(comment)
+                        save(comment)
                         dismiss()
                     }
                 }
@@ -228,7 +234,7 @@ private struct AskRomeCardModifier: ViewModifier {
         if let store {
             @Bindable var store = store
             content.sheet(item: $store.askingRome) { request in
-                AskRomeCard(store: store, request: request)
+                AskRomeCard(request: request, save: { store.saveComment($0) }, remove: { store.removeComment($0) })
             }
         } else {
             content

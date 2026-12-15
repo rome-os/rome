@@ -349,12 +349,16 @@ final class APIClient: Sendable {
     /// A request to an `/api/…` path on this instance that answers any status
     /// with its JSON body. The session cookie goes only here: the URL is built
     /// on the instance's origin, never taken whole from a server's answer.
-    func exchange(method: String, apiPath: String, json: JSONValue?) async throws -> ConnectReply {
+    /// `timeout` replaces the session's 30 seconds for a call the server
+    /// answers only once its work is done, such as an app's install. A 401
+    /// renews the session and goes once more, as every request does.
+    func exchange(method: String, apiPath: String, json: JSONValue?, timeout: TimeInterval? = nil, retried: Bool = false) async throws -> ConnectReply {
         guard let url = Self.instanceURL(origin: origin, apiPath: apiPath) else { throw APIError.notFound }
         // Built from `url` as it is: going through a path would encode an
         // already-encoded segment, such as a Store app's `@alice%2Fmeals`, twice.
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         signIn(&request)
         if let json {
@@ -369,6 +373,10 @@ final class APIClient: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw APIError.network }
         if http.statusCode == 401 {
+            if !retried, let renew {
+                guard await renew() else { throw APIError.unauthorized }
+                return try await exchange(method: method, apiPath: apiPath, json: json, timeout: timeout, retried: true)
+            }
             onUnauthorized()
             throw APIError.unauthorized
         }

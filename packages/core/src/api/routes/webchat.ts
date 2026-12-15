@@ -3562,7 +3562,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
   // "Back to default": a chat pinned to a model, kept by a card or a change of
   // the default, or picked by its owner, follows the default provider again
-  // from its next turn, at the strength it runs now.
+  // from its next turn (ChatProviders.follow says on which model).
   app.post("/chat/sessions/:id/model/follow-default", async (c) => {
     const sessionId = c.req.param("id");
     // A fork chat the guardian can keep talking to is held as any chat is.

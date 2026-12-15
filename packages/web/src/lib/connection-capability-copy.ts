@@ -19,13 +19,14 @@
  *   - `bulletsFallback.*` — the bullet set to use before the identity is known
  *     (so an unconnected bot reads "Reply when people message this account", not a
  *     dangling `{{identity}}`). Only services that interpolate identity carry it.
- *   - `privacyNote` — the lock-box reassurance line, only where warranted
- *     (personal-account sessions, OAuth token storage).
+ *   - `privacyNote` — the lock-box reassurance line, shown for a kind whose copy
+ *     has one (personal-account sessions, OAuth token storage).
  *
  * Shared card headings ("This connection lets your agent" etc.) and the
  * "Available to add" label live under `connections.headings.*`.
  */
 
+import i18n from "@/i18n";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 
 /**
@@ -116,7 +117,8 @@ export function slotCardCopy(
     params: slot.identity ? { identity: slot.identity } : undefined,
   }));
 
-  const privacyNote: CopyDescriptor | null = PRIVACY_SLOTS.has(slotKey)
+  // A kind whose copy says how its access is approved and taken back shows it.
+  const privacyNote: CopyDescriptor | null = i18n.exists(`${base}.privacyNote`, { ns: "settings" })
     ? { key: `${base}.privacyNote` }
     : null;
 
@@ -129,13 +131,3 @@ export function slotCardCopy(
  * drops the subtitle, so a subtitle elsewhere would rarely reach the screen.
  */
 const SUBTITLE_SLOTS = new Set(["telegram.bot"]);
-
-/** Slots that carry a `privacyNote` lock box. */
-const PRIVACY_SLOTS = new Set([
-  "telegram_user.bot",
-  "github.user",
-  "github_app.user",
-  "google.user",
-  "microsoft.user",
-  "shopify.user",
-]);

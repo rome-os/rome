@@ -129,6 +129,16 @@ export interface ChatProvidersDeps {
   ) => Promise<{ providerId: string; model: string } | null>;
   /** The tier the chat's agent asks for, when it names one. */
   agentTier?: (agentName: string | null) => ModelTier | undefined;
+  /**
+   * Forgets the session model pin of the chat's session, live or stored, so
+   * its next turn resolves its model as a new chat's would.
+   */
+  forgetModel?: (chatId: string, agentName: string | null) => Promise<void>;
+  /**
+   * The model Rome picks for a chat of its kind on the default now, such as a
+   * Concierge chat's strong model. Null when the chat runs by its agent's tier.
+   */
+  romeModel?: (chat: { id: string; agentName?: string | null }) => ModelSelectionId | null;
 }
 
 export interface ChatProviders {
@@ -149,9 +159,12 @@ export interface ChatProviders {
   keep(chatId: string, provider: AccountedProviderId): Promise<ModelSelectionId | null>;
   /**
    * "Back to default": one pinned chat follows the default again, from its
-   * next run, at the strength it runs now, whether it was kept or its owner
-   * picked the model. Returns the model it runs next, or null when it already
-   * followed the default.
+   * next run, on the model a chat that never left the default runs. A chat
+   * Rome picks a model for takes that one. A kept chat runs the default at the
+   * strength it runs now, since Rome chose that strength. An owner's pick
+   * turns to Auto and its session forgets the model it ran, so it runs its
+   * agent's tier on the default. Returns the model it stores, or null when it
+   * stores none or already followed the default.
    */
   follow(chatId: string): Promise<ModelSelectionId | null>;
   /**
@@ -367,23 +380,32 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
           map.delete(key);
           return was;
         });
-        if (!pinnedModelOf(chat, heldOn)) return null;
+        const pin = pinnedModelOf(chat, heldOn);
+        if (!pin) return null;
         const stored = chat.largeModelSelection;
         const current = deps.currentDefault?.() ?? null;
-        if (!isModelSelectionId(stored)) {
-          // Held with no model of its own, as a fork is: it follows the
-          // default at the strength of the model it last ran, as Rome's choice.
-          const next = current
-            ? await on(chatId, chat.agentName ?? null, null, providerOfDefault(current))
-            : null;
-          await deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-          deps.selectModel(chatId, chat.agentName ?? null, next);
-          return next;
+        const agentName = chat.agentName ?? null;
+        const rome = deps.romeModel?.(chat) ?? null;
+        let next: ModelSelectionId | null;
+        if (rome) next = rome;
+        // The owner chose the strength too: Auto, with the session's pin on
+        // the owner's model forgotten, so the next turn runs its agent's tier
+        // on the default, as a new chat's would.
+        else if (pin.by === "owner") {
+          await deps.webchatRepo.updateSessionLargeModelSelection(chatId, null, "auto");
+          await deps.forgetModel?.(chatId, agentName);
+          deps.selectModel(chatId, agentName, null);
+          return null;
         }
-        // Its strength stays: the default's model of the same strength.
-        const next = followingSelection(stored, current, deps.accounts.read().openai?.account);
+        // Held with no model of its own, as a fork is: it follows the
+        // default at the strength of the model it last ran, as Rome's choice.
+        else if (!isModelSelectionId(stored)) {
+          next = current ? await on(chatId, agentName, null, providerOfDefault(current)) : null;
+        }
+        // Kept: its strength stays, on the default's model of that strength.
+        else next = followingSelection(stored, current, deps.accounts.read().openai?.account);
         await deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-        deps.selectModel(chatId, chat.agentName ?? null, next);
+        deps.selectModel(chatId, agentName, next);
         return next;
       }),
     release: (chatId) =>
