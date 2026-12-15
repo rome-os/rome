@@ -4,38 +4,11 @@ import WebKit
 @testable import Rome
 
 /// The sheet's loading bar waits for the app itself, which the page mounts
-/// after its own load.
+/// after its own load. The tests wait for the page's events, not for a time:
+/// in CI the whole suite shares the main actor, which can hold a load or a
+/// message back for a minute.
 @MainActor
-@Suite(.serialized) struct AppShownScriptTests {
-    /// Loads `html` with the script and answers whether the page said its
-    /// app shows within `wait` after the page's own load. The waits are long
-    /// because the whole suite shares the main actor in CI, which delays
-    /// both the load and the message; a page that shows ends the wait early.
-    /// `afterLoad` runs in the page once it has loaded, as the dashboard
-    /// mounts the app after its own load.
-    private func shown(_ html: String, afterLoad: String? = nil, wait: Duration = .seconds(30)) async -> Bool {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        var told = false
-        AppShownScript.install(in: configuration.userContentController) { told = true }
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: configuration)
-        let loaded = PageLoad()
-        view.navigationDelegate = loaded
-        view.loadHTMLString(html, baseURL: URL(string: "https://rome.example/full/apps/notes"))
-        // A first web view in the run starts its web process: allow for it.
-        let start = ContinuousClock.now
-        while !loaded.finished && ContinuousClock.now < start + .seconds(60) {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        if let afterLoad { _ = try? await view.evaluateJavaScript(afterLoad) }
-        let deadline = ContinuousClock.now + wait
-        while !told && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        AppShownScript.remove(from: configuration.userContentController)
-        return loaded.finished && told
-    }
-
+@Suite(.serialized, .timeLimit(.minutes(5))) struct AppShownScriptTests {
     /// A page as the dashboard draws an app's: `main`, the host and its
     /// shadow root, with the app's mount still empty.
     private let appPage = """
@@ -52,26 +25,76 @@ import WebKit
     document.querySelector('[data-app-id]').shadowRoot.getElementById('root').append(document.createElement('div'));
     """
 
-    @Test func theAppShowsOnceItHasMounted() async {
-        #expect(await shown(appPage, afterLoad: mountApp))
+    /// A web view with the script, loading `html`.
+    private func open(_ html: String) -> (WKWebView, PageEvents) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let events = PageEvents()
+        AppShownScript.install(in: configuration.userContentController) { [weak events] in events?.shown() }
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: configuration)
+        view.navigationDelegate = events
+        view.loadHTMLString(html, baseURL: URL(string: "https://rome.example/full/apps/notes"))
+        return (view, events)
+    }
+
+    @Test func theAppShowsOnceItHasMounted() async throws {
+        let (view, events) = open(appPage)
+        await events.loaded()
+        #expect(!events.told)
+
+        _ = try await view.evaluateJavaScript(mountApp)
+
+        await events.shownToView()
+        #expect(events.told)
+        AppShownScript.remove(from: view.configuration.userContentController)
     }
 
     @Test func aPageThatOnlyHoldsTheAppsPlaceIsNotShownYet() async {
-        #expect(await !shown(appPage, wait: .seconds(1)))
+        let (view, events) = open(appPage)
+        await events.loaded()
+        try? await Task.sleep(for: .seconds(1))
+
+        #expect(!events.told)
+        AppShownScript.remove(from: view.configuration.userContentController)
     }
 
     @Test func aPageInTheAppsPlaceShowsAtOnce() async {
         // An error or an access panel: the page's main, with no app in it.
-        #expect(await shown("<html><body><div id='root'><main><p>Could not load</p></main></div></body></html>"))
+        let (view, events) = open("<html><body><div id='root'><main><p>Could not load</p></main></div></body></html>")
+
+        await events.shownToView()
+        #expect(events.told)
+        AppShownScript.remove(from: view.configuration.userContentController)
     }
 }
 
-/// Says when a page has loaded.
+/// What a test page has done: loaded, and said its app shows.
 @MainActor
-private final class PageLoad: NSObject, WKNavigationDelegate {
-    var finished = false
+private final class PageEvents: NSObject, WKNavigationDelegate {
+    private(set) var finished = false
+    private(set) var told = false
+    private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    private var shownWaiters: [CheckedContinuation<Void, Never>] = []
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         finished = true
+        loadWaiters.forEach { $0.resume() }
+        loadWaiters = []
+    }
+
+    func shown() {
+        told = true
+        shownWaiters.forEach { $0.resume() }
+        shownWaiters = []
+    }
+
+    func loaded() async {
+        if finished { return }
+        await withCheckedContinuation { loadWaiters.append($0) }
+    }
+
+    func shownToView() async {
+        if told { return }
+        await withCheckedContinuation { shownWaiters.append($0) }
     }
 }
