@@ -88,7 +88,7 @@ export function DeviceMenu({
                 </DropdownMenuItem>
               )}
               {self.removeUrl && (
-                <DropdownMenuItem asChild className="text-primary [&_svg]:text-primary">
+                <DropdownMenuItem asChild className="text-primary-text [&_svg]:text-primary-text">
                   <a href={self.removeUrl} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="size-4" aria-hidden />
                     {m.manage.removeOnCloud}

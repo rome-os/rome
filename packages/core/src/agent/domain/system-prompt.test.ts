@@ -65,12 +65,14 @@ describe("buildPromptPrefix", () => {
     expect(prefix).toContain("# Installed Apps");
   });
 
-  it("gives an agent that delegates its work only where memory and the docs are", () => {
+  it("gives an agent that delegates its work the command line tools and only where memory and the docs are", () => {
     const prefix = buildPromptPrefix(
       { ...agent, name: "concierge", policy: { loadMemory: true, delegatesWork: true } },
       { ...material, runtime: { ...material.runtime, docsDir: "/docs" } },
     );
-    expect(prefix).not.toContain("# Command Line Tools");
+    expect(prefix).toContain("# Command Line Tools");
+    expect(prefix).toContain("run `gh` rather than answering from memory");
+    expect(prefix).toContain("`rome-node`");
     expect(prefix).not.toContain("# Installed Apps");
     const runtime = prefix.split("\n\n---\n\n").find((s) => s.startsWith("# Runtime Context"));
     expect(runtime).toBe(

@@ -21,6 +21,9 @@ struct TopicChatScreen: View {
     /// Pushed over an app in its sheet: the header has Back in place of the
     /// drawer button, and `onMenu` goes back.
     var backs = false
+    /// An app chat's app, from a tap on the header's avatar; nil leaves the
+    /// tap on the Agent page.
+    var onOpenApp: ((InstalledApp) -> Void)? = nil
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -83,7 +86,8 @@ struct TopicChatScreen: View {
                 },
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
-                onDelete: { title in retire(.delete, title) }
+                onDelete: { title in retire(.delete, title) },
+                onOpenApp: headerOpenApp
             )
         }
         .overlay(alignment: .top) {
@@ -251,6 +255,16 @@ struct TopicChatScreen: View {
         }
     }
 
+    /// The avatar's tap in an app chat, when the shell opens apps from here:
+    /// the keyboard goes down under the app.
+    private var headerOpenApp: ((InstalledApp) -> Void)? {
+        guard let onOpenApp else { return nil }
+        return { app in
+            composerFocused = false
+            onOpenApp(app)
+        }
+    }
+
     /// Unarchive from the banner or the header's "…": a second tap while
     /// the first is read starts no other.
     private func unarchive() {
@@ -383,6 +397,8 @@ private struct TopicChatHeader: View {
     let onUnarchive: () -> Void
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
+    /// Opens an app chat's app.
+    let onOpenApp: ((InstalledApp) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -392,6 +408,7 @@ private struct TopicChatHeader: View {
         let activity = workspace.topics.activity(for: chatId)
         // An app chat goes by its app, its icon inside the avatar.
         let app = workspace.chatApp(chatId)
+        let openApp = Self.openApp(workspace.headerApp(chatId), onOpenApp)
         let menu = TopicHeaderMenu(
             blank: chatId == nil,
             archived: workspace.isArchivedTopic(chatId),
@@ -421,7 +438,8 @@ private struct TopicChatHeader: View {
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             blank: chatId == nil,
             tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
-            backs: backs
+            backs: backs,
+            onOpenApp: openApp
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
@@ -429,6 +447,12 @@ private struct TopicChatHeader: View {
         .background(alignment: .top) {
             ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
         }
+    }
+
+    /// The avatar's tap on the app: nil, so the Agent page, without an app or a way to open it.
+    private static func openApp(_ app: InstalledApp?, _ open: ((InstalledApp) -> Void)?) -> (() -> Void)? {
+        guard let app, let open else { return nil }
+        return { open(app) }
     }
 }
 

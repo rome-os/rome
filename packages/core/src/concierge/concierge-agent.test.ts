@@ -539,12 +539,14 @@ describe("the Concierge agent", () => {
     expect(prompt).toContain("one that is not this chat's and not one of its tasks");
   });
 
-  it("looks up quick facts itself, a few searches at most, and never scrapes with the shell", () => {
-    expect(concierge.tools).toContain("WebSearch");
-    expect(concierge.tools).not.toContain("WebFetch");
-    expect(prompt).toContain("At most three searches a turn");
-    expect(prompt).toContain("Everything else is a task: more of the web than a quick search");
-    expect(prompt).toContain("Never fetch pages with the shell");
+  it("checks what its tools can tell it, with no cap on the web, and hands work on", () => {
+    expect(concierge.tools).toEqual(expect.arrayContaining(["Bash", "WebSearch", "WebFetch"]));
+    expect(prompt).toContain("Check what a tool can tell you before you answer from memory");
+    expect(prompt).toContain("a PR's state with `gh`");
+    expect(prompt).toContain("Everything else is a task: work on files outside memory, code");
+    expect(prompt).not.toContain("At most three searches a turn");
+    expect(prompt).not.toContain("Never fetch pages with the shell");
+    expect(prompt).not.toContain("more of the web than a quick search");
   });
 
   it("can find and delete the routine that watches a task row", () => {

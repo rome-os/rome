@@ -35,12 +35,14 @@ function appMenu(): Electron.MenuItemConstructorOptions[] {
 }
 
 function setup() {
-  let romeItems: Electron.MenuItemConstructorOptions[] = [{ label: "Ray's Rome" }];
+  let romeItems: Electron.MenuItemConstructorOptions[] = [
+    { label: "Instances", submenu: [{ label: "Ray's Rome" }] },
+    { label: "Log Out…" },
+  ];
   const options = {
     showDashboard: rs.fn(),
     openSettings: rs.fn(),
-    openAuditLog: rs.fn(),
-    rome: () => ({ label: "Rome", items: romeItems }),
+    romeItems: () => romeItems,
     onRomeMenuWillShow: rs.fn(),
   };
   const menu = setupApplicationMenu(options);
@@ -53,16 +55,19 @@ function setup() {
   };
 }
 
-it("opens the Rome's Settings on ⌘, and carries the Rome menu", () => {
+it("opens the Rome's Settings on ⌘, and carries the Rome items below it", () => {
   const { options } = setup();
   const items = appMenu();
   const settings = items.find((item) => item.label === "Settings…");
   expect(settings?.accelerator).toBe("CmdOrCtrl+,");
   (settings?.click as () => void)();
   expect(options.openSettings).toHaveBeenCalled();
-  expect(items.find((item) => item.label === "Rome")?.submenu).toEqual([{ label: "Ray's Rome" }]);
-  // Updates live in the Rome menu now, not beside About.
-  expect(items.some((item) => item.label === "Check for Updates…")).toBe(false);
+  const at = items.indexOf(settings!);
+  expect(items.slice(at + 1, at + 3)).toEqual([
+    { label: "Instances", submenu: [{ label: "Ray's Rome" }] },
+    { label: "Log Out…" },
+  ]);
+  expect(items[at + 3]).toEqual({ type: "separator" });
   expect(setApplicationMenu).toHaveBeenCalled();
 });
 
@@ -72,12 +77,12 @@ it("reads the account when the menu opens, and rebuilds only after it closes", (
   const holder = built.at(-1)!.holder;
   holder.emit("menu-will-show");
   expect(options.onRomeMenuWillShow).toHaveBeenCalled();
-  setRomeItems([{ label: "Team Rome" }]);
+  setRomeItems([{ label: "Instances", submenu: [{ label: "Team Rome" }] }]);
   menu.rebuild();
   expect(built.length).toBe(before);
   holder.emit("menu-will-close");
   expect(built.length).toBe(before + 1);
-  expect(appMenu().find((item) => item.label === "Rome")?.submenu).toEqual([
+  expect(appMenu().find((item) => item.label === "Instances")?.submenu).toEqual([
     { label: "Team Rome" },
   ]);
   menu.rebuild();

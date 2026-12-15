@@ -38,7 +38,6 @@ import type { TrayChat } from "./tray-chats";
 import { openPath, showDesktopNotification } from "./notifications";
 import { setupApplicationMenu } from "./menu";
 import { createRomeMenu } from "./rome-menu";
-import { trayMessages } from "./tray-i18n";
 import { showAppDialog } from "./app-dialog";
 import { shouldReturnToDashboard } from "./startup-surface";
 import type { RuntimeStatus } from "./runtime/provider";
@@ -150,7 +149,7 @@ async function bootstrap() {
     runtime = controller.runtime;
     const keepAwake = new KeepAwake(powerSaveBlocker, readKeepDisplayOn);
     // Opened before the device connects, and never fatal: an unavailable log makes this
-    // computer refuse remote requests and shows why in Rome → Computer Use Log…
+    // computer refuse remote requests and shows why in Rome → Logs → Computer Use Logs…
     const audit = await openAudit();
     if (audit.state.state === "unavailable")
       log.warn(`Audit log unavailable: ${audit.state.message}`);
@@ -278,7 +277,7 @@ async function bootstrap() {
         sendDeviceStatus(device.status());
       },
     };
-    // Every sign-out the person asks for: the welcome page's and the Rome menu's.
+    // Every sign-out the person asks for: the welcome page's and the app menu's.
     const signOutOfCloud = async () => {
       cloudAccount.cancelSignIn();
       if (deviceHost) await deviceHost.signOut();
@@ -335,7 +334,7 @@ async function bootstrap() {
       locale: locale.resolve,
       onboardingStatus: macOnboarding.status,
       signOut: signOutOfCloud,
-      // The Rome menu is set up below; its dashboard asks only once it is open.
+      // The Rome items are set up below; the Rome's dashboard asks only once it is open.
       confirmSignOut: () => romeMenu.signOut(),
       device,
       apps: appShimsSupported() ? appShims : undefined,
@@ -495,6 +494,7 @@ async function bootstrap() {
       showSignIn: () => void showMainWindow(),
       signOut: signOutOfCloud,
       openLogs: () => runtime.openLogs(),
+      openComputerUseLogs: openAuditWindow,
       updater: {
         status: () => updateManager.getStatus(),
         // The check only broadcasts a status, so a menu says what it found.
@@ -531,8 +531,7 @@ async function bootstrap() {
         }
       },
       openSettings,
-      openAuditLog: openAuditWindow,
-      rome: () => ({ label: trayMessages[locale.resolve()].rome.menu, items: romeMenu.items() }),
+      romeItems: () => romeMenu.items(),
       onRomeMenuWillShow: () => void romeMenu.refresh(),
     });
     romeMenu.onChange(applicationMenu.rebuild);

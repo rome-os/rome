@@ -48,6 +48,7 @@ const LINES: Record<string, Lines> = {
   chat_send: PASS_ON,
   chat_read: TASK_PROGRESS,
   websearch: WEB,
+  webfetch: WEB,
   personal_data_catalog: PERSONAL_DATA,
   personal_data_query: PERSONAL_DATA,
   read_devices: DEVICE,

@@ -7228,6 +7228,55 @@ describe("Concierge connect_card", () => {
     expect(cards(notOffered)[0][0]).toMatchObject({ service: "github" });
   });
 
+  it("connects the Notion not yet working, Rome's own first", async () => {
+    const romeConnect = { kind: "dashboard" } as const;
+    const notion = (origin: string, state: string | null, connect: unknown) => ({
+      service: "notion",
+      label: "Notion",
+      origin,
+      state,
+      connect,
+    });
+
+    // Neither works: Rome's own, though the toolkit comes first in the list.
+    const neither = setup();
+    withServices(neither, [
+      notion("composio", null, MAIL_CONNECT),
+      notion("connection", null, romeConnect),
+    ]);
+    await neither.tool("connect_card", { service: "notion" });
+    expect(cards(neither)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+
+    // Rome's works: the toolkit, which following Notion needs.
+    const romeWorks = setup();
+    withServices(romeWorks, [
+      notion("composio", null, MAIL_CONNECT),
+      notion("connection", "working", null),
+    ]);
+    const shown = await romeWorks.tool("connect_card", { service: "notion" });
+    expect(shown.isError).toBeFalsy();
+    expect(cards(romeWorks)[0][0]).toMatchObject({ service: "notion", connect: MAIL_CONNECT });
+
+    // Rome's broken: Rome's own, to reconnect it.
+    const romeBroken = setup();
+    withServices(romeBroken, [
+      notion("composio", "working", null),
+      notion("connection", "broken", romeConnect),
+    ]);
+    await romeBroken.tool("connect_card", { service: "notion" });
+    expect(cards(romeBroken)[0][0]).toMatchObject({ service: "notion", connect: romeConnect });
+
+    // Both work: no card.
+    const both = setup();
+    withServices(both, [
+      notion("composio", "working", null),
+      notion("connection", "working", null),
+    ]);
+    expect(text(await both.tool("connect_card", { service: "notion" }))).toMatchObject({
+      connected: true,
+    });
+  });
+
   it("falls back to Settings for a service that is not connected and lists no entry", async () => {
     const s = setup();
     withServices(s, [{ service: "code", label: "Code host", state: null, connect: null }]);

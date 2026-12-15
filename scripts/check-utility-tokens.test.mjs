@@ -180,6 +180,7 @@ test("judges a class by the declaration it compiles to", () => {
     "text-ui",
     "text-aux",
     "bg-primary",
+    "text-primary-text",
     "text-muted-foreground",
     "border-destructive/50",
     // Token reads and arithmetic over them track the token.
@@ -275,6 +276,10 @@ test("judges a class by the declaration it compiles to", () => {
     ["border-t-gray-800", "stock palette color"],
     ["bg-white", "stock palette color"],
     ["ring-black/5", "stock palette color"],
+    // `primary` is a fill; text and icons on a canvas read `primary-text`.
+    ["text-primary", "primary fill as text"],
+    ["hover:text-primary", "primary fill as text"],
+    ["text-primary/80", "primary fill as text"],
     // Reading the raw layer from a component breaks the aliasing direction.
     ["bg-[var(--neutral-500)]", "primitive token read"],
     // A fallback renders whenever the name is undeclared, so a literal one puts

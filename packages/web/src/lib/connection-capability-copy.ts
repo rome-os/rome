@@ -71,6 +71,7 @@ const BULLET_KEYS: Record<string, string[]> = {
   "github_app.user": ["work", "watch", "install"],
   "google.user": ["work"],
   "microsoft.user": ["work"],
+  "notion.user": ["work"],
   "shopify.user": ["work"],
   "composio.user": ["act"],
 };

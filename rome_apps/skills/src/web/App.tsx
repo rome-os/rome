@@ -148,7 +148,9 @@ function AddSkillBar() {
         <span
           className={
             "mb-1.5 shrink-0 rounded-full border px-2 py-0.5 font-mono text-badge " +
-            (detected ? "border-primary/40 text-primary" : "border-border text-subtle-foreground")
+            (detected
+              ? "border-primary/40 text-primary-text"
+              : "border-border text-subtle-foreground")
           }
         >
           {detected?.badge ?? "auto"}
@@ -166,7 +168,7 @@ function AddSkillBar() {
       </div>
       {detected && (
         <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground">
-          <detected.icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+          <detected.icon className="h-3.5 w-3.5 shrink-0 text-primary-text" aria-hidden />
           {detected.hint}
         </p>
       )}
@@ -206,7 +208,7 @@ function SkillRow({
         <span
           className={
             "truncate font-mono text-sm font-medium transition-colors " +
-            (expanded ? "text-primary" : "text-foreground group-hover:text-primary")
+            (expanded ? "text-primary-text" : "text-foreground group-hover:text-primary-text")
           }
         >
           /{skill.name}
@@ -366,7 +368,7 @@ export default function SkillsApp(_props: { bootstrap: RomeAppBootstrap }) {
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="text-foreground underline underline-offset-2 hover:text-primary"
+                className="text-foreground underline underline-offset-2 hover:text-primary-text"
               >
                 Clear filter
               </button>

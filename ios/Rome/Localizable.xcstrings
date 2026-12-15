@@ -9413,6 +9413,36 @@
         }
       }
     },
+    "Needs attention" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要处理"
+          }
+        }
+      }
+    },
+    "See what it needs in Settings → Connections on the web." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页版的「设置 → 连接」中查看需要做什么。"
+          }
+        }
+      }
+    },
+    "These connect through Composio. Set up Composio on the web first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些服务通过 Composio 连接，请先在网页上设置 Composio。"
+          }
+        }
+      }
+    },
     "Disconnect %@?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9739,16 +9769,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "账户"
-          }
-        }
-      }
-    },
-    "Resolve" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "处理"
           }
         }
       }

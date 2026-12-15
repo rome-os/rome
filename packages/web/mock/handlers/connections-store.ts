@@ -323,6 +323,7 @@ const ledger: LedgerEntry[] = [
     { service: "github", grant: "user", connectsThrough: "sign-in" as const },
     { service: "google", grant: "user", connectsThrough: "sign-in" as const },
     { service: "microsoft", grant: "user", connectsThrough: "sign-in" as const },
+    { service: "notion", grant: "workspace", connectsThrough: "sign-in" as const },
     { service: "slack", grant: "workspace", connectsThrough: "setup" as const },
     { service: "shopify", grant: "store", connectsThrough: "sign-in" as const },
   ].map(

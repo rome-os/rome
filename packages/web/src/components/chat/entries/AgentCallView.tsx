@@ -41,7 +41,7 @@ export function AgentCallView({
             to={`/${romeSession._type === "webchat" ? "chat" : "sessions"}/${encodeURIComponent(
               romeSession._romeSessionId,
             )}`}
-            className="font-mono text-aux break-all text-primary hover:underline"
+            className="font-mono text-aux break-all text-primary-text hover:underline"
           >
             {romeSession._romeSessionId}
           </Link>

@@ -1790,6 +1790,9 @@ async function openSession(
       builtinTools: setup.source.definition.tools.filter((name) =>
         resolution.modelProvider.builtinTools.has(name),
       ),
+      // The Concierge reads pages with its shell, so it skips hundreds of app
+      // tools on every turn. A visitor's agent has no shell and keeps them.
+      ...(delegatesForGuardian(setup.source.definition) ? { chatgptApps: false as const } : {}),
       reasoningEffort: reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -4845,4 +4848,9 @@ function earliestOf<M extends { at: Date; id: number }>(
     }
   }
   return earliest;
+}
+
+/** An agent that hands the guardian's work to task chats, as the Concierge does. */
+function delegatesForGuardian(definition: AgentDefinition): boolean {
+  return Boolean(definition.policy?.delegatesWork && !definition.policy.appOnly);
 }

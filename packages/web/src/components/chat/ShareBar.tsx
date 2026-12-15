@@ -256,7 +256,7 @@ export function ShareBar({
 
       {createdUrl && (
         <div className="mt-3 flex items-center gap-2 rounded-8 border border-primary/30 bg-primary/5 p-2">
-          <Check className="size-4 shrink-0 text-primary" />
+          <Check className="size-4 shrink-0 text-primary-text" />
           <Input
             readOnly
             value={createdUrl}
@@ -317,7 +317,7 @@ export function ShareBar({
                     title={justCopied ? t("share.copied", "Copied") : t("share.copy", "Copy")}
                   >
                     {justCopied ? (
-                      <Check className="size-4 text-primary" />
+                      <Check className="size-4 text-primary-text" />
                     ) : (
                       <Copy className="size-4" />
                     )}

@@ -4,27 +4,34 @@ import {
   INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS,
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   connectionsRefreshInterval,
-  type ApiConnection,
-  type ConnectionState,
+  type Kind,
 } from "@/lib/connections-api";
 
-function githubApp(state: ConnectionState | null, installations: number | null): ApiConnection {
-  return {
-    id: state ? "conn-github-app" : null,
-    connectionKind: "github_app",
-    label: "GitHub",
-    state,
-    grants: { user: state ? "authorized" : "unauthorized" },
-    display: { user: null },
-    capabilities: {
-      chat: { state: "unsupported" },
-      act: { state: "unsupported" },
-      watch: { state: "unsupported" },
+/** Rome's GitHub App as `kinds` lists it: an account core is still
+ *  checking, one it has an answer for, or none. */
+function githubApp(account: "checking" | "answered" | "none"): Kind[] {
+  return [
+    {
+      kind: "github_app",
+      name: "GitHub",
+      icon: { url: null },
+      origin: "rome",
+      status: account === "none" ? null : { state: "working" },
+      connect: null,
+      accounts:
+        account === "none"
+          ? []
+          : [
+              {
+                id: "conn-github-app",
+                name: null,
+                handle: null,
+                status: { state: "working" },
+                ...(account === "checking" ? { checking: true as const } : {}),
+              },
+            ],
     },
-    connect: null,
-    setups: {},
-    install: { url: "https://github.com/apps/rome-os/installations/new", installations },
-  };
+  ];
 }
 
 describe("connectionsRefreshInterval", () => {
@@ -36,15 +43,15 @@ describe("connectionsRefreshInterval", () => {
     };
   }
 
-  it("reads again in half a second while a working GitHub App's installations are unknown", () => {
+  it("reads again in half a second while core is still checking an account", () => {
     const { interval } = clocked();
     expect(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS).toBe(500);
-    expect(interval([githubApp("working", null)])).toBe(500);
+    expect(interval(githubApp("checking"))).toBe(500);
   });
 
   it("keeps the half-second reads to 30 seconds, then reads every 30 seconds", () => {
     const { interval, tick } = clocked();
-    const unknown = [githubApp("working", null)];
+    const unknown = githubApp("checking");
     const waits: number[] = [];
     for (let elapsed = 0; elapsed < 2 * 60_000; ) {
       const wait = interval(unknown);
@@ -61,16 +68,15 @@ describe("connectionsRefreshInterval", () => {
     ).toBe(true);
   });
 
-  it("goes back to 30 seconds once GitHub answers, with none or some", () => {
+  it("goes back to 30 seconds once the check ends", () => {
     const { interval } = clocked();
-    interval([githubApp("working", null)]);
-    expect(interval([githubApp("working", 0)])).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
-    expect(interval([githubApp("working", 2)])).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
+    interval(githubApp("checking"));
+    expect(interval(githubApp("answered"))).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
   });
 
-  it("stops the sooner reads 30 seconds into an unknown count, until GitHub answers", () => {
+  it("stops the sooner reads 30 seconds into a check, until it ends", () => {
     const { interval, tick } = clocked();
-    const unknown = [githubApp("working", null)];
+    const unknown = githubApp("checking");
     expect(interval(unknown)).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
     tick(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS - INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
     expect(interval(unknown)).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
@@ -79,14 +85,13 @@ describe("connectionsRefreshInterval", () => {
     tick(10 * 60_000);
     expect(interval(unknown)).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
 
-    expect(interval([githubApp("working", 1)])).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
+    expect(interval(githubApp("answered"))).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
     expect(interval(unknown)).toBe(INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS);
   });
 
-  it("keeps 30 seconds when the GitHub App is not working, or before the first read", () => {
+  it("keeps 30 seconds with no account being checked, or before the first read", () => {
     const { interval } = clocked();
-    expect(interval([githubApp(null, null)])).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
-    expect(interval([githubApp("broken", null)])).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
+    expect(interval(githubApp("none"))).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
     expect(interval(undefined)).toBe(CONNECTIONS_REFRESH_INTERVAL_MS);
   });
 });

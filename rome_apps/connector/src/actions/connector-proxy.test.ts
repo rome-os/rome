@@ -64,10 +64,13 @@ const run = (input: Record<string, unknown>) => createAction(config, deps).execu
 
 beforeEach(() => {
   rs.clearAllMocks();
-  runAction.mockResolvedValue({
+  runAction.mockImplementation(async (name: string) => ({
     status: "error",
-    error: "gmail_not_connected: No Google connection.",
-  });
+    error:
+      name === "core:notion_call"
+        ? "notion_not_connected: No Rome-managed Notion connection."
+        : "gmail_not_connected: No Google connection.",
+  }));
 });
 
 // path-only call: linear's default host (api.linear.app) is filled in by Rome, so
@@ -694,5 +697,66 @@ describe("Rome-managed Outlook routing", () => {
     runAction.mockResolvedValueOnce(notConnected);
     expect(await run(input)).toEqual(notConnected);
     expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+});
+
+describe("Rome-managed Notion routing", () => {
+  const PAGE = "0123456789abcdef0123456789abcdef";
+  it("uses core without Composio, keeps the version header's name and drops Content-Type", async () => {
+    const managed = { status: "ok", data: { status: 200, data: {}, connectionId: "notion-1" } };
+    runAction.mockResolvedValueOnce(managed);
+    expect(
+      await run({
+        toolkit: "notion",
+        path: `/v1/blocks/${PAGE}/children?page_size=50`,
+        method: "GET",
+        query: { start_cursor: "c1" },
+        headers: { "notion-version": "2022-06-28", "Content-Type": "application/json" },
+      }),
+    ).toEqual(managed);
+    expect(runAction).toHaveBeenCalledWith("core:notion_call", {
+      path: `/v1/blocks/${PAGE}/children`,
+      method: "GET",
+      host: "api.notion.com",
+      query: { page_size: "50", start_cursor: "c1" },
+      headers: { "Notion-Version": "2022-06-28" },
+    });
+    expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+
+  it("sends no headers when Content-Type was the only one", async () => {
+    runAction.mockResolvedValueOnce({ status: "ok", data: { status: 200, data: {} } });
+    await run({
+      toolkit: "notion",
+      path: "/v1/search",
+      method: "POST",
+      body: {},
+      headers: { "content-type": "application/json" },
+    });
+    expect(runAction.mock.calls.at(-1)?.[1]).not.toHaveProperty("headers");
+  });
+
+  it("does not switch to Composio on a broken grant or an approval-gated call", async () => {
+    for (const error of [
+      "notion_connection_broken: The Notion connection is unavailable.",
+      "notion_approval_required: Use core:notion_write.",
+    ]) {
+      runAction.mockResolvedValueOnce({ status: "error", error });
+      expect(
+        await run({ toolkit: "notion", path: `/v1/blocks/${PAGE}`, method: "DELETE" }),
+      ).toEqual({ status: "error", error });
+    }
+    expect(loadConnectorClient).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Composio path when no Rome-managed Notion connection exists", async () => {
+    loadConnectorClient.mockResolvedValueOnce(
+      clientWithProxy(async () => ({ status: 200, data: { results: [] }, headers: {} })),
+    );
+    expect(await run({ toolkit: "notion", path: "/v1/search", method: "POST" })).toMatchObject({
+      status: "ok",
+    });
+    expect(runAction).toHaveBeenCalledWith("core:notion_call", expect.anything());
+    expect(loadConnectorClient).toHaveBeenCalled();
   });
 });

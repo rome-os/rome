@@ -371,7 +371,7 @@ function PersonAvatar({ name, src }: { name: string; src?: string | null }) {
   return (
     <Avatar>
       {src ? <AvatarImage src={src} alt="" /> : null}
-      <AvatarFallback className="bg-primary/15 text-primary">
+      <AvatarFallback className="bg-primary/15 text-primary-text">
         {name[0]?.toUpperCase()}
       </AvatarFallback>
     </Avatar>

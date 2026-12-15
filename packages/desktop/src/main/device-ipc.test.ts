@@ -228,7 +228,7 @@ describe("The open Rome's session", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
-  it("signs out as the Rome menu does", async () => {
+  it("signs out as the app menu's Log Out does", async () => {
     const { handlers, confirmSignOut } = registerAccount(async () => undefined);
     await expect(handlers.get("account:signOut")!(from(ORIGIN))).resolves.toBe(true);
     expect(confirmSignOut).toHaveBeenCalledTimes(1);

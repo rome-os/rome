@@ -36,7 +36,7 @@ interface IpcHandlerOptions {
   locale?: () => DesktopLocale;
   onboardingStatus?(status: RuntimeStatus): RuntimeStatus;
   signOut(): Promise<void>;
-  /** Asks, then signs out as the Rome menu's Sign Out… does. True once confirmed. */
+  /** Asks, then signs out as the app menu's Log Out… does. True once confirmed. */
   confirmSignOut(): Promise<boolean>;
   /** This computer as a device of the signed-in account. */
   device: {

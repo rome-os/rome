@@ -9,7 +9,7 @@ const log = createLogger("rome-menu");
 
 type Rome = Pick<CloudInstance, "id" | "name" | "origin" | "status">;
 
-/** What the Rome menu shows. */
+/** What the Rome items show. */
 export interface RomeMenuView {
   signedIn: boolean;
   /** The Rome the app opens, or null while none is chosen. */
@@ -25,14 +25,14 @@ export interface RomeMenuActions {
   checkForUpdates(): void;
   installUpdate(): void;
   setAutoCheck(enabled: boolean): void;
+  viewComputerUseLogs(): void;
   viewLogs(): void;
   signOut(): void;
 }
 
 /**
- * The Rome menu: the account's Romes, updates, logs and sign-out. The tray
- * shows it as a submenu, and so does the app menu, for when the tray icon is
- * hidden.
+ * The Rome items of the app menu, below Settings: Updates, Logs and
+ * Instances, each a submenu, then Log Out.
  */
 export function romeMenuItems(
   view: RomeMenuView,
@@ -45,7 +45,7 @@ export function romeMenuItems(
   if (view.current && !romes.some((rome) => rome.id === view.current?.id)) {
     romes.unshift({ ...view.current, origin: "", status: "running" });
   }
-  const accounts: Electron.MenuItemConstructorOptions[] = view.signedIn
+  const instances: Electron.MenuItemConstructorOptions[] = view.signedIn
     ? romes.map((rome) => ({
         label: rome.status === "running" ? rome.name : `${rome.name} — ${m.stopped}`,
         type: "radio" as const,
@@ -68,18 +68,27 @@ export function romeMenuItems(
           : { label: m.checkForUpdates, click: () => actions.checkForUpdates() };
 
   return [
-    ...accounts,
-    { type: "separator" },
-    update,
     {
-      label: m.autoCheck,
-      type: "checkbox",
-      checked: view.update.autoUpdateEnabled,
-      click: (item) => actions.setAutoCheck(item.checked),
+      label: m.updates,
+      submenu: [
+        update,
+        {
+          label: m.updateAutomatically,
+          type: "checkbox",
+          checked: view.update.autoUpdateEnabled,
+          click: (item) => actions.setAutoCheck(item.checked),
+        },
+      ],
     },
-    { type: "separator" },
-    { label: m.viewLogs, click: () => actions.viewLogs() },
-    ...(view.signedIn ? [{ label: m.signOut, click: () => actions.signOut() }] : []),
+    {
+      label: m.logs,
+      submenu: [
+        { label: m.computerUseLogs, click: () => actions.viewComputerUseLogs() },
+        { label: m.romeLogs, click: () => actions.viewLogs() },
+      ],
+    },
+    { label: m.instances, submenu: instances },
+    ...(view.signedIn ? [{ label: m.logOut, click: () => actions.signOut() }] : []),
   ];
 }
 
@@ -94,6 +103,8 @@ export interface RomeMenuDeps {
   showSignIn(): void;
   signOut(): Promise<void>;
   openLogs(): Promise<void>;
+  /** Opens this computer's record of the remote requests it ran. */
+  openComputerUseLogs(): void;
   updater: {
     status(): UpdateStatus;
     check(): Promise<void>;
@@ -109,7 +120,7 @@ export interface RomeMenuDeps {
 export type RomeMenu = ReturnType<typeof createRomeMenu>;
 
 /**
- * Keeps what the Rome menu needs to build synchronously: whether the app is
+ * Keeps what the Rome items need to build synchronously: whether the app is
  * signed in and the account's Romes. A native menu cannot wait for the
  * network, so the list is read ahead, each time a menu opens, and shows the
  * next time.
@@ -157,11 +168,11 @@ export function createRomeMenu(deps: RomeMenuDeps) {
     });
   };
 
-  /** Asks, then signs out of Rome Cloud. True once the person confirmed. */
+  /** Asks, then logs out of Rome Cloud. True once the person confirmed. */
   const signOut = async (): Promise<boolean> => {
     const m = trayMessages[deps.locale()].rome;
     try {
-      const yes = await ask(m.signOutPrompt, m.signOutConfirm);
+      const yes = await ask(m.logOutPrompt, m.logOutConfirm);
       if (yes) await deps.signOut();
       return yes;
     } catch (error) {
@@ -191,6 +202,7 @@ export function createRomeMenu(deps: RomeMenuDeps) {
     checkForUpdates: () => void deps.updater.check().catch(report("check for updates")),
     installUpdate: () => void deps.updater.install().catch(report("install the update")),
     setAutoCheck: (enabled) => deps.updater.setAutoCheck(enabled),
+    viewComputerUseLogs: () => deps.openComputerUseLogs(),
     viewLogs: () => void deps.openLogs().catch(report("open the logs")),
     signOut: () => void signOut(),
   };

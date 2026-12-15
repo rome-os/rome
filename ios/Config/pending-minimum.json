@@ -1,10 +1,3 @@
 {
-  "entries": [
-    {
-      "tier": "background",
-      "reason": "Settings → Connections reads connections by kind (GET /api/connections, with Composio services as composio:<service> kinds; POST /api/connections/:kind/start; GET /api/setups/:cid; DELETE /api/connections/:id), which instances know only from #3273 and #3330",
-      "pr": 3316,
-      "server": "#3330"
-    }
-  ]
+  "entries": []
 }

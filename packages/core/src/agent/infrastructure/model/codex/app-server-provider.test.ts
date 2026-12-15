@@ -443,12 +443,22 @@ describe("CodexAppServerProvider", () => {
       sandbox: "danger-full-access",
       off: ["features.multi_agent", "features.image_generation", "features.apps"],
     },
+    {
+      label: "WebFetch without ChatGPT's apps, as an agent that delegates its work",
+      builtinTools: ["Read", "Bash", "WebSearch", "WebFetch"],
+      chatgptApps: false as const,
+      sandbox: "danger-full-access",
+      off: ["features.multi_agent", "features.image_generation", "features.apps"],
+    },
   ])("limits Codex's own tools to the declared builtins: $label", async ({
     builtinTools,
+    chatgptApps,
     sandbox,
     off,
   }) => {
-    await new CodexAppServerProvider().openSession(buildParams({ config: { builtinTools } }));
+    await new CodexAppServerProvider().openSession(
+      buildParams({ config: { builtinTools, chatgptApps } }),
+    );
 
     const start = threadRequest("thread/start")!;
     expect(start.sandbox).toBe(sandbox);

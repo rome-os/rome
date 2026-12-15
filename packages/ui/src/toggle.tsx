@@ -40,7 +40,7 @@ export interface ToggleProps
  * dark mode.
  */
 const pressedClasses =
-  "bg-primary/15 text-primary hover:bg-primary/25 hover:text-primary dark:bg-primary/20 dark:hover:bg-primary/30";
+  "bg-primary/15 text-primary-text hover:bg-primary/25 hover:text-primary-text dark:bg-primary/20 dark:hover:bg-primary/30";
 
 /**
  * A button that stays pressed — the on/off control for a toolbar row.

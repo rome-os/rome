@@ -47,9 +47,9 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
 }
 
 @Suite @MainActor struct ServiceConnectionsTests {
-    /// Kinds sort into the page's groups from what the instance says:
-    /// attention first in its order, working ones, Rome's own to add by name,
-    /// and Composio's behind More services.
+    /// Kinds sort into the page's groups from what the instance says, each
+    /// in the instance's order: attention first, working ones, Rome's own to
+    /// add, and Composio's behind More services.
     @Test func groupsKindsByWhatTheInstanceSays() async {
         let backend = FakeBackend()
         backend.replies["/api/connections"] = [list(
@@ -64,11 +64,147 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         await store.load()
         #expect(store.needAttention.map(\.kind) == ["google", "line"])
         #expect(store.connected.map(\.kind) == ["github"])
-        #expect(store.available.map(\.kind) == ["discord", "telegram"])
+        #expect(store.available.map(\.kind) == ["telegram", "discord"])
         #expect(store.moreServices.map(\.kind) == ["notion"])
         #expect(store.kind("discord")?.name == "Discord (legacy)")
         #expect(store.kind("discord")?.connect == .unavailable("Replaced by the Discord app"))
         #expect(store.kind("google")?.accounts.first?.status == .broken)
+    }
+
+    /// A state this app does not know still shows the account, as one that
+    /// needs the guardian, rather than dropping it and offering Connect.
+    @Test func anUnknownStateNeedsTheGuardian() async {
+        let backend = FakeBackend()
+        let paused: JSONValue = .object(["state": .string("paused")])
+        backend.replies["/api/connections"] = [list(
+            kind("line", "LINE", status: paused, accounts: [account("l-1", "Rome Bot", paused)]),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.needAttention.map(\.kind) == ["line"])
+        #expect(store.available.isEmpty)
+        #expect(store.kind("line")?.accounts.first?.status == .unknown)
+        #expect(ConnectionStatus(json: .null) == nil)
+    }
+
+    /// More services says to set up Composio on the web while the instance
+    /// answers every service there with why it cannot connect it.
+    @Test func composioIsReadyOnlyWhenAServiceCanStart() async {
+        let backend = FakeBackend()
+        let signIn: JSONValue = .object(["unavailable": .string("Sign in to Composio first.")])
+        backend.replies["/api/connections"] = [
+            list(
+                kind("composio:notion", "Notion", origin: "composio", connect: signIn),
+                kind("composio:linear", "Linear", origin: "composio", connect: signIn),
+            ),
+            list(
+                kind("composio:notion", "Notion", origin: "composio", connect: .object(["start": .string("/api/connections/composio:notion/start")])),
+            ),
+        ]
+        let store = store(backend)
+        await store.load()
+        #expect(store.moreServices.map(\.kind) == ["composio:notion", "composio:linear"])
+        #expect(!store.composioReady)
+        await store.load()
+        #expect(store.composioReady)
+    }
+
+    /// The list is read every 30 seconds, and every half second while the
+    /// instance is still checking an account, for 30 seconds at most.
+    @Test func readsSoonerWhileTheInstanceChecks() async {
+        let backend = FakeBackend()
+        let checking: JSONValue = .object([
+            "id": .string("a-1"), "name": .null, "handle": .null, "status": working, "checking": .bool(true),
+        ])
+        backend.replies["/api/connections"] = [
+            list(kind("github_app", "GitHub", status: working, accounts: [checking])),
+            list(kind("github_app", "GitHub", status: working, accounts: [account("a-1", "lin-dev")])),
+            list(kind("github_app", "GitHub", status: working, accounts: [checking])),
+        ]
+        let store = store(backend)
+        var clock = ContinuousClock.now
+        store.now = { clock }
+        #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
+        await store.load()
+        #expect(store.kind("github_app")?.accounts.first?.checking == true)
+        #expect(store.nextRead() == ServiceConnectionsStore.checkingInterval)
+        clock += .seconds(29)
+        #expect(store.nextRead() == ServiceConnectionsStore.checkingInterval)
+        clock += .seconds(1)
+        #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
+        await store.load()
+        #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
+        await store.load()
+        #expect(store.nextRead() == ServiceConnectionsStore.checkingInterval)
+    }
+
+    /// A read made while the list waits 30 seconds, such as a connect's,
+    /// that finds an account being checked brings the next read forward.
+    @Test func aCheckFoundMeanwhileBringsTheNextReadForward() async {
+        let backend = FakeBackend()
+        let checking: JSONValue = .object([
+            "id": .string("a-1"), "name": .null, "handle": .null, "status": working, "checking": .bool(true),
+        ])
+        backend.replies["/api/connections"] = [
+            list(kind("github_app", "GitHub", connect: .object(["start": .string("/api/connections/github_app/start")]))),
+            list(kind("github_app", "GitHub", status: working, accounts: [checking])),
+        ]
+        let store = store(backend)
+        let clock = StepClock()
+        store.now = { clock.now }
+        store.sleep = { step in
+            clock.advance(step)
+            // The connect finishes during the first step of the wait.
+            if clock.steps == 1 { await store.load() }
+        }
+        await store.load()
+        #expect(store.nextRead() == ServiceConnectionsStore.refreshInterval)
+        await store.waitForNextRead()
+        #expect(clock.elapsed == ServiceConnectionsStore.checkingInterval)
+    }
+
+    /// A reply that comes back after a newer read was shown, as a timed
+    /// read overtaken by a connect's, does not put the older list back.
+    @Test func anOlderReplyDoesNotOverwriteANewerList() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [
+            list(kind("telegram", "Telegram", connect: .object(["start": .string("/api/connections/telegram/start")]))),
+            list(kind("telegram", "Telegram", status: working, accounts: [account("t-1", "@rome_bot")])),
+        ]
+        var release: CheckedContinuation<Void, Never>?
+        var held: CheckedContinuation<Void, Never>?
+        // The first read takes the older list, then waits until released.
+        backend.beforeConnectReply = { call in
+            guard call == 1 else { return }
+            await withCheckedContinuation { continuation in
+                release = continuation
+                held?.resume()
+            }
+        }
+        let store = store(backend)
+        let older = Task { await store.load(retrying: false) }
+        await withCheckedContinuation { continuation in
+            if release != nil { continuation.resume() } else { held = continuation }
+        }
+        await store.load()
+        release?.resume()
+        await older.value
+        #expect(store.kind("telegram")?.accounts.map(\.id) == ["t-1"])
+    }
+
+    /// A read on the timer keeps "Could not load" on screen; only a retry
+    /// the guardian asks for clears it first.
+    @Test func aTimedReadKeepsTheFailureShown() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [ConnectReply(ok: false, body: .object([:]))]
+        let store = store(backend)
+        await store.load()
+        #expect(store.failed)
+        await store.load(retrying: false)
+        #expect(store.failed)
+        backend.replies["/api/connections"] = [list(kind("telegram", "Telegram"))]
+        await store.load(retrying: false)
+        #expect(!store.failed)
     }
 
     /// The other ways to a kind, such as GitHub's OAuth, open as pages of
@@ -398,5 +534,18 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .off) == .off)
         #expect(ConnectionRowValue.dot(connected: true, live: false, sync: .synced(.now)) == .on)
         #expect(ConnectionRowValue.dot(connected: true, live: true, sync: .needsSignIn) == .attention)
+    }
+}
+
+/// A clock the tests move by hand, as the store's waits step it.
+private final class StepClock: @unchecked Sendable {
+    private let start = ContinuousClock.now
+    private(set) var elapsed: Duration = .zero
+    private(set) var steps = 0
+    var now: ContinuousClock.Instant { start + elapsed }
+
+    func advance(_ step: Duration) {
+        elapsed += step
+        steps += 1
     }
 }
