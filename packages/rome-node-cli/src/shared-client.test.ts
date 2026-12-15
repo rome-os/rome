@@ -207,14 +207,19 @@ async function until(predicate: () => boolean) {
 describe("CLI and JavaScript clients sharing one caller daemon", () => {
   it("runs window calls through the CLI and preserves structured refusals", async () => {
     const details = { missing: ["screen_recording"], guideOpened: true };
-    const windows = { type: "response", ok: true, result: { windows: [] } };
+    const bundleId = "com.example.Editor";
+    const apps = {
+      type: "response",
+      ok: true,
+      result: [{ bundleId, windows: [{ windowId: 1, title: "Draft" }] }],
+    };
     const refusal = {
       type: "response",
       ok: false,
       error: { code: "needs_system_permission", message: "needs_system_permission", details },
     };
     const f = await fixture(false, (action) => {
-      if (action === "computer.getApps") return windows;
+      if (action === "computer.getApps") return apps;
       if (action === "computer.bind") return refusal;
       if (action === "computer.get")
         return {
@@ -225,16 +230,23 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     });
     const listed = await f.cli("device", "run", "target", "computer.getApps");
     expect(listed.code).toBe(0);
-    expect(JSON.parse(listed.stdout)).toEqual(windows);
+    expect(JSON.parse(listed.stdout)).toEqual(apps);
     const bound = await f.cli(
       "device",
       "run",
       "target",
       "computer.bind",
       "--args",
-      JSON.stringify({ window: 1 }),
+      JSON.stringify({ bundleId }),
     );
-    const older = await f.cli("device", "run", "target", "computer.get");
+    const older = await f.cli(
+      "device",
+      "run",
+      "target",
+      "computer.get",
+      "--args",
+      JSON.stringify({ windowId: 1 }),
+    );
     expect(older.code).toBe(1);
     expect(JSON.parse(older.stdout).error).toMatchObject({
       code: "unsupported_version",
@@ -433,7 +445,10 @@ describe("CLI and JavaScript clients sharing one caller daemon", () => {
     result: {
       name: "Mac",
       actions: ["system.info", "exec", "computer.getApps", "computer.bind"],
-      usage: { "computer.getApps": "{application?}", "computer.bind": "{window}" },
+      usage: {
+        "computer.getApps": "{application?}",
+        "computer.bind": "{bundleId, instanceId?, windows?}",
+      },
       capabilities: [{ id: "computer_use", state: "on" }],
       transferVersion: 1,
     },
