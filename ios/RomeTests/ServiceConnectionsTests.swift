@@ -71,6 +71,20 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.kind("google")?.accounts.first?.status == .broken)
     }
 
+    /// Agents shows in no group, with or without an account, as on the web.
+    @Test func leavesAgentsOutOfEveryGroup() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [list(
+            kind("agents", "Agents", status: working, accounts: [account("a-1", "Rome")]),
+            kind("telegram", "Telegram", connect: .object(["start": .string("/api/connections/telegram/start")])),
+        )]
+        let store = store(backend)
+        await store.load()
+        #expect(store.needAttention.isEmpty)
+        #expect(store.connected.isEmpty)
+        #expect(store.available.map(\.kind) == ["telegram"])
+    }
+
     /// A state this app does not know still shows the account, as one that
     /// needs the guardian, rather than dropping it and offering Connect.
     @Test func anUnknownStateNeedsTheGuardian() async {

@@ -135,14 +135,23 @@ final class ServiceConnectionsStore {
         return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
     }
 
+    /// Kinds the list leaves out, as the web's do. An account of one keeps
+    /// working; only its row is gone.
+    static let hiddenKinds: Set<String> = ["agents"]
+
+    /// The kinds the list shows: all but `hiddenKinds`.
+    private var listed: [ConnectionKind] {
+        (kinds ?? []).filter { !Self.hiddenKinds.contains($0.kind) }
+    }
+
     /// Kinds whose account needs the guardian, in the instance's order.
     var needAttention: [ConnectionKind] {
-        (kinds ?? []).filter { $0.status?.needsAttention == true }
+        listed.filter { $0.status?.needsAttention == true }
     }
 
     /// Kinds whose accounts all work.
     var connected: [ConnectionKind] {
-        (kinds ?? []).filter { $0.status == .working }
+        listed.filter { $0.status == .working }
     }
 
     /// Rome's own kinds with no account yet, in the instance's order.
@@ -165,7 +174,7 @@ final class ServiceConnectionsStore {
     }
 
     private var notConnected: [ConnectionKind] {
-        (kinds ?? []).filter(\.accounts.isEmpty)
+        listed.filter(\.accounts.isEmpty)
     }
 
     /// Starts the setup `action` names and follows it until the account
