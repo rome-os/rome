@@ -15,6 +15,7 @@ import { startFakeSigner } from "../../test/fake-signer.js";
 import type { ApiDeps } from "../deps.js";
 
 const TOKEN = "romeinst_test_token";
+const ISS = "https://rome-cloud.example";
 const ENV_KEYS = ["PANTHEON_BASE_ORIGIN", "PANTHEON_DOMAIN", "PANTHEON_INSTANCE_ORIGIN"] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -55,11 +56,11 @@ async function startCallbackPath(app: Hono): Promise<string> {
   const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
   const state = new URL(authorizeUrl).searchParams.get("state");
   expect(state).toBeTruthy();
-  return `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123`;
+  return `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123&iss=${ISS}`;
 }
 
 function successfulExchange(): Response {
-  return Response.json({ instanceToken: TOKEN, instanceId: "inst_new" });
+  return Response.json({ instance_token: TOKEN, instance_id: "inst_new" });
 }
 
 describe("POST /instance/enroll/start", () => {
@@ -106,8 +107,12 @@ describe("POST /instance/enroll/start", () => {
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { authorizeUrl?: string };
-    expect(body.authorizeUrl).toMatch(/^https:\/\/rome-cloud\.example\/instance\/authorize\?/);
+    expect(body.authorizeUrl).toMatch(/^https:\/\/rome-cloud\.example\/oauth2\/authorize\?/);
     const url = new URL(body.authorizeUrl ?? "");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("client_id")).toBe("rome-instance");
+    expect(url.searchParams.get("scope")).toBe("openid instance:enroll");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.searchParams.get("redirect_uri")).toBe(
       "http://main.rome.localhost:3000/api/instance/enroll/callback",
     );
@@ -229,6 +234,19 @@ describe("GET /instance/enroll/callback", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["no issuer", ""],
+    ["another issuer", "&iss=https%3A%2F%2Fevil.example"],
+  ])("refuses a callback that names %s, without exchanging", async (_, iss) => {
+    const fetchImpl = rs.fn(async () => successfulExchange());
+    const app = mount(depsWithStore(memoryStore()), { fetchImpl });
+    const path = (await startCallbackPath(app)).replace(`&iss=${ISS}`, iss);
+
+    const callback = await app.request(path);
+    expect(callback.headers.get("location")).toBe("/connect?enroll=error&reason=iss");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("rejects a completed state when its replay window expires", async () => {
     let time = 0;
     const fetchImpl = rs.fn(async () => successfulExchange());
@@ -262,7 +280,7 @@ describe("GET /instance/enroll/callback", () => {
   ])("rejects the old completed state after a clear and re-enrollment with %s", async (_, replacementToken) => {
     const store = memoryStore();
     const fetchImpl = rs
-      .fn(async () => Response.json({ instanceToken: replacementToken, instanceId: "inst_2" }))
+      .fn(async () => Response.json({ instance_token: replacementToken, instance_id: "inst_2" }))
       .mockImplementationOnce(async () => successfulExchange());
     const app = mount(depsWithStore(store), { fetchImpl, now: () => 0 });
     const firstPath = await startCallbackPath(app);
@@ -328,14 +346,16 @@ describe("GET /instance/enroll/callback", () => {
     });
     const app = mount(deps, {
       fetchImpl: async (input, init) => {
-        expect(String(input)).toBe("https://rome-cloud.example/api/instance/token");
-        const body = JSON.parse(String(init?.body)) as {
-          code?: unknown;
-          code_verifier?: unknown;
-        };
-        expect(body.code).toBe("code_123");
-        expect(typeof body.code_verifier).toBe("string");
-        return new Response(JSON.stringify({ instanceToken: TOKEN, instanceId: "inst_new" }), {
+        expect(String(input)).toBe("https://rome-cloud.example/oauth2/token");
+        const body = new URLSearchParams(String(init?.body));
+        expect(body.get("grant_type")).toBe("authorization_code");
+        expect(body.get("code")).toBe("code_123");
+        expect(body.get("client_id")).toBe("rome-instance");
+        expect(body.get("redirect_uri")).toBe(
+          "http://main.rome.localhost:3000/api/instance/enroll/callback",
+        );
+        expect(body.get("code_verifier")).toBeTruthy();
+        return new Response(JSON.stringify({ instance_token: TOKEN, instance_id: "inst_new" }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -347,7 +367,7 @@ describe("GET /instance/enroll/callback", () => {
     const state = new URL(authorizeUrl).searchParams.get("state");
 
     const callback = await app.request(
-      `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123`,
+      `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123&iss=${ISS}`,
     );
 
     expect(callback.status).toBe(302);
@@ -494,13 +514,13 @@ describe("GET /instance/enroll/callback", () => {
     try {
       const app = mount(depsWithStore(memoryStore(), { provisionAfterLink }), {
         fetchImpl: async () =>
-          Response.json({ instanceToken: TOKEN, instanceId: "inst_new" }, { status: 200 }),
+          Response.json({ instance_token: TOKEN, instance_id: "inst_new" }, { status: 200 }),
       });
       const start = await app.request("/instance/enroll/start", { method: "POST" });
       const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
       const state = new URL(authorizeUrl).searchParams.get("state");
       const callback = await app.request(
-        `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123`,
+        `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123&iss=${ISS}`,
       );
       expect(callback.headers.get("location")).toBe("/connect?enroll=error&reason=key_conflict");
       expect(provisionAfterLink).not.toHaveBeenCalled();
@@ -552,7 +572,7 @@ describe("GET /instance/enroll/callback", () => {
     rs.stubEnv("ROME_SIGNER_SOCKET", signer.socketPath);
     await hydrateInstanceToken(store);
     const fetchImpl = rs.fn(async () =>
-      Response.json({ instanceToken: "romeinst_reconnected", instanceId: "inst_reconnected" }),
+      Response.json({ instance_token: "romeinst_reconnected", instance_id: "inst_reconnected" }),
     );
     const app = mount(depsWithStore(store), {
       fetchImpl,
@@ -579,7 +599,7 @@ describe("GET /instance/enroll/callback", () => {
       expect(start.status).toBe(200);
       const { authorizeUrl } = (await start.json()) as { authorizeUrl: string };
       const state = new URL(authorizeUrl).searchParams.get("state");
-      const callbackPath = `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123`;
+      const callbackPath = `/instance/enroll/callback?state=${encodeURIComponent(state ?? "")}&code=code_123&iss=${ISS}`;
 
       const first = await app.request(callbackPath);
       expect(first.headers.get("location")).toBe("/?enroll=success");
