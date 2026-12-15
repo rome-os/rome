@@ -236,7 +236,7 @@ describe("what a LINE account's page shows besides its status", () => {
     const expected = new Set<string>();
     for (let row = 0; row < modules.size; row++) {
       for (let col = 0; col < modules.size; col++) {
-        if (modules.get(row, col)) expected.add(`${col + 2},${row + 2}`);
+        if (modules.get(row, col)) expected.add(`${col + 4},${row + 4}`);
       }
     }
     expect(drawn).toEqual(expected);
