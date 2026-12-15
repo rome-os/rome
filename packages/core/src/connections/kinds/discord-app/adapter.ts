@@ -19,6 +19,13 @@ const log = createLogger("discord-app");
 export const DISCORD_DEPOSIT_HEADER = "x-rome-discord";
 export const DISCORD_SIGNATURE_HEADER = "x-rome-discord-signature";
 
+/** Whether a drained frame is one the Discord gateway Worker deposited. */
+export function isDiscordFrame(headers: Record<string, string>): boolean {
+  return Object.entries(headers).some(
+    ([name, value]) => name.toLowerCase() === DISCORD_DEPOSIT_HEADER && value === "1",
+  );
+}
+
 const SNOWFLAKE = /^\d{1,20}$/;
 
 /** One message as the Worker deposits it (rome-cloud docs/discord-gateway.md). */

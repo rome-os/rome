@@ -458,11 +458,10 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
-import { deliverLineFrame, isLineFrame, LINE_KIND, line } from "./connections/kinds/line/index.js";
+import { isLineFrame, LINE_KIND, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
-  deliverDiscordFrame,
   discordApp,
   isDiscordFrame,
   romeCloudDiscordApp,
@@ -498,13 +497,13 @@ import {
   type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
-import { type Receiver, routeByUrl, statusReceiver } from "./relay/router.js";
+import { mailboxRequest, type Receiver, routeByUrl, statusOfAnswer } from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
 import { SLACK_APP_KIND } from "./connections/integrations/slack-app.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
-import { deliverSlackFrame, SlackSetupHolds } from "./connections/kinds/slack-app/drain.js";
+import { kindReceiver, receiveForKind, SetupHolds } from "./connections/mailbox.js";
 import { MailboxClaims } from "./relay/mailbox-claims.js";
 import {
   RELAY_SETTING_KEY,
@@ -2341,21 +2340,28 @@ async function main() {
     favorService,
     appConnections,
   });
-  // Rome's Discord bot deposits into the instance's own mailbox, marked by its
-  // header: those frames go to its connection, never to the app the mailbox
-  // otherwise serves (connections/kinds/discord-app/drain.ts).
-  const slackSetupHolds = new SlackSetupHolds();
-  const routeByHeaders: DeliverFn = async (drain, event) => {
-    if (isSlackFrame(event.headers)) {
-      return deliverSlackFrame(
-        connectionRegistry,
-        { headers: event.headers, body: event.body },
-        slackSetupHolds,
-      );
-    }
-    if (isDiscordFrame(event.headers)) return deliverDiscordFrame(connectionRegistry, event);
-    const line = isLineFrame(event) ? await deliverLineFrame(connectionRegistry, event) : null;
-    if (line) return line;
+  // Each kind of connection gets its requests through Connections' receiver
+  // for the kind (connections/mailbox.ts). On the mailbox's URL with no name,
+  // a request's headers say which kind it is for.
+  const slackSetupHolds = new SetupHolds();
+  const mailboxReceivers = new Map<string, Receiver>([
+    [SLACK_APP_KIND, kindReceiver(connectionRegistry, SLACK_APP_KIND, slackSetupHolds)],
+    [DISCORD_APP_KIND, kindReceiver(connectionRegistry, DISCORD_APP_KIND)],
+  ]);
+  const routeByHeaders: DeliverFn = async (drain, event, signal) => {
+    const request = { headers: event.headers, body: event.body };
+    const kind = isSlackFrame(event.headers)
+      ? SLACK_APP_KIND
+      : isDiscordFrame(event.headers)
+        ? DISCORD_APP_KIND
+        : null;
+    const receiver = kind ? mailboxReceivers.get(kind) : undefined;
+    if (receiver) return statusOfAnswer(await receiver.receive(mailboxRequest(event, []), signal));
+    // A LINE call no LINE connection takes goes on to the mailbox's app.
+    const line = isLineFrame(event)
+      ? await receiveForKind(connectionRegistry, LINE_KIND, request)
+      : null;
+    if (line) return statusOfAnswer(line);
     if (!drain.targetAppId) {
       log.warn("relay webhook dropped: no installed app takes it");
       return { status: 404 };
@@ -2369,24 +2375,6 @@ async function main() {
   // A request to a named URL goes to the owner the name gives
   // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
   // its routing by headers until it moves to its endpoint.
-  const mailboxReceivers = new Map<string, Receiver>([
-    [
-      SLACK_APP_KIND,
-      statusReceiver((request) =>
-        deliverSlackFrame(
-          connectionRegistry,
-          { headers: request.headers, body: request.body },
-          slackSetupHolds,
-        ),
-      ),
-    ],
-    [
-      DISCORD_APP_KIND,
-      statusReceiver((request) =>
-        deliverDiscordFrame(connectionRegistry, { headers: request.headers, body: request.body }),
-      ),
-    ],
-  ]);
   const relayDrainer = new RelayDrainer(
     relayDrains,
     routeByUrl({

@@ -161,6 +161,15 @@ interface RegisteredDescriptor {
  *  times this. */
 const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
 
+/** Thrown by {@link ConnectionRegistry.ingest} for a connection that has
+ *  opened no ingress: it is starting, or it is not running. */
+export class IngressUnavailable extends Error {
+  constructor(connectionId: string) {
+    super(`Ingress is unavailable for connection "${connectionId}"`);
+    this.name = "IngressUnavailable";
+  }
+}
+
 export class ConnectionRegistry {
   private readonly store: ConnectionsRepository;
   private readonly log: Logger;
@@ -722,7 +731,7 @@ export class ConnectionRegistry {
 
   async ingest(connectionId: ConnectionId, input: unknown): Promise<unknown> {
     const handler = this.ingressHandlers.get(connectionId);
-    if (!handler) throw new Error(`Ingress is unavailable for connection "${connectionId}"`);
+    if (!handler) throw new IngressUnavailable(connectionId);
     return handler(input);
   }
 

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ConnectionApiRequest } from "../../../apps/platform-requests.js";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
+import { headerOf, ingressAnswerOfStatus, type MailboxDelivery } from "../../mailbox.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   Actor,
@@ -16,7 +17,11 @@ import type {
   SecretRecord,
   Talker,
 } from "../../types.js";
-import { DiscordAppAdapter, type DiscordAppAccountLink } from "./adapter.js";
+import {
+  DISCORD_SIGNATURE_HEADER,
+  DiscordAppAdapter,
+  type DiscordAppAccountLink,
+} from "./adapter.js";
 import { type DiscordAppCloud, DiscordAppRefused, isDiscordAppCredentialError } from "./worker.js";
 
 const log = createLogger("discord-app");
@@ -219,10 +224,12 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               fault = onFault;
               adapter.start(deliver);
               unregister = kit.registerIngress(async (input) => {
-                const frame = input as { body?: unknown; signature?: unknown };
-                const body = frame.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
-                const signature = typeof frame.signature === "string" ? frame.signature : "";
-                return adapter.ingest(body, signature);
+                const frame = input as Partial<MailboxDelivery> | null;
+                const body = frame?.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
+                const signature = headerOf(frame?.headers ?? {}, DISCORD_SIGNATURE_HEADER) ?? "";
+                const { status } = await adapter.ingest(body, signature);
+                // 401: not signed for this connection.
+                return ingressAnswerOfStatus(status, [401]);
               });
               void refresh(deliver);
             },

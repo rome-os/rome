@@ -31,7 +31,7 @@ import {
   SLACK_DEPOSIT_HEADER,
   SLACK_SIGNATURE_HEADER,
 } from "../connections/kinds/slack-app/deposit.js";
-import { deliverSlackFrame } from "../connections/kinds/slack-app/drain.js";
+import { kindReceiver, type MailboxAnswer } from "../connections/mailbox.js";
 import { chatMessages } from "../db/schema.js";
 import type { MailboxFrame } from "../connections/kinds/slack-app/slack-app.js";
 
@@ -76,11 +76,11 @@ function heldMailbox(frames: MailboxFrame[]) {
   const empty = new Promise<void>((resolve) => {
     drained = resolve;
   });
-  const open = (onFrame: (frame: MailboxFrame) => Promise<{ status: number }>) => {
+  const open = (onFrame: (frame: MailboxFrame) => Promise<MailboxAnswer>) => {
     void (async () => {
       while (queue.length > 0) {
-        const { status } = await onFrame(queue[0]);
-        if (status >= 500) {
+        const answer = await onFrame(queue[0]).catch(() => "failed" as const);
+        if (answer === "not_yet" || answer === "failed") {
           await new Promise((resolve) => setTimeout(resolve, 1));
           continue;
         }
@@ -170,7 +170,7 @@ describe("a Slack app backlog, end to end", () => {
         expiresAt: "never",
       });
       // The instance's drain hands every Slack frame to the connection.
-      mailbox.open((frame) => deliverSlackFrame(registry, frame));
+      mailbox.open((frame) => kindReceiver(registry, SLACK_APP_KIND).receive(frame));
     };
     // Recorded, and every queued MessageSaid raised.
     return { said, grant, settled: () => recorder.settled() };

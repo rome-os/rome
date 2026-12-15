@@ -17,6 +17,7 @@ import type { ChatId } from "@rome-os/app-runtime";
 import { z } from "zod";
 import { createLogger } from "../../logger.js";
 import { CredentialRejected, Disconnected } from "../errors.js";
+import { ingressAnswerOfStatus } from "../mailbox.js";
 import { isSlackCredentialError, SlackApiError } from "../kinds/slack/slack.js";
 import {
   isSlackAppCredentialError,
@@ -436,10 +437,13 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               adapter.start();
               unregister = kit.registerIngress(async (input) => {
                 const frame = input as Partial<MailboxFrame> | null;
-                return adapter.handleFrame({
+                const { status } = await adapter.handleFrame({
                   headers: frame?.headers ?? {},
                   body: frame?.body ?? null,
                 });
+                // 400: an event of another workspace; 401: not signed for
+                // this connection.
+                return ingressAnswerOfStatus(status, [400, 401]);
               });
               // Last, so the first frame the mailbox delivers finds the ingress.
               releaseMailbox = deps.claimMailbox?.() ?? null;

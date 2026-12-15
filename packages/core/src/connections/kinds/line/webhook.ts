@@ -8,8 +8,25 @@ import type { Message } from "../../message.js";
 export const LINE_KIND = "line";
 
 /** Where LINE posts an account's events: this path under the relay mailbox's
- *  public address, which the drain hands to the LINE connections (drain.ts). */
+ *  public address, which the drain hands to the LINE connections. */
 export const LINE_WEBHOOK_PATH = "/line";
+
+/** The header LINE signs each webhook call in. */
+export const LINE_SIGNATURE_HEADER = "x-line-signature";
+
+/** A call's path under the mailbox, `/h/<mailbox>`, is whatever follows it. */
+const MAILBOX_ADDRESS = /^\/h\/[^/]+(\/.*)?$/;
+
+/** Whether a drained call is one LINE made to the address a LINE connection
+ *  set. A LINE call to any other address is left to the app that takes the
+ *  mailbox's other calls. */
+export function isLineFrame(frame: { headers: Record<string, string>; path: string }): boolean {
+  const path = (frame.path.split("?")[0] ?? "").replace(/\/+$/, "");
+  const signed = Object.keys(frame.headers).some(
+    (name) => name.toLowerCase() === LINE_SIGNATURE_HEADER,
+  );
+  return MAILBOX_ADDRESS.exec(path)?.[1] === LINE_WEBHOOK_PATH && signed;
+}
 
 /** Whether `signature` is LINE's signature of `body` under the account's secret. */
 export function signedByLine(secret: string, body: Uint8Array, signature: string): boolean {

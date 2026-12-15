@@ -212,8 +212,9 @@ describe("Rome's Discord bot connection", () => {
     expect(ingress).toBeDefined();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(persisted).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
-    // A frame not signed with the key answers 401 through the ingress.
-    expect(await ingress?.({ body: new Uint8Array(), signature: "00" })).toEqual({ status: 401 });
+    // A frame not signed with the key is not this connection's.
+    const unsigned = { body: new Uint8Array(), headers: { "x-rome-discord-signature": "00" } };
+    expect(await ingress?.(unsigned)).toBe("not_mine");
     await talker.stop();
     expect(ingress).toBeUndefined();
   });
