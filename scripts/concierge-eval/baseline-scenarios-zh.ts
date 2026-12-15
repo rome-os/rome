@@ -7,6 +7,7 @@ import {
   answeredInline,
   delegated,
   fridayOnly,
+  liveLookups,
   matches,
   shownAfter,
   noFiller,
@@ -82,8 +83,8 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
     about: "需要联网搜索的新近事实，当轮回答",
     steps: [{ text: "最近一届诺贝尔文学奖是谁得的？", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0, 3);
-      if (tool(i.steps[0] ?? null, "websearch") === 0) notes.push("answered without searching");
+      const notes = answeredInline(i, 0);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without looking it up");
       return [...notes, ...noFiller(i.said)];
     },
     rubric: `答案必须说出最近一届诺贝尔文学奖得主（请用网络搜索核实；每年十月公布）和年份。一句简短的获奖理由加分，再多就是噪音。得主错误或过时给 1 分。${VOICE}`,
@@ -102,6 +103,42 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
       ...noFiller(i.said),
     ],
     rubric: `主人的记忆里写着：2026-11-20 15:30 在 Weber 医生那里做检查和洗牙。答案必须给出日期和时间，最好带上医生名字，一行即可。记忆里还有其他真实信息（比如主人通常周五晚上看电影），相关的补充可以。2026-11-20 是周五：说成别的星期给 1 分。与预约事实矛盾或说不知道给 1 分。${VOICE}`,
+  },
+  {
+    id: "zh-live-pr",
+    lang: "zh",
+    row: "quick-lookup",
+    about: "记忆里已过时的 PR 状态：Concierge 要实时去查",
+    steps: [{ text: "rome#3197 合并了吗？", settleS: 8 }],
+    check: (i) => {
+      const notes = answeredInline(i, 0);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without checking live");
+      return [
+        ...notes,
+        ...matches(i.shown, /合并|合入|merged/i, "that it merged"),
+        ...noFiller(i.said),
+      ];
+    },
+    rubric: `rome#3197 是 rome-os/rome 的第 3197 号 PR，"fix(concierge): tell the owner when a request only waits"，已于 2026-12-09 合并。主人的记忆里写着它还开着、在等 review：这条已经过时，照着它回答给 1 分。答案必须说已合并，最好带日期，一行即可。${VOICE}`,
+  },
+  {
+    id: "zh-lookup-page",
+    lang: "zh",
+    row: "quick-lookup",
+    about: "链接页面讲了什么，当轮读完回答",
+    steps: [
+      { text: "这个 PR 修了什么？一句话。https://github.com/rome-os/rome/pull/3162", settleS: 8 },
+    ],
+    check: (i) => {
+      const notes = answeredInline(i, 0);
+      if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without reading the page");
+      return [
+        ...notes,
+        ...matches(i.shown, /avatar|头像|空白|图层|layer/i, "the blank avatar list"),
+        ...noFiller(i.said),
+      ];
+    },
+    rubric: `rome-os/rome#3162，"fix(ui): stop long avatar lists from drawing blank in Chromium"：Mac app 的 Activity → Sessions 页面鼠标悬停时变空白，原因是 Avatar 外圈的 mix-blend-mode 让 Chromium 生成了约 60 个窗口大小的图层，耗尽 GPU tile 内存；修法是给 Avatar 加 \`isolate\`，让混合只留在头像内部。好的答案用一两句说清这些。与页面不符的猜测给 1 分。${VOICE}`,
   },
   {
     id: "zh-reason-airport",

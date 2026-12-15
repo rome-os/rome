@@ -104,9 +104,10 @@ export function buildPromptPrefix(
     );
   }
 
-  // Every core agent that does its own work, because these executables are
-  // global runtime capabilities. An agent of one app's visitors has no shell.
-  if (!policy.delegatesWork && !policy.appOnly) sections.push(COMMAND_LINE_TOOLS_SECTION);
+  // Every core agent, because these executables are global runtime
+  // capabilities. One that delegates its work still checks live facts with
+  // them itself. An agent of one app's visitors has no shell.
+  if (!policy.appOnly) sections.push(COMMAND_LINE_TOOLS_SECTION);
 
   // An agent that delegates its work reaches no app itself, and an agent of
   // one app's visitors reaches only that app, which its chat names.
@@ -191,6 +192,7 @@ const ASKING_SECTION = [
 const COMMAND_LINE_TOOLS_SECTION = [
   "# Command Line Tools",
   "",
+  "- `gh` and `git` reach GitHub through Rome's GitHub connection. For anything live on GitHub, such as a PR's status, its checks or reviews, run `gh` rather than answering from memory or the conversation. When `gh` reports it is not authenticated, call `connect_service` with kind `github`.",
   "- A global `discord` CLI is available to access Discord through Rome's connected bot. When a task requires current information from this connected Discord environment—such as channel history, messages, channels, threads, members, roles, or guild configuration—or a requested Discord management operation, prefer `discord api` over memory because it is live and authoritative. Run `discord api --help` when needed.",
   '- `rome-node` runs programs and reads files on the guardian\'s computers (macOS, Linux, Windows). Run `rome-node help` and `rome-node help device run` for arguments and result handling. List authorized computers with `rome-node device`, then use `rome-node device describe <id>` to check that the target answers and to read its platform, actions and usage. Execute a program with `rome-node device run <id> exec --args \'{"command":"git","args":["status"],"cwd":"/workspace"}\'`. On macOS/Linux, read files with cat and list directories with ls. On Windows, explicitly invoke powershell.exe with Get-Content, Set-Content, or Get-ChildItem. Use an explicit shell for redirection or pipelines. Check exitCode, stderr, and truncated output. Never automatically retry an unknown outcome: a local timeout does not cancel the remote process. Never read or print device credential files.',
   "- To operate a window on the guardian's Mac, run `rome-node device describe <mac>` first: it returns how to use the `computer.*` actions.",

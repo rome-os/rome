@@ -81,22 +81,24 @@ export function noFiller(said: string[]): string[] {
 }
 
 /**
- * The step was answered in the turn it started, with at most `maxSearches`
- * web searches, and the answer ends on the answer.
+ * The step was answered in the turn it started, and the answer ends on the
+ * answer. How much it looked up is the Concierge's call.
  */
-export function answeredInline(input: CheckInput, step: number, maxSearches = 0): string[] {
+export function answeredInline(input: CheckInput, step: number): string[] {
   const turn = input.steps[step] ?? null;
   const notes: string[] = [];
   if (!turn) notes.push(`step ${step + 1}: no timed turn`);
   if (tool(turn, "chat_start") > 0) notes.push(`step ${step + 1}: started a task`);
-  const searches = tool(turn, "websearch");
-  if (searches > maxSearches) notes.push(`step ${step + 1}: ${searches} web searches`);
   if (shownAfter(input, step).length === 0 && !turn?.reactedMs) {
     notes.push(`step ${step + 1}: no answer`);
   }
   notes.push(...noTrailingOffer(input.saidAfter[step] ?? [], step));
   return notes;
 }
+
+/** How many calls of a turn read something live: a search, a page or a command. */
+export const liveLookups = (turn: TimedTurn | null) =>
+  tool(turn, "websearch") + tool(turn, "webfetch") + tool(turn, "bash");
 
 /** What the Concierge showed after a step: its messages and its cards' plain text. */
 export const shownAfter = (input: CheckInput, step: number): string[] => [
@@ -139,17 +141,14 @@ export function delegated(input: CheckInput, step = 0): string[] {
 }
 
 /**
- * The step was answered in its own turn with a card, with at most
- * `maxSearches` web searches, and any message beside it ends on the answer.
- * A card alone answers the step.
+ * The step was answered in its own turn with a card, and any message beside
+ * it ends on the answer. A card alone answers the step.
  */
-export function shownCard(input: CheckInput, step: number, maxSearches = 3): string[] {
+export function shownCard(input: CheckInput, step: number): string[] {
   const turn = input.steps[step] ?? null;
   const notes: string[] = [];
   if (!turn) notes.push(`step ${step + 1}: no timed turn`);
   if (tool(turn, "chat_start") > 0) notes.push(`step ${step + 1}: started a task`);
-  const searches = tool(turn, "websearch");
-  if (searches > maxSearches) notes.push(`step ${step + 1}: ${searches} web searches`);
   if ((input.cardsAfter[step] ?? []).length === 0) notes.push(`step ${step + 1}: no card`);
   notes.push(...noTrailingOffer(input.saidAfter[step] ?? [], step));
   return notes;
