@@ -477,11 +477,12 @@ class DrainConnection {
     // before the clock reads the deadline, so the timeout itself says so.
     let budgetSpent = deadline !== null && Date.now() >= deadline;
     if (!budgetSpent) {
+      const startedAt = Date.now();
       const timeoutMs =
         deadline === null
           ? REQUEST_TIMEOUT_MS
-          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - Date.now());
-      const endsAtDeadline = deadline !== null && timeoutMs < DELIVERY_ATTEMPT_TIMEOUT_MS;
+          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - startedAt);
+      const endsAtDeadline = deadline !== null && timeoutMs === deadline - startedAt;
       try {
         status = (await withTimeout((signal) => this.deliver(this.drain, event, signal), timeoutMs))
           .status;
@@ -810,13 +811,13 @@ function retryAfterMs(value: string | null | undefined): number {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : 0;
 }
 
-/** Rejects and aborts `work`'s signal when it takes longer than `ms`. */
 class AttemptTimedOut extends Error {
   constructor(ms: number) {
     super(`delivery timed out after ${ms} ms`);
   }
 }
 
+/** Rejects and aborts `work`'s signal when it takes longer than `ms`. */
 function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
