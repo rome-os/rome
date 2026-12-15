@@ -339,8 +339,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           $installer = Get-ChildItem release/Rome-Setup-*.exe | Select-Object -First 1
           Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
-          $exe = Join-Path $env:LOCALAPPDATA "Programs/Rome/Rome.exe"
-          if (-not (Test-Path $exe)) { throw "The installer did not put Rome at $exe" }
+          # A per-user install goes under %LOCALAPPDATA%\Programs, in a folder
+          # electron-builder names after the package.
+          $exe = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") -Recurse -Filter Rome.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw "The installer put no Rome.exe under $env:LOCALAPPDATA\Programs" }
+          Write-Output "Installed at $exe"
           $shortcut = Join-Path $env:APPDATA "Microsoft/Windows/Start Menu/Programs/Rome.lnk"
           if (-not (Test-Path $shortcut)) { throw "No Start menu shortcut at $shortcut" }
           New-Item -ItemType Directory -Force smoke | Out-Null
