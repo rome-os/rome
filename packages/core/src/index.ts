@@ -791,6 +791,7 @@ async function main() {
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
+        connectionId,
         ...(shownAccount ? { account: shownAccount } : {}),
         ...(descriptor.suggestion ? { suggestion: descriptor.suggestion } : {}),
         ...(descriptor.intro ? { intro: descriptor.intro } : {}),
@@ -2166,7 +2167,15 @@ async function main() {
         ? deviceConnectionsRepo
             .list()
             .some((row) => row.capability === offer.kind && row.state === "working")
-        : connectionRegistry.find(offer.kind).some((conn) => conn.state() === "working"),
+        : // The connection the card was offered for: another account of
+          // the kind, connected since, has its own card.
+          connectionRegistry
+            .find(offer.kind)
+            .some(
+              (conn) =>
+                (offer.connectionId === undefined || conn.id === offer.connectionId) &&
+                conn.state() === "working",
+            ),
   });
   // The Concierge reaches the connector's watch actions as itself.
   startConciergeFollowing(concierge, {

@@ -2309,6 +2309,17 @@ describe("delivery", () => {
     s.stop();
   });
 
+  it("schedules no digest for a person whose follows all have it off", async () => {
+    const s = setup();
+    await s.following().follow({ source: "gmail", delivery: { now: true, digest: false } });
+    const digests = () =>
+      [...s.routines.values()].filter((r) => r.key?.startsWith("concierge-digest:"));
+    expect(digests()).toEqual([]);
+    await s.following().configure({ source: "gmail", delivery: { digest: true } });
+    expect(digests().length).toBeGreaterThan(0);
+    s.stop();
+  });
+
   it("leaves out of the digest the items a follow kept before its digest was turned off", async () => {
     rs.useFakeTimers();
     const s = setup({ triage: { e1: "digest" } });

@@ -871,11 +871,20 @@ export function startConciergeFollowing(
     // One turn per Concierge chat, each counted against the hourly cap.
     groupOf: (item) => item.chatId ?? "",
     // Past the hourly cap the Concierge does not get them now; the digest still does.
-    skip: (items) =>
-      deps.items.markOffered(
-        items.map((item) => item.id),
+    // A follow with no digest has nowhere else to put them: they stay owed
+    // and go once the breaker closes.
+    skip: async (items) => {
+      const { follows } = await readStored();
+      const waiting = items.filter((item) => {
+        const follow = followOfItem(follows, item);
+        return follow === undefined || deliveryOf(follow).digest;
+      });
+      if (waiting.length === 0) return;
+      await deps.items.markOffered(
+        waiting.map((item) => item.id),
         new Date(now()),
-      ),
+      );
+    },
     send: async (queued, held) => {
       // A follow told only in the digest keeps its items there: offered, so
       // no turn starts for them, and still owed to the digest.
@@ -1172,7 +1181,13 @@ export function startConciergeFollowing(
   const syncDigestRoutines = async () => {
     const stored = await readStored();
     const owed = await deps.items.ownersOwedToDigest().catch(() => [] as string[]);
-    const owners = [...new Set([...stored.follows.map(ownerOfFollow), ...owed])];
+    // A follow with its digest off asks for none.
+    const owners = [
+      ...new Set([
+        ...stored.follows.filter((f) => deliveryOf(f).digest).map(ownerOfFollow),
+        ...owed,
+      ]),
+    ];
     const wanted = new Map<string, { owner: ConciergeOwner; localTime: string }>();
     for (const owner of owners) {
       for (const localTime of rulesOf(stored, owner).digestTimes) {
@@ -1697,7 +1712,8 @@ export function startConciergeFollowing(
         ...stored,
         follows: [...stored.follows.filter((f) => f !== existing), next],
       });
-      if (!existing) await syncDigest();
+      // Whether this person gets a digest follows whether any follow asks for one.
+      if (!existing || change.delivery) await syncDigest();
       return toDto(withArmed(source, next.kinds), next, await chatRefOf(next.chat, owner));
     },
 
@@ -1726,6 +1742,7 @@ export function startConciergeFollowing(
         ...stored,
         follows: stored.follows.map((f) => (f === existing ? next : f)),
       });
+      if (change.delivery) await syncDigest();
       return toDto(
         withArmed(source, source.status === "ready" ? added : []),
         next,

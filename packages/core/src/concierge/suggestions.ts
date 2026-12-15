@@ -50,6 +50,8 @@ export interface ConnectedAccount {
   label: string;
   /** One account of the kind: `platform:accountId`, or the capability for a device. */
   accountKey: string;
+  /** The connection that reaches it; none for a device's capability. */
+  connectionId?: string;
   /** The account as people read it, such as a bot's handle, for `{handle}`. */
   account?: string;
   /** A device's capability, which only the guardian gets. */
@@ -74,6 +76,8 @@ export interface StoredOffer {
   id: string;
   owner: ConciergeOwner;
   accountKey: string;
+  /** The connection it was offered for: a press on it acts only while that one works. */
+  connectionId?: string;
   kind: string;
   label: string;
   shown: Exclude<Shown, "none">;
@@ -278,6 +282,7 @@ export class ConnectionSuggestions {
         id,
         owner,
         accountKey: account.accountKey,
+        ...(account.connectionId ? { connectionId: account.connectionId } : {}),
         kind: account.kind,
         label: account.label,
         chatId,

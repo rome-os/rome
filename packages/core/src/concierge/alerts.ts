@@ -147,7 +147,10 @@ export interface ImportantDeliveryDeps {
   quietUntil(at: number, owner: string): Promise<number | null>;
   /** The important items owed, oldest first. */
   owed(): Promise<ConciergeFollowItemRow[]>;
-  /** Marks items the hourly cap keeps from the Concierge; the digest still has them. */
+  /**
+   * Marks items the hourly cap keeps from the Concierge; the digest still has
+   * them. What it leaves owed is tried again once the cap's hour has passed.
+   */
   skip(items: ConciergeFollowItemRow[]): Promise<void>;
   /** Runs one important turn of the Concierge with the items; settles when it ends. */
   send(items: ConciergeFollowItemRow[], held: boolean): Promise<void>;
@@ -234,6 +237,8 @@ export class ImportantDelivery {
     // hours and the hourly cap are each owner's own.
     let failed = false;
     let quietEnd: number | null = null;
+    /** When the earliest open breaker closes, for items its skip left owed. */
+    let breakerEnd: number | null = null;
     const quietOf = new Map<string, number | null>();
     for (const group of groups.values()) {
       const owner = ownerOfItem(group[0]!);
@@ -252,6 +257,9 @@ export class ImportantDelivery {
           turnsLastHour: turns.length,
         });
         await this.deps.skip(group);
+        // What the skip left owed is tried once the hour's first turn ages out.
+        const ends = (turns[0] ?? now) + HOUR_MS;
+        breakerEnd = breakerEnd === null ? ends : Math.min(breakerEnd, ends);
         continue;
       }
       const items = group.slice(0, MAX_IMPORTANT_LINES);
@@ -272,7 +280,9 @@ export class ImportantDelivery {
     }
     for (const [owner, ends] of quietOf) if (ends === null || ends <= now) this.held.delete(owner);
     if (failed) this.schedule(this.deps.now() + RETRY_MS);
-    else if (quietEnd !== null) this.schedule(quietEnd);
+    else if (quietEnd !== null || breakerEnd !== null) {
+      this.schedule(Math.min(quietEnd ?? Number.POSITIVE_INFINITY, breakerEnd ?? Number.POSITIVE_INFINITY));
+    }
   }
 }
 
