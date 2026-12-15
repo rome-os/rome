@@ -458,7 +458,7 @@ import { autoConnectEmail } from "./connections/integrations/email.js";
 import { registerBuiltinConnections } from "./connections/integrations/index.js";
 import type { KindMount } from "./connections/kind-mount.js";
 import { feishu } from "./connections/kinds/feishu/index.js";
-import { deliverLineFrame, isLineFrame, line } from "./connections/kinds/line/index.js";
+import { deliverLineFrame, isLineFrame, LINE_KIND, line } from "./connections/kinds/line/index.js";
 import { linkedin } from "./connections/kinds/linkedin/index.js";
 import {
   DISCORD_APP_KIND,
@@ -494,8 +494,11 @@ import {
   DELIVERY_ATTEMPTS,
   RelayDrainer,
   buildRelayReplayRequest,
+  type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
+import { RELAY_DRAINED_HEADER } from "./relay/protocol.js";
+import { type Receiver, routeByUrl, statusReceiver } from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
@@ -2342,7 +2345,7 @@ async function main() {
   // header: those frames go to its connection, never to the app the mailbox
   // otherwise serves (connections/kinds/discord-app/drain.ts).
   const slackSetupHolds = new SlackSetupHolds();
-  const relayDrainer = new RelayDrainer(relayDrains, async (drain, event) => {
+  const routeByHeaders: DeliverFn = async (drain, event) => {
     if (isSlackFrame(event.headers)) {
       return deliverSlackFrame(
         connectionRegistry,
@@ -2362,7 +2365,51 @@ async function main() {
       buildRelayReplayRequest(drain, event),
     );
     return { status: res.status, retryAfter: res.headers.get("retry-after") };
-  });
+  };
+  // A request to a named URL goes to the owner the name gives
+  // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
+  // its routing by headers until it moves to its endpoint.
+  const mailboxReceivers: Record<string, Receiver> = {
+    [SLACK_APP_KIND]: statusReceiver((request) =>
+      deliverSlackFrame(
+        connectionRegistry,
+        { headers: request.headers, body: request.body },
+        slackSetupHolds,
+      ),
+    ),
+    [DISCORD_APP_KIND]: statusReceiver((request) =>
+      deliverDiscordFrame(connectionRegistry, { headers: request.headers, body: request.body }),
+    ),
+  };
+  const appMailboxReceiver = (appId: string): Receiver | null => {
+    const route = appCatalog
+      .listResolved()
+      .find((app) => app.appId === appId)
+      ?.api?.relayWebhook?.split("/")
+      .filter(Boolean);
+    if (!route) return null;
+    return statusReceiver((request) =>
+      relayDispatcher.dispatch(appId, {
+        method: request.method,
+        path: [...route, ...request.path],
+        headers: { ...request.headers, [RELAY_DRAINED_HEADER]: "1" },
+        query: request.query,
+        body: request.body ?? undefined,
+        caller: { kind: "anonymous" },
+      }),
+    );
+  };
+  const relayDrainer = new RelayDrainer(
+    relayDrains,
+    routeByUrl({
+      byHeaders: routeByHeaders,
+      stillByHeaders: new Set([LINE_KIND]),
+      receiverOf: (owner) =>
+        owner.startsWith("apps/")
+          ? appMailboxReceiver(owner.slice("apps/".length))
+          : (mailboxReceivers[owner] ?? null),
+    }),
+  );
 
   const runtimeStatusFailures = createRuntimeStatusFailureTracker(appCatalog);
   let runtimeAppStatus = buildRuntimeStatusEntries(appCatalog);
