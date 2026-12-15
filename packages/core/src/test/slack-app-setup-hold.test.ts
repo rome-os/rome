@@ -95,7 +95,7 @@ describe("a Slack setup's hold on the shared mailbox", () => {
       { seq: 2, headers: { "content-type": "application/json" } },
     ]);
     const holds = new SetupHolds();
-    const registry = { find: () => [], ingest: async () => null };
+    const registry = { find: () => [], receive: async () => null, ingest: async () => null };
     const webhooks: number[] = [];
     drainer = new RelayDrainer(
       [relay.drain],

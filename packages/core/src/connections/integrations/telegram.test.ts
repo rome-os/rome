@@ -190,6 +190,7 @@ describe("telegram descriptor shape", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     // stop() returns the adapter's drain promise so registry.stopAll can await
@@ -261,6 +262,7 @@ describe("telegram inbound delivery", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const delivered: unknown[] = [];
@@ -334,6 +336,7 @@ function buildTalker(factory: FaultBotFactory): {
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
   const faults: StreamFault[] = [];

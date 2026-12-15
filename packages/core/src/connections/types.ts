@@ -348,6 +348,26 @@ export interface Connection {
  *  so origin verification can HMAC them. */
 export type RawDelivery = { body: Uint8Array; headers: Record<string, string>; json: unknown };
 
+/** A request from the instance's relay mailbox, as a connection gets it. */
+export interface MailboxDelivery {
+  headers: Record<string, string>;
+  body: Uint8Array | null;
+}
+
+/** What a mailbox request holds for the connection that reads it: messages,
+ *  and events that are not messages, such as an account link or the platform
+ *  removing Rome's app. */
+export interface MailboxContents {
+  messages: Message[];
+  /** Run in order before the messages are delivered; a throw fails the request. */
+  events?: Array<() => Promise<void>>;
+}
+
+/** A kind's reading of a mailbox request for one connection: `not_mine` when
+ *  no account of this connection signed it, `rejected` when it is signed but
+ *  holds nothing Rome can read, else what it holds (design issue #3322, D15). */
+export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
+
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
@@ -355,6 +375,10 @@ export interface RuntimeKit {
    *  material IN PLACE: no epoch rebuild, no state change, no onUnlocked. */
   persist(material: SecretRecord): Promise<void>;
   registerIngress(handler: (input: unknown) => Promise<unknown>): () => void;
+  /** Reads this connection's requests from the instance's relay mailbox.
+   *  Connections runs what a request holds and delivers its messages through
+   *  the live talker, answering the mailbox once Chats has recorded them. */
+  registerMailboxReader(read: (request: MailboxDelivery) => Promise<MailboxRead>): () => void;
   // kit.webhook() lands in phase 6 — do not add it now.
 }
 

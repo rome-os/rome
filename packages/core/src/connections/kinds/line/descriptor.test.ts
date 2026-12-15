@@ -147,6 +147,7 @@ describe("the LINE talker", () => {
     }).capabilities.talker?.build({ material, expiresAt: "never" }, {
       connectionId: "c1",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: (handler: (input: unknown) => Promise<unknown>) => {
         ingress = handler;
         return () => {};

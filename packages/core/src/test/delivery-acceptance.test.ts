@@ -148,7 +148,21 @@ describe("a delivery settles once Chats has the message on record", () => {
     if (!talker?.state.deliver) throw new Error("the talker did not start");
     const deliver = talker.state.deliver as (message: connections.Message) => Promise<void>;
     const forward = talker.state.deliver as (message: connections.Message) => unknown;
-    return { deliver, forward, recorded, events, stop, logged, listen: () => recording!.listen() };
+    /** Has the connection read each mailbox request as `read` says. */
+    const reads = (read: Parameters<typeof registry.registerMailboxReader>[1]) =>
+      registry.registerMailboxReader(connection.id, read);
+    const receive = () => registry.receive(connection.id, { headers: {}, body: null });
+    return {
+      deliver,
+      forward,
+      recorded,
+      events,
+      stop,
+      logged,
+      listen: () => recording!.listen(),
+      reads,
+      receive,
+    };
   }
 
   it("resolves only after the message is recorded, and again for a redelivery already on record", async () => {
@@ -252,6 +266,34 @@ describe("a delivery settles once Chats has the message on record", () => {
     listen();
     await expect(deliver(said("m1", "while away"))).resolves.toBeUndefined();
     expect(recorded).toEqual(["while away"]);
+  });
+
+  it("answers a mailbox request taken once its events ran and its messages are on record", async () => {
+    const { reads, receive, recorded } = await connect({ awaitsAcceptance: false });
+    const ran: string[] = [];
+    reads(async () => ({
+      messages: [said("m1", "hello"), said("m2", "again")],
+      events: [
+        async () => {
+          ran.push(`linked after ${recorded.length}`);
+        },
+      ],
+    }));
+    await expect(receive()).resolves.toBe("taken");
+    expect(ran).toEqual(["linked after 0"]);
+    expect(recorded).toEqual(["hello", "again"]);
+  });
+
+  it("answers a mailbox request not yet while nobody records, and passes on a reader's own answer", async () => {
+    const { reads, receive, recorded, stop, listen } = await connect({ awaitsAcceptance: false });
+    reads(async () => ({ messages: [said("m1", "while away")] }));
+    stop();
+    await expect(receive()).resolves.toBe("not_yet");
+    listen();
+    await expect(receive()).resolves.toBe("taken");
+    expect(recorded).toEqual(["while away"]);
+    reads(async () => "not_mine");
+    await expect(receive()).resolves.toBe("not_mine");
   });
 
   it("gives a Talker that does not wait nothing to wait on, while its message is still recording", async () => {

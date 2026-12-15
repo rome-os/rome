@@ -6,7 +6,9 @@
 
 import { createLogger } from "../logger.js";
 import { IngressUnavailable, type ConnectionRegistry } from "./registry.js";
-import type { Connection } from "./types.js";
+import type { Connection, MailboxDelivery } from "./types.js";
+
+export type { MailboxDelivery } from "./types.js";
 
 const log = createLogger("connections-mailbox");
 
@@ -18,12 +20,6 @@ export type MailboxAnswer = "taken" | "rejected" | "not_yet";
  *  another account of the kind, so the next connection is asked. A failure
  *  throws. */
 export type IngressAnswer = MailboxAnswer | "not_mine";
-
-/** A request from the mailbox, as a connection's ingress gets it. */
-export interface MailboxDelivery {
-  headers: Record<string, string>;
-  body: Uint8Array | null;
-}
 
 /** A header of a request, whatever its case. */
 export function headerOf(headers: Record<string, string>, name: string): string | undefined {
@@ -86,7 +82,7 @@ function isStarting(conn: Pick<Connection, "status">): boolean {
  * whose ingress fails makes the whole request fail.
  */
 export async function receiveForKind(
-  registry: Pick<ConnectionRegistry, "find" | "ingest">,
+  registry: Pick<ConnectionRegistry, "find" | "ingest" | "receive">,
   kind: string,
   request: MailboxDelivery,
   setups?: Pick<SetupHolds, "any">,
@@ -96,7 +92,11 @@ export async function receiveForKind(
   for (const conn of registry.find(kind)) {
     let answer: IngressAnswer;
     try {
-      answer = ingressAnswerOf(await registry.ingest(conn.id, request));
+      // A kind that reads its requests is answered by Connections; any other
+      // answers through its ingress.
+      answer =
+        (await registry.receive(conn.id, request)) ??
+        ingressAnswerOf(await registry.ingest(conn.id, request));
     } catch (error) {
       if (!(error instanceof IngressUnavailable)) throw error;
       if (isStarting(conn)) starting = true;
@@ -117,7 +117,7 @@ export async function receiveForKind(
 
 /** {@link receiveForKind}, rejecting a request no connection of `kind` takes. */
 export function kindReceiver(
-  registry: Pick<ConnectionRegistry, "find" | "ingest">,
+  registry: Pick<ConnectionRegistry, "find" | "ingest" | "receive">,
   kind: string,
   setups?: Pick<SetupHolds, "any">,
 ): { receive(request: MailboxDelivery): Promise<MailboxAnswer> } {

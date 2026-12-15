@@ -31,6 +31,7 @@ function registry(
             id,
             status: () => ({ chat: chat[id] ?? RUNNING }),
           })) as never),
+    receive: async () => null,
     ingest: async (id: string) => {
       asked.push(id);
       const answer = answers[id];

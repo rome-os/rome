@@ -141,6 +141,7 @@ function buildTalker(startError: unknown = null): {
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "discord-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
   const faults: StreamFault[] = [];
@@ -226,6 +227,7 @@ describe("discord descriptor shape", () => {
     desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
 
@@ -431,6 +433,7 @@ describe("discord descriptor shape", () => {
     const actor = desc.capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const request: ConnectionApiRequest = {
@@ -456,6 +459,7 @@ describe("discord descriptor shape", () => {
     const actor = makeDiscordDescriptor(deps).capabilities.actor!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
 
@@ -483,6 +487,7 @@ describe("discord inbound delivery", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "discord-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const delivered: connections.Message[] = [];
