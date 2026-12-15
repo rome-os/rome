@@ -359,7 +359,9 @@ export interface MailboxDelivery {
  *  removing Rome's app. */
 export interface MailboxContents {
   messages: Message[];
-  /** Run in order before the messages are delivered; a throw fails the request. */
+  /** Run in order before the messages are delivered; a throw fails the
+   *  request. A request answered `not_yet` or failed is sent again and every
+   *  event runs again, so each must be safe to repeat. */
   events?: Array<() => Promise<void>>;
 }
 
