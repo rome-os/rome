@@ -34,7 +34,7 @@ Example endpoints of one Rome:
 
 The mailbox hands each request over at least once. A request comes again with the same id after Rome stops between a receiver's answer and the mailbox's record of it.
 
-1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true for Rome's own email and the Connector app: they get the mailbox's URL with no name.
+1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true for Rome's own email and the Connector app: they get the mailbox's URL with no name. Not yet true for LINE: every LINE connection gets `…/h/abc/line`, with no path below it.
    - The URL stays the same for as long as the Rome keeps its mailbox. Case: the LINE connection `c1` sets its account's webhook to `…/h/abc/line/c1` once.
 
 2. `post` **Take a request that an outside service posts.** No check yet, except for the size limit, which rome-cloud's `webhook-relay/test/relay.test.ts` checks.
