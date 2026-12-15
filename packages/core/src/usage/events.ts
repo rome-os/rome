@@ -109,3 +109,13 @@ export type UsageEvent =
   | LoginUsageEvent
   | TranscriptionUsageEvent
   | SpeechUsageEvent;
+
+/** The kind of durable job that carries one usage event to Rome Cloud. */
+export const USAGE_JOB_KIND = "usage.report";
+
+/** A usage event as its job carries it. */
+export interface QueuedUsage {
+  event: UsageEvent;
+  /** Fingerprint of the instance credential the event was recorded under. */
+  credential: string;
+}

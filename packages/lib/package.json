@@ -46,6 +46,14 @@
     "./feature-flags/testing": {
       "types": "./dist/feature-flags/testing.d.ts",
       "default": "./dist/feature-flags/testing.js"
+    },
+    "./durable": {
+      "types": "./dist/durable/index.d.ts",
+      "default": "./dist/durable/index.js"
+    },
+    "./durable/testing": {
+      "types": "./dist/durable/testing.d.ts",
+      "default": "./dist/durable/testing.js"
     }
   },
   "files": [

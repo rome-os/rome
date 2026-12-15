@@ -11,6 +11,7 @@ import {
   type ReleaseNotesRangeHighlight,
   releaseNotesFileSchema,
 } from "@rome/api-types/release-notes";
+import { SingleFlight } from "@rome-os/libs/durable";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("release-notes");
@@ -85,7 +86,7 @@ export class ReleaseNotes {
   private readonly cached = new Map<string, { notes: ReleaseNotesFile; freshUntil: number }>();
   private readonly missingUntil = new Map<string, number>();
   /** One download per version at a time: concurrent dialogs share it. */
-  private readonly inFlight = new Map<string, Promise<Lookup>>();
+  private readonly inFlight = new SingleFlight<Lookup>({ timeoutMs: 2 * FETCH_TIMEOUT_MS });
 
   constructor(options: ReleaseNotesOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -195,7 +196,7 @@ export class ReleaseNotes {
 
   /** Resolves once no download is in flight, background refreshes included. */
   async whenIdle(): Promise<void> {
-    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight.values()]);
+    await this.inFlight.idle();
   }
 
   private async lookup(version: string, deadline: number): Promise<Lookup> {
@@ -215,24 +216,21 @@ export class ReleaseNotes {
       return { kind: "found", notes: cached.notes };
     }
     if ((this.missingUntil.get(version) ?? 0) > this.now()) return { kind: "missing" };
-    const pending = this.inFlight.get(version);
-    if (pending) return pending;
-    const lookup = this.downloadAndKeep(version, deadline).finally(() =>
-      this.inFlight.delete(version),
-    );
-    this.inFlight.set(version, lookup);
-    return lookup;
+    return this.inFlight.run(version, () => this.downloadAndKeep(version, deadline));
   }
 
   /** Downloads `version` again behind the kept copy, which stays whatever the outcome. */
   private refresh(version: string, kept: ReleaseNotesFile): void {
-    if (this.inFlight.has(version)) return;
+    if (this.inFlight.isRunning(version)) return;
     // Counts the attempt as a read, so a failure waits a full interval to retry.
     this.remember(version, kept);
-    const refresh = this.downloadAndKeep(version, this.now() + FETCH_TIMEOUT_MS)
-      .then((lookup): Lookup => (lookup.kind === "found" ? lookup : { kind: "found", notes: kept }))
-      .finally(() => this.inFlight.delete(version));
-    this.inFlight.set(version, refresh);
+    void this.inFlight
+      .run(version, async (): Promise<Lookup> => {
+        const lookup = await this.downloadAndKeep(version, this.now() + FETCH_TIMEOUT_MS);
+        return lookup.kind === "found" ? lookup : { kind: "found", notes: kept };
+      })
+      // A refresh that runs out of time leaves the kept copy in place.
+      .catch(() => {});
   }
 
   private async downloadAndKeep(version: string, deadline: number): Promise<Lookup> {

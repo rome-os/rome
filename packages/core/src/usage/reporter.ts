@@ -1,21 +1,36 @@
 // Ships queued usage events to Rome Cloud and queues finished action runs.
-// Contract: docs/concepts/rome-cloud.md#usage-reporting.
+// Contract: docs/concepts/rome-cloud.md#usage-reporting. Each event waits as a
+// durable job of kind USAGE_JOB_KIND (rome-os/rome#3411).
 
 import { createHash } from "node:crypto";
+import {
+  dead,
+  done,
+  later,
+  SingleFlight,
+  type DurableJobs,
+  type JobOutcome,
+  type JobRun,
+} from "@rome-os/libs/durable";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
-import type { UsageOutboxRepository } from "../db/repositories/usage-outbox.js";
 import type { SessionActor } from "../access/session-actor.js";
 import { createLogger } from "../logger.js";
 import type { UsageAttributionResolver } from "./attribution.js";
-import type { ActionRunUsageEvent } from "./events.js";
+import {
+  type ActionRunUsageEvent,
+  type QueuedUsage,
+  USAGE_JOB_KIND,
+  type UsageEvent,
+} from "./events.js";
 
 const log = createLogger("usage-reporter");
 
 export const ACTION_RUN_CURSOR_KEY = "usageReporting.actionRunCursor";
 const DEFAULT_INTERVAL_MS = 60_000;
 const BATCH_SIZE = 200;
-const MAX_BATCHES_PER_TICK = 10;
+/** How long an event that cannot be sent now waits before it is tried again. */
+const RETRY_LATER_MS = 60_000;
 const SWEEP_PAGE_SIZE = 500;
 const MAX_SWEEP_PAGES_PER_TICK = 10;
 // A root execution's finish time is taken just before its row is written, so
@@ -23,8 +38,8 @@ const MAX_SWEEP_PAGES_PER_TICK = 10;
 // only runs older than this keeps the cursor from passing an uncommitted row.
 const SWEEP_LAG_MS = 10_000;
 // Queued events older than this are dropped, so an instance that stays signed
-// out of Rome Cloud does not grow the outbox without bound.
-const OUTBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+// out of Rome Cloud does not grow the queue without bound.
+const QUEUE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
@@ -53,11 +68,21 @@ export interface RomeCloudAccess {
   origin: string;
 }
 
+type UsageJobs = Pick<DurableJobs, "enqueue" | "registerBatch" | "runDue">;
+
+/** Queues usage events as durable jobs, one per event type and id. */
+export function usageQueue(jobs: Pick<UsageJobs, "enqueue">) {
+  return {
+    async enqueue(event: UsageEvent, credential: string): Promise<void> {
+      await jobs.enqueue(USAGE_JOB_KIND, { event, credential } satisfies QueuedUsage, {
+        dedupId: `${event.type}:${event.eventId}`,
+      });
+    },
+  };
+}
+
 export interface UsageReporterDeps {
-  outbox: Pick<
-    UsageOutboxRepository,
-    "enqueue" | "peek" | "remove" | "pruneBefore" | "pruneOtherCredentials"
-  >;
+  jobs: UsageJobs;
   executions: Pick<ActionExecutionsRepository, "findFinishedTopLevelAfter">;
   settings: Pick<SettingsRepository, "get" | "set">;
   attribution: Pick<UsageAttributionResolver, "forActionRun">;
@@ -72,9 +97,17 @@ type ShipOutcome = "delivered" | "dropped" | "retry_later";
 
 export class UsageReporter {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<void> | null = null;
+  private readonly ticks = new SingleFlight<void>({ timeoutMs: 10 * 60 * 1000 });
+  private readonly queue: ReturnType<typeof usageQueue>;
 
-  constructor(private readonly deps: UsageReporterDeps) {}
+  constructor(private readonly deps: UsageReporterDeps) {
+    this.queue = usageQueue(deps.jobs);
+    deps.jobs.registerBatch<QueuedUsage>(USAGE_JOB_KIND, (batch) => this.deliver(batch), {
+      batchSize: BATCH_SIZE,
+      concurrency: 1,
+      timeoutMs: 2 * REQUEST_TIMEOUT_MS,
+    });
+  }
 
   start(): void {
     if (this.timer) return;
@@ -89,25 +122,18 @@ export class UsageReporter {
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    await this.inFlight;
+    await this.ticks.idle();
   }
 
-  /** One sweep-and-ship pass. A call while a pass runs joins that pass. */
+  /** One sweep, then sends every due event. A call while a pass runs joins that pass. */
   async tick(): Promise<void> {
-    this.inFlight ??= this.runTick().finally(() => {
-      this.inFlight = null;
-    });
-    await this.inFlight;
+    await this.ticks.run("tick", () => this.runTick());
   }
 
   private async runTick(): Promise<void> {
     try {
       await this.sweepActionRuns();
-      const dropped = await this.deps.outbox.pruneBefore(
-        new Date(this.now().getTime() - OUTBOX_RETENTION_MS),
-      );
-      if (dropped > 0) log.warn("dropped undelivered usage events past retention", { dropped });
-      await this.ship();
+      await this.deps.jobs.runDue(USAGE_JOB_KIND);
     } catch (err) {
       log.warn("usage report pass failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -160,7 +186,7 @@ export class UsageReporter {
             durationMs: row.durationMs ?? null,
             occurredAt: row.finishedAt.toISOString(),
           };
-          await this.deps.outbox.enqueue(event, credential);
+          await this.queue.enqueue(event, credential);
         }
       }
       const last = rows.at(-1);
@@ -179,25 +205,38 @@ export class UsageReporter {
   // Each batch carries only events recorded under the credential that sends
   // it. Events from an earlier enrollment belong to an instance this one no
   // longer is, so they are dropped rather than reported as the new one's.
-  private async ship(): Promise<void> {
-    for (let batch = 0; batch < MAX_BATCHES_PER_TICK; batch++) {
-      const access = this.deps.access();
-      if (!access) return;
-      const credential = credentialFingerprint(access.credentialId);
-      const dropped = await this.deps.outbox.pruneOtherCredentials(credential);
-      if (dropped > 0) {
-        log.info("dropped usage events queued under an earlier enrollment", { dropped });
-      }
-      const queued = await this.deps.outbox.peek(credential, BATCH_SIZE);
-      if (queued.length === 0) return;
-      const outcome = await this.post(
-        access,
-        queued.map((entry) => entry.event),
-      );
-      if (outcome === "retry_later") return;
-      await this.deps.outbox.remove(queued.map((entry) => entry.seq));
-      if (queued.length < BATCH_SIZE) return;
+  private async deliver(batch: JobRun<QueuedUsage>[]): Promise<Map<string, JobOutcome>> {
+    const outcomes = new Map<string, JobOutcome>();
+    const access = this.deps.access();
+    if (!access) {
+      for (const job of batch) outcomes.set(job.id, later(RETRY_LATER_MS));
+      return outcomes;
     }
+    const credential = credentialFingerprint(access.credentialId);
+    const now = this.now().getTime();
+    const sendable: JobRun<QueuedUsage>[] = [];
+    for (const job of batch) {
+      if (now - job.createdAt > QUEUE_RETENTION_MS) {
+        outcomes.set(job.id, dead("past retention"));
+      } else if (job.payload.credential !== credential) {
+        outcomes.set(job.id, dead("queued under an earlier enrollment"));
+      } else {
+        sendable.push(job);
+      }
+    }
+    if (sendable.length === 0) return outcomes;
+    const shipped = await this.post(
+      access,
+      sendable.map((job) => job.payload.event),
+    );
+    const outcome =
+      shipped === "delivered"
+        ? done
+        : shipped === "retry_later"
+          ? later(RETRY_LATER_MS)
+          : dead("Rome Cloud refused the batch");
+    for (const job of sendable) outcomes.set(job.id, outcome);
+    return outcomes;
   }
 
   private async post(access: RomeCloudAccess, events: unknown[]): Promise<ShipOutcome> {

@@ -2,6 +2,7 @@
 // from the Connector app's `ComposioClient`, which keeps its own copy.
 
 import { Composio } from "@composio/client";
+import { SingleFlight } from "@rome-os/libs/durable";
 import type { ComposioApi, ComposioProject } from "./index.js";
 import {
   AliasConflictError,
@@ -32,7 +33,7 @@ function headersFor(apiKey: string, project: ComposioProject | null): Record<str
 /** Two connects of one service at once share one lookup, so they make one
  *  sign-in setup. Keyed by key and project too, so a lookup never answers for
  *  another one. */
-const ensuring = new Map<string, Promise<string>>();
+const ensuring = new SingleFlight<string>({ timeoutMs: 60_000 });
 
 export function composioRestApi(apiKey: string, project: ComposioProject | null): ComposioApi {
   const rest = new Composio({
@@ -118,11 +119,7 @@ export function composioRestApi(apiKey: string, project: ComposioProject | null)
     },
     async ensureAuthConfig(toolkit) {
       const key = `${apiKey}|${project?.projectId ?? ""}|${toolkit.toLowerCase()}`;
-      const running = ensuring.get(key);
-      if (running) return running;
-      const work = ensureAuthConfig(toolkit).finally(() => ensuring.delete(key));
-      ensuring.set(key, work);
-      return work;
+      return ensuring.run(key, () => ensureAuthConfig(toolkit));
     },
   };
 }

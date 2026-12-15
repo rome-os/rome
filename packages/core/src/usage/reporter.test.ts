@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
+import { DurableJobs } from "@rome-os/libs/durable";
+import { ManualTime } from "@rome-os/libs/durable/testing";
 import { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
 import { SettingsRepository } from "../db/repositories/settings.js";
 import { UsageOutboxRepository } from "../db/repositories/usage-outbox.js";
@@ -9,6 +11,7 @@ import {
   ACTION_RUN_CURSOR_KEY,
   credentialFingerprint,
   UsageReporter,
+  usageQueue,
   type RomeCloudAccess,
 } from "./reporter.js";
 
@@ -55,7 +58,9 @@ function turn(eventId: string): UsageEvent {
 
 describe("UsageReporter", () => {
   let testDb: TestDb;
-  let outbox: UsageOutboxRepository;
+  let store: UsageOutboxRepository;
+  let jobs: DurableJobs;
+  let outbox: ReturnType<typeof usageQueue>;
   let executions: ActionExecutionsRepository;
   let settings: SettingsRepository;
   let now: Date;
@@ -65,7 +70,7 @@ describe("UsageReporter", () => {
 
   function reporter() {
     return new UsageReporter({
-      outbox,
+      jobs,
       executions,
       settings,
       attribution,
@@ -102,9 +107,34 @@ describe("UsageReporter", () => {
     });
   }
 
+  /** Event ids still waiting to be sent under the first credential. */
+  async function queued(): Promise<string[]> {
+    return (await store.peek(CREDENTIAL, 1000)).map((entry) => entry.event.eventId);
+  }
+
+  /** Enqueues as if at `at`, so the job's age is measured from then. */
+  async function enqueueAt(event: UsageEvent, credential: string, at: Date) {
+    const current = now;
+    now = at;
+    await outbox.enqueue(event, credential);
+    now = current;
+  }
+
+  // Moves the clock past the wait for an event that could not be sent.
+  function afterRetryWait() {
+    now = new Date(now.getTime() + 60_000);
+  }
+
   beforeEach(() => {
     testDb = createTestDb();
-    outbox = new UsageOutboxRepository(testDb.db);
+    store = new UsageOutboxRepository(testDb.db);
+    // Never advanced: jobs run only when a tick asks for them.
+    jobs = new DurableJobs({
+      store,
+      clock: { now: () => now.getTime() },
+      wakeup: new ManualTime(),
+    });
+    outbox = usageQueue(jobs);
     executions = new ActionExecutionsRepository(testDb.db);
     settings = new SettingsRepository(testDb.db);
     now = new Date("2026-10-06T12:00:00.000Z");
@@ -183,7 +213,7 @@ describe("UsageReporter", () => {
         occurredAt: "2026-10-06T12:00:40.000Z",
       },
     ]);
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(await queued()).toEqual([]);
 
     now = new Date("2026-10-06T12:02:00.000Z");
     await r.tick();
@@ -204,12 +234,13 @@ describe("UsageReporter", () => {
     now = new Date("2026-10-06T12:01:00.000Z");
     await r.tick();
     expect(requests).toEqual([]);
-    expect(await outbox.peek(CREDENTIAL, 10)).toHaveLength(1);
+    expect(await queued()).toEqual(["turn-1"]);
 
     access = REENROLLED;
+    afterRetryWait();
     await r.tick();
     expect(requests).toEqual([]);
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(await queued()).toEqual([]);
   });
 
   it("does not report a run that finished signed out inside the sweep lag once the instance signs in", async () => {
@@ -292,7 +323,7 @@ describe("UsageReporter", () => {
       ["Bearer romeinst_reenrolled", ["new-enrollment"]],
       ["Bearer romeinst_reenrolled", ["signed-in-run"]],
     ]);
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(await queued()).toEqual([]);
   });
 
   it("does not send the rest of a pass under a credential that changed mid-pass", async () => {
@@ -308,7 +339,7 @@ describe("UsageReporter", () => {
     expect(requests.map((request) => [request.authorization, request.events.length])).toEqual([
       ["Bearer romeinst_test", 200],
     ]);
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(await queued()).toEqual([]);
   });
 
   it("starts the cursor when the reporter starts, not at the first interval", async () => {
@@ -330,11 +361,13 @@ describe("UsageReporter", () => {
     for (const status of [503, 429, 404, 401]) {
       respond = () => new Response("", { status });
       await r.tick();
-      expect(await outbox.peek(CREDENTIAL, 10)).toHaveLength(1);
+      expect(await queued()).toEqual(["turn-1"]);
+      afterRetryWait();
     }
     respond = () => Response.json({ error: "invalid_request" }, { status: 400 });
     await r.tick();
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(requests).toHaveLength(5);
+    expect(await queued()).toEqual([]);
   });
 
   it("treats every event in a 200 response as delivered, rejected ones included", async () => {
@@ -348,13 +381,50 @@ describe("UsageReporter", () => {
         rejected: [{ index: 1, eventId: "turn-2", error: "kind: invalid" }],
       });
     await r.tick();
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(await queued()).toEqual([]);
   });
 
   it("drops queued events past retention", async () => {
-    await outbox.enqueue(turn("stale"), CREDENTIAL, new Date("2026-08-01T00:00:00Z"));
-    access = null;
+    await enqueueAt(turn("stale"), CREDENTIAL, new Date("2026-08-01T00:00:00Z"));
     await reporter().tick();
-    expect(await outbox.peek(CREDENTIAL, 10)).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("waits while signed out without counting the wait as a failed attempt", async () => {
+    const r = reporter();
+    await outbox.enqueue(turn("turn-1"), CREDENTIAL);
+    access = null;
+    for (let i = 0; i < 12; i++) {
+      await r.tick();
+      afterRetryWait();
+    }
+    access = ACCESS;
+    await r.tick();
+    expect(requests.map((request) => request.events.map((event) => event.eventId))).toEqual([
+      ["turn-1"],
+    ]);
+  });
+
+  it("does not queue the same event twice", async () => {
+    await outbox.enqueue(turn("turn-1"), CREDENTIAL);
+    await outbox.enqueue(turn("turn-1"), CREDENTIAL);
+    expect(await queued()).toEqual(["turn-1"]);
+  });
+
+  it("sends events queued before a restart", async () => {
+    await outbox.enqueue(turn("before-restart"), CREDENTIAL);
+    // A new process: a new store and job runner over the same database.
+    store = new UsageOutboxRepository(testDb.db);
+    jobs = new DurableJobs({
+      store,
+      clock: { now: () => now.getTime() },
+      wakeup: new ManualTime(),
+    });
+    await reporter().tick();
+    expect(requests.map((request) => request.events.map((event) => event.eventId))).toEqual([
+      ["before-restart"],
+    ]);
+    expect(await queued()).toEqual([]);
   });
 });

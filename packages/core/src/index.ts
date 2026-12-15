@@ -71,10 +71,16 @@ import {
   INSTANCE_SLUG_SETTING_KEY,
 } from "./instance/instance-env.js";
 import { UsageOutboxRepository } from "./db/repositories/usage-outbox.js";
+import { DurableJobs } from "@rome-os/libs/durable";
 import { createUsageAppDirectory } from "./usage/app-directory.js";
 import { SKILL_REVIEW_INITIATOR, UsageAttributionResolver } from "./usage/attribution.js";
 import { UsageRecorder } from "./usage/recorder.js";
-import { credentialFingerprint, UsageReporter, type RomeCloudAccess } from "./usage/reporter.js";
+import {
+  credentialFingerprint,
+  UsageReporter,
+  usageQueue,
+  type RomeCloudAccess,
+} from "./usage/reporter.js";
 import {
   currentSessionActor,
   type SessionActor,
@@ -712,6 +718,21 @@ async function main() {
   });
   const actionExecutionsRepo = new ActionExecutionsRepository(db);
   const usageOutboxRepo = new UsageOutboxRepository(db);
+  const jobsLog = createLogger("durable-jobs");
+  // Durable jobs (rome-os/rome#3411): work that must happen at least once,
+  // retried until done or dead. Usage events wait in the usage outbox.
+  const durableJobs = new DurableJobs({
+    store: usageOutboxRepo,
+    telemetry: {
+      record: (event) => {
+        if (event.type === "dead" || event.type === "pass_failed" || event.type === "lost") {
+          jobsLog.warn(`job ${event.type}`, event);
+        } else if (event.type === "retry") {
+          jobsLog.info("job retry", event);
+        }
+      },
+    },
+  });
   const executionJournalRepo = new ExecutionJournalRepository(db);
   const appConnectionAccessRepo = new AppConnectionAccessRepository(db);
   const webhookInvocationsRepo = new WebhookInvocationsRepository(db);
@@ -1417,7 +1438,7 @@ async function main() {
     createUsageAppDirectory({ agentLoader, actionRegistry, appCatalog }),
   );
   const usageRecorder = new UsageRecorder({
-    outbox: usageOutboxRepo,
+    outbox: usageQueue(durableJobs),
     attribution: usageAttribution,
     credential: () => {
       const cloudAccess = romeCloudAccess();
@@ -3492,13 +3513,14 @@ async function main() {
 
   // Report turns and app or routine runs to Rome Cloud while signed in.
   const usageReporter = new UsageReporter({
-    outbox: usageOutboxRepo,
+    jobs: durableJobs,
     executions: actionExecutionsRepo,
     settings: settingsRepo,
     attribution: usageAttribution,
     access: romeCloudAccess,
   });
   usageReporter.start();
+  durableJobs.start();
 
   process.on("unhandledRejection", (reason) => {
     const shutdownLog = createLogger("shutdown");
@@ -3566,6 +3588,7 @@ async function main() {
     try {
       await usageRecorder.flush();
       await usageReporter.stop();
+      await durableJobs.stop();
       shutdownLog.info("usage reporter stopped");
     } catch (err) {
       shutdownLog.error("error stopping usage reporter", { error: err });

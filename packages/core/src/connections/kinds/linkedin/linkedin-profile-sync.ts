@@ -1,3 +1,4 @@
+import { SingleFlight } from "@rome-os/libs/durable";
 import { createLogger } from "../../../logger.js";
 import type {
   LinkedInParticipantInput,
@@ -45,7 +46,9 @@ export class LinkedInParticipantProfileSynchronizer {
   private readonly retryBaseMs: number;
   private readonly retryMaxMs: number;
   private readonly now: () => Date;
-  private readonly inFlight = new Map<string, Promise<LinkedInParticipantProfileSyncResult>>();
+  private readonly inFlight = new SingleFlight<LinkedInParticipantProfileSyncResult>({
+    timeoutMs: 60_000,
+  });
 
   constructor(
     private readonly store: LinkedInParticipantProfileStore,
@@ -75,16 +78,7 @@ export class LinkedInParticipantProfileSynchronizer {
   private syncOne(
     participant: LinkedInParticipantInput,
   ): Promise<LinkedInParticipantProfileSyncResult> {
-    const existing = this.inFlight.get(participant.participantId);
-    if (existing) return existing;
-
-    const attempt = this.attempt(participant).finally(() => {
-      if (this.inFlight.get(participant.participantId) === attempt) {
-        this.inFlight.delete(participant.participantId);
-      }
-    });
-    this.inFlight.set(participant.participantId, attempt);
-    return attempt;
+    return this.inFlight.run(participant.participantId, () => this.attempt(participant));
   }
 
   private async attempt(
