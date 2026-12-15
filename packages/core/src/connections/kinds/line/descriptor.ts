@@ -150,7 +150,8 @@ export function lineSettingsToCheck(basicId: string | null): NeededSetting[] {
 export function qrSvg(text: string): string {
   const modules = QRCode.create(text, { errorCorrectionLevel: "M" }).modules;
   const size = modules.size;
-  const margin = 2;
+  // The quiet zone QR readers expect around the code.
+  const margin = 4;
   let path = "";
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {

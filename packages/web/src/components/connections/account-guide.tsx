@@ -61,7 +61,7 @@ export function AccountGuide({ account, kindName }: { account: Account; kindName
             <img
               src={chatLink.qr}
               alt={t("connections.accountGuide.chatLinkOpen")}
-              className="size-24 rounded-4 bg-white p-1"
+              className="size-24 rounded-4"
             />
           </a>
           <p className="text-ui">{t("connections.accountGuide.chatLinkScan")}</p>
