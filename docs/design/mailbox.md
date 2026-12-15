@@ -34,7 +34,7 @@ Example endpoints of one Rome:
 
 The mailbox hands each request over at least once. A request comes again with the same id after Rome stops between a receiver's answer and the mailbox's record of it.
 
-1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true: it answers the mailbox's URL with no name.
+1. `url` **Answer the URL of an owner's endpoint, with a path below it, or that this Rome has no mailbox.** Not yet true for Rome's own email and the Connector app: they get the mailbox's URL with no name.
    - The URL stays the same for as long as the Rome keeps its mailbox. Case: the LINE connection `c1` sets its account's webhook to `…/h/abc/line/c1` once.
 
 2. `post` **Take a request that an outside service posts.** No check yet, except for the size limit, which rome-cloud's `webhook-relay/test/relay.test.ts` checks.
@@ -42,23 +42,23 @@ The mailbox hands each request over at least once. A request comes again with th
    - It refuses a request larger than 1 MiB, and requests that come faster than the mailbox allows.
    - It checks no signature. A request keeps what the outside service sent, less any header whose name starts with `x-rome-internal-`.
 
-3. `request` **Hand each request to the receiver of its endpoint, and act on the answer.** Not yet true, as each line says.
-   - Only the URL decides the receiver. Case: a request to `…/h/abc/line/c1` that carries the header Rome Cloud puts on Slack events goes to LINE's receiver, which rejects it on LINE's signature. Not yet true: today that header sends it to Slack.
-   - A URL that names no owner, or a name that is not plain, such as an encoded `/`, `..` or an empty segment, is dropped and never holds another request. Not yet true: nothing is routed or dropped by URL today.
-   - A request with the same endpoint and path as an older one is handed over only after the older one has left. Requests on different paths wait for nothing of each other. Case: workspace `T222` waits for the guardian's approval and its receiver answers not yet. Events of `T111` keep arriving. Not yet true: one order holds across the whole mailbox.
-   - A receiver that is slow, or never answers, holds only its own path. Case: Rome's Discord bot restarts and its requests wait. A message LINE posts meanwhile is handed over at once. Not yet true: a request that is not taken holds every other request for up to 2 minutes.
-   - After "not yet" the mailbox hands the request over again, sooner at first and then every 30 seconds. Not yet true: today it tries again after 1, 5, 30 and 60 seconds, within 2 minutes.
-   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the internet side first handed it to Rome. Nothing is deleted while Rome is offline. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE delivers while connection `c1` waits for the guardian to reconnect is handed over once the guardian reconnects that day. Not yet true: a request that is not taken within 2 minutes is dropped.
-   - A path holds at most 1,000 requests, and the mailbox at most 10,000. A request that comes when either is full is refused, so the outside service tries it again later, and the requests already there stay. Not yet true: no path has a limit.
+3. `request` **Hand each request to the receiver of its endpoint, and act on the answer.** Not yet true for a request to the URL with no name, as the lines below say.
+   - Only the URL decides the receiver. Case: a request to `…/h/abc/line/c1` that carries the header Rome Cloud puts on Slack events goes to LINE's receiver, which rejects it on LINE's signature.
+   - A URL that names no owner, or a name that is not plain, such as an encoded `/`, `..` or an empty segment, is dropped and never holds another request.
+   - A request with the same endpoint and path as an older one is handed over only after the older one has left. Requests on different paths wait for nothing of each other. Case: workspace `T222` waits for the guardian's approval and its receiver answers not yet. Events of `T111` keep arriving.
+   - A receiver that is slow, or never answers, holds only its own path. Case: Rome's Discord bot restarts and its requests wait. A message LINE posts meanwhile is handed over at once. Not yet true on the URL with no name: every request posted there shares one path, so a slow one holds the others for up to 30 seconds a try.
+   - After "not yet" the mailbox hands the request over again, sooner at first and then every 30 seconds.
+   - A request leaves in five ways only: taken, rejected, its endpoint has no owner, its receiver failed on it five times, or 24 hours passed since the internet side first handed it to Rome. Nothing is deleted while Rome is offline. A failure is a call that throws, or one that has not answered after 5 minutes. Case: a message LINE delivers while connection `c1` waits for the guardian to reconnect is handed over once the guardian reconnects that day. Not yet true on the URL with no name: there a request not taken within 2 minutes of first reaching Rome is rejected.
+   - A path holds at most 1,000 requests, and the mailbox at most 10,000. A request that comes when either is full is refused, so the outside service tries it again later, and the requests already there stay.
    - Requires: the receiver answers "not yet" only for a request whose signature it checked, or while Rome loads the app or starts the connection that will check it. Anyone who knows a URL can post to it, so a forged request waits only until that check can run, and keeps real ones off only its own path.
    - Requires: the receiver treats a request it already took as taken.
 
-4. `kept_across_restarts` **A request the mailbox has is not lost when Rome restarts or is stopped.** Not yet true: the internet side frees a request once Rome has fetched it, and a request's 2 minutes start again after a restart.
+4. `kept_across_restarts` **A request the mailbox has is not lost when Rome restarts or is stopped.** Not yet true on the URL with no name: its 2 minutes start again after a restart.
    - A request posted while the Rome is stopped, or cannot reach the internet, is handed over when the Rome runs again.
    - What waits, and how often its receiver failed on it, is the same after a restart. The internet side keeps both, and Rome stores nothing.
    - A request whose answer never came, as when Rome stops mid-call, counts as a failure and is handed over again.
 
-5. `status` **Answer how the mailbox stands.** Not yet true: it answers one count and one failure for the whole mailbox.
+5. `status` **Answer how the mailbox stands.**
    - It says whether Rome is fetching from its mailbox now.
    - For each endpoint, it says which request its receiver last rejected or failed on, and why. What the internet side deletes after five failures or 24 hours, or refuses when full, does not show.
 

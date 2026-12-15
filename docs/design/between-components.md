@@ -18,17 +18,17 @@ Why: a Rome behind a home router, or one that is stopped, still gets every messa
 | Email kind of connection | Connections' receiver | None | Rome Cloud's mail service |
 | Connector app | `api.relayWebhook: webhook` in its manifest | The outside service: `github`, `composio`, `google` | GitHub, Composio, Rome Cloud's Google gateway |
 
-Not yet true: Slack and Discord requests carry no path, and Rome's own email reaches its connection through the Connector app.
+Not yet true: Rome's own email and the Connector app still post to the mailbox's URL with no name, which reaches the Connector app.
 
-1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook. Not yet true: Rome Cloud's gateways accept only the mailbox's URL with no name.
+1. When an account connects, or an app subscribes, the owner asks for its URL `mailbox.url` and gives it to the outside service, for example as LINE's webhook URL or a GitHub hook.
 2. The outside service posts a request to that URL `mailbox.post`.
 3. The mailbox hands the request to the owner's receiver `mailbox.request`.
-4. The receiver checks the outside service's signature, finds the connection from the path, and answers. For every kind of connection, Connections gives the one receiver: the kind says only whether one of its accounts signed the request and which messages it holds, and Connections answers not yet while the connection starts or a setup waits for approval, and taken only after Chats has recorded the messages. Not yet true: each kind hands requests to its connection in its own code. An app answers in HTTP, and the app host turns 2xx into taken, 408, 409, 425, 429 and 503 into not yet, 404, 405, 3xx and 5xx into a failure, and any other 4xx into rejected. Not in those parts' docs yet.
+4. The receiver checks the outside service's signature, finds the connection from the path, and answers. For every kind of connection, Connections gives the one receiver: the kind says only whether one of its accounts signed the request and which messages it holds, and Connections answers not yet while the connection starts or a setup waits for approval, and taken only after Chats has recorded the messages. Not yet true: email still hands requests to its connection in its own code. An app answers in HTTP, and the app host turns 2xx into taken, 408, 409, 425, 429 and 503 into not yet, 404, 405, 3xx and 5xx into a failure, and any other 4xx into rejected. Not in those parts' docs yet.
 
 True only of the whole:
 
 - A message sent while Rome is stopped reaches its connection once Rome runs again.
-- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/c1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature. Not yet true: the header sends it to Slack.
+- A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/c1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
 - A Slack workspace that waits for the guardian's approval delays no other workspace. Not yet true: one hold covers every workspace.
 - Rome's own email reaches the email kind of connection whether or not the Connector app is installed. Not yet true.
 
