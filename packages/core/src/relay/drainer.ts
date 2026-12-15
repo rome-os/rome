@@ -473,22 +473,28 @@ class DrainConnection {
     let status: number | null = null;
     let error: string | null = null;
     let outcome: RequestOutcome = "failed";
-    if (deadline === null || Date.now() < deadline) {
+    // Set when the request ran out of its budget: a timer may fire a moment
+    // before the clock reads the deadline, so the timeout itself says so.
+    let budgetSpent = deadline !== null && Date.now() >= deadline;
+    if (!budgetSpent) {
+      const startedAt = Date.now();
       const timeoutMs =
         deadline === null
           ? REQUEST_TIMEOUT_MS
-          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - Date.now());
+          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - startedAt);
+      const endsAtDeadline = deadline !== null && timeoutMs === deadline - startedAt;
       try {
         status = (await withTimeout((signal) => this.deliver(this.drain, event, signal), timeoutMs))
           .status;
         outcome = answerOfStatus(status);
       } catch (err) {
         if (status === null) error = err instanceof Error ? err.message : String(err);
+        if (err instanceof AttemptTimedOut && endsAtDeadline) budgetSpent = true;
       }
     }
     const handlerFailed = outcome === "failed" || outcome === "rejected";
     if (deadline !== null && outcome !== "taken" && outcome !== "rejected") {
-      if (Date.now() >= deadline) {
+      if (budgetSpent || Date.now() >= deadline) {
         error ??= "dropped: delivery budget spent";
         outcome = "rejected";
       } else {
@@ -805,13 +811,19 @@ function retryAfterMs(value: string | null | undefined): number {
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : 0;
 }
 
+class AttemptTimedOut extends Error {
+  constructor(ms: number) {
+    super(`delivery timed out after ${ms} ms`);
+  }
+}
+
 /** Rejects and aborts `work`'s signal when it takes longer than `ms`. */
 function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error(`delivery timed out after ${ms} ms`);
+      const error = new AttemptTimedOut(ms);
       controller.abort(error);
       reject(error);
     }, ms);
