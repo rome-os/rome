@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext } from "react";
+import { createContext, useContext } from "react";
 import { useLiveTaskCard } from "./live-task-cards";
 import type { ChatEntry } from "@/lib/chat-types";
 import { normalizeTracePayload } from "@/lib/trace-format";
@@ -16,6 +16,7 @@ import { ErrorRunView } from "./ErrorEventView";
 import { ProviderFailureCard } from "./ProviderFailureCard";
 import { QuestionCard } from "./QuestionCard";
 import { CardBoundary } from "./widget-ui/CardBoundary";
+import { WidgetCard } from "./widget-ui/WidgetCard";
 import { isDrawableCard } from "./widget-ui/drawable";
 import { RoutineDraftCard } from "./RoutineDraftCard";
 import { SubagentCallView } from "./SubagentCallView";
@@ -27,12 +28,6 @@ import { ToolCallView, type ToolCallStatus } from "./ToolCallView";
 import { ToolUseBlock } from "./ToolUseBlock";
 import { TurnRecapView } from "./TurnRecapView";
 import { UsageSummaryView } from "./UsageSummaryView";
-
-// Cards described as data bring in the A2UI renderer, which most chats never
-// need, so it loads with the first such card.
-const WidgetUiCard = lazy(() =>
-  import("./widget-ui/WidgetUiCard").then((m) => ({ default: m.WidgetUiCard })),
-);
 
 /** Latest parsed task_chat block per task in the Concierge transcript. */
 export const LatestTaskChatsContext = createContext<ReadonlyMap<string, ChatEntry> | null>(null);
@@ -266,17 +261,15 @@ export function renderSingleEntry(
               block.text ? <p className="text-ui text-muted-foreground">{block.text}</p> : null
             }
           >
-            <Suspense fallback={null}>
-              <WidgetUiCard
-                widgetId={widgetId}
-                toolUseId={block.toolUseId}
-                appId={block.appId}
-                ui={block.render.ui}
-                bind={block.render.bind}
-                text={block.text ?? ""}
-                waiting={{ result: resultFor(block.toolUseId) }}
-              />
-            </Suspense>
+            <WidgetCard
+              widgetId={widgetId}
+              toolUseId={block.toolUseId}
+              appId={block.appId}
+              ui={block.render.ui}
+              bind={block.render.bind}
+              text={block.text ?? ""}
+              waiting={{ result: resultFor(block.toolUseId) }}
+            />
           </CardBoundary>
         );
       }
@@ -300,16 +293,14 @@ export function renderSingleEntry(
             key={`app-widget-${block.toolUseId}`}
             fallback={<p className="text-ui text-muted-foreground">{block.text}</p>}
           >
-            <Suspense fallback={null}>
-              <WidgetUiCard
-                widgetId={widgetId}
-                toolUseId={block.toolUseId}
-                appId={block.appId}
-                ui={block.ui}
-                bind={block.bind}
-                text={block.text}
-              />
-            </Suspense>
+            <WidgetCard
+              widgetId={widgetId}
+              toolUseId={block.toolUseId}
+              appId={block.appId}
+              ui={block.ui}
+              bind={block.bind}
+              text={block.text}
+            />
           </CardBoundary>
         );
       }

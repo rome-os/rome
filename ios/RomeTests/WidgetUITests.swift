@@ -369,8 +369,8 @@ final class Box<T>: @unchecked Sendable {
             window.rootViewController = nil
             window.windowScene = nil
         }
-        let surface = kept.surface(row: "r1", card: part.toolUseId)
-        let other = kept.surface(row: "r2", card: part.toolUseId)
+        let surface = kept.surface(row: "r1", card: part)
+        let other = kept.surface(row: "r2", card: part)
         for _ in 0..<100 where !surface.loaded || !other.loaded { try await Task.sleep(for: .milliseconds(10)) }
         #expect(surface.loaded && other.loaded, "the cards did not draw from the kept surfaces")
         #expect(surface !== other)
@@ -380,8 +380,48 @@ final class Box<T>: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(100))
         shown.on = true
         try await Task.sleep(for: .milliseconds(300))
-        #expect(kept.surface(row: "r1", card: part.toolUseId) === surface)
+        #expect(kept.surface(row: "r1", card: part) === surface)
         #expect(surface.viewModel?.dataModel.get("/answers/0/text")?.stringValue == "Soup")
         #expect(other.viewModel?.dataModel.get("/answers/0/text")?.stringValue != "Soup")
+    }
+}
+
+/// A transcript row is measured before its views ever run a task. A card
+/// built only once it appeared was measured as an empty frame, so a chat of
+/// cards opened short of its bottom and jumped there as the cards filled in.
+@MainActor @Suite(.serialized) struct WidgetFirstLayoutTests {
+    private func height(_ view: some View, width: CGFloat) -> CGFloat {
+        UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+    }
+
+    @Test func aCardIsMeasuredAtItsHeightBeforeItIsShown() async throws {
+        let part = try #require(WidgetUIPart(json: DemoBackend.agentHealth))
+        let width: CGFloat = 370
+        let call: (String, String, Rome.JSONValue?) async throws -> ConnectReply = { _, _, _ in throw APIError.notFound }
+        // In a list that keeps its surfaces, and alone.
+        let kept = WidgetSurfaces()
+        let inList = height(WidgetUICardView(part: part, call: call).environment(\.widgetSurfaces, kept.row("r1")), width: width)
+        let alone = height(WidgetUICardView(part: part, call: call), width: width)
+
+        // The list's card on screen, once its task has run, then measured
+        // the same way again.
+        let host = UIHostingController(rootView: WidgetUICardView(part: part, call: call).environment(\.widgetSurfaces, kept.row("r1")).frame(width: width))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 2000)
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            window.windowScene = nil
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(kept.surface(row: "r1", card: part).loaded)
+        let shown = height(WidgetUICardView(part: part, call: call).environment(\.widgetSurfaces, kept.row("r1")), width: width)
+
+        #expect(shown > 200, "the card did not draw")
+        #expect(abs(inList - shown) < 1, "measured at \(inList) in a list, shown at \(shown)")
+        #expect(abs(alone - shown) < 1, "measured at \(alone) alone, shown at \(shown)")
     }
 }

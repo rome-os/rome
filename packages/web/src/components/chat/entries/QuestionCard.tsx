@@ -1,13 +1,10 @@
-import { lazy, type ReactNode, Suspense } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { WidgetEventOutcome } from "@/lib/chat-api";
 import { answerOutcome, SettledCard } from "./SettledCard";
 import { CardBoundary } from "./widget-ui/CardBoundary";
 import { isDrawableCard } from "./widget-ui/drawable";
-
-const WidgetUiCard = lazy(() =>
-  import("./widget-ui/WidgetUiCard").then((m) => ({ default: m.WidgetUiCard })),
-);
+import { WidgetCard } from "./widget-ui/WidgetCard";
 
 export interface QuestionCardProps {
   /** The widget's id: the id of the message that holds the card. */
@@ -66,17 +63,15 @@ function WholeQuestionCard({
   if (!ui || !isDrawableCard(appId, ui, {}, true)) return line;
   return (
     <CardBoundary fallback={line}>
-      <Suspense fallback={null}>
-        {header ? <div className="flex min-w-0 flex-col pb-2">{header}</div> : null}
-        <WidgetUiCard
-          widgetId={widgetId}
-          toolUseId={toolUseId}
-          appId={appId}
-          ui={ui as never}
-          text=""
-          waiting={{ result, onSettled }}
-        />
-      </Suspense>
+      {header ? <div className="flex min-w-0 flex-col pb-2">{header}</div> : null}
+      <WidgetCard
+        widgetId={widgetId}
+        toolUseId={toolUseId}
+        appId={appId}
+        ui={ui as never}
+        text=""
+        waiting={{ result, onSettled }}
+      />
     </CardBoundary>
   );
 }
