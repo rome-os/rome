@@ -42,8 +42,8 @@ export interface AgentPolicy {
    * the Concierge does. Its prompt then leaves out what only an agent doing
    * the work reads: the installed apps, and the runtime context beyond where
    * memory and the docs are. It keeps the command line tools, to check live
-   * facts itself. It gets no `propose_routine`, and on Codex, unless it is
-   * `appOnly`, none of ChatGPT's apps.
+   * facts itself. It gets no `propose_routine`, and on Codex none of
+   * ChatGPT's apps.
    */
   delegatesWork: boolean;
   /**
