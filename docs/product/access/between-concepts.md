@@ -16,7 +16,7 @@ A numbered requirement says why the lines under it exist. The lines under it say
 
 Mei is the guardian, Lin is a member, and Ana has no role.
 
-- Never: Ana sees or does anything in this Rome, except open an app that is shared with her or with anyone who has its link.
+- Never: Ana sees or does anything in this Rome, except what someone in it opened to people outside on purpose: an app shared with her or with anyone who has its link, chat turns shared by a link, and an address that an app opens to anyone so that outside services can call it.
 - Never: a verified email address alone lets someone in. After Ana signs in, Rome still looks for her role or for a share that names her.
 - Always: an app shared with a list opens, for someone without a role, only when they are signed in with an address on the list.
 - Always: a visitor chats about a shared app only after signing in.
