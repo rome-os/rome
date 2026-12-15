@@ -1,6 +1,6 @@
 # Native visitors sign in through the visitor grant, not the owner's
 
-- **Status**: Accepted
+- **Status**: Superseded by [Members sign in through the owner grant](members-sign-in-through-the-owner-grant.md). The visitor grant stays for installed app builds.
 - **Date**: 2026-11-06
 - **Concept**: [Rome Cloud — Instance sign-in](../concepts/rome-cloud.md#instance-sign-in), [Access control — Visitor sign-in](../design/access.md)
 
