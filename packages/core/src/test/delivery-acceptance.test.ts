@@ -155,7 +155,10 @@ describe("a delivery settles once Chats has the message on record", () => {
     /** Hears each message the talker delivers, beside Chats. */
     const hear = (handler: (message: connections.Message) => Promise<void>) =>
       registry.get(connection.id).hearTalker(handler);
+    /** Tears the talker down, as when its credential is revoked. */
+    const tearDown = () => registry.get(connection.id).revoke("bot");
     return {
+      tearDown,
       deliver,
       forward,
       recorded,
@@ -337,6 +340,21 @@ describe("a delivery settles once Chats has the message on record", () => {
     held.open();
     await answered;
     expect(answer).toBe("not_yet");
+  });
+
+  it("answers not yet for the rest of a chat when its talker is torn down mid-request", async () => {
+    const { reads, receive, recorded, hear, tearDown } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") await held.opened;
+    });
+    reads(async () => ({ messages: [said("m1", "first"), said("m2", "second")] }));
+    const answer = receive();
+    await settle();
+    await tearDown();
+    held.open();
+    await expect(answer).resolves.toBe("not_yet");
+    expect(recorded).not.toContain("second");
   });
 
   it("gives a Talker that does not wait nothing to wait on, while its message is still recording", async () => {

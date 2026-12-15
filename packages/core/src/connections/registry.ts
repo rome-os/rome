@@ -31,7 +31,7 @@ import {
   DuplicateKindConnectionsError,
   RenewalUnavailable,
 } from "./errors.js";
-import { DeliveryRefused } from "./types.js";
+import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
   Act,
   Actor,
@@ -1244,7 +1244,12 @@ class ConnectionImpl implements Connection {
     // request is still being delivered when the next one arrives.
     const settled = await Promise.allSettled(
       [...chats.values()].map(async (messages) => {
-        for (const msg of messages) await this.accept(slot, epoch, msg);
+        for (const msg of messages) {
+          // A talker torn down mid-request has no handlers left to record the
+          // rest, so they wait for the resend.
+          if (epoch.dead) throw new RecordingStopped();
+          await this.accept(slot, epoch, msg);
+        }
       }),
     );
     const failures = settled.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
