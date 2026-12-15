@@ -431,26 +431,11 @@ export interface Talker extends TalkFeatures {
    * held from the platform's event to `deliver`, keeps the rule; the adapter
    * conformance suite checks it.
    *
-   * Acceptance: a Talker that declares {@link Talker.awaitsAcceptance} gets
-   * from `deliver` a promise that settles once the message's consumers have
-   * accepted it. For Chats that means recorded in its chat, or found on
-   * record already. It rejects when a consumer did not accept it: dropped
-   * before it was recorded, failed, or not recorded within
-   * {@link DELIVERY_ACCEPT_TIMEOUT_MS}. A message Rome decides to leave out,
-   * such as one with nothing to answer or from a sender admission refuses,
-   * counts as accepted. Any other Talker gets nothing back, so forwarding
-   * `deliver` from a receive loop never makes the loop wait on recording.
-   * Either way `deliver` returns at once, and awaiting the promise never
-   * holds up the next `deliver`: the order is the order of the calls
-   * (docs/design/connections.md).
+   * `deliver` returns at once and gives nothing to wait on. A connection
+   * that tells its platform only once Chats has a message on record reads
+   * its mailbox requests instead (`RuntimeKit.registerMailboxReader`).
    */
-  start(deliver: (msg: Message) => void | Promise<void>, fault: (err: StreamFault) => void): void;
-  /** Contract: a Talker that sets this tells its platform it has a message
-   *  only after that message's delivery has resolved, and never after one
-   *  that rejected, so the platform delivers it again. Only then does
-   *  `deliver` return the acceptance promise (`start`). Absent means it does
-   *  not wait. */
-  readonly awaitsAcceptance?: boolean;
+  start(deliver: (msg: Message) => void, fault: (err: StreamFault) => void): void;
   /** The settings on the platform this account is missing, as the talker last
    *  read them there; any makes the connection need setup
    *  (docs/design/connections.md). Absent means the kind reads none. */
