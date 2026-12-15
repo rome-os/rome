@@ -136,6 +136,46 @@ describe("Gmail actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("reads several headers as a list, and names the argument it refuses", async () => {
+    const { actions, invoke } = harness();
+    const read = actions.get(GMAIL_READ_ACTION)!;
+    const path = "/gmail/v1/users/me/messages/m1";
+    expect(
+      await read.execute({
+        path,
+        query: { format: "metadata", metadataHeaders: ["From", "Subject", "Date"] },
+      }),
+    ).toMatchObject({ status: "ok" });
+    expect(invoke).toHaveBeenCalledWith({
+      operation: "read",
+      input: { path, query: { format: "metadata", metadataHeaders: ["From", "Subject", "Date"] } },
+    });
+    const refusals: Array<[Record<string, unknown>, string]> = [
+      [
+        { path, query: { metadataHeaders: [1, 2] } },
+        "query.metadataHeaders must be a string or a list of strings",
+      ],
+      [
+        { path, query: { format: ["metadata", "full"] } },
+        "query.format must be a string, number or boolean",
+      ],
+      [{ path, query: { access_token: "x" } }, "query.access_token is not a Gmail read option"],
+      [{ path: "/gmail/v1/users/me/settings" }, "path must be /gmail/v1/users/me/profile"],
+      [{ path, method: "POST" }, "method must be GET"],
+      [{ path, headers: { "X-HTTP-Method-Override": "DELETE" } }, "headers (HTTP request headers)"],
+      [{ path, body: {} }, "body is not accepted"],
+    ];
+    for (const [args, reason] of refusals) {
+      const result = await read.execute(args);
+      expect(result).toMatchObject({ status: "error" });
+      const error = (result as { error: string }).error;
+      expect(error.startsWith("Gmail read refused: ")).toBe(true);
+      expect(error).toContain(reason);
+      expect(error).not.toContain("custom headers");
+    }
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
   it("does not retry provider errors or uncertain send outcomes", async () => {
     const { actions, invoke } = harness();
     invoke.mockRejectedValue(new Error("timeout"));

@@ -2,21 +2,25 @@ import { z } from "zod";
 import { CredentialRejected } from "../errors.js";
 import type { Actor, Credential, SecretRecord } from "../types.js";
 
-const queryKeys = [
-  "q",
-  "pageToken",
-  "maxResults",
-  "labelIds",
-  "format",
-  "metadataHeaders",
-  "includeSpamTrash",
-  "fields",
-  // users.history.list: what changed since a history id.
-  "startHistoryId",
-  "historyTypes",
-  "labelId",
-] as const;
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
+// Gmail repeats these parameters for several values (`metadataHeaders=From&
+// metadataHeaders=Subject`), so each takes a list too; a comma-joined string
+// would name one header that does not exist.
+const repeatedValue = z.union([queryValue, z.array(z.string())]);
+export const gmailReadQuerySchema = z.strictObject({
+  q: queryValue.optional(),
+  pageToken: queryValue.optional(),
+  maxResults: queryValue.optional(),
+  labelIds: repeatedValue.optional(),
+  format: queryValue.optional(),
+  metadataHeaders: repeatedValue.optional(),
+  includeSpamTrash: queryValue.optional(),
+  fields: queryValue.optional(),
+  // users.history.list: what changed since a history id.
+  startHistoryId: queryValue.optional(),
+  historyTypes: repeatedValue.optional(),
+  labelId: queryValue.optional(),
+});
 export const gmailReadSchema = z
   .object({
     path: z
@@ -24,7 +28,7 @@ export const gmailReadSchema = z
       .regex(
         /^\/gmail\/v1\/users\/me\/(?:profile|history|(?:messages|threads)(?:\/(?!send$|import$|batchModify$|batchDelete$)[a-zA-Z0-9_-]+)?)$/,
       ),
-    query: z.partialRecord(z.enum(queryKeys), queryValue).optional(),
+    query: gmailReadQuerySchema.optional(),
     method: z.literal("GET").optional(),
     host: z.enum(["gmail.googleapis.com", "www.googleapis.com"]).optional(),
     body: z.never().optional(),
@@ -127,7 +131,7 @@ export function createGmailActor(credential: Credential): Actor {
     typeof credential.material === "function" ? credential.material() : credential.material;
   const request = async (
     path: string,
-    query?: Record<string, string | number | boolean | undefined>,
+    query?: Record<string, string | number | boolean | string[] | undefined>,
     raw?: string,
     threadId?: string,
     json?: Record<string, unknown>,
@@ -135,7 +139,9 @@ export function createGmailActor(credential: Credential): Actor {
     const url = new URL(`https://gmail.googleapis.com${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value === undefined) continue;
-      url.searchParams.set(key, String(value));
+      for (const each of Array.isArray(value) ? value : [value]) {
+        url.searchParams.append(key, String(each));
+      }
     }
     lifetime.signal.throwIfAborted();
     const token = (await material()).accessToken;
