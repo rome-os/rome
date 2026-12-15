@@ -714,6 +714,29 @@ describe("RelayDrainer answering on the bare URL", () => {
     expect(sends).toBe(3);
   });
 
+  it("tries a failure on the bare URL again, and drops an attempt still running at the deadline", async () => {
+    relay = startAnsweringRelay([
+      { id: 1, path: "/h/mailbox" },
+      { id: 2, path: "/h/mailbox" },
+      { id: 3, path: "/h/mailbox/slack_app" },
+    ]);
+    drainer = new RelayDrainer(
+      [relay.drain()],
+      async (_drain, event) => {
+        if (event.seq === 1) throw new Error("no API entrypoint");
+        if (event.seq === 3) return { status: 200 };
+        return new Promise<never>(() => {});
+      },
+      { ...DEFAULT_DRAIN_TIMING, bareBudgetMs: 100 },
+    );
+    drainer.start();
+    await waitFor(() => relay!.answers.size === 3);
+    // The failure waits for another try; the attempt that never returns is
+    // cut at the deadline, not after a whole attempt's time.
+    expect(Object.fromEntries(relay.answers)).toEqual({ 1: "not_yet", 2: "rejected", 3: "taken" });
+    expect(drainer.getStatus()[0]?.lastDeliveryFailure?.error).toBeTruthy();
+  });
+
   it("lets a request with its handler answer before it stops", async () => {
     relay = startAnsweringRelay([{ id: 1, path: "/h/mailbox/slack_app" }]);
     let release = () => {};

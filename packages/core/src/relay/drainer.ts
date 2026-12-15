@@ -17,9 +17,10 @@ import { answerOfStatus, appApiRequestOf, destinationOf, mailboxRequest } from "
 // answered not yet or failed, so requests of different paths are answered side
 // by side (design issue #3322, D10). Every service that has no URL of its own
 // yet posts to the mailbox's bare URL, which is one path, so a request there
-// keeps the old contract's bounds: each attempt gets
-// DELIVERY_ATTEMPT_TIMEOUT_MS, and a request first sent DELIVERY_BUDGET_MS ago
-// is answered rejected, which drops it.
+// keeps the old contract's bounds: a failure is answered not yet and tried
+// again, each attempt gets at most DELIVERY_ATTEMPT_TIMEOUT_MS, and
+// DELIVERY_BUDGET_MS after it first arrived it is answered rejected, which
+// drops it.
 //
 // A relay that predates requests sends events instead. For those the contract
 // is the old one: it acknowledges
@@ -466,34 +467,43 @@ class DrainConnection {
       body: frame.body != null ? Buffer.from(frame.body, "base64") : null,
       path: frame.path,
     };
-    const bare = destinationOf(frame.path).to === "bare";
+    // A request on the bare URL is delivered until its deadline, each attempt
+    // no longer than DELIVERY_ATTEMPT_TIMEOUT_MS, and dropped there.
+    const deadline = destinationOf(frame.path).to === "bare" ? this.bareDeadline(frame.id) : null;
     let status: number | null = null;
     let error: string | null = null;
-    let outcome: RequestOutcome;
-    if (bare && this.pastBareBudget(frame.id)) {
-      error = "dropped: delivery budget exhausted";
-      outcome = "rejected";
-    } else {
+    let outcome: RequestOutcome = "failed";
+    if (deadline === null || Date.now() < deadline) {
+      const timeoutMs =
+        deadline === null
+          ? REQUEST_TIMEOUT_MS
+          : Math.min(DELIVERY_ATTEMPT_TIMEOUT_MS, deadline - Date.now());
       try {
-        status = (
-          await withTimeout(
-            (signal) => this.deliver(this.drain, event, signal),
-            bare ? DELIVERY_ATTEMPT_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
-          )
-        ).status;
+        status = (await withTimeout((signal) => this.deliver(this.drain, event, signal), timeoutMs))
+          .status;
         outcome = answerOfStatus(status);
       } catch (err) {
         if (status === null) error = err instanceof Error ? err.message : String(err);
-        outcome = "failed";
       }
-      if (bare && (outcome === "taken" || outcome === "rejected")) {
-        this.bareFirstSeen.delete(frame.id);
+    }
+    const handlerFailed = outcome === "failed" || outcome === "rejected";
+    if (deadline !== null && outcome !== "taken" && outcome !== "rejected") {
+      if (Date.now() >= deadline) {
+        error ??= "dropped: delivery budget spent";
+        outcome = "rejected";
+      } else {
+        // Within its budget a failure is tried again on the old schedule, not
+        // counted toward the relay's five.
+        outcome = "not_yet";
       }
+    }
+    if (deadline !== null && (outcome === "taken" || outcome === "rejected")) {
+      this.bareFirstSeen.delete(frame.id);
     }
     if (outcome === "taken") {
       this.deliveredCount += 1;
       this.lastEventAt = Date.now();
-    } else if (outcome !== "not_yet") {
+    } else if (handlerFailed || outcome !== "not_yet") {
       this.lastDeliveryFailure = { seq: frame.id, status, error };
       log.warn("relay drain request not taken", {
         target: this.drain.targetAppId,
@@ -506,9 +516,9 @@ class DrainConnection {
     this.send({ type: "answer", id: frame.id, outcome }, source);
   }
 
-  /** Whether a request on the bare URL arrived first more than its budget
-   *  ago, so it may no longer hold every service behind it. */
-  private pastBareBudget(id: number): boolean {
+  /** When a request on the bare URL is dropped: its budget after it first
+   *  arrived, so it cannot hold every service behind it for longer. */
+  private bareDeadline(id: number): number {
     const now = Date.now();
     for (const [seen, at] of this.bareFirstSeen) {
       // The relay drops a request a day after it first sent it.
@@ -516,9 +526,7 @@ class DrainConnection {
     }
     const firstSeen = this.bareFirstSeen.get(id) ?? now;
     this.bareFirstSeen.set(id, firstSeen);
-    if (now - firstSeen < (this.timing.bareBudgetMs ?? DELIVERY_BUDGET_MS)) return false;
-    this.bareFirstSeen.delete(id);
-    return true;
+    return firstSeen + (this.timing.bareBudgetMs ?? DELIVERY_BUDGET_MS);
   }
 
   private enqueue(raw: string, source: WebSocket): void {
