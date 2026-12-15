@@ -399,7 +399,8 @@ export class SlackAppAdapter {
     };
     // Connections tells the mailbox the message was received only once Chats
     // has it on record (docs/design/connections.md).
-    log.info("message received", { chatId: message.chatId });
+    // Read, not yet recorded: a refused message is read again on each resend.
+    log.info("message read", { chatId: message.chatId });
     return {
       messages: [
         messageOf(
