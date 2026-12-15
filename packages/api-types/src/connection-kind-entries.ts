@@ -28,6 +28,8 @@ export interface KindSource {
   /** Whether this Rome can start connecting the kind, and why not. */
   connect: { available: boolean; unavailableReason?: string | null } | null;
   severalAccounts?: boolean;
+  /** Whether Rome is still asking the platform how the account stands. */
+  checking?: boolean;
 }
 
 /** A service Composio connects, as Rome lists it. */
@@ -96,9 +98,10 @@ export const KIND_EXCLUDES: Readonly<Record<string, readonly string[]>> = {
   github_app: ["github"],
 };
 
-/** A kind offered under another kind's tile while neither is connected:
- *  GitHub for the whole account, under Rome's GitHub App. The tile takes the
- *  name of the account both reach, and each way says how it connects. */
+/** Kinds that reach one account, shown as one tile named after it: GitHub
+ *  for the whole account, under Rome's GitHub App. The tile has that name
+ *  whichever way is connected. While neither is, the other way is offered
+ *  under it, and says how it connects. */
 const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
   github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
 };
@@ -120,6 +123,7 @@ const ORDER = [
   "github_app",
   "google",
   "microsoft",
+  "notion",
   "shopify",
 ];
 
@@ -158,6 +162,7 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     handle: display?.handle ?? display?.email ?? null,
     status: view.status,
     ...(view.status.state === "broken" ? { reconnect: startOf(view, view.id) } : {}),
+    ...(view.checking ? { checking: true as const } : {}),
   };
 }
 
@@ -216,7 +221,14 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
   for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {
     const entry = entries.get(kind);
     const host = entries.get(under);
-    if (!entry || !host || entry.accounts.length > 0 || host.accounts.length > 0) continue;
+    const hasAccounts = (shown: KindEntry | undefined) => (shown?.accounts.length ?? 0) > 0;
+    // One tile per account both reach: it is named after that account
+    // unless both ways have accounts, which then need their own names.
+    if (!(hasAccounts(entry) && hasAccounts(host))) {
+      if (entry) entries.set(kind, { ...entry, name: tile });
+      if (host) entries.set(under, { ...host, name: tile });
+    }
+    if (!entry || !host || hasAccounts(entry) || hasAccounts(host)) continue;
     entries.delete(kind);
     entries.set(under, {
       ...host,

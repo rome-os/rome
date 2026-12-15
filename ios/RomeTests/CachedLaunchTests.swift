@@ -234,6 +234,25 @@ extension LastInstanceDefaults {
             }
         }
 
+        /// So does a call kept as built, such as an app's uninstall from its menu.
+        @Test func aRefusedExchangeGoesAgainAfterRenewal() async {
+            await clean {
+                LaunchProtocol.refused = "old"
+                LaunchProtocol.answers["/api/apps/habits"] = (200, "{}")
+                let box = TokenBox()
+                box.token = "old"
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.protocolClasses = [LaunchProtocol.self]
+                let client = APIClient(origin: URL(string: "https://b.example")!, token: { box.token }, configuration: configuration, renew: {
+                    box.token = "new"
+                    return true
+                })
+                let reply = try? await client.exchange(method: "DELETE", apiPath: "/api/apps/habits", json: .object(["purge": .bool(false)]))
+                #expect(reply?.ok == true)
+                #expect(LaunchProtocol.refusedPaths == ["/api/apps/habits"])
+            }
+        }
+
         /// Rome Cloud renamed the kept instance: the name and the kept record follow.
         @Test func theKeptRecordCatchesUp() async {
             await clean {

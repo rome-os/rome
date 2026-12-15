@@ -111,6 +111,7 @@ function kit(overrides: Partial<RuntimeKit> = {}) {
     persist: async (material) => {
       persisted.push(material);
     },
+    registerMailboxReader: () => () => {},
     registerIngress: (handler) => {
       ingress = handler;
       return () => {
@@ -294,13 +295,13 @@ describe("the Slack app talker", () => {
         headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
         body,
       }),
-    ).toEqual({ status: 200 });
+    ).toBe("taken");
     expect(
       await ingest?.({
         headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "another-rome") },
         body,
       }),
-    ).toEqual({ status: 401 });
+    ).toBe("not_mine");
     expect(heard).toEqual(["hello"]);
 
     expect(await talker?.send("D1" as never, { text: "hi" } as never)).toMatchObject({
@@ -362,7 +363,7 @@ describe("the Slack app talker", () => {
         headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-2") },
         body,
       }),
-    ).toEqual({ status: 200 });
+    ).toBe("taken");
   });
 
   it("says the connection is broken when the Worker no longer holds its workspace for this Rome (R8)", async () => {

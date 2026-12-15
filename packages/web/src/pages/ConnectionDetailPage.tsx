@@ -39,7 +39,7 @@ function useConnections() {
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
     queryFn: fetchConnectionsView,
-    refetchInterval: (query) => refreshInterval(query.state.data?.connections),
+    refetchInterval: (query) => refreshInterval(query.state.data?.kinds),
   });
 }
 

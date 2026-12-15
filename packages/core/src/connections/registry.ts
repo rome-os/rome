@@ -46,6 +46,9 @@ import type {
   Credential,
   GrantName,
   GrantState,
+  MailboxContents,
+  MailboxDelivery,
+  MailboxRead,
   OperationCall,
   OperationResult,
   ProfileRecord,
@@ -161,6 +164,15 @@ interface RegisteredDescriptor {
  *  times this. */
 const TAKE_BACK_TIMEOUT_MS = 10 * 1000;
 
+/** Thrown by {@link ConnectionRegistry.ingest} for a connection that has
+ *  opened no ingress: it is starting, or it is not running. */
+export class IngressUnavailable extends Error {
+  constructor(connectionId: string) {
+    super(`Ingress is unavailable for connection "${connectionId}"`);
+    this.name = "IngressUnavailable";
+  }
+}
+
 export class ConnectionRegistry {
   private readonly store: ConnectionsRepository;
   private readonly log: Logger;
@@ -199,6 +211,10 @@ export class ConnectionRegistry {
    *  share. Taken before `connectionMutex`. */
   private readonly exclusionMutex = new KeyedMutex();
   private readonly ingressHandlers = new Map<ConnectionId, (input: unknown) => Promise<unknown>>();
+  private readonly mailboxReaders = new Map<
+    ConnectionId,
+    (request: MailboxDelivery) => Promise<MailboxRead>
+  >();
   private capabilityActivationPaused = false;
 
   constructor(deps: ConnectionRegistryDeps) {
@@ -720,9 +736,38 @@ export class ConnectionRegistry {
     };
   }
 
+  registerMailboxReader(
+    connectionId: ConnectionId,
+    read: (request: MailboxDelivery) => Promise<MailboxRead>,
+  ): () => void {
+    this.mailboxReaders.set(connectionId, read);
+    return () => {
+      if (this.mailboxReaders.get(connectionId) === read) this.mailboxReaders.delete(connectionId);
+    };
+  }
+
+  /**
+   * Hands a mailbox request to connection `connectionId`'s reader, and takes
+   * what it holds (ConnectionImpl.takeFromMailbox). Null when the connection
+   * reads no mailbox requests, so its ingress takes them instead. Throws
+   * {@link IngressUnavailable} while the connection has no live talker.
+   */
+  async receive(
+    connectionId: ConnectionId,
+    request: MailboxDelivery,
+  ): Promise<"taken" | "rejected" | "not_yet" | "not_mine" | null> {
+    const read = this.mailboxReaders.get(connectionId);
+    if (!read) return null;
+    const conn = this.connections.get(connectionId);
+    if (!conn) throw new IngressUnavailable(connectionId);
+    const contents = await read(request);
+    if (typeof contents === "string") return contents;
+    return conn.takeFromMailbox(contents);
+  }
+
   async ingest(connectionId: ConnectionId, input: unknown): Promise<unknown> {
     const handler = this.ingressHandlers.get(connectionId);
-    if (!handler) throw new Error(`Ingress is unavailable for connection "${connectionId}"`);
+    if (!handler) throw new IngressUnavailable(connectionId);
     return handler(input);
   }
 
@@ -1148,6 +1193,53 @@ class ConnectionImpl implements Connection {
     this.startInstance(slot, epoch);
   }
 
+  /** Hands `msg` to every handler of the chat slot. Settles once every
+   *  handler has accepted it, which ends any backoff run; rejects when one did
+   *  not (Talker.start). */
+  private accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
+    return Promise.all(
+      slot.messageHandlers.map((handler) =>
+        handler(msg).catch((err: unknown) => {
+          // A refusal is logged where it happens, and is no handler bug.
+          if (err instanceof DeliveryRefused) {
+            this.log.debug("Talk delivery refused for now", {
+              connectionId: this.id,
+              error: errMsg(err),
+            });
+          } else {
+            this.log.error("Talk onMessage handler threw", {
+              connectionId: this.id,
+              error: errMsg(err),
+            });
+          }
+          throw err;
+        }),
+      ),
+    ).then(() => {
+      epoch.disconnectStreak = 0;
+    });
+  }
+
+  /**
+   * Takes what a mailbox request holds for this connection: runs its events in
+   * order, then delivers its messages through the live talker. `taken` once
+   * Chats has recorded every message; `not_yet` when one was refused for now,
+   * so the mailbox sends the request again and Chats records each message once.
+   */
+  async takeFromMailbox(contents: MailboxContents): Promise<"taken" | "not_yet"> {
+    const slot = this.slots.get("chat");
+    const epoch = slot?.epoch;
+    if (!slot || !epoch) throw new IngressUnavailable(this.id);
+    for (const run of contents.events ?? []) await run();
+    try {
+      await Promise.all(contents.messages.map((msg) => this.accept(slot, epoch, msg)));
+    } catch (err) {
+      if (err instanceof DeliveryRefused) return "not_yet";
+      throw err;
+    }
+    return "taken";
+  }
+
   /** Start a long-lived instance (Talker/Watcher), wiring deliver/emit into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
    *  has no start(). Delivery/emit route through the SLOT so a backoff rebuild
@@ -1161,35 +1253,11 @@ class ConnectionImpl implements Connection {
         // for acceptance, only an accepted one does: a delivery refused again
         // after each rebuild must not hold the backoff at its first step.
         if (!talker.awaitsAcceptance) epoch.disconnectStreak = 0;
-        // Settles once every handler has: the Talker's acceptance (Talker.start).
-        const accepted = Promise.all(
-          slot.messageHandlers.map((handler) =>
-            handler(msg).catch((err: unknown) => {
-              // A refusal is logged where it happens, and is no handler bug.
-              if (err instanceof DeliveryRefused) {
-                this.log.debug("Talk delivery refused for now", {
-                  connectionId: this.id,
-                  error: errMsg(err),
-                });
-              } else {
-                this.log.error("Talk onMessage handler threw", {
-                  connectionId: this.id,
-                  error: errMsg(err),
-                });
-              }
-              throw err;
-            }),
-          ),
-        ).then(() => undefined);
+        const accepted = this.accept(slot, epoch, msg);
         // Only a Talker that declares it waits gets the promise (Talker.start),
         // so one that forwards `deliver` cannot wait on recording by accident.
         // The catch leaves no unhandled rejection when nobody awaits it.
-        accepted.then(
-          () => {
-            if (talker.awaitsAcceptance) epoch.disconnectStreak = 0;
-          },
-          () => {},
-        );
+        accepted.catch(() => {});
         return talker.awaitsAcceptance ? accepted : undefined;
       }, fault);
     } else if (slot.kind === "watcher") {
@@ -1335,6 +1403,7 @@ class ConnectionImpl implements Connection {
     return {
       connectionId: this.id,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
+      registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       persist: (material: SecretRecord) => this.persistMaterial(this.descriptor.grant, material),
     };
   }

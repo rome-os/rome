@@ -101,8 +101,9 @@ export function ConnectionsSection({
   const needle = query.trim().toLocaleLowerCase();
   const describe = (kind: Kind): string => {
     if (kind.origin !== "rome") return "";
-    const bullet = slotCardCopy(kind.kind, { key: slotKeyOf(kind.kind), identity: null }, false)
-      .bullets[0];
+    const view = connections.find((entry) => entry.connectionKind === kind.kind);
+    const key = slotKeyOf(view?.connectsThrough ?? "setup");
+    const bullet = slotCardCopy(kind.kind, { key, identity: null }, false).bullets[0];
     return bullet ? t(bullet.key, bullet.params) : "";
   };
   // A kind's name includes its accounts' and its other ways'.

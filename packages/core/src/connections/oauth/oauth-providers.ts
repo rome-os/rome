@@ -1,4 +1,11 @@
-export const OAUTH_PROVIDERS = ["google", "github", "github_app", "shopify", "microsoft"] as const;
+export const OAUTH_PROVIDERS = [
+  "google",
+  "github",
+  "github_app",
+  "shopify",
+  "microsoft",
+  "notion",
+] as const;
 
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
@@ -36,6 +43,11 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     // Named for what it connects: Outlook mail, through Rome's Microsoft app.
     label: "Outlook",
     description: "Read Outlook mail and send messages you approve.",
+  },
+  notion: {
+    id: "notion",
+    label: "Notion",
+    description: "Read and edit the Notion pages you share. Trash and comments need your approval.",
   },
 };
 
@@ -89,6 +101,7 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
   "github_app",
   "shopify",
   "microsoft",
+  "notion",
 ]);
 
 /**
@@ -140,12 +153,18 @@ export function showGithubAppOAuth(): boolean {
   return !["0", "false", "no", "off"].includes(value);
 }
 
+/** Opt-in until a real Notion consent, read, edit and approved write have been verified. */
+export function showNotionOAuth(): boolean {
+  return envFlagEnabled(process.env.SHOW_NOTION_OAUTH);
+}
+
 export function getEnabledOAuthProviders(): OAuthProvider[] {
   return OAUTH_PROVIDERS.filter(
     (provider) =>
       (provider !== "google" || showGoogleOAuth()) &&
       (provider !== "microsoft" || showMicrosoftOAuth()) &&
-      (provider !== "github_app" || showGithubAppOAuth()),
+      (provider !== "github_app" || showGithubAppOAuth()) &&
+      (provider !== "notion" || showNotionOAuth()),
   );
 }
 

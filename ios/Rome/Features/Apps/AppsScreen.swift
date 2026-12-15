@@ -23,6 +23,10 @@ struct AppsScreen: View {
     @State private var showIdeas = false
     /// The apps last opened from this phone, read again each time the page shows.
     @State private var recentIDs: [String] = []
+    /// The uninstall an app's long-press menu asks about.
+    @State private var confirming: AppUninstallConfirm?
+    /// An app's details page, from its long-press menu.
+    @State private var detailsPage: InstancePageLink?
     /// An app's sheet covers the page without taking it off screen, so its
     /// closing is when the page shows again.
     @Environment(\.offScreen) private var offScreen
@@ -42,11 +46,13 @@ struct AppsScreen: View {
                             .padding(.top, 60)
                     } else {
                         let recent = RecentApps.pick(recentIDs, from: apps)
+                        // As in the app's sheet: no app menu for a visitor.
+                        let actions = workspace.isVisitor ? nil : AppGrid.Actions(store: workspace.appActions, onAction: run)
                         if recent.isEmpty {
-                            AppGrid(title: "My apps", apps: apps, backend: workspace.backend, onOpen: onOpen) { showIdeas = true }
+                            AppGrid(title: "My apps", apps: apps, backend: workspace.backend, actions: actions, onOpen: onOpen) { showIdeas = true }
                         } else {
-                            AppGrid(title: "Recent", apps: recent, backend: workspace.backend, onOpen: onOpen)
-                            AppGrid(title: "My apps", apps: apps, backend: workspace.backend, onOpen: onOpen) { showIdeas = true }
+                            AppGrid(title: "Recent", apps: recent, backend: workspace.backend, actions: actions, onOpen: onOpen)
+                            AppGrid(title: "My apps", apps: apps, backend: workspace.backend, actions: actions, onOpen: onOpen) { showIdeas = true }
                         }
                     }
                 } else if failed {
@@ -66,7 +72,15 @@ struct AppsScreen: View {
             VStack(spacing: 0) {
                 DrawerPageHeader(title: Text("Apps"), onMenu: onMenu)
                 VoiceConversationReturnSlot(workspace: workspace, chat: nil, gap: 8)
+                // Under the header, so it never covers the title.
+                if let notice = workspace.appActions.failure {
+                    TopBanner(kind: .error, text: notice)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: workspace.appActions.failure)
         }
         .pageBackground()
         .toolbar(.hidden, for: .navigationBar)
@@ -74,6 +88,18 @@ struct AppsScreen: View {
         .onAppear { recentIDs = RecentApps(host: workspace.host).ids() }
         .onChange(of: offScreen) { _, covered in
             if !covered { recentIDs = RecentApps(host: workspace.host).ids() }
+        }
+        // A write from an app's menu, here or in the app, reads the list again.
+        .onChange(of: workspace.appsCache) { _, kept in
+            if let kept, apps != nil, apps != kept { apps = kept }
+        }
+        .appActionsHost(store: workspace.appActions, confirming: $confirming, showsNotice: false)
+        .sheet(item: $detailsPage, onDismiss: {
+            // Access, publish and remix change the app there.
+            Task { await workspace.appActions.refresh(apps: true) }
+        }) { page in
+            InstancePageScreen(workspace: workspace, url: page.url)
+                .modifier(WebSheetPresentation())
         }
         .sheet(isPresented: $showIdeas) {
             AppIdeasSheet { prompt in
@@ -115,6 +141,21 @@ struct AppsScreen: View {
         } catch {
             if apps == nil { failed = true }
         }
+        // What the apps' long-press menus offer.
+        await workspace.appActions.refresh()
+    }
+
+    /// An entry of an app's long-press menu: a write, or the app's details
+    /// page, where the web's dialog for it is.
+    private func run(_ action: AppAction, on app: InstalledApp) {
+        if action.opensDetails {
+            guard let origin = workspace.backend.origin, let url = AppLinks.detailsURL(origin: origin, appId: app.id) else { return }
+            detailsPage = InstancePageLink(url: url)
+        } else if action.confirms {
+            confirming = AppUninstallConfirm(app: app, erase: action == .uninstallAndErase)
+        } else {
+            Task { await workspace.appActions.perform(action, on: app) }
+        }
     }
 }
 
@@ -125,9 +166,17 @@ struct AppGrid: View {
     var title: LocalizedStringKey? = nil
     let apps: [InstalledApp]
     let backend: RomeBackend
+    /// Each app's long-press menu; none draws no menu.
+    var actions: Actions? = nil
     let onOpen: (InstalledApp) -> Void
     /// The "New app" cell at the end; none for Recent.
     var onNew: (() -> Void)? = nil
+
+    /// What an app's long-press menu offers, and what runs its entries.
+    struct Actions {
+        let store: AppActionsStore
+        let onAction: (AppAction, InstalledApp) -> Void
+    }
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
@@ -168,7 +217,7 @@ struct AppGrid: View {
             }
             LazyVGrid(columns: columns, spacing: 22) {
                 ForEach(apps) { app in
-                    AppCell(app: app, backend: backend) { onOpen(app) }
+                    AppCell(app: app, backend: backend, actions: actions) { onOpen(app) }
                 }
                 if let onNew { NewAppCell(action: onNew) }
             }
@@ -213,27 +262,45 @@ struct RecentApps {
 }
 
 /// One app: its icon and its name below. An app that is not running, or has
-/// no page, stays in the grid, dimmed, and does not open.
+/// no page, stays in the grid, dimmed, and does not open; its long-press
+/// menu still does, so it can be turned on again. While a write from the
+/// menu runs on it, its icon turns.
 private struct AppCell: View {
     let app: InstalledApp
     let backend: RomeBackend
+    let actions: AppGrid.Actions?
     let onOpen: () -> Void
 
     private var opens: Bool { app.fullHref != nil }
+    private var acting: Bool { actions?.store.acting?.appId == app.id }
 
     var body: some View {
-        Button(action: onOpen) {
+        // Not `.disabled`: that would take the long-press menu away too.
+        Button { if opens { onOpen() } } label: {
             VStack(spacing: 6) {
                 AppIcon(app: app, backend: backend, size: AppGridMetrics.icon)
+                    .overlay {
+                        if acting {
+                            AppGridMetrics.shape(AppGridMetrics.icon)
+                                .fill(Palette.scrim)
+                            Spinner(size: 20, lineWidth: 2.2, color: .white, trackOpacity: 0.3)
+                        }
+                    }
                 AppCellName(Text(verbatim: app.name))
             }
             .opacity(opens ? 1 : 0.4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressScaleStyle())
-        .disabled(!opens)
+        .buttonStyle(PressScaleStyle(scale: opens ? 0.96 : 1))
+        .contextMenu {
+            if let actions {
+                AppActionsMenu(app: app, store: actions.store) { actions.onAction($0, app) }
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        // Still a button for its menu, so it says it does not open.
+        .accessibilityValue(acting ? Text("Loading") : opens ? Text(verbatim: "") : Text("Not running"))
     }
 }
 

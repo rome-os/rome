@@ -134,6 +134,7 @@ function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}
   const talker = desc.capabilities.talker!.build(validCred(), {
     connectionId: "telegram-user-test",
     persist: async () => {},
+    registerMailboxReader: () => () => {},
     registerIngress: () => () => {},
   });
   const faults: StreamFault[] = [];
@@ -224,6 +225,7 @@ describe("telegram_user inbound delivery", () => {
     const talker = desc.capabilities.talker!.build(validCred(), {
       connectionId: "telegram-user-test",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: () => () => {},
     });
     const delivered: unknown[] = [];

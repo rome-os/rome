@@ -398,6 +398,15 @@
           "privacyNote": "你在 Microsoft 上授權存取，隨時可以在這裡中斷連線。"
         }
       },
+      "notion": {
+        "user": {
+          "title": "你的 Notion 工作區",
+          "bullets": {
+            "work": "讀取和編輯你分享給 Rome 的頁面；移進回收站和發評論每次都要你核准"
+          },
+          "privacyNote": "你在 Notion 上選擇分享哪些頁面，隨時可以在這裡斷開。"
+        }
+      },
       "shopify": {
         "user": {
           "title": "你的 Shopify 商店",
@@ -808,8 +817,7 @@
     },
     "feishu": {
       "title": "飛書",
-      "guardianLinked": "你的飛書帳號已繫結為守護者。",
-      "existingApp": "使用已有應用程式"
+      "guardianLinked": "你的飛書帳號已繫結為守護者。"
     }
   },
   "favors": {

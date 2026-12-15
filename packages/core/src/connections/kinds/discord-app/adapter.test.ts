@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { Message } from "../../message.js";
+import type { MailboxRead } from "../../types.js";
 import { DiscordAppAdapter, type DiscordAppDeposit, isSignedBy, messageOf } from "./adapter.js";
 import type { DiscordAppCloud } from "./worker.js";
 
@@ -40,6 +41,20 @@ function adapter(sent: unknown[] = []) {
     depositKey: KEY,
     cloud,
   });
+}
+
+/** The messages a read found, failing the test on any other answer. */
+function messagesOf(read: MailboxRead): Message[] {
+  if (typeof read === "string") throw new Error(`read answered ${read}`);
+  return read.messages;
+}
+
+/** Reads a frame and runs its events, as Connections does; its messages. */
+async function take(bot: DiscordAppAdapter, bytes: Uint8Array, signature: string) {
+  const read = await bot.read(bytes, signature);
+  if (typeof read === "string") throw new Error(`read answered ${read}`);
+  for (const run of read.events ?? []) await run();
+  return read.messages;
 }
 
 describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
@@ -90,39 +105,26 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
 
   it("hands the original sender to Rome and acknowledges it", async () => {
     const bot = adapter();
-    const delivered: Message[] = [];
-    bot.start((message) => {
-      delivered.push(message);
-    });
     const { bytes, signature } = frame(deposit());
-    expect(await bot.ingest(bytes, signature)).toEqual({ status: 200 });
+    const delivered = messagesOf(await bot.read(bytes, signature));
     expect(delivered[0]?.sender.accountId).toBe(GUARDIAN);
     expect(delivered.map((message) => message.id)).toEqual(["333333333333333333"]);
   });
 
   it("accepts a legacy worker's author without promoting it to guardian", async () => {
     const bot = adapter();
-    const delivered: Message[] = [];
-    bot.start((message) => delivered.push(message));
     const { sender, ...rest } = deposit();
     const legacy = frame({ ...rest, author: sender });
-    expect(await bot.ingest(legacy.bytes, legacy.signature)).toEqual({ status: 200 });
+    const delivered = messagesOf(await bot.read(legacy.bytes, legacy.signature));
     expect(delivered[0]?.sender.accountId).toBe(GUARDIAN);
   });
 
-  it("acknowledges every signed frame, also when Rome cannot take its message, and refuses an invalid one", async () => {
+  it("leaves a frame it did not sign to another connection, and rejects one that is no message", async () => {
     const bot = adapter();
-    const { bytes, signature } = frame(deposit());
-    // Not started yet: the message is dropped with a log, never asked for again.
-    expect(await bot.ingest(bytes, signature)).toEqual({ status: 200 });
-    bot.start(() => {
-      throw new Error("recording stopped");
-    });
-    expect(await bot.ingest(bytes, signature)).toEqual({ status: 200 });
-    // A frame the Worker did not sign, or that is no message, is refused.
-    expect(await bot.ingest(bytes, "0".repeat(64))).toEqual({ status: 401 });
+    const { bytes } = frame(deposit());
+    expect(await bot.read(bytes, "0".repeat(64))).toBe("not_mine");
     const junk = frame({ hello: "world" });
-    expect(await bot.ingest(junk.bytes, junk.signature)).toEqual({ status: 400 });
+    expect(await bot.read(junk.bytes, junk.signature)).toBe("rejected");
   });
 
   it("posts a long answer in parts of 2000 characters, the first replying to the message", async () => {
@@ -232,11 +234,8 @@ describe("a Discord account a person connected, as the Worker deposits it", () =
   it("hands the link on, never as a message, and sends the account the answer", async () => {
     const calls: unknown[] = [];
     const bot = linking("connected", calls);
-    const delivered: Message[] = [];
-    bot.start((message) => delivered.push(message));
     const { bytes, signature } = frame(link);
-    expect(await bot.ingest(bytes, signature)).toEqual({ status: 200 });
-    expect(delivered).toEqual([]);
+    expect(await take(bot, bytes, signature)).toEqual([]);
     expect(calls).toEqual([
       [
         "linked",
@@ -256,7 +255,7 @@ describe("a Discord account a person connected, as the Worker deposits it", () =
   it("sends nothing when there is nothing to say, and acknowledges a refused direct message", async () => {
     const quiet: unknown[] = [];
     const { bytes, signature } = frame(link);
-    expect(await linking(null, quiet).ingest(bytes, signature)).toEqual({ status: 200 });
+    expect(await take(linking(null, quiet), bytes, signature)).toEqual([]);
     expect(quiet).toHaveLength(1);
     const cloud = {
       openDirect: async () => {
@@ -270,13 +269,13 @@ describe("a Discord account a person connected, as the Worker deposits it", () =
       cloud,
       accountLinked: async () => "connected",
     });
-    expect(await refused.ingest(bytes, signature)).toEqual({ status: 200 });
+    expect(await take(refused, bytes, signature)).toEqual([]);
   });
 
   it("names Discord's default avatar for an account that set none", async () => {
     const calls: unknown[] = [];
     const { bytes, signature } = frame({ ...link, account: { id: GUARDIAN, avatar: null } });
-    await linking(null, calls).ingest(bytes, signature);
+    await take(linking(null, calls), bytes, signature);
     expect((calls[0] as [string, { avatarUrl: string }])[1].avatarUrl).toBe(
       `https://cdn.discordapp.com/embed/avatars/${(BigInt(GUARDIAN) >> 22n) % 6n}.png`,
     );
@@ -286,11 +285,11 @@ describe("a Discord account a person connected, as the Worker deposits it", () =
     const calls: unknown[] = [];
     const bot = linking("connected", calls);
     const unsigned = frame(link, "b".repeat(64));
-    expect(await bot.ingest(unsigned.bytes, unsigned.signature)).toEqual({ status: 401 });
+    expect(await bot.read(unsigned.bytes, unsigned.signature)).toBe("not_mine");
     const broken = frame({ ...link, account: { id: "not-an-id" } });
-    expect(await bot.ingest(broken.bytes, broken.signature)).toEqual({ status: 400 });
+    expect(await bot.read(broken.bytes, broken.signature)).toBe("rejected");
     const unknownKind = frame({ ...link, kind: "other" });
-    expect(await bot.ingest(unknownKind.bytes, unknownKind.signature)).toEqual({ status: 400 });
+    expect(await bot.read(unknownKind.bytes, unknownKind.signature)).toBe("rejected");
     expect(calls).toEqual([]);
   });
 });

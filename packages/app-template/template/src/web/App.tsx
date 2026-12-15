@@ -8,7 +8,6 @@ import { Button } from "@rome-os/ui/button";
 import {
   FormRow,
   FormRowControl,
-  FormRowDescription,
   FormRowHeading,
   FormRowIcon,
   FormRowLabel,
@@ -19,12 +18,10 @@ import {
   Measure,
   Page,
   PageActions,
-  PageDescription,
   PageHeader,
   PageHeading,
   PageTitle,
   Section,
-  SectionDescription,
   SectionHeader,
   SectionHeading,
   SectionTitle,
@@ -80,9 +77,6 @@ function AppPage() {
       <PageHeader>
         <PageHeading>
           <PageTitle>__APP_NAME__</PageTitle>
-          <PageDescription>
-            Starter UI for your new Rome app, built with the shared layout system.
-          </PageDescription>
         </PageHeading>
         <PageActions>
           <Button variant="outline" asChild>
@@ -98,7 +92,6 @@ function AppPage() {
           <SectionHeader>
             <SectionHeading>
               <SectionTitle>Display</SectionTitle>
-              <SectionDescription>Choose the view this app should open with.</SectionDescription>
             </SectionHeading>
           </SectionHeader>
 
@@ -109,7 +102,6 @@ function AppPage() {
               </FormRowIcon>
               <FormRowHeading>
                 <FormRowLabel htmlFor="default-view">Default view</FormRowLabel>
-                <FormRowDescription>Controls the starting section of the app.</FormRowDescription>
               </FormRowHeading>
               <FormRowControl>
                 <Select value={defaultView} onValueChange={setDefaultView}>
@@ -131,9 +123,6 @@ function AppPage() {
           <SectionHeader>
             <SectionHeading>
               <SectionTitle>App status</SectionTitle>
-              <SectionDescription>
-                Live read from <code>GET /api/apps/__APP_ID__/status</code>.
-              </SectionDescription>
             </SectionHeading>
           </SectionHeader>
 

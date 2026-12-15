@@ -125,8 +125,9 @@ A clean stylesheet is the strongest signal that the design system is intact.
 ### 5. Typography and copy
 
 - Use one restrained page title. Omit subtitles, decorative subheaders, and explanatory footnotes by default. Keep section headings when they help navigation or accessibility.
-- Write copy alongside the app's layout and interactions, using its actual objects and actions rather than generic template descriptions.
-- Keep secondary text only when it adds a fact needed to act: a consequence, limit, state cause, option difference, or first step. Delete text that repeats a label or a fact already visible on screen. Put surviving text beside the relevant control, not in a page-wide footer.
+- Write for the person using the app. Put implementation choices and assumptions that only a reviewer needs in the handoff.
+- Prefer a label that explains the action, such as "Notify me when the price falls below". Keep a note beside the control only if omitting it could change the user's decision or prevent them from completing the task. Cut anything the screen already shows.
+- Explain failures when they happen. For example, show "Last synced 5 minutes ago" during normal use and "Sign in to resume syncing" when the session expires. Warn about risks before the user acts.
 - Remove filler and promotional adjectives. Prefer "Import photos" to "Easily import your beautiful memories" and "Save trip" to "Save your amazing adventure".
 - Keep required warnings, privacy disclosures, attribution, source citations, validation messages, and accessible descriptions. This rule trims interface copy, not user content or the app's requested output.
 - Necessary 13–14px secondary text uses `text-muted-foreground`. Reserve `text-subtle-foreground` for nonessential chrome, and never reduce readable text further with an opacity utility.

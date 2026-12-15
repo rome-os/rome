@@ -14,6 +14,7 @@ import {
 import { useSetup } from "@/components/setup/use-setup";
 import { connectionIdentitySubtitle, type ConnectionSlot } from "@/lib/connection-cards";
 import { revokeConnectionGrant } from "@/lib/connections-api";
+import { startPath } from "@rome/api-types/connection-kind-entries";
 import { reservePageTab } from "@/lib/external-page";
 import { openDiscordPage } from "@/components/connections/discord-servers-section";
 import { DiscordAppView } from "@/components/connections/discord-app-view";
@@ -66,18 +67,8 @@ export interface ChannelConnectConfig {
   /** Setup service id — addresses the setup (`useSetup`/`SetupRenderer`) and,
    *  by default, the brand badge and copy namespace. */
   service: string;
-  /** Grant to address before a connection row exists; the terminal grant
-   *  mints the row, so this is the fallback when `slot.grant` is null. */
-  defaultGrant: string;
   /** Custom renderer for the `presenting` setup state — Feishu's QR image. */
   renderPresenting?: ComponentType<SetupRenderProps>;
-  /** How a connect from a tile answers the setup's first form by itself,
-   *  and the link in its dialog that answers it the `other` way instead. */
-  presets?: {
-    form: string;
-    answers: Record<string, string>;
-    other: { labelKey: string; answers: Record<string, string> };
-  };
   /** Setup header icon override; defaults to the service brand badge. */
   icon?: ReactNode;
   /** Copy key for the connected title when the slot has no folded identity. */
@@ -119,54 +110,37 @@ function PersonalAccountIcon() {
 export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   telegram: {
     service: "telegram",
-    defaultGrant: "bot",
   },
   telegram_user: {
     service: "telegram_user",
-    defaultGrant: "session",
     icon: <PersonalAccountIcon />,
     identityFallbackKey: "channels.telegramUser.fallbackName",
     disconnectFailedKey: "channels.telegramUser.disconnectFailedFallback",
   },
   line: {
     service: "line",
-    defaultGrant: "bot",
   },
   whatsapp: {
     service: "whatsapp",
-    defaultGrant: "session",
   },
   linkedin: {
     service: "linkedin",
-    defaultGrant: "session",
   },
   discord: {
     service: "discord",
-    defaultGrant: "bot",
   },
   feishu: {
     service: "feishu",
-    defaultGrant: "app",
     renderPresenting: FeishuPresenting,
-    // The QR code creates Rome's app in the guardian's tenant, Feishu or Lark,
-    // so a tile starts there; an existing app's credentials are the other way.
-    presets: {
-      form: "feishu.mode",
-      answers: { mode: "agent-ready", domain: "feishu" },
-      other: { labelKey: "channels.feishu.existingApp", answers: { mode: "manual" } },
-    },
   },
   email: {
     service: "email",
-    defaultGrant: "inbox",
   },
   slack_app: {
     service: "slack_app",
-    defaultGrant: "bot",
   },
   discord_app: {
     service: "discord_app",
-    defaultGrant: "bot",
     identityFallbackKey: "common:appName",
     connectedSection: DiscordAppView,
     blurbKey: "channels.discordApp.blurb",
@@ -179,7 +153,6 @@ export const CHANNEL_CONFIGS: Record<string, ChannelConnectConfig> = {
   },
   agents: {
     service: "agents",
-    defaultGrant: "cloud",
   },
 };
 
@@ -236,14 +209,14 @@ export function ChannelConnectCard({
     setup.start(again);
   };
 
-  // The setup addresses the connection by id, or by the bare service name when
-  // the guardian has never connected or is adding another account (the
-  // terminal grant mints the row).
+  // The setup starts where core starts it: at the account to fix it, or at
+  // the kind to connect one, which is another account once the kind has one.
+  const target = (another ? null : slot.connectionId) ?? config.service;
   const setup = useSetup({
-    idOrKind: (another ? null : slot.connectionId) ?? config.service,
-    grant: slot.grant ?? config.defaultGrant,
-    another,
-    cancelOnLeave,
+    idOrKind: target,
+    grant: "",
+    startAt: startPath(target),
+    cancelOnLeave: cancelOnLeave ?? another,
     activeCid: slot.activeSetupCid,
     // A caller that opens the account it connected refetches as it does, so
     // the refresh does not first drop a card whose route the connect moved.

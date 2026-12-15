@@ -7,6 +7,7 @@ import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected } from "../../errors.js";
+import { headerOf, ingressAnswerOfStatus, type MailboxDelivery } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -20,7 +21,7 @@ import type {
 } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
 import { type LineCredentials, LineApi, isLineCredentialError } from "./api.js";
-import { LINE_KIND, LINE_WEBHOOK_PATH } from "./webhook.js";
+import { LINE_KIND, LINE_SIGNATURE_HEADER, LINE_WEBHOOK_PATH } from "./webhook.js";
 
 const log = createLogger("line");
 
@@ -284,10 +285,13 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               fault = onFault;
               releaseMailbox = deps.claimMailbox?.() ?? null;
               unregister = kit.registerIngress(async (input) => {
-                const frame = input as { body?: unknown; signature?: unknown };
-                const body = frame.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
-                const signature = typeof frame.signature === "string" ? frame.signature : "";
-                return adapter.ingest(body, signature, deliver);
+                const frame = input as Partial<MailboxDelivery> | null;
+                const body = frame?.body instanceof Uint8Array ? frame.body : new Uint8Array(0);
+                const signature = headerOf(frame?.headers ?? {}, LINE_SIGNATURE_HEADER) ?? "";
+                const { status } = await adapter.ingest(body, signature, deliver);
+                // 401: signed with another account's secret, or for another
+                // account.
+                return ingressAnswerOfStatus(status, [401]);
               });
               void readWebhook(true);
               rereading = setInterval(() => void readWebhook(false), WEBHOOK_REREAD_MS);

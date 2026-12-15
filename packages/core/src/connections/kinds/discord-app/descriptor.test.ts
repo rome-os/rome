@@ -1,6 +1,6 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { CredentialRejected } from "../../errors.js";
-import type { RuntimeKit, Talker } from "../../types.js";
+import type { MailboxDelivery, MailboxRead, RuntimeKit, Talker } from "../../types.js";
 import { createDiscordAppDescriptor, makeDiscordAppSetup } from "./descriptor.js";
 import type { DiscordAppCloud } from "./worker.js";
 import { DiscordAppRefused } from "./worker.js";
@@ -171,20 +171,21 @@ describe("Rome's Discord bot connection", () => {
     );
   });
 
-  it("acknowledges without waiting for the record, and keeps a key the Worker made anew on start", async () => {
+  it("reads its requests from the mailbox, and keeps a key the Worker made anew on start", async () => {
     const persisted: unknown[] = [];
-    let ingress: ((input: unknown) => Promise<unknown>) | undefined;
+    let reader: ((request: MailboxDelivery) => Promise<MailboxRead>) | undefined;
     const kit = {
       connectionId: "conn-1",
       persist: async (material: unknown) => {
         persisted.push(material);
       },
-      registerIngress: (handler: (input: unknown) => Promise<unknown>) => {
-        ingress = handler;
+      registerMailboxReader: (read: (request: MailboxDelivery) => Promise<MailboxRead>) => {
+        reader = read;
         return () => {
-          ingress = undefined;
+          reader = undefined;
         };
       },
+      registerIngress: () => () => {},
     } as unknown as RuntimeKit;
     const descriptor = createDiscordAppDescriptor({
       cloud: cloud({
@@ -197,8 +198,6 @@ describe("Rome's Discord bot connection", () => {
       { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
       kit,
     ) as Talker;
-    // A failure of ours is never handed back to the shared mailbox.
-    expect(talker.awaitsAcceptance).toBeUndefined();
     // Typing, by the dashboard's rule, and reactions, through the Worker.
     expect(talker.typing).toBeDefined();
     expect(talker.reactions).toBeDefined();
@@ -209,12 +208,13 @@ describe("Rome's Discord bot connection", () => {
       () => Promise.resolve(),
       () => {},
     );
-    expect(ingress).toBeDefined();
+    expect(reader).toBeDefined();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(persisted).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
-    // A frame not signed with the key answers 401 through the ingress.
-    expect(await ingress?.({ body: new Uint8Array(), signature: "00" })).toEqual({ status: 401 });
+    // A frame not signed with the key is not this connection's.
+    const unsigned = { body: new Uint8Array(), headers: { "x-rome-discord-signature": "00" } };
+    expect(await reader?.(unsigned)).toBe("not_mine");
     await talker.stop();
-    expect(ingress).toBeUndefined();
+    expect(reader).toBeUndefined();
   });
 });

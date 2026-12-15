@@ -67,9 +67,7 @@ for (const width of [390, 1440]) {
     const dialog = page.getByRole("dialog", { name: "Settings" });
     // The cold load, as above; the detail also waits for the connections,
     // which took 7 s in all on a shared runner.
-    await expect(
-      dialog.getByRole("heading", { name: "GitHub (by repository)", exact: true }),
-    ).toBeVisible({
+    await expect(dialog.getByRole("heading", { name: "GitHub", exact: true })).toBeVisible({
       timeout: 30_000,
     });
     await dialog.getByRole("button", { name: "Connections", exact: true }).click();

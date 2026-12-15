@@ -121,6 +121,9 @@ struct TopicChatScreen: View {
         .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onReply: { store?.restoreReply($0) }, prefill: Binding(
             get: { workspace.composerPrefills[chatId ?? draftKey] },
             set: { workspace.composerPrefills[chatId ?? draftKey] = $0 }
+        ), commentPrefill: Binding(
+            get: { chatId.flatMap { workspace.commentPrefills[$0] } },
+            set: { if let chatId { workspace.commentPrefills[chatId] = $0 } }
         )) { composerFocused = true }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {

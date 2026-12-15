@@ -398,6 +398,15 @@
           "privacyNote": "You approve access on Microsoft; you can disconnect here anytime."
         }
       },
+      "notion": {
+        "user": {
+          "title": "Your Notion workspace",
+          "bullets": {
+            "work": "Read and edit the pages you share with Rome. Trash and comments need your approval each time"
+          },
+          "privacyNote": "You pick the pages on Notion; you can disconnect here anytime."
+        }
+      },
       "shopify": {
         "user": {
           "title": "Your Shopify store",
@@ -808,8 +817,7 @@
     },
     "feishu": {
       "title": "Feishu",
-      "guardianLinked": "Your Feishu account is linked as guardian.",
-      "existingApp": "Use an existing app"
+      "guardianLinked": "Your Feishu account is linked as guardian."
     }
   },
   "favors": {

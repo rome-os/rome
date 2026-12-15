@@ -34,7 +34,7 @@ export function TileConnect({
   onRefresh,
   onFlash,
 }: {
-  /** The kind of connection: its brand, and its setup's presets. */
+  /** The kind of connection: its brand, and how its dialog draws a setup. */
   service: string;
   /** The kind's name, as the toast and the dialog say it. */
   name: string;
@@ -65,9 +65,6 @@ export function TileConnect({
   const [started, setStarted] = useState(false);
   const [dialog, setDialog] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  // Whether the guardian took the other way through the setup's first form.
-  const [other, setOther] = useState(false);
-  const presets = config?.presets;
 
   const setup = useSetup({
     idOrKind: service,
@@ -115,17 +112,6 @@ export function TileConnect({
   useEffect(() => () => follow.current?.(), []);
 
   const state = started ? setup.state : null;
-  // The first form a tile answers by itself, unless the guardian chose the
-  // other way.
-  const presetForm =
-    presets !== undefined && state?.status === "awaiting-input" && state.form.id === presets.form;
-  const answered = useRef<string | null>(null);
-  const { submit } = setup;
-  useEffect(() => {
-    if (!presetForm || other || setup.error || !setup.cid || answered.current === setup.cid) return;
-    answered.current = setup.cid;
-    submit(presets.answers);
-  }, [presetForm, other, setup.error, setup.cid, presets, submit]);
 
   const platformPage = state ? pageOf(state) : null;
   const opened = useRef<string | null>(null);
@@ -156,8 +142,6 @@ export function TileConnect({
     opened.current = null;
     setStarted(false);
     setDialog(false);
-    setOther(false);
-    answered.current = null;
     setBlockedPage(null);
     reset();
   }, [reset]);
@@ -192,7 +176,6 @@ export function TileConnect({
     // a server); Reconnect skips it, as the detail page does.
     if (config?.pageAfterConnect && !again) pageAfter.current = config.pageAfterConnect.reserve();
     opened.current = null;
-    setOther(false);
     setBlockedPage(null);
     setStarted(true);
     setup.start(again);
@@ -261,11 +244,7 @@ export function TileConnect({
           </div>
         </DialogHeader>
         <DialogBody>
-          {presetForm && !other && !setup.error ? (
-            <div className="flex justify-center py-6">
-              <Spinner label={t("common.connecting")} />
-            </div>
-          ) : setup.state && setup.state.status !== "done" ? (
+          {setup.state && setup.state.status !== "done" ? (
             <SetupRenderer
               state={setup.state}
               busy={setup.busy}
@@ -276,22 +255,6 @@ export function TileConnect({
               renderPresenting={config?.renderPresenting}
               labels={{ submit: t("common.connect") }}
               plain
-              preset={presetForm && other ? presets.other.answers : undefined}
-              aside={
-                presets && !other && asks ? (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    onClick={() => {
-                      setOther(true);
-                      setup.start(true);
-                    }}
-                  >
-                    {t(presets.other.labelKey)}
-                  </Button>
-                ) : undefined
-              }
             />
           ) : null}
         </DialogBody>

@@ -84,9 +84,6 @@ export interface ConnectionCard {
   advanced?: ConnectionCard[];
 }
 
-/** The kinds whose detail is the OAuth ceremony. */
-const OAUTH_SERVICES = new Set(["github", "github_app", "google", "microsoft", "shopify"]);
-
 /** Whether a kind's detail lists its accounts, each with its own fix and
  *  Disconnect, rather than showing the one account's own detail. */
 export function listsAccounts(kind: Kind): boolean {
@@ -147,16 +144,17 @@ export function connectionIdentitySubtitle(
   );
 }
 
-/** The copy key a kind's slot renders under. */
-export function slotKeyOf(service: string): SlotKey {
-  return OAUTH_SERVICES.has(service) ? "user" : "bot";
+/** The copy key a kind's slot renders under: a sign-in reaches the
+ *  guardian's own account, a setup reaches a bot. */
+export function slotKeyOf(connectsThrough: ApiConnection["connectsThrough"]): SlotKey {
+  return connectsThrough === "sign-in" ? "user" : "bot";
 }
 
 function toSlots(connection: ApiConnection): ConnectionSlot[] {
   return Object.keys(connection.grants).map((grant) => {
     const display = connection.display[grant] ?? null;
     return {
-      key: slotKeyOf(connection.connectionKind),
+      key: slotKeyOf(connection.connectsThrough),
       connectionId: connection.id,
       grant,
       state: connection.state,
@@ -177,7 +175,7 @@ export function accountCard(connection: ApiConnection, route: string): Connectio
     service: connection.connectionKind,
     kindLabel: connection.kindLabel,
     label: connection.kindLabel,
-    kind: OAUTH_SERVICES.has(connection.connectionKind) ? "oauth" : "channel",
+    kind: connection.connectsThrough === "sign-in" ? "oauth" : "channel",
     slots: toSlots(connection),
     connect: connection.connect,
     agent: connection.agent ?? null,

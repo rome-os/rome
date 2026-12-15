@@ -147,6 +147,7 @@ describe("the LINE talker", () => {
     }).capabilities.talker?.build({ material, expiresAt: "never" }, {
       connectionId: "c1",
       persist: async () => {},
+      registerMailboxReader: () => () => {},
       registerIngress: (handler: (input: unknown) => Promise<unknown>) => {
         ingress = handler;
         return () => {};
@@ -176,10 +177,14 @@ describe("the LINE talker", () => {
       }),
     );
     const signature = createHmac("sha256", "right").update(body).digest("base64");
-    const call = () => (ingress as (input: unknown) => Promise<unknown>)({ body, signature });
-    expect(await call()).toEqual({ status: 500 });
+    const call = () =>
+      (ingress as (input: unknown) => Promise<unknown>)({
+        body,
+        headers: { "x-line-signature": signature },
+      });
+    await expect(call()).rejects.toThrow();
     accepts = true;
-    expect(await call()).toEqual({ status: 200 });
+    expect(await call()).toBe("taken");
   });
 });
 

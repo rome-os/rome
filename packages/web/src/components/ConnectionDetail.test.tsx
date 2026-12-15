@@ -68,6 +68,7 @@ function connection(
 ): ApiConnection {
   return {
     id: `conn-${overrides.connectionKind}`,
+    connectsThrough: "setup",
     label: overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
     status: statusOfState(overrides.id === null ? null : stateOfGrants(overrides.grants ?? {})),
@@ -217,6 +218,7 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
       [
         connection({
           connectionKind: "github",
+          connectsThrough: "sign-in",
           grants: { user: "unauthorized" },
           connect: oauthConnect("github"),
         }),
@@ -247,6 +249,7 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
       [
         connection({
           connectionKind: "google",
+          connectsThrough: "sign-in",
           grants: { user: "unauthorized" },
           connect: oauthConnect("google"),
         }),
@@ -266,6 +269,7 @@ describe("ConnectionDetailBody — OAuth single-slot cards", () => {
       [
         connection({
           connectionKind: "github",
+          connectsThrough: "sign-in",
           grants: { user: "authorized" },
           display: {
             user: grantDisplay({ displayName: "Ada Lovelace", email: "ada@example.com" }),
@@ -292,6 +296,7 @@ describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
     const connections = [
       connection({
         connectionKind: "github",
+        connectsThrough: "sign-in",
         ...(grants.github
           ? { grants: { user: grants.github } }
           : { id: null, grants: { user: "unauthorized" } }),
@@ -300,6 +305,7 @@ describe("ConnectionDetailBody — GitHub's other way under Advanced", () => {
       }),
       connection({
         connectionKind: "github_app",
+        connectsThrough: "sign-in",
         ...(grants.github_app
           ? { grants: { user: grants.github_app } }
           : { id: null, grants: { user: "unauthorized" } }),
@@ -673,7 +679,13 @@ describe("ConnectionDetailBody — accounts", () => {
 describe("ConnectionDetailBody — App Connection Access & Audit", () => {
   it("shows access for a provider with brokered operations and pages and filters its audit log", async () => {
     const card = cardFor(
-      [connection({ connectionKind: "github", grants: { user: "authorized" } })],
+      [
+        connection({
+          connectionKind: "github",
+          connectsThrough: "sign-in",
+          grants: { user: "authorized" },
+        }),
+      ],
       "github",
     );
     const connectionId = card.slots[0].connectionId!;

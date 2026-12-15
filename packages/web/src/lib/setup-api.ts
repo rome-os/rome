@@ -19,6 +19,8 @@ export interface SetupFormField {
   secret: boolean;
   format?: "line" | "multiline" | "file";
   options?: SetupFormFieldOption[];
+  /** The answer already picked when the form shows. */
+  value?: string;
 }
 
 export interface SetupViewLink {

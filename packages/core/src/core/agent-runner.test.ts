@@ -8598,6 +8598,114 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("a forgotten pin lets the next turn, live and after a cold resume, run what the tier maps to now", async () => {
+      const state = {
+        openai: reportOf("unauthorized"),
+        anthropic: reportOf("available"),
+      };
+      let tierModelMappings: unknown = { anthropic: { large: FABLE_MODEL } };
+      const claude: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        openSession: async (params) =>
+          createSessionFromRun(
+            "anthropic",
+            async function* () {
+              yield { type: "result", content: params.config.model };
+            },
+            params,
+          ),
+      };
+      const modelResolver = createModelResolver({
+        providers: [claude],
+        accounts: fakeAccounts(() => state),
+        tierModels: createTierModelsSetting({
+          get: async <T = unknown>(key: string): Promise<T | null> =>
+            key === "tierModelMappings" ? (tierModelMappings as T) : null,
+        }),
+      });
+      const key = { agentName: "test-main", channelThreadKey: "webchat:forget-pin" };
+      const ranOn = async (session: AgentSession, prompt: string) =>
+        (await collectMessages((await startAfter(session, { prompt })).events())).find(
+          (message) => message.type === "result",
+        );
+      const manager = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const session = await manager.open(key);
+      expect(await ranOn(session, "first")).toMatchObject({ content: FABLE_MODEL });
+
+      // Live: the pin on Fable would hold it; forgotten, the tier decides again.
+      tierModelMappings = null;
+      await session.forgetModel!();
+      const live = await ranOn(session, "second");
+      expect(live).toMatchObject({ content: expect.stringContaining("opus") });
+
+      // Stored: a cold resume reads no pin either.
+      await session.forgetModel!();
+      expect((await sessionRepository.session(session.sessionId))!.model).toBeNull();
+      await manager.shutdown();
+      tierModelMappings = { anthropic: { large: FABLE_MODEL } };
+      const resumedManager = createSessions(managerDeps(modelResolver));
+      const resumed = await resumedManager.open(key);
+      expect(resumed.sessionId).toBe(session.sessionId);
+      expect(await ranOn(resumed, "third")).toMatchObject({ content: FABLE_MODEL });
+      await resumedManager.shutdown();
+    });
+
+    it("a pin forgotten while a turn runs is not taken back by that turn", async () => {
+      let tierModelMappings: unknown = { anthropic: { large: FABLE_MODEL } };
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let gated = true;
+      const claude: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        openSession: async (params) =>
+          createSessionFromRun(
+            "anthropic",
+            async function* () {
+              if (gated) await gate;
+              yield { type: "result", content: params.config.model };
+            },
+            params,
+          ),
+      };
+      const modelResolver = createModelResolver({
+        providers: [claude],
+        accounts: fakeAccounts(() => ({
+          openai: reportOf("unauthorized"),
+          anthropic: reportOf("available"),
+        })),
+        tierModels: createTierModelsSetting({
+          get: async <T = unknown>(key: string): Promise<T | null> =>
+            key === "tierModelMappings" ? (tierModelMappings as T) : null,
+        }),
+      });
+      const manager = createSessions(managerDeps(modelResolver), { keepAliveAcrossTurns: true });
+      const session = await manager.open({
+        agentName: "test-main",
+        channelThreadKey: "webchat:forget-pin-running",
+      });
+      const running = collectMessages((await startAfter(session, { prompt: "first" })).events());
+      while (!session.runningTurn) await new Promise((resolve) => setTimeout(resolve, 1));
+      await session.forgetModel!();
+      gated = false;
+      release();
+      expect((await running).find((message) => message.type === "result")).toMatchObject({
+        content: FABLE_MODEL,
+      });
+      expect((await sessionRepository.session(session.sessionId))!.model).toBeNull();
+      tierModelMappings = null;
+      const next = await collectMessages(
+        (await startAfter(session, { prompt: "second" })).events(),
+      );
+      expect(next.find((message) => message.type === "result")).toMatchObject({
+        content: expect.stringContaining("opus"),
+      });
+      await manager.shutdown();
+    });
+
     it("a stranded pinned session fails the turn with the structured resolution error", async () => {
       const state = {
         openai: reportOf("available"),

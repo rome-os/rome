@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { AppAccessPanel } from "@/components/app-access-panel";
 import { AppActionsFab } from "@/components/app-actions-fab";
+import { AppPageAskRome } from "@/components/app-ask-rome";
 import { AppChatButton } from "@/components/app-chat-button";
 import { RomeAppHost } from "@/components/rome-app-host";
 import { SlotContent } from "@/components/slot";
@@ -173,14 +174,18 @@ export default function AppEmbeddedPage() {
         styleUrls={styleUrls}
         bootstrap={bootstrap}
       />
-      {/* The guardian and members open the app's app main chat from here; a
-          visitor to the app alone has no Concierge. */}
+      {/* The guardian and members open the app's app main chat from here, and
+          ask Rome about text selected in the app there; a visitor to the app
+          alone has no Concierge. */}
       {isGuardian || manifest.dashboardAccessAllowed === true ? (
-        <AppChatButton
-          appId={manifest.appId}
-          appName={manifest.appName}
-          besideActions={isGuardian}
-        />
+        <>
+          <AppChatButton
+            appId={manifest.appId}
+            appName={manifest.appName}
+            besideActions={isGuardian}
+          />
+          <AppPageAskRome appId={manifest.appId} appName={manifest.appName} />
+        </>
       ) : null}
       {isGuardian ? <AppActionsFab appId={manifest.appId} /> : null}
       {/* On a phone the sidebar is a closed drawer and the tab title is out of

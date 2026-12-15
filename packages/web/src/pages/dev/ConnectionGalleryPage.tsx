@@ -103,7 +103,11 @@ function connectionState(states: GrantState[]): ApiConnection["state"] {
 function apiConnection(
   service: string,
   grants: Record<string, { state: GrantState; display?: Partial<GrantDisplay> }>,
-  options: { connect?: ApiConnection["connect"]; placeholder?: boolean } = {},
+  options: {
+    connect?: ApiConnection["connect"];
+    connectsThrough?: ApiConnection["connectsThrough"];
+    placeholder?: boolean;
+  } = {},
 ): ApiConnection {
   const grantStates: Record<string, GrantState> = {};
   const display: Record<string, GrantDisplay | null> = {};
@@ -122,6 +126,7 @@ function apiConnection(
     id: options.placeholder ? null : `fixture-${service}-${fixtureId++}`,
     connectionKind: service,
     kindLabel: KIND_LABELS[service] ?? service,
+    connectsThrough: options.connectsThrough ?? "setup",
     label: service,
     state: connectionState(Object.values(grantStates)),
     status: statusOfState(connectionState(Object.values(grantStates))),
@@ -174,6 +179,7 @@ const emptyConnections: ApiConnection[] = [
     { user: { state: "unauthorized" } },
     {
       placeholder: true,
+      connectsThrough: "sign-in",
       connect: AVAILABLE_CONNECT,
     },
   ),
@@ -182,6 +188,7 @@ const emptyConnections: ApiConnection[] = [
     { user: { state: "unauthorized" } },
     {
       placeholder: true,
+      connectsThrough: "sign-in",
       connect: AVAILABLE_CONNECT,
     },
   ),
@@ -223,7 +230,7 @@ const connectedConnections: ApiConnection[] = [
         },
       },
     },
-    { connect: AVAILABLE_CONNECT },
+    { connect: AVAILABLE_CONNECT, connectsThrough: "sign-in" },
   ),
   apiConnection(
     "google",
@@ -233,7 +240,7 @@ const connectedConnections: ApiConnection[] = [
         display: { displayName: "Zhang Fan", email: "dong.zhangfan@gmail.com" },
       },
     },
-    { connect: AVAILABLE_CONNECT },
+    { connect: AVAILABLE_CONNECT, connectsThrough: "sign-in" },
   ),
 ];
 
@@ -276,13 +283,14 @@ const SCENARIOS: GalleryScenario[] = [
             display: { displayName: "Zhang Fan", handle: "zhangfand" },
           },
         },
-        { connect: AVAILABLE_CONNECT },
+        { connect: AVAILABLE_CONNECT, connectsThrough: "sign-in" },
       ),
       apiConnection(
         "google",
         { user: { state: "unauthorized" } },
         {
           placeholder: true,
+          connectsThrough: "sign-in",
           connect: {
             url: null,
             available: false,

@@ -174,6 +174,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   // Following a repository through Rome's GitHub App (connections/github-app).
   // It reads the GitHub connection main holds and calls the GitHub gateway.
   "core:github_app_watch",
+  // The Notion actions (connections/notion). Only main holds the Notion credential.
+  "core:notion_call",
+  "core:notion_write",
   // The device actions (connections/device/actions.ts). The node client that
   // calls a device lives in main.
   "core:device_describe",

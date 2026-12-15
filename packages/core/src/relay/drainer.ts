@@ -1,7 +1,8 @@
 import { WebSocket, type RawData } from "ws";
 import { createLogger } from "../logger.js";
 import type { RomeAppCaller } from "@rome-os/app-runtime";
-import { RELAY_DRAINED_HEADER, stripInternalHeaders, type ServerFrame } from "./protocol.js";
+import type { ServerFrame } from "./protocol.js";
+import { appApiRequestOf, mailboxRequest } from "./router.js";
 
 // The drainer is the relay's trusted client. Its contract: it acknowledges
 // every event it receives within DELIVERY_BUDGET_MS of its first attempt,
@@ -127,21 +128,7 @@ export interface RelayReplayRequest {
  *     challenge param on the query would otherwise see a malformed request).
  */
 export function buildRelayReplayRequest(drain: RelayDrain, event: DrainEvent): RelayReplayRequest {
-  const headers = { ...event.headers };
-  stripInternalHeaders(headers);
-  headers[RELAY_DRAINED_HEADER] = "1";
-  const queryStart = event.path.indexOf("?");
-  return {
-    method: event.method,
-    path: drain.targetPath,
-    headers,
-    query: new URLSearchParams(queryStart >= 0 ? event.path.slice(queryStart + 1) : ""),
-    body: event.body ?? undefined,
-    // The depositor is an external webhook sender — never a session-bearing
-    // browser — so a replay is always anonymous, regardless of what identity
-    // headers the depositor tried to send (stripped above).
-    caller: { kind: "anonymous" },
-  };
+  return appApiRequestOf(mailboxRequest(event, []), drain.targetPath);
 }
 
 export interface RelayFailure {

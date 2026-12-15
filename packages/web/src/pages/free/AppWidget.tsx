@@ -10,9 +10,11 @@ import {
   type AppAskRomeEvent,
   appPageOf,
 } from "@/components/chat/reply/app-quote";
+import { useAppCatalogEvents } from "@/hooks/use-app-catalog-events";
 import { useAppsList } from "@/hooks/use-apps";
+import { hasSession, useAuthStateSnapshot } from "@/lib/auth-state";
 import { trackWidgetRender } from "@/lib/analytics";
-import { buildFullAppPath } from "./widget-links";
+import { APP_CHANGED_MESSAGE, buildFullAppPath } from "./widget-links";
 import { useWorkspaceContextRegistry } from "./workspace-context";
 import { useWorkspaceEventBus } from "./workspace-event-bus";
 
@@ -169,6 +171,18 @@ export function AppWidget({
       window.location.origin,
     );
   }, [takesComments]);
+
+  // An install or rebuild of this app is passed to its page, which reloads the
+  // app when its web bundle changed. A reconnect passes one too, in case a
+  // change landed while the stream was down. Signed in only: a public-app
+  // visitor renders this tab too, and the backend refuses them this stream.
+  const { bootstrap: auth } = useAuthStateSnapshot();
+  useAppCatalogEvents(appId, hasSession(auth), () => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: APP_CHANGED_MESSAGE },
+      window.location.origin,
+    );
+  });
 
   useEffect(() => {
     if (!registry || !placementId) return;

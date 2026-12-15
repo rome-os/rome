@@ -28,6 +28,7 @@ function conn(
 ): ApiConnection {
   return {
     id: `conn-${overrides.connectionKind}`,
+    connectsThrough: "setup",
     label: overrides.connectionKind,
     kindLabel: KIND_LABELS[overrides.connectionKind] ?? overrides.connectionKind,
     state: overrides.id === null ? null : stateOfGrants(overrides.grants ?? {}),
@@ -72,7 +73,7 @@ describe("accountCard", () => {
   it("draws the OAuth kinds with their user slot, Shopify's store grant included", () => {
     for (const kind of ["github", "github_app", "google", "shopify"]) {
       const card = accountCard(
-        conn({ connectionKind: kind, grants: { store: "authorized" } }),
+        conn({ connectionKind: kind, connectsThrough: "sign-in", grants: { store: "authorized" } }),
         kind,
       );
       expect(card.kind).toBe("oauth");
