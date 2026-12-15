@@ -615,6 +615,9 @@ final class FakeBackend: RomeBackend {
     var replies: [String: [ConnectReply]] = [:]
     var connectCalls: [(method: String, path: String, body: JSONValue?)] = []
     var notified: [(chatId: String, service: String)] = []
+    /// Runs after a call takes its reply and before it answers, so a test
+    /// can hold one call while another overtakes it.
+    var beforeConnectReply: ((Int) async -> Void)?
 
     func connectors() async throws -> [ConnectorState] {
         guard !connectorReads.isEmpty else { return [] }
@@ -629,6 +632,7 @@ final class FakeBackend: RomeBackend {
         guard var queue = replies[apiPath], !queue.isEmpty else { return ConnectReply(ok: false, body: .object([:])) }
         let reply = queue.count > 1 ? queue.removeFirst() : queue[0]
         replies[apiPath] = queue
+        await beforeConnectReply?(connectCalls.count)
         return reply
     }
 

@@ -126,6 +126,36 @@ describe("kindEntries", () => {
       expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
       expect(entries[0]!.otherWays).toBeUndefined();
     });
+
+    it("names the tile GitHub whichever way is connected", () => {
+      const byApp = kindEntries([view("github"), account("github_app", "a1", working)], excludes);
+      expect(byApp.map((entry) => [entry.kind, entry.name])).toEqual([["github_app", "GitHub"]]);
+      const byOAuth = kindEntries([account("github", "h1", working), view("github_app")], excludes);
+      expect(byOAuth.map((entry) => [entry.kind, entry.name])).toEqual([["github", "GitHub"]]);
+    });
+
+    it("keeps each kind's own name when both have an account", () => {
+      const entries = kindEntries(
+        [account("github", "h1", working), account("github_app", "a1", working)],
+        excludes,
+      );
+      expect(entries.map((entry) => [entry.kind, entry.name])).toEqual([
+        ["github", "GITHUB"],
+        ["github_app", "GITHUB_APP"],
+      ]);
+    });
+  });
+
+  it("marks an account Rome is still asking the platform about, and only that one", () => {
+    const [app] = kindEntries(
+      [account("github_app", "a1", working, { checking: true })],
+      noExcludes,
+    );
+    expect(app!.accounts).toEqual([
+      { id: "a1", name: null, handle: null, status: working, checking: true },
+    ]);
+    const [settled] = kindEntries([account("github_app", "a1", working)], noExcludes);
+    expect(settled!.accounts[0]).not.toHaveProperty("checking");
   });
 
   describe("a kind this Rome does not offer, such as a deprecated one", () => {

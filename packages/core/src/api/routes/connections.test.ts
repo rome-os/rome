@@ -35,6 +35,7 @@ import {
 } from "../../test/helpers.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
+import type { KindEntry } from "@rome/api-types/connection-kinds";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn } from "../../connections/setup/types.js";
 
@@ -645,6 +646,34 @@ describe("GET /connections, Rome's GitHub App", () => {
         ],
       });
     }
+  });
+
+  it("says Rome is still checking while GitHub has not told the installations", async () => {
+    const fixture = makeBotAll();
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register({ ...fixture.descriptor, connectionKind: "github_app" });
+    const conn = await registry.connect("github_app", "GitHub");
+    await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
+    let installations: number | null = null;
+    const githubAppInstall = async () => ({
+      url: "https://github.com/apps/rome-os/installations/new",
+      installations,
+      accounts: null,
+      accountPermissions: [],
+    });
+    const app = makeApp(registry, { githubAppInstall });
+    const read = async () => (await app.request("/connections")).json();
+    const accountOf = (body: { kinds: KindEntry[] }) =>
+      body.kinds.find((kind) => kind.kind === "github_app")!.accounts[0]!;
+
+    const unknown = await read();
+    expect(unknown.connections[0].checking).toBe(true);
+    expect(accountOf(unknown)).toMatchObject({ id: conn.id, checking: true });
+
+    installations = 1;
+    const answered = await read();
+    expect(answered.connections[0]).not.toHaveProperty("checking");
+    expect(accountOf(answered)).not.toHaveProperty("checking");
   });
 
   it("needs setup on the connection while the app is installed nowhere", async () => {
