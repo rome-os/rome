@@ -17,6 +17,7 @@ A person lets Rome reach an account they use on an outside service, and knows wh
 - A broken connection says why it is broken.
 - A kind takes one account or several.
 - A kind may be deprecated.
+- A connection of a deprecated kind keeps working until it is disconnected.
 
 ## Actions
 
