@@ -541,10 +541,11 @@ class DrainConnection {
         error,
       });
     }
-    if (outcome === "rejected" || outcome === "failed") {
+    const sent = this.send({ type: "answer", id: frame.id, outcome }, source);
+    // An answer the mailbox never got changes nothing there, so it is not counted.
+    if (sent && (outcome === "rejected" || outcome === "failed")) {
       this.countOwnerFailure(frame.path, outcome, { seq: frame.id, status, error });
     }
-    this.send({ type: "answer", id: frame.id, outcome }, source);
   }
 
   private countOwnerFailure(
@@ -744,13 +745,16 @@ class DrainConnection {
     this.send({ type: "ack", seq }, source);
   }
 
-  private send(frame: ClientFrame, source: WebSocket): void {
-    if (!this.isCurrentSocket(source)) return;
+  /** Whether the frame went out on `source`, the socket still current. */
+  private send(frame: ClientFrame, source: WebSocket): boolean {
+    if (!this.isCurrentSocket(source)) return false;
     try {
       source.send(JSON.stringify(frame));
+      return true;
     } catch {
       // Socket gone: the relay sends what is unanswered again on the next
       // connect.
+      return false;
     }
   }
 

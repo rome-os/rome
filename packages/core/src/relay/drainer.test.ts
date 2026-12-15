@@ -699,6 +699,28 @@ describe("RelayDrainer answering each request", () => {
     expect(owners.find((o) => o.owner === null)).toMatchObject({ rejected: 9 });
   });
 
+  it("does not count an answer for a socket that closed while the request was with its handler", async () => {
+    relay = startAnsweringRelay([{ id: 1, path: "/h/mailbox/slack_app" }]);
+    let calls = 0;
+    let release = () => {};
+    drainer = new RelayDrainer([relay.drain()], async () => {
+      calls += 1;
+      if (calls > 1) return { status: 200 };
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { status: 400 };
+    });
+    drainer.start();
+
+    await waitFor(() => calls === 1);
+    for (const ws of relay.wss.clients) ws.close();
+    await waitFor(() => relay!.answers.get(1) === "taken", 5_000);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(drainer.getStatus()[0]?.ownerFailures).toEqual([]);
+  });
+
   it("answers a request on one path while a request on another is still with its handler", async () => {
     relay = startAnsweringRelay([
       { id: 1, path: "/h/mailbox/slow" },
