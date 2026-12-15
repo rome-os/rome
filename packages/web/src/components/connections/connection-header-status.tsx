@@ -81,7 +81,7 @@ export function SettingsList({
           <Spinner
             size="sm"
             label={t("connections.accountGuide.rechecking")}
-            className="mt-0.5 shrink-0"
+            className="mt-1 shrink-0"
           />
           <span>
             <SettingText setting={setting} />
