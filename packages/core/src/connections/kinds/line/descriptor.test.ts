@@ -6,7 +6,9 @@ import { LineApi, LineApiError, type LineCredentials } from "./api.js";
 import {
   WEBHOOK_RECHECK_MS,
   WEBHOOK_REREAD_MS,
+  addFriendUrl,
   createLineDescriptor,
+  managerPage,
   directChatOf,
   makeLineSetup,
 } from "./descriptor.js";
@@ -95,12 +97,31 @@ describe("LINE setup", () => {
     const { summary } = await result;
     expect(summary?.steps).toEqual([
       { text: "Use webhook is on", done: false },
-      { text: "Auto-reply and greeting messages are off" },
-      { text: "Joining group chats is allowed" },
+      {
+        text: "In Response settings, turn on Webhook and turn off the greeting and auto-response messages.",
+        link: {
+          label: "Response settings",
+          url: "https://manager.line.biz/account/@rome/setting/response",
+        },
+      },
+      {
+        text: "In Account settings, allow the account to join group chats.",
+        link: { label: "Account settings", url: "https://manager.line.biz/account/@rome/setting" },
+      },
     ]);
-    expect(summary?.links?.[0]?.url).toBe(
-      "https://manager.line.biz/account/%40rome/setting/response",
+    expect(summary?.links).toEqual([
+      { label: "Add the account as a friend", url: "https://line.me/R/ti/p/@rome" },
+    ]);
+    expect(summary?.qr).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it("links to the Manager's home for an id LINE would not write into a link", () => {
+    expect(managerPage("@rome", "response")).toBe(
+      "https://manager.line.biz/account/@rome/setting/response",
     );
+    expect(managerPage("@a/../b", "response")).toBe("https://manager.line.biz/");
+    expect(managerPage(null, "account")).toBe("https://manager.line.biz/");
+    expect(addFriendUrl("rome")).toBeNull();
   });
 
   it("stops checking the account at once when the setup is cancelled", async () => {
@@ -221,7 +242,7 @@ describe("a running LINE connection", () => {
           id: "line.webhook",
           params: {},
           text: "Turn on Webhook in LINE's response settings",
-          url: "https://manager.line.biz/account/%40rome/setting/response",
+          url: "https://manager.line.biz/account/@rome/setting/response",
         },
       ]);
 

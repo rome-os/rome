@@ -99,8 +99,35 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What the account still needs, checked once it is connected: the steps
- *  Rome cannot take for the guardian, with a link to where they are taken. */
+/** An account's `@` id, as LINE writes it into its own links. */
+const BASIC_ID = /^@[0-9a-z._-]+$/i;
+
+/** A page of the account's settings in LINE Official Account Manager, or the
+ *  Manager's home when the id is not one LINE would write into a link. */
+export function managerPage(basicId: string | null, page: "response" | "account"): string {
+  if (!basicId || !BASIC_ID.test(basicId)) return "https://manager.line.biz/";
+  const base = `https://manager.line.biz/account/${basicId}/setting`;
+  return page === "response" ? `${base}/response` : base;
+}
+
+/** The link that adds the account as a friend in LINE. */
+export function addFriendUrl(basicId: string): string | null {
+  return BASIC_ID.test(basicId) ? `https://line.me/R/ti/p/${basicId}` : null;
+}
+
+async function qrOf(url: string): Promise<string | undefined> {
+  try {
+    const QRCode = await import("qrcode");
+    return await QRCode.default.toDataURL(url, { margin: 1, width: 320 });
+  } catch (error) {
+    log.warn("line add-friend QR could not be drawn", { error: describe(error) });
+    return undefined;
+  }
+}
+
+/** What the account still needs once it is connected: the settings Rome cannot
+ *  change for the guardian, each linked to its page, and the way to add the
+ *  account as a friend. */
 export async function lineSelfCheck(
   api: LineApi,
   basicId: string,
@@ -117,21 +144,21 @@ export async function lineSelfCheck(
     log.warn("line self-check could not read the webhook", { error: describe(error) });
     steps.push({ text: "Use webhook is on", done: false });
   }
-  steps.push({ text: "Auto-reply and greeting messages are off" });
-  steps.push({ text: "Joining group chats is allowed" });
+  steps.push({
+    text: "In Response settings, turn on Webhook and turn off the greeting and auto-response messages.",
+    link: { label: "Response settings", url: managerPage(basicId, "response") },
+  });
+  steps.push({
+    text: "In Account settings, allow the account to join group chats.",
+    link: { label: "Account settings", url: managerPage(basicId, "account") },
+  });
+  const friend = addFriendUrl(basicId);
+  const qr = friend ? await qrOf(friend) : undefined;
   return {
     title: "LINE connected",
     steps,
-    links: [
-      {
-        label: "Open response settings",
-        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`,
-      },
-      {
-        label: "Open account settings",
-        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting`,
-      },
-    ],
+    ...(friend ? { links: [{ label: "Add the account as a friend", url: friend }] } : {}),
+    ...(qr ? { qr } : {}),
   };
 }
 
@@ -151,10 +178,6 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             link: { label: "LINE Official Account Manager", url: "https://manager.line.biz/" },
           },
           { text: "Copy the Channel ID and Channel secret from that page into the fields below." },
-          {
-            text: "In Response settings, turn on Webhook and turn off auto-response and greeting messages.",
-          },
-          { text: "In Account settings, allow the account to join group chats." },
         ],
         stepsNeeded: true,
         fields: [
@@ -312,9 +335,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                   id: "line.webhook",
                   params: {},
                   text: "Turn on Webhook in LINE's response settings",
-                  url: basicId
-                    ? `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`
-                    : "https://manager.line.biz/",
+                  url: managerPage(basicId, "response"),
                 },
               ];
             },
