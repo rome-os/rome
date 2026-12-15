@@ -322,6 +322,8 @@ export function makeAgentsDescriptor(
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
     label: "Agents",
+    // Not offered in the Connections list for now, connected or not.
+    unlisted: true,
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
