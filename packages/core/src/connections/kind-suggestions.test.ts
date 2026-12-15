@@ -89,15 +89,13 @@ describe("what each kind declares", () => {
 
   it("names, for every example, what Rome does today that it rests on", () => {
     const examples = new Set(
-      entries.flatMap(([, declared]) =>
-        [
-          ...(declared.intro?.examples ?? []).map((example) => example.en as string),
-          // A card lists none of its own: its note may quote one.
-          ...[...(declared.suggestion?.note.en ?? "").matchAll(/"([^"]+)"/g)].map(
-            (match) => match[1] as string,
-          ),
-        ],
-      ),
+      entries.flatMap(([, declared]) => [
+        ...(declared.intro?.examples ?? []).map((example) => example.en as string),
+        // A card lists none of its own: its note may quote one.
+        ...[...(declared.suggestion?.note.en ?? "").matchAll(/"([^"]+)"/g)].map(
+          (match) => match[1] as string,
+        ),
+      ]),
     );
     expect([...examples].filter((example) => !BASIS[example])).toEqual([]);
     // No basis outlives its example.

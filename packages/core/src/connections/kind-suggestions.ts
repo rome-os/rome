@@ -11,7 +11,7 @@ const GMAIL_SUGGESTION: ConnectionSuggestion = {
   id: "gmail.inbox",
   title: { en: "Watch my inbox", "zh-CN": "帮我看收件箱" },
   note: {
-    en: 'I\'ll watch your inbox: important new mail I tell you at once, the rest in a summary at {digestTimes} each day. Later you can also say "only my boss\'s emails".',
+    en: "I'll watch your inbox: important new mail I tell you at once, the rest in a summary at {digestTimes} each day. Later you can also say \"only my boss's emails\".",
     "zh-CN":
       "开启后我会帮你看收件箱：重要的新邮件马上告诉你，其余的每天 {digestTimes} 汇总一次。之后也可以跟我说「只要老板的邮件」。",
   },
