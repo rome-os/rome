@@ -28,21 +28,21 @@ When this requirement and another one disagree, this one wins.
 
 Mei removes Lin on Monday at noon.
 
-- Whenever a member is removed, their next request is refused, also when they are still signed in.
+- Whenever a member is removed, their next request is refused, also when they are still signed in. A live connection that is already open, such as a terminal, stays until it closes.
 - Whenever a member is removed, Rome forgets the person, and their accounts belong to nobody.
-- Whenever an app stops being shared, the next person who opens its link gets nothing.
+- Whenever an app stops being shared, the next person without a role who opens its link gets nothing.
 
 ## 3. Always: Rome knows a person the same way wherever they show up
 
 Lin signs in at the dashboard in the morning and writes to Rome from Slack in the afternoon.
 
-- Always: the address a person signs in with is one of that person's accounts.
+- Always: the address the guardian or a member signs in with is one of that person's accounts. A visitor who signs in has no person and no account.
 - Whenever Lin sends a message, runs a command or presses a button from an account that belongs to him, it counts as his, with his role.
 - Always: an account that belongs to nobody has no role.
 - Never: what a mail says about its sender signs anyone in.
 - Never: an account code adds an address that a person signs in with.
 
-## 4. Whenever someone signs in through a waiting invite link, the address they signed in with becomes a member
+## 4. Whenever someone without a role signs in through a waiting invite link, the address they signed in with becomes a member
 
 Mei sends Lin a link, and Lin signs in through it with lin@example.com.
 

@@ -12,7 +12,7 @@ Access lets the guardian decide who else may use their Rome, and lets Rome know 
 
 Mei is the guardian of her shop's Rome. She makes an invite link and sends it to Lin, who opens it, signs in with his own email address, and is a member. Lin then adds his Slack account with a code, so what he writes to Rome from Slack counts as his.
 
-Mei also shares a price list app with anyone who has its link, and customers open it without being let into anything else. When Lin leaves the shop, Mei removes him, and he is out at once, at the dashboard and on Slack.
+Mei also shares a price list app with anyone who has its link, and customers open it without being let into anything else. When Lin leaves the shop, Mei removes him, and his next request is refused, at the dashboard and on Slack.
 
 ## Core
 
