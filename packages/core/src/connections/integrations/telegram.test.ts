@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../chats/connected-accounts/connection-ports.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
-import { Bot, GrammyError, type Transformer } from "grammy";
+import { Bot, type Transformer } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected, Disconnected } from "../errors.js";

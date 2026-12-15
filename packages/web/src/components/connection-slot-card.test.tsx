@@ -2,7 +2,11 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@/i18n";
-import { ConnectionSlotCard, SoleSlotScope } from "@/components/connection-slot-card";
+import {
+  AvailableToAddLabel,
+  ConnectionSlotCard,
+  SoleSlotScope,
+} from "@/components/connection-slot-card";
 import type { ConnectionSlot } from "@/lib/connection-cards";
 import type { GrantState } from "@/lib/connections-api";
 import { stateOfGrants, statusOfState } from "@/test/connection-state";
@@ -194,6 +198,11 @@ describe("ConnectionSlotCard", () => {
         "Encrypted, stored only on your instance, visible in Telegram's active sessions. Disconnect anytime.",
       ),
     ).toBeNull();
+  });
+
+  it("AvailableToAddLabel renders the section label", () => {
+    render(<AvailableToAddLabel />);
+    expect(screen.getByText("Available to add")).toBeTruthy();
   });
 });
 

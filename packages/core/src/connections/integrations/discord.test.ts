@@ -1,5 +1,5 @@
 // The Discord descriptor. Two layers under test:
-//   1. isDiscordAuthError / descriptor shape / token-validate wiring — pure.
+//   1. descriptor shape / token-validate wiring — pure.
 //   2. fault mapping — a fake DiscordAdapter (rs.mock of ../../connections/kinds/discord/discord.js)
 //      captures the descriptor's `onGatewayFault` wiring and lets us drive a
 //      login rejection (DiscordjsError) and live gateway faults, asserting they
