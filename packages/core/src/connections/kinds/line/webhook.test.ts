@@ -39,10 +39,10 @@ describe("parseWebhookBody", () => {
 
 describe("messageOf", () => {
   it("reports a one-to-one message in the sender's own chat", () => {
-    expect(messageOf(event(), BOT, "Aiko")).toEqual({
+    expect(messageOf(event(), BOT)).toEqual({
       id: "m1",
       where: { chatId: "Uaiko", kind: "direct" },
-      sender: { accountId: "Uaiko", name: "Aiko" },
+      sender: { accountId: "Uaiko" },
       content: { text: "hello", attachments: [] },
       receivedBy: BOT,
       mentions: [],

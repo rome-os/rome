@@ -45,8 +45,6 @@ const QUOTE_TOKENS_KEPT = 500;
  *  hand one back. LINE gives a token per message, and one lasts under a
  *  minute. */
 const SPENT_REPLY_TOKENS_KEPT = 500;
-/** How many senders' names are kept, so a busy chat asks LINE once each. */
-const NAMES_KEPT = 500;
 
 export interface LineAdapterConfig {
   api: LineApi;
@@ -80,7 +78,6 @@ export class LineAdapter {
   private readonly replyTokens = new Map<ChatId, { token: string; at: number }[]>();
   private readonly quoteTokens = new Map<string, string>();
   private readonly spentReplyTokens = new Set<string>();
-  private readonly names = new Map<string, string>();
   private readonly now: () => number;
 
   constructor(private readonly config: LineAdapterConfig) {
@@ -104,10 +101,7 @@ export class LineAdapter {
       // An answer sent while the message is being delivered can spend these.
       if (event.replyToken) this.keepReplyToken(chatId, event.replyToken, event.timestamp);
       if (event.message.quoteToken) this.keepQuoteToken(event.message.id, event.message.quoteToken);
-      const senderName = event.source.userId
-        ? await this.nameOf(chatId, event.source.userId)
-        : undefined;
-      messages.push(messageOf(event, this.config.botUserId, senderName));
+      messages.push(messageOf(event, this.config.botUserId));
     }
     return { messages };
   }
@@ -193,26 +187,6 @@ export class LineAdapter {
       }
     }
     return this.config.api.push(chatId, messages, randomUUID());
-  }
-
-  private async nameOf(chatId: ChatId, userId: string): Promise<string | undefined> {
-    const key = `${chatId}:${userId}`;
-    const known = this.names.get(key);
-    if (known !== undefined) return known;
-    try {
-      const name = await this.config.api.displayName(chatId, userId);
-      if (name !== undefined) {
-        this.names.set(key, name);
-        this.remember(this.names, key, NAMES_KEPT);
-      }
-      return name;
-    } catch (error) {
-      // A user who has not added the bot as a friend may hide their profile.
-      log.info("line sender name unavailable", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return undefined;
-    }
   }
 
   private keepReplyToken(chatId: ChatId, token: string, sentAt: number): void {

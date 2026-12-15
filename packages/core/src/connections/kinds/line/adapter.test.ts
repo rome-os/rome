@@ -32,14 +32,9 @@ function textEvent(over: Record<string, unknown> = {}) {
 class FakeApi extends LineApi {
   calls: { via: "reply" | "push"; to: string; messages: LineOutgoing[] }[] = [];
   replyRefused = false;
-  nameLookups = 0;
 
   constructor() {
     super({ channelId: "1", channelSecret: SECRET });
-  }
-  override async displayName() {
-    this.nameLookups += 1;
-    return "Aiko";
   }
   override async reply(token: string, messages: LineOutgoing[]) {
     if (this.replyRefused)
@@ -87,7 +82,7 @@ function setup() {
 }
 
 describe("LineAdapter.read", () => {
-  it("delivers a signed message with its sender's name", async () => {
+  it("delivers a signed message, naming its sender by id", async () => {
     const { adapter, heard, deliver } = setup();
     const { bytes, signature } = signed({ destination: BOT, events: [textEvent()] });
     expect(await ingest(adapter, bytes, signature, deliver)).toEqual({ status: 200 });
@@ -95,10 +90,11 @@ describe("LineAdapter.read", () => {
     expect(heard[0]).toMatchObject({
       id: "m1",
       where: { chatId: USER, kind: "direct" },
-      sender: { accountId: USER, name: "Aiko" },
+      sender: { accountId: USER },
       content: { text: "hello", attachments: [] },
       receivedBy: BOT,
     });
+    expect(heard[0]?.sender).toEqual({ accountId: USER });
   });
 
   it("refuses a call signed with another secret, or for another account", async () => {
@@ -144,15 +140,6 @@ describe("LineAdapter.read", () => {
     const { bytes, signature } = signed({ destination: BOT, events: [event] });
     await ingest(adapter, bytes, signature, deliver);
     expect(heard[0]?.content).toEqual({ text: "", attachments: [{ type: "image", url: "m3" }] });
-  });
-
-  it("asks LINE for a sender's name once", async () => {
-    const { api, adapter, heard, deliver } = setup();
-    const second = textEvent({ message: { id: "m2", type: "text", text: "two" } });
-    const { bytes, signature } = signed({ destination: BOT, events: [textEvent(), second] });
-    await ingest(adapter, bytes, signature, deliver);
-    expect(heard.map((message) => message.sender.name)).toEqual(["Aiko", "Aiko"]);
-    expect(api.nameLookups).toBe(1);
   });
 });
 

@@ -1233,18 +1233,6 @@ class ConnectionImpl implements Connection {
    * message; `not_yet` when one was refused for now, so the mailbox sends the
    * request again and Chats records each message once.
    */
-  /** Runs `deliver` once every earlier delivery of `chatId` has settled. */
-  private afterChat(chatId: string, deliver: () => Promise<void>): Promise<void> {
-    const before = this.chatDeliveries.get(chatId) ?? Promise.resolve();
-    const run = before.then(deliver, deliver);
-    const tail = run.catch(() => {});
-    this.chatDeliveries.set(chatId, tail);
-    void tail.then(() => {
-      if (this.chatDeliveries.get(chatId) === tail) this.chatDeliveries.delete(chatId);
-    });
-    return run;
-  }
-
   async takeFromMailbox(contents: MailboxContents): Promise<"taken" | "not_yet"> {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
@@ -1273,6 +1261,18 @@ class ConnectionImpl implements Connection {
     const failure = failures.find((err) => !(err instanceof DeliveryRefused));
     if (failure !== undefined) throw failure;
     return failures.length > 0 ? "not_yet" : "taken";
+  }
+
+  /** Runs `deliver` once every earlier delivery of `chatId` has settled. */
+  private afterChat(chatId: string, deliver: () => Promise<void>): Promise<void> {
+    const before = this.chatDeliveries.get(chatId) ?? Promise.resolve();
+    const run = before.then(deliver, deliver);
+    const tail = run.catch(() => {});
+    this.chatDeliveries.set(chatId, tail);
+    void tail.then(() => {
+      if (this.chatDeliveries.get(chatId) === tail) this.chatDeliveries.delete(chatId);
+    });
+    return run;
   }
 
   /** Start a long-lived instance (Talker/Watcher), wiring deliver/emit into the
