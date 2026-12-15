@@ -13,25 +13,32 @@ const log = createLogger("tray");
 let tray: Tray | null = null;
 
 /**
- * Resolve the path to the prebuilt tray template icon.
+ * The files the tray icon may be, nearest first: as packaged, then in
+ * packages/desktop/build from dist/main or src/main.
  *
- * Packaged: Rome.app/Contents/Resources/tray/trayTemplate.png
- * Dev: packages/desktop/build/tray/trayTemplate.png (one or two parents up
- * depending on whether we're running from dist/main or src/main).
- *
- * The "Template" suffix is meaningful to macOS — `setTemplateImage(true)`
- * tells AppKit to recolor the icon to match the menubar's appearance, so
- * the source PNG should be pure black on transparent.
+ * A Mac shows trayTemplate.png, pure black on transparent: the "Template"
+ * suffix and `setTemplateImage(true)` tell AppKit to recolor it to match the
+ * menu bar. Windows shows the app's own icon, which reads on a light or a dark
+ * taskbar, from an .ico that holds each size the taskbar asks for.
  */
-function resolveTrayIcon(): Electron.NativeImage {
-  const candidates: string[] = [];
-  if (process.resourcesPath) {
-    candidates.push(join(process.resourcesPath, "tray", "trayTemplate.png"));
-  }
-  candidates.push(join(__dirname, "..", "..", "..", "build", "tray", "trayTemplate.png"));
-  candidates.push(join(__dirname, "..", "..", "build", "tray", "trayTemplate.png"));
+export function trayIconCandidates(
+  platform: NodeJS.Platform,
+  resourcesPath: string | undefined,
+  dir: string,
+): string[] {
+  const [packaged, built] =
+    platform === "darwin"
+      ? ["trayTemplate.png", "tray/trayTemplate.png"]
+      : ["icon.ico", "icon.ico"];
+  return [
+    ...(resourcesPath ? [join(resourcesPath, "tray", packaged)] : []),
+    join(dir, "..", "..", "..", "build", built),
+    join(dir, "..", "..", "build", built),
+  ];
+}
 
-  for (const candidate of candidates) {
+function resolveTrayIcon(): Electron.NativeImage {
+  for (const candidate of trayIconCandidates(process.platform, process.resourcesPath, __dirname)) {
     if (existsSync(candidate)) {
       const img = nativeImage.createFromPath(candidate);
       if (!img.isEmpty()) {
@@ -58,7 +65,8 @@ function resolveTrayIcon(): Electron.NativeImage {
 
 /**
  * The tray menu: a row for each chat {@link trayChatGroups} lists, with its
- * count, then Point and Chat, then Quit Rome. With no chats to list, such as
+ * count, then Point and Chat, then the app's own items where it has no app
+ * menu, then Quit Rome. With no chats to list, such as
  * before a Rome opens, it offers Open Rome instead, and the main window says why.
  */
 export function trayMenuTemplate(
@@ -71,6 +79,8 @@ export function trayMenuTemplate(
     badges?: boolean;
     /** Point and Chat's key, printed beside it; null when off. Point and Chat is left out without it. */
     pointChatKey?: string | null;
+    /** Settings and the Rome items, where no app menu holds them. */
+    appItems?: Electron.MenuItemConstructorOptions[];
   } = {},
 ): Electron.MenuItemConstructorOptions[] {
   const badges = options.badges ?? true;
@@ -105,6 +115,7 @@ export function trayMenuTemplate(
     ...(rows.length > 0 ? rows : [{ label: m.openRome, click: () => actions.openRome() }]),
     { type: "separator" },
     ...pointChat,
+    ...(options.appItems?.length ? [...options.appItems, { type: "separator" as const }] : []),
     {
       // No accelerator: tray menus cannot register shortcuts of their own,
       // so one printed here only advertises a key. The app menu's ⌘Q is the
@@ -135,6 +146,15 @@ export interface SetupTrayOptions {
   locale?: DesktopLocaleSource;
   /** Point and Chat's key and how to start it; null where the app has none. */
   pointChat?: () => { accelerator: string | null; start(): void } | null;
+  /**
+   * Settings and the Rome items, for a platform whose windows show no menu
+   * bar. Absent on a Mac, where the app menu holds them.
+   */
+  appItems?: () => Electron.MenuItemConstructorOptions[];
+  /** The menu is about to open: a chance to read what its items show next. */
+  onMenuWillShow?: () => void;
+  /** Shows the unread count, already formatted, or clears it with null; where the Dock does not. */
+  showCount?: (count: string | null) => void;
 }
 
 export interface TrayHandle {
@@ -143,9 +163,10 @@ export interface TrayHandle {
 }
 
 /**
- * The menu bar icon. A click opens its menu: the chats to open, then Quit
- * Rome. The count of unread messages shows beside the icon and on the Dock
- * icon.
+ * The menu bar icon, or on Windows the notification area's. Its menu lists the
+ * chats to open, then Quit Rome. On a Mac the count of unread messages shows
+ * beside the icon and on the Dock icon; on Windows in the icon's tooltip and
+ * through `showCount`.
  */
 export function setupTray(options: SetupTrayOptions): TrayHandle {
   const { showMainWindow, openChat, chats, count } = options;
@@ -170,9 +191,16 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
     const pointChat = options.pointChat?.() ?? null;
     // The Rome counts; the app only shows its number.
     const total = unreadLabel(count() ?? 0);
-    tray.setTitle(total ?? "", { fontType: "monospacedDigit" });
-    // macOS draws it only while Rome may show notifications.
-    app.dock?.setBadge(total ?? "");
+    const m = trayMessages[options.locale?.resolve() ?? "en"];
+    if (process.platform === "darwin") {
+      tray.setTitle(total ?? "", { fontType: "monospacedDigit" });
+      // macOS draws it only while Rome may show notifications.
+      app.dock?.setBadge(total ?? "");
+    } else {
+      // Nothing shows beside a Windows tray icon, so its tooltip says the count.
+      tray.setToolTip(total ? m.unread(total) : "Rome");
+      options.showCount?.(total);
+    }
 
     const menu = Menu.buildFromTemplate(
       trayMenuTemplate(
@@ -190,12 +218,15 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
           quitting: isQuitting(),
           badges: menuBadges(),
           ...(pointChat ? { pointChatKey: pointChat.accelerator } : {}),
+          ...(options.appItems ? { appItems: options.appItems() } : {}),
         },
       ),
     );
     currentMenu = menu;
     menu.on("menu-will-show", () => {
-      if (menu === currentMenu) menuOpen = true;
+      if (menu !== currentMenu) return;
+      menuOpen = true;
+      options.onMenuWillShow?.();
     });
     menu.on("menu-will-close", () => {
       if (menu !== currentMenu) return;
@@ -207,6 +238,12 @@ export function setupTray(options: SetupTrayOptions): TrayHandle {
     });
     tray.setContextMenu(menu);
   };
+
+  // A Windows tray icon opens its menu on a right click; a left click opens
+  // the window, as it does for other apps there.
+  if (process.platform !== "darwin") {
+    tray.on("click", () => void showMainWindow().catch(report("open Rome")));
+  }
 
   rebuild();
   const offLocale = options.locale?.onChange(rebuild);

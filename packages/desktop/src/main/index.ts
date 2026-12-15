@@ -71,8 +71,13 @@ import { canReadOtherApps } from "./point-chat/access";
 import { type QuickStart, type ShortcutState, setupQuickStart } from "./quick-start";
 import { quickStartHelperPath, quickStartLogoPath } from "./quick-start/helper-path";
 import { refusedLaunchSwitches } from "./launch-switches";
+import { unreadDot } from "./taskbar-badge";
+import { trayMessages } from "./tray-i18n";
 
 const log = createLogger("main");
+
+/** electron-builder.yml's appId. */
+const WINDOWS_APP_USER_MODEL_ID = "com.rome.desktop";
 
 let mainWindow: BrowserWindow | null = null;
 // Chosen in bootstrap, once the settings database says which Rome this launch
@@ -608,7 +613,26 @@ async function bootstrap() {
           ? null
           : { accelerator, start: () => quickStart?.togglePick() };
       },
+      // A Mac's app menu holds these; elsewhere the window shows no menu bar.
+      ...(process.platform === "darwin"
+        ? {}
+        : {
+            appItems: () => [
+              { label: trayMessages[locale.resolve()].settings, click: openSettings },
+              ...romeMenu.items(),
+            ],
+            onMenuWillShow: () => void romeMenu.refresh(),
+            // The taskbar button carries a dot while anything is unread.
+            showCount: (count: string | null) => {
+              if (!mainWindow || mainWindow.isDestroyed()) return;
+              mainWindow.setOverlayIcon(
+                count ? unreadDot() : null,
+                count ? trayMessages[locale.resolve()].unread(count) : "",
+              );
+            },
+          }),
     }).refresh;
+    romeMenu.onChange(refreshTray);
     setupUpdater();
     // The Rome keeps running in Rome Cloud; quitting only disconnects this
     // computer.
@@ -656,6 +680,11 @@ if (refusedSwitches.length > 0) {
 
 registerProtocolClient();
 
+// Windows files notifications and taskbar buttons under this id. The
+// installer gives the Start menu shortcut the same one (electron-builder.yml
+// appId), so notifications carry Rome's name and icon.
+if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
@@ -679,12 +708,10 @@ if (!gotTheLock) {
     updateManager.stop();
   });
 
-  app.on("window-all-closed", () => {
-    // macOS keeps the app alive in the tray.
-    if (process.platform !== "darwin") {
-      app.quit();
-    }
-  });
+  // The app lives in the tray on every platform: closing a window only hides
+  // it, and the tray's Quit is the way out. Without a listener, Electron would
+  // quit once the last window closes.
+  app.on("window-all-closed", () => {});
 
   app.on("activate", () => {
     // After hide-to-tray the window still exists (just hidden), so the

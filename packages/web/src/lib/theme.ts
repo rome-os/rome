@@ -171,3 +171,51 @@ export function injectThemeCss(themes: ThemeDefinition[] = getThemeDefinitions()
   }
   style.textContent = buildThemeCss(themes);
 }
+
+/** The `#rrggbb` of a CSS hex or `oklch(L C H)` literal, or null for any other form. */
+export function cssColorToHex(color: string): string | null {
+  const literal = color.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(literal)) return literal;
+  const oklch = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*\)$/.exec(literal);
+  if (!oklch) return null;
+  const lightness = Number(oklch[1]) / (oklch[2] ? 100 : 1);
+  const chroma = Number(oklch[3]);
+  const hue = (Number(oklch[4]) * Math.PI) / 180;
+  const a = chroma * Math.cos(hue);
+  const b = chroma * Math.sin(hue);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return `#${linear
+    .map((channel) => {
+      const value = Math.min(1, Math.max(0, channel));
+      const encoded = value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+      return Math.round(encoded * 255)
+        .toString(16)
+        .padStart(2, "0");
+    })
+    .join("")}`;
+}
+
+/** A theme's page background in one mode, as `#rrggbb`, or null when it is not a literal this reads. */
+export function themeBackground(theme: ThemeDefinition, mode: ResolvedTheme): string | null {
+  const declared = theme[mode].background;
+  if (!declared) return null;
+  const reference = /^var\(--([a-z0-9-]+)\)$/.exec(declared);
+  const literal = reference?.[1] ? theme.palette[reference[1]] : declared;
+  return literal ? cssColorToHex(literal) : null;
+}
+
+/**
+ * Keeps `<meta name="theme-color">` at the page's background. A browser tints
+ * its own bars with it, and the Windows app colors its window buttons by it.
+ */
+export function applyThemeColor(color: string | null): void {
+  if (!color || typeof document === "undefined") return;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+}

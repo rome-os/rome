@@ -9,6 +9,7 @@ import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useDesktopAppUpdate } from "@/hooks/use-desktop-app-update";
 import { useSystemUpgrade } from "@/hooks/use-system-upgrade";
 import { useUpgradeAvailable } from "@/hooks/use-upgrade-available";
+import { desktopPlatformContext } from "@/lib/electron-shell";
 
 type RowState =
   | { kind: "available"; version: string }
@@ -113,7 +114,10 @@ export function UpgradeIndicator({
       {appUpdate ? (
         <RomeConfirmDialog
           open={appOpen}
-          title={t("upgradeIndicator.appConfirmTitle", { version: appUpdate.version })}
+          title={t("upgradeIndicator.appConfirmTitle", {
+            version: appUpdate.version,
+            context: desktopPlatformContext(),
+          })}
           confirmLabel={t("upgradeIndicator.appConfirm")}
           confirmDisabled={installing}
           onCancel={() => setAppOpen(false)}
@@ -157,7 +161,7 @@ function UpgradeRow({
   // the accessible name carry the whole sentence.
   const text =
     state.kind === "appAvailable"
-      ? t("upgradeIndicator.appAvailable", { version })
+      ? t("upgradeIndicator.appAvailable", { version, context: desktopPlatformContext() })
       : state.kind === "available"
         ? t("upgradeIndicator.available", { version })
         : state.kind === "updating"
@@ -167,7 +171,7 @@ function UpgradeRow({
             : t("upgradeIndicator.updated");
   const sentence =
     state.kind === "appAvailable"
-      ? t("upgradeIndicator.appAvailableFull", { version })
+      ? t("upgradeIndicator.appAvailableFull", { version, context: desktopPlatformContext() })
       : state.kind === "available"
         ? t("upgradeIndicator.availableFull", { name, version })
         : state.kind === "updating"

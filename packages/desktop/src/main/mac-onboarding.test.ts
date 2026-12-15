@@ -65,16 +65,26 @@ it("shows This Mac once after an upgrade from a build that recorded the old step
   expect(onboarding.status(ready)).toHaveProperty("macSetup", true);
 });
 
-it("does not show This Mac on other platforms or after it is finished", () => {
-  for (const platform of ["linux", "win32"] as const) {
-    const { onboarding, settings } = setup(platform);
+it("does not show the step on Linux or after it is finished", () => {
+  const linux = setup("linux");
+  expect(linux.onboarding.status(ready)).toBe(ready);
+  linux.onboarding.signedOut();
+  expect(linux.settings.read).not.toHaveBeenCalled();
+  for (const platform of ["darwin", "win32"] as const) {
+    const { onboarding } = setup(platform, "done");
     expect(onboarding.status(ready)).toBe(ready);
-    onboarding.signedOut();
-    expect(settings.read).not.toHaveBeenCalled();
+    expect(onboarding.isDue()).toBe(false);
   }
-  const { onboarding } = setup("darwin", "done");
-  expect(onboarding.status(ready)).toBe(ready);
+});
+
+it("shows This PC on Windows until it is finished, and again after a sign-out", () => {
+  const { onboarding, settings } = setup("win32");
+  expect(onboarding.status(ready)).toHaveProperty("macSetup", true);
+  expect(onboarding.complete(url, "open")).toBe(url);
   expect(onboarding.isDue()).toBe(false);
+  onboarding.signedOut();
+  expect(settings.read(macSetupKey)).toBeNull();
+  expect(onboarding.isDue()).toBe(true);
 });
 
 it("shows This Mac again after a Rome Cloud sign-out", () => {
