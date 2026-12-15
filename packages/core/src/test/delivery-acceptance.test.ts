@@ -52,7 +52,7 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-describe("a delivery settles once Chats has the message on record", () => {
+describe("the mailbox is answered taken once Chats has the messages on record", () => {
   let testDb: TestDb;
   beforeEach(() => {
     testDb = createTestDb();
@@ -180,7 +180,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     };
   }
 
-  it("resolves only after the message is recorded, and again for a redelivery already on record", async () => {
+  it("answers taken only after the message is recorded, and again for a resend already on record", async () => {
     const { take, recorded } = await connect();
     let settled = false;
     const delivery = take(said("m1", "hello")).then(() => {
@@ -194,7 +194,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(recorded).toEqual(["hello"]);
   });
 
-  it("settles a delivery without waiting for its unknown sender to be told, once on record", async () => {
+  it("answers taken without waiting for an unknown sender to be told, once on record", async () => {
     const told: string[] = [];
     const held = gate();
     const { take, recorded } = await connect({
@@ -217,13 +217,13 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(recorded).toEqual(["hello", "beep", "posted"]);
   });
 
-  it("resolves at once for a message with nothing to answer, which Chats never records", async () => {
+  it("answers taken at once for a message with nothing to answer, which Chats never records", async () => {
     const { take, recorded } = await connect();
     await expect(take(said("empty", " "))).resolves.toBe("taken");
     expect(recorded).toEqual([]);
   });
 
-  it("settles the next message in a place, and in another, while a listener still hears the one before", async () => {
+  it("answers taken for the next message in a place, and in another, while a listener still hears the one before", async () => {
     const { take, events, recorded } = await connect();
     const held = gate();
     events.subscribe(async () => held.opened);
@@ -234,7 +234,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     held.open();
   });
 
-  it("settles a place's next message however many raises wait there", async () => {
+  it("answers taken for a place's next message however many raises wait there", async () => {
     const { take, events, recorded } = await connect();
     const held = gate();
     events.subscribe(async () => held.opened);
@@ -245,7 +245,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     held.open();
   });
 
-  it("rejects a message not recorded in time, and its delivery again is recorded once", async () => {
+  it("answers not yet for a message not recorded in time, and its resend is recorded once", async () => {
     const handingOver = gate();
     const { take, recorded } = await connect({
       acceptTimeoutMs: 50,
@@ -260,7 +260,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(recorded).toEqual(["first"]);
   });
 
-  it("rejects what is still waiting when recording stops", async () => {
+  it("answers not yet for what is still waiting when recording stops", async () => {
     const handingOver = gate();
     const { take, stop } = await connect({ handOver: handingOver.opened });
     const waiting = take(said("m1", "first"));
@@ -270,7 +270,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     handingOver.open();
   });
 
-  it("rejects a message that arrives while nobody records, as during a hook swap", async () => {
+  it("answers not yet for a message that arrives while nobody records, as during a hook swap", async () => {
     const { take, recorded, stop, listen, logged } = await connect();
     stop();
     await expect(take(said("m1", "while away"))).resolves.toBe("not_yet");
