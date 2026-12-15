@@ -16,12 +16,13 @@ import { fetchJson } from "@/lib/fetch-json";
  * refresh this feed periodically. */
 export const CONNECTIONS_REFRESH_INTERVAL_MS = 30_000;
 
-/** How soon the feed is read again while a working GitHub App connection's
- *  installations are unknown, as right after connecting: soon enough that the
- *  card goes on to GitHub's install page about as soon as the count arrives. */
+/** How soon the feed is read again while core is still checking an account
+ *  with its platform (`checking`), as right after Rome's GitHub App connects:
+ *  soon enough that the card goes on to GitHub's install page about as soon as
+ *  GitHub answers. */
 export const INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS = 500;
-/** How long the sooner reads last. A count still unknown by then, as while
- *  GitHub is down, goes back to the usual 30 seconds. */
+/** How long the sooner reads last. An account still being checked by then, as
+ *  while GitHub is down, goes back to the usual 30 seconds. */
 export const INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS = 30_000;
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -132,6 +133,8 @@ export interface ApiConnection extends ConnectionAccountFields {
    *  it. Null for a placeholder, and for a connection a disconnect kept with
    *  no access. */
   status: ApiConnectionStatus | null;
+  /** Only while core is still asking the platform how the connection stands. */
+  checking?: true;
 }
 
 /** One setting on the platform that stops some or all of what a connection
@@ -155,29 +158,24 @@ export type ApiConnectionStatus =
   | { state: "broken"; reason: BrokenReason };
 
 /**
- * Returns how long until the connections are read again: sooner while a
- * working GitHub App connection's installations are unknown, so its card does
- * not stay green for half a minute before it learns the app reaches no
- * repository. The sooner reads stop 30 seconds into an unknown count, and
- * start again only after GitHub has answered.
+ * Returns how long until the connections are read again: sooner while core
+ * says it is still checking an account with its platform, as right after
+ * Rome's GitHub App connects, so the card does not stay green for half a
+ * minute before it learns the app reaches no repository. The sooner reads
+ * stop 30 seconds into a check, and start again only after the check ends.
  */
 export function connectionsRefreshInterval(
   now: () => number = Date.now,
-): (connections: readonly ApiConnection[] | undefined) => number {
-  let unknownSince: number | null = null;
-  return (connections) => {
-    const installationsUnknown = connections?.some(
-      (connection) =>
-        connection.connectionKind === "github_app" &&
-        connection.state === "working" &&
-        connection.install?.installations === null,
-    );
-    if (!installationsUnknown) {
-      if (connections) unknownSince = null;
+): (kinds: readonly KindEntry[] | undefined) => number {
+  let checkingSince: number | null = null;
+  return (kinds) => {
+    const checking = kinds?.some((kind) => kind.accounts.some((account) => account.checking));
+    if (!checking) {
+      if (kinds) checkingSince = null;
       return CONNECTIONS_REFRESH_INTERVAL_MS;
     }
-    unknownSince ??= now();
-    return now() - unknownSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
+    checkingSince ??= now();
+    return now() - checkingSince < INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS
       ? INSTALLATIONS_UNKNOWN_REFRESH_INTERVAL_MS
       : CONNECTIONS_REFRESH_INTERVAL_MS;
   };

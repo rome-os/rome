@@ -45,6 +45,21 @@ final class ServiceConnectionsStore {
     @ObservationIgnored private var setups: [String: String] = [:]
     /// Waits between a setup's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// The clock the sooner reads are timed by; tests move it.
+    @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
+    /// When the instance began answering that it is still checking an
+    /// account; nil while it checks none.
+    @ObservationIgnored private var checkingSince: ContinuousClock.Instant?
+
+    /// How often the list is read while it shows.
+    static let refreshInterval: Duration = .seconds(30)
+    /// How often while the instance is still checking an account with its
+    /// platform, as right after Rome's GitHub App connects, so the page
+    /// shows the answer about as soon as the platform gives it.
+    static let checkingInterval: Duration = .milliseconds(500)
+    /// How long the sooner reads last: a check that has not ended by then,
+    /// as while the platform is down, goes back to every 30 seconds.
+    static let checkingWindow: Duration = .seconds(30)
 
     init(backend: RomeBackend, browser: ConnectBrowser? = nil) {
         self.backend = backend
@@ -71,6 +86,29 @@ final class ServiceConnectionsStore {
         }
     }
 
+    /// Reads the list now, and again while the page that calls it shows:
+    /// it ends when that page's task is cancelled.
+    func keepFresh() async {
+        while !Task.isCancelled {
+            await load()
+            await sleep(nextRead())
+        }
+    }
+
+    /// How long until the list is read again: sooner while the instance is
+    /// still checking an account, for `checkingWindow` at most, and again
+    /// only after that check ends.
+    func nextRead() -> Duration {
+        let checking = (kinds ?? []).contains { $0.accounts.contains(where: \.checking) }
+        guard checking else {
+            if kinds != nil { checkingSince = nil }
+            return Self.refreshInterval
+        }
+        let since = checkingSince ?? now()
+        checkingSince = since
+        return now() - since < Self.checkingWindow ? Self.checkingInterval : Self.refreshInterval
+    }
+
     /// The kind a page shows, one of the list's or another way to one of
     /// them.
     func kind(_ id: String) -> ConnectionKind? {
@@ -88,19 +126,27 @@ final class ServiceConnectionsStore {
         (kinds ?? []).filter { $0.status == .working }
     }
 
-    /// Rome's own kinds with no account yet, by name.
+    /// Rome's own kinds with no account yet, in the instance's order.
     var available: [ConnectionKind] {
         notConnected.filter { $0.origin == .rome }
     }
 
-    /// Composio's services with no account yet, by name: listed behind More
-    /// services, apart from Rome's own.
+    /// Composio's services with no account yet, in the instance's order:
+    /// listed behind More services, apart from Rome's own.
     var moreServices: [ConnectionKind] {
         notConnected.filter { $0.origin == .composio }
     }
 
+    /// Whether Rome can connect a service through Composio now. While it
+    /// cannot, as before the guardian signs in to Composio on the web, the
+    /// instance answers every service there with why not, and none with a
+    /// setup to start.
+    var composioReady: Bool {
+        !moreServices.allSatisfy { if case .unavailable = $0.connect { true } else { false } }
+    }
+
     private var notConnected: [ConnectionKind] {
-        (kinds ?? []).filter(\.accounts.isEmpty).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        (kinds ?? []).filter(\.accounts.isEmpty)
     }
 
     /// Starts the setup `action` names and follows it until the account
@@ -292,7 +338,14 @@ struct ServiceAccountsSection: View {
                 let rows = store.needAttention + store.connected + store.available + (showsMore ? more : [])
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, kind in
                     if showsMore, kind.id == more.first?.id {
-                        Text("These connect through your Composio account.")
+                        // Two literals, so each one is looked up in the catalog.
+                        Group {
+                            if store.composioReady {
+                                Text("These connect through your Composio account.")
+                            } else {
+                                Text("These connect through Composio. Set up Composio on the web first.")
+                            }
+                        }
                             .romeFont(15)
                             .foregroundStyle(Palette.sub)
                             .fixedSize(horizontal: false, vertical: true)
@@ -326,7 +379,7 @@ struct ServiceAccountsSection: View {
                     .accessibilityLabel("Loading")
             }
         }
-        .task { await store.load() }
+        .task { await store.keepFresh() }
     }
 }
 
@@ -337,6 +390,7 @@ extension ConnectionStatus {
         case .working: return String(localized: "Connected")
         case .needsSetup: return String(localized: "Needs setup")
         case .broken: return String(localized: "Needs reconnecting")
+        case .unknown: return String(localized: "Needs attention")
         }
     }
 
@@ -561,7 +615,7 @@ struct ServiceConnectionScreen: View {
         .floatingTopBar { PageHeader(title: "", inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
-        .task { if store.kinds == nil { await store.load() } }
+        .task { await store.keepFresh() }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await store.load() }
@@ -611,6 +665,7 @@ struct ServiceConnectionScreen: View {
                     case .working: if account.label == nil { Text("Connected") }
                     case .needsSetup: Text("Needs setup").foregroundStyle(Palette.warningText)
                     case .broken: Text("Needs reconnecting").foregroundStyle(Palette.destructive)
+                    case .unknown: Text("Needs attention").foregroundStyle(Palette.warningText)
                     }
                 } else if kind.accounts.isEmpty {
                     Text("Not connected")
@@ -639,6 +694,12 @@ struct ServiceConnectionScreen: View {
                 NeededSettingsGroup(settings: settings)
             case .broken:
                 action(account.reconnect, title: "Reconnect", phaseKey: phaseKey)
+            case .unknown:
+                Text("See what it needs in Settings → Connections on the web.")
+                    .romeFont(15)
+                    .foregroundStyle(Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsGroup<EmptyView>.textInset)
             default:
                 EmptyView()
             }

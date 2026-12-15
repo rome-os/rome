@@ -177,11 +177,15 @@ export interface ConnectionView
   /** How the connection stands and the step that fixes it. Null for a
    *  placeholder, and for a connection a disconnect kept with no access. */
   status: ConnectionStatus | null;
+  /** Only while Rome is still asking the platform how the connection
+   *  stands: a working GitHub App connection whose installations GitHub has
+   *  not told yet. Its status may change within seconds. */
+  checking?: true;
 }
 
 /** A connection's view before the facts read from outside Rome join it, and
  *  its status with them. */
-type ConnectionViewBase = Omit<ConnectionView, "status" | "install">;
+type ConnectionViewBase = Omit<ConnectionView, "status" | "install" | "checking">;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
  *  doesn't carry, normalized to ISO strings (no raw DB values). */
@@ -476,6 +480,9 @@ async function finishConnectionViews(
     [];
   return (await withGithubAppInstall(views, install)).map((view) => ({
     ...view,
+    ...(view.state === "working" && view.install?.installations === null
+      ? { checking: true as const }
+      : {}),
     status: connectionStatus({
       grant: view.state,
       accountUnknown: view.accountUnknown === true,

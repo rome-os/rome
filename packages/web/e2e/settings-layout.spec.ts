@@ -68,7 +68,7 @@ for (const width of [390, 1440]) {
     // The cold load, as above; the detail also waits for the connections,
     // which took 7 s in all on a shared runner.
     await expect(
-      dialog.getByRole("heading", { name: "GitHub (by repository)", exact: true }),
+      dialog.getByRole("heading", { name: "GitHub", exact: true }),
     ).toBeVisible({
       timeout: 30_000,
     });
