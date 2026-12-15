@@ -542,6 +542,14 @@ describe("discord Talker fault mapping", () => {
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
+  it("maps a Discord error that refuses no credential to Disconnected", async () => {
+    const h = buildTalker(discordError(DiscordjsErrorCodes.ClientNotReady));
+    h.start();
+    await flush();
+    expect(h.faults[0]).toBeInstanceOf(Disconnected);
+    expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
+  });
+
   it("routes a live 'credential' gateway fault to CredentialRejected{ grant: 'bot' }", async () => {
     const h = buildTalker();
     h.start();

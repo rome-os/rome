@@ -374,6 +374,17 @@ describe("telegram Talker fault mapping", () => {
     await expect(h.talker.send(addr, { text: "hi" })).rejects.toBeInstanceOf(CredentialRejected);
     await expect(h.talker.send(addr, { text: "hi" })).rejects.toMatchObject({ grant: "bot" });
   });
+
+  it("passes a rate limit on send() on as it is, not as a refused credential", async () => {
+    const factory = new FaultBotFactory(/* skipInit */ true);
+    factory.sendMessage = () => ({ ok: false, error_code: 429, description: "Too Many Requests" });
+    const h = buildTalker(factory);
+    h.start();
+
+    const sent = h.talker.send("999" as ChatId, { text: "hi" });
+    await expect(sent).rejects.toMatchObject({ error_code: 429 });
+    await expect(sent).rejects.not.toBeInstanceOf(CredentialRejected);
+  });
 });
 
 describe("telegram send-401 drives renew-once-then-degrade", () => {
