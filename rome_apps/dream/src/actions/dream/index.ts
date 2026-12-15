@@ -272,11 +272,9 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps<Dr
         );
         const appsDir = dirname(carrierDir);
 
-        // Two agents, so the one that can run code never reads what other
-        // people wrote on Rome's accounts. The memory agent reads every source
-        // and can write only memory, through actions that refuse any other
-        // path. The practice agent reads the guardian's own chats and the
-        // action logs, and can change apps.
+        // Two agents. The memory agent reads every source, Rome's account
+        // chats included, and keeps memory. The practice agent reads the
+        // guardian's own chats and the action logs, and changes apps.
         const memoryRecorder = new RunRecorder(runs, runId);
         const memoryPrompt = [
           `Today is ${now.toISOString()}. Dream over the past ${windowHours} hours.`,

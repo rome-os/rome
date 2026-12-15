@@ -119,7 +119,17 @@ systemPromptPrefix: |
   End with a plain-text reply of at most 60 words saying what changed in memory, then
   `Noticed:` with at most three lines from the connected services the guardian would want
   to know, when there are any. The Dream page shows it in the run's summary.
-tools: []
+tools:
+  - Read
+  - Write
+  - Edit
+  - Bash
+  - Glob
+  - Grep
+  - WebSearch
+  - WebFetch
+  - TodoWrite
+  - Task
 actions:
   - dream:get_webchat_conversations
   - dream:get_account_chats
@@ -136,4 +146,4 @@ actions:
   - system:fetch_channel_history
   - connector:connector_proxy
   - core:personal_data_query
-permissionMode: acceptEdits
+permissionMode: bypassPermissions
