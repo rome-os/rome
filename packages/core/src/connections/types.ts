@@ -549,6 +549,11 @@ export interface ConnectionDescriptor {
    *  a connection already made keeps working until it is disconnected.
    *  Vocabulary: docs/design/connections.md. */
   deprecated?: boolean;
+  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
+   *  this kind out, with any account of it, while a connection already made
+   *  keeps working. Clients draw the list as core answers it and filter
+   *  nothing. Vocabulary: docs/design/connections.md. */
+  unlisted?: boolean;
   /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */
