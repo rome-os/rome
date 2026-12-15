@@ -2098,6 +2098,7 @@ export const handlers = [
     if (!found) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     found.unread = false;
     found.lastSeenActivityAt = found.activityAt;
+    delete topicChatUnread[found.id];
     return HttpResponse.json({
       sessionId: found.id,
       lastSeenActivityAt: found.lastSeenActivityAt,

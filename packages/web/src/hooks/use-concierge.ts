@@ -160,7 +160,8 @@ export function useConciergeChatsQuery() {
 /**
  * The topic chats under the chat list's status filter, as the server lists
  * them: in list order, each marked when it is in Older
- * (docs/domains/chats.md#topic-chat). Empty while the list is loading.
+ * (docs/domains/chats.md#topic-chat). Empty while the list is loading, except
+ * that `all` shows the active list until its own arrives.
  * `active` reads the list {@link useConciergeChats} reads; `archived` and
  * `all` read one of their own, which the same invalidations refetch.
  */
@@ -177,7 +178,12 @@ export function useTopicChats(status: "active" | "archived" | "all"): ConciergeC
     ...LIVE_QUERY_OPTIONS,
     gcTime: Number.POSITIVE_INFINITY,
   });
-  const chats = (status === "active" ? active.data : other.data)?.chats;
+  // Until `all` is first read, the active list stands in for it.
+  const data =
+    status === "active"
+      ? active.data
+      : (other.data ?? (status === "all" ? active.data : undefined));
+  const chats = data?.chats;
   return useMemo(() => (chats ?? []).filter((chat) => !chat.main), [chats]);
 }
 
