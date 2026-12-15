@@ -125,7 +125,7 @@ export function DisplaySection() {
                 <div className="relative isolate h-40 w-56 overflow-hidden rounded-12 border border-border bg-background">
                   <div className="space-y-2 p-3 text-ui">
                     <p>Morning briefing</p>
-                    <p className="text-primary">Three tasks need a review.</p>
+                    <p className="text-primary-text">Three tasks need a review.</p>
                     <p>The build passed its checks.</p>
                     <p className="text-muted-foreground">The next update arrives at noon.</p>
                     <p>Everything else is up to date.</p>

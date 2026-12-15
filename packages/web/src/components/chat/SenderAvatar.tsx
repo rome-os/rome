@@ -56,7 +56,7 @@ export function SenderAvatar({ sender }: { sender: ChatMessageSender }) {
   return (
     <Avatar title={sender.name ?? undefined}>
       {sender.avatarUrl ? <AvatarImage src={sender.avatarUrl} alt={sender.name ?? ""} /> : null}
-      <AvatarFallback className="bg-primary/15 text-primary">
+      <AvatarFallback className="bg-primary/15 text-primary-text">
         {initial || <UserRound className="size-4" aria-hidden />}
       </AvatarFallback>
     </Avatar>

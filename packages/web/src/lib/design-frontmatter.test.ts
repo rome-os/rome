@@ -150,7 +150,7 @@ function emberLight(token: string): string {
 const COLOR_SEMANTICS: Record<string, readonly string[]> = {
   // "The brand. The `brand` token under Ember and Ash"
   "coral-ember": ["brand"],
-  "rust-ember": ["primary"], // "The one interactive accent in light mode"
+  "rust-ember": ["primary", "primary-text"], // "The one interactive accent in light mode"
   "burnt-ember": ["primary-hover"], // "the `primary-hover` token"
   "ember-flare": ["ring", "info"], // "The focus ring under Ember and the Ember `info` mark"
   "linen-canvas": ["background"], // "The generic dashboard ground"

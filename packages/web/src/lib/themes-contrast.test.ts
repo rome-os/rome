@@ -148,10 +148,10 @@ const PAIRINGS: Pairing[] = [
   { fg: "subtle-foreground", bg: "surface", min: AA_TEXT, why: "Stepper labels" },
 
   // The accent carrying text rather than a fill — markdown links and Button's
-  // `link` variant read `text-primary` straight onto a canvas or card.
-  { fg: "primary", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
-  { fg: "primary", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
-  { fg: "primary", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
+  // `link` variant read `text-primary-text` straight onto a canvas or card.
+  { fg: "primary-text", bg: "background", min: AA_TEXT, why: "link ink on the canvas" },
+  { fg: "primary-text", bg: "surface", min: AA_TEXT, why: "markdown links in messages" },
+  { fg: "primary-text", bg: "surface-elevated", min: AA_TEXT, why: "link ink in popovers" },
 
   // `brand` carrying text rather than a fill. `text-brand` paints the project
   // dashboard's retry action and search matches, the file pane's folder icons,
@@ -246,9 +246,9 @@ const PAIRING_IDS = [
   "surface-muted-foreground/surface-muted",
   "subtle-foreground/background",
   "subtle-foreground/surface",
-  "primary/background",
-  "primary/surface",
-  "primary/surface-elevated",
+  "primary-text/background",
+  "primary-text/surface",
+  "primary-text/surface-elevated",
   "brand/background",
   "brand/surface",
   "primary-foreground/primary",

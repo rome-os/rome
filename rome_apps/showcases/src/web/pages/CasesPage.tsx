@@ -249,7 +249,7 @@ export function CasesPage({ navigate }: { navigate: (hash: string) => void }) {
               {catalog.map((preset) => (
                 <div key={preset.id} className={cardClass}>
                   <div className="flex items-start gap-3">
-                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-primary">
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-primary-text">
                       <Cloud size={18} />
                     </span>
                     <div className="min-w-0">
@@ -366,7 +366,7 @@ export function CasesPage({ navigate }: { navigate: (hash: string) => void }) {
         >
           <div className="w-full max-w-lg rounded-12 border border-border bg-background p-5 shadow-10">
             <div className="flex items-start gap-3 border-b border-border pb-4">
-              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-primary">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-8 bg-surface-muted text-primary-text">
                 <FileUp size={18} />
               </span>
               <div>

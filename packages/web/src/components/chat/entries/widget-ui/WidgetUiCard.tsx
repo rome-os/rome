@@ -455,7 +455,7 @@ export function WidgetUiCard({
           href={blockedLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-aux text-primary underline underline-offset-2"
+          className="text-aux text-primary-text underline underline-offset-2"
           onClick={() => setBlockedLink(null)}
         >
           {t("appComponent.widgetOpenLink")}

@@ -256,11 +256,11 @@ function GhostTile({ icon, label, onClick }: GhostTileProps) {
     >
       <span
         aria-hidden
-        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-16 border border-dashed border-border-strong text-primary sm:h-16 sm:w-16"
+        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-16 border border-dashed border-border-strong text-primary-text sm:h-16 sm:w-16"
       >
         {icon}
       </span>
-      <span className={cn(TILE_NAME_CLASS, "font-medium text-primary")}>{label}</span>
+      <span className={cn(TILE_NAME_CLASS, "font-medium text-primary-text")}>{label}</span>
     </button>
   );
 }
@@ -279,7 +279,7 @@ function SectionHeader({ title, count }: SectionHeaderProps) {
     <div className="flex items-center gap-2">
       <SectionTitle>{title}</SectionTitle>
       {count !== null && count > 0 ? (
-        <span className="rounded-full bg-primary/10 px-2 py-1 text-badge text-primary">
+        <span className="rounded-full bg-primary/10 px-2 py-1 text-badge text-primary-text">
           {count}
         </span>
       ) : null}
