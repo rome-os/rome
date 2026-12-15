@@ -11,7 +11,9 @@ import WebKit
     /// app shows within `wait` after the page's own load. The waits are long
     /// because the whole suite shares the main actor in CI, which delays
     /// both the load and the message; a page that shows ends the wait early.
-    private func shown(_ html: String, wait: Duration = .seconds(30)) async -> Bool {
+    /// `afterLoad` runs in the page once it has loaded, as the dashboard
+    /// mounts the app after its own load.
+    private func shown(_ html: String, afterLoad: String? = nil, wait: Duration = .seconds(30)) async -> Bool {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         var told = false
@@ -25,6 +27,7 @@ import WebKit
         while !loaded.finished && ContinuousClock.now < start + .seconds(60) {
             try? await Task.sleep(for: .milliseconds(20))
         }
+        if let afterLoad { _ = try? await view.evaluateJavaScript(afterLoad) }
         let deadline = ContinuousClock.now + wait
         while !told && ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
@@ -33,27 +36,28 @@ import WebKit
         return loaded.finished && told
     }
 
-    /// A page as the dashboard draws an app's: `main`, the host, its shadow
-    /// root, and the app's first element added after `delay` ms, or never.
-    private func appPage(mountAfter delay: Int?) -> String {
-        let mount = delay.map { "setTimeout(() => root.append(document.createElement('div')), \($0));" } ?? ""
-        return """
-        <html><body><div id="root"><main><div data-app-id="notes"></div></main></div>
-        <script>
-          const root = document.createElement('div');
-          root.id = 'root';
-          document.querySelector('[data-app-id]').attachShadow({ mode: 'open' }).append(root);
-          \(mount)
-        </script></body></html>
-        """
-    }
+    /// A page as the dashboard draws an app's: `main`, the host and its
+    /// shadow root, with the app's mount still empty.
+    private let appPage = """
+    <html><body><div id="root"><main><div data-app-id="notes"></div></main></div>
+    <script>
+      const mount = document.createElement('div');
+      mount.id = 'root';
+      document.querySelector('[data-app-id]').attachShadow({ mode: 'open' }).append(mount);
+    </script></body></html>
+    """
+
+    /// The app mounts: its first element in the mount.
+    private let mountApp = """
+    document.querySelector('[data-app-id]').shadowRoot.getElementById('root').append(document.createElement('div'));
+    """
 
     @Test func theAppShowsOnceItHasMounted() async {
-        #expect(await shown(appPage(mountAfter: 300)))
+        #expect(await shown(appPage, afterLoad: mountApp))
     }
 
     @Test func aPageThatOnlyHoldsTheAppsPlaceIsNotShownYet() async {
-        #expect(await !shown(appPage(mountAfter: nil), wait: .seconds(1)))
+        #expect(await !shown(appPage, wait: .seconds(1)))
     }
 
     @Test func aPageInTheAppsPlaceShowsAtOnce() async {

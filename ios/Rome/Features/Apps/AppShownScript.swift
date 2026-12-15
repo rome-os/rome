@@ -15,26 +15,42 @@ enum AppShownScript {
     /// Shown once the app has mounted (its shadow root holds its first
     /// element), or once the page shows something else in its place, such as
     /// an error or an access panel: the page's `main` without an app in it.
+    /// Changes to the page and to the app's shadow root are watched as they
+    /// happen; a slow poll catches a shadow root attached without a change
+    /// to the page. Both stop once the app shows, or a while past the bar's
+    /// own wait, which counts from the load.
     static let source = """
     (() => {
-      const shown = () => {
+      let done = false;
+      const watched = new WeakSet();
+      const check = () => {
+        if (done) return;
         const app = document.querySelector("[data-app-id]");
         if (app) {
-          const mount = app.shadowRoot && app.shadowRoot.getElementById("root");
-          return !!(mount && mount.firstElementChild);
+          const root = app.shadowRoot;
+          if (root && !watched.has(root)) {
+            watched.add(root);
+            observer.observe(root, { childList: true, subtree: true });
+          }
+          const mount = root && root.getElementById("root");
+          if (!mount || !mount.firstElementChild) return;
+        } else if (!document.querySelector("main")) {
+          return;
         }
-        return !!document.querySelector("main");
-      };
-      const tell = () => {
+        stop();
         try { window.webkit.messageHandlers.\(Self.handler).postMessage(true); } catch (e) {}
       };
-      if (shown()) { tell(); return; }
-      // Watched a while past the bar's own wait, which counts from the load.
-      const until = Date.now() + \(Int(Self.longestWait.components.seconds) * 2000);
-      const timer = setInterval(() => {
-        if (shown()) { clearInterval(timer); tell(); }
-        else if (Date.now() > until) clearInterval(timer);
-      }, 50);
+      const observer = new MutationObserver(check);
+      const timer = setInterval(check, 100);
+      const limit = setTimeout(() => stop(), \(Int(Self.longestWait.components.seconds) * 2000));
+      const stop = () => {
+        done = true;
+        observer.disconnect();
+        clearInterval(timer);
+        clearTimeout(limit);
+      };
+      observer.observe(document, { childList: true, subtree: true });
+      check();
     })();
     """
 
