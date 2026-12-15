@@ -10,6 +10,7 @@ import { SlackReadGate } from "./read-gate.js";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import type { Message } from "../../message.js";
 import { RecordingStopped } from "../../types.js";
+import { drainable } from "../../test-fixtures.js";
 
 /**
  * Rome's side of a delivery, as Chats takes it: a message is on record once
@@ -147,18 +148,19 @@ function adapter(
 ) {
   const chats = options.chats ?? fakeChats();
   const faults: string[] = [];
-  const a = new SlackAppAdapter({
-    channel: "slack_app",
-    teamId: TEAM,
-    botUserId: BOT,
-    depositKey: DEPOSIT_KEY,
-    api,
-    bound: options.bound ?? (async () => true),
-    deliveryAttempts: 4,
-    onFault: ({ kind }) => faults.push(kind),
-    ...(options.readGate ? { readGate: options.readGate } : {}),
-    ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
-  });
+  const a = drainable(
+    new SlackAppAdapter({
+      channel: "slack_app",
+      teamId: TEAM,
+      botUserId: BOT,
+      depositKey: DEPOSIT_KEY,
+      api,
+      bound: options.bound ?? (async () => true),
+      onFault: ({ kind }) => faults.push(kind),
+      ...(options.readGate ? { readGate: options.readGate } : {}),
+      ...(options.accountLinked ? { accountLinked: options.accountLinked } : {}),
+    }),
+  );
   a.onInbound(chats.accept);
   // The instance's drain hands frames to the connection while it runs.
   const start = a.start.bind(a);
@@ -237,7 +239,8 @@ describe("Slack app account links", () => {
       frame(link({ account: { id: "not an id" } })),
       frame(link(), "another-key"),
     );
-    expect(mailbox.statuses).toEqual([400, 400, 400, 401]);
+    // Another workspace's link is left to the connection that holds it.
+    expect(mailbox.statuses).toEqual([401, 400, 400, 401]);
     expect(linked).not.toHaveBeenCalled();
   });
 
@@ -630,9 +633,7 @@ describe("Slack app acknowledging its mailbox", () => {
     await mailbox.deposit(frame(dmEvent(1)));
     expect(mailbox.statuses).toEqual([500]);
     expect(delivered).toHaveLength(0);
-    // The drain stops retrying a frame after a few tries, so the connection is
-    // reported down and starts again with a fresh drain.
-    expect(faults).toEqual(["transport"]);
+    expect(faults).toEqual([]);
 
     // The mailbox kept the frame and delivers it again.
     chats.refusing = false;
@@ -653,41 +654,12 @@ describe("Slack app acknowledging its mailbox", () => {
     await a.start();
 
     await mailbox.deposit(frame(dmEvent(1)));
-    expect(mailbox.statuses).toEqual([500]);
+    expect(mailbox.statuses).toEqual([503]);
     expect(faults).toEqual([]);
 
     swapping = false;
     await mailbox.deposit();
-    expect(mailbox.statuses).toEqual([500, 200]);
-    expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
-  });
-
-  it("reports the connection down when recording stays stopped past the drain's retries", async () => {
-    const mailbox = fakeMailbox();
-    const chats = fakeChats();
-    const { adapter: a, delivered, faults } = adapter(mailbox, fakeApi(), { chats });
-    let swapping = true;
-    a.onInbound(async (message) => {
-      if (swapping) throw new RecordingStopped();
-      await chats.accept(message);
-    });
-    await a.start();
-
-    await mailbox.deposit(frame(dmEvent(1)));
-    await mailbox.deposit();
-    await mailbox.deposit();
-    expect(faults).toEqual([]);
-    // The drain's fourth and last delivery before it would hold the frame.
-    await mailbox.deposit();
-    expect(mailbox.statuses).toEqual([500, 500, 500, 500]);
-    expect(faults).toEqual(["transport"]);
-
-    // The runtime starts the connection again, with a fresh drain.
-    await a.stop();
-    swapping = false;
-    await a.start();
-    await mailbox.settle();
-    expect(mailbox.statuses).toEqual([500, 500, 500, 500, 200]);
+    expect(mailbox.statuses).toEqual([503, 200]);
     expect(delivered.map((m) => m.text)).toEqual(["message 1"]);
   });
 
@@ -750,7 +722,8 @@ describe("Slack app frames the Worker did not deposit for this Rome (R7)", () =>
       await mailbox.deposit(frame({ ...dmEvent(100 + i), team_id: "T_B" }));
     }
     expect(delivered).toHaveLength(0);
-    expect(mailbox.statuses).toEqual(Array(10).fill([401, 400]).flat());
+    // Neither is this connection's, so the next connection is asked.
+    expect(mailbox.statuses).toEqual(Array(20).fill(401));
   });
 
   it("drops a frame with no signature", async () => {
@@ -1600,17 +1573,18 @@ describe("Slack app in the channels it is a member of", () => {
       })),
     });
     const pace = () => new SlackReadGate({ intervalMs: 60_000, maxWaitMs: 0 });
-    const a = new SlackAppAdapter({
-      channel: "slack_app",
-      teamId: TEAM,
-      botUserId: BOT,
-      depositKey: DEPOSIT_KEY,
-      api,
-      bound: async () => true,
-      deliveryAttempts: 4,
-      readGate: pace(),
-      repliesGate: pace(),
-    });
+    const a = drainable(
+      new SlackAppAdapter({
+        channel: "slack_app",
+        teamId: TEAM,
+        botUserId: BOT,
+        depositKey: DEPOSIT_KEY,
+        api,
+        bound: async () => true,
+        readGate: pace(),
+        repliesGate: pace(),
+      }),
+    );
     await a.start();
 
     const history = await a.readHistory("C_NEWS" as never, { limit: 10 });

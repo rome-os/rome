@@ -47,8 +47,6 @@ const log = createLogger("relay-drainer");
 const PING_INTERVAL_MS = 30_000;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const DELIVERY_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 60_000] as const;
-/** The most times a drain delivers one event before it drops it. */
-export const DELIVERY_ATTEMPTS = 1 + DELIVERY_RETRY_DELAYS_MS.length;
 /**
  * How long a drain keeps delivering one event, from its first attempt, before
  * it acks and drops it.
