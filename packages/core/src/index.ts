@@ -286,6 +286,12 @@ import {
 } from "./connections/gmail/watch.js";
 import { OUTLOOK_SEND_ACTION, registerOutlookActions } from "./connections/outlook/actions.js";
 import {
+  OUTLOOK_WATCHES_KEY,
+  type OutlookWatch,
+  registerOutlookWatchAction,
+  startOutlookWatchRenewal,
+} from "./connections/outlook/watch.js";
+import {
   GITHUB_APP_WATCHES_KEY,
   type GithubAppWatch,
   registerGithubAppActions,
@@ -2052,6 +2058,13 @@ async function main() {
       set: (watches) => settingsRepo.set(GMAIL_WATCHES_KEY, watches),
     },
   });
+  const outlookWatches = registerOutlookWatchAction(actionRegistry, connectionRegistry, {
+    gatewayUrl: config.microsoftGatewayUrl,
+    watches: {
+      get: async () => (await settingsRepo.get<OutlookWatch[]>(OUTLOOK_WATCHES_KEY)) ?? [],
+      set: (watches) => settingsRepo.set(OUTLOOK_WATCHES_KEY, watches),
+    },
+  });
   const githubAppWatches = registerGithubAppActions(actionRegistry, connectionRegistry, {
     gatewayUrl: config.githubGatewayUrl,
     watches: {
@@ -2970,6 +2983,7 @@ async function main() {
   const stopExpiringCredentialRenewal = startExpiringCredentialRenewal(connectionRegistry);
   const stopGithubAppWatchRenewal = startGithubAppWatchRenewal(githubAppWatches.renew);
   const stopGmailWatchRenewal = startGmailWatchRenewal(gmailWatches.renew);
+  const stopOutlookWatchRenewal = startOutlookWatchRenewal(outlookWatches.renew);
 
   try {
     await writeAppRuntimeStatus(refreshRuntimeAppStatus());
@@ -3620,6 +3634,7 @@ async function main() {
     stopExpiringCredentialRenewal();
     stopGithubAppWatchRenewal();
     stopGmailWatchRenewal();
+    stopOutlookWatchRenewal();
     try {
       await connectionRegistry.stopAll();
       shutdownLog.info("connection registry stopped");

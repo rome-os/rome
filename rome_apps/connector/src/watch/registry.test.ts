@@ -65,6 +65,16 @@ describe("the watch catalog", () => {
     ]);
   });
 
+  it("declares Outlook's new mail from Rome's own connection", async () => {
+    const outlook = (await declaredSources()).filter((s) => s.events.includes(":microsoft."));
+    expect(outlook).toEqual([
+      {
+        events: "provider:event:microsoft.outlook_new_message",
+        ensureAction: "connector_event_ensure",
+      },
+    ]);
+  });
+
   it("declares exactly the Composio events each source's kinds listen on, each by name", async () => {
     const sources = await declaredSources();
     for (const { catalog: watchable } of exact) {
