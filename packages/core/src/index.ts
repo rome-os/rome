@@ -498,7 +498,13 @@ import {
   type DeliverFn,
   type RelayDrain,
 } from "./relay/drainer.js";
-import { mailboxRequest, type Receiver, routeByUrl, statusOfAnswer } from "./relay/router.js";
+import {
+  endpointOf,
+  mailboxRequest,
+  type Receiver,
+  routeByUrl,
+  statusOfAnswer,
+} from "./relay/router.js";
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
@@ -2378,8 +2384,8 @@ async function main() {
     return { status: res.status, retryAfter: res.headers.get("retry-after") };
   };
   // A request to a named URL goes to the owner the name gives
-  // (relay/router.ts). Nobody hands out named URLs yet but LINE, which keeps
-  // its routing by headers until it moves to its endpoint.
+  // (relay/router.ts). LINE keeps its routing by headers until it moves to its
+  // endpoint.
   const relayDrainer = new RelayDrainer(
     relayDrains,
     routeByUrl({
@@ -2501,6 +2507,16 @@ async function main() {
   // The Slack accounts people connect in Settings → Team.
   const teamSlackAccounts = slackAccounts(db, accountProfilesRepo);
   const slackAppCloud = romeCloudSlackApp(config.slackGatewayUrl);
+  /** The URL outside services post to this instance's relay mailbox. */
+  const relayDepositUrl = async (): Promise<string | null> => {
+    const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
+    return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
+  };
+  /** An owner's endpoint in the mailbox, which routes by URL (relay/router.ts). */
+  const endpointUrl = (owner: string) => async () => {
+    const depositUrl = await relayDepositUrl();
+    return depositUrl ? endpointOf(depositUrl, owner) : null;
+  };
   registerBuiltinConnections(connectionRegistry, {
     // Rome's own Slack app: the Slack gateway Worker holds the app and its
     // tokens, Rome Cloud signs the link that adds it, and its events arrive
@@ -2509,10 +2525,7 @@ async function main() {
       api: createSlackAppWebApi(config.slackGatewayUrl),
       cloud: slackAppCloud,
       accountLinked: (link) => teamSlackAccounts.linked(link),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(SLACK_APP_KIND),
       claimMailbox: () => mailboxClaims.claim(),
       // A setup's hold ends with the setup; frames held behind it then reach
       // its connection or are dropped.
@@ -2563,10 +2576,7 @@ async function main() {
     }),
     discordApp({
       cloud: romeCloudDiscordApp(),
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: endpointUrl(DISCORD_APP_KIND),
       nameOf: async (userId) =>
         (await createIdentity(db).personOf({ platform: "discord", accountId: userId }))?.name ??
         undefined,
@@ -2605,10 +2615,7 @@ async function main() {
       },
     }),
     line({
-      depositUrl: async () => {
-        const relay = await settingsRepo.get<Partial<RelayDrainSetting>>(RELAY_SETTING_KEY);
-        return typeof relay?.depositUrl === "string" && relay.depositUrl ? relay.depositUrl : null;
-      },
+      depositUrl: relayDepositUrl,
       claimMailbox: () => mailboxClaims.claim(),
       apiUrl: config.lineApiUrl,
     }),

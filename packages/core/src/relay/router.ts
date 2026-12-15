@@ -56,6 +56,12 @@ export function destinationOf(rawPath: string): Destination {
   return { to: "owner", owner: below[0], path: below.slice(1) };
 }
 
+/** The endpoint an owner gives an outside service: the mailbox's URL
+ *  followed by the owner's name, such as `…/h/abc/slack_app`. */
+export function endpointOf(depositUrl: string, owner: string): string {
+  return `${depositUrl.replace(/\/+$/, "")}/${owner}`;
+}
+
 /** An app's id is one plain name, or two segments for an App Store app's
  *  scoped id, `@handle/slug`. */
 function appDestination(segments: string[]): Destination {
