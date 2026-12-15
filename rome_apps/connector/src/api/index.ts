@@ -41,6 +41,11 @@ import {
   GOOGLE_SIGNATURE_HEADER,
   handleGoogleDeposit,
 } from "./google-webhook.js";
+import {
+  handleMicrosoftDeposit,
+  MICROSOFT_DEPOSIT_HEADER,
+  MICROSOFT_SIGNATURE_HEADER,
+} from "./microsoft-webhook.js";
 import { resolveRelayDepositUrl } from "./relay-webhook.js";
 import { SettingsStore } from "./settings-store.js";
 import { buildTopic } from "./topic.js";
@@ -912,6 +917,16 @@ class ComposioApiHandler implements RomeAppApiHandler {
         this.ctx,
         request.body ?? new Uint8Array(0),
         rawHeader(request.headers, GOOGLE_SIGNATURE_HEADER),
+      );
+    }
+
+    // Microsoft Graph's notifications for Rome's Outlook connection, deposited
+    // by Rome Cloud's Microsoft gateway and signed with this instance's own secret.
+    if (rawHeader(request.headers, MICROSOFT_DEPOSIT_HEADER) === "1") {
+      return await handleMicrosoftDeposit(
+        this.ctx,
+        request.body ?? new Uint8Array(0),
+        rawHeader(request.headers, MICROSOFT_SIGNATURE_HEADER),
       );
     }
 

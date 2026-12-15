@@ -1,0 +1,256 @@
+// What is new in the Outlook inbox since it was last read, stored as events.
+// Rome Cloud's Microsoft gateway deposits each of Graph's notifications here,
+// and a deposit says only that the mailbox changed. So every deposit, and
+// every check of the watch, reads the inbox's message delta from where this
+// Rome last stopped (through core's `core:outlook_read`: the token stays in
+// core) and stores each message new in the inbox as one event, once. Reading
+// from the last point is what makes a dropped or repeated notification
+// harmless: the next one reads what the lost one would have.
+// https://learn.microsoft.com/en-us/graph/delta-query-messages
+
+import { randomBytes } from "node:crypto";
+import type { RomeAppContext } from "@rome-os/app-runtime";
+import { EventsRepo } from "../../../api/events-repo.js";
+import { publishPendingEvents } from "../../../api/process-webhook.js";
+import { SettingsStore } from "../../../api/settings-store.js";
+import { buildTopic } from "../../../api/topic.js";
+
+export const MICROSOFT_PROVIDER = "microsoft";
+export const OUTLOOK_NEW_MESSAGE_TYPE = "outlook_new_message";
+export const OUTLOOK_NEW_MESSAGE_EVENT = buildTopic(MICROSOFT_PROVIDER, OUTLOOK_NEW_MESSAGE_TYPE);
+export const OUTLOOK_READ_ACTION = "core:outlook_read";
+export const OUTLOOK_WATCH_ACTION = "core:outlook_watch";
+export const INBOX_DELTA_PATH = "/v1.0/me/mailFolders/inbox/messages/delta";
+/** Pages read in one sync. The rest waits for the next notification or check. */
+export const MAX_PAGES = 50;
+/**
+ * Mail received this long before the watch began still counts as new: the
+ * subscription is made a moment before the first read, and a message that
+ * arrived between them would otherwise be missed.
+ */
+const BASELINE_SLACK_MS = 60_000;
+
+export type SyncContext = Pick<RomeAppContext, "db" | "log" | "runAction">;
+
+/**
+ * Where one mailbox's inbox was last read: the state token of Graph's delta,
+ * `delta` when a round finished and `skip` when one stopped short, or none yet.
+ * `since` keeps changes to older mail out: a delta may report a message that
+ * was only marked read.
+ */
+interface Cursor {
+  link: { kind: "delta" | "skip"; token: string } | null;
+  since: string;
+  connectionId: string;
+  emailAddress: string;
+}
+
+/** The secret the gateway signs this Rome's deposits with, made on first use. */
+export async function ensureMicrosoftWebhookSecret(ctx: Pick<SyncContext, "db">): Promise<string> {
+  const settings = new SettingsStore(ctx.db);
+  let secret = await settings.get("microsoftWebhookSecret");
+  if (!secret) {
+    secret = randomBytes(32).toString("hex");
+    await settings.set("microsoftWebhookSecret", secret);
+  }
+  return secret;
+}
+
+const mailboxKey = (mailboxId: string) => mailboxId.trim().toLowerCase();
+
+async function readCursors(ctx: Pick<SyncContext, "db">): Promise<Record<string, Cursor>> {
+  const raw = await new SettingsStore(ctx.db).get("microsoftDelta");
+  try {
+    const parsed = raw ? (JSON.parse(raw) as unknown) : {};
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, Cursor>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** One Outlook mailbox is connected at a time: an older one's cursor goes. */
+async function writeCursor(
+  ctx: Pick<SyncContext, "db">,
+  mailboxId: string,
+  cursor: Cursor,
+): Promise<void> {
+  await new SettingsStore(ctx.db).set(
+    "microsoftDelta",
+    JSON.stringify({ [mailboxKey(mailboxId)]: cursor }),
+  );
+}
+
+/**
+ * Start reading the mailbox from now, unless it is already read through this
+ * connection. Returns whether it is new. The first read then ends Graph's
+ * first delta round, which holds only mail received since now.
+ */
+export async function baseline(
+  ctx: Pick<SyncContext, "db">,
+  input: { mailboxId: string; emailAddress: string; connectionId: string },
+  now = new Date(),
+): Promise<boolean> {
+  const current = (await readCursors(ctx))[mailboxKey(input.mailboxId)];
+  if (current?.connectionId === input.connectionId) return false;
+  await writeCursor(ctx, input.mailboxId, {
+    link: null,
+    since: new Date(now.getTime() - BASELINE_SLACK_MS).toISOString(),
+    connectionId: input.connectionId,
+    emailAddress: input.emailAddress.toLowerCase(),
+  });
+  return true;
+}
+
+type Read = { status: string; data?: unknown; error?: string };
+
+/** The body Graph answered, and the connection that read it. */
+function replyOf(result: Read): { data: Record<string, unknown>; connectionId: string } | null {
+  if (result.status !== "ok") return null;
+  const reply = (result.data ?? {}) as { data?: unknown; connectionId?: unknown };
+  return {
+    data: (reply.data ?? {}) as Record<string, unknown>,
+    connectionId: typeof reply.connectionId === "string" ? reply.connectionId : "",
+  };
+}
+
+/** The state token a `@odata.nextLink` or `@odata.deltaLink` carries. */
+function tokenOf(link: unknown, name: "$skiptoken" | "$deltatoken"): string | null {
+  if (typeof link !== "string") return null;
+  try {
+    const url = new URL(link);
+    if (url.origin !== "https://graph.microsoft.com") return null;
+    return url.searchParams.get(name);
+  } catch {
+    return null;
+  }
+}
+
+/** The query of one delta call: the cursor's token, or the first round's. */
+function deltaQuery(cursor: Cursor): Record<string, string> {
+  if (cursor.link?.kind === "delta") return { $deltatoken: cursor.link.token };
+  if (cursor.link?.kind === "skip") return { $skiptoken: cursor.link.token };
+  // Only what was received since the watch began, and only messages new in
+  // the inbox: the first round would list the whole inbox otherwise.
+  return {
+    changeType: "created",
+    $select: "id,receivedDateTime",
+    $filter: `receivedDateTime ge ${cursor.since}`,
+  };
+}
+
+export type SyncOutcome =
+  | { kind: "read"; stored: number }
+  /** No cursor for this mailbox: nothing is watched here. */
+  | { kind: "not_watched" }
+  /** Outlook is not connected, or needs reconnecting: nothing can be read until it is. */
+  | { kind: "no_connection" }
+  /** Graph no longer knows where this Rome stopped; reading starts again from now. */
+  | { kind: "restarted" };
+
+/**
+ * Store the messages new in the mailbox's inbox since its cursor, move the
+ * cursor, and publish what was stored. Throws when Graph could not be read, so
+ * a deposit is delivered again.
+ */
+export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<SyncOutcome> {
+  const key = mailboxKey(mailboxId);
+  const cursor = (await readCursors(ctx))[key];
+  if (!cursor) return { kind: "not_watched" };
+  const events = new EventsRepo(ctx.db);
+  const since = Date.parse(cursor.since);
+  let link = cursor.link;
+  let stored = 0;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const result = (await ctx.runAction(OUTLOOK_READ_ACTION, {
+      path: INBOX_DELTA_PATH,
+      query: deltaQuery({ ...cursor, link }),
+    })) as Read;
+    const reply = replyOf(result);
+    if (!reply) {
+      // An expired or unknown state token: Graph wants a full round again.
+      // https://learn.microsoft.com/en-us/graph/delta-query-overview#synchronization-reset
+      if (/HTTP 410\b/.test(result.error ?? "")) return restart(ctx, key, cursor);
+      // Asking again within seconds cannot help: the guardian has to connect Outlook again.
+      if (/^outlook_(not_connected|connection_broken):/.test(result.error ?? ""))
+        return { kind: "no_connection" };
+      throw new Error(`Outlook inbox could not be read: ${result.error ?? result.status}`);
+    }
+    // Outlook was connected again since the cursor was set: another account's
+    // state token means nothing here, so reading starts again from now.
+    if (reply.connectionId && reply.connectionId !== cursor.connectionId)
+      return restart(ctx, key, cursor, "outlook was connected again; reading from now on");
+    const receivedAt = new Date();
+    for (const item of Array.isArray(reply.data.value) ? reply.data.value : []) {
+      const message = (item ?? {}) as Record<string, unknown>;
+      // Gone from the inbox, or a change to a message received before the watch.
+      if (message["@removed"] !== undefined || typeof message.id !== "string") continue;
+      const received = Date.parse(String(message.receivedDateTime ?? ""));
+      if (!Number.isFinite(received) || received < since) continue;
+      const inserted = await events.insertEventIfAbsent({
+        eventId: `microsoft:${key}:${message.id}`,
+        topic: OUTLOOK_NEW_MESSAGE_EVENT,
+        provider: MICROSOFT_PROVIDER,
+        eventType: OUTLOOK_NEW_MESSAGE_TYPE,
+        receivedAt,
+        // Ids only: the follower reads the message when it needs it.
+        payloadJson: JSON.stringify({
+          mailboxId: key,
+          emailAddress: cursor.emailAddress,
+          messageId: message.id,
+        }),
+      });
+      if (inserted) stored++;
+    }
+    const delta = tokenOf(reply.data["@odata.deltaLink"], "$deltatoken");
+    const next = tokenOf(reply.data["@odata.nextLink"], "$skiptoken");
+    if (next) {
+      link = { kind: "skip", token: next };
+      continue;
+    }
+    if (delta) link = { kind: "delta", token: delta };
+    else ctx.log.warn("outlook delta page named neither a next nor a delta link", {});
+    break;
+  }
+  if (stored > 0) await events.pruneRingBuffer();
+  // A read that ran alongside may have moved the cursor already, or a restart
+  // or a new connection replaced it: only an unchanged cursor moves on.
+  const latest = (await readCursors(ctx))[key];
+  if (
+    latest?.connectionId === cursor.connectionId &&
+    latest.since === cursor.since &&
+    JSON.stringify(latest.link) === JSON.stringify(cursor.link)
+  )
+    await writeCursor(ctx, key, { ...latest, link });
+  // Every read also publishes what an earlier publish left owed, as GitHub's
+  // and Composio's deliveries do: a notification that adds nothing is still a
+  // chance to retry.
+  publishPendingEvents(events, (name, args) => ctx.runAction(name, args), ctx.log).catch(
+    (error: unknown) =>
+      ctx.log.error("event outbox drain failed", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  );
+  return { kind: "read", stored };
+}
+
+/** Start again from now: Graph forgot the state token, or Outlook was connected again. */
+async function restart(
+  ctx: SyncContext,
+  key: string,
+  cursor: Cursor,
+  why = "outlook delta token expired; reading from now on",
+): Promise<SyncOutcome> {
+  ctx.log.warn(why, {});
+  const reply = replyOf((await ctx.runAction(OUTLOOK_READ_ACTION, { path: "/v1.0/me" })) as Read);
+  if (!reply) throw new Error("Outlook did not say which mailbox is connected.");
+  // Another mailbox is not watched until a follow watches it.
+  if (typeof reply.data.id !== "string" || mailboxKey(reply.data.id) !== key)
+    return { kind: "not_watched" };
+  await writeCursor(ctx, key, {
+    ...cursor,
+    link: null,
+    since: new Date().toISOString(),
+    connectionId: reply.connectionId || cursor.connectionId,
+  });
+  return { kind: "restarted" };
+}

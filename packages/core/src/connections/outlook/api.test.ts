@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { createOutlookActor, outlookSendMailBody, outlookSenderAddress } from "./api.js";
+import {
+  createOutlookActor,
+  OUTLOOK_SUBSCRIPTION_RESOURCE,
+  outlookSendMailBody,
+  outlookSenderAddress,
+} from "./api.js";
 
 const message = {
   connectionId: "microsoft-1",
@@ -131,5 +136,251 @@ describe("Outlook API boundary", () => {
     await expect(
       actor().invoke({ operation: "read", input: { path: "/v1.0/me" } }),
     ).rejects.toMatchObject({ name: "CredentialRejected" });
+  });
+
+  it("reads an inbox's message delta, round by round", async () => {
+    const fetch = rs.fn(async (_url: URL, _init?: RequestInit) => Response.json({ value: [] }));
+    rs.stubGlobal("fetch", fetch);
+    for (const query of [
+      {
+        changeType: "created",
+        $select: "id,receivedDateTime",
+        $filter: "receivedDateTime ge 2026-12-15T00:00:00Z",
+      },
+      { $deltatoken: "abc" },
+      { $skiptoken: "def" },
+    ]) {
+      await actor().invoke({
+        operation: "read",
+        input: { path: "/v1.0/me/mailFolders/inbox/messages/delta", query },
+      });
+    }
+    const urls = fetch.mock.calls.map(([url]) => url);
+    expect(urls[0].pathname).toBe("/v1.0/me/mailFolders/inbox/messages/delta");
+    expect(urls[0].searchParams.get("changeType")).toBe("created");
+    expect(urls[1].searchParams.get("$deltatoken")).toBe("abc");
+    expect(urls[2].searchParams.get("$skiptoken")).toBe("def");
+  });
+});
+
+describe("Outlook watch", () => {
+  const GATEWAY = "https://microsoft.gateway.test";
+  const MAILBOX_ID = "6f0e4a2b-8c1d-4e5f-9a0b-1c2d3e4f5a6b";
+  const STATE = `v1.${MAILBOX_ID}.mac`;
+  const NOTIFY = "https://microsoft.gateway.test/microsoft/notify";
+  const LIFECYCLE = "https://microsoft.gateway.test/microsoft/lifecycle";
+  const GATEWAY_ANSWER = {
+    mailboxId: MAILBOX_ID,
+    emailAddress: "mei@contoso.com",
+    notificationUrl: NOTIFY,
+    lifecycleNotificationUrl: LIFECYCLE,
+    clientState: STATE,
+  };
+  const WATCH = {
+    gatewayUrl: GATEWAY,
+    instanceToken: "instance-jwt",
+    depositUrl: "https://relay.test/h/mailbox.signature",
+    depositSecret: "s".repeat(64),
+  };
+  type Route = (init: RequestInit) => Response;
+
+  /** Stands in for the gateway and Graph by `METHOD path`; the last route given wins. */
+  function stub(routes: Record<string, Route | Route[]>) {
+    const queues = Object.fromEntries(
+      Object.entries(routes).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? [...value] : value,
+      ]),
+    );
+    const fetch = rs.fn(async (url: URL, init: RequestInit = {}) => {
+      const key = `${init.method ?? "GET"} ${url.origin === GATEWAY ? "gateway" : ""}${url.pathname}`;
+      const route = queues[key];
+      if (!route) throw new Error(`unexpected ${key}`);
+      return Array.isArray(route) ? (route.shift() as Route)(init) : route(init);
+    });
+    rs.stubGlobal("fetch", fetch);
+    return {
+      fetch,
+      calls: () =>
+        fetch.mock.calls.map(([url, init]) => ({
+          key: `${(init as RequestInit)?.method ?? "GET"} ${(url as URL).pathname}`,
+          body: (init as RequestInit)?.body ? JSON.parse(String((init as RequestInit).body)) : null,
+        })),
+    };
+  }
+  const gateway: Route = () => Response.json(GATEWAY_ANSWER);
+  const created: Route = () => Response.json({ id: "sub-new" }, { status: 201 });
+
+  it("asks the gateway with the connection's token, then makes the inbox's subscription", async () => {
+    const { fetch, calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "POST /v1.0/subscriptions": created,
+    });
+    const before = Date.now();
+    const result = (await actor().invoke({ operation: "watch", input: WATCH })) as Record<
+      string,
+      unknown
+    >;
+    expect(result).toMatchObject({
+      ok: true,
+      mailboxId: MAILBOX_ID,
+      emailAddress: "mei@contoso.com",
+      subscriptionId: "sub-new",
+      clientState: STATE,
+    });
+    const [gatewayCall, subscription] = calls();
+    expect(gatewayCall.body).toEqual({
+      depositUrl: WATCH.depositUrl,
+      depositSecret: WATCH.depositSecret,
+      userToken: "test-token",
+    });
+    expect(new Headers(fetch.mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer instance-jwt",
+    );
+    expect(subscription.body).toMatchObject({
+      changeType: "created",
+      resource: OUTLOOK_SUBSCRIPTION_RESOURCE,
+      notificationUrl: NOTIFY,
+      lifecycleNotificationUrl: LIFECYCLE,
+      clientState: STATE,
+    });
+    const expires = Date.parse(subscription.body.expirationDateTime);
+    expect(expires - before).toBeGreaterThanOrEqual(3 * 24 * 60 * 60_000 - 1000);
+    expect(expires - before).toBeLessThan(7 * 24 * 60 * 60_000);
+    expect(new Headers(fetch.mock.calls[1][1]?.headers).get("authorization")).toBe(
+      "Bearer test-token",
+    );
+  });
+
+  it("only asks the gateway on a dry run", async () => {
+    const { calls } = stub({ "POST gateway/v1/watch": gateway });
+    const result = await actor().invoke({
+      operation: "watch",
+      input: { gatewayUrl: GATEWAY, instanceToken: "instance-jwt", dryRun: true },
+    });
+    expect(result).toEqual({ ok: true, mailboxId: MAILBOX_ID, emailAddress: "mei@contoso.com" });
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0].body).toEqual({ userToken: "test-token", dryRun: true });
+  });
+
+  it("renews the kept subscription, and makes it again when Graph no longer has it", async () => {
+    let { calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "PATCH /v1.0/subscriptions/sub-1": () => Response.json({ id: "sub-1" }),
+    });
+    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: STATE };
+    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+      subscriptionId: "sub-1",
+    });
+    expect(calls().map((c) => c.key)).toEqual([
+      "POST /v1/watch",
+      "PATCH /v1.0/subscriptions/sub-1",
+    ]);
+    expect(Object.keys(calls()[1].body)).toEqual(["expirationDateTime"]);
+
+    ({ calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "PATCH /v1.0/subscriptions/sub-1": () => Response.json({}, { status: 404 }),
+      "POST /v1.0/subscriptions": created,
+    }));
+    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+      subscriptionId: "sub-new",
+    });
+  });
+
+  it("makes the subscription again when the gateway's clientState changed", async () => {
+    const { calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "DELETE /v1.0/subscriptions/sub-1": () => new Response(null, { status: 204 }),
+      "POST /v1.0/subscriptions": created,
+    });
+    const kept = { ...WATCH, subscriptionId: "sub-1", clientState: "v1.old.mac" };
+    expect(await actor().invoke({ operation: "watch", input: kept })).toMatchObject({
+      subscriptionId: "sub-new",
+    });
+    expect(calls().map((c) => c.key)).toEqual([
+      "POST /v1/watch",
+      "DELETE /v1.0/subscriptions/sub-1",
+      "POST /v1.0/subscriptions",
+    ]);
+  });
+
+  it("renews the subscription another Rome on the mailbox made, which Graph answers with 409", async () => {
+    const { calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "POST /v1.0/subscriptions": () => Response.json({}, { status: 409 }),
+      "GET /v1.0/subscriptions": () =>
+        Response.json({
+          value: [
+            { id: "other", resource: "me/events", changeType: "created", notificationUrl: NOTIFY },
+            {
+              id: "shared",
+              resource: "Users/x/mailFolders('Inbox')/messages",
+              changeType: "created",
+              notificationUrl: NOTIFY,
+              clientState: null,
+            },
+          ],
+        }),
+      "PATCH /v1.0/subscriptions/shared": () => Response.json({ id: "shared" }),
+    });
+    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+      subscriptionId: "shared",
+    });
+    expect(
+      calls()
+        .map((c) => c.key)
+        .at(-1),
+    ).toBe("PATCH /v1.0/subscriptions/shared");
+  });
+
+  it("replaces a subscription on the inbox that posts elsewhere", async () => {
+    const { calls } = stub({
+      "POST gateway/v1/watch": gateway,
+      "POST /v1.0/subscriptions": [() => Response.json({}, { status: 409 }), created],
+      "GET /v1.0/subscriptions": () =>
+        Response.json({
+          value: [
+            {
+              id: "stale",
+              resource: OUTLOOK_SUBSCRIPTION_RESOURCE,
+              changeType: "created",
+              notificationUrl: "https://elsewhere.test/notify",
+            },
+          ],
+        }),
+      "DELETE /v1.0/subscriptions/stale": () => new Response(null, { status: 204 }),
+    });
+    expect(await actor().invoke({ operation: "watch", input: WATCH })).toMatchObject({
+      subscriptionId: "sub-new",
+    });
+    expect(calls().map((c) => c.key)).toEqual([
+      "POST /v1/watch",
+      "POST /v1.0/subscriptions",
+      "GET /v1.0/subscriptions",
+      "DELETE /v1.0/subscriptions/stale",
+      "POST /v1.0/subscriptions",
+    ]);
+  });
+
+  it("answers the gateway's or Graph's refusal as it came", async () => {
+    stub({
+      "POST gateway/v1/watch": () => Response.json({ error: "bad_user_token" }, { status: 401 }),
+    });
+    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+      ok: false,
+      status: 401,
+      body: { error: "bad_user_token" },
+    });
+    stub({
+      "POST gateway/v1/watch": gateway,
+      "POST /v1.0/subscriptions": () =>
+        Response.json({ error: { code: "ExtensionError" } }, { status: 400 }),
+    });
+    expect(await actor().invoke({ operation: "watch", input: WATCH })).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: "graph_subscription_refused", graph: { error: { code: "ExtensionError" } } },
+    });
   });
 });

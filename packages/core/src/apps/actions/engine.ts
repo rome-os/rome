@@ -171,6 +171,9 @@ const COORDINATION_ACTIONS: ReadonlySet<string> = new Set([
   "core:gmail_watch",
   "core:outlook_read",
   "core:outlook_send",
+  // Asking Rome Cloud's Microsoft gateway for the inbox's new-mail notifications
+  // (connections/outlook/watch.ts). It uses the Outlook connection main holds.
+  "core:outlook_watch",
   // Following a repository through Rome's GitHub App (connections/github-app).
   // It reads the GitHub connection main holds and calls the GitHub gateway.
   "core:github_app_watch",

@@ -7,6 +7,7 @@ import { createGithubAdapter } from "./adapters/github/index.js";
 import { createGoogleAdapter } from "./adapters/google/index.js";
 import { calendarAdapter } from "./adapters/googlecalendar/index.js";
 import { linearAdapter } from "./adapters/linear/index.js";
+import { createMicrosoftAdapter } from "./adapters/microsoft/index.js";
 import { notionAdapter } from "./adapters/notion/index.js";
 import { stripeAdapter } from "./adapters/stripe/index.js";
 import type { WatchAdapter } from "./types.js";
@@ -18,6 +19,7 @@ export const ADAPTERS: readonly WatchAdapter[] = [
   notionAdapter,
   stripeAdapter,
   createGoogleAdapter(),
+  createMicrosoftAdapter(),
 ];
 
 export const adapterOf = (source: string) => ADAPTERS.find((a) => a.source === source);
