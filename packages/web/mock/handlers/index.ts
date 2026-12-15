@@ -1844,14 +1844,18 @@ export const handlers = [
     );
     const main = listed.filter((s) => s.id === CONCIERGE_CHAT_ID);
     const topics = listed
-      .filter((s) => s.id !== CONCIERGE_CHAT_ID)
-      .map((s) => ({ ...s, pinnedAt: s.archivedAt ? null : (s.pinnedAt ?? null) }))
+      .filter((s) => s.id !== CONCIERGE_CHAT_ID && !s.archivedAt)
       .sort(
         (a, b) => time(b.pinnedAt) - time(a.pinnedAt) || time(b.activityAt) - time(a.activityAt),
       );
+    // Archived ones after the rest, the latest archived first, never pinned or older.
+    const archived = listed
+      .filter((s) => s.archivedAt)
+      .map((s) => ({ ...s, pinnedAt: null }))
+      .sort((a, b) => time(b.archivedAt) - time(a.archivedAt));
     const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     return HttpResponse.json({
-      chats: [...main, ...topics].map((s) => {
+      chats: [...main, ...topics, ...archived].map((s) => {
         const unread = topicChatUnread[s.id] ?? 0;
         const main = s.id === CONCIERGE_CHAT_ID;
         return {
@@ -1864,7 +1868,7 @@ export const handlers = [
           activityAt: s.activityAt,
           pinnedAt: s.pinnedAt ?? null,
           ...(s.archivedAt ? { archived: true as const } : {}),
-          ...(!main && !s.pinnedAt && unread === 0 && time(s.activityAt) <= weekAgo
+          ...(!main && !s.archivedAt && !s.pinnedAt && unread === 0 && time(s.activityAt) <= weekAgo
             ? { older: true as const }
             : {}),
         };

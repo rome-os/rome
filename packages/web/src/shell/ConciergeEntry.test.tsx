@@ -223,10 +223,10 @@ describe("Older topic chats", () => {
 
   it("shows archived chats with no main chat and no pin", async () => {
     const user = userEvent.setup();
-    topic("archived", { archived: true, older: true });
+    topic("archived", { archived: true });
     mount(null, "archived");
     expect(screen.queryByRole("link", { name: "Main chat" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Older · 1" }));
+    expect(screen.queryByRole("button", { name: /Older/ })).toBeNull();
     expect(ids()).toEqual(["archived"]);
     await user.click(screen.getByRole("button", { name: "Actions for archived" }));
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Pin" })).toBeNull();
