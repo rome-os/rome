@@ -71,6 +71,7 @@ import {
   SUGGESTION_GITHUB_INTRO,
   SUGGESTION_GMAIL_OPEN,
   SUGGESTION_HEALTH_ON,
+  SUGGESTION_HEALTH_OPEN,
 } from "../fixtures/connection-suggestions";
 import { liveEventsHandlers } from "./live-events";
 import { nodeConsoleHandlers } from "./node-console";
@@ -1256,8 +1257,9 @@ transcripts[CONNECTED_CHAT_ID] = [
     SUGGESTION_GITHUB_INTRO,
   ]),
   ...turn(CONNECTED_CHAT_ID, 2, "2026-08-08T09:05:00.000Z", "连上 Apple 健康", [
-    SUGGESTION_HEALTH_ON,
+    SUGGESTION_HEALTH_OPEN,
   ]),
+  ...turn(CONNECTED_CHAT_ID, 4, "2026-08-08T09:06:00.000Z", "开了", [SUGGESTION_HEALTH_ON]),
   ...turn(CONNECTED_CHAT_ID, 3, "2026-08-08T09:10:00.000Z", "帮我连 Gmail", [
     SUGGESTION_GMAIL_OPEN,
   ]),

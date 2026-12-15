@@ -153,15 +153,8 @@ describe("a connected account", () => {
     expect(String(part.toolUseId).startsWith(SUGGESTION_CARD_PREFIX)).toBe(true);
     // Not waited on by any agent, and drawable as such.
     expect(checkWidgetUi(part.ui, {}, { waits: false })).toEqual([]);
-    expect(texts(part)).toEqual([
-      "Gmail 已连接",
-      "其余的 09:00 和 18:00 汇总。",
-      "之后可以这样跟我说：",
-      "「只要老板的邮件」",
-      "「别再提醒我 newsletter」",
-      "不用了",
-      "开启",
-    ]);
+    // What to say later waits until it is turned on.
+    expect(texts(part)).toEqual(["Gmail 已连接", "其余的 09:00 和 18:00 汇总。", "不用了", "开启"]);
     expect((part.ui as { data: unknown }).data).toEqual({ picked: ["now", "digest"] });
     // The Concierge in that chat hears of it, with what Rome showed.
     expect(s.told).toEqual([["topic", "google", "card"]]);
@@ -328,6 +321,7 @@ describe("a press on the card", () => {
     expect(texts(s.rewritten.get(offer.messageId)![0]!)).toContain(
       "Skipped. You can still ask me any time.",
     );
+    expect(texts(s.rewritten.get(offer.messageId)![0]!)).not.toContain("Later you can say:");
     expect(s.turns).toEqual([]);
     expect(s.offers()[0]?.outcome).toBe("skipped");
   });

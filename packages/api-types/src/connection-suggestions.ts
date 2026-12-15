@@ -124,6 +124,7 @@ export interface SuggestionCardView {
   choices?: { value: FollowDelivery; label: string }[];
   picked?: FollowDelivery[];
   later?: string;
+  /** What to say later: drawn only on a settled card. */
   examples: string[];
   /** Set once settled: the line that says how. */
   settled?: string;
@@ -158,7 +159,7 @@ export function suggestionCardUi(view: SuggestionCardView): WidgetUi {
     children.push("settled");
     components.push({ id: "settled", component: "Text", text: view.settled, variant: "body" });
   }
-  if (view.examples.length > 0 && view.later) {
+  if (view.settled && view.examples.length > 0 && view.later) {
     children.push("later");
     components.push({ id: "later", component: "Text", text: view.later, variant: "caption" });
     view.examples.forEach((example, i) => {

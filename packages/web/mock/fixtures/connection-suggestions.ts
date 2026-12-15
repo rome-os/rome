@@ -27,20 +27,29 @@ export const SUGGESTION_GMAIL_OPEN = card(
       { value: "digest", label: "每天早晚汇总一次" },
     ],
     picked: ["now", "digest"],
-    later: LATER,
-    examples: ["「只要老板的邮件」", "「别再提醒我 newsletter」", "「今天有什么重要邮件？」"],
+    examples: [],
     buttons: BUTTONS,
   },
   "Gmail 已连接",
 );
 
-/** Apple Health's card once turned on: it keeps what to say later. */
+const HEALTH_NOTE =
+  "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。";
+
+/** Apple Health's card before it is answered: no choices, and nothing about later yet. */
+export const SUGGESTION_HEALTH_OPEN = card(
+  "connection-suggestion:mock-health-open",
+  { title: "Apple 健康 已连接", icon: "heart", note: HEALTH_NOTE, examples: [], buttons: BUTTONS },
+  "Apple 健康 已连接",
+);
+
+/** Apple Health's card once turned on: only now it shows what to say later. */
 export const SUGGESTION_HEALTH_ON = card(
   "connection-suggestion:mock-health",
   {
     title: "Apple 健康 已连接",
     icon: "heart",
-    note: "开启后每天早上 9 点发你一份健康总结：睡眠、步数、静息心率和 HRV，有异常会标出来。",
+    note: HEALTH_NOTE,
     settled: "已开启：每日健康总结",
     later: LATER,
     examples: ["「改成每天 8 点」", "「这周睡得怎么样？」"],

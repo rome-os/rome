@@ -337,11 +337,15 @@ export class ConnectionSuggestions {
     const digestTimes = suggestion.follow
       ? ((await following?.rules(offer.owner).catch(() => null))?.digestTimes ?? [])
       : [];
-    const examples = examplesOf(
-      suggestion.examples ? { examples: suggestion.examples } : offer.intro,
-      language,
-      offer.account,
-    ).map((example) => quote(example, language));
+    // What to say later shows once it is on: an open card asks only the one choice.
+    const examples =
+      offer.outcome === "accepted"
+        ? examplesOf(
+            suggestion.examples ? { examples: suggestion.examples } : offer.intro,
+            language,
+            offer.account,
+          ).map((example) => quote(example, language))
+        : [];
     const choices = suggestion.follow?.choices ?? [];
     const settled =
       offer.outcome === "accepted"
@@ -496,7 +500,7 @@ export class ConnectionSuggestions {
     }
   }
 
-  /** Rewrites a settled card in place, keeping what to say later. */
+  /** Rewrites a settled card in place; one turned on adds what to say later. */
   async #rewrite(offer: StoredOffer): Promise<void> {
     const language = await this.#deps.service.language().catch(() => null);
     const view = await this.#view(offer, language);

@@ -43,7 +43,7 @@ A **device connection** is the same idea for one **capability** of one of the gu
 | Watch | What a connection lets Rome hear from an external system without asking, such as a new mail from a person. |
 | Source | One place that can be watched through a connection, such as a mailbox. |
 | Suggestion | The one thing a kind suggests turning on once an account of it is connected: following it, such as Gmail's inbox, or a task that runs each day, such as a health summary. Rome shows it once, as a card in the Concierge chat, and a press turns it on without asking the model. A device declares its capabilities' suggestions in its report. |
-| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. A suggestion's card shows them; with no card to show, Rome sends them as a message of its own, once per account. |
+| Intro | Two or three things the guardian can say once an account of a kind is connected, each one Rome can do today. A suggestion's card shows them once it is turned on; with no card to show, Rome sends them as a message of its own, once per account. |
 | Event | One thing that happened at a source, in the same shape for every service: who, what, a link, a short excerpt, whether the guardian did it, and how it is addressed to the guardian. |
 | Follower | Whoever in Rome follows a source and gets its events. |
 | Device connection | What one of the guardian's devices lets an agent reach on it live: one capability of one device, such as Apple Health on the guardian's iPhone. |
