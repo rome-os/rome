@@ -7,6 +7,7 @@ import {
   WEBHOOK_RECHECK_MS,
   WEBHOOK_REREAD_MS,
   createLineDescriptor,
+  managerPage,
   directChatOf,
   makeLineSetup,
 } from "./descriptor.js";
@@ -98,9 +99,18 @@ describe("LINE setup", () => {
       { text: "Auto-reply and greeting messages are off" },
       { text: "Joining group chats is allowed" },
     ]);
-    expect(summary?.links?.[0]?.url).toBe(
-      "https://manager.line.biz/account/%40rome/setting/response",
+    expect(summary?.links?.map((link) => link.url)).toEqual([
+      "https://manager.line.biz/account/@rome/setting/response",
+      "https://manager.line.biz/account/@rome/setting",
+    ]);
+  });
+
+  it("links to the Manager's home for an id LINE would not write into a link", () => {
+    expect(managerPage("@rome", "response")).toBe(
+      "https://manager.line.biz/account/@rome/setting/response",
     );
+    expect(managerPage("@a/../b", "response")).toBe("https://manager.line.biz/");
+    expect(managerPage(null, "account")).toBe("https://manager.line.biz/");
   });
 
   it("stops checking the account at once when the setup is cancelled", async () => {
@@ -221,7 +231,7 @@ describe("a running LINE connection", () => {
           id: "line.webhook",
           params: {},
           text: "Turn on Webhook in LINE's response settings",
-          url: "https://manager.line.biz/account/%40rome/setting/response",
+          url: "https://manager.line.biz/account/@rome/setting/response",
         },
       ]);
 

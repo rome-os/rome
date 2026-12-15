@@ -99,6 +99,17 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** An account's `@` id, as LINE writes it into its own links. */
+const BASIC_ID = /^@[0-9a-z._-]+$/i;
+
+/** A page of the account's settings in LINE Official Account Manager, or the
+ *  Manager's home when the id is not one LINE would write into a link. */
+export function managerPage(basicId: string | null, page: "response" | "account"): string {
+  if (!basicId || !BASIC_ID.test(basicId)) return "https://manager.line.biz/";
+  const base = `https://manager.line.biz/account/${basicId}/setting`;
+  return page === "response" ? `${base}/response` : base;
+}
+
 /** What the account still needs, checked once it is connected: the steps
  *  Rome cannot take for the guardian, with a link to where they are taken. */
 export async function lineSelfCheck(
@@ -123,14 +134,8 @@ export async function lineSelfCheck(
     title: "LINE connected",
     steps,
     links: [
-      {
-        label: "Open response settings",
-        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`,
-      },
-      {
-        label: "Open account settings",
-        url: `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting`,
-      },
+      { label: "Open response settings", url: managerPage(basicId, "response") },
+      { label: "Open account settings", url: managerPage(basicId, "account") },
     ],
   };
 }
@@ -312,9 +317,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                   id: "line.webhook",
                   params: {},
                   text: "Turn on Webhook in LINE's response settings",
-                  url: basicId
-                    ? `https://manager.line.biz/account/${encodeURIComponent(basicId)}/setting/response`
-                    : "https://manager.line.biz/",
+                  url: managerPage(basicId, "response"),
                 },
               ];
             },
