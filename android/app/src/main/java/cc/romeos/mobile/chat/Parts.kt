@@ -1,0 +1,194 @@
+package cc.romeos.mobile.chat
+
+import cc.romeos.mobile.net.RomeJson
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/** A string field of a JSON object, or null. */
+internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+internal fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
+internal fun JsonObject.bool(key: String): Boolean = (this[key] as? JsonPrimitive)?.contentOrNull == "true"
+
+/** What a reply quotes, as the server snapshotted it (`reply_to`). */
+data class Quote(val messageId: String, val author: String?, val name: String?, val text: String) {
+    /** The quote's one line: the first line of the quoted message with words in it, as plain text. */
+    val line: String
+        get() {
+            for (raw in text.lines()) {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("```") || trimmed.startsWith("~~~")) continue
+                val plain = trimmed.replace(Regex("""^(#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)"""), "")
+                    .replace(Regex("""!?\[([^\]]*)]\([^)]*\)"""), "$1")
+                    .replace(Regex("""[*_`~]+"""), "")
+                    .trim()
+                if (plain.isNotEmpty()) return if (author == "automated" && name != null) "$name · $plain" else plain
+            }
+            return ""
+        }
+}
+
+/** An `approval_card` part, as a card shows it. */
+data class ApprovalPart(
+    val approvalId: String,
+    val title: String,
+    val summary: String?,
+    val fields: List<Pair<String, String>>,
+    /** Set by Rome when a task's wait ran out (`rome:task-ended`) or its task stopped (`rome:task-stopped`). */
+    val resolvedBy: String?,
+)
+
+/**
+ * A card described as data (A2UI v0.9 subset, `checkWidgetUi` in `@rome-os/app-runtime`):
+ * a `widget` part with `ui`, or a `pending_interaction` whose `render.ui` is set, which the
+ * agent waits on. The question card is one of them, with `question` set.
+ */
+data class WidgetPart(
+    val toolUseId: String,
+    val appId: String,
+    val text: String,
+    val ui: JsonObject,
+    val bind: Map<String, String>,
+    val waits: Boolean,
+    /** The question card's questions, joined: its title once answered. */
+    val question: String?,
+)
+
+/** The parts of a message this version draws. */
+sealed interface Part {
+    data class Text(val text: String) : Part
+    data class Error(val text: String) : Part
+    /** A task the Chat started, and the question or approval of it a card shows (`card`, filled by the server on each read). */
+    data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
+    data class Approval(val part: ApprovalPart) : Part
+    data class Widget(val part: WidgetPart) : Part
+    /** The guardian's answer to a card; `messageId` is the message that holds the card. */
+    data class Answer(val toolUseId: String, val messageId: String?, val output: JsonElement) : Part
+    data class ReplyTo(val quote: Quote) : Part
+    /** A part only the web draws (a connect card, a routine draft, an app's own component). */
+    data object WebOnly : Part
+    /** A part that draws nothing in the transcript. */
+    data object Hidden : Part
+
+    companion object {
+        /** A message's parts: its JSON array of parts, or the text itself on old rows. */
+        fun parse(content: String): List<Part> {
+            val items = runCatching { RomeJson.parseToJsonElement(content) as? JsonArray }.getOrNull()
+                ?: return if (content.isBlank()) emptyList() else listOf(Text(content))
+            return items.mapNotNull { (it as? JsonObject)?.let(::part) }
+        }
+
+        private fun part(value: JsonObject): Part? = when (value.str("type")) {
+            null -> null
+            "text" -> Text(value.str("content") ?: value.str("text") ?: "")
+            "error" -> Error(value.str("error") ?: "")
+            "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
+            "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
+            "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
+                ?.let(::Widget) ?: WebOnly
+            "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
+            "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
+            "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
+            "comment", "turn_recap" -> Hidden
+            else -> WebOnly
+        }
+
+        private fun widget(value: JsonObject, ui: JsonObject?, bind: JsonObject?, waits: Boolean): WidgetPart? {
+            val toolUseId = value.str("toolUseId") ?: return null
+            val appId = value.str("appId") ?: return null
+            val components = ui?.arr("components") ?: return null
+            if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
+            val render = value.obj("render")
+            // The location card shares the phone's position, which this version does not send.
+            if (render?.str("componentId") == LOCATION_CARD) return null
+            val question = if (render?.str("componentId") == "question-card") {
+                render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
+            } else {
+                null
+            }
+            return WidgetPart(
+                toolUseId = toolUseId,
+                appId = appId,
+                text = value.str("text").orEmpty(),
+                ui = ui,
+                bind = bind?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap().orEmpty(),
+                waits = waits,
+                question = question,
+            )
+        }
+
+        private const val LOCATION_CARD = "location-card"
+
+        /** An approval as its card shows it, from its stored part. */
+        fun approval(value: JsonObject, id: String): ApprovalPart {
+            val preview = value.obj("preview")
+            val fields = mutableListOf<Pair<String, String>>()
+            var title: String? = preview?.str("title")
+            var summary: String? = preview?.str("summary")
+            when (preview?.str("kind")) {
+                "generic", "secret_access" -> preview.arr("fields")?.forEach { field ->
+                    val f = field as? JsonObject ?: return@forEach
+                    val label = f.str("label")
+                    val v = f.str("value")
+                    if (label != null && v != null) fields += label to v
+                }
+                "sensitive_message" -> {
+                    title = null
+                    summary = preview.str("text")
+                    preview.str("channel")?.let { fields += "channel" to it }
+                }
+                "connection_access" -> {
+                    (preview.str("appName") ?: preview.str("appId"))?.let { fields += "app" to it }
+                    (preview.str("connectionLabel") ?: preview.str("connectionId"))?.let { fields += "connection" to it }
+                    preview.arr("operations")?.mapNotNull { (it as? JsonObject)?.str("name") }?.takeIf { it.isNotEmpty() }
+                        ?.let { fields += "operations" to it.joinToString(", ") }
+                }
+            }
+            return ApprovalPart(
+                approvalId = id,
+                title = title?.takeIf { it.isNotBlank() } ?: actionTitle(value.str("actionName")),
+                summary = summary,
+                fields = fields,
+                resolvedBy = value.str("resolvedBy"),
+            )
+        }
+
+        /** An action's name as a title: `core:send_message` → "send message". */
+        fun actionTitle(name: String?): String =
+            name?.takeIf { it.isNotEmpty() }?.substringAfterLast(':')?.replace('_', ' ') ?: "Run action"
+    }
+}
+
+/** A file the server listed after the guardian's text, `- File 1: [name](</api/assets/…>)`. */
+data class Upload(val name: String, val link: String) {
+    val isImage: Boolean get() = name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
+
+    companion object {
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "heic", "gif", "webp")
+        private val LINE = Regex("""^- File \d+: \[(.*)]\(<(.+)>\)$""")
+        private val ASSET = Regex("""^/api/assets/[0-9a-f]{32}\.[a-z0-9]{1,8}$""")
+
+        /**
+         * The text the guardian wrote, and the files listed after it. Only the server's own
+         * list counts: lines linking under `/api/assets/` or `/projects/`, at the very end,
+         * with a blank line (or nothing) before them.
+         */
+        fun split(text: String): Pair<String, List<Upload>> {
+            val lines = text.split("\n").toMutableList()
+            val uploads = mutableListOf<Upload>()
+            while (lines.isNotEmpty()) {
+                val match = LINE.matchEntire(lines.last()) ?: break
+                val link = match.groupValues[2]
+                if (!link.startsWith("/projects/") && !ASSET.matches(link)) break
+                uploads.add(0, Upload(match.groupValues[1].replace("\\", ""), link))
+                lines.removeAt(lines.lastIndex)
+            }
+            if (uploads.isEmpty()) return text to emptyList()
+            if (lines.isNotEmpty() && lines.last().isNotBlank()) return text to emptyList()
+            return lines.joinToString("\n").trim() to uploads
+        }
+    }
+}

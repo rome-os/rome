@@ -185,7 +185,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private suspend fun start(name: String, session: InstanceSession) {
         closeWorkspace()
         ImageAuth.session = session
-        val workspace = Workspace(name, InstanceApi(session), viewModelScope)
+        val api = InstanceApi(session)
+        val voice = runCatching { api.voiceInput().available }.getOrDefault(false)
+        val workspace = Workspace(name, api, viewModelScope, voiceInput = voice)
         try {
             workspace.load()
             _phase.value = Phase.Ready(workspace)

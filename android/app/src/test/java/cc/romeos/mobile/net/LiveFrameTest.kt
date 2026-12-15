@@ -28,6 +28,21 @@ class LiveFrameTest {
         )
     }
 
+    @Test fun readsMarksAndSettledCards() {
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.Reaction("c1", "m1", "👍")),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"message_reaction","data":{"sessionId":"c1","messageId":"m1","reaction":"👍"}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.Status("c1", "m1", null)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"message_status","data":{"sessionId":"c1","messageId":"m1","status":null}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.CardSettled("c1")),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"chat_card_settled","data":{"sessionId":"c1","card":{"kind":"approval","id":"a"}}}"""),
+        )
+    }
+
     @Test fun skipsWhatItDoesNotRead() {
         assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1"}}"""))
         assertNull(LiveFrame.parse("not json"))
