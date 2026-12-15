@@ -1222,17 +1222,30 @@ class ConnectionImpl implements Connection {
 
   /**
    * Takes what a mailbox request holds for this connection: runs its events in
-   * order, then delivers its messages through the live talker. `taken` once
-   * Chats has recorded every message; `not_yet` when one was refused for now,
-   * so the mailbox sends the request again and Chats records each message once.
+   * order, then delivers its messages through the live talker. A chat's
+   * messages go one at a time, each once the one before is recorded, and a
+   * chat stops at its first that is not, so a resend records them in order;
+   * different chats go side by side. `taken` once Chats has recorded every
+   * message; `not_yet` when one was refused for now, so the mailbox sends the
+   * request again and Chats records each message once.
    */
   async takeFromMailbox(contents: MailboxContents): Promise<"taken" | "not_yet"> {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) throw new IngressUnavailable(this.id);
     for (const run of contents.events ?? []) await run();
+    const chats = new Map<string, Message[]>();
+    for (const msg of contents.messages) {
+      const chat = chats.get(msg.where.chatId);
+      if (chat) chat.push(msg);
+      else chats.set(msg.where.chatId, [msg]);
+    }
     try {
-      await Promise.all(contents.messages.map((msg) => this.accept(slot, epoch, msg)));
+      await Promise.all(
+        [...chats.values()].map(async (messages) => {
+          for (const msg of messages) await this.accept(slot, epoch, msg);
+        }),
+      );
     } catch (err) {
       if (err instanceof DeliveryRefused) return "not_yet";
       throw err;
