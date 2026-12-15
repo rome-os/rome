@@ -154,7 +154,7 @@ struct LoginView: View {
                         // White in both schemes, outlined here as the others
                         // are: the system outline does not follow a capsule.
                         .signInWithAppleButtonStyle(.white)
-                        .frame(height: 54)
+                        .frame(height: ProviderButton.height(for: typeSize))
                         .clipShape(Capsule())
                         .overlay { ProviderButton.outline(colorScheme) }
                         .disabled(model.phase == .signingIn)
@@ -301,10 +301,23 @@ private struct ProviderButton: View {
     var disabled = false
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Sign in with Apple sizes its title from its height and ignores the
+    /// text size, so the height grows with the text size instead: Apple's
+    /// recommended 44 pt holds a 17 pt title, as the app's other buttons
+    /// have. It stops at the app's 54 pt button height, the room the page
+    /// keeps for three buttons above the mascot's caption.
+    static func height(for typeSize: DynamicTypeSize) -> CGFloat {
+        ScaledFont.scaled(44, for: min(typeSize, largest))
+    }
+
+    /// The text size at which the height reaches 54 pt.
+    private static let largest = DynamicTypeSize.xxLarge
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Group {
                     if loading {
                         Spinner(size: 16, lineWidth: 2.2, color: .black, trackOpacity: 0.2)
@@ -312,16 +325,17 @@ private struct ProviderButton: View {
                         Image(decorative: provider.mark).resizable().scaledToFit()
                     }
                 }
-                .frame(width: 17, height: 17)
+                .frame(width: markSize, height: markSize)
                 // Sign in with Apple's title at this height.
                 Text(provider.title)
-                    .romeFont(21, .medium)
+                    .romeFont(17, .medium)
+                    .dynamicTypeSize(...Self.largest)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .foregroundStyle(.black)
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: Self.height(for: typeSize))
             .background(.white, in: Capsule())
             .overlay { Self.outline(colorScheme) }
             .opacity(loading ? 0.85 : (disabled ? 0.4 : 1))
@@ -332,11 +346,16 @@ private struct ProviderButton: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: loading)
     }
 
-    /// The white button's black outline, on a light page only.
+    private var markSize: CGFloat { ScaledFont.scaled(17, for: min(typeSize, Self.largest)) }
+
+    /// Google's outline for its white button, softer than black.
+    private static let stroke = Color(red: 0x74 / 255, green: 0x77 / 255, blue: 0x75 / 255)
+
+    /// The white button's outline, on a light page only.
     @ViewBuilder
     static func outline(_ scheme: ColorScheme) -> some View {
         if scheme == .light {
-            Capsule().strokeBorder(.black, lineWidth: 1).allowsHitTesting(false)
+            Capsule().strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false)
         }
     }
 }
