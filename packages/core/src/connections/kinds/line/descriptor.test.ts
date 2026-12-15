@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import QRCode from "qrcode";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { SetupContext, SetupInteraction } from "../../setup/types.js";
 import type { MailboxDelivery, MailboxRead } from "../../types.js";
@@ -11,6 +12,7 @@ import {
   managerPage,
   directChatOf,
   makeLineSetup,
+  qrSvg,
 } from "./descriptor.js";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
@@ -219,6 +221,20 @@ describe("what a LINE account's page shows besides its status", () => {
       url: "https://line.me/R/ti/p/@rome",
       qr: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
     });
+  });
+
+  it("draws the QR code in the matrix's own orientation, not mirrored", () => {
+    const url = "https://line.me/R/ti/p/@rome";
+    const svg = Buffer.from(qrSvg(url).split(",")[1] ?? "", "base64").toString();
+    const drawn = new Set([...svg.matchAll(/M(\d+) (\d+)/g)].map((m) => `${m[1]},${m[2]}`));
+    const { modules } = QRCode.create(url, { errorCorrectionLevel: "M" });
+    const expected = new Set<string>();
+    for (let row = 0; row < modules.size; row++) {
+      for (let col = 0; col < modules.size; col++) {
+        if (modules.get(row, col)) expected.add(`${col + 2},${row + 2}`);
+      }
+    }
+    expect(drawn).toEqual(expected);
   });
 
   it("gives no link for a profile that no longer parses, and links the Manager's home", () => {

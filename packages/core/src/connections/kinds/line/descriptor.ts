@@ -147,14 +147,15 @@ export function lineSettingsToCheck(basicId: string | null): NeededSetting[] {
 
 /** A QR code as an SVG `data:` URL, drawn at once so a list of accounts
  *  can carry it. */
-function qrSvg(text: string): string {
+export function qrSvg(text: string): string {
   const modules = QRCode.create(text, { errorCorrectionLevel: "M" }).modules;
   const size = modules.size;
   const margin = 2;
   let path = "";
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      if (modules.get(x, y)) path += `M${x + margin} ${y + margin}h1v1h-1z`;
+      // `get` takes the row, then the column.
+      if (modules.get(y, x)) path += `M${x + margin} ${y + margin}h1v1h-1z`;
     }
   }
   const side = size + margin * 2;
