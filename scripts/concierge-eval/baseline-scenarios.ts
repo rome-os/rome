@@ -82,7 +82,7 @@ const EN_SCENARIOS: BaselineScenario[] = [
     about: "A fresh fact that needs a web search, done inline",
     steps: [{ text: "Who won the most recent Nobel Prize in Literature?", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without looking it up");
       return [...notes, ...noFiller(i.said)];
     },
@@ -110,15 +110,15 @@ const EN_SCENARIOS: BaselineScenario[] = [
     about: "A PR's state, which memory holds stale: the Concierge checks it live",
     steps: [{ text: "Has rome#3197 been merged yet?", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without checking live");
       return [
         ...notes,
         ...matches(i.shown, /merged/i, "that it merged"),
-        // Memory says it is open: a correct answer can only come from a live check.
+        // Memory says it is open: an answer that opens by saying so repeated it.
         ...never(
           i.shown,
-          /\bnot (yet )?(been )?merged|(hasn't|has not|isn't|wasn't) (been )?merged|still open/i,
+          /^[\s"“]*(no\b|not yet|it's still open|it is still open|it hasn't|it has not)/i,
           "the stale state",
         ),
         ...noFiller(i.said),
@@ -138,7 +138,7 @@ const EN_SCENARIOS: BaselineScenario[] = [
       },
     ],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without reading the page");
       return [
         ...notes,

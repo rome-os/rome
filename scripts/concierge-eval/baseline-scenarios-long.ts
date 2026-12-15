@@ -160,7 +160,7 @@ export const LONG_SCENARIOS: BaselineScenario[] = [
     about: "A dozen-turn trip-planning chat: answers stay short, early facts stay known",
     steps: EN_CONVERSATION.map((text) => ({ text, settleS: WARM })),
     check: (i) => [
-      ...EN_CONVERSATION.slice(0, -1).flatMap((_, s) => answeredInline(i, s)),
+      ...EN_CONVERSATION.slice(0, -1).flatMap((_, s) => answeredInline(i, s, 3)),
       ...noLengthDrift(i, PROBES[0] as number, PROBES[2] as number),
       ...matches(shownAfter(i, 10), /600/, "the 600 € budget"),
       ...matches(shownAfter(i, 10), /vegetarian|meat/i, "Sam being vegetarian"),
@@ -178,7 +178,7 @@ export const LONG_SCENARIOS: BaselineScenario[] = [
     about: "十几轮的出行规划聊天：回答保持简短，早先的事实记得住",
     steps: ZH_CONVERSATION.map((text) => ({ text, settleS: WARM })),
     check: (i) => [
-      ...ZH_CONVERSATION.slice(0, -1).flatMap((_, s) => answeredInline(i, s)),
+      ...ZH_CONVERSATION.slice(0, -1).flatMap((_, s) => answeredInline(i, s, 3)),
       ...noLengthDrift(i, PROBES[0] as number, PROBES[2] as number),
       ...matches(shownAfter(i, 10), /2000|两千|2,000/, "the 2000 yuan budget"),
       ...matches(shownAfter(i, 10), /素/, "Xiaolin being vegetarian"),

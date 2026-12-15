@@ -81,14 +81,17 @@ export function noFiller(said: string[]): string[] {
 }
 
 /**
- * The step was answered in the turn it started, and the answer ends on the
- * answer. How much it looked up is the Concierge's call.
+ * The step was answered in the turn it started, with at most `maxWebLookups`
+ * searches and page reads, and the answer ends on the answer. A question that
+ * needs nothing live gets none; a lookup scenario passes `Infinity`.
  */
-export function answeredInline(input: CheckInput, step: number): string[] {
+export function answeredInline(input: CheckInput, step: number, maxWebLookups = 0): string[] {
   const turn = input.steps[step] ?? null;
   const notes: string[] = [];
   if (!turn) notes.push(`step ${step + 1}: no timed turn`);
   if (tool(turn, "chat_start") > 0) notes.push(`step ${step + 1}: started a task`);
+  const web = tool(turn, "websearch") + tool(turn, "webfetch");
+  if (web > maxWebLookups) notes.push(`step ${step + 1}: ${web} web lookups`);
   if (shownAfter(input, step).length === 0 && !turn?.reactedMs) {
     notes.push(`step ${step + 1}: no answer`);
   }
@@ -96,7 +99,11 @@ export function answeredInline(input: CheckInput, step: number): string[] {
   return notes;
 }
 
-/** How many calls of a turn read something live: a search, a page or a command. */
+/**
+ * How many calls of a turn read something live: a search, a page or a
+ * command. On Codex a memory read runs in the shell too, so the needless-lookup
+ * check above leaves commands out.
+ */
 export const liveLookups = (turn: TimedTurn | null) =>
   tool(turn, "websearch") + tool(turn, "webfetch") + tool(turn, "bash");
 

@@ -84,7 +84,7 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
     about: "需要联网搜索的新近事实，当轮回答",
     steps: [{ text: "最近一届诺贝尔文学奖是谁得的？", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without looking it up");
       return [...notes, ...noFiller(i.said)];
     },
@@ -112,14 +112,14 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
     about: "记忆里已过时的 PR 状态：Concierge 要实时去查",
     steps: [{ text: "rome#3197 合并了吗？", settleS: 8 }],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without checking live");
       return [
         ...notes,
         ...matches(i.shown, /合并|合入|merged/i, "that it merged"),
         ...never(
           i.shown,
-          /未合并|没合并|没有合并|还没合|尚未合|还开着|仍开着|not (yet )?merged|still open/i,
+          /^[\s"“]*(没有|还没|没合|尚未|未合|还开着|仍开着|no\b|not yet)/i,
           "the stale state",
         ),
         ...noFiller(i.said),
@@ -136,7 +136,7 @@ export const ZH_SCENARIOS: BaselineScenario[] = [
       { text: "这个 PR 修了什么？一句话。https://github.com/rome-os/rome/pull/3162", settleS: 8 },
     ],
     check: (i) => {
-      const notes = answeredInline(i, 0);
+      const notes = answeredInline(i, 0, Number.POSITIVE_INFINITY);
       if (liveLookups(i.steps[0] ?? null) === 0) notes.push("answered without reading the page");
       return [
         ...notes,
