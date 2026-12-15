@@ -29,8 +29,11 @@ enum AppShownScript {
         try { window.webkit.messageHandlers.\(Self.handler).postMessage(true); } catch (e) {}
       };
       if (shown()) { tell(); return; }
+      // Watched a while past the bar's own wait, which counts from the load.
+      const until = Date.now() + \(Int(Self.longestWait.components.seconds) * 2000);
       const timer = setInterval(() => {
         if (shown()) { clearInterval(timer); tell(); }
+        else if (Date.now() > until) clearInterval(timer);
       }, 50);
     })();
     """

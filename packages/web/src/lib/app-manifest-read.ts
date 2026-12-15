@@ -27,7 +27,9 @@ export function appManifestReadQuery(appId: string, mode: AppPageMode, path: str
         cache: "no-store",
         signal,
       });
-      return { ok: response.ok, body: await response.json().catch(() => null) };
+      // A refusal may come without JSON; a granted read without it is an error.
+      const body = response.ok ? await response.json() : await response.json().catch(() => null);
+      return { ok: response.ok, body };
     },
     // Another route of the same app keeps its last answer while the new one
     // is read, so the page keeps the app mounted through Back and Forward.

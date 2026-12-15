@@ -252,6 +252,21 @@ describe("opening an app's page", () => {
     expect(manifestReads()).toBe(1);
   });
 
+  it("says the app failed to load when its manifest is not JSON", async () => {
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/health") return Response.json({ status: "ok" });
+        if (url === "/api/bootstrap") return Response.json({ phase: "ready" });
+        return new Response("<!doctype html>", { status: 200 });
+      }),
+    );
+    renderGated("/full/apps/notes");
+
+    expect(await screen.findByText("Failed to load app")).toBeTruthy();
+  });
+
   it("keeps the app mounted as Back and Forward move between its routes", async () => {
     guardianManifests = [guardianManifest("aaa", "1.0.0")];
     renderGated("/full/apps/notes/a");
