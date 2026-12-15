@@ -1299,11 +1299,14 @@ export class ConciergeService {
     return [...main, ...topics];
   }
 
-  /** The owner's archived topic chats, as {@link listChatRows} lists the others. */
+  /**
+   * The owner's archived topic chats, as {@link listChatRows} lists the
+   * others. None is listed pinned: its pin shows again once it is unarchived.
+   */
   async listArchivedTopicChatRows(owner: ConciergeOwner): Promise<ConciergeChatRow[]> {
     return (await this.deps.webchatRepo.listSessions("archived", owner))
       .filter((chat) => isConciergeChat(chat) && !this.isMainChat(chat) && !isVisitorChat(chat))
-      .map((chat) => chatRow(chat, false));
+      .map((chat) => ({ ...chatRow(chat, false), pinnedAt: null }));
   }
 
   /**

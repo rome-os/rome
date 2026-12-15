@@ -6748,6 +6748,19 @@ describe("Concierge chats", () => {
     ]);
   });
 
+  it("lists an archived topic chat as not pinned, without the main chat", async () => {
+    const s = setup({ startEvents: false });
+    s.sessions.set(TOPIC_CHAT, {
+      ...s.sessions.get(TOPIC_CHAT),
+      activityAt: 1861920001,
+      archivedAt: new Date("2029-01-03T00:00:00.000Z"),
+      pinnedAt: new Date("2029-01-02T00:00:00.000Z"),
+    });
+    expect(await s.service.listArchivedTopicChatRows("guardian")).toEqual([
+      { id: TOPIC_CHAT, name: "Calendar", main: false, activityAt: 1861920001, pinnedAt: null },
+    ]);
+  });
+
   it("totals the unread messages of the owner's Concierge chats, each chat at most the cap", async () => {
     const s = setup({ startEvents: false });
     const counts: Record<string, number> = { [CONCIERGE_CHAT]: 3, [TOPIC_CHAT]: 250 };
