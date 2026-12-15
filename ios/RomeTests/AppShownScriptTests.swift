@@ -6,7 +6,8 @@ import WebKit
 /// The sheet's loading bar waits for the app itself, which the page mounts
 /// after its own load. The tests wait for the page's events, not for a time:
 /// in CI the whole suite shares the main actor, which can hold a load or a
-/// message back for a minute.
+/// message back for a minute. There, the first web view of a test process
+/// can also never finish its load, while a fresh one does.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(5))) struct AppShownScriptTests {
     /// A page as the dashboard draws an app's: `main`, the host and its
@@ -25,6 +26,22 @@ import WebKit
     document.querySelector('[data-app-id]').shadowRoot.getElementById('root').append(document.createElement('div'));
     """
 
+    /// A web view with the script that has loaded `html`; a fresh one when
+    /// a load does not finish in 20 s.
+    private func load(_ html: String) async -> (WKWebView, PageEvents) {
+        var attempt = 0
+        while true {
+            attempt += 1
+            let (view, events) = open(html)
+            let start = ContinuousClock.now
+            while !events.finished && (attempt == 3 || ContinuousClock.now < start + .seconds(20)) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if events.finished { return (view, events) }
+            AppShownScript.remove(from: view.configuration.userContentController)
+        }
+    }
+
     /// A web view with the script, loading `html`.
     private func open(_ html: String) -> (WKWebView, PageEvents) {
         let configuration = WKWebViewConfiguration()
@@ -38,8 +55,7 @@ import WebKit
     }
 
     @Test func theAppShowsOnceItHasMounted() async throws {
-        let (view, events) = open(appPage)
-        await events.loaded()
+        let (view, events) = await load(appPage)
         #expect(!events.told)
 
         _ = try await view.evaluateJavaScript(mountApp)
@@ -50,8 +66,7 @@ import WebKit
     }
 
     @Test func aPageThatOnlyHoldsTheAppsPlaceIsNotShownYet() async {
-        let (view, events) = open(appPage)
-        await events.loaded()
+        let (view, events) = await load(appPage)
         try? await Task.sleep(for: .seconds(1))
 
         #expect(!events.told)
@@ -60,7 +75,7 @@ import WebKit
 
     @Test func aPageInTheAppsPlaceShowsAtOnce() async {
         // An error or an access panel: the page's main, with no app in it.
-        let (view, events) = open("<html><body><div id='root'><main><p>Could not load</p></main></div></body></html>")
+        let (view, events) = await load("<html><body><div id='root'><main><p>Could not load</p></main></div></body></html>")
 
         await events.shownToView()
         #expect(events.told)
@@ -73,24 +88,16 @@ import WebKit
 private final class PageEvents: NSObject, WKNavigationDelegate {
     private(set) var finished = false
     private(set) var told = false
-    private var loadWaiters: [CheckedContinuation<Void, Never>] = []
     private var shownWaiters: [CheckedContinuation<Void, Never>] = []
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         finished = true
-        loadWaiters.forEach { $0.resume() }
-        loadWaiters = []
     }
 
     func shown() {
         told = true
         shownWaiters.forEach { $0.resume() }
         shownWaiters = []
-    }
-
-    func loaded() async {
-        if finished { return }
-        await withCheckedContinuation { loadWaiters.append($0) }
     }
 
     func shownToView() async {
