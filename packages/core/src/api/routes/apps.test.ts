@@ -37,7 +37,13 @@ function buildResolvedApp(
   overrides?: Partial<
     Pick<
       ResolvedApp,
-      "firstParty" | "source" | "rootPath" | "includeSource" | "hideInLauncher" | "installedAt"
+      | "firstParty"
+      | "source"
+      | "rootPath"
+      | "includeSource"
+      | "hideInLauncher"
+      | "installedAt"
+      | "web"
     >
   >,
 ): ResolvedApp {
@@ -68,7 +74,7 @@ function buildResolvedApp(
     displayName: "Test App",
     iconAbsolutePath: undefined,
     artifacts: { agent: [], action: [], skill: skillRef ? [skillRef] : [], hook: [] },
-    web: null,
+    web: overrides?.web ?? null,
     api: null,
     db: null,
   };
@@ -507,6 +513,116 @@ describe("GET /apps", () => {
       expect(Object.fromEntries(body.apps.map((card) => [card.id, card.hideInLauncher]))).toEqual({
         quiet: true,
         listed: false,
+      });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("answers whether each app shows on the launcher", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        appCatalog: catalogWith(
+          buildResolvedApp("listed"),
+          buildResolvedApp("quiet", undefined, { hideInLauncher: true }),
+          buildResolvedApp("user-skills"),
+        ),
+      };
+      const app = new Hono().route("/", appsRoutes(deps));
+
+      const body = (await (await app.request("/apps")).json()) as {
+        apps: Array<{ id: string; isInLauncher: boolean }>;
+      };
+
+      expect(Object.fromEntries(body.apps.map((card) => [card.id, card.isInLauncher]))).toEqual({
+        listed: true,
+        quiet: false,
+        "user-skills": false,
+      });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("offers Remix only for an installed Store app that ships its source", async () => {
+    const testDb = createTestDb();
+    try {
+      const store = { mode: "appstore" as const, listingId: "@alice/notes", version: "1.0.0" };
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        appCatalog: catalogWith(
+          buildResolvedApp("store-with-source", undefined, { source: store, includeSource: true }),
+          buildResolvedApp("store-without-source", undefined, { source: store }),
+          buildResolvedApp("local-with-source", undefined, { includeSource: true }),
+          { ...buildDisabledAppView("store-failed"), state: "failed", source: store },
+        ),
+      };
+      const app = new Hono().route("/", appsRoutes(deps));
+
+      const body = (await (await app.request("/apps")).json()) as {
+        apps: Array<{ id: string; canRemix: boolean }>;
+      };
+
+      expect(Object.fromEntries(body.apps.map((card) => [card.id, card.canRemix]))).toEqual({
+        "store-with-source": true,
+        "store-without-source": false,
+        "local-with-source": false,
+        "store-failed": false,
+      });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("offers Pin for a running app with a page, and answers which apps are pinned", async () => {
+    const testDb = createTestDb();
+    try {
+      const web = (appId: string) => ({
+        appId,
+        version: "0.0.1",
+        entry: "entry.js",
+        styles: [],
+        assetVersion: "abcdef123456",
+        displayName: appId,
+        manifestPath: "/tmp/unused/web-manifest.json",
+        distPath: "/tmp/unused",
+      });
+      testDb.db
+        .insert(settings)
+        .values({
+          key: "sidebarPins",
+          value: [
+            { type: "builtin", id: "apps" },
+            { type: "app", id: "pinned-page" },
+            { type: "app", id: "pinned-disabled" },
+          ],
+          updatedAt: new Date(),
+        })
+        .run();
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        appCatalog: catalogWith(
+          buildResolvedApp("pinned-page", undefined, { web: web("pinned-page") }),
+          buildResolvedApp("page", undefined, { web: web("page") }),
+          buildResolvedApp("no-page"),
+          buildDisabledAppView("pinned-disabled"),
+        ),
+      };
+      const app = new Hono().route("/", appsRoutes(deps));
+
+      const body = (await (await app.request("/apps")).json()) as {
+        apps: Array<{ id: string; canPin: boolean; isPinned: boolean }>;
+      };
+
+      expect(
+        Object.fromEntries(body.apps.map((card) => [card.id, [card.canPin, card.isPinned]])),
+      ).toEqual({
+        "pinned-page": [true, true],
+        page: [true, false],
+        "no-page": [false, false],
+        "pinned-disabled": [false, true],
       });
     } finally {
       testDb.close();
