@@ -10,8 +10,9 @@ export const GMAIL_SUGGESTION: ConnectionSuggestion = {
   id: "gmail.inbox",
   title: { en: "Watch my inbox", "zh-CN": "帮我看收件箱" },
   note: {
-    en: 'I\'ll watch your inbox and tell you about important new mail at once. If you like, I can also sum up the rest at {digestTimes} each day. Later you can also say "only my boss\'s emails".',
-    "zh-CN": "开启后我会帮你看收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 {digestTimes} 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
+    en: "I'll watch your inbox and tell you about important new mail at once. If you like, I can also sum up the rest at {digestTimes} each day. Later you can also say \"only my boss's emails\".",
+    "zh-CN":
+      "开启后我会帮你看收件箱，重要的新邮件马上告诉你；需要的话，也可以勾上每天 {digestTimes} 把其余的汇总一次。之后也可以跟我说「只要老板的邮件」。",
   },
   follow: {
     choices: [

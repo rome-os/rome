@@ -593,7 +593,8 @@ describe("what each registered kind declares once connected", () => {
 
   it("starts a mail card with telling at once picked and the digest not", () => {
     for (const kind of ["google", "microsoft"]) {
-      const choices = descriptors.find((d) => d.connectionKind === kind)?.suggestion?.follow?.choices;
+      const choices = descriptors.find((d) => d.connectionKind === kind)?.suggestion?.follow
+        ?.choices;
       const picked = (choices ?? []).filter((c) => c.preselected).map((c) => c.delivery);
       expect({ kind, picked }).toEqual({ kind, picked: ["now"] });
     }
