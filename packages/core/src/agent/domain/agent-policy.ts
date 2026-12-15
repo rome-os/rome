@@ -40,8 +40,10 @@ export interface AgentPolicy {
   /**
    * Whether the agent hands its work to other chats rather than doing it, as
    * the Concierge does. Its prompt then leaves out what only an agent doing
-   * the work reads: the command line tools, and the runtime context beyond
-   * where memory and the docs are. Nor does it get `propose_routine`.
+   * the work reads: the installed apps, and the runtime context beyond where
+   * memory and the docs are. It keeps the command line tools, to check live
+   * facts itself. It gets no `propose_routine`, and on Codex, unless it is
+   * `appOnly`, none of ChatGPT's apps.
    */
   delegatesWork: boolean;
   /**
