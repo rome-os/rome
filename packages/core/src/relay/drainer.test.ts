@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
+  DEFAULT_DRAIN_TIMING,
   RelayDrainer,
   buildRelayReplayRequest,
   type DeliverFn,
@@ -672,6 +673,70 @@ describe("RelayDrainer answering each request", () => {
     expect(relay.answers.has(1)).toBe(false);
     release();
     await waitFor(() => relay!.answers.get(1) === "taken");
+  });
+});
+
+describe("RelayDrainer answering on the bare URL", () => {
+  let drainer: RelayDrainer | null = null;
+  let relay: ReturnType<typeof startAnsweringRelay> | null = null;
+
+  afterEach(async () => {
+    await drainer?.stop();
+    drainer = null;
+    relay?.wss.close();
+    relay = null;
+  });
+
+  it("answers failed once a request on the bare URL has waited past its time, so it holds no other service", async () => {
+    relay = startAnsweringRelay([
+      { id: 1, path: "/h/mailbox" },
+      { id: 2, path: "/h/mailbox/slack_app" },
+    ]);
+    let sends = 0;
+    drainer = new RelayDrainer(
+      [relay.drain()],
+      async () => {
+        sends += 1;
+        return { status: 503 };
+      },
+      { ...DEFAULT_DRAIN_TIMING, bareNotYetMs: 50 },
+    );
+    drainer.start();
+    await waitFor(() => relay!.answers.size === 2);
+    expect(Object.fromEntries(relay.answers)).toEqual({ 1: "not_yet", 2: "not_yet" });
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    relay.answers.clear();
+    for (const ws of relay.wss.clients) ws.close();
+    await waitFor(() => relay!.answers.size === 2, 5_000);
+    expect(Object.fromEntries(relay.answers)).toEqual({ 1: "failed", 2: "not_yet" });
+    expect(sends).toBe(4);
+  });
+
+  it("lets a request with its handler answer before it stops", async () => {
+    relay = startAnsweringRelay([{ id: 1, path: "/h/mailbox/slack_app" }]);
+    let release = () => {};
+    let handed = false;
+    drainer = new RelayDrainer([relay.drain()], async () => {
+      handed = true;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { status: 200 };
+    });
+    drainer.start();
+    await waitFor(() => handed);
+
+    let stopped = false;
+    const stopping = drainer.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    await waitFor(() => relay!.answers.get(1) === "taken");
+    drainer = null;
   });
 });
 
