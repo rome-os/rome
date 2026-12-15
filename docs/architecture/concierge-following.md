@@ -9,9 +9,11 @@ flowchart TD
     subgraph External["External services"]
         GH["GitHub<br/><i>webhook per repository</i>"]
         GM["Gmail<br/><i>Pub/Sub announcement per mailbox,<br/>Rome's Google connection</i>"]
+        OL["Outlook<br/><i>Graph notification per mailbox,<br/>Rome's Outlook connection</i>"]
         CP["Composio<br/><i>Calendar, Linear,<br/>Notion and Stripe triggers</i>"]
     end
     GG["Google gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
+    MG["Microsoft gateway<br/><i>Rome Cloud, routes by mailbox</i>"]
     Relay["Relay mailbox<br/><i>Rome Cloud, one per instance</i>"]
     subgraph Conn["Connection: connector app"]
         Catalog["Catalog<br/><i>what can be watched</i>"]
@@ -38,6 +40,7 @@ flowchart TD
 
     GH --> Relay
     GM --> GG --> Relay
+    OL --> MG --> Relay
     CP --> Relay
     Relay --> Ingest --> Bus --> Engine
     Engine --> Follow
@@ -74,6 +77,7 @@ Solid lines carry an event. Dashed lines are calls to the connection: to normali
 - **The event bus carries the raw event.** The connection normalizes it when a follow routine asks, with that follow's account and kinds. Other consumers, such as Code Review and `defer`, read it unchanged. A Composio event alone adds its delivery id, the same each time that delivery is published and different for two occurrences with the same fields.
 - **An event that names only ids is read in full by the connection,** such as a Notion comment or a message in the Google mailbox, through the connected account. A failed read throws, the routine retries the event once 30 seconds later, and a second failure is logged and not delivered.
 - **A Gmail announcement names only the mailbox.** Gmail tells Rome Cloud's Google gateway that a mailbox changed, and the gateway passes that to each instance watching it (rome-cloud `docs/google-gateway.md`). The connection then reads the mailbox's history from the last point it read and stores each new inbox message as one event, so a lost or repeated announcement loses or repeats nothing. Each check of the follow reads the history again, which also catches up after one was lost. The token stays in core: the connection reads through `core:gmail_read` and starts the announcements through `core:gmail_watch`.
+- **An Outlook notification names only the mailbox, as far as the connection reads it.** This Rome subscribes its Outlook inbox at Microsoft Graph, which notifies Rome Cloud's Microsoft gateway of each new message; the gateway passes "this mailbox changed" to each instance watching it (rome-cloud `docs/microsoft-gateway.md`). The connection then reads the inbox's message delta from the last delta link it kept and stores each new inbox message as one event, so a lost or repeated notification loses or repeats nothing, and each check of the follow reads the delta again. The subscription lasts three days and core renews it every six hours, and at once when Graph asks for it. The token stays in core: the connection reads through `core:outlook_read` and subscribes through `core:outlook_watch`.
 - **The connection drops only what is not an event for the follower:** spam, trash, a kind the follow has off, a repeat. It describes each event in generic fields (`byYou`, `addressedTo`) and labels, and never judges whether it matters. [ADR](../adrs/model-triage-over-code-filters.md)
 - **Nothing after the connection drops an event in code.** What the guardian did, who sent it and how it is addressed reach triage as fields. A follow's options are structured values the catalog declares, reaching triage as the guardian's wishes in words from the catalog's labels: guidance, never filters. Its free-text `preference` covers what no option does.
 

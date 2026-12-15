@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { GMAIL_WATCHES_KEY } from "../../connections/gmail/watch.js";
+import { OUTLOOK_WATCHES_KEY } from "../../connections/outlook/watch.js";
 import { Hono } from "hono";
 import { settingsRoutes } from "./settings.js";
 import { createTestDb, buildTestDeps, type TestDb, type TestDeps } from "../../test/helpers.js";
@@ -361,6 +362,25 @@ describe("Settings API", () => {
     const res = await putSettings(app, { [GMAIL_WATCHES_KEY]: [] });
     expect(res.status).toBe(400);
     expect(await deps.settingsRepo.get(GMAIL_WATCHES_KEY)).toEqual(stored);
+  });
+
+  it("keeps the Outlook watch and its deposit secret out of the generic read and write", async () => {
+    const stored = [
+      {
+        mailboxId: "6f0e4a2b-8c1d-4e5f-9a0b-1c2d3e4f5a6b",
+        emailAddress: "mei@contoso.com",
+        depositUrl: "https://relay.test/h/m",
+        depositSecret: "outlook-secret",
+      },
+    ];
+    await deps.settingsRepo.set(OUTLOOK_WATCHES_KEY, stored);
+    const read = await (await app.request("/settings")).text();
+    expect(read).not.toContain(OUTLOOK_WATCHES_KEY);
+    expect(read).not.toContain("outlook-secret");
+
+    const res = await putSettings(app, { [OUTLOOK_WATCHES_KEY]: [] });
+    expect(res.status).toBe(400);
+    expect(await deps.settingsRepo.get(OUTLOOK_WATCHES_KEY)).toEqual(stored);
   });
 
   // A guardianTimezone change must re-target floating routines.

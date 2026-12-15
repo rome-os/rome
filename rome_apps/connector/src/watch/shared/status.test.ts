@@ -116,8 +116,9 @@ describe("listWatchSources", () => {
       ["linear", "ready", "me@example.com"],
       ["notion", "not_connected", undefined],
       ["stripe", "ready", "Acme Inc"],
-      // Rome's own Google connection is read through core, which this case has not.
+      // Rome's own Google and Outlook connections are read through core, which this case has not.
       ["google", "not_connected", undefined],
+      ["microsoft", "not_connected", undefined],
     ]);
     expect(watch[1]?.kinds[0]?.triggers[0]?.eventName).toBe(
       "provider:event:googlecalendar.googlecalendar_event_starting_soon_trigger",
@@ -178,6 +179,7 @@ describe("listWatchSources", () => {
       ["notion", "not_connected"],
       ["stripe", "error"],
       ["google", "not_connected"],
+      ["microsoft", "not_connected"],
     ]);
     expect(watch[1]?.statusReason).toBe(COMPOSIO_WEBHOOK_ELSEWHERE_REASON);
     expect(target).toHaveBeenCalledTimes(1);

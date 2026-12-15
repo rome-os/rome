@@ -19,13 +19,19 @@ import { settings } from "../db/schema.js";
 // `googleWebhookSecret` signs the Gmail announcements Rome Cloud's Google
 // gateway deposits for this instance, and `googleHistory` is where each
 // watched mailbox's history was last read, as JSON (watch/adapters/google).
+//
+// `microsoftWebhookSecret` signs the Outlook notifications Rome Cloud's
+// Microsoft gateway deposits for this instance, and `microsoftDelta` is where
+// each watched mailbox's inbox was last read, as JSON (watch/adapters/microsoft).
 export type SettingsKey =
   | "webhookSecret"
   | "webhookEndpointId"
   | "githubWebhookSecret"
   | "composioProject"
   | "googleWebhookSecret"
-  | "googleHistory";
+  | "googleHistory"
+  | "microsoftWebhookSecret"
+  | "microsoftDelta";
 
 export class SettingsStore {
   constructor(private readonly db: AppDbContext) {}
