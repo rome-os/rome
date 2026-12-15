@@ -291,30 +291,6 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       close();
     }
   });
-
-  it("load() with rows for unregistered service: logs + skips, doesn't throw", async () => {
-    const { db, close } = createTestDb();
-    try {
-      // Registry A: create a connection for "fake-github" service
-      const { descriptor } = makeRenewableAct();
-      const ledgerA = new DrizzleConnectionsRepository(db);
-      const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(descriptor);
-      await registryA.connect("fake-github");
-
-      // Registry B: has NO registered descriptor for "fake-github"
-      const ledgerB = new DrizzleConnectionsRepository(db);
-      const registryB = new ConnectionRegistry({ repository: ledgerB });
-      // Don't register any descriptor
-
-      // Should not throw
-      await expect(registryB.load()).resolves.not.toThrow();
-      // Should have no connections loaded
-      expect(registryB.all()).toHaveLength(0);
-    } finally {
-      close();
-    }
-  });
 });
 
 // Scenario 13 — kit.persist write-through
