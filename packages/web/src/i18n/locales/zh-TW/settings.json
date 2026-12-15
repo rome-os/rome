@@ -527,7 +527,6 @@
     "accountGuide": {
       "settingsTitle": "還要在 {{kind}} 裡確認",
       "chatLinkScan": "掃描 QR 碼開啟和這個帳號的對話，試一試",
-      "chatLinkAlt": "開啟和這個帳號對話的QR 碼",
       "rechecking": "Rome 會自己再檢查",
       "chatLinkOpen": "打開和這個帳號的對話"
     }

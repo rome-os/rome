@@ -46,7 +46,7 @@ describe("AccountGuide", () => {
     );
   });
 
-  it("shows the chat link's QR code", () => {
+  it("shows the chat link's QR code, which opens the chat too", () => {
     render(
       <AccountGuide
         kindName="LINE"
@@ -56,11 +56,9 @@ describe("AccountGuide", () => {
         }}
       />,
     );
-    expect(
-      screen
-        .getByRole("img", { name: "QR code that opens a chat with the account" })
-        .getAttribute("src"),
-    ).toBe("data:image/png;base64,AA");
+    const link = screen.getByRole("link", { name: "Open a chat with the account" });
+    expect(link.getAttribute("href")).toBe("https://line.me/R/ti/p/@rome");
+    expect(link.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA");
     expect(screen.queryByRole("heading")).toBeNull();
   });
 

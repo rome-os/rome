@@ -55,11 +55,15 @@ export function AccountGuide({ account, kindName }: { account: Account; kindName
       )}
       {chatLink?.qr ? (
         <div className="flex items-center gap-4 rounded-8 bg-muted p-3">
-          <img
-            src={chatLink.qr}
-            alt={t("connections.accountGuide.chatLinkAlt")}
-            className="size-24 shrink-0 rounded-4 bg-white p-1"
-          />
+          {/* The code is also the link, for a guardian on the phone that has
+              the app, who cannot scan their own screen. */}
+          <a href={chatLink.url} target="_blank" rel="noreferrer" className="shrink-0">
+            <img
+              src={chatLink.qr}
+              alt={t("connections.accountGuide.chatLinkOpen")}
+              className="size-24 rounded-4 bg-white p-1"
+            />
+          </a>
           <p className="text-ui">{t("connections.accountGuide.chatLinkScan")}</p>
         </div>
       ) : chatLink ? (
