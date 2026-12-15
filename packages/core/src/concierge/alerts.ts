@@ -281,7 +281,9 @@ export class ImportantDelivery {
     for (const [owner, ends] of quietOf) if (ends === null || ends <= now) this.held.delete(owner);
     if (failed) this.schedule(this.deps.now() + RETRY_MS);
     else if (quietEnd !== null || breakerEnd !== null) {
-      this.schedule(Math.min(quietEnd ?? Number.POSITIVE_INFINITY, breakerEnd ?? Number.POSITIVE_INFINITY));
+      this.schedule(
+        Math.min(quietEnd ?? Number.POSITIVE_INFINITY, breakerEnd ?? Number.POSITIVE_INFINITY),
+      );
     }
   }
 }
