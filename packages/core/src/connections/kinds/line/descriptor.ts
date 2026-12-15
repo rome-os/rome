@@ -10,6 +10,8 @@ import { CredentialRejected } from "../../errors.js";
 import { headerOf } from "../../mailbox.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
+import type { ChatLink } from "@rome/api-types/connection-kinds";
+import QRCode from "qrcode";
 import type {
   AuthScheme,
   ConnectionDescriptor,
@@ -50,6 +52,12 @@ const lineGrantProfileSchema = z
     displayName: z.string().optional(),
   })
   .strict();
+
+/** The `@` id a stored profile names, or null for one that no longer parses. */
+function basicIdOf(record: ProfileRecord): string | null {
+  const parsed = lineGrantProfileSchema.safeParse(record);
+  return parsed.success ? parsed.data.basicId : null;
+}
 
 function toLineDisplay(record: ProfileRecord): ProfileDisplay {
   const profile = lineGrantProfileSchema.parse(record);
@@ -108,6 +116,70 @@ export function managerPage(basicId: string | null, page: "response" | "account"
   if (!basicId || !BASIC_ID.test(basicId)) return "https://manager.line.biz/";
   const base = `https://manager.line.biz/account/${basicId}/setting`;
   return page === "response" ? `${base}/response` : base;
+}
+
+/** The link that adds the account as a friend in LINE, which opens a chat
+ *  with it; null for an id LINE would not write into a link. */
+export function addFriendUrl(basicId: string): string | null {
+  return BASIC_ID.test(basicId) ? `https://line.me/R/ti/p/${basicId}` : null;
+}
+
+/** The settings Rome cannot read through the Messaging API, each with the
+ *  page of the Manager where the guardian makes sure of it. */
+export function lineSettingsToCheck(basicId: string | null): NeededSetting[] {
+  return [
+    {
+      id: "line.replies",
+      params: {},
+      text: "In Response settings, make sure Greeting message and Auto-response are off",
+      page: "Response settings",
+      url: managerPage(basicId, "response"),
+    },
+    {
+      id: "line.groups",
+      params: {},
+      text: "In Account settings, make sure the account can join group chats",
+      page: "Account settings",
+      url: managerPage(basicId, "account"),
+    },
+  ];
+}
+
+/** A QR code as an SVG `data:` URL, drawn at once so a list of accounts
+ *  can carry it. */
+export function qrSvg(text: string): string {
+  const modules = QRCode.create(text, { errorCorrectionLevel: "M" }).modules;
+  const size = modules.size;
+  const margin = 2;
+  let path = "";
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // `get` takes the row, then the column.
+      if (modules.get(y, x)) path += `M${x + margin} ${y + margin}h1v1h-1z`;
+    }
+  }
+  const side = size + margin * 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${path}" fill="#000"/></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+const chatLinks = new Map<string, ChatLink>();
+
+/** The account's add-friend link and its QR code, drawn once per account. A
+ *  QR code that cannot be drawn leaves the link alone. */
+export function lineChatLink(basicId: string): ChatLink | null {
+  const url = addFriendUrl(basicId);
+  if (!url) return null;
+  const known = chatLinks.get(url);
+  if (known) return known;
+  let link: ChatLink = { url };
+  try {
+    link = { url, qr: qrSvg(url) };
+  } catch (error) {
+    log.warn("line add-friend QR could not be drawn", { error: describe(error) });
+  }
+  chatLinks.set(url, link);
+  return link;
 }
 
 /** What the account still needs, checked once it is connected: the steps
@@ -223,6 +295,11 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     connectionKind: LINE_KIND,
     label: "LINE",
     reviveProfile: toLineDisplay,
+    settingsToCheck: (record) => lineSettingsToCheck(basicIdOf(record)),
+    chatLinkOf: (record) => {
+      const basicId = basicIdOf(record);
+      return basicId ? lineChatLink(basicId) : null;
+    },
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     link: "own_account",
@@ -316,7 +393,8 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                 {
                   id: "line.webhook",
                   params: {},
-                  text: "Turn on Webhook in LINE's response settings",
+                  text: "In Response settings, turn on Webhook",
+                  page: "Response settings",
                   url: managerPage(basicId, "response"),
                 },
               ];

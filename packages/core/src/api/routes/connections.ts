@@ -37,6 +37,7 @@ import {
   type ConnectionStatus,
   type NeededSetting,
 } from "../../connections/status.js";
+import type { ChatLink } from "@rome/api-types/connection-kinds";
 import { disconnectConnection } from "../../connections/disconnect.js";
 import type {
   Capability,
@@ -181,6 +182,11 @@ export interface ConnectionView
    *  stands: a working GitHub App connection whose installations GitHub has
    *  not told yet. Its status may change within seconds. */
   checking?: true;
+  /** Settings Rome cannot read on the platform, for the guardian to make
+   *  sure of. They never change `status`. */
+  settingsToCheck?: NeededSetting[];
+  /** How to open a chat with the account on its platform. */
+  chatLink?: ChatLink;
 }
 
 /** A connection's view before the facts read from outside Rome join it, and
@@ -254,6 +260,13 @@ function buildConnectionView(
   const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
+  const descriptor = registry.getDescriptor(conn.connectionKind);
+  const settingsToCheck =
+    record?.profile && descriptor?.settingsToCheck
+      ? descriptor.settingsToCheck(record.profile)
+      : [];
+  const chatLink =
+    record?.profile && descriptor?.chatLinkOf ? descriptor.chatLinkOf(record.profile) : null;
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
@@ -300,6 +313,8 @@ function buildConnectionView(
     severalAccounts: offersAnotherAccount(registry.getDescriptor(conn.connectionKind)),
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
+    ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+    ...(chatLink ? { chatLink } : {}),
   };
 }
 
