@@ -145,7 +145,7 @@ export function outputTitle(name: string): string {
 }
 
 const TYPE_ICON: Record<OutputType, { icon: ReactNode; tint: string }> = {
-  document: { icon: <FileText />, tint: "bg-primary/10 text-primary" },
+  document: { icon: <FileText />, tint: "bg-primary/10 text-primary-text" },
   spreadsheet: { icon: <Sheet />, tint: "bg-success-bg text-success-fg" },
   page: { icon: <AppWindow />, tint: "bg-info-bg text-info-fg" },
   image: { icon: <FileImage />, tint: "bg-brand/15 text-brand" },

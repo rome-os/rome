@@ -56,7 +56,7 @@ export function AppStoreRemixConfirm({ intent, onConfirm, onCancel, inDialog = f
   const Title = inDialog ? DialogTitle : "h1";
   return (
     <section className="flex flex-col gap-4" aria-busy={!current}>
-      <GitFork className="size-8 text-primary" aria-hidden />
+      <GitFork className="size-8 text-primary-text" aria-hidden />
       <Title className="text-title text-foreground">{t("remixStore.title")}</Title>
       {!current ? (
         <p role="status" className="text-ui text-muted-foreground">

@@ -126,7 +126,7 @@ export function PresetCard({ item }: { item: PresetItem }) {
           href={traceUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="relative z-10 text-xs font-medium text-primary hover:underline"
+          className="relative z-10 text-xs font-medium text-primary-text hover:underline"
         >
           See how it was built →
         </a>

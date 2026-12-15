@@ -46,7 +46,7 @@ function Strong(props: ComponentPropsWithoutRef<"strong">) {
 function A(props: ComponentPropsWithoutRef<"a">) {
   return (
     <a
-      className="text-primary underline underline-offset-2"
+      className="text-primary-text underline underline-offset-2"
       target="_blank"
       rel="noreferrer"
       {...props}

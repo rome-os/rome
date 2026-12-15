@@ -53,7 +53,7 @@
   --tw-prose-body: var(--foreground);
   --tw-prose-headings: var(--foreground);
   --tw-prose-lead: var(--muted-foreground);
-  --tw-prose-links: var(--primary);
+  --tw-prose-links: var(--primary-text);
   --tw-prose-bold: var(--foreground);
   --tw-prose-counters: var(--muted-foreground);
   --tw-prose-bullets: var(--muted-foreground);
@@ -405,6 +405,7 @@ button.rome-upgrade-row:hover {
   --foreground: var(--primary-foreground);
   --muted-foreground: color-mix(in oklab, var(--primary-foreground) 75%, transparent);
   --primary: var(--primary-foreground);
+  --primary-text: var(--primary-foreground);
   --muted: color-mix(in oklab, var(--primary-foreground) 18%, transparent);
   --border: color-mix(in oklab, var(--primary-foreground) 30%, transparent);
   --border-strong: color-mix(in oklab, var(--primary-foreground) 45%, transparent);

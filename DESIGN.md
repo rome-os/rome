@@ -425,7 +425,7 @@ Components are precise and restrained. Each one declares its own typography role
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
 - **Destructive:** 10% red tint with Signal Red label. Hover deepens to 20%. Never a solid red fill.
-- **Link:** `primary` text, underline on hover with a 4px offset.
+- **Link:** `primary-text` text, underline on hover with a 4px offset.
 - **Press:** Every button drops 1px on active. Focus is the shared 1px `ring` outline at 50% alpha, outside the box. Disabled is 50% opacity with pointer events off.
 
 ### Badges and Chips

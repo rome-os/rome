@@ -279,7 +279,7 @@ export function CodexDeviceLoginModal({ open, onClose, onConnected }: CodexDevic
                           href={CHATGPT_SECURITY_URL}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-foreground underline underline-offset-2 hover:text-primary"
+                          className="text-foreground underline underline-offset-2 hover:text-primary-text"
                         />
                       ),
                     }}
@@ -333,7 +333,7 @@ export function CodexDeviceLoginModal({ open, onClose, onConnected }: CodexDevic
                         {t("codexDeviceLogin.copied")}
                       </span>
                     ) : (
-                      <span className="flex items-center gap-2 text-ui text-muted-foreground transition-colors group-hover:text-primary">
+                      <span className="flex items-center gap-2 text-ui text-muted-foreground transition-colors group-hover:text-primary-text">
                         <Copy className="h-4 w-4 shrink-0" aria-hidden />
                         {t("codexDeviceLogin.copy")}
                       </span>
