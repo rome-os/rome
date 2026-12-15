@@ -304,6 +304,7 @@ class ChatStore(
             // The server fills each task card's question or approval when it hands a page out.
             is LiveEvent.CardSettled -> if (event.sessionId == sessionId) refresh()
             LiveEvent.Reconnected -> refresh()
+            else -> Unit
         }
     }
 

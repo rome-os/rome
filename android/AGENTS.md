@@ -25,4 +25,6 @@ The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle pro
 
 **Every press on a card goes to core, by the message that holds the card** (`POST /chat/widgets/<messageId>/events`), never by its `toolUseId` and never straight to an app's API. Core checks the card declares the event and calls the app; only a card's `bind` reads the app's API itself. A card locks only when core's reply says `answered`; a reply with `open` (Connect) leaves it open.
 
+**The task list writes its times as epoch milliseconds, the outputs list as ISO strings.** Read a task row's times with `millisOf`, which takes either; a row that fails to read drops alone, so a wrong type empties the list quietly.
+
 **A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.

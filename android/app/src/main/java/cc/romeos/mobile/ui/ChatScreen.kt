@@ -57,6 +57,8 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.agent.ActivityLine
+import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.net.ConciergeChat
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
@@ -77,15 +79,20 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     val store by workspace.current.collectAsStateWithLifecycle()
     val task by workspace.task.collectAsStateWithLifecycle()
     val sessions by workspace.sessions.collectAsStateWithLifecycle()
+    val agentPage by workspace.agentPage.collectAsStateWithLifecycle()
+    val agentName by workspace.agentName.collectAsStateWithLifecycle()
+    val activity by workspace.activity.collectAsStateWithLifecycle()
+    val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) workspace.refreshChats() }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = agentPage != null && task == null && !drawer.isOpen) { workspace.closeAgentPage() }
     BackHandler(enabled = task != null && !drawer.isOpen) { workspace.closeTask() }
 
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = task == null,
+        gesturesEnabled = task == null && agentPage == null,
         drawerContent = {
             ChatDrawer(
                 name = workspace.name,
@@ -105,25 +112,40 @@ fun ChatShell(workspace: Workspace, onSignOut: () -> Unit) {
     ) {
         val openTask = task
         val current = store
+        val page = agentPage
         when {
             openTask != null -> ChatScreen(
                 store = openTask,
                 workspace = workspace,
-                title = sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat),
+                title = { Text(sessions[openTask.sessionId]?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.task_chat), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigation = {
                     IconButton(onClick = workspace::closeTask) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                 },
             )
-            current != null -> ChatScreen(
-                store = current,
-                workspace = workspace,
-                title = chats.firstOrNull { it.id == current.sessionId }?.let { chatTitle(it) } ?: stringResource(R.string.chat),
-                navigation = {
-                    IconButton(onClick = { scope.launch { drawer.open() } }) {
-                        Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
-                    }
-                },
-            )
+            page != null -> AgentPage(workspace, page)
+            current != null -> {
+                val chat = chats.firstOrNull { it.id == current.sessionId }
+                val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
+                ChatScreen(
+                    store = current,
+                    workspace = workspace,
+                    title = {
+                        ChatIdentity(
+                            name = agentDisplayName(agentName),
+                            line = ActivityLine.of(activity[current.sessionId]),
+                            // A topic chat keeps its own name under the Concierge's, while nothing runs.
+                            subtitle = chat?.takeIf { !it.main }?.let { chatTitle(it) },
+                            onOpen = { workspace.openAgentPage(AgentTab.Tasks) },
+                        )
+                    },
+                    navigation = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }) {
+                            Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
+                        }
+                    },
+                    actions = { ChatHeaderActions(needsYou, onAgent = workspace::openAgentPage) },
+                )
+            }
         }
     }
 }
@@ -194,7 +216,13 @@ private fun DrawerChat(chat: ConciergeChat, selected: Boolean, onOpen: (String) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(store: ChatStore, workspace: Workspace, title: String, navigation: @Composable () -> Unit) {
+fun ChatScreen(
+    store: ChatStore,
+    workspace: Workspace,
+    title: @Composable () -> Unit,
+    navigation: @Composable () -> Unit,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+) {
     val state by store.state.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -207,8 +235,9 @@ fun ChatScreen(store: ChatStore, workspace: Workspace, title: String, navigation
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = title,
                 navigationIcon = navigation,
+                actions = actions,
             )
         },
     ) { padding ->

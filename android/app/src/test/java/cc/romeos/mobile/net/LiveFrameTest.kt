@@ -43,8 +43,23 @@ class LiveFrameTest {
         )
     }
 
+    @Test fun readsTheAgentPagesEvents() {
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = false)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1","list":false}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.TasksChanged("c1", list = true)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1","follows":true}}"""),
+        )
+        assertEquals(LiveFrame.Event("t", LiveEvent.OutputsChanged("c1")), LiveFrame.parse("""{"type":"event","topic":"t","event":"outputs_changed","data":{"chatId":"c1"}}"""))
+        val activity = LiveFrame.parse("""{"type":"event","topic":"concierge.activity","event":"concierge_activity","data":{"chatId":"c1","activity":{"kind":"working"},"at":12}}""") as LiveFrame.Event
+        assertEquals(12.0, (activity.event as LiveEvent.Activity).at)
+        assertEquals(LiveFrame.Event("t", LiveEvent.AgentName(null)), LiveFrame.parse("""{"type":"event","topic":"t","event":"agent_name_changed","data":{"agentName":"  "}}"""))
+    }
+
     @Test fun skipsWhatItDoesNotRead() {
-        assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1"}}"""))
+        assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"inputs_settled","data":{"chatId":"c1"}}"""))
         assertNull(LiveFrame.parse("not json"))
         assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"session_running","data":{"sessionId":"c1"}}"""))
     }
