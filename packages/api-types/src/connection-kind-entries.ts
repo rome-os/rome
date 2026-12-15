@@ -120,6 +120,7 @@ const ORDER = [
   "github_app",
   "google",
   "microsoft",
+  "notion",
   "shopify",
 ];
 
