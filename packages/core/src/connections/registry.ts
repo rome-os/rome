@@ -831,6 +831,8 @@ class ConnectionImpl implements Connection {
   private readonly renewedSinceGranted = new Set<GrantName>();
   /** In-flight renewal promise per grant (single-flight coalescing). */
   private readonly renewalsInFlight = new Map<GrantName, Promise<void>>();
+  // The last mailbox delivery of each chat, so the next waits for it.
+  private readonly chatDeliveries = new Map<string, Promise<void>>();
   /** The stop() drains of transports torn down without waiting. */
   private readonly retiring = new Set<Promise<void>>();
   /** Per-grant serialization: the tail of a promise-chain mutex, keyed by grant
@@ -1225,10 +1227,24 @@ class ConnectionImpl implements Connection {
    * order, then delivers its messages through the live talker. A chat's
    * messages go one at a time, each once the one before is recorded, and a
    * chat stops at its first that is not, so a resend records them in order;
-   * different chats go side by side. `taken` once Chats has recorded every
+   * different chats go side by side. A chat's messages wait for those of an
+   * earlier request still being delivered, which the mailbox may have stopped
+   * waiting for. `taken` once Chats has recorded every
    * message; `not_yet` when one was refused for now, so the mailbox sends the
    * request again and Chats records each message once.
    */
+  /** Runs `deliver` once every earlier delivery of `chatId` has settled. */
+  private afterChat(chatId: string, deliver: () => Promise<void>): Promise<void> {
+    const before = this.chatDeliveries.get(chatId) ?? Promise.resolve();
+    const run = before.then(deliver, deliver);
+    const tail = run.catch(() => {});
+    this.chatDeliveries.set(chatId, tail);
+    void tail.then(() => {
+      if (this.chatDeliveries.get(chatId) === tail) this.chatDeliveries.delete(chatId);
+    });
+    return run;
+  }
+
   async takeFromMailbox(contents: MailboxContents): Promise<"taken" | "not_yet"> {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
@@ -1240,17 +1256,18 @@ class ConnectionImpl implements Connection {
       if (chat) chat.push(msg);
       else chats.set(msg.where.chatId, [msg]);
     }
-    // Every chat settles before the mailbox is answered, so nothing of this
-    // request is still being delivered when the next one arrives.
+    // Every chat settles before the mailbox is answered.
     const settled = await Promise.allSettled(
-      [...chats.values()].map(async (messages) => {
-        for (const msg of messages) {
-          // A talker torn down mid-request has no handlers left to record the
-          // rest, so they wait for the resend.
-          if (epoch.dead) throw new RecordingStopped();
-          await this.accept(slot, epoch, msg);
-        }
-      }),
+      [...chats].map(([chatId, messages]) =>
+        this.afterChat(chatId, async () => {
+          for (const msg of messages) {
+            // A talker torn down mid-request has no handlers left to record
+            // the rest, so they wait for the resend.
+            if (epoch.dead) throw new RecordingStopped();
+            await this.accept(slot, epoch, msg);
+          }
+        }),
+      ),
     );
     const failures = settled.flatMap((s) => (s.status === "rejected" ? [s.reason] : []));
     const failure = failures.find((err) => !(err instanceof DeliveryRefused));

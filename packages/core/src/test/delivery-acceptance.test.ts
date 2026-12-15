@@ -342,6 +342,28 @@ describe("a delivery settles once Chats has the message on record", () => {
     expect(answer).toBe("not_yet");
   });
 
+  it("records a chat's messages in order when a later request arrives while an earlier one is still delivering", async () => {
+    const { reads, receive, recorded, hear } = await connect({ awaitsAcceptance: false });
+    const held = gate();
+    hear(async (message) => {
+      if (message.id === "m1") await held.opened;
+    });
+    const requests = [
+      { messages: [said("m1", "first"), said("m2", "second")] },
+      { messages: [said("m3", "third")] },
+    ];
+    reads(async () => requests.shift() ?? { messages: [] });
+    const earlier = receive();
+    await settle();
+    // The mailbox stopped waiting for the earlier request and sent the next.
+    const later = receive();
+    await settle();
+    held.open();
+    await expect(earlier).resolves.toBe("taken");
+    await expect(later).resolves.toBe("taken");
+    expect(recorded).toEqual(["first", "second", "third"]);
+  });
+
   it("answers not yet for the rest of a chat when its talker is torn down mid-request", async () => {
     const { reads, receive, recorded, hear, tearDown } = await connect({ awaitsAcceptance: false });
     const held = gate();
