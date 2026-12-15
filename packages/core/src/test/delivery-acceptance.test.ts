@@ -156,7 +156,7 @@ describe("a delivery settles once Chats has the message on record", () => {
     const hear = (handler: (message: connections.Message) => Promise<void>) =>
       registry.get(connection.id).hearTalker(handler);
     /** Tears the talker down, as when its credential is revoked. */
-    const tearDown = () => registry.get(connection.id).revoke("bot");
+    const tearDown = () => registry.revoke(connection.id, "bot");
     return {
       tearDown,
       deliver,
