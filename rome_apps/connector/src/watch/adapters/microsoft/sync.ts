@@ -166,6 +166,18 @@ function deltaQuery(cursor: Cursor): Record<string, string> {
   };
 }
 
+/**
+ * Whether Graph refused the delta's state token: Outlook answers an expired or
+ * evicted one with a 40X-series error, such as 410 or `syncStateNotFound`, and
+ * a new round is the way on.
+ * https://learn.microsoft.com/en-us/graph/delta-query-overview#synchronization-reset
+ */
+function tokenRefused(error: string | undefined, withToken: boolean): boolean {
+  const status = /HTTP (\d{3})\b/.exec(error ?? "")?.[1];
+  if (status === "410" || /\(\w*syncState\w*\)/i.test(error ?? "")) return true;
+  return withToken && (status === "400" || status === "404");
+}
+
 export type SyncOutcome =
   | { kind: "read"; stored: number }
   /** No cursor for this mailbox: nothing is watched here. */
@@ -197,9 +209,7 @@ export async function syncMailbox(ctx: SyncContext, mailboxId: string): Promise<
     })) as Read;
     const reply = replyOf(result);
     if (!reply) {
-      // An expired or unknown state token: Graph wants a full round again.
-      // https://learn.microsoft.com/en-us/graph/delta-query-overview#synchronization-reset
-      if (/HTTP 410\b/.test(result.error ?? "")) return restart(ctx, key, cursor);
+      if (tokenRefused(result.error, link !== null)) return restart(ctx, key, cursor);
       // Asking again within seconds cannot help: the guardian has to connect Outlook again.
       if (/^outlook_(not_connected|connection_broken):/.test(result.error ?? ""))
         return { kind: "no_connection" };

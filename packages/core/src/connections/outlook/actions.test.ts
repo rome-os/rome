@@ -64,6 +64,24 @@ describe("Outlook actions", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("names Graph's own error code when a read is refused", async () => {
+    const { actions, invoke } = harness();
+    invoke.mockResolvedValueOnce({
+      status: 400,
+      data: { error: { code: "syncStateNotFound", message: "x" } },
+      headers: {},
+    });
+    expect(await read(actions)).toEqual({
+      status: "error",
+      error: "Microsoft Graph returned HTTP 400 (syncStateNotFound).",
+    });
+    invoke.mockResolvedValueOnce({ status: 503, data: null, headers: {} });
+    expect(await read(actions)).toEqual({
+      status: "error",
+      error: "Microsoft Graph returned HTTP 503.",
+    });
+  });
+
   it("reads as not connected only when no Outlook account is, not when a grant is broken", async () => {
     expect(await read(harness([]).actions, "/anything")).toMatchObject({
       status: "error",

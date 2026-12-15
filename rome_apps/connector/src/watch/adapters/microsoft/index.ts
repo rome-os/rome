@@ -82,13 +82,17 @@ async function ensureWatch(
     emailAddress,
     connectionId: typeof connectionId === "string" ? connectionId : "",
   });
-  // A new watch ends Graph's first delta round now; a check of one that runs
-  // reads what a notification may have missed.
-  await syncMailbox(ctx, mailboxId).catch((error: unknown) =>
-    ctx.log.warn("outlook catch-up read failed", {
-      error: error instanceof Error ? error.message : String(error),
-    }),
-  );
+  // A check of a watch that runs reads what a notification may have missed. A
+  // new one reads nothing yet: a follow arms its routines only after this, so
+  // mail read now would reach no one. The first notification or check reads
+  // it, from where the watch began.
+  if (!started) {
+    await syncMailbox(ctx, mailboxId).catch((error: unknown) =>
+      ctx.log.warn("outlook catch-up read failed", {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
   return { ok: true, subscription: started ? "created" : "existing" };
 }
 

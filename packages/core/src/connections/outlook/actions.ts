@@ -20,10 +20,20 @@ export function hasScope(scopes: unknown, scope: string): boolean {
   );
 }
 
+/** Graph's own error code, such as `syncStateNotFound`, when its body names one. */
+function graphErrorCode(data: unknown): string | null {
+  const code = (data as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : null;
+}
+
 function response(result: unknown, connectionId: string): ActionResult {
   const reply = result as OutlookResponse;
   if (reply.status < 200 || reply.status >= 300) {
-    return { status: "error", error: `Microsoft Graph returned HTTP ${reply.status}.` };
+    const code = graphErrorCode(reply.data);
+    return {
+      status: "error",
+      error: `Microsoft Graph returned HTTP ${reply.status}${code ? ` (${code})` : ""}.`,
+    };
   }
   return { status: "ok", data: { ...reply, connectionId } };
 }

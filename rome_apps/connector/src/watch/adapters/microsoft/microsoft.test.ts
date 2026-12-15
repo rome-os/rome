@@ -220,6 +220,28 @@ describe("syncMailbox", () => {
     expect(restarted.since).toBe(floor);
   });
 
+  it("starts a new round when Graph refuses the token with another 40X", async () => {
+    for (const error of [
+      "Microsoft Graph returned HTTP 400 (syncStateNotFound).",
+      "Microsoft Graph returned HTTP 400.",
+      "Microsoft Graph returned HTTP 404.",
+      "Microsoft Graph returned HTTP 403 (syncStateInvalid).",
+    ]) {
+      await start("other");
+      await start();
+      handlers[DELTA] = () => page([], { delta: "d1" });
+      await syncMailbox(ctx(), MAILBOX_ID);
+      handlers[DELTA] = () => ({ status: "error", error });
+      handlers["core:outlook_read /v1.0/me"] = () => read({ id: MAILBOX_ID, mail: ME });
+      expect(await syncMailbox(ctx(), MAILBOX_ID)).toEqual({ kind: "restarted" });
+    }
+    // The first round has no token to refuse: its 400 is a real error.
+    await start("other");
+    await start();
+    handlers[DELTA] = () => ({ status: "error", error: "Microsoft Graph returned HTTP 400." });
+    await expect(syncMailbox(ctx(), MAILBOX_ID)).rejects.toThrow(/could not be read/);
+  });
+
   it("reaches back at most a day when it restarts after a long gap", async () => {
     await start();
     const cursors = await cursor();
@@ -497,12 +519,11 @@ describe("the microsoft adapter", () => {
     expect(calls).toEqual([]);
   });
 
-  it("starts the watch with this Rome's mailbox and secret, ends the first round, then catches up on checks", async () => {
+  it("starts the watch with this Rome's mailbox and secret, reads nothing before the follow is armed, then catches up on checks", async () => {
     handlers["core:outlook_watch"] = () => ({
       status: "ok",
       data: { mailboxId: MAILBOX_ID, emailAddress: ME, connectionId: "microsoft-1" },
     });
-    handlers[DELTA] = () => page([], { delta: "d1" });
     const first = await adapter.ensure(env(), {
       target: undefined,
       kinds: ["new_mail"],
@@ -515,11 +536,10 @@ describe("the microsoft adapter", () => {
       name: "core:outlook_watch",
       args: { depositUrl: MAILBOX, depositSecret: secret },
     });
-    expect((await cursor())[MAILBOX_ID].link).toEqual({
-      round: "delta",
-      state: { $deltatoken: "d1" },
-    });
-    // A later check of the running watch catches up on what a notification missed.
+    // Mail that arrives while the follow arms its routines waits in the first round.
+    expect(calls.map((call) => call.name)).toEqual(["core:outlook_watch"]);
+    expect((await cursor())[MAILBOX_ID].link).toBeNull();
+    // A later check of the running watch reads it, and what a notification missed.
     handlers[DELTA] = () =>
       page([{ id: "m9", receivedDateTime: new Date().toISOString() }], {
         delta: "d2",
