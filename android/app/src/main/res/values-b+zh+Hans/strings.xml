@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sign_in_title">登录后打开你的 Rome</string>
+    <string name="continue_with_google">通过 Google 继续</string>
+    <string name="continue_with_microsoft">通过 Microsoft 继续</string>
+    <string name="sign_out">退出登录</string>
+    <string name="try_again">重试</string>
+    <string name="opening_your_rome">正在打开你的 Rome</string>
+    <string name="choose_a_rome">选择一个 Rome</string>
+    <string name="rome_stopped">已停止</string>
+    <string name="no_rome_title">还没有可打开的 Rome</string>
+    <string name="no_rome_hint">在 Rome Cloud 创建一个后再打开。</string>
+    <string name="stopped_title">你的 Rome 已停止</string>
+    <string name="stopped_hint">在 Rome Cloud 启动后再打开。</string>
+
+    <string name="error_cancelled">登录已取消</string>
+    <string name="error_cloud_unauthorized">Rome Cloud 登录已过期</string>
+    <string name="error_not_ready">这个 Rome 还没准备好</string>
+    <string name="error_access_denied">你没有这个 Rome 的访问权限</string>
+    <string name="error_not_owner">先在浏览器中登录一次这个 Rome，再试一次</string>
+    <string name="error_session_rejected">登录未完成</string>
+    <string name="error_network">连接不上 Rome Cloud</string>
+    <string name="error_invalid_response">收到的登录信息无效</string>
+    <string name="error_instance_unreachable">无法连接你的 Rome</string>
+
+    <string name="chat">Chat</string>
+    <string name="topic_chats">话题聊天</string>
+    <string name="new_chat">新聊天</string>
+    <string name="open_menu">打开菜单</string>
+    <string name="message">发消息</string>
+    <string name="send">发送</string>
+    <string name="stop">停止</string>
+    <string name="working_on_it">正在处理</string>
+    <string name="load_failed">无法加载此聊天</string>
+    <string name="not_sent">未发送</string>
+    <string name="send_again">再发一次</string>
+    <string name="not_sure_sent">不确定 Chat 是否收到。可以再发一次。</string>
+    <string name="didnt_finish">未完成</string>
+    <string name="didnt_finish_reason">未完成：%1$s</string>
+    <string name="shown_only_on_web">这部分内容需要在 Web 上查看</string>
+</resources>

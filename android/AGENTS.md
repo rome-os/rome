@@ -1,0 +1,22 @@
+# android/
+
+The native Android app (Kotlin, Jetpack Compose, Material 3). It is a Gradle project, not a pnpm workspace member, so `pnpm typecheck` and `pnpm test:unit` never touch it. Sign-in lives in `auth/`, the API client and wire models in `net/`, chat state in `chat/`, and screens in `ui/`.
+
+## Playbook
+
+- Before building, testing or running the app, read [`README.md`](README.md).
+- When porting a flow from the iOS app, read its Swift source and its traps in [`../ios/AGENTS.md`](../ios/AGENTS.md) first: the server behaves the same for both apps.
+- When reading a new wire field, add it to `net/Models.kt` with a default, so an older server keeps decoding. `RomeJson` ignores unknown fields.
+- When adding text, put it in `res/values/strings.xml` in English, following [`docs/ui/VOICE.md`](../docs/ui/VOICE.md), and its Simplified Chinese in `res/values-b+zh+Hans/strings.xml`. Call the main conversation Chat, never Concierge, in zh-Hans too.
+- When adding a color, set it on the Material roles in `ui/Theme.kt`, light and dark, from the iOS `Palette`.
+- When adding a dependency, add it to `gradle/libs.versions.toml`.
+
+## Traps
+
+**Every request to the instance carries its own origin as `Origin`.** The server takes a cookie on the live socket, and a change on guarded routes, only from its own origin, and a native client sends none. `InstanceApi.signed` sets it; keep it.
+
+**The server never announces the guardian's own message on `chat.session:<id>`.** A pending bubble waits for a fetch. `ChatStore.send` reloads the newest page when the POST returns, and the stored message, whose id is the send's `inputId`, replaces the bubble.
+
+**The server sends every message list in its final order.** `ChatStore` never sorts: a page is held as it came, an older page goes above, and a live message goes last or replaces the held one with its id (`Transcript.mergeLatest`, `mergeLive`, `prepend`).
+
+**A turn that fails in the middle leaves no reply, only its trace.** `Transcript.rows` draws the failure from the trace's `turnStatus: "error"` unless a stored error part of the same turn already says it.

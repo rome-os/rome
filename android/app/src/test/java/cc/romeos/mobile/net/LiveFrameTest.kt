@@ -1,0 +1,36 @@
+package cc.romeos.mobile.net
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class LiveFrameTest {
+    @Test fun readsAConfirmation() {
+        assertEquals(LiveFrame.Subscribed("chat.session:c1"), LiveFrame.parse("""{"type":"subscribed","topic":"chat.session:c1"}"""))
+    }
+
+    @Test fun readsAMessage() {
+        val frame = LiveFrame.parse(
+            """{"type":"event","topic":"chat.session:c1","event":"message_insert",
+            "data":{"id":"m1","sessionId":"c1","turnId":"t1","role":"assistant","content":"[]","createdAt":"2026-12-15T00:00:00Z","extra":1}}""",
+        ) as LiveFrame.Event
+        assertEquals("m1", (frame.event as LiveEvent.MessageInsert).message.id)
+    }
+
+    @Test fun readsRunningAndWriting() {
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.Running("c1", false)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"session_running","data":{"sessionId":"c1","running":false}}"""),
+        )
+        assertEquals(
+            LiveFrame.Event("t", LiveEvent.Writing("c1", true)),
+            LiveFrame.parse("""{"type":"event","topic":"t","event":"message_writing","data":{"sessionId":"c1","turnId":"x","mode":"exact","writing":true}}"""),
+        )
+    }
+
+    @Test fun skipsWhatItDoesNotRead() {
+        assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"tasks_changed","data":{"chatId":"c1"}}"""))
+        assertNull(LiveFrame.parse("not json"))
+        assertNull(LiveFrame.parse("""{"type":"event","topic":"t","event":"session_running","data":{"sessionId":"c1"}}"""))
+    }
+}
