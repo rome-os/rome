@@ -69,7 +69,8 @@ export class CloudApi {
     return instances;
   }
 
-  /** The owner grant: a code the instance redeems for a guardian session. */
+  /** The owner grant: a code the instance redeems for a guardian session,
+   *  or for a member's visitor session when the request asks for any account. */
   createInstanceAuthorization(
     instance: CloudInstance,
     request: InstanceAuthorizationRequest,

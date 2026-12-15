@@ -28,8 +28,8 @@ function isFresh(session: InstanceSession, now: number): boolean {
 }
 
 // The owner signs in as the guardian. Anyone else the Rome's owner shares it
-// with signs in as a visitor, through a grant no instance build can take for
-// the owner's (docs/adrs/visitor-grant-for-native-visitors.md).
+// with signs in as a visitor, with a request only builds that check their own
+// allow-list make (docs/adrs/members-sign-in-through-the-owner-grant.md).
 function cookieFor(instance: CloudInstance): InstanceSessionCookie {
   return instance.role === "visitor" ? "rome_visitor" : "rome_session";
 }
@@ -50,6 +50,25 @@ function isCallback(redirectUri: string, instance: CloudInstance, pathname: stri
 }
 
 const NOT_SHARED = "Its owner no longer shares this Rome with you";
+
+async function jsonRecord(response: Response): Promise<Record<string, unknown> | null> {
+  const body = await responseJson(response).catch(() => null);
+  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : null;
+}
+
+// The instance's answer to a member's code, either way they asked for it.
+async function visitorSession(response: Response): Promise<InstanceSession | null> {
+  if (response.status === 403 || response.status === 404) {
+    throw new NativeAuthError("access_denied", NOT_SHARED);
+  }
+  if (!response.ok) {
+    throw new NativeAuthError(
+      response.status >= 500 ? "network" : "session_rejected",
+      "This Rome could not create a session",
+    );
+  }
+  return parseInstanceSession(await responseJson(response));
+}
 
 export class InstanceSessionCoordinator {
   private readonly inFlight = new Map<string, Promise<InstanceSession>>();
@@ -164,11 +183,73 @@ export class InstanceSessionCoordinator {
   }
 
   /**
-   * A dashboard admin's sign-in: the instance asks for a visitor sign-in,
-   * Rome Cloud issues the code for this account, and the instance redeems it,
-   * checking its own allow-list, for a `rome_visitor` session.
+   * A member's sign-in: the instance asks Rome Cloud for a code that may name
+   * any account, Rome Cloud issues it for this account, and the instance
+   * redeems it, checking its own allow-list, for a `rome_visitor` session. A
+   * Rome or a Rome Cloud from before that request answers with something
+   * else, and the member signs in through the visitor grant instead.
    */
   private async createVisitor(
+    instance: CloudInstance,
+    retryComplete: boolean,
+  ): Promise<InstanceSession | null> {
+    const credential = await this.requireCredential();
+    const start = await this.post(instance, "/api/auth/cloud/native/start", { role: "visitor" });
+    const startValue = await jsonRecord(start);
+    if (start.status === 404 && startValue?.error === "dashboard_not_cloud_email_restricted") {
+      throw new NativeAuthError("access_denied", NOT_SHARED);
+    }
+    const request = start.ok
+      ? parseInstanceAuthorizationRequest(
+          startValue?.authorization_request,
+          "openid rome:any_account",
+        )
+      : null;
+    if (!request) return this.createLegacyVisitor(instance, retryComplete);
+    if (
+      startValue?.origin !== instance.origin ||
+      !isCallback(request.redirect_uri, instance, "/api/auth/cloud/callback")
+    ) {
+      throw new NativeAuthError(
+        "invalid_response",
+        "This Rome returned an invalid session request",
+      );
+    }
+
+    let authorization: Awaited<ReturnType<CloudApi["createInstanceAuthorization"]>>;
+    try {
+      authorization = await this.cloudApi.createInstanceAuthorization(
+        instance,
+        request,
+        credential,
+      );
+    } catch (error) {
+      // A Rome Cloud from before it served members here refuses them; the
+      // visitor grant asks again and reports a real refusal itself.
+      if (
+        error instanceof NativeAuthError &&
+        (error.code === "access_denied" || error.code === "session_rejected")
+      ) {
+        return this.createLegacyVisitor(instance, retryComplete);
+      }
+      throw error;
+    }
+    if (authorization.state !== request.state || authorization.iss !== this.cloudApi.origin) {
+      throw new NativeAuthError("invalid_response", "The service authorization did not match");
+    }
+    const response = await this.post(instance, "/api/auth/cloud/native/complete", {
+      code: authorization.code,
+      state: authorization.state,
+      iss: authorization.iss,
+    });
+    if (response.status === 400 && retryComplete) {
+      return this.createVisitor(instance, false);
+    }
+    return visitorSession(response);
+  }
+
+  /** A member's sign-in through the visitor grant, for an older Rome or Rome Cloud. */
+  private async createLegacyVisitor(
     instance: CloudInstance,
     retryComplete: boolean,
   ): Promise<InstanceSession | null> {
@@ -217,18 +298,9 @@ export class InstanceSessionCoordinator {
     });
     // A stale attempt, such as the instance restarting between the calls.
     if (response.status === 400 && retryComplete) {
-      return this.createVisitor(instance, false);
+      return this.createLegacyVisitor(instance, false);
     }
-    if (response.status === 403 || response.status === 404) {
-      throw new NativeAuthError("access_denied", NOT_SHARED);
-    }
-    if (!response.ok) {
-      throw new NativeAuthError(
-        response.status >= 500 ? "network" : "session_rejected",
-        "This Rome could not create a session",
-      );
-    }
-    return parseInstanceSession(await responseJson(response));
+    return visitorSession(response);
   }
 
   private async requireCredential() {

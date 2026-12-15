@@ -38,6 +38,26 @@ function visitorStart(state = "state-1") {
   });
 }
 
+function memberStart() {
+  return Response.json({
+    authorization_request: {
+      response_type: "code",
+      client_id: "rome-instance",
+      redirect_uri: "https://team.romeos.cc/api/auth/cloud/callback",
+      scope: "openid rome:any_account",
+      state: "state-1",
+      code_challenge: "challenge-1",
+      code_challenge_method: "S256",
+      nonce: "nonce-1",
+    },
+    origin: shared.origin,
+    expires_at: "2099-01-01T00:00:00.000Z",
+  });
+}
+
+const authorized = () =>
+  Response.json({ code: "code-1", state: "state-1", iss: "https://romeos.cc", expires_in: 60 });
+
 function visitorSession() {
   return Response.json({
     cookie_name: "rome_visitor",
@@ -247,6 +267,10 @@ describe("InstanceSessionCoordinator", () => {
     const fetchImpl = rs.fn(async (raw: string, init?: RequestInit) => {
       const path = new URL(raw).pathname;
       calls.push(path);
+      // A Rome from before the request for any account.
+      if (path === "/api/auth/cloud/native/start") {
+        return Response.json({ error: "cloud_auth_disabled" }, { status: 404 });
+      }
       if (path === "/api/auth/visitor/native/start") return visitorStart();
       if (path === "/v1/instances/instance-2/visitor-authorizations") {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer cloud-token");
@@ -274,6 +298,7 @@ describe("InstanceSessionCoordinator", () => {
       origin: shared.origin,
     });
     expect(calls).toEqual([
+      "/api/auth/cloud/native/start",
       "/api/auth/visitor/native/start",
       "/v1/instances/instance-2/visitor-authorizations",
       "/api/auth/visitor/native/complete",
@@ -283,7 +308,7 @@ describe("InstanceSessionCoordinator", () => {
 
     // The stored visitor session opens the Rome again without a new exchange.
     await coordinator.restore(shared);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   it("never takes a guardian session for a visitor's Rome", async () => {
@@ -334,7 +359,7 @@ describe("InstanceSessionCoordinator", () => {
       origin: shared.origin,
     });
     await expect(coordinator.restore(shared)).resolves.toMatchObject({ token: "visitor-token" });
-    expect(calls[0]).toBe("/api/auth/visitor/native/start");
+    expect(calls[1]).toBe("/api/auth/visitor/native/start");
   });
 
   it("says when the owner no longer shares the Rome", async () => {
@@ -391,5 +416,97 @@ describe("InstanceSessionCoordinator", () => {
     );
     const { coordinator } = await coordinatorFor(fetchImpl);
     await expect(coordinator.refresh(shared)).rejects.toThrow("invalid session request");
+  });
+
+  it("signs a member in through the request for any account", async () => {
+    const calls: string[] = [];
+    const fetchImpl = rs.fn(async (raw: string, init?: RequestInit) => {
+      const path = new URL(raw).pathname;
+      calls.push(path);
+      if (path === "/api/auth/cloud/native/start") {
+        expect(JSON.parse(String(init?.body))).toEqual({ role: "visitor" });
+        return memberStart();
+      }
+      if (path === "/v1/instances/instance-2/authorizations") {
+        expect(JSON.parse(String(init?.body)).authorization_request.scope).toBe(
+          "openid rome:any_account",
+        );
+        return authorized();
+      }
+      if (path === "/api/auth/cloud/native/complete") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          code: "code-1",
+          state: "state-1",
+          iss: "https://romeos.cc",
+        });
+        return visitorSession();
+      }
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { vault, coordinator } = await coordinatorFor(fetchImpl);
+
+    const session = await coordinator.restore(shared);
+    expect(session).toMatchObject({ cookieName: "rome_visitor", token: "visitor-token" });
+    expect(calls).toEqual([
+      "/api/auth/cloud/native/start",
+      "/v1/instances/instance-2/authorizations",
+      "/api/auth/cloud/native/complete",
+    ]);
+    expect(await vault.getInstanceSession(shared.origin)).toEqual(session);
+  });
+
+  it("takes the visitor grant when an older Rome answers with the owner's request", async () => {
+    const calls: string[] = [];
+    const fetchImpl = rs.fn(async (raw: string) => {
+      const path = new URL(raw).pathname;
+      calls.push(path);
+      if (path === "/api/auth/cloud/native/start") {
+        const body = (await memberStart().json()) as { authorization_request: object };
+        return Response.json({
+          ...body,
+          authorization_request: { ...body.authorization_request, scope: "openid" },
+        });
+      }
+      if (path === "/api/auth/visitor/native/start") return visitorStart();
+      if (path.endsWith("/visitor-authorizations")) return authorized();
+      if (path === "/api/auth/visitor/native/complete") return visitorSession();
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { coordinator } = await coordinatorFor(fetchImpl);
+
+    await expect(coordinator.refresh(shared)).resolves.toMatchObject({ token: "visitor-token" });
+    expect(calls).not.toContain("/v1/instances/instance-2/authorizations");
+  });
+
+  it("takes the visitor grant when Rome Cloud refuses the member's request", async () => {
+    const calls: string[] = [];
+    const fetchImpl = rs.fn(async (raw: string) => {
+      const path = new URL(raw).pathname;
+      calls.push(path);
+      if (path === "/api/auth/cloud/native/start") return memberStart();
+      if (path === "/v1/instances/instance-2/authorizations") {
+        return Response.json({ error: "instance_not_found" }, { status: 404 });
+      }
+      if (path === "/api/auth/visitor/native/start") return visitorStart();
+      if (path.endsWith("/visitor-authorizations")) return authorized();
+      if (path === "/api/auth/visitor/native/complete") return visitorSession();
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { coordinator } = await coordinatorFor(fetchImpl);
+
+    await expect(coordinator.refresh(shared)).resolves.toMatchObject({ token: "visitor-token" });
+    expect(calls.at(-1)).toBe("/api/auth/visitor/native/complete");
+  });
+
+  it("says when the instance refuses a member it no longer lists", async () => {
+    const fetchImpl = rs.fn(async (raw: string) => {
+      const path = new URL(raw).pathname;
+      if (path === "/api/auth/cloud/native/start") return memberStart();
+      if (path === "/v1/instances/instance-2/authorizations") return authorized();
+      return Response.json({ error: "not_allowed" }, { status: 403 });
+    });
+    const { coordinator } = await coordinatorFor(fetchImpl);
+
+    await expect(coordinator.refresh(shared)).rejects.toMatchObject({ code: "access_denied" });
   });
 });
